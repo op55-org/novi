@@ -371,7 +371,7 @@ export function loadedColumns(
   source: TransferSource & {
     exactTextGrouping?: true | undefined;
     kept?:
-      | readonly { transferCheck?: string; spelling?: string; lossy?: boolean }[]
+      | readonly { transferCheck?: string; spelling?: string; empty?: true; lossy?: boolean }[]
       | "estimate"
       | undefined;
   },
@@ -398,6 +398,7 @@ export function loadedColumns(
     const keyForm: NonNullable<QueryColumn["keyForm"]> = {};
     if (storage) keyForm.storage = storage;
     if (kept?.spelling !== undefined) keyForm.spelling = kept.spelling;
+    if (kept?.empty && rule) keyForm.empty = true;
     if (lost) keyForm.lost = true;
     return {
       ...column,

@@ -3720,6 +3720,9 @@ milliseconds must be whole. A DATE column set to read those counts
 supplies an instant, even when the counts include a time of day.
 Both inputs must use one [time format](extending.md#stored-column-comparisons)
 throughout so an equal reading identifies exactly one stored spelling.
+An input with no value in the column, readable or not, shows none, so
+only this comparison is left out for it: the join then keeps the other
+side's rows without a match.
 MariaDB checks the number behind a flag.
 ClickHouse marks valid UTF-8 before converting its answer to JSON so
 malformed bytes cannot pass as a real replacement character. The mark

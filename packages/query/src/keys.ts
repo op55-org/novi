@@ -116,6 +116,14 @@ export function joinColumn(
   };
 }
 
+/** Whether the values of the two sides are known to be written apart. No
+ * spelling is that of a type with one alone, such as a day. A side that
+ * holds no value is not written at all, so it cannot differ. */
+function writtenApart(left: JoinColumn["keyForm"], right: JoinColumn["keyForm"]) {
+  if (left?.empty || right?.empty) return false;
+  return (left?.spelling ?? "") !== (right?.spelling ?? "");
+}
+
 /** Scope and resolution distinguish an author's calculation from an
  * unknown column. Only the former uses expression compatibility. */
 export function joinFits(
@@ -127,8 +135,7 @@ export function joinFits(
     return compatible(left.baseType, right.baseType);
   if (left.stored?.transferable === false || right.stored?.transferable === false) return false;
   if (left.stored?.keyForm?.lost || right.stored?.keyForm?.lost) return false;
-  if ((left.stored?.keyForm?.spelling ?? "") !== (right.stored?.keyForm?.spelling ?? ""))
-    return false;
+  if (writtenApart(left.stored?.keyForm, right.stored?.keyForm)) return false;
   if (
     left.stored?.keyReading !== right.stored?.keyReading &&
     !(
@@ -164,7 +171,7 @@ export function joinRefusal(left: JoinColumn, right: JoinColumn, a: string, b: s
         : "date and time text";
   if (left.keyReading !== right.keyReading && left.keyForm?.storage && right.keyForm?.storage)
     return `${message} The left column stores ${unit(left.keyForm)} and the right stores ${unit(right.keyForm)}. Choose columns with the same time format.`;
-  if ((left.keyForm?.spelling ?? "") !== (right.keyForm?.spelling ?? ""))
+  if (writtenApart(left.keyForm, right.keyForm))
     return `${message} The stored time formats differ. Use the same spelling on both sides.`;
   return `${message} Convert one side in a custom column before joining.`;
 }

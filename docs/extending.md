@@ -1431,7 +1431,8 @@ key on the ordinary read. If decoding itself can merge two keys, supply
 and `decode` if the evidence needs removing. If equality depends on a
 single representation, `accepts` can return the value to keep and a
 `spelling` identifying its format. Each present value on both sides
-must use that same spelling. Preserve nulls. Test a
+must use that same spelling. A side with no present value has none to
+compare, which the keeper records itself. Preserve nulls. Test a
 genuine replacement character, invalid bytes that decode alike and an
 embedded zero. For dynamic SQL outputs supply `nativeColumns.checkValue`
 and `checkedTransfer`, preserving bytes until they have been checked.

@@ -1,8 +1,8 @@
 import { call, col, runRoutes, type StructuredQuery } from "@novi/core";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
+import { buildCombinedWorld, type CombinedWorld, rowsOf } from "./support/combined-world.ts";
 import { checkTransfer } from "./support/key-transfer.ts";
-import { runError, runResult } from "./support/sample-world.ts";
+import { runError, runEvents, runResult } from "./support/sample-world.ts";
 
 let world: CombinedWorld;
 const marks = `CREATE TABLE marks(id INTEGER,k TEXT,label TEXT);
@@ -16,7 +16,14 @@ beforeAll(async () => {
       CREATE TABLE exports(id INTEGER, day DATE, z DATETIME, offset_time DATETIME, wall DATETIME, mixed DATETIME, label TEXT);
       INSERT INTO exports VALUES
         (1,'2024-01-01 00:00:00','2024-01-01T00:00:00Z','2024-01-01T01:00:00+01:00','2024-01-01 00:00:00','2024-01-01T00:00:00Z','one'),
-        (2,'2024-01-02 00:00:00','2024-01-02T00:00:00Z','2024-01-02T01:00:00+01:00','2024-01-02 00:00:00','2024-01-01T01:00:00+01:00','two');`,
+        (2,'2024-01-02 00:00:00','2024-01-02T00:00:00Z','2024-01-02T01:00:00+01:00','2024-01-02 00:00:00','2024-01-01T01:00:00+01:00','two');
+      CREATE TABLE dated(id INTEGER, day DATE, z DATETIME);
+      INSERT INTO dated VALUES (1,'2024-01-01 00:00:00','2024-01-01 00:00:00'),(2,NULL,NULL);
+      CREATE TABLE blank(id INTEGER, day DATE, z DATETIME);
+      INSERT INTO blank VALUES (3,NULL,NULL);
+      CREATE TABLE none(id INTEGER, day DATE, z DATETIME);
+      CREATE TABLE torn(id INTEGER, day DATE, z DATETIME);
+      INSERT INTO torn VALUES (4,'2024-01-01 00:00:00','2024-01-01 00:00:00'),(5,'2024-01-01','2024-01-01T00:00:00Z');`,
   });
 }, 60000);
 afterAll(() => world?.stop());
@@ -108,6 +115,58 @@ it("refuses a spelling change within an input or across inputs for the same inst
     expect.soft(error.message).not.toMatch(/convert one side/i);
   }
 });
+
+/** Each row's id beside that of the row it matched, or the refusal. */
+async function matched(from: string, to: string, key: string) {
+  const events = await runEvents(world.clients.admin, runRoutes.adHoc, {
+    body: {
+      query: {
+        ...world.table("shop", from),
+        stages: [
+          {
+            fields: [col("id"), col("id", { join: "m" })],
+            joins: [
+              {
+                source: world.joined("copy", to),
+                strategy: "left",
+                alias: "m",
+                on: call("=", [col(key), col(key, { join: "m" })]),
+              },
+            ],
+            orderBy: [{ by: col("id"), direction: "asc" }],
+          },
+        ],
+      },
+    },
+  });
+  const result = events.find((event) => event.type === "result")?.result;
+  return result ? rowsOf(result) : events.find((event) => event.type === "error")?.error.message;
+}
+
+it.each(["day", "z"])(
+  "joins on %s where one side holds no value of it",
+  async (key) => {
+    // Midnight written after the day is a spelling of its own, and nothing is none.
+    expect(await matched("dated", "dated", key)).toEqual([
+      [1, 1],
+      [2, null],
+    ]);
+    for (const to of ["none", "blank"])
+      expect.soft(await matched("dated", to, key), to).toEqual([
+        [1, null],
+        [2, null],
+      ]);
+    expect.soft(await matched("none", "dated", key)).toEqual([]);
+    expect.soft(await matched("blank", "dated", key)).toEqual([[3, null]]);
+    expect.soft(await matched("blank", "none", key)).toEqual([[3, null]]);
+    // An input written in two ways is refused whatever the other holds.
+    for (const other of ["none", "blank"]) {
+      expect.soft(await matched("torn", other, key), other).toMatch(/one exact format/);
+      expect.soft(await matched(other, "torn", key), other).toMatch(/one exact format/);
+    }
+  },
+  60000,
+);
 
 it("refuses a visible day lost on loading even if its type promises equality", async () => {
   const { admin } = world.clients;

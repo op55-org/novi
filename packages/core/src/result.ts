@@ -96,6 +96,8 @@ export const queryColumnSchema = z.object({
     .object({
       storage: temporalStorageSchema.optional(),
       spelling: z.string().optional(),
+      /** No value was loaded, so none of its spelling is known. */
+      empty: z.literal(true).optional(),
       lost: z.literal(true).optional(),
     })
     .optional(),

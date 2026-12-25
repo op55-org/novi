@@ -81,7 +81,7 @@ export interface CacheKeyParts {
 // validated differently for every engine. What one engine's driver reads
 // differently is its own `readingRevision`. A stale answer can survive an
 // upgrade in the shared store.
-const RESULT_SEMANTICS = "2";
+const RESULT_SEMANTICS = "3";
 
 /** The key for these parts: a digest, so entries hold no statement text or values as keys. */
 export function cacheKey(parts: CacheKeyParts): string {

@@ -948,6 +948,46 @@ it("charges checked text at the byte cap without its transport marker", async ()
   }
 });
 
+it("says a column held no value only where no row had one, readable or not", async () => {
+  const transferChecks = {
+    day: {
+      accepts: (value: unknown) =>
+        typeof value === "string" &&
+        value.endsWith(" 00:00:00") && { value: value.slice(0, 10), spelling: " 00:00:00" },
+    },
+  };
+  const read = async (...values: (string | null)[]) => {
+    const { handle } = handleOf([["day", "DATE"]], [values.map((value) => [value])]);
+    const kept = await keep(
+      handle,
+      options([{ baseType: "date", transferCheck: "day" }], { transferChecks }),
+    );
+    const column = kept.columns[0];
+    return {
+      empty: column?.empty,
+      spelling: column?.spelling,
+      lossy: column?.lossy,
+      transferCheck: column?.transferCheck,
+    };
+  };
+  const checked = { lossy: false, transferCheck: "day" };
+  const nothing = { ...checked, empty: true, spelling: undefined };
+  expect(await read()).toEqual(nothing);
+  expect(await read(null, null)).toEqual(nothing);
+  expect(await read(null, "2024-01-01 00:00:00")).toEqual({
+    ...checked,
+    empty: undefined,
+    spelling: " 00:00:00",
+  });
+  // A value the check would not take was there all the same.
+  expect(await read(null, "2024-01-01")).toEqual({
+    empty: undefined,
+    spelling: undefined,
+    lossy: true,
+    transferCheck: undefined,
+  });
+});
+
 it("withholds a transfer check if conversion drops a present time", async () => {
   const { handle } = handleOf([["c0", "t"]], [[[Date.UTC(10000, 0, 1)]]]);
   const kept = await keep(

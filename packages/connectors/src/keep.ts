@@ -65,6 +65,8 @@ export interface KeptColumn {
   transferCheck?: string;
   /** The stored form all present values share, when the check names one. */
   spelling?: string;
+  /** No row had a value, readable or not: the column shows nothing of the form its values take. */
+  empty?: true;
 }
 
 /**
@@ -435,6 +437,7 @@ class Keeper implements ColumnReader {
   readonly #values: KeptValue[] = [];
   #finer = false;
   #lossy = false;
+  #empty = true;
   #spelling: string | undefined;
   readonly decodesText: boolean;
   readonly #check: TransferCheck | undefined;
@@ -467,6 +470,7 @@ class Keeper implements ColumnReader {
   /** A value as it is kept; undefined where it cannot be read as the column's type. */
   read(value: DriverValue): KeptValue | undefined {
     if (value === null) return null;
+    this.#empty = false;
     if (this.#check) {
       const checked = this.#check.accepts(value, this.#zones.source);
       if (!checked) return;
@@ -630,6 +634,7 @@ class Keeper implements ColumnReader {
       finer: this.#finer,
       lossy: this.#lossy,
       ...(this.#spelling !== undefined && !this.#lossy ? { spelling: this.#spelling } : {}),
+      ...(this.#empty ? { empty: true as const } : {}),
       ...(this.#check && this.#checkName && !this.#lossy ? { transferCheck: this.#checkName } : {}),
     };
   }
