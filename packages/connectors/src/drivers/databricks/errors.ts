@@ -282,6 +282,13 @@ export const mismatched = (): NoviError =>
     "Databricks answered with rows that are not this query's, so Novi did not use them. Run the question again.",
   );
 
+/** The error for a `TIMESTAMP` written without its offset, by which nobody can tell which instant it is. */
+export const zoneless = (): NoviError =>
+  new NoviError(
+    "unsupported",
+    "Databricks wrote a time in this result without its offset from UTC, so Novi cannot tell which instant it is. Select it as text that says its offset, such as date_format(…, \"yyyy-MM-dd'T'HH:mm:ssXXX\"), or build the question without SQL.",
+  );
+
 /** The error for an answer that is not what the API documents. */
 export const unreadable = (): NoviError =>
   new NoviError(

@@ -1626,7 +1626,7 @@ What Databricks' documentation taught, none of it run against a warehouse:
 | Do whole numbers wrap? | Where `ANSI_MODE` is off | Computed as decimals |
 | Is a doubled quote a quote? | No: two strings joined; a backslash escapes, but in raw strings (`r'…'`) | No constant of Novi's holds either; `NativeSyntax.rawStrings` |
 | Is `:name` always a placeholder? | Not after a value, where it is a path into it (`doc:owner`) | `placeholders.paths`: the template reader looks at what stands before it, for a language that says so |
-| How is a time written in a result? | Not documented | Novi's own statements ask for text; a hand-written one's is read with its offset, or where the session's zone is UTC |
+| How is a time written in a result? | Not documented | Novi's own statements ask for text; a hand-written one's is read with its offset, and refused without: what another statement says of its session's zone says nothing of this one's |
 | Is a percentile's fraction a value? | A literal only | A checked literal |
 | Is variance stable? | No promise | Not offered |
 | How do rows arrive? | As links to cloud storage, each a credential of 15 minutes, or from the API up to 25 MiB | `openOutbound` under the storage's own rules (`STORAGE_CALLER`), part after part; the API where the source is set so |

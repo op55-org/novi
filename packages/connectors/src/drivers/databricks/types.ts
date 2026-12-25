@@ -1,7 +1,7 @@
 import type { BaseType, ParamKind, TemporalStorage } from "@novi/core";
 import { plainDecimal } from "../../keep.ts";
 import type { DriverValue } from "../../types.ts";
-import { unreadable } from "./errors.ts";
+import { unreadable, zoneless } from "./errors.ts";
 
 /**
  * Databricks' types, as its catalog (`full_data_type`) and its results
@@ -84,13 +84,6 @@ export function databricksTemporalStorage(type: string): TemporalStorage | null 
   }
 }
 
-/** Whether values of the type are instants, whose text may need the session's zone to read (`zoned`). */
-export const isInstant = (type: string): boolean => databricksTemporalStorage(type) === "instant";
-
-/** Whether an instant's text says its own offset. */
-export const zoned = (text: string): boolean =>
-  /:\d{2}(?:\.\d+)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(text);
-
 const asWritten = (text: string): DriverValue => text;
 
 /** How a value of each kind may be written. Text in any other form is refused, never read as a value. */
@@ -99,10 +92,11 @@ const NUMBER = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?$/i;
 const DOUBLE = /^(?:NaN|-?Infinity)$/;
 const FLAG = /^(?:true|false)$/i;
 const DAY = /^[+-]?\d{4,}-\d{2}-\d{2}$/;
-const TIME =
-  /^[+-]?\d{4,}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?)?$/i;
-/** The same without an offset; `Z` alone may end it, which some write after any time. */
+/** A clock's reading, `Z` alone after it at most, which some write after any time. */
 const READING = /^[+-]?\d{4,}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i;
+/** The same with its offset. */
+const INSTANT =
+  /^[+-]?\d{4,}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
 /** Base64 ("The Base16, Base32, and Base64 Data Encodings"), four characters for each three bytes. */
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
@@ -138,16 +132,26 @@ export function databricksReader(type: string): (text: string) => DriverValue {
     case "date":
       return formed([DAY], asWritten);
     case "datetime":
-      // An instant without an offset is a reading of UTC's clock, which the driver makes sure of
-      // first; a reading without a zone is not made an instant by how it is written.
-      return isInstant(type)
-        ? formed([TIME], (text) => (zoned(text) ? text : `${text}Z`))
+      // A reading without a zone is not made an instant by how it is written.
+      return databricksTemporalStorage(type) === "instant"
+        ? formed([INSTANT, READING], instant)
         : formed([READING], (text) => text.replace(/Z$/i, ""));
     case "binary":
       return formed([BASE64], binaryLength);
     default:
       return asWritten;
   }
+}
+
+/**
+ * An instant's text, which must say its own offset. Without one it is a
+ * reading of the clock of the session's zone: nothing in the answer says
+ * which that was, and what another statement says of its own session, which
+ * may be under other settings, says nothing of this one's.
+ */
+function instant(text: string): DriverValue {
+  if (!INSTANT.test(text)) throw zoneless();
+  return text;
 }
 
 /**

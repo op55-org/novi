@@ -1051,9 +1051,10 @@ says that it was waiting for the warehouse.
 **Times.** `TIMESTAMP` columns hold instants, and `TIMESTAMP_NTZ` columns
 wall-clock times, read in the data source's zone. What Novi writes does
 not depend on the warehouse's `TIMEZONE` or `ANSI_MODE`. A `TIMESTAMP`
-selected in a hand-written question may arrive as text without an offset,
-in the session's zone: Novi reads it where that zone is UTC, Databricks'
-default, and refuses it otherwise, saying so.
+selected in a hand-written question is read where Databricks writes its
+offset. One written without is the clock of the session's zone, which the
+result does not name: Novi refuses it. Select it as text instead,
+`date_format(ordered_at, "yyyy-MM-dd'T'HH:mm:ssXXX")`.
 
 **Text** compares by its bytes. A column of another collation (`STRING
 COLLATE UTF8_LCASE`) is read the same way, so `a` and `A` differ there
@@ -1116,8 +1117,8 @@ documentation says what the API takes and answers, what each function
 gives, and which limits hold. Only a run on a warehouse shows:
 
 - how a `TIMESTAMP`, a `BINARY`, and a nested value are written in a
-  result, which is not documented: Novi reads an offset where there is
-  one, base64, and JSON;
+  result, which is not documented: Novi reads a time with its offset,
+  base64, and JSON, and refuses a time without one;
 - the order of an answer's fields: Novi needs a result's columns before
   its first row;
 - the storage's host names, and that a small result comes by a link;

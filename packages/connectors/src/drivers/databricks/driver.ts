@@ -46,7 +46,7 @@ import type {
 import { type CatalogRows, listTables } from "./catalog.ts";
 import { type State, unreadable } from "./errors.ts";
 import { type Disposition, type Result, ServiceStatement } from "./statement.ts";
-import { databricksBaseType, databricksReader, isInstant, zoned } from "./types.ts";
+import { databricksBaseType, databricksReader } from "./types.ts";
 import { type Credentials, pause, Workspace, type WorkspaceSettings } from "./workspace.ts";
 
 /**
@@ -90,9 +90,6 @@ const WRITES = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "FROM"
 
 const SIGN_INS = ["token", "principal"] as const;
 const RESULTS = ["storage", "workspace"] as const;
-
-/** The names a session's zone has where it is UTC. */
-const UTC_NAMES = /^(?:Etc\/)?(?:UTC|GMT|Zulu|Universal)$|^(?:UTC)?[+-]00:?00$|^Z$/i;
 
 const WAITING =
   "The query's time ran out while it waited for the SQL warehouse, which was starting or busy with other queries. Try again in a few minutes.";
@@ -344,8 +341,6 @@ class DatabricksConnection implements Connection {
    * before it sends anything.
    */
   readonly #slots: ResourcePool<symbol>;
-  /** Whether the warehouse's sessions show times in UTC, asked for once it matters. */
-  #inUtc: Promise<void> | undefined;
   #closed = false;
 
   constructor(settings: Settings, context: ConnectContext) {
@@ -541,8 +536,6 @@ class DatabricksConnection implements Connection {
     // Each row is counted in the run's room as it is read.
     const meter = new ByteMeter(options.maxBytes, options.maxRowBytes, room);
     const readers = columns.map(({ type }) => databricksReader(type));
-    const instants = columns.flatMap(({ type }, index) => (isInstant(type) ? [index] : []));
-    let inUtc = instants.length === 0;
     let end: RunEnd | null = null;
     const source: BatchSource = {
       read: async () => {
@@ -572,16 +565,7 @@ class DatabricksConnection implements Connection {
             batch.push(dropped);
             break;
           }
-          const written = readRow(row, columns.length);
-          // A missing one says no time.
-          if (
-            !inUtc &&
-            instants.some((index) => written[index] != null && !zoned(written[index]))
-          ) {
-            await untilAborted(this.#showsUtc(), controller.signal);
-            inUtc = true;
-          }
-          const values = written.map((value, index) =>
+          const values = readRow(row, columns.length).map((value, index) =>
             value === null ? null : (readers[index] as (text: string) => DriverValue)(value),
           );
           batch.push(values);
@@ -603,35 +587,6 @@ class DatabricksConnection implements Connection {
       // A row read in part; a whole one is handed over in the batch it was read for.
       readAhead: () => ({ rows: 0, bytes: result.held }),
     };
-  }
-
-  /**
-   * Makes sure that a `TIMESTAMP` the service writes without an offset is a
-   * reading of UTC's clock, as Novi reads it: the service shows it in the
-   * session's zone, which is UTC unless an administrator set another
-   * (`TIMEZONE`). Only a query a person wrote has one: Novi's own ask for
-   * their times as text of UTC's clock.
-   */
-  #showsUtc(): Promise<void> {
-    if (this.#inUtc === undefined) {
-      const asked = this.#checkUtc();
-      this.#inUtc = asked;
-      // What was not answered is asked again; so is a zone that was refused, which may be changed.
-      asked.catch(() => {
-        this.#inUtc = undefined;
-      });
-    }
-    return this.#inUtc;
-  }
-
-  async #checkUtc(): Promise<void> {
-    const { rows } = await this.#ask("SELECT current_timezone()", [], { ms: LISTING_MS });
-    const zone = rows[0]?.[0] ?? "";
-    if (UTC_NAMES.test(zone)) return;
-    throw new NoviError(
-      "unsupported",
-      `This SQL warehouse shows times in ${zone || "a time zone it does not name"} without saying so in its results, so Novi cannot tell which times these are. Ask the workspace's administrator to set the warehouse's TIMEZONE to UTC, or build the question without SQL: Novi's own queries do not depend on it.`,
-    );
   }
 
   /** Stops a run's statement, once, and what it reads. */

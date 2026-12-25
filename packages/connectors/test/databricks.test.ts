@@ -197,7 +197,6 @@ describe("Databricks' types", () => {
     expect(read("TIMESTAMP_NTZ", "2026-03-08T02:30:00.000Z")).toBe("2026-03-08T02:30:00.000");
     expect(read("TIMESTAMP", "2026-03-08T02:30:00.000Z")).toBe("2026-03-08T02:30:00.000Z");
     expect(read("TIMESTAMP", "2026-03-08 02:30:00-05:00")).toBe("2026-03-08 02:30:00-05:00");
-    expect(read("TIMESTAMP", "2026-03-08 02:30:00")).toBe("2026-03-08 02:30:00Z");
     expect(read("BINARY", "AQI=")).toEqual({ byteLength: 2 });
     expect(read("array<int>", "[1,2]")).toBe("[1,2]");
   });
@@ -829,34 +828,26 @@ describe("a Databricks result", () => {
     expect(standin.count("GET /")).toBe(standin.count("GET /api/2.0/sql/statements/"));
   });
 
-  it("tells times apart by the session's zone where they do not say their own", async () => {
-    let zone = "UTC";
-    standin.answer = ({ text }) =>
-      text.includes("current_timezone")
-        ? { columns: [["zone", "STRING"]], rows: [[zone]] }
-        : { columns: [["at", "TIMESTAMP"]], rows: [["2026-03-08 07:30:00"], [null]] };
-    const asked = () => standin.statements.filter(({ text }) => text.includes("timezone")).length;
-    const connection = await connect();
+  it("is refused where a time does not say its offset, and nothing is asked to guess it", async () => {
+    // One place for a statement and one connection: nothing else could be asked while a row waits.
+    const connection = await connect({ maxConnections: 1 });
+    const read = async (type: string, text: string | null) => {
+      standin.answer = () => ({ columns: [["at", type]], rows: [[text]] });
+      return (await rowsOf(connection)).rows[0]?.[0];
+    };
     const at = Date.parse("2026-03-08T07:30:00Z");
-    expect((await rowsOf(connection)).rows).toEqual([[at], [null]]);
-    expect((await rowsOf(connection)).rows).toEqual([[at], [null]]);
-    // Asked for once.
-    expect(asked()).toBe(1);
-    zone = "America/New_York";
-    // One that says its offset, and one that is missing, need no zone.
-    const { answer } = standin;
-    standin.answer = () => ({
-      columns: [["at", "TIMESTAMP"]],
-      rows: [["2026-03-08T07:30:00.000Z"], [null]],
-    });
-    expect((await rowsOf(await connect())).rows).toEqual([[at], [null]]);
-    expect(asked()).toBe(1);
-    standin.answer = answer;
-    const elsewhere = await failure(rowsOf(await connect()));
-    expect(elsewhere).toMatchObject({
-      code: "unsupported",
-      message: expect.stringMatching(/America\/New_York.*TIMEZONE to UTC/),
-    });
+    for (const type of ["TIMESTAMP", "TIMESTAMP_LTZ"]) {
+      expect(await read(type, "2026-03-08T07:30:00.000Z")).toBe(at);
+      expect(await read(type, "2026-03-08 02:30:00-05:00")).toBe(at);
+      expect(await read(type, null)).toBeNull();
+      expect(await failure(read(type, "2026-03-08 07:30:00"))).toMatchObject({
+        code: "unsupported",
+        message: expect.stringMatching(/without its offset.*date_format/),
+      });
+    }
+    // A clock's reading, with no zone to know.
+    expect(await read("TIMESTAMP_NTZ", "2026-03-08 07:30:00")).toBe(at);
+    expect(standin.statements.every(({ text }) => text.endsWith("\nSELECT 1"))).toBe(true);
   });
 });
 
@@ -1439,11 +1430,11 @@ describe("what Databricks repeats of a credential", () => {
     );
   });
 
-  it("in a cell is no version, and no time zone", async () => {
+  it("in a cell is no version, and is not repeated where it is no value", async () => {
     standin.answer = ({ text }) =>
-      /current_version|current_timezone/.test(text)
+      text.includes("current_version")
         ? { columns: [["it", "STRING"]], rows: [[TOKEN]] }
-        : { columns: [["at", "TIMESTAMP"]], rows: [["2026-03-08 07:30:00"]] };
+        : { columns: [["at", "TIMESTAMP"]], rows: [[`2026-03-08 07:30:00 ${TOKEN}`]] };
     const connection = await connect({ results: "workspace" });
     expect(await connection.test()).toEqual({ version: "Databricks SQL" });
     holdsNoSecret(await failure(rowsOf(connection)));
