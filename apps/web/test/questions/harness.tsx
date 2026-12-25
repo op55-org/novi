@@ -23,6 +23,7 @@ import {
   NoviError,
   querySchema,
   questionRoutes,
+  settingsForEveryone,
   viewSortSchema,
 } from "@novi/core";
 import {
@@ -748,11 +749,13 @@ export class FakeQuestionApi {
       });
     }
     if (route === "GET /api/v1/settings") {
-      return ok({
-        ...this.settings,
-        revision: 0,
-        limits: { downloadRows: this.downloadRows, combineValues: 100_000 },
-      });
+      return ok(
+        settingsForEveryone({
+          ...this.settings,
+          revision: 0,
+          limits: { downloadRows: this.downloadRows, combineValues: 100_000 },
+        }),
+      );
     }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
     if (route === "GET /api/v1/search") {

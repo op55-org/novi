@@ -10,7 +10,7 @@ import {
   type Json,
   NoviError,
   type SettingChange,
-  type SettingsRead,
+  type SettingsAdministered,
   tileAddressIssues,
   timeZoneSchema,
 } from "@novi/core";
@@ -90,9 +90,10 @@ export async function readInstanceSettings(executor: Executor): Promise<Instance
  * The settings with the revision they are at, read as of one moment (a
  * read-only transaction at repeatable read), so an update naming that
  * revision cannot undo a change its reader never saw; with `limits`, the
- * server's, as it holds work to them.
+ * server's, as it holds work to them. Every one of them, which only an
+ * administrator is given (`settingsForEveryone` for anyone else).
  */
-export function readSettings(db: Database, limits: InstanceLimits): Promise<SettingsRead> {
+export function readSettings(db: Database, limits: InstanceLimits): Promise<SettingsAdministered> {
   return db.transaction(
     async (tx) => ({
       ...(await readInstanceSettings(tx)),

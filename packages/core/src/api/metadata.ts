@@ -34,12 +34,13 @@ import {
 /** A table with its fields and what the person may do with it. */
 export const tableMetadataSchema = tableWithFieldsSchema.extend({
   /**
-   * Whether its rows, by the engine's estimate, reach the instance's setting
-   * (`largeTableRows`), so a new question on it opens on a recent period of
-   * its main time column. Told as well to someone who is not told the
-   * estimate (`rowEstimate` null under a row policy), and to them only where
-   * the table has such a column: the period they then see says as much. Their
-   * agents are told the same.
+   * Whether a new question on it opens on a recent period of its main time
+   * column: its rows, by the engine's estimate, reach the instance's setting
+   * (`largeTableRows`). True only to someone who may build on the table, of
+   * one shown to people that has such a column, and so says no more than
+   * the period they then see: someone who is not told the estimate
+   * (`rowEstimate` null under a row policy) is told this. False says
+   * nothing of its size. Their agents are told the same.
    */
   large: z.boolean(),
   /** Opaque identity of this person's effective access and the fields shown in answers. */

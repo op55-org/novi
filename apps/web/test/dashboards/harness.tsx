@@ -29,6 +29,7 @@ import {
   type ResultSet,
   type RunEvent,
   type StructuredQuery,
+  settingsForEveryone,
   type TableMetadata,
 } from "@novi/core";
 import type { FixtureRow, FixtureTarget, WindowsFixture } from "@novi/viz/fixtures";
@@ -785,11 +786,13 @@ export class FakeDashboardApi {
       return tableFieldsAnswer(this.tables, body);
     }
     if (route === "GET /api/v1/settings") {
-      return ok({
-        ...DEFAULT_INSTANCE_SETTINGS,
-        revision: 0,
-        limits: { downloadRows: 1_000_000, combineValues: 100_000 },
-      });
+      return ok(
+        settingsForEveryone({
+          ...DEFAULT_INSTANCE_SETTINGS,
+          revision: 0,
+          limits: { downloadRows: 1_000_000, combineValues: 100_000 },
+        }),
+      );
     }
     if (route === "GET /api/v1/search" && this.refuseSearch) return this.refuseSearch;
     if (route === "GET /api/v1/recents" || route === "GET /api/v1/search") {

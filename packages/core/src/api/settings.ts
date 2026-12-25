@@ -71,7 +71,10 @@ export const instanceSettingsSchema = z.strictObject({
   runsKeptDays: runsKeptDaysSchema,
   /** Days an event of the audit trail is kept; null keeps all of it. */
   auditKeptDays: auditKeptDaysSchema,
-  /** The rows from which a table is large; null when none is (see `newQuery` in `@novi/query`). */
+  /**
+   * The rows from which a table is large; null when none is (see `newQuery`
+   * in `@novi/query`). Only administrators read it (`settingsReadSchema`).
+   */
   largeTableRows: largeTableRowsSchema,
   /** The period a question started on a large table opens on. */
   largeTablePeriod: largeTablePeriodSchema,
@@ -151,14 +154,31 @@ export type InstanceLimits = z.infer<typeof instanceLimitsSchema>;
  * The settings with the revision an update must name, and the server's
  * limits. Every update raises the revision; an update naming an older one
  * is refused with `conflict`, so two administrators cannot silently undo
- * each other's changes.
+ * each other's changes. An administrator's to read: anyone else reads
+ * `settingsReadSchema`.
  */
-export const settingsReadSchema = z.strictObject({
+export const settingsAdministeredSchema = z.strictObject({
   ...instanceSettingsSchema.shape,
   revision: z.number().int().min(0),
   limits: instanceLimitsSchema,
 });
+export type SettingsAdministered = z.infer<typeof settingsAdministeredSchema>;
+
+/**
+ * The settings as everyone who is signed in reads them: without the rows
+ * from which a table is large, which would say how many rows a table has
+ * to people who are told only that it is large (`TableMetadata.large`).
+ */
+export const settingsReadSchema = settingsAdministeredSchema.omit({ largeTableRows: true });
 export type SettingsRead = z.infer<typeof settingsReadSchema>;
+
+/** What everyone reads of the settings an administrator reads. */
+export function settingsForEveryone({
+  largeTableRows: _administrators,
+  ...read
+}: SettingsAdministered): SettingsRead {
+  return read;
+}
 
 export const settingsRoutes = {
   baseMap: defineRoute({
@@ -173,7 +193,15 @@ export const settingsRoutes = {
     path: "/api/v1/settings",
     response: settingsReadSchema,
     summary:
-      "The instance's settings, with the revision they are at, and the limits the server holds work to.",
+      "The instance's settings, but those only administrators read, with the revision they are at, and the limits the server holds work to.",
+  }),
+  administer: defineRoute({
+    method: "GET",
+    path: "/api/v1/settings/all",
+    access: "admin",
+    response: settingsAdministeredSchema,
+    summary:
+      "Every setting of the instance, for changing them, with the revision they are at, and the limits the server holds work to.",
   }),
   update: defineRoute({
     method: "PATCH",
@@ -191,7 +219,7 @@ export const settingsRoutes = {
       largeTableRows: largeTableRowsSchema.optional(),
       largeTablePeriod: largeTablePeriodSchema.optional(),
     }),
-    response: settingsReadSchema,
+    response: settingsAdministeredSchema,
     summary:
       "Changes the settings given, leaving the others. Refused with `conflict` when someone changed them since `revision`.",
   }),

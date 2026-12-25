@@ -10,7 +10,8 @@ import {
   MAX_KEPT_DAYS,
   MIN_AUDIT_KEPT_DAYS,
   metadataRoutes,
-  type SettingsRead,
+  type SettingsAdministered,
+  settingsForEveryone,
   settingsRoutes,
   type WeekStart,
 } from "@novi/core";
@@ -51,7 +52,7 @@ import { BaseMapFields, type MapDraft, mapDraft, mapOf } from "./BaseMapFields.t
  * audit trail are kept.
  */
 export function SettingsPage() {
-  const settings = useQuery(apiQuery(settingsRoutes.get));
+  const settings = useQuery(apiQuery(settingsRoutes.administer));
   return (
     <AdminScreen area="settings" title={t("Settings")} crumbs={[t("Settings")]} width="narrow">
       <PageHeader title={t("Settings")} />
@@ -243,7 +244,7 @@ function periodProblem({ none }: LargeRows, { amount, unit }: LargePeriod): stri
  * changed the settings since, the server refuses, and the person chooses
  * whose changes to keep.
  */
-function SettingsForm({ saved }: { saved: SettingsRead }) {
+function SettingsForm({ saved }: { saved: SettingsAdministered }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const leaving = useLeaveSignal();
@@ -254,7 +255,7 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
   const [attempts, setAttempts] = useState(0);
   const tried = attempts > 0;
   const [error, setError] = useState<unknown>(null);
-  const [theirs, setTheirs] = useState<SettingsRead | null>(null);
+  const [theirs, setTheirs] = useState<SettingsAdministered | null>(null);
   const zones = useMemo(() => timeZoneOptions(base.reportTimeZone), [base.reportTimeZone]);
   const weekdays = useMemo(() => weekdayOptions(), []);
   const changes = changesOf(base, draft);
@@ -264,17 +265,18 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
     setDraft((current) => rebaseSettings(base, current, saved));
   }
 
-  const key = apiQuery(settingsRoutes.get).queryKey;
-  /** Puts an answer in the page's cache and gives the cached copy. */
-  const cache = (read: SettingsRead) => {
+  const key = apiQuery(settingsRoutes.administer).queryKey;
+  /** Puts an answer in the page's cache, for the screens everyone sees too, and gives the cached copy. */
+  const cache = (read: SettingsAdministered) => {
     queryClient.setQueryData(key, read);
+    queryClient.setQueryData(apiQuery(settingsRoutes.get).queryKey, settingsForEveryone(read));
     return queryClient.getQueryData(key) ?? read;
   };
-  const moveTo = (from: SettingsRead, next: SettingsRead) => {
+  const moveTo = (from: SettingsAdministered, next: SettingsAdministered) => {
     setBase(next);
     setDraft((current) => rebaseSettings(from, current, next));
   };
-  const save = (from: SettingsRead, sent: Draft) =>
+  const save = (from: SettingsAdministered, sent: Draft) =>
     once.run("save", async () => {
       setError(null);
       const signal = leaving();
@@ -307,7 +309,9 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
       } catch (caught) {
         if (isAbort(caught)) return;
         if (isNoviError(caught) && caught.code === "conflict") {
-          const now = await call(settingsRoutes.get, undefined, { signal }).catch(() => null);
+          const now = await call(settingsRoutes.administer, undefined, { signal }).catch(
+            () => null,
+          );
           if (signal.aborted) return;
           if (now) {
             setTheirs(cache(now));

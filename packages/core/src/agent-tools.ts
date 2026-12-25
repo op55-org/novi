@@ -438,10 +438,10 @@ const tableSummaryOutput = {
   large: z
     .boolean()
     .describe(
-      "Whether its row estimate reaches the size this installation counts as large. A person who starts a question on a large table sees a recent period of `mainTime` first. A query document gets nothing it does not say: filter one on a large table by `mainTime` unless every row is wanted. Where the person sees only some of its rows (`rowsLimited`) the estimate is not told, and only a table with a `mainTime` a question can start on is said to be large: false does not mean small there.",
+      "Whether it has so many rows, by what this installation counts as large, that a question on it is best started on a recent period of `mainTime`: a person who starts one sees such a period first. A query document gets nothing it does not say: filter one on a large table by `mainTime` unless every row is wanted. False does not mean that it is small: it is also false of a table without a `mainTime`, and of one the person may not build questions on. `rowEstimate` says how many rows it has, where they see all of them.",
     ),
   mainTime: holds("name", z.string().nullable()).describe(
-    "The field whose time says when a row is from, by its name; null where the table has none.",
+    "The field whose time says when a row is from, by its name; null where the table has none that a question can use.",
   ),
   access: z.enum(["view", "query"]),
   rowsLimited: z.boolean().describe("Whether the person sees only some of its rows."),

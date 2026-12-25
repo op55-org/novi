@@ -1,7 +1,8 @@
+import { settingsRoutes } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { tablesKey } from "../../../src/api/index.ts";
+import { apiQuery, tablesKey } from "../../../src/api/index.ts";
 import { openApp, refuse } from "../harness.tsx";
 import { FakePeopleNovi } from "./fake.ts";
 
@@ -117,6 +118,20 @@ describe("settings", () => {
       siteName: "Novi!",
       largeTableRows: 25_000,
     });
+  });
+
+  it("leaves the other pages the settings everyone reads, without the rows of a large table", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const { queryClient } = openApp("/admin/settings", api);
+    await user.type(await screen.findByRole("textbox", { name: "Site name" }), "!");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    const shared = queryClient.getQueryData(apiQuery(settingsRoutes.get).queryKey);
+    expect(shared).toMatchObject({ siteName: "Novi!", revision: 1 });
+    expect(shared).not.toHaveProperty("largeTableRows");
+    // Only this page asks for them all.
+    expect(api.callsTo("GET", /settings\/all$/).length).toBeGreaterThan(0);
   });
 
   it("says the whole of the period, and holds each unit to its own limit", async () => {

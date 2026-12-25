@@ -31,17 +31,18 @@ const byPlace = (a: TableMetadata, b: TableMetadata) => {
 
 /**
  * A table as the server tells the person of it: under a row policy, not how
- * many rows it has, and that it is large only where it has a main time to
- * open on.
+ * many rows it has; and that it is large only where they may build on it,
+ * it is not hidden, and it has a main time to open on.
  */
-const told = (table: TableMetadata): TableMetadata =>
-  table.access.rowsLimited
-    ? {
-        ...table,
-        rowEstimate: null,
-        large: table.large && mainTimeColumn(toRelationInfo(table)) !== undefined,
-      }
-    : table;
+const told = (table: TableMetadata): TableMetadata => ({
+  ...table,
+  rowEstimate: table.access.rowsLimited ? null : table.rowEstimate,
+  large:
+    table.large &&
+    table.visible &&
+    table.access.level === "query" &&
+    mainTimeColumn(toRelationInfo(table)) !== undefined,
+});
 
 /** What a list's row holds: a table without its fields. */
 function summary(table: TableMetadata) {

@@ -3949,18 +3949,32 @@ sentence does not show.
 
 Without any one of them the question opens on the whole table.
 
-**Someone under a row policy** is not told how many rows a table has, since
-that counts rows they may not see. They are told whether it is large, and
-only where it has a main time column to open on. A table that many tenants
-share, each seeing their own rows, is where a period matters most, and
-opening it on one says that it is large anyway: the period stands in the
-sentence. So the word tells them that the estimate reaches the setting,
-and nothing finer. Without a main time column no period would show, and
-they are told `large: false`. An agent of theirs is told exactly that, by
-the same rule (`toldLarge` in `apps/server/src/datasources/metadata.ts`):
-its tools say `large` where the person's page would, and never the
-estimate. The fields' profiles and a page's list of tables say nothing of
-it.
+**What it tells of a table's size.** How many rows a table has counts
+rows that someone under a row policy may not see, so they are not told it:
+not with the table, not in a list, and not with an answer or a reading.
+A table that many tenants share, each seeing their own rows, is also where
+a period matters most, so one thing is told: that the table is large.
+
+| Said | To whom |
+| --- | --- |
+| That a table is large (`large: true`) | Someone who may build questions on it (`query`), where it has a main time column a question can use and is not hidden in the data model. A question they start on it shows the period anyway. |
+| `large: false` | Anyone else, whatever the table's size: someone who may only view it, and of a table without such a column, or a hidden one. |
+| How many rows it has, estimated | Someone who sees every row of it (`seesAllRows`), signed in. Never a visitor of a [public link](#public-requests). |
+| From how many rows a table is large (`largeTableRows`) | Administrators (`GET /api/v1/settings/all`). Everyone else reads the settings without it (`GET /api/v1/settings`), the period included. |
+
+One function decides it (`openingOf` in
+`apps/server/src/datasources/metadata.ts`), for both routes that read a
+table and for both tools of an agent, which says what its person's page
+would.
+
+So someone under a row policy who may build learns that the estimate
+reaches a number they are not told. It is one bit, and it can be more over
+time: whoever knows the setting (a new installation's is 10 million)
+learns that the table has at least about that many rows, or fewer, and
+someone who sees the word change as an administrator moves the setting,
+and is told each value, can narrow the estimate down to between two of
+them. A table whose size must not be guessed at all is kept from this by
+giving it no main time column.
 
 `isLargeTable`, `openingFilter`, and `newQuery` (`packages/query`) hold
 the rule, and nothing else says what large means:

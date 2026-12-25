@@ -15,6 +15,7 @@ import {
   sameFieldState,
   sameTableState,
   secretKeys,
+  settingsForEveryone,
   TABLE_EDITS,
   type TableMetadata,
   tableStateSchema,
@@ -245,12 +246,14 @@ export class FakeNovi {
     }
     if (route === "GET /api/v1/me") return ok(me(this.isAdmin));
     if (route === "GET /api/v1/settings") {
-      return ok({
-        ...DEFAULT_INSTANCE_SETTINGS,
-        reportTimeZone: this.reportTimeZone,
-        revision: 0,
-        limits: { downloadRows: 1_000_000, combineValues: 100_000 },
-      });
+      return ok(
+        settingsForEveryone({
+          ...DEFAULT_INSTANCE_SETTINGS,
+          reportTimeZone: this.reportTimeZone,
+          revision: 0,
+          limits: { downloadRows: 1_000_000, combineValues: 100_000 },
+        }),
+      );
     }
     const adminOnly = () => refuse(403, "forbidden", "Only administrators can do this.");
     if (route === "GET /api/v1/engines")

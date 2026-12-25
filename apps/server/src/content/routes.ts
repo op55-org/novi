@@ -4,6 +4,7 @@ import {
   historyRoutes,
   questionRoutes,
   searchRoutes,
+  settingsForEveryone,
   settingsRoutes,
   trashRoutes,
 } from "@novi/core";
@@ -206,7 +207,10 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.publicRoute(settingsRoutes.baseMap, async () => ({
     baseMap: await readBaseMap(services.db, services.config),
   }));
-  router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
+  router.route(settingsRoutes.get, async () =>
+    settingsForEveryone(await readSettings(services.db, limits())),
+  );
+  router.route(settingsRoutes.administer, async () => readSettings(services.db, limits()));
   router.route(settingsRoutes.update, async ({ subject, actor, body, c }) => {
     await transaction(services.db, async (tx) => {
       const at = services.clock.now();

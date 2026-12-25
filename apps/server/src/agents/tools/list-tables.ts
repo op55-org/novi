@@ -1,5 +1,5 @@
 import { listTablesInput, listTablesOutput } from "@novi/core";
-import { largeTables, tableList } from "../../datasources/metadata.ts";
+import { tableList, tableOpenings } from "../../datasources/metadata.ts";
 import { defineTool, refuse } from "../registry.ts";
 
 /** A data source's tables the person may see. */
@@ -26,7 +26,7 @@ export const listTables = defineTool({
       cursor: input.cursor,
       limit: input.limit ?? 50,
     });
-    const large = await largeTables(
+    const openings = await tableOpenings(
       context.services,
       context.checker,
       part.tables.map((table) => table.id),
@@ -39,8 +39,8 @@ export const listTables = defineTool({
       description: table.description,
       kind: table.kind,
       rowEstimate: table.rowEstimate,
-      large: large.has(table.id),
-      mainTime: table.mainTime,
+      large: openings.get(table.id)?.large ?? false,
+      mainTime: openings.get(table.id)?.mainTime ?? null,
       access: table.access.level === "query" ? ("query" as const) : ("view" as const),
       rowsLimited: table.access.rowsLimited,
     }));

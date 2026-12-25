@@ -1,4 +1,5 @@
-import { describeTableInput, describeTableOutput } from "@novi/core";
+import { describeTableInput, describeTableOutput, toRelationInfo } from "@novi/core";
+import { mainTimeColumn } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { tableWithFields } from "../../datasources/metadata.ts";
 import { dataSources } from "../../db/schema.ts";
@@ -67,10 +68,8 @@ export const describeTable = defineTool({
           kind: table.kind,
           rowEstimate: table.rowEstimate,
           large: table.large,
-          // A column an administrator chose may have left the table since.
-          mainTime: table.fields.some((field) => field.name === table.mainTime)
-            ? table.mainTime
-            : null,
+          // One a question can use, not only the one stored: a column may have gone since.
+          mainTime: mainTimeColumn(toRelationInfo(table))?.name ?? null,
           access: table.access.level === "query" ? ("query" as const) : ("view" as const),
           rowsLimited: table.access.rowsLimited,
           partitionKey: table.partitionKey,

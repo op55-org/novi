@@ -1,7 +1,11 @@
 import {
+  call,
+  col,
   DEFAULT_INSTANCE_SETTINGS,
   datasourceRoutes,
   EVERYONE_GROUP_ID,
+  type Expr,
+  lit,
   metadataRoutes,
   permissionRoutes,
   settingsRoutes,
@@ -10,7 +14,7 @@ import {
   tokenRoutes,
   toRelationInfo,
 } from "@novi/core";
-import { newQuery } from "@novi/query";
+import { mainTimeColumn, newQuery } from "@novi/query";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { auditEvents, tables } from "../src/db/schema.ts";
@@ -292,6 +296,27 @@ describe("what an agent is told of a large table", () => {
     }
   });
 
+  it("is no main time a question cannot use, whatever an administrator chose", async () => {
+    await change({ mainTime: "day" });
+    const chosen = { rowEstimate: 4_000_000_000, large: true, mainTime: "day" };
+    const unusable = { ...chosen, large: false, mainTime: null };
+    expect(await told()).toEqual(twice(chosen));
+    const given = (day: FakeTable["columns"][number]) =>
+      sync({ columns: EVENTS.columns.map((each) => (each.name === "day" ? day : each)) });
+    // Renamed in the database, and then a number.
+    for (const day of [
+      { name: "other_day", baseType: "date", temporalStorage: "date" },
+      { name: "day", baseType: "integer" },
+    ] as const) {
+      await given(day);
+      expect(await told()).toEqual(twice(unusable));
+      // What the administrator chose is kept, and holds again when the column is back.
+      expect((await events()).mainTime).toBe("day");
+    }
+    await sync();
+    expect(await told()).toEqual(twice(chosen));
+  });
+
   it("adds nothing to a query an agent asks about", async () => {
     const client = await connect(
       world.server,
@@ -320,41 +345,63 @@ describe("what an agent is told of a large table", () => {
 
 /**
  * Who is told what of a table's size, on their pages and through an agent
- * of theirs alike. Orders is seen whole by the administrator, the analyst,
- * and the viewer, and through a row policy by the seller, who is told that
- * it is large, and only where it has a main time to open on: never how
- * large.
+ * of theirs alike.
+ *
+ * | Person | Of Orders |
+ * | --- | --- |
+ * | admin, analyst | Every row, and may build questions on it |
+ * | viewer | Every row, and may only view it |
+ * | seller | The rows a policy lets them see, and may build |
+ * | clerk | The rows a policy lets them see, and may only view |
  */
 describe("a table's size, by who asks", () => {
+  let clerk: TestClient;
   beforeAll(async () => {
     // Everyone's view of the whole source lifts the seller's policy: Orders is taken from
     // Everyone, and given whole to the viewer through a group.
     const { admin, ids } = world;
     const readers = await makeGroup(admin, "Readers");
     await changePerson(admin, ids.viewer, { groupIds: [readers] });
+    const clerks = await makeGroup(admin, "Clerks");
+    clerk = await world.server.addUser(admin, {
+      email: "clerk@example.com",
+      name: "Cleo Clerk",
+      groupIds: [clerks],
+    });
     const params = { id: ids.source };
     const { revision, grants } = await admin.ok(permissionRoutes.data, { params });
-    const given = (groupId: string, level: "none" | "view") => ({
+    const given = (groupId: string, level: "none" | "view", rowPolicy?: Expr) => ({
       groupId,
       datasourceId: ids.source,
       scope: { kind: "table" as const, tableId: ids.orders },
       level,
+      ...(rowPolicy ? { rowPolicy } : {}),
     });
     await admin.ok(permissionRoutes.replaceData, {
       params,
       body: {
         revision,
-        grants: [...grants, given(EVERYONE_GROUP_ID, "none"), given(readers, "view")],
+        grants: [
+          ...grants,
+          given(EVERYONE_GROUP_ID, "none"),
+          given(readers, "view"),
+          given(clerks, "view", call("=", [col("region"), lit("EMEA")])),
+        ],
       },
     });
   });
 
   /** A number of rows that is nothing else in an answer, so finding it is finding the estimate. */
   const ROWS = 4_123_456_789;
-  type Orders = { rowEstimate: number | null; mainTime: string | null; hidden?: boolean };
+  type Orders = {
+    rowEstimate: number | null;
+    mainTime: string | null;
+    /** What an administrator hides: the time, or the table. */
+    hidden?: "time" | "table";
+  };
 
   /** Orders, with a time beside the world's own columns, as sync last read it. */
-  async function orders({ rowEstimate, mainTime, hidden = false }: Orders): Promise<void> {
+  async function orders({ rowEstimate, mainTime, hidden }: Orders): Promise<void> {
     world.server.fake.tables = shop.map((table) =>
       table.name === "orders"
         ? {
@@ -373,99 +420,122 @@ describe("a table's size, by who asks", () => {
     const read = await world.admin.ok(metadataRoutes.table, { params: { id: world.ids.orders } });
     const field = read.fields.find((each) => each.name === "placed_at");
     if (!field) throw new Error("Orders has no time.");
-    const visibility = hidden ? "hidden" : "visible";
+    const visibility = hidden === "time" ? "hidden" : "visible";
     if (field.visibility !== visibility) {
       await world.admin.ok(metadataRoutes.updateField, {
         params: { id: field.id },
         body: { expected: field, visibility },
       });
     }
+    const visible = hidden !== "table";
+    if (read.visible !== visible) {
+      await world.admin.ok(metadataRoutes.updateTable, {
+        params: { id: world.ids.orders },
+        body: { expected: read, visible },
+      });
+    }
   }
 
   const kept: Orders = { rowEstimate: ROWS, mainTime: "placed_at" };
-  type Person = "admin" | "analyst" | "viewer" | "seller";
-  it.each<{
-    who: Person;
-    what: string;
-    table: Orders;
-    told: { rowEstimate: number | null; large: boolean; opens: boolean };
-  }>([
-    ...(["admin", "analyst", "viewer"] as const).flatMap((who) => [
-      {
-        who,
-        what: "a large one with a main time",
-        table: kept,
-        told: { rowEstimate: ROWS, large: true, opens: true },
-      },
-      {
-        who,
-        what: "a large one with none",
-        table: { ...kept, mainTime: null },
-        told: { rowEstimate: ROWS, large: true, opens: false },
-      },
-      {
-        who,
-        what: "one a row short of large",
-        table: { ...kept, rowEstimate: 9_999_999 },
-        told: { rowEstimate: 9_999_999, large: false, opens: false },
-      },
-    ]),
+  type Person = "admin" | "analyst" | "viewer" | "seller" | "clerk";
+  const PEOPLE: Person[] = ["admin", "analyst", "viewer", "seller", "clerk"];
+  const clientOf = (who: Person) => (who === "clerk" ? clerk : world[who]);
+  /** What a person is told: how many rows there are, that the table is large, both, or neither. */
+  type Told = "rows, large" | "rows" | "large" | "";
+  const inOrder = (...told: [Told, Told, Told, Told, Told]) =>
+    Object.fromEntries(PEOPLE.map((who, at) => [who, told[at]])) as Record<Person, Told>;
+
+  it.each<{ what: string; table: Orders; told: Record<Person, Told> }>([
     {
-      who: "seller",
       what: "a large one with a main time",
       table: kept,
-      told: { rowEstimate: null, large: true, opens: true },
+      //            admin          analyst        viewer  seller   clerk
+      told: inOrder("rows, large", "rows, large", "rows", "large", ""),
     },
     {
-      who: "seller",
       what: "a large one with none",
       table: { ...kept, mainTime: null },
-      told: { rowEstimate: null, large: false, opens: false },
+      told: inOrder("rows", "rows", "rows", "", ""),
     },
     {
-      who: "seller",
       what: "a large one whose main time is hidden",
-      table: { ...kept, hidden: true },
-      told: { rowEstimate: null, large: false, opens: false },
+      table: { ...kept, hidden: "time" },
+      told: inOrder("rows", "rows", "rows", "", ""),
     },
     {
-      who: "seller",
+      what: "a large one that is hidden itself",
+      table: { ...kept, hidden: "table" },
+      told: inOrder("rows", "rows", "rows", "", ""),
+    },
+    {
       what: "one a row short of large",
       table: { ...kept, rowEstimate: 9_999_999 },
-      told: { rowEstimate: null, large: false, opens: false },
+      told: inOrder("rows", "rows", "rows", "", ""),
     },
     {
-      who: "seller",
       what: "one whose engine gives no estimate",
       table: { ...kept, rowEstimate: null },
-      told: { rowEstimate: null, large: false, opens: false },
+      told: inOrder("", "", "", "", ""),
     },
-  ])("$who, of $what", async ({ who, table, told }) => {
+  ])("of $what", async ({ table, told }) => {
     await orders(table);
-    const client = world[who];
-    const read = await client.ok(metadataRoutes.table, { params: { id: world.ids.orders } });
-    const { tables: named } = await client.ok(metadataRoutes.tableFields, {
-      params: { id: world.ids.source },
-      body: { tables: [{ schema: "public", name: "orders" }] },
-    });
-    for (const each of [read, ...named]) {
-      const source = { type: "table" as const, schema: "public", table: "orders" };
-      const opened = newQuery(world.ids.source, source, {
-        metadata: { table: () => toRelationInfo(each) },
-        opening: DEFAULT_INSTANCE_SETTINGS,
+    const said: Partial<Record<Person, Told>> = {};
+    for (const who of PEOPLE) {
+      const client = clientOf(who);
+      const read = await client.ok(metadataRoutes.table, { params: { id: world.ids.orders } });
+      const { tables: named } = await client.ok(metadataRoutes.tableFields, {
+        params: { id: world.ids.source },
+        body: { tables: [{ schema: "public", name: "orders" }] },
       });
-      expect({
-        rowEstimate: each.rowEstimate,
-        large: each.large,
-        opens: opened.stages[0]?.filters !== undefined,
-      }).toEqual(told);
+      const { rowEstimate, large, access } = read;
+      expect([who, rowEstimate]).toEqual([who, access.rowsLimited ? null : table.rowEstimate]);
+      expect([who, access]).toEqual([
+        who,
+        {
+          level: who === "viewer" || who === "clerk" ? "view" : "query",
+          rowsLimited: who === "seller" || who === "clerk",
+        },
+      ]);
+      // A question they start on it opens on a period exactly where they are told it is large.
+      for (const each of [read, ...named]) {
+        const opened = newQuery(
+          world.ids.source,
+          { type: "table", schema: "public", table: "orders" },
+          {
+            metadata: { table: () => toRelationInfo(each) },
+            opening: DEFAULT_INSTANCE_SETTINGS,
+          },
+        );
+        expect([who, each.large, each.rowEstimate]).toEqual([who, large, rowEstimate]);
+        expect([who, opened.stages[0]?.filters !== undefined]).toEqual([who, large]);
+      }
+      expect(named).toHaveLength(1);
+      // An agent of theirs is told the same by both tools, and a main time only where one is usable.
+      const mainTime = mainTimeColumn(toRelationInfo(read))?.name ?? null;
+      const same = { rowEstimate, large, mainTime, rowsLimited: access.rowsLimited };
+      const agent = await toldToAgent(client, world.ids.orders, "orders");
+      expect([who, ...agent.told]).toEqual([who, same, same]);
+      said[who] = [rowEstimate === null ? null : "rows", large ? "large" : null]
+        .filter(Boolean)
+        .join(", ") as Told;
     }
-    expect(named).toHaveLength(1);
-    // An agent of theirs is told as much of its size as their page, by both tools.
-    const { rowEstimate, large, mainTime, access } = read;
-    const same = { rowEstimate, large, mainTime, rowsLimited: access.rowsLimited };
-    expect((await toldToAgent(client, world.ids.orders, "orders")).told).toEqual([same, same]);
-    expect(access.rowsLimited).toBe(who === "seller");
+    expect(said).toEqual(told);
+  });
+
+  it("is not told by the setting either, which only administrators read", async () => {
+    for (const who of PEOPLE) {
+      const client = clientOf(who);
+      const read = await client.ok(settingsRoutes.get, {});
+      expect([who, read]).not.toHaveProperty("1.largeTableRows");
+      // What opens a large table for them is.
+      expect(read.largeTablePeriod).toEqual(DEFAULT_INSTANCE_SETTINGS.largeTablePeriod);
+      if (who === "admin") continue;
+      await client.fails(settingsRoutes.administer, {}, "forbidden");
+    }
+    expect((await world.server.client().call(settingsRoutes.administer, {})).status).toBe(401);
+    expect(await world.admin.ok(settingsRoutes.administer, {})).toMatchObject({
+      largeTableRows: DEFAULT_INSTANCE_SETTINGS.largeTableRows,
+    });
   });
 
   it("is nothing but that one word to someone under a row policy, by any way they can ask", async () => {
@@ -509,8 +579,10 @@ describe("a table's size, by who asks", () => {
     await orders(kept);
     /** What their page says, and each tool of an agent of theirs; one answer, being the same. */
     const read = async (who: Person) => {
-      const page = await world[who].ok(metadataRoutes.table, { params: { id: world.ids.orders } });
-      const { told } = await toldToAgent(world[who], world.ids.orders, "orders");
+      const page = await clientOf(who).ok(metadataRoutes.table, {
+        params: { id: world.ids.orders },
+      });
+      const { told } = await toldToAgent(clientOf(who), world.ids.orders, "orders");
       expect(told.map((each) => each.large)).toEqual([page.large, page.large]);
       return page.large;
     };
