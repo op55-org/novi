@@ -13,25 +13,32 @@ visualization**.
 | **Split by** | Draw a series for each value of a grouping. |
 | **Stacking** | Pile the series: **Stacked**, or **Stacked to 100%** to compare shares. |
 | **Missing periods** | Say what a month without rows means: **Leave a gap**, **Show as zero**, or **Connect across**. |
-| **Goal line**, **Goal label** | Draw a line across the chart at a value. With several measures, **Goal for** says whose scale it is on. |
+| **Goal line**, **Goal label** | Draw a line across the chart at a value. With several measures, **Goal for** says whose scale it is on: the first one's, until you choose. |
 | **Order** | Put the largest bar first. |
+| **X axis title**, **Y axis title** | Name an axis. Clear it for none. |
 | **Y axis scale** | Choose **Logarithmic** when values span many powers of ten. |
-| **Axis**, for each series | Measure it on the **Left**, on the **Right**, or on **Its own** scale. |
+| **Axis**, for each measure of a line or a combo | Measure it on the **Left**, on the **Right**, or on **Its own** scale, drawn further to the right. |
 | **Show values** | Write each value on the chart. |
 | **Legend** | Place it above, below, or beside, or leave it out. |
 
 Measures of very different sizes get separate axes by themselves, where
-the largest value of one is at least ten times the other's. Once you choose
-an **Axis** for one, those without a choice go on the left. If an axis does
-not fit, a notice under the chart says so.
+the largest value of one is at least ten times the other's. Revenue in
+millions, orders in thousands, and a conversion rate can each have a scale
+on one chart.
+
+- Once you choose an **Axis** for one measure, those without a choice go on
+  the left. Put every choice back to automatic, and the chart decides again.
+- The series of a measure split by a grouping share one scale.
+- If an axis does not fit, a notice under the chart names it. To read its
+  values, focus the chart and press `i`.
 
 ## Tables
 
 | Setting | Use it to |
 | --- | --- |
-| **Columns, in order** | Move, add, or take out columns. |
+| **Columns, in order** | Add or take out columns, and move them: drag one, or use its arrows. |
 | **Format and colors** | Write a column as currency or a percentage, and color its cells from given values up. |
-| **Group rows by** | Fold the rows under up to four columns, each group with its count. |
+| **Group rows by** | Fold the rows under up to four columns. Each group says how many rows it holds, and its totals while **Totals row** is on. Open one with its arrow, or with Enter. |
 | **Totals row** | Add up the columns that can be: counts, sums, amounts. |
 
 In a table itself, choose a heading to sort. Its menu pins, hides, and
@@ -41,13 +48,17 @@ moves the column.
 
 Two groupings make one. The grouping with fewer values goes across, unless
 **Rows** and **Columns** say otherwise. **Totals** shows row and column
-totals, for values that add up. Up to 64 values go across. Totals count the
-ones left out too, so filter to bring those into view.
+totals, for values that add up. Up to 64 values go across, in the database's
+own order. Totals count the ones left out too, so filter to bring those into
+view.
 
-A cell with no records is blank. So is one whose value cannot be worked
-out from parts, such as an average of averages. **Missing values** writes
-a word where there are records but no value. With text, or yes and no, in
-its cells, a pivot shows only the rows the question returned.
+| A cell | Means |
+| --- | --- |
+| Blank | No records there, or a value that cannot be worked out from parts, such as an average of averages. |
+| The words given for **Missing values**, in the settings of its column | There are records, but no value. |
+
+With text, or yes and no, in its cells, a pivot shows only the rows the
+question returned.
 
 ## Others
 
@@ -60,12 +71,20 @@ its cells, a pivot shows only the rows the question returned.
 | **Waterfall** | **First step is a starting balance** | Start from a balance, not from zero. |
 | **Histogram** | **Height** | Sum a measure for each bin. Unset, it counts rows. |
 | **Map of points** | **Point size**, **Color by** | Show a measure at each place. |
-| **Map of points** | **Street map** | Show streets under the points, where an administrator [set a service up](../admin/settings.md#street-maps). |
+| **Map of points** | **Street map** | Show streets under the points. On, where an administrator [set a service up](../admin/settings.md#street-maps). Off gives country outlines. |
 
 ## Move around a street map
 
 Drag to pan. Hold Control, or Command on a Mac, and scroll to zoom; the
-wheel alone scrolls the page. With the keyboard, focus the map: `+` and `-`
-zoom, Shift with an arrow pans, and `0` goes back to the start.
-With points further than 80° north or south, in downloaded pictures, and
-when the service does not answer, the map shows country outlines instead.
+wheel alone scrolls the page. The map's buttons zoom too: on a small card,
+choose **Expand** to see them. Zooming out stops at the whole world. With the
+keyboard, focus the map: `+` and `-` zoom, Shift with an arrow pans, and `0`
+goes back to the start.
+
+Country outlines stand in for streets:
+
+- When a point lies further than 80° north or south.
+- In downloaded pictures, always.
+- When the service does not answer. A notice says so. Open the page again to
+  try again.
+- When the card has no room for the service's credit. Make the card larger.

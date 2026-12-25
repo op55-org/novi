@@ -6,11 +6,11 @@ worked out.
 | It says | It means |
 | --- | --- |
 | A number of rows | All of the answer is here. |
-| Showing the first 2,000 rows. | There are more. Scroll a table for the rest, or [download it](download.md). Better: summarize or filter. |
+| "Showing the first 2,000 rows", or "2,000 of about 30,000 rows, in no particular order" | There are more. A [table](#large-tables) usually reads on, and a [download](download.md) has them. Better: summarize or filter. |
 | **Ran 5 minutes ago** | The database answered this then. |
 | **From the cache, computed 5 minutes ago** | Someone asked the same shortly before, and this is that answer. Data sources keep answers only where an administrator [set how long](../../running.md#with-postgresql). **Refresh** asks the database again. |
 | Data as of a time | The data is a copy, taken then. [Synced sources](../admin/data-sources.md#synced-sources) work so. |
-| **Stopped: this answer is from before your last change.** | You stopped the run. **Run** starts it again. |
+| **Stopped: this answer is from before your last change.** | You stopped the run. The older answer is dimmed and takes no clicks. **Run** starts it again. |
 
 ## While it runs
 
@@ -18,22 +18,40 @@ A question that is waiting says what for: **Waiting for other questions to
 finish** is a queue in Novi, **Running in the database** is the database at
 work. **Cancel** stops both.
 
+Stopping a question that had no answer yet leaves none, with **Run** in its
+place.
+
 ## Limits
 
 | What | Limit |
 | --- | --- |
-| Rows on the page | 2,000. A **Row limit** of the question's own raises it, up to 10,000. |
-| Time in the database | 5 minutes, unless whoever runs Novi [set another](../reference/settings.md) |
-| One person's questions at once | 4. The rest wait their turn. |
+| Rows not summarized | The first 2,000, or as many as the question's own **Row limit** says, up to 10,000 |
+| Groups, and answers of SQL | Up to 10,000 |
+| Size of an answer | 64 MB. A longer one is cut, and says so. |
+| Time in the database | 5 minutes |
+| One person's questions at once | 4 on each server. The rest wait their turn, and one that has waited too long says to try again. |
 
-A chart drawn from the first 2,000 rows of many shows only those. The
-notice under it says so. Group by something with fewer values, or filter.
+Whoever runs Novi can change the size and the time
+([the settings](../reference/settings.md)).
+
+A chart drawn from the first rows of many shows only those. The notice
+under it says so. Group by something with fewer values, or filter.
 
 ## Large tables
 
-A table, and a pivot, read on as you scroll, however many rows there are.
-Sorting by a heading and **Totals row** then work over every row, in the
-database. A question [over two data sources](more-data.md#two-data-sources-in-one-question)
-does not read on: it shows what its row limit gives.
+A table, and a pivot, read on as you scroll, past the rows the answer came
+with. Sorting by a heading and **Totals row** then work over every row, in
+the database. The line under it, "Opened" and a time, says when you began to
+read. **Refresh** starts again, with rows added since and new columns
+across.
+
+Reading on needs an order to follow, so some tables stop, and say why:
+
+| The table | Do |
+| --- | --- |
+| Has rows in no particular order | Choose a heading to sort by. |
+| Has a **Row limit** of the question's own, and no sort | Sort the question, or take the limit away. |
+| Has many rows that are alike in all it is sorted by | Add a column that tells them apart, or summarize. |
+| Is of a question [over two data sources](more-data.md#two-data-sources-in-one-question), or in a language other than SQL | Nothing: it shows its first rows. Filter to see others. |
 
 To copy a cell, focus it and press Control+C, or Command+C on a Mac.

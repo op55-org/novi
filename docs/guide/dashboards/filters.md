@@ -26,10 +26,11 @@ A filter sits above the cards and narrows every card it is connected to.
 | **Name** | What it is called above the cards. |
 | **Condition** | How it compares: is, is not, contains, between, and more, by the kind of filter. |
 | **Several values** | People may choose more than one. |
-| **Default** | What it holds when the dashboard opens. |
-| **Required** | It always has a value. Without one, its cards wait and say so. |
+| **Default** | What it holds when the dashboard opens. People can change it. |
+| **Required** | Its cards wait until it has a value, and say so. Give it a **Default** too, or the dashboard opens with cards that wait. |
 | **Questions** | The column it filters on each card. |
 | **Move earlier**, **Move later** | Its place among the filters. |
+| **Remove filter** | Takes it away from every card. **Undo** brings it back until you save. |
 
 **No matching column** beside a question means nothing in it fits the
 filter. That card shows the same whatever is chosen.
@@ -42,5 +43,6 @@ filter. That card shows the same whatever is chosen.
   on its own columns. The filter does not reach into the question below.
 - **Two ways to the same column are yours to choose between.** An order's
   billing and shipping address both lead to a city.
-- **A filter is not a lock.** Anyone who opens the dashboard can clear it.
-  To keep rows from someone, use [row policies](../admin/permissions.md#limit-the-rows).
+- **A filter is not a lock.** Anyone who opens the dashboard can change it,
+  **Required** or not, and see the other rows. To keep rows from someone,
+  [limit the rows](../admin/permissions.md#limit-the-rows) of their group.

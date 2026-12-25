@@ -23,4 +23,5 @@ not know which rows its numbers came from. [Build on it](questions-on-questions.
 and the new question's values open as any other's do.
 
 You can look into a value where you may build questions on the data. Where
-you may only see saved questions, a click does nothing.
+you may only see saved questions, a click opens none of these. On a
+dashboard it can still filter the page.

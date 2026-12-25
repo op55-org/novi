@@ -1,7 +1,7 @@
 # Write a question in SQL
 
-Choose **New**, then **SQL query**. It is there if you may write SQL on a
-data source.
+Choose **New**, then **SQL query**. It is there if you
+[may write SQL](../admin/permissions.md#sql) on a data source.
 
 1. Choose the **Data source**.
 2. Write the query. Names of tables and columns are completed as you type.
@@ -13,16 +13,18 @@ data source.
    any other.
 
 ```sql
-SELECT status, count(*) AS orders, sum(total) AS revenue
+SELECT channel, count(*) AS orders, sum(total) AS revenue
 FROM orders
-GROUP BY status
+WHERE status = 'Completed'
+GROUP BY channel
 ORDER BY revenue DESC
 ```
 
 ## What it may hold
 
-- One statement, in the data source's own SQL. Any function the database
-  has is yours, and the tables Novi's account may read.
+- One statement, in the data source's own SQL: the tables and functions that
+  Novi's account there may use. Some engines are held to less: a DuckDB or
+  SQLite source reads no other file, whatever the function.
 - Reading only. A statement that writes is refused
   ([how, for each engine](../reference/engines.md#how-each-is-kept-to-reading-and-stopped)).
 - Where a source takes more than one language, **Language** chooses: InfluxDB
@@ -45,7 +47,10 @@ editor, press Escape and then Tab.
 
 ## Who sees what
 
-To write SQL on a data source, a person needs that right on all of it, with
-no row policy: SQL can read any table there. Others who may see the
-question see its answer, and its SQL under **More**, then **View the
-SQL**.
+SQL can read any table of its data source, so both writing it and seeing the
+answer need access to the whole source, with no limit on rows
+([the rule](../admin/permissions.md#sql)). Someone who sees the answer but
+may not change it can read the query: **More**, then **View the SQL**.
+
+[Who can open it](../share/who-sees-what.md) follows its collection, as for
+any question.

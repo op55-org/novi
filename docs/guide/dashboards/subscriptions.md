@@ -12,13 +12,16 @@ recipient would see it. It works once an administrator has
 4. For a dashboard with tabs, choose which one to send.
 5. Keep **Send to me**, or choose others under **People and groups**, if you
    may edit the collection.
-6. For a question, **Attach all rows as CSV** adds the rows as a file.
+6. For a question, **Attach all rows as CSV** adds the rows as a file, up to
+   [5 MB](../../running.md#times-outages-and-limits). Whoever a recipient
+   passes it on to sees all of it.
 7. Choose **Subscribe**.
 
 What arrives has the charts as pictures, the first rows of each table, and
-a link to the page in Novi. Each person gets the data they may see, so two
-people may get different numbers. Nothing is sent to someone who may see
-none of it.
+a link to the page in Novi. Each person gets the data
+[they may see](../share/who-sees-what.md), so two people may get different
+numbers. Nothing is sent to someone who may see none of it, who is
+deactivated, or who has never signed in with their address.
 
 ## Change or stop it
 

@@ -1,13 +1,17 @@
 # Add variables to a query
 
-Write `{{status}}` in a query and a control named Status appears above the
-answer. Its settings are under **Variables**, beside the editor.
+Write `{{discount}}` in a query and a control named Discount appears above
+the answer. Its settings are under **Variables**, beside the editor. The
+editor marks what it reads as a variable. One inside quotes or a comment is
+not marked, and is sent as text: write `= {{status}}`, never
+`= '{{status}}'`.
 
 ```sql
 SELECT channel, sum(total) AS revenue
 FROM orders
-WHERE {{created}}
-  [[AND status = {{status}}]]
+WHERE status = 'Completed'
+  AND {{created}}
+  [[AND discount > {{discount}}]]
 GROUP BY channel
 ```
 
@@ -25,11 +29,14 @@ condition lets every row through.
 ## Leave a part out
 
 Put double square brackets around what should go when its variable is
-empty. `[[AND status = {{status}}]]` is dropped until someone chooses a
-status.
+empty. `[[AND discount > {{discount}}]]` is dropped until someone gives a
+discount.
 
-For a nested list with a variable in it, leave a blank between the
-brackets, so that it is not read as such a part: `[ [{{a}}, 2] ]`.
+- A part with several variables is kept only when every one has a value.
+- Double brackets with no variable between them are the query's own, and
+  stay. The editor marks the ones it reads as such a part.
+- For a nested list with a variable in it, leave a blank between the
+  brackets, so that it is not read as one: `[ [{{a}}, 2] ]`.
 
 ## Settings
 

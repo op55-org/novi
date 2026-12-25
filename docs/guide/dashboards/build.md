@@ -3,12 +3,17 @@
 A dashboard is a page of cards, each a question's answer, text, a heading,
 or a link.
 
-1. Choose **New**, then **Dashboard**. Name it and choose its collection.
-2. Choose **Add a question**, check the ones you want, and choose **Add**.
+1. Choose **New**, then **Dashboard**. Name it, choose its collection, and
+   choose **Create dashboard**. It is there from now on, empty.
+2. Choose **Add a question** and check the ones you want. Those you opened
+   lately come first. Type to search by name. The button then says how many
+   it adds: **Add 2**.
 3. Drag a card by its title to move it, and by its corner to resize it. The
    others make room.
-4. Choose **Save**. Until then nobody sees your changes, and **Discard**
-   drops them.
+4. Choose **Save**. Until then nobody sees the cards, and **Discard** drops
+   them.
+
+[Who can open it, and what each of them sees](../share/who-sees-what.md).
 
 To change it later, choose **Edit**. **Undo** and **Redo** work through
 every change since.
@@ -27,7 +32,7 @@ every change since.
 | **Tab** | Another page of cards, under the same filters. |
 
 A question can also be sent here from its own page: **More**, then **Add to
-dashboard**.
+dashboard**. The dashboard opens with it on a card, for you to **Save**.
 
 ## Change a card
 
