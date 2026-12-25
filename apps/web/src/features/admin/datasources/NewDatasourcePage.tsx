@@ -2,6 +2,7 @@ import type { Engine } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { type ReactNode, useRef } from "react";
+import { keptRead } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Badge,
@@ -28,6 +29,7 @@ import { enginesQuery, isForbidden } from "./data.ts";
 export function NewDatasourcePage() {
   const search: { engine?: string | undefined } = useSearch({ strict: false });
   const engines = useQuery(enginesQuery());
+  const kept = keptRead(engines);
   const chosen = engines.data?.engines.find(
     (engine) => !engine.synced?.managedFiles && engine.id === search.engine,
   );
@@ -42,9 +44,9 @@ export function NewDatasourcePage() {
   ];
 
   return (
-    <AdminDataPage title={title} crumbs={crumbs}>
+    <AdminDataPage title={title} crumbs={crumbs} unread={kept.unread}>
       <PageHeader title={chosen ? <WithStatus engine={chosen}>{title}</WithStatus> : title} />
-      {engines.isPending ? (
+      {kept.state === "pending" ? (
         <Loading label={t("Loading the kinds of database")}>
           <div className="app-list-skeleton ds-engines">
             {Array.from({ length: 4 }, (_, index) => (
@@ -54,20 +56,20 @@ export function NewDatasourcePage() {
             ))}
           </div>
         </Loading>
-      ) : engines.isError ? (
-        isForbidden(engines.error) ? (
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
           <DataNoAccess />
         ) : (
           <ErrorState
             title={t("Novi could not load the kinds of database it connects to")}
-            error={engines.error}
-            onRetry={() => void engines.refetch()}
-            retrying={engines.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
           />
         )
       ) : search.engine === undefined ? (
         <EnginePicker
-          engines={engines.data.engines.filter((engine) => !engine.synced?.managedFiles)}
+          engines={kept.data.engines.filter((engine) => !engine.synced?.managedFiles)}
         />
       ) : chosen === undefined ? (
         <EmptyState

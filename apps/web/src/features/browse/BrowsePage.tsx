@@ -7,7 +7,7 @@ import {
 } from "@novi/core";
 import { tableNames } from "@novi/query";
 import { useState } from "react";
-import { type ListParts, searchWords, useListsParts, useMe } from "../../api/index.ts";
+import { keptRead, type ListParts, searchWords, useListsParts, useMe } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
@@ -40,19 +40,20 @@ type Tables = ListParts<TableSummary, RouteResponse<typeof metadataRoutes.tableL
 export function BrowsePage() {
   const me = useMe();
   const datasources = useDatasources();
+  const kept = keptRead(datasources);
   const sources = datasources.data?.datasources ?? [];
   return (
-    <Page title={t("Browse data")}>
+    <Page title={t("Browse data")} unread={kept.unread}>
       <PageHeader title={t("Browse data")} />
-      {datasources.isPending ? (
+      {kept.state === "pending" ? (
         <Loading label={t("Loading your data")}>
           <SkeletonText lines={6} />
         </Loading>
-      ) : datasources.isError ? (
+      ) : kept.state === "lost" ? (
         <ErrorState
           title={t("Novi could not list your data")}
-          error={datasources.error}
-          onRetry={() => void datasources.refetch()}
+          error={kept.error}
+          onRetry={kept.retry}
           headingLevel={2}
         />
       ) : sources.length === 0 ? (

@@ -49,7 +49,7 @@ export function statusWords(user: UserDetail): string {
 /** Everyone, searchable, a part at a time; inviting someone; and each person's actions. */
 export function PeoplePage() {
   const [search, setSearch] = useState("");
-  const list = usePeople(search);
+  const list = usePeople(search, { keep: true });
   const [inviting, setInviting] = useState(false);
   const invite = (
     <Button variant="primary" icon={<UserPlus />} onClick={() => setInviting(true)}>
@@ -58,7 +58,7 @@ export function PeoplePage() {
   );
   const forbidden = isForbidden(list.firstError) && list.total === undefined;
   return (
-    <AdminScreen area="people" title={t("People")} crumbs={[t("People")]}>
+    <AdminScreen area="people" title={t("People")} crumbs={[t("People")]} unread={list.unread}>
       <PageHeader title={t("People")} actions={forbidden ? undefined : invite} />
       {forbidden ? (
         <NoAccess what={t("people")} />

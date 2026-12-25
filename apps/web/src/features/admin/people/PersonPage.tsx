@@ -12,7 +12,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
-import { apiQuery, call, useMe } from "../../../api/index.ts";
+import { allUnread, apiQuery, call, keptRead, useMe } from "../../../api/index.ts";
 import { keepFieldChangesSince } from "../../../app/drafts.ts";
 import {
   ConflictDialog,
@@ -67,6 +67,8 @@ export function PersonPage() {
   const { id = "" }: { id?: string } = useParams({ strict: false });
   const person = useQuery(personQuery(id));
   const groups = useQuery(groupsQuery());
+  const kept = keptRead(person);
+  const keptGroups = keptRead(groups);
   const title = person.data?.name ?? t("Person");
   const crumbs = [
     <Link key="people" to="/admin/people" quiet>
@@ -76,7 +78,7 @@ export function PersonPage() {
   ];
 
   let body: ReactNode;
-  if (person.isPending || (person.data && groups.isPending)) {
+  if (kept.state === "pending" || (kept.state === "shown" && keptGroups.state === "pending")) {
     body = (
       <Loading label={t("Loading this person")}>
         <Skeleton width={240} height={28} />
@@ -84,7 +86,7 @@ export function PersonPage() {
         <SkeletonText lines={6} />
       </Loading>
     );
-  } else if (person.data === undefined || groups.data === undefined) {
+  } else if (kept.state === "lost" || keptGroups.state !== "shown") {
     const error = person.error ?? groups.error;
     body = isForbidden(error) ? (
       <EmptyState title={t("You don't have access to people")} headingLevel={1} />
@@ -111,16 +113,22 @@ export function PersonPage() {
         headingLevel={1}
       />
     );
-  } else if (person.data && groups.data) {
+  } else {
     body = (
       <>
-        <PersonHeader person={person.data} />
-        <PersonForm key={person.data.id} person={person.data} groups={groups.data.groups} />
+        <PersonHeader person={kept.data} />
+        <PersonForm key={kept.data.id} person={kept.data} groups={keptGroups.data.groups} />
       </>
     );
   }
   return (
-    <AdminScreen area="people" title={title} crumbs={crumbs} width="narrow">
+    <AdminScreen
+      area="people"
+      title={title}
+      crumbs={crumbs}
+      width="narrow"
+      unread={allUnread(kept.unread, keptGroups.unread)}
+    >
       {body}
     </AdminScreen>
   );

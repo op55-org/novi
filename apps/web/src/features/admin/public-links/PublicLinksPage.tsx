@@ -1,7 +1,7 @@
 import { type PublicSettings, publicSettingsSchema, publicLinkRoutes as routes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { apiKey, apiQuery, call } from "../../../api/index.ts";
+import { apiKey, apiQuery, call, keptRead } from "../../../api/index.ts";
 import { useSubmit } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -20,24 +20,30 @@ import { AdminScreen } from "../people/AdminScreen.tsx";
 
 /** Installation-wide publication settings and the addresses they govern. */
 export function PublicLinksPage() {
-  const read = useQuery(apiQuery(routes.settings));
+  const kept = keptRead(useQuery(apiQuery(routes.settings)));
   return (
-    <AdminScreen area="public-links" title={t("Public links")} crumbs={[t("Public links")]}>
+    <AdminScreen
+      area="public-links"
+      title={t("Public links")}
+      crumbs={[t("Public links")]}
+      unread={kept.unread}
+    >
       <PageHeader title={t("Public links")} />
-      {read.isPending ? (
+      {kept.state === "pending" ? (
         <Loading label={t("Loading settings")}>
           <SkeletonText lines={3} />
         </Loading>
-      ) : read.data ? (
+      ) : kept.state === "shown" ? (
         <>
-          <Settings saved={read.data} />
-          {read.data.enabled ? <PublicLinks /> : null}
+          <Settings saved={kept.data} />
+          {kept.data.enabled ? <PublicLinks /> : null}
         </>
       ) : (
         <ErrorState
           title={t("Could not load public links")}
-          error={read.error}
-          onRetry={() => void read.refetch()}
+          error={kept.error}
+          onRetry={kept.retry}
+          retrying={kept.retrying}
         />
       )}
     </AdminScreen>

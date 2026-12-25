@@ -1,10 +1,11 @@
 import "../people/people.css";
 import "./groups.css";
-import type { GroupDetail } from "@novi/core";
+import type { GroupDetail, groupRoutes, RouteResponse } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, UserPlus, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { allUnread, type KeptRead, keptRead } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -42,7 +43,13 @@ import { AddPeopleDialog, GroupNameDialog, RemoveGroupDialog } from "./dialogs.t
 export function GroupPage() {
   const { id = "" }: { id?: string } = useParams({ strict: false });
   const groups = useQuery(groupsQuery());
+  const kept = keptRead(groups);
   const group = groups.data?.groups.find((candidate) => candidate.id === id);
+  const members = useQuery({
+    ...groupMembersQuery(id),
+    enabled: group?.canManageMembers ?? false,
+  });
+  const keptMembers = keptRead(members);
   const title = group?.name ?? t("Group");
   const crumbs = [
     <Link key="groups" to="/admin/groups" quiet>
@@ -51,20 +58,25 @@ export function GroupPage() {
     title,
   ];
   return (
-    <AdminScreen area="groups" title={title} crumbs={crumbs}>
-      {groups.isPending ? (
+    <AdminScreen
+      area="groups"
+      title={title}
+      crumbs={crumbs}
+      unread={allUnread(kept.unread, keptMembers.unread)}
+    >
+      {kept.state === "pending" ? (
         <Loading label={t("Loading the group")}>
           <Skeleton width={240} height={28} />
         </Loading>
-      ) : groups.data === undefined ? (
-        isForbidden(groups.error) ? (
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
           <EmptyState title={t("You don't have access to groups")} headingLevel={1} />
         ) : (
           <ErrorState
             title={t("Novi could not load this group")}
-            error={groups.error}
-            onRetry={() => void groups.refetch()}
-            retrying={groups.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
             headingLevel={1}
           />
         )
@@ -80,19 +92,23 @@ export function GroupPage() {
           headingLevel={1}
         />
       ) : (
-        <GroupView key={group.id} group={group} />
+        <GroupView key={group.id} group={group} members={keptMembers} />
       )}
     </AdminScreen>
   );
 }
 
-function GroupView({ group }: { group: GroupDetail }) {
+function GroupView({
+  group,
+  members,
+}: {
+  group: GroupDetail;
+  /** Its members as read; read only where the person may change them. */
+  members: KeptRead<RouteResponse<typeof groupRoutes.members>>;
+}) {
   const navigate = useNavigate();
-  const members = useQuery({
-    ...groupMembersQuery(group.id),
-    enabled: group.canManageMembers,
-  });
-  const list = useMemo(() => membersOf(members.data?.members ?? []), [members.data]);
+  const held = members.state === "shown" ? members.data.members : undefined;
+  const list = useMemo(() => membersOf(held ?? []), [held]);
   const [dialog, setDialog] = useState<"add" | "rename" | "remove" | null>(null);
   const setOpen = (which: "add" | "rename" | "remove") => (open: boolean) =>
     setDialog(open ? which : null);
@@ -148,14 +164,14 @@ function GroupView({ group }: { group: GroupDetail }) {
           }
           size="compact"
         />
-      ) : members.isPending ? (
+      ) : members.state === "pending" ? (
         <ListSkeleton label={t("Loading members")} />
-      ) : members.data === undefined ? (
+      ) : members.state === "lost" ? (
         <ErrorState
           title={t("Novi could not load the members")}
           error={members.error}
-          onRetry={() => void members.refetch()}
-          retrying={members.isRefetching}
+          onRetry={members.retry}
+          retrying={members.retrying}
         />
       ) : list.length === 0 ? (
         <EmptyState title={t("No one is in {group} yet", { group: group.name })} size="compact" />

@@ -22,7 +22,15 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { apiQuery, call, useListParts, useTables } from "../../../api/index.ts";
+import {
+  allUnread,
+  apiQuery,
+  call,
+  type KeptRead,
+  keptRead,
+  useListParts,
+  useTables,
+} from "../../../api/index.ts";
 import { useLeaveSignal } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
@@ -77,21 +85,32 @@ import {
 export function DataPermissionsPage() {
   const search: { source?: string } = useSearch({ strict: false });
   const sources = useQuery(apiQuery(datasourceRoutes.list));
+  const kept = keptRead(sources);
   const list = sources.data?.datasources ?? [];
   const chosen = list.find((source) => source.id === search.source) ?? list[0];
+  const permissions = keptRead(
+    useQuery({
+      ...apiQuery(permissionRoutes.data, { params: { id: chosen?.id ?? "" } }),
+      enabled: chosen !== undefined,
+    }),
+  );
   return (
-    <PermissionsScreen view="data" actions={<UploadPermissions />}>
-      {sources.isPending ? (
+    <PermissionsScreen
+      view="data"
+      actions={<UploadPermissions />}
+      unread={allUnread(kept.unread, permissions.unread)}
+    >
+      {kept.state === "pending" ? (
         <ListSkeleton label={t("Loading data sources")} />
-      ) : sources.data === undefined ? (
-        isForbidden(sources.error) ? (
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
           <EmptyState title={t("You don't have access to permissions")} />
         ) : (
           <ErrorState
             title={t("Novi could not load the data sources")}
-            error={sources.error}
-            onRetry={() => void sources.refetch()}
-            retrying={sources.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
           />
         )
       ) : chosen === undefined ? (
@@ -104,7 +123,12 @@ export function DataPermissionsPage() {
           }
         />
       ) : (
-        <SourcePermissions key={chosen.id} source={chosen} sources={list} />
+        <SourcePermissions
+          key={chosen.id}
+          source={chosen}
+          sources={list}
+          permissions={permissions}
+        />
       )}
     </PermissionsScreen>
   );
@@ -114,21 +138,22 @@ export function DataPermissionsPage() {
 function SourcePermissions({
   source,
   sources,
+  permissions,
 }: {
   source: DatasourceSummary;
   sources: readonly DatasourceSummary[];
+  permissions: KeptRead<DataPermissions>;
 }) {
-  const permissions = useQuery(apiQuery(permissionRoutes.data, { params: { id: source.id } }));
-  if (permissions.isPending) {
+  if (permissions.state === "pending") {
     return <ListSkeleton label={t("Loading permissions")} />;
   }
-  if (permissions.data === undefined) {
+  if (permissions.state === "lost") {
     return (
       <ErrorState
         title={t("Novi could not load the permissions on {source}", { source: source.name })}
         error={permissions.error}
-        onRetry={() => void permissions.refetch()}
-        retrying={permissions.isRefetching}
+        onRetry={permissions.retry}
+        retrying={permissions.retrying}
       />
     );
   }

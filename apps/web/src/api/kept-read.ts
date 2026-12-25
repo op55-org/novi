@@ -10,13 +10,14 @@ export interface ReadAgain {
 /** Why a page has nothing to show: refused, not there, or never read. */
 export interface LostRead extends ReadAgain {
   state: "lost";
+  unread?: undefined;
   why: "forbidden" | "not-found" | "failed";
   error: Error;
 }
 
 /** What a page does with the reading of the thing it shows (`keptRead`). */
 export type KeptRead<T> =
-  | { state: "pending" }
+  | { state: "pending"; unread?: undefined }
   | LostRead
   | {
       state: "shown";

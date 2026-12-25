@@ -7161,9 +7161,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   (`api/kept-read.ts`): it is loading, lost and why, or shown. What was
   read stays when reading it again fails, with whatever is open on it and
   the revision a draft was started from, and `Page` says so with Retry
-  (`unread`). A refusal (`forbidden`, `not-found`) puts `LostPage` in its
-  place. A page's own list does the same (`keep` of `useListParts`), and
-  several readings on one page are said as one (`allUnread`).
+  (`unread`). A refusal (`forbidden`, `not-found`) takes the page, for
+  `LostPage` or an administration page's own words. A page's own list does
+  the same (`keep` of `useListParts`), and several readings on one page
+  are said as one (`allUnread`).
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was

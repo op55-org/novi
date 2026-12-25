@@ -2,7 +2,7 @@ import { type DatasourceSummary, datasourceRoutes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, RefreshCw, Settings2, Table2 } from "lucide-react";
-import { call } from "../../../api/index.ts";
+import { call, keptRead } from "../../../api/index.ts";
 import { useSaveMutation } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -26,18 +26,19 @@ import { SyncSummary } from "./SyncStatus.tsx";
 /** The data sources: each one's engine, its last sync, and its tables. */
 export function DatasourcesPage() {
   const sources = useQuery(datasourcesQuery());
+  const kept = keptRead(sources);
   const add = (
     <ButtonLink to="/admin/datasources/new" search={{}} variant="primary" icon={<Plus />}>
       {t("Add a data source")}
     </ButtonLink>
   );
   return (
-    <AdminDataPage title={t("Data sources")} crumbs={[t("Data sources")]}>
+    <AdminDataPage title={t("Data sources")} crumbs={[t("Data sources")]} unread={kept.unread}>
       <PageHeader
         title={t("Data sources")}
         actions={sources.data && sources.data.datasources.length > 0 ? add : undefined}
       />
-      {sources.isPending ? (
+      {kept.state === "pending" ? (
         <Loading label={t("Loading data sources")}>
           <div className="app-list-skeleton">
             {Array.from({ length: 3 }, (_, index) => (
@@ -48,21 +49,21 @@ export function DatasourcesPage() {
             ))}
           </div>
         </Loading>
-      ) : sources.isError ? (
-        isForbidden(sources.error) ? (
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
           <DataNoAccess />
         ) : (
           <ErrorState
             title={t("Novi could not load the data sources")}
-            error={sources.error}
-            onRetry={() => void sources.refetch()}
-            retrying={sources.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
           />
         )
-      ) : sources.data.datasources.length === 0 ? (
+      ) : kept.data.datasources.length === 0 ? (
         <EmptyState title={t("No data sources yet")} action={add} />
       ) : (
-        <DatasourceTable sources={sources.data.datasources} />
+        <DatasourceTable sources={kept.data.datasources} />
       )}
     </AdminDataPage>
   );

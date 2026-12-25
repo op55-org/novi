@@ -11,7 +11,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { apiQuery, call, useMe } from "../../../api/index.ts";
+import { apiQuery, call, keptRead, useMe } from "../../../api/index.ts";
 import { useLeaveSignal } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
@@ -41,24 +41,24 @@ import { contentChoices, contentLevelWords } from "./words.ts";
 /** What each group may see and edit in the collections, from the top one down. */
 export function CollectionPermissionsPage() {
   const permissions = useQuery(apiQuery(permissionRoutes.content));
-  const error = permissions.error;
+  const kept = keptRead(permissions);
   return (
-    <PermissionsScreen view="collections">
-      {permissions.isPending ? (
+    <PermissionsScreen view="collections" unread={kept.unread}>
+      {kept.state === "pending" ? (
         <ListSkeleton label={t("Loading permissions")} />
-      ) : permissions.data === undefined ? (
-        isForbidden(error) ? (
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
           <EmptyState title={t("You don't have access to permissions")} />
         ) : (
           <ErrorState
             title={t("Novi could not load the permissions on collections")}
-            error={error}
-            onRetry={() => void permissions.refetch()}
-            retrying={permissions.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
           />
         )
       ) : (
-        <ContentGrantsEditor initial={permissions.data} />
+        <ContentGrantsEditor initial={kept.data} />
       )}
     </PermissionsScreen>
   );

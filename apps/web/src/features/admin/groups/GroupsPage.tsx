@@ -4,6 +4,7 @@ import type { GroupDetail } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { keptRead } from "../../../api/index.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Badge,
@@ -30,6 +31,7 @@ export function GroupsPage() {
   const groups = useQuery(groupsQuery());
   const [search, setSearch] = useState("");
   const [making, setMaking] = useState(false);
+  const kept = keptRead(groups);
   const forbidden = isForbidden(groups.error);
   const found = useMemo(
     () =>
@@ -39,7 +41,7 @@ export function GroupsPage() {
     [groups.data, search],
   );
   return (
-    <AdminScreen area="groups" title={t("Groups")} crumbs={[t("Groups")]}>
+    <AdminScreen area="groups" title={t("Groups")} crumbs={[t("Groups")]} unread={kept.unread}>
       <PageHeader
         title={t("Groups")}
         actions={
@@ -66,14 +68,14 @@ export function GroupsPage() {
               }
             />
           ) : null}
-          {groups.isPending ? (
+          {kept.state === "pending" ? (
             <ListSkeleton label={t("Loading groups")} />
-          ) : groups.data === undefined ? (
+          ) : kept.state === "lost" ? (
             <ErrorState
               title={t("Novi could not load the groups")}
-              error={groups.error}
-              onRetry={() => void groups.refetch()}
-              retrying={groups.isRefetching}
+              error={kept.error}
+              onRetry={kept.retry}
+              retrying={kept.retrying}
             />
           ) : found.length === 0 ? (
             <EmptyState

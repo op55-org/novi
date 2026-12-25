@@ -22,9 +22,11 @@ import { itemIcon, itemKind } from "./items.tsx";
 
 /** What was moved to the trash, and the way back. */
 export function TrashPage() {
-  const trash = useListParts(trashRoutes.list, { query: {} }, (answer) => answer.items);
+  const trash = useListParts(trashRoutes.list, { query: {} }, (answer) => answer.items, {
+    keep: true,
+  });
   return (
-    <Page title={t("Trash")}>
+    <Page title={t("Trash")} unread={trash.unread}>
       <PageHeader title={t("Trash")} />
       {trash.isPending ? (
         <Loading>
