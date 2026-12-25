@@ -150,7 +150,8 @@ describe("renderNative", () => {
     expect(refused({ ...compared, default: period }, {})).toMatch(/When cannot compare values/);
     // Without one it compares nothing.
     expect(renderNative(native("{{when}}", [compared]), {}, postgres, options).text).toBe("1 = 1");
-    for (const values of [{}, { when: period }]) {
+    const asked: ParameterValues[] = [{}, { when: period }];
+    for (const values of asked) {
       expect(refused({ ...when, kind: "value" }, values)).toBe(
         "invalid-query: When cannot take a range of dates as a value. Make it a field filter, or choose another type.",
       );
