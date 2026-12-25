@@ -172,6 +172,39 @@ describe("two columns that would print one destination", () => {
     ]);
   });
 
+  it("are told apart in a join or a lookup whose headings the table itself does not have", () => {
+    const bookings = {
+      ...trips,
+      name: "bookings",
+      columns: trips.columns.filter((each) => each.displayName !== "City"),
+    };
+    expect(
+      labels(
+        buyers,
+        [
+          col("home_city", { join: "buyer" }),
+          col("work_city", { join: "buyer" }),
+          col("home_city", { via: ["user_id"] }),
+          col("work_city", { via: ["user_id"] }),
+        ],
+        { tables: [people, bookings], from: "bookings" },
+      ),
+    ).toEqual([
+      "buyer → City (home_city)",
+      "buyer → City (work_city)",
+      "via user_id → City (home_city)",
+      "via user_id → City (work_city)",
+    ]);
+    // Headings the table repeats say nothing of the one the join has.
+    const oneCity = {
+      ...people,
+      columns: people.columns.filter((each) => each.name !== "work_city"),
+    };
+    expect(
+      labels(buyers, [col("home_city", { join: "buyer" })], { tables: [oneCity, trips] }),
+    ).toEqual(["buyer → City"]);
+  });
+
   it("stay short where the join or the lookup already tells them apart", () => {
     expect(
       labels(buyers, [
