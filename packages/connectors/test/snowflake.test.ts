@@ -1653,7 +1653,7 @@ describe("the session of a connection to Snowflake", () => {
     const cases: [StandInOptions["session"], FormValue, RegExp][] = [
       [{ role: "PUBLIC" }, {}, /no role named NOVI_READER, or this user may not use it/],
       [{ warehouse: "OTHER_WH" }, {}, /no warehouse named NOVI_WH, or the role NOVI_READER/],
-      [{ warehouse: null }, { role: undefined }, /no warehouse named NOVI_WH, or this user/],
+      [{ warehouse: null }, { role: "" }, /no warehouse named NOVI_WH, or this user/],
       [{ database: "OTHER" }, {}, /no database named SHOP/],
       [{ database: null }, {}, /no database named SHOP/],
     ];
@@ -1678,7 +1678,7 @@ describe("the session of a connection to Snowflake", () => {
     }
     // A role the settings do not name is the user's own, whichever it is.
     const service = await standIn({ session: { role: "ANYONE" }, script: () => NUMBERS(1) });
-    const connection = await connect(service, { role: undefined });
+    const connection = await connect(service, { role: "" });
     expect(await rowsOf(await run(connection, "SELECT 1"))).toEqual([[0]]);
   });
 

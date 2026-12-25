@@ -62,7 +62,8 @@ export const STAND_INS = [
   "CREATE MACRO try_to_number(value) AS TRY_CAST(value AS BIGINT)",
   "CREATE MACRO regexp_like(value, pattern) AS regexp_full_match(value, pattern)",
   "CREATE MACRO regexp_substr(value, pattern) AS (CASE WHEN regexp_matches(value, pattern) THEN regexp_extract(value, pattern) END)",
-  `CREATE MACRO novi_uncollated(value, spec) AS (value COLLATE "binary")`,
+  // The cast says what a macro cannot know of its argument: that it is text.
+  `CREATE MACRO novi_uncollated(value, spec) AS (CAST(value AS VARCHAR) COLLATE "binary")`,
   `CREATE MACRO novi_substr(value, first) AS substr(value, CAST(first AS BIGINT)),
      (value, first, count) AS substr(value, CAST(first AS BIGINT), CAST(count AS BIGINT))`,
   // The nearest whole number's remainder and what is left over, with the sign of the value.
