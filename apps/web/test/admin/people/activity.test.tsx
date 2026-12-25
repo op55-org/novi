@@ -119,8 +119,9 @@ describe("the sentences", () => {
     expect(said({ result: `3 of 3 sent. ${note}`, recipients: 3, delivered: 3 })).toBe(
       `Ana Novak · Sales · 3 of 3 sent. ${note}`,
     );
-    for (const counts of [{}, { recipients: 3 }, { delivered: 3 }])
-      expect(said({ result: `Sent ${note}`, ...counts })).toBe(`Ana Novak · Sales · Sent ${note}`);
+    const uncounted: ActivityEvent["details"][] = [{}, { recipients: 3 }, { delivered: 3 }];
+    for (const counts of uncounted)
+      expect(said({ ...counts, result: `Sent ${note}` })).toBe(`Ana Novak · Sales · Sent ${note}`);
   });
 
   it("says what a change of the settings changed, from what to what, and a secret one only as changed", () => {

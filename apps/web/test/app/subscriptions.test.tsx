@@ -186,7 +186,7 @@ it("saves what it showed, and asks again when a report came due meanwhile", asyn
   row.nextAt = Date.now() + 60_000;
   openTab(api, "/account");
   await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
-  await user.click(screen.getByRole("combobox", { name: "Repeat" }));
+  await user.click(await screen.findByRole("combobox", { name: "Repeat" }));
   await user.click(await screen.findByRole("option", { name: "Hourly" }));
   await screen.findByText(/^Next delivery .*UTC/);
   await ready("Save");

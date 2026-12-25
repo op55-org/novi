@@ -891,8 +891,9 @@ describe("how far a subscription is settled", () => {
         VALUES (gen_random_uuid(),'a@example.org','A','a','{}',now(),now())
         RETURNING id, now() AS now`)
     ).rows;
-    const owner = person?.id;
-    const start = (person?.now as Date).getTime();
+    if (!person) throw new Error("Nobody was made.");
+    const owner = person.id;
+    const start = (person.now as Date).getTime();
     const at = (seconds: number | undefined) =>
       seconds === undefined ? null : new Date(start + seconds * 1000).toISOString();
     for (const [name, { next, ended, waiting, queued, keyless }] of Object.entries(left)) {
