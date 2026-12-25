@@ -55,10 +55,14 @@ afterAll(() => server.stop());
 describe("a failing statement", () => {
   it("is logged by its SQLSTATE and operation, never by its parameters", async () => {
     const value = sentinel();
-    // A name holds no control characters; a description reaches the database with one.
+    // The table refuses the row, as a constraint a request got past would.
+    await server.services.db.execute(
+      sql`alter table groups add constraint refused check (description <> ${sql.raw(`'${value}'`)})`,
+    );
     const result = await admin.call(groupRoutes.create, {
-      body: { name: "Sentinels", description: `${value}\u0000` },
+      body: { name: "Sentinels", description: value },
     });
+    await server.services.db.execute(sql`alter table groups drop constraint refused`);
     expect(result.status).toBe(500);
     expect(JSON.stringify(result.body)).not.toContain(value);
     const log = JSON.stringify(server.logs.lines);
@@ -66,10 +70,27 @@ describe("a failing statement", () => {
     const line = server.logs.lines.find((entry) => entry.msg === "A request failed.");
     expect(line?.error).toEqual({
       name: "DatabaseError",
-      sqlState: "22021",
+      sqlState: "23514",
+      constraint: "refused",
+      table: "groups",
       routine: expect.any(String),
       operation: "insert groups",
     });
+  });
+
+  it("is not reached by text the database cannot hold, which is refused and not logged", async () => {
+    const value = sentinel();
+    const failures = () => server.logs.lines.filter((entry) => entry.level === "error").length;
+    const before = failures();
+    const refused = await admin.fails(
+      groupRoutes.create,
+      { body: { name: "Sentinels", description: `${value}\u0000` } },
+      "invalid-request",
+    );
+    expect(refused.message).toContain("holds a character that cannot be saved");
+    expect(JSON.stringify(refused)).not.toContain(value);
+    expect(failures()).toBe(before);
+    expect(JSON.stringify(server.logs.lines)).not.toContain(value);
   });
 
   it("keeps a database's own text out, where it quotes the value", async () => {
