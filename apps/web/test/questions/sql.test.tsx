@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { ENGINES } from "../admin/engines.ts";
-import { column, resultOf } from "../dashboards/harness.tsx";
+import { column, Gate, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, datasource, ordersQuery, patternLanguage } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
@@ -401,6 +401,44 @@ describe("a new SQL query", () => {
     await waitFor(() => expect(api.runs).toHaveLength(2));
     expect(lastRun(api)?.parameters).toEqual({ status: "paid" });
     expect(await within(await answer()).findByText("120")).toBeDefined();
+  });
+
+  it("opens a tag's control only after the dialog being typed in is closed", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    // The fake refuses at once what it does not run; its refusal comes late here.
+    const late = new Gate();
+    late.close();
+    vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+      const reply = await api.fetch(url, init);
+      if (String(url).endsWith("/run")) await late.pass(init?.signal);
+      return reply;
+    });
+    const user = userEvent.setup();
+    type(await sqlEditor(), "SELECT id, total FROM orders WHERE status = {{status}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const save = within(await screen.findByRole("dialog", { name: "Save question" }));
+    const name = save.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+    await user.type(name, "Paid ");
+
+    // The refusal comes while the name is typed: the rest of it goes where it began.
+    late.release();
+    await screen.findByText(/needs a value\./);
+    await user.keyboard("orders");
+    expect(name.value).toBe("Paid orders");
+    expect(screen.queryByRole("dialog", { name: "Status" })).toBeNull();
+
+    await user.click(save.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("dialog", { name: "Status" })).toBeDefined();
+    // Once for each refusal: opening and closing another dialog does not ask again.
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+    await screen.findByRole("dialog", { name: "Save question" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("marks as an optional clause only brackets around a tag: an index by an array is the text's", async () => {

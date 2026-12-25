@@ -1107,6 +1107,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         label={name}
         onDownload={downloadRequest}
         timeZone={timeZone}
+        covered={dialog !== null}
       />
     ) : native && sql.loaded ? (
       <EmptyState

@@ -97,6 +97,8 @@ export interface SqlWorkspaceProps {
   onDownload: (request: RunRequest, format: DownloadFormat, sort?: DownloadSort) => void;
   /** The report's zone, the one answers are in. */
   timeZone: string;
+  /** Whether a dialog of the page is open over the workspace: nothing here opens or takes focus. */
+  covered: boolean;
 }
 
 /**
@@ -136,6 +138,7 @@ export function SqlWorkspace({
   label,
   onDownload,
   timeZone,
+  covered,
 }: SqlWorkspaceProps) {
   const phone = useMediaQuery(PHONE);
   const languages = languagesOf(source);
@@ -328,9 +331,14 @@ export function SqlWorkspace({
     return tags.map((tag) => tagParameter(tag, needed.has(tag.name)));
   }, [tags, found]);
   // A run refused for a tag's value opens that tag's control: a required tag the request
-  // left without one (`details.tag`), or a tag the text cannot run without (a diagnostic).
+  // left without one (`details.tag`), or a tag the text cannot run without (a diagnostic). It
+  // opens once for each refusal, and waits for a dialog over the page to close: opening takes
+  // focus, and the rest of what is being typed there would go into the control.
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
+  const answered = useRef<unknown>(undefined);
   useEffect(() => {
+    if (covered || answered.current === failure) return;
+    answered.current = failure;
     if (!isNoviError(failure)) return;
     const details = failure.details ?? {};
     const diagnostics = Array.isArray(details.diagnostics) ? details.diagnostics : [];
@@ -344,7 +352,7 @@ export function SqlWorkspace({
     ];
     const tag = named.find((name) => tags.some((candidate) => candidate.name === name));
     if (tag !== undefined) setOpened((before) => ({ id: tag, nonce: (before?.nonce ?? 0) + 1 }));
-  }, [failure]);
+  }, [failure, covered]);
   const sourceFor = useValuesSources(source.id, tags);
   const current = answersRequest(snapshot, request);
 
