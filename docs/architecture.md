@@ -5502,8 +5502,10 @@ too, for scheduled reports, and titles a chart's items the same way.
   The start dialog checks the name, description and collection with
   the create contract, so the person can correct each field in place. It
   opens again from **Add**, **Name and collection**, until the first save,
-  and from a refusal of either; the previews then run against the
-  collection chosen there.
+  and from a refusal of either. What it is given is one change of the
+  draft, the collection with the name, so Undo takes back all of it; the
+  previews, what the tab keeps and the save read the draft. While the
+  first save is on its way, no step leads to another collection.
   Escape restores the name the editor showed when the field took focus.
   Save sends the whole document and its draft id to `POST /api/v1/dashboards`.
   The route checks the fields of a blank dashboard or a whole document

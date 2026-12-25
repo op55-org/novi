@@ -728,14 +728,39 @@ describe("the dashboard's own questions", () => {
 });
 
 describe("what a new dashboard starts with", () => {
-  it("changes the name and description in one step, and nothing when they are the same", () => {
-    const state = initialEditor(dashboard({ name: "Shop", description: "Ours" }));
-    const same = run(state, { type: "describe", name: "Shop", description: "Ours" });
-    expect(same).toBe(state);
-    const next = run(state, { type: "describe", name: "Shop, weekly", description: null });
-    expect(next.present).toMatchObject({ name: "Shop, weekly", description: null });
+  const [here, there] = [id(), id()];
+  const unmade = () => {
+    const read = { ...dashboard({ name: "Shop", description: "Ours" }), revision: 0 };
+    const state = initialEditor(read);
+    return { ...state, present: { ...state.present, creatingIn: here } };
+  };
+
+  it("changes the name, description and collection in one step, and nothing when they are the same", () => {
+    const state = unmade();
+    const start = { name: "Shop", description: "Ours", creatingIn: here };
+    expect(run(state, { type: "describe", ...start })).toBe(state);
+    const chosen = { name: "Shop, weekly", description: null, creatingIn: there };
+    const next = run(state, { type: "describe", ...chosen });
+    expect(next.present).toMatchObject(chosen);
+    expect(next.past).toHaveLength(1);
     const undone = run(next, { type: "undo" });
-    expect(undone.present).toMatchObject({ name: "Shop", description: "Ours" });
+    expect(undone.present).toMatchObject(start);
+    expect(run(undone, { type: "redo" }).present).toMatchObject(chosen);
+    const moved = run(state, { type: "describe", ...start, creatingIn: there });
+    expect(moved.present).toMatchObject({ ...start, creatingIn: there });
+    expect(run(moved, { type: "undo" }).present).toMatchObject(start);
+  });
+
+  it("is where it was made once saved, and no change of the dashboard there is", () => {
+    const state = unmade();
+    const sent = state.present;
+    const made = { ...dashboard({ name: "Shop", description: "Ours" }), revision: 1 };
+    const typed = run(state, { type: "rename", name: "Shop, weekly" });
+    const next = run(typed, { type: "saved", dashboard: made, sent });
+    expect(next.present.name).toBe("Shop, weekly");
+    for (const draft of [next.present, next.saved, ...next.past])
+      expect(draft).not.toHaveProperty("creatingIn");
+    expect(isDirty(run(next, { type: "undo" }))).toBe(false);
   });
 });
 

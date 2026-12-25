@@ -61,13 +61,23 @@ export interface DashboardDraft {
    * reload and building a question keep it.
    */
   setAside?: Record<string, SetAside> | undefined;
+  /**
+   * The collection the first save makes the dashboard in; absent for one
+   * there is, which is moved rather than saved elsewhere. The first save
+   * sends it with the name, so it changes, is undone and is kept as the
+   * name is.
+   */
+  creatingIn?: string | undefined;
 }
 
 /** The settings of a filter that a comparison may have no use for. */
 export type SetAside = Pick<Parameter, "values" | "multiple">;
 
 /** The document the editor starts from. A dashboard being made has no revision yet (zero locally). */
-export type DashboardRead = Pick<Dashboard, Exclude<keyof DashboardDraft, "setAside"> | "revision">;
+export type DashboardRead = Pick<
+  Dashboard,
+  Exclude<keyof DashboardDraft, "setAside" | "creatingIn"> | "revision"
+>;
 
 /** The draft of a dashboard as the server sent it: a dashboard, or an agent's draft of one. */
 export function draftOf(

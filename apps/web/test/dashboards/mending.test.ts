@@ -185,6 +185,69 @@ describe("a first save", () => {
     expect(api.board).toMatchObject({ name: "Q1", collectionId: quarter.id });
   });
 
+  /** Gives the dashboard another name and place in one go. */
+  async function startElsewhere(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Name and collection" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Name and collection" }));
+    await choosePlace(user, dialog, "Quarter");
+    fireEvent.change(dialog.getByRole("textbox", { name: "Name" }), { target: { value: "Q1" } });
+    await user.click(dialog.getByRole("button", { name: "Apply" }));
+    expect(nameField().value).toBe("Q1");
+  }
+
+  it("goes where Undo left it, with the name it left, and is previewed there", async () => {
+    const { api, user, quarter } = await start();
+    const previews = (place: string) =>
+      api.callsTo("POST", new RegExp(`/collections/${place}/dashboard-run$`)).length;
+    await waitFor(() => expect(previews(collectionId)).toBeGreaterThan(0));
+    await startElsewhere(user);
+    await waitFor(() => expect(previews(quarter.id)).toBeGreaterThan(0));
+    const before = previews(collectionId);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(nameField().value).toBe("Shop");
+    await waitFor(() => expect(previews(collectionId)).toBeGreaterThan(before));
+    await user.click(save());
+    await screen.findByRole("button", { name: "Edit" });
+    expect(api.board).toMatchObject({ name: "Shop", collectionId });
+  });
+
+  it.each([
+    ["Undo", "Shop", collectionId],
+    ["Redo", "Q1", null],
+  ])("keeps what %s left through building a question", async (last, name, place) => {
+    const { api, app, user, key, quarter } = await start();
+    await startElsewhere(user);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    if (last === "Redo") await user.click(screen.getByRole("button", { name: "Redo" }));
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(await screen.findByRole("menuitem", { name: "New question" }));
+    await screen.findByRole("heading", { name: "New question", level: 1 });
+    await act(() => app.router.navigate({ to: "/drafts/$id", params: { id: key }, search: {} }));
+    await screen.findByRole("region", { name: "Orders" });
+    await user.click(save());
+    await screen.findByRole("button", { name: "Edit" });
+    expect(api.board).toMatchObject({ name, collectionId: place ?? quarter.id });
+  });
+
+  it("takes no undo to another place while it is on its way", async () => {
+    const { api, user, quarter } = await start();
+    await startElsewhere(user);
+    const undo = screen.getByRole("button", { name: "Undo" });
+    api.savesGate.close();
+    try {
+      await user.click(save());
+      await waitFor(() => expect(api.callsTo("POST", /\/dashboards$/)).toHaveLength(1));
+      expect(undo.hasAttribute("disabled")).toBe(true);
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+      expect(nameField().value).toBe("Q1");
+    } finally {
+      api.savesGate.release();
+    }
+    await screen.findByRole("button", { name: "Edit" });
+    expect(api.board).toMatchObject({ name: "Q1", collectionId: quarter.id });
+  });
+
   it("whose end is not known stays marked as sent, and is not when it was refused", async () => {
     const { api, app, user, key } = await start();
     const answer = { status: 503, code: "unavailable" };

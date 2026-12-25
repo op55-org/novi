@@ -40,15 +40,15 @@ export function DraftPage() {
 function OpenDraft({ id }: { id: string }) {
   const keep = useKeptWork();
   const [kept] = useState(() => peekStashedEdit(keep, id));
+  const creatingIn = kept?.draft.creatingIn;
   const draft = useQuery({
     ...apiQuery(draftRoutes.get, { params: { id } }),
     staleTime: Infinity,
     gcTime: 0,
-    enabled: !kept?.creatingIn,
+    enabled: !creatingIn,
   });
   // Coming back from the question builder must also work if the agent finished the draft meanwhile.
-  if (kept?.creatingIn)
-    return <NewEditor id={id} collectionId={kept.creatingIn} edit={kept.draft} />;
+  if (kept && creatingIn) return <NewEditor id={id} edit={{ ...kept.draft, creatingIn }} />;
   if (draft.isPending) {
     return (
       <Page title={t("Draft")}>
@@ -241,8 +241,12 @@ function OpenNewDashboard({ draft }: { draft: DashboardDraft }) {
     return (
       <NewEditor
         id={draft.id}
-        collectionId={choice.collectionId}
-        edit={{ ...draftOf(draft), name: choice.name, description: choice.description }}
+        edit={{
+          ...draftOf(draft),
+          name: choice.name,
+          description: choice.description,
+          creatingIn: choice.collectionId,
+        }}
       />
     );
   return (
@@ -265,13 +269,13 @@ function OpenNewDashboard({ draft }: { draft: DashboardDraft }) {
 }
 
 /** No saved cards, wires, questions or audience exist until the first save. */
-function NewEditor({ id, collectionId, edit }: { id: string; collectionId: string; edit: Edit }) {
+function NewEditor({ id, edit }: { id: string; edit: Edit & { creatingIn: string } }) {
   return (
     <DashboardView
       creating={edit}
       dashboard={{
         id,
-        collectionId,
+        collectionId: edit.creatingIn,
         name: edit.name,
         description: edit.description,
         revision: 0,

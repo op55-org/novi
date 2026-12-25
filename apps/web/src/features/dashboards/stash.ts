@@ -42,8 +42,6 @@ export interface StashedEdit {
   saving?: "sent" | "asked" | undefined;
   /** The agent's draft the changes were opened from (`EditorState.fromDraft`). */
   fromDraft?: string | undefined;
-  /** Where a dashboard with no saved revision will be made. Its draft id is the tab's key. */
-  creatingIn?: string | undefined;
   /** The page building a question for it is open (`holdStashedEdit`): kept whatever its age. */
   building?: boolean | undefined;
   /** Saved questions the person chose for the dashboard that are not on it yet. */
@@ -110,13 +108,8 @@ function readStashedEdit(keep: KeptWork, dashboardId: string): StashedEdit | nul
   const base = readDraft(kept.base);
   const draft = readDraft(kept.draft);
   if (!base || !draft) return null;
-  const creatingIn = kept.creatingIn;
-  if (
-    creatingIn !== undefined &&
-    (!idSchema.safeParse(creatingIn).success ||
-      kept.fromDraft !== dashboardId ||
-      kept.revision !== 0)
-  )
+  // One not made yet has no revision, and its draft's id is what it is kept under.
+  if (draft.creatingIn !== undefined && (kept.fromDraft !== dashboardId || kept.revision !== 0))
     return null;
   const fromDraft = kept.fromDraft;
   if (fromDraft !== undefined && !idSchema.safeParse(fromDraft).success) return null;
@@ -130,7 +123,6 @@ function readStashedEdit(keep: KeptWork, dashboardId: string): StashedEdit | nul
     ...(saving ? { saving } : {}),
     ...(kept.building === true ? { building: true } : {}),
     ...(confirmed.data?.length ? { confirmed: confirmed.data } : {}),
-    ...(typeof creatingIn === "string" ? { creatingIn } : {}),
     ...(typeof fromDraft === "string" ? { fromDraft } : {}),
     base,
     draft,
@@ -174,7 +166,8 @@ export function holdStashedEdit(keep: KeptWork, dashboardId: string): () => void
  */
 export function keptUnmade(keep: KeptWork, id: string): boolean {
   const json = keep.get(key(id));
-  return typeof json === "object" && json !== null && "creatingIn" in json;
+  const draft = typeof json === "object" && json !== null && "draft" in json ? json.draft : null;
+  return typeof draft === "object" && draft !== null && "creatingIn" in draft;
 }
 
 /** Forgets the changes kept for a dashboard, once they are back in its page. */
@@ -267,6 +260,7 @@ const keptDraftSchema = z.object({
   setAside: z
     .record(z.string(), parameterSchema.pick({ values: true, multiple: true }))
     .optional(),
+  creatingIn: idSchema.optional(),
 });
 
 /** A draft as kept: the document being edited and each question card's question. */
