@@ -1882,6 +1882,8 @@ which starts each script for those:
 | `apps/server` | The server's tests |
 | `apps/server:engines` | The server's tests that put several engines side by side, whose servers start only when one of them runs |
 
+A script that names none of these, or another, fails the run.
+
 The type of what a script provides is declared where a package's tests
 read it, in the engine's descriptor (`declare module "vitest"`).
 

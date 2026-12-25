@@ -5,6 +5,9 @@
 // outside the functions' own files. A function is then added by its own
 // files and one registration, and none is told apart by a list it is
 // missing from. Run with `pnpm boundaries`.
+//
+// It reads each file by itself and follows no names: a function's name held
+// in a variable before it is compared, or a list with other words in it too, passes.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -100,8 +103,8 @@ function closing(tokens, open) {
 /**
  * The strings of `text` that name a function where the code tells functions
  * apart, each with its line: compared with a function's name, a case of a
- * switch over one, looked up in the registry, in a list of names, or among
- * the keys of a table of them.
+ * switch over one, looked up in a registry (`.get("sum")`), in a list of
+ * names, or among the keys of a table of them.
  */
 function named(text, ids) {
   const tokens = tokensOf(text);
@@ -126,11 +129,11 @@ function named(text, ids) {
         if (tokens[each]?.text === "case") take(tokens[each + 1]);
       }
     } else if (
-      token.text === "functions" &&
-      tokens[index + 1]?.text === "." &&
-      tokens[index + 2]?.text === "get"
+      [".", "?."].includes(token.text) &&
+      next?.text === "get" &&
+      tokens[index + 2]?.text === "("
     ) {
-      take(tokens[index + 4]);
+      take(tokens[index + 3]);
     } else if (token.text === "[" && next?.value !== undefined) {
       const inside = tokens.slice(index + 1, closing(tokens, index));
       const names = inside.filter((each) => each.value !== undefined);
@@ -163,7 +166,7 @@ const EXAMPLES = [
   ['const SENSITIVE = new Set(["sum", "avg"]);', ["sum", "avg"]],
   ['if (call.fn.name === "median" || "sum" !== expr.fn) return;', ["median", "sum"]],
   ['switch (call.fn.name) { case "abs": return true; default: return false; }', ["abs"]],
-  ['const count = functions.get("count");', ["count"]],
+  ['const count = functions.get("count") ?? context.registry?.get("sum");', ["count", "sum"]],
   ['["sum", "min"].includes(name)', ["sum", "min"]],
   ['const MERGES = { count: "SUM", sum: "SUM", min: "MIN" };', ["count", "sum", "min"]],
   // Writing a call, a setting of the same word, and words in a comment or a text name no function.
