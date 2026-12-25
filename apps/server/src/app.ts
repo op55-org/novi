@@ -18,6 +18,7 @@ import { createSchemaWatch } from "./db/schema-watch.ts";
 import type { Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
 import { createAddressResolver, peerAddress } from "./http/client-address.ts";
+import { loggedPath } from "./http/logged-path.ts";
 import { type AppEnv, createRouter } from "./http/router.ts";
 import { crossSiteCheck, securityHeaders } from "./http/security.ts";
 import { mountWebApp } from "./http/web.ts";
