@@ -399,7 +399,9 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       kind: "chart",
       options,
       series,
-      ...(goal ? { annotations: [goal.line.id], lines: [goal.line] } : {}),
+      ...(goal
+        ? { annotations: [goal.line.id], lines: [goal.line], settingIssues: goal.moved }
+        : {}),
       marks: {
         points: {
           table: rows,

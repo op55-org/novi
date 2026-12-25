@@ -19,11 +19,12 @@ import {
 import { ChevronRight } from "lucide-react";
 import { Collapsible } from "radix-ui";
 import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { sameValue } from "../../../app/drafts.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import { ErrorState, SkeletonText } from "../../../ui/index.ts";
 import { statsOf, useDrawingModule, useImplementation } from "../loading.ts";
 import { useVisualizationRegistry, VizResourcesContext } from "../registry.tsx";
-import { isChanged, removeAt, type SettingPath, setAt } from "../sparse.ts";
+import { isChanged, removeAt, type SettingPath, setAt, storedAt } from "../sparse.ts";
 import { drawnType } from "../state.ts";
 import { type PanelContext, panelState, resolvedAt } from "./context.ts";
 import {
@@ -83,9 +84,6 @@ export function VisualizationSettings({
   const implementation = useImplementation(registry, drawn);
   const module = useDrawingModule();
 
-  const latestOnChange = useRef(onChange);
-  latestOnChange.current = onChange;
-
   const ready = implementation.status === "ready" ? implementation.value : null;
   // The settings as the visualization reads them: brought up from an older version; none from a newer.
   const newer = ready !== null && isNewerThan(ready, version);
@@ -93,6 +91,8 @@ export function VisualizationSettings({
     () => (ready === null || newer ? stored : upgradeSettings(ready, stored, version)),
     [ready, newer, stored, version],
   );
+  const latest = useRef({ onChange, settings });
+  latest.current = { onChange, settings };
   const resolved = useMemo(
     () =>
       ready === null || result === undefined
@@ -106,7 +106,7 @@ export function VisualizationSettings({
         (control) => control.kind === "per-series" || ("requires" in control && control.requires),
       ),
     ) ?? false;
-  const drawing = useMemo(() => {
+  const example = useMemo(() => {
     if (!needsDrawing || ready === null || result === undefined || drawn === null) return;
     if (module.status !== "ready") return;
     const outcome = module.value.draw(
@@ -117,10 +117,10 @@ export function VisualizationSettings({
       { ...SERIES_CONTEXT, ...resources, timeZone: result.timeZone, locale: locale() },
       statsOf(result),
     );
-    return outcome.status === "drawn" && outcome.drawn.drawing.kind === "chart"
-      ? outcome.drawn.drawing
-      : undefined;
+    return outcome.status === "drawn" ? outcome.drawn : undefined;
   }, [needsDrawing, ready, result, drawn, settings, module, resources]);
+
+  const drawing = example?.drawing.kind === "chart" ? example.drawing : undefined;
 
   if (implementation.status === "failed") {
     return (
@@ -185,13 +185,24 @@ export function VisualizationSettings({
         ),
         storedVersionOf(ready),
       ),
-    // As the page stored them, not brought up to this version.
-    hold: () => () => latestOnChange.current(stored, version),
+    hold: (path) => {
+      const before = storedAt(settings, path);
+      return () => {
+        const now = latest.current;
+        const next =
+          before === undefined ? removeAt(now.settings, path) : setAt(now.settings, path, before);
+        // With nothing else set since, all is as the page stored it, not brought up to this version.
+        if (sameValue(next, settings)) now.onChange(stored, version);
+        else now.onChange(next, storedVersionOf(ready));
+      };
+    },
   };
+  // Drawing decides some of them, such as whose goal is drawn.
+  const issues = example?.issues ?? resolved.issues;
   return (
     <div className={["viz-panel", className].filter(Boolean).join(" ")}>
-      {resolved.issues.length > 0 ? <Issues issues={resolved.issues} /> : null}
-      <Sections implementation={ready} context={context} issues={resolved.issues} />
+      {issues.length > 0 ? <Issues issues={issues} /> : null}
+      <Sections implementation={ready} context={context} issues={issues} />
     </div>
   );
 }

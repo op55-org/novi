@@ -14,6 +14,8 @@ interface BoundaryProps {
   guarding: unknown;
   /** Guards a part of a drawing, whose failure takes the part's own line (`Failure`). */
   part?: boolean;
+  /** Puts a failure where what the boundary guards would have made its own place. */
+  frame?: (failure: ReactNode) => ReactNode;
   children: (onFailure: ReportFailure) => ReactNode;
 }
 
@@ -24,10 +26,11 @@ interface BoundaryState {
 }
 
 /**
- * Holds what a drawing throws while it renders (Herceg refusing options it
- * was given) and what it reports after, so one visualization that cannot
- * draw never takes the page or the dashboard with it, and every failure is
- * shown the same way to whoever is looking.
+ * Holds what a visualization throws while it is chosen or rendered (its
+ * definition asked whether it fits, Herceg refusing options it was given)
+ * and what it reports after, so one that cannot draw never takes the page
+ * or the dashboard with it, and every failure is shown the same way to
+ * whoever is looking.
  */
 export class DrawBoundary extends Component<BoundaryProps, BoundaryState> {
   override state: BoundaryState = { failure: null, guarding: undefined };
@@ -47,16 +50,16 @@ export class DrawBoundary extends Component<BoundaryProps, BoundaryState> {
 
   override render() {
     const { failure } = this.state;
-    const { part = false, children } = this.props;
+    const { part = false, frame = (shown: ReactNode) => shown, children } = this.props;
     if (failure === null) return children(this.report);
-    return (
+    return frame(
       <Failure
         title={part ? t("Could not draw") : t("Novi could not draw this visualization")}
         advice={t("Try refreshing the page.")}
         error={failure.error}
         ownMessage
         size={part ? "line" : "compact"}
-      />
+      />,
     );
   }
 }

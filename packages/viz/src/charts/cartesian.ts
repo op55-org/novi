@@ -1131,7 +1131,7 @@ export function buildCartesian(
   // Only the left axis takes fixed ends and counts rows drawn past them.
   const axes = valueAxes(
     measures,
-    separateAxes(kind, settings.series) ? settings.seriesSettings : {},
+    separateAxes(kind, settings.series) ? settings.seriesSettings : recordByName(),
     measureName,
   );
   const { left } = axes;
@@ -1504,7 +1504,7 @@ export function buildCartesian(
       const id = "spec" in mark ? mark.spec.id : undefined;
       return typeof id === "string" && drawn.info[id] === undefined ? [id] : [];
     }),
-    ...(goal ? { lines: [goal.line] } : {}),
+    ...(goal ? { lines: [goal.line], settingIssues: goal.moved } : {}),
     // Brushing a time axis selects a range of periods.
     ...(timeX && kind !== "row" ? { brush: x.name } : {}),
     truncated: result.truncated,

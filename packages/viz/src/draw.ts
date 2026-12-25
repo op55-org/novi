@@ -15,15 +15,7 @@ import { exactRules } from "./exact.ts";
 import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
 import { IssueList } from "./issues.ts";
 import { savedName } from "./names.ts";
-import {
-  GONE,
-  linesText,
-  noticesOf,
-  noticeTexts,
-  SHARED,
-  UNFIT,
-  writeSettingIssues,
-} from "./notices.ts";
+import { GONE, noticesOf, noticeTexts, SHARED, UNFIT, writeSettingIssues } from "./notices.ts";
 import { columnPickers, type SettingsPanel } from "./panel.ts";
 import { ownValue } from "./records.ts";
 import type { VisualizationRegistry } from "./registry.ts";
@@ -149,7 +141,13 @@ export function drawWith(
   }
   if (losses.issues.length)
     drawing = { ...drawing, issues: [...(drawing.issues ?? []), ...losses.issues] };
-  const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
+  const found = drawing.kind === "chart" ? (drawing.settingIssues ?? []) : [];
+  const { panel } = implementation;
+  const issues = [
+    ...resolved.issues,
+    ...writeSettingIssues(found, { panel, columns: result.columns, stored: settings, say }),
+  ];
+  const changed = issues.filter((issue) => issue.reason !== "dropped");
   const notices = noticesOf(drawing, changed, result, say);
   const reading = "reading" in drawing ? drawing.reading : undefined;
   const readingNotices =
@@ -191,7 +189,7 @@ export function drawWith(
   return {
     type,
     settings: resolved.settings,
-    issues: resolved.issues,
+    issues,
     changed,
     notices,
     ...(readingNotices ? { readingNotices } : {}),
@@ -201,19 +199,16 @@ export function drawWith(
 }
 
 /**
- * A drawing whose own description says its lines, where their marks do not
- * say as much, and the amounts its marks' sentences are only near, and ends
- * with what it says of itself: a chart's is its text alternative, and its
- * exports'.
+ * A drawing whose own description says the amounts its marks' sentences
+ * are only near, and ends with what it says of itself: a chart's is its
+ * text alternative, and its exports'.
  */
 function described(drawing: Drawing, notices: readonly Notice[]): Drawing {
   if (drawing.kind !== "chart") return drawing;
-  const lines = (drawing.lines ?? []).filter((line) => !line.described);
-  if (notices.length === 0 && lines.length === 0 && drawing.said === undefined) return drawing;
+  if (notices.length === 0 && drawing.said === undefined) return drawing;
   const own = drawing.options.description;
   const description = [
     typeof own === "string" ? own.trim() : "",
-    ...linesText(lines),
     drawing.said ?? "",
     ...noticeTexts(notices),
   ]

@@ -119,6 +119,16 @@ describe("settings of an older version", () => {
       version: 2,
     });
   });
+
+  it("are kept as they were stored where an entry is dropped", async () => {
+    render(<Page result={fixtures.ordersByStatus()} start={{ valueTitle: "Orders counted" }} />);
+    const user = userEvent.setup();
+    const goal = await screen.findByRole("spinbutton", { name: /^Goal line/ });
+    await user.type(goal, "5");
+    expect(storedNow()).toEqual({ settings: { yTitle: "Orders counted", goal: 5 }, version: 2 });
+    await user.keyboard("{Escape}");
+    expect(storedNow()).toEqual({ settings: { valueTitle: "Orders counted" } });
+  });
 });
 
 describe("settings of a newer version", () => {

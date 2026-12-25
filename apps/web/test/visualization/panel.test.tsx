@@ -215,6 +215,21 @@ describe("the panel's fields", () => {
     expect(stored).toEqual(gone);
   });
 
+  it("does not say a goal is drawn for another measure where its axis cannot show it", async () => {
+    const settings = { y: ["sum_total"], yScale: "log", goal: -15, goalFor: "count" };
+    renderWithRegistry(
+      <VisualizationSettings
+        result={fixtures.revenueByMonth()}
+        type="line"
+        settings={settings}
+        onChange={() => {}}
+      />,
+    );
+    // The series are the drawing's: once they are listed, so is what drawing decides.
+    await screen.findByRole("list", { name: "Colors and names" });
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
   it("tells measures of one name apart where a goal's is chosen, with the keyboard alone", async () => {
     let stored: StoredSettings = {};
     function Kept() {
