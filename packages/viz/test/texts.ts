@@ -172,12 +172,15 @@ export function keysInOrder(result: ResultSet, field: string): string[] {
   return keys;
 }
 
+const asNumber = (text: string | undefined): number | undefined =>
+  text === undefined ? undefined : Number(text);
+
 /** How far one number goes from the first of two rows to the second. */
 const changeBetween = (
   result: ResultSet,
   [first = -1, second = -1]: readonly number[],
   measure: string,
-): number | undefined => apart(result, [measure, first], [measure, second]);
+): string | undefined => apart(result, [measure, first], [measure, second]);
 
 /** What a category axis is sorted by: a row's value, and whether a category's rows add up. */
 interface SortedBy {
@@ -202,12 +205,12 @@ function sortedBy({ spec, table, info }: DataMark, result: ResultSet): SortedBy 
       const changes = new Map(
         (info.members ?? []).flatMap((rows) => {
           const change = changeBetween(result, rows, compared.measure);
-          return rows.map((row) => [row, change] as const);
+          return rows.map((row) => [row, asNumber(change)] as const);
         }),
       );
       return { value: (row) => changes.get(row), adds: false };
     }
-    return { value: (row) => apart(result, [from, row], [to, row]), adds: false };
+    return { value: (row) => asNumber(apart(result, [from, row], [to, row])), adds: false };
   }
   const measure = valueFields(spec)[0];
   if (measure === undefined) return undefined;
@@ -775,14 +778,14 @@ function segmentTitleFaults(
       // Of two rows: the number at each, under the value that tells them apart, and the change.
       for (const [item, rows] of (info.members ?? []).entries()) {
         const { measure, by, name } = compared;
-        const change = changeBetween(result, rows, measure) ?? 0;
+        const change = changeBetween(result, rows, measure) ?? "0";
         const words = [
           naming.value(name, keyOf(rowValue(result, name, rows[0] ?? -1))),
           ...rows.map(
             (row, end) =>
               `${naming.value(by, compared.ends[end] ?? "")}: ${naming.written(measure, Number(rowValue(result, measure, row)))}`,
           ),
-          `Change: ${change > 0 ? "+" : ""}${naming.written(measure, change)}`,
+          `Change: ${Number(change) > 0 ? "+" : ""}${naming.amount(measure, change)}`,
         ].join(", ");
         expected.set(words, [...(expected.get(words) ?? []), item]);
       }
@@ -796,7 +799,7 @@ function segmentTitleFaults(
             ? undefined
             : apart(result, [from, row], [to, row]);
         if (own === undefined || to === undefined) return "";
-        return `${own > 0 ? "+" : ""}${naming.written(to, own)}`;
+        return `${Number(own) > 0 ? "+" : ""}${naming.amount(to, own)}`;
       }
       const value = rowValue(result, field, row);
       const none = value === null || (typeof value === "number" && !Number.isFinite(value));

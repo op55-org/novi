@@ -202,22 +202,22 @@ export function rowDigits(result: ResultSet, name: string, row: number): string 
 }
 
 /**
- * How far one number of a result is from another, by their digits: the
- * number a double nearest it is; undefined where either is none.
+ * How far one number of a result is from another, worked out by their
+ * digits and given as digits; undefined where either is none.
  */
 export function apart(
   result: ResultSet,
   from: readonly [name: string, row: number],
   to: readonly [name: string, row: number],
-): number | undefined {
+): string | undefined {
   const own = sourceResult(result);
   const [start, end] = [from, to].map(([name, row]) => textAt(own, name, row));
   if (start === undefined || end === undefined) return undefined;
   const scale = Math.max(start.split(".")[1]?.length ?? 0, end.split(".")[1]?.length ?? 0);
   const [a, b] = [units(start, scale), units(end, scale)];
   // A number written with an exponent is as near as doubles take it.
-  if (a === undefined || b === undefined) return Number(end) - Number(start);
-  return Number(written(b - a, scale));
+  if (a === undefined || b === undefined) return String(Number(end) - Number(start));
+  return written(b - a, scale);
 }
 
 /** The unplaced result, for the actual grid model and for exact expectations. */
