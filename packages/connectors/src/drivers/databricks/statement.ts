@@ -165,9 +165,9 @@ function counted(value: unknown): number {
 
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
-function readManifest(value: unknown): Manifest {
-  const manifest = record(value);
-  const schema = record(manifest.schema);
+/** The columns a `schema` gives, in the order the rows hold them. */
+function readColumns(value: unknown): Manifest["columns"] {
+  const schema = record(value);
   const columns = list(schema.columns).map((each) => {
     const column = record(each);
     const type = text(column.type_text) || text(column.type_name);
@@ -177,23 +177,28 @@ function readManifest(value: unknown): Manifest {
   });
   // As the rows hold them, however they are listed.
   columns.sort((a, b) => a.position - b.position);
+  if (
+    counted(schema.column_count) !== columns.length ||
+    columns.some(({ position }, index) => position !== index)
+  ) {
+    throw unreadable();
+  }
+  return columns.map(({ name, type }) => ({ name, type }));
+}
+
+function readManifest(value: unknown): Manifest {
+  const manifest = record(value);
+  const columns = readColumns(manifest.schema);
   const parts = counted(manifest.total_chunk_count);
   const rows = counted(manifest.total_row_count);
   if (
     manifest.format !== "JSON_ARRAY" ||
-    counted(schema.column_count) !== columns.length ||
-    columns.some(({ position }, index) => position !== index) ||
     typeof manifest.truncated !== "boolean" ||
     (rows > 0 && parts === 0)
   ) {
     throw unreadable();
   }
-  return {
-    columns: columns.map(({ name, type }) => ({ name, type })),
-    parts,
-    rows,
-    truncated: manifest.truncated,
-  };
+  return { columns, parts, rows, truncated: manifest.truncated };
 }
 
 /** The place an answer gives a part: of a link's, or of the rows beside it. */
@@ -207,6 +212,19 @@ function readPlace(value: Readonly<Record<string, unknown>>): Place {
   };
 }
 
+/**
+ * Refuses what holds a part of a result (`result`, or the answer for one
+ * part) where it says it is another statement's, or of other columns. The
+ * reference gives it neither to say: one that does is held to it.
+ */
+function heldTo(id: string, { columns }: Manifest, part: Readonly<Record<string, unknown>>): void {
+  const { statement_id: named, manifest } = part;
+  if (named !== undefined && named !== id) throw mismatched();
+  if (manifest === undefined) return;
+  const own = readColumns(record(manifest).schema);
+  if (JSON.stringify(own) !== JSON.stringify(columns)) throw mismatched();
+}
+
 /** The links of a `result`, or of the answer for one part of it. */
 function readLinks(value: unknown): Link[] {
   return list(record(value).external_links).map((each) => {
@@ -216,6 +234,16 @@ function readLinks(value: unknown): Link[] {
     const expires = Date.parse(text(link.expiration) ?? "");
     return { ...readPlace(link), url, expires: Number.isNaN(expires) ? null : expires };
   });
+}
+
+/**
+ * What a link leads to, by whoever and whenever it was signed: a presigned
+ * URL names its object by its path, and its query is what lets one read it.
+ */
+function objectOf(link: string): string {
+  if (!URL.canParse(link)) throw unreadable();
+  const { origin, pathname } = new URL(link);
+  return `${origin}${pathname}`;
 }
 
 /** What the service calls a statement. */
@@ -384,6 +412,7 @@ export class ServiceStatement {
         if (!terminal(said.state)) continue;
         this.#ended = true;
         if (said.manifest === null) throw failureOf(said);
+        heldTo(this.#named(), said.manifest, record(head.result));
         return this.#resultOf(said.manifest, signal, { links: readLinks(head.result) });
       } catch (error) {
         rows.destroy();
@@ -415,7 +444,9 @@ export class ServiceStatement {
       if (JSON.stringify(said.manifest) !== JSON.stringify(manifest)) throw mismatched();
       // Of no rows there is no place to give.
       if (manifest.rows === 0) return { part: 0, offset: 0, rows: 0, next: null };
-      return readPlace(record(record(whole).result));
+      const first = record(record(whole).result);
+      heldTo(id, manifest, first);
+      return readPlace(first);
     };
     return this.#resultOf(manifest, signal, { rows, close });
   }
@@ -424,6 +455,7 @@ export class ServiceStatement {
     const linked = this.#request.disposition === "EXTERNAL_LINKS";
     const from = {
       workspace: this.#workspace,
+      id: this.#named(),
       path: this.#path(),
       linked,
       signal,
@@ -547,20 +579,21 @@ export class ServiceStatement {
     return null;
   }
 
-  /** The state an answer gives it, which may come after the rows of its result. */
+  /** The state an answer gives it, which may come after the rows of its result, once all of it was read. */
   async #stateIn(response: http.IncomingMessage): Promise<State> {
     const rows = new JsonRows(response, {
       rows: ["result", "data_array"],
       documentBytes: AROUND_BYTES,
     });
     try {
-      let said = record(await rows.head());
-      if (rows.found && (said.statement_id === undefined || said.status === undefined)) {
-        while (typeof (await rows.next(INLINE_BYTES)) === "string") {
-          // Nobody asks for the rows of a statement that is being stopped.
-        }
-        said = record(await rows.rest());
+      for (;;) {
+        // Nobody asks for the rows of a statement that is being stopped, but an answer that is no
+        // JSON says nothing of it.
+        const row = await rows.next(INLINE_BYTES);
+        if (typeof row !== "string") break;
+        JSON.parse(row);
       }
+      const said = record(await rows.rest());
       if (said.statement_id !== this.#id) throw mismatched();
       return readState(said);
     } finally {
@@ -604,7 +637,8 @@ function parameters(params: readonly SqlParam[], kinds: readonly ParamKind[]) {
 /** Where a result is read from, and for whom. */
 interface ResultPlace {
   workspace: Workspace;
-  /** The statement's path in the API. */
+  /** The statement's id, and its path in the API. */
+  id: string;
   path: string;
   /** Whether its parts are in cloud storage. */
   linked: boolean;
@@ -629,15 +663,19 @@ type FirstPart = Reading | { links: readonly Link[] };
  * The rows of a statement that succeeded, part after part, each read as it
  * arrives. The parts are asked for in order, the next once the last was
  * read, so nothing of the result waits in memory. Each must be the part
- * asked for, begin where the one before ended, hold the rows it says, and
- * together be all the statement gave: anything else fails the read, never
- * passes for a result.
+ * asked for, begin where the one before ended, hold the rows it says, be
+ * read from a place none before it was, and together be all the statement
+ * gave: anything else fails the read, never passes for a result. The path
+ * the service gives to the next part is not followed: the part is asked for
+ * by its number.
  */
 export class Result {
   readonly manifest: Manifest;
   readonly #from: ResultPlace;
   /** Links given and not used yet, by their part. */
   readonly #links = new Map<number, Link>();
+  /** What storage was asked for, and for which part. */
+  readonly #objects = new Map<string, number>();
   /** The part being read; null between two. */
   #reading: Reading | null;
   /** Which part is read, or read next, and the rows before it. */
@@ -728,7 +766,7 @@ export class Result {
 
   /** Opens part `#part`, from the workspace or by its link. */
   async #open(): Promise<Reading> {
-    const { workspace, path, linked, signal } = this.#from;
+    const { workspace, id, path, linked, signal } = this.#from;
     if (!linked) {
       const rows = await this.#begin(
         await workspace.patiently(
@@ -737,12 +775,20 @@ export class Result {
         ),
         ["data_array"],
       );
-      return { rows, close: (whole) => readPlace(record(whole)) };
+      const close = (whole: unknown) => {
+        const answer = record(whole);
+        heldTo(id, this.manifest, answer);
+        return readPlace(answer);
+      };
+      return { rows, close };
     }
     for (let again = false; ; again = true) {
       const link = await this.#link(again);
       // Before anything of it is fetched: a link to another part leads to other rows.
       this.#check(link);
+      const object = objectOf(link.url);
+      if ((this.#objects.get(object) ?? this.#part) !== this.#part) throw mismatched();
+      this.#objects.set(object, this.#part);
       let body: Readable;
       try {
         body = await workspace.storage(link.url, signal);
@@ -775,11 +821,11 @@ export class Result {
     const given = this.#links.get(this.#part);
     const good = given?.expires == null || Date.now() < given.expires - LINK_MARGIN_MS;
     if (given !== undefined && good && !anew) return given;
-    const { workspace, path, signal } = this.#from;
-    const answer = await workspace.json(
-      { method: "GET", path: `${path}/result/chunks/${this.#part}` },
-      signal,
+    const { workspace, id, path, signal } = this.#from;
+    const answer = record(
+      await workspace.json({ method: "GET", path: `${path}/result/chunks/${this.#part}` }, signal),
     );
+    heldTo(id, this.manifest, answer);
     this.#keep(readLinks(answer));
     const link = this.#links.get(this.#part);
     if (link === undefined || (anew && link === given)) throw endedEarly();

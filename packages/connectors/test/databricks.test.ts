@@ -721,6 +721,187 @@ describe("a Databricks result", () => {
     expect(columns.map(({ name }) => name)).toEqual(["a", "b"]);
   });
 
+  it("is JSON to its last byte, in what Novi reads past as in what it reads", async () => {
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(4), partRows: 2 });
+    /** Each a piece of an answer, and what stands there instead. */
+    const state: [string, string | RegExp, string][] = [
+      ["a comma missing in what is not read", /"truncated":/, '"note":{"a":1 "b":2},"truncated":'],
+      ["a word there is not", /"truncated":/, '"note":tru,"truncated":'],
+      ["a comma missing before what is not read", /("truncated": ?false)/, '$1 "note":1'],
+      ["a second document", /$/, "{}"],
+    ];
+    const cases: Record<string, [string, string | RegExp, string][]> = {
+      workspace: [
+        ...state,
+        ["one before a part's rows", '{"chunk_index":1', '{"note":[1 2],"chunk_index":1'],
+        ["one after them", '[["3"],["4"]]}', '[["3"],["4"]],"note":[1 2]}'],
+        ["a comma missing after them", '[["3"],["4"]]}', '[["3"],["4"]] "error":{}}'],
+        ["a row that is none", '[["3"],["4"]]', '[["3" ""],["4"]]'],
+        ["a comma too many in one", '[["3"],["4"]]', '[["3",],["4"]]'],
+        ["an end too many", '[["3"],["4"]]}', '[["3"],["4"]]}}'],
+      ],
+      storage: [
+        ...state,
+        ["one beside a part's link", '{"external_links":', '{"note":[1 2],"external_links":'],
+        ["one after it", /(\}\])\}$/, '$1,"note":[1 2]}'],
+        ["a comma missing after it", /(\}\])\}$/, '$1 "error":{}}'],
+        ["a row that is none", '[["3"],["4"]]', '[["3" ""],["4"]]'],
+        ["something after the rows", '[["3"],["4"]]', '[["3"],["4"]] x'],
+        ["rows after the rows", '[["3"],["4"]]', '[["3"],["4"]][["5"]]'],
+        ["no end", '[["3"],["4"]]', '[["3"],["4"]'],
+      ],
+    };
+    for (const [results, changes] of Object.entries(cases)) {
+      const connection = await connect({ results });
+      for (const stateLast of [false, true]) {
+        standin.stateLast = stateLast;
+        for (const [name, found, instead] of changes) {
+          standin.rewrite = (body) =>
+            body.includes("PENDING") ? body : body.replace(found, instead);
+          const error = await failure(rowsOf(connection));
+          expect(error, `${results}, ${stateLast}: ${name}`).toMatchObject({
+            code: "query-failed",
+            message: expect.stringMatching(/cannot read|before its end/),
+          });
+        }
+        standin.rewrite = undefined;
+        expect((await rowsOf(connection)).rows).toEqual([[1], [2], [3], [4]]);
+      }
+    }
+  });
+
+  it("is never read twice in part, wherever a part says the next is", async () => {
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(6), partRows: 2 });
+    for (const results of ["workspace", "storage"]) {
+      const connection = await connect({ results });
+      /** The parts asked for of the statement sent last. */
+      const asked = () => {
+        const id = standin.statements.at(-1)?.id;
+        const parts = standin.requests.filter((request) =>
+          request.includes(`${id}/result/chunks/`),
+        );
+        return parts.map((request) => Number(request.split("/").at(-1)));
+      };
+      for (const [at, next] of [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [2, 0],
+        [2, 1],
+      ]) {
+        standin.part = (place) =>
+          place.chunk_index === at ? { ...place, next_chunk_index: next } : place;
+        const error = await failure(rowsOf(connection));
+        expect(error, `${results}: ${at} to ${next}`).toMatchObject({
+          code: "query-failed",
+          message: expect.stringMatching(/not this query's/),
+        });
+        expect(new Set(asked()).size, `${results}: ${at} to ${next}`).toBe(asked().length);
+      }
+      // The path it gives beside the number is not followed, wherever it leads.
+      for (const path of ["01ef0001-5124-1922/result/chunks/0", "01ef9999/result/chunks/1"]) {
+        standin.part = (place) => ({
+          ...place,
+          next_chunk_internal_link: `/api/2.0/sql/statements/${path}`,
+        });
+        expect((await rowsOf(connection)).rows).toEqual(numbers(6).map(([n]) => [Number(n)]));
+        expect(asked()).toEqual([1, 2]);
+      }
+      standin.part = undefined;
+    }
+  });
+
+  it("is not read from what a link led to before, however it was signed", async () => {
+    const connection = await connect();
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(4), partRows: 2 });
+    const given: string[] = [];
+    const leadBack = (to: number) => {
+      given.length = 0;
+      standin.link = (url) => {
+        given.push(url);
+        // The second part's, which holds as many rows as the first.
+        return url.includes(Buffer.from("part 1").toString("hex")) ? (given[to] ?? "") : url;
+      };
+    };
+    const refused = { code: "query-failed", message: expect.stringMatching(/not this query's/) };
+    leadBack(0);
+    expect(await failure(rowsOf(connection))).toMatchObject(refused);
+    // Signed twice, since the first link had too little time left; the second part has that one.
+    standin.linkMs = 5000;
+    leadBack(0);
+    const asked = standin.count("GET storage");
+    expect(await failure(rowsOf(connection))).toMatchObject(refused);
+    expect(given[1]?.split("?")[0]).toBe(given[0]?.split("?")[0]);
+    expect(given[1]).not.toBe(given[0]);
+    expect(standin.count("GET storage") - asked).toBe(1);
+  });
+
+  it("has the columns it began with, in every part", async () => {
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(4), partRows: 2 });
+    const cannotRead = /cannot read/;
+    for (const results of ["workspace", "storage"]) {
+      const connection = await connect({ results });
+      for (const rows of ['[["3","x"],["4","y"]]', "[[],[]]", '[["3"],["x"]]', '[["3"],[4]]']) {
+        standin.rewrite = (body) => body.replace('[["3"],["4"]]', rows);
+        expect(await failure(rowsOf(connection)), `${results}: ${rows}`).toMatchObject({
+          code: "query-failed",
+          message: expect.stringMatching(cannotRead),
+        });
+      }
+      // A part has no columns to name, and one that does is held to them.
+      const says = (columns: object[]) => {
+        const schema = JSON.stringify({ column_count: columns.length, columns });
+        const beside = results === "workspace" ? '{"chunk_index":1' : '{"external_links":';
+        standin.rewrite = (body) =>
+          body.replace(beside, `{"manifest":{"schema":${schema}},${beside.slice(1)}`);
+      };
+      const own = { name: "n", position: 0, type_text: "bigint" };
+      for (const other of [
+        [{ ...own, name: "m" }],
+        [{ ...own, type_text: "STRING" }],
+        [own, { ...own, position: 1 }],
+      ]) {
+        says(other);
+        expect(await failure(rowsOf(connection)), JSON.stringify(other)).toMatchObject({
+          code: "query-failed",
+          message: expect.stringMatching(/not this query's/),
+        });
+      }
+      says([own]);
+      expect((await rowsOf(connection)).rows).toHaveLength(4);
+      standin.rewrite = undefined;
+    }
+  });
+
+  it("is of no other statement, whichever answer names one", async () => {
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(4), partRows: 2 });
+    for (const [results, beside] of [
+      ["workspace", '{"chunk_index":1'],
+      ["storage", '{"external_links":'],
+    ] as const) {
+      const connection = await connect({ results });
+      const own = () => standin.statements.at(-1)?.id ?? "";
+      const named = (id: () => string): ((body: string) => string)[] => [
+        // The answer for its state, what it says of the first part, and the answer for the second.
+        (body) => (body.includes("PENDING") ? body : body.replace(own(), id())),
+        (body) => body.replace('"result":{', `"result":{"statement_id":"${id()}",`),
+        (body) => body.replace(beside, `{"statement_id":"${id()}",${beside.slice(1)}`),
+      ];
+      for (const [index, rewrite] of named(() => "01ef9999-5124-1922").entries()) {
+        standin.rewrite = rewrite;
+        expect(await failure(rowsOf(connection)), `${results}: ${index}`).toMatchObject({
+          code: "query-failed",
+          message: expect.stringMatching(/not this query's/),
+        });
+      }
+      for (const rewrite of named(own)) {
+        standin.rewrite = rewrite;
+        expect((await rowsOf(connection)).rows).toHaveLength(4);
+      }
+      standin.rewrite = undefined;
+    }
+  });
+
   it("is no list of rows where one is not a comma apart from the next", async () => {
     standin.answer = () => ({ columns: NUMBERS, rows: numbers(2) });
     for (const results of ["storage", "workspace"]) {
@@ -987,6 +1168,9 @@ describe("stopping a Databricks statement", () => {
       ["another statement's end", () => state("01ef9999", "CANCELED")],
       ["nobody's end", () => ({ instead: '{"status":{"state":"CANCELED"}}' })],
       ["no JSON", () => ({ instead: "<html></html>" })],
+      ["its end, and then no JSON", () => ended(',"result":{"data_array":[["1"]] "more":1}}')],
+      ["its end among rows that are none", () => ended(',"result":{"data_array":[["1" "2"]]}}')],
+      ["its end, and no end of the answer", () => ended(',"result":{"data_array":[["1"]')],
       ["an answer that does not end", () => ({ hold: "body" })],
     ];
     for (const [name, answer] of answers) {
@@ -1010,6 +1194,10 @@ describe("stopping a Databricks statement", () => {
 
     function state(statement: string, is: string): Interference {
       return { instead: JSON.stringify({ statement_id: statement, status: { state: is } }) };
+    }
+    /** An answer that says it succeeded, and goes on with `rest`. */
+    function ended(rest: string): Interference {
+      return { instead: `${state(id(), "SUCCEEDED").instead?.slice(0, -1)}${rest}` };
     }
   }, 60_000);
 

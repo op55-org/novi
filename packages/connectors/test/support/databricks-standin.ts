@@ -204,7 +204,7 @@ export class DatabricksStandin {
   mostOpen = 0;
 
   readonly #held = new Map<string, Held>();
-  readonly #links = new Map<string, { id: string; part: number; until: number }>();
+  readonly #links = new Map<string, { id: string; part: number; object: string; until: number }>();
   /** The tokens of the service principal taken now: when each expires, and its scope. */
   readonly #tokens = new Map<string, { until: number; scope: string }>();
   readonly #counts = new Map<string, number>();
@@ -629,8 +629,10 @@ export class DatabricksStandin {
     if (held.sent.disposition === "INLINE") return { ...place, data_array: rows };
     const signature = `sig-${this.#links.size + 1}-of-a-link`;
     const until = Date.now() + this.linkMs;
-    this.#links.set(signature, { id: held.sent.id, part, until });
-    const url = `https://127.0.0.1:${this.storagePort}/results/${held.sent.id}?X-Signature=${signature}`;
+    // An object for each part, whose name says nothing of which it is.
+    const object = `/results/${held.sent.id}/${Buffer.from(`part ${part}`).toString("hex")}`;
+    this.#links.set(signature, { id: held.sent.id, part, object, until });
+    const url = `https://127.0.0.1:${this.storagePort}${object}?X-Signature=${signature}`;
     return {
       external_links: [
         {
@@ -657,6 +659,7 @@ export class DatabricksStandin {
     const url = new URL(request.url ?? "/", "https://any");
     const link = this.#links.get(url.searchParams.get("X-Signature") ?? "");
     if (link === undefined || link.until < Date.now()) return refuse(403, "AccessDenied");
+    if (link.object !== url.pathname) return refuse(403, "SignatureDoesNotMatch");
     const held = this.#held.get(link.id) as Held;
     const size = held.outcome.partRows ?? Math.max(1, held.rows.length);
     return {
