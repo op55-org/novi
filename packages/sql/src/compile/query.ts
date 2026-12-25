@@ -163,6 +163,8 @@ function mergesOf(stage: ResolvedStage): string[] | undefined {
 
 /** What is known of each column a subquery returns, by position. */
 interface SubqueryColumn extends Carried {
+  /** In a step compiled `AsKept`: whether its groupings alone decide the value, so no aggregate does. */
+  steady?: boolean | undefined;
   /** A stored value carried beside its projection for an outer join. */
   keyAlias?: string | undefined;
   /** Its generated alias in the subquery (`c3`). */
@@ -267,6 +269,35 @@ function firstOf(stage: ResolvedStage, count: number | undefined): FirstGroups |
   return { order: [...directions].map(([index, direction]) => ({ index, direction })), count };
 }
 
+/**
+ * Whether a step of a question, or of the saved questions it begins from,
+ * groups by a time with no limit of its own, and the steps after it join
+ * nothing: the last one's limit can then end the read early where the
+ * times are grouped as they are kept.
+ */
+function groupsBeforeLast(
+  query: ResolvedQuery,
+  questions: Readonly<Record<string, NestedQuestion>>,
+): boolean {
+  let last: ResolvedStage | undefined;
+  let from: ResolvedQuery | undefined = query;
+  for (let depth = 0; from !== undefined && depth <= MAX_DEPTH; depth++) {
+    for (const stage of [...from.stages].reverse()) {
+      if (last !== undefined) {
+        if (last.joins.length > 0 || last.via.length > 0 || stage.limit !== undefined) return false;
+        const { grouped, breakouts } = stage;
+        if (grouped && breakouts.some(({ expr }) => expr.kind !== "call" && isTemporal(expr.type)))
+          return true;
+      }
+      last = stage;
+    }
+    const nested: NestedQuestion | undefined =
+      from.source.type === "question" ? questions[from.source.questionId] : undefined;
+    from = nested?.type === "structured" ? nested.resolved : undefined;
+  }
+  return false;
+}
+
 /** Something a stage reads from: a table, a subquery, or a common table expression. */
 interface FromItem {
   /** The `FROM` item with its alias. */
@@ -278,7 +309,27 @@ interface FromItem {
   used?: Set<number>;
   /** Which SQL question a run-time type check belongs to. */
   nativeIndex?: number;
+  /** Its column that marks the rows made from a blank or a missing time (`AsKept`). */
+  mark?: string | undefined;
 }
+
+/**
+ * How the steps of a question are compiled whose times are grouped as they
+ * are kept in every step, a blank one apart from the missing
+ * (`QueryCompiler.eitherWay`). Each row says in a column of its own, its
+ * mark, whether such a time went into it: `BLANK` for one that is there
+ * and does not read, `MISSING` for one that is not there. No filter of a
+ * later step drops a row marked `BLANK`.
+ */
+interface AsKept {
+  /** Set where a step is in no form whose first rows can be told to be right. */
+  refused: boolean;
+  /** How many groupings are times as they are kept. */
+  times: number;
+}
+
+const BLANK = 2;
+const MISSING = 1;
 
 /** A sort key a stage's rows keep for the stage after it: a column of its select and a direction. */
 interface OrderKey {
@@ -292,6 +343,18 @@ export interface CompiledSelect {
   columns: SubqueryColumn[];
   /** The order its rows keep for the stage after it, as columns of its select; empty when none. */
   order: OrderKey[];
+  /** The column that marks its rows (`AsKept`). */
+  mark?: string | undefined;
+  /** Where asked for (`stage`'s `sorted`): what its rows are sorted by, as columns of its select. */
+  sorted?:
+    | {
+        by: OrderKey[];
+        /** Whether no two rows tie, its groupings being among what it is sorted by. */
+        total: boolean;
+        /** Whether the first of them is a time as it is kept (`AsKept`). */
+        timeFirst: boolean;
+      }
+    | undefined;
 }
 
 const MAX_DEPTH = 8;
@@ -498,6 +561,117 @@ export class QueryCompiler {
     depth = 0,
     extra: readonly ResolvedExpr[] = [],
   ): CompiledSelect {
+    return (
+      (final ? this.eitherWay(resolved, maxRows) : undefined) ??
+      this.steps(resolved, final, maxRows, depth, extra)
+    );
+  }
+
+  /**
+   * The first rows of a question a step of which groups by a time with no
+   * limit, and a later one filters or groups again with one: one select
+   * that holds the question twice and runs the second only where the first
+   * is not the answer. Undefined for another question.
+   *
+   * The first groups times as they are kept (`AsKept`, `Dialect.keyAbsent`),
+   * so an index in the order of the groupings ends its read at the limit.
+   * A time that reads as blank is a group of its own there. Read as missing
+   * it belongs to a group that sorts later, since missing values sort last;
+   * so the rows it changes are the one it is in, which is marked, and one
+   * after that. Where no marked row was reached, what was reached is right.
+   * This needs an order by groupings alone, and each later grouping to be
+   * of earlier ones: what an aggregate comes to can move a row either way.
+   *
+   * The second is the question as it is compiled elsewhere, which may read
+   * every row. An answer is of one of the two, so of one reading of a
+   * question in SQL.
+   */
+  private eitherWay(
+    resolved: ResolvedQuery,
+    maxRows: number | undefined,
+  ): CompiledSelect | undefined {
+    const { statement } = this;
+    const { dialect } = statement;
+    const last = resolved.stages.at(-1);
+    const limit = maxRows === undefined ? last?.limit : Math.min(last?.limit ?? maxRows, maxRows);
+    if (
+      dialect.keyAbsent === undefined ||
+      limit === undefined ||
+      !groupsBeforeLast(resolved, this.options.questions ?? {})
+    ) {
+      return undefined;
+    }
+    const start = statement.written();
+    const counts = [this.native.length, this.tableReads, this.questionReads] as const;
+    const kept: AsKept = { refused: false, times: 0 };
+    const early = this.steps(resolved, true, maxRows, 0, [], { kept, sorted: true });
+    const failed = statement.written().diagnostics > start.diagnostics;
+    if (failed || kept.refused || early.mark === undefined || early.sorted === undefined) {
+      statement.rewind(start);
+      [this.native.length, this.tableReads, this.questionReads] = counts;
+      return undefined;
+    }
+    // The reads of the first are not held against the question.
+    [, this.tableReads, this.questionReads] = counts;
+    const whole = this.steps(resolved, true, maxRows, 0, [], { sorted: true });
+
+    const alias = () => raw(statement.alias("g"));
+    const [reached, enough, second, all] = [alias(), alias(), alias(), alias()];
+    const offset = this.options.offset ?? 0;
+    const count = raw(String(limit + offset));
+    const mark = raw(early.mark);
+    const unblemished = sql`COALESCE(MAX(${mark}), 0) < ${raw(String(BLANK))}`;
+    const { by, total, timeFirst } = early.sorted;
+    // Where rows tie, one of missing times can come before one of blank times that belongs to
+    // it, so it is known to be whole only once every row is reached.
+    const ways = total
+      ? [unblemished]
+      : [sql`COUNT(${mark}) = 0`, sql`${unblemished} AND COUNT(*) <= ${count}`];
+    // Missing in the one time that sorts first, a row is after every one that is not marked.
+    if (timeFirst && kept.times === 1) ways.push(sql`COUNT(*) - COUNT(${mark}) >= ${count}`);
+    const names = [...new Set([...early.columns, ...by].map((column) => column.alias))].map(raw);
+    const columns = join(names, ", ");
+    const answered = sql`(SELECT whole FROM ${enough})`;
+    const body = join(
+      [
+        sql`WITH ${reached} AS (${early.sql}),`,
+        sql`${enough} AS (SELECT ${join(ways, " OR ")} AS whole FROM ${reached})`,
+        sql`SELECT ${columns} FROM ${reached} WHERE ${answered} AND COALESCE(${mark}, 0) < ${raw(String(BLANK))}`,
+        raw("UNION ALL"),
+        sql`SELECT ${columns} FROM (${whole.sql}) AS ${second} WHERE NOT ${answered}`,
+      ],
+      "\n",
+    );
+    const outputs = whole.columns.map(
+      (column) => sql`${all}.${raw(column.alias)} AS ${raw(column.alias)}`,
+    );
+    const sorted = by.map((key) => dialect.orderKey(sql`${all}.${raw(key.alias)}`, key.direction));
+    return {
+      sql: join(
+        [
+          sql`SELECT ${join(outputs, ", ")}`,
+          sql`FROM (${body}) AS ${all}`,
+          ...(sorted.length === 0 ? [] : [sql`ORDER BY ${join(sorted, ", ")}`]),
+          offset === 0
+            ? dialect.limit(limit)
+            : sql`${dialect.limit(limit)} ${offsetOf(dialect, offset)}`,
+        ],
+        "\n",
+      ),
+      columns: whole.columns,
+      order: [],
+    };
+  }
+
+  /** The steps of a question, one select in another. */
+  private steps(
+    resolved: ResolvedQuery,
+    final: boolean,
+    maxRows: number | undefined,
+    depth: number,
+    extra: readonly ResolvedExpr[],
+    how: { kept?: AsKept | undefined; sorted?: boolean | undefined } = {},
+  ): CompiledSelect {
     const questions = this.options.questions ?? {};
     const stages = withFiltersMoved(resolved, extra, questions);
     if (final && this.options.transferChecks) {
@@ -525,7 +699,7 @@ export class QueryCompiler {
     }
     const source = resolved.source;
     const outside = { limited: this.limited, native: this.native.length };
-    let input = this.relation(source, "source", depth, intoSource);
+    let input = this.relation(source, "source", depth, intoSource, how.kept);
     let inherited: OrderKey[] = [];
     let result: CompiledSelect = { sql: empty, columns: [], order: [] };
     stages.forEach((stage, index) => {
@@ -538,11 +712,18 @@ export class QueryCompiler {
         before: outside,
         inherited,
         keepOrder: !last,
+        kept: how.kept,
+        sorted: last && how.sorted,
         inputKey: before?.grouped === true ? before.breakouts.length : undefined,
       });
       if (!last) {
         const alias = this.statement.alias();
-        input = { sql: sql`(${result.sql}) AS ${raw(alias)}`, alias, columns: result.columns };
+        input = {
+          sql: sql`(${result.sql}) AS ${raw(alias)}`,
+          alias,
+          columns: result.columns,
+          mark: result.mark,
+        };
         inherited = result.order;
       }
     });
@@ -555,12 +736,13 @@ export class QueryCompiler {
     path: string,
     depth: number,
     extra: readonly ResolvedExpr[] = [],
+    kept?: AsKept | undefined,
   ): FromItem {
     switch (relation.type) {
       case "table":
         return this.table(relation.table, relation.relation, path);
       case "question":
-        return this.question(relation.questionId, relation.columns, path, depth, extra);
+        return this.question(relation.questionId, relation.columns, path, depth, extra, kept);
       default:
         this.statement.report(
           path,
@@ -619,6 +801,7 @@ export class QueryCompiler {
     path: string,
     depth: number,
     extra: readonly ResolvedExpr[] = [],
+    kept?: AsKept | undefined,
   ): FromItem {
     const nested = this.options.questions?.[id];
     if (!nested) {
@@ -656,7 +839,7 @@ export class QueryCompiler {
       if (hasErrors(nested.resolved.diagnostics)) {
         this.statement.report(path, "invalid-clause", "A saved question this reads is not valid.");
       }
-      const compiled = this.query(nested.resolved, false, undefined, depth + 1, extra);
+      const compiled = this.steps(nested.resolved, false, undefined, depth + 1, extra, { kept });
       const outputs = nested.resolved.stages[nested.resolved.stages.length - 1]?.outputs ?? [];
       const byName = new Map(outputs.map((output, index) => [output.name, index]));
       const mapped = columns.map((column) => {
@@ -672,7 +855,8 @@ export class QueryCompiler {
         }
         return found;
       });
-      return { sql: sql`(${compiled.sql}) AS ${raw(alias)}`, alias, columns: mapped };
+      const { mark } = compiled;
+      return { sql: sql`(${compiled.sql}) AS ${raw(alias)}`, alias, columns: mapped, mark };
     }
     // Only SQL is embedded in SQL (a question that names no language is in it).
     if (nested.query.language !== SQL_LANGUAGE) {
@@ -967,9 +1151,16 @@ export class QueryCompiler {
       groupKeys?: number | undefined;
       /** For the inner step of `splitGroups`: the groups the step around it keeps, where they are its first. */
       first?: FirstGroups | undefined;
+      /** Set where times are grouped as they are kept, and rows marked. */
+      kept?: AsKept | undefined;
+      /**
+       * Whether its select also returns what its rows are sorted by, and as
+       * many as a select around it needs to find its limit's (`eitherWay`).
+       */
+      sorted?: boolean | undefined;
     },
   ): CompiledSelect {
-    const { final, maxRows, depth, before } = how;
+    const { final, maxRows, depth, before, kept } = how;
     const { dialect } = this.statement;
     let stage = given;
     // A window of the statement's rows skips some first (`StatementOptions.offset`): what
@@ -1011,12 +1202,14 @@ export class QueryCompiler {
           keepOrder: false,
           groupKeys: -1,
           first: firstOf(stage, found),
+          kept,
         });
         const alias = this.statement.alias();
         let grouped: FromItem = {
           sql: sql`(${inner.sql}) AS ${raw(alias)}`,
           alias,
           columns: inner.columns,
+          mark: inner.mark,
         };
         // Where arithmetic over the groups is guarded (`Dialect.double`),
         // each aggregate that may not be finite is made missing once, in a
@@ -1035,7 +1228,9 @@ export class QueryCompiler {
             if (column.keyAlias) parts.push(sql`${raw(alias)}.${raw(column.keyAlias)}`);
             return parts;
           });
+          if (inner.mark !== undefined) select.push(sql`${raw(alias)}.${raw(inner.mark)}`);
           grouped = {
+            mark: inner.mark,
             sql: sql`(SELECT ${join(select, ", ")} FROM ${grouped.sql}) AS ${raw(outer)}`,
             alias: outer,
             columns: inner.columns.map((column) => ({ ...column, nonFinite: false })),
@@ -1271,6 +1466,29 @@ export class QueryCompiler {
       },
       { perGroup, inGroups: stage.breakouts.length > 0 },
     );
+    /** The input's mark (`AsKept`), and whether an expression reads none of its aggregates. */
+    const marked =
+      input.mark === undefined ? undefined : sql`${raw(input.alias)}.${raw(input.mark)}`;
+    const steady = (expr: ResolvedExpr): boolean => {
+      const used = new Map<string, ScopeColumn>();
+      columnsUsed(expr, used);
+      return [...used.values()].every(
+        ({ read }) => read.type === "position" && input.columns?.[read.index]?.steady === true,
+      );
+    };
+    if (kept !== undefined) {
+      const sorts = stage.orderBy.map(({ expr }) =>
+        expr.kind === "output" ? stage.outputs[expr.index]?.expr : expr,
+      );
+      const told = stage.grouped
+        ? stage.breakouts.length > 0 &&
+          firstOf({ ...stage, someRows: false }, 0) !== undefined &&
+          (!marked || stage.breakouts.every(({ expr }) => steady(expr)))
+        : !marked || sorts.every((expr) => expr !== undefined && steady(expr));
+      if (layered || !told || (marked && stage.joins.length + stage.via.length > 0)) {
+        kept.refused = true;
+      }
+    }
     const values = stage.outputs.map((output) => {
       const value = rows.compile(output.expr);
       return final && this.options.transferred ? rows.ofOneKind(value) : value;
@@ -1305,25 +1523,51 @@ export class QueryCompiler {
     // the limit is reached.
     const first = how.first ?? firstOf(stage, found);
     const whole =
-      layered || first === undefined
+      layered || first === undefined || kept !== undefined
         ? undefined
         : this.firstGroups(stage, values, from, remaining, compiler, readByColumn, first, before);
-    const merged = layered
-      ? undefined
-      : (whole ?? this.groupedAsStored(stage, values, from, remaining, compiler, readByColumn));
+    const merged =
+      layered || kept !== undefined
+        ? undefined
+        : (whole ?? this.groupedAsStored(stage, values, from, remaining, compiler, readByColumn));
     if (merged !== undefined) {
       from = merged.from;
       remaining.length = 0;
       values.splice(0, values.length, ...merged.values);
     }
     const grouped = merged === undefined ? groupedBy : readable;
+    /** The times grouped as they are kept, each with the condition that it is missing. */
+    const times: { column: Sql; absent: Sql }[] = [];
+    const missingAt = (value: Compiled): Sql | undefined =>
+      kept !== undefined && value.present?.column === value.sql && value.keyValue === undefined
+        ? value.present.absent?.(value.sql)
+        : undefined;
     stage.outputs.forEach((_, index) => {
       const value = values[index] as Compiled;
       const grouping = stage.grouped && index < stage.breakouts.length;
       const asIs = asComputed(index) || (final && !grouping);
       const made = asIs ? value : bounded(value, dialect);
-      compiled.push(asIs ? made : grouping ? grouped(made) : passedOn(made));
+      const absent = grouping ? missingAt(value) : undefined;
+      if (absent !== undefined) times.push({ column: value.sql, absent });
+      compiled.push(
+        asIs || absent !== undefined ? made : grouping ? grouped(made) : passedOn(made),
+      );
     });
+    // A time grouped before is marked already.
+    const mark = marked
+      ? stage.grouped
+        ? sql`MAX(${marked})`
+        : marked
+      : times.length > 0 && kept !== undefined
+        ? sql`CASE WHEN ${join(
+            times.map(({ column, absent }) => sql`(${column} IS NOT NULL AND ${absent})`),
+            " OR ",
+          )} THEN ${raw(String(BLANK))} WHEN ${join(
+            times.map(({ column }) => sql`${column} IS NULL`),
+            " OR ",
+          )} THEN ${raw(String(MISSING))} END`
+        : undefined;
+    if (!marked && kept !== undefined) kept.times += times.length;
     /** An output the step sorts by, made missing where it is not finite. */
     const sortedOutput = (index: number): Compiled | undefined => {
       const value = compiled[index];
@@ -1349,11 +1593,15 @@ export class QueryCompiler {
       derived?: boolean;
       /** Written as it is (`freeKey`), not through `Dialect.orderKey`. */
       written?: boolean;
+      /** Whether it is a time as it is kept (`AsKept`). */
+      time?: boolean;
     };
+    const isTime = (value: Compiled) => missingAt(value) !== undefined;
     const outputKey = (index: number, direction: "asc" | "desc"): Key => {
       const written = sortedOutput(index) as Compiled;
       const sorted = this.statement.time.sortable(written);
-      if (sorted === written) return { value: outputRef(index), direction, output: index };
+      if (sorted === written)
+        return { value: outputRef(index), direction, output: index, time: isTime(written) };
       // Times sort in time order, which readings near a skipped hour are not in;
       // an output sorted another way is sorted by its expression, not its alias.
       // Of a grouping, that expression is the same for the whole group, and is
@@ -1367,20 +1615,19 @@ export class QueryCompiler {
     };
     const keys: Key[] =
       stage.grouped || stage.orderBy.length > 0
-        ? stage.orderBy.map(
-            (order): Key =>
-              order.expr.kind === "output" && compiled[order.expr.index] !== undefined
-                ? outputKey(order.expr.index, order.direction)
-                : {
-                    value: this.statement.time.sortable(
-                      bounded(compiler.compile(order.expr), dialect),
-                    ).sql,
-                    direction: order.direction,
-                  },
-          )
+        ? stage.orderBy.map((order): Key => {
+            if (order.expr.kind === "output" && compiled[order.expr.index] !== undefined)
+              return outputKey(order.expr.index, order.direction);
+            const read = compiler.compile(order.expr);
+            const { sql: value } = this.statement.time.sortable(bounded(read, dialect));
+            return { value, direction: order.direction, time: isTime(read) };
+          })
         : how.inherited.map((key) => ({
             value: sql`${raw(carrier)}.${raw(key.alias)}`,
             direction: key.direction,
+            time: input.columns?.some(
+              ({ alias, present }) => alias === key.alias && present !== undefined,
+            ),
           }));
     // Kept for the stage after this one: outputs by their aliases, other keys as extra columns.
     const order: OrderKey[] = [];
@@ -1417,6 +1664,12 @@ export class QueryCompiler {
       });
     }
 
+    const markAlias = this.statement.name("m", 0);
+    if (mark !== undefined) {
+      select.push(sql`${mark} AS ${raw(markAlias)}`);
+      extras.push(markAlias);
+    }
+
     // The select list is written last, at the head (`writeSelect`).
     const clauses: Sql[] = [empty, sql`FROM ${from}`];
     // Some of the values of groupings alone are written `DISTINCT`: the same
@@ -1447,7 +1700,10 @@ export class QueryCompiler {
     let around: { alias: string; orderBy: Sql } | undefined;
     const filters = remaining
       .filter((filter) => !layered || filter.level === deepest)
-      .map((filter) => compiler.compile(filter.expr, "condition").sql);
+      .map((filter) => {
+        const condition = compiler.compile(filter.expr, "condition").sql;
+        return marked ? sql`(${condition} OR ${marked} = ${raw(String(BLANK))})` : condition;
+      });
     if (filters.length > 0) clauses.push(sql`WHERE ${join(filters, " AND ")}`);
     if (stage.breakouts.length > 0 && !distinct && whole === undefined) {
       const positions = stage.breakouts.map((_, index) => index + 1);
@@ -1482,7 +1738,12 @@ export class QueryCompiler {
         }
       } else {
         for (const column of tableKey) {
-          complete.push({ value: bounded(reader.column(column), dialect).sql, direction: "asc" });
+          const read = reader.column(column);
+          complete.push({
+            value: bounded(read, dialect).sql,
+            direction: "asc",
+            time: isTime(read),
+          });
         }
       }
     }
@@ -1511,15 +1772,28 @@ export class QueryCompiler {
         if (sorted.length > 0) clauses.push(sql`ORDER BY ${join(sorted, ", ")}`);
       }
     }
+    // Written before the select list is, which returns them.
+    const sortedBy = how.sorted
+      ? complete.map((key, index): OrderKey => {
+          const name = key.output === undefined ? undefined : outputAliases[key.output];
+          if (name !== undefined) return { alias: name, direction: key.direction };
+          const alias = this.statement.name("o", index);
+          select.push(sql`${key.value} AS ${raw(alias)}`);
+          return { alias, direction: key.direction };
+        })
+      : undefined;
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) {
       throw new Error(`A row limit must be a whole number, not ${limit}.`);
     }
     const limitClause =
       limit === undefined
         ? empty
-        : offset > 0
-          ? sql`${dialect.limit(limit)} ${offsetOf(dialect, offset)}`
-          : dialect.limit(limit);
+        : how.sorted
+          ? // One more than asked for, so one blank time before the rest leaves enough.
+            dialect.limit(limit + offset + (kept === undefined ? 0 : 1))
+          : offset > 0
+            ? sql`${dialect.limit(limit)} ${offsetOf(dialect, offset)}`
+            : dialect.limit(limit);
     if (limit !== undefined) this.limited += 1;
     writeSelect();
     const inner = join(
@@ -1558,8 +1832,18 @@ export class QueryCompiler {
         keyAlias: keyAliases.get(index),
         ...carried(value),
         type: stage.outputs[index]?.column.baseType ?? value.type,
+        steady: stage.grouped
+          ? index < stage.breakouts.length
+          : marked !== undefined &&
+            steady((stage.outputs[index] as ResolvedStage["outputs"][number]).expr),
       })),
       order,
+      mark: mark === undefined ? undefined : markAlias,
+      sorted: sortedBy && {
+        by: sortedBy,
+        total: stage.grouped || how.groupKeys !== undefined || (alone && inputKey !== undefined),
+        timeFirst: complete[0]?.time === true,
+      },
     };
   }
 
