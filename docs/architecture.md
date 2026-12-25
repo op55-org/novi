@@ -5662,8 +5662,9 @@ only the verifier makes (`VerifiedText`).
 what a signature may look like before the library sees it, and gives it no
 other algorithm and no other key. The library first says which certificate
 made the signature's value, which costs little, and only then verifies the
-whole document with that one. It neither fetches nor reads files. An encrypted assertion, name ID, or attribute is refused, in words
-that say to turn encryption off: it comes over TLS through the browser of
+whole document with that one. It neither fetches nor reads files. An
+encrypted assertion, name ID, or attribute is refused, each in words that
+say what to turn off: it comes over TLS through the browser of
 the person it is about, and reading one would take a private key to keep
 and block ciphers whose padding can be guessed at.
 

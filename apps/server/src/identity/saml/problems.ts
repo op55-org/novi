@@ -15,6 +15,10 @@ export const SAML_PROBLEMS = {
   assertions: "The response does not hold exactly one assertion in its place.",
   encrypted:
     "The assertion is encrypted, which Novi does not read. Turn assertion encryption off for Novi at the provider.",
+  "encrypted-name-id":
+    "The name ID is encrypted, which Novi does not read. Turn encryption of name IDs off for Novi at the provider.",
+  "encrypted-attribute":
+    "An attribute is encrypted, which Novi does not read. Turn encryption of attributes off for Novi at the provider.",
   unsigned:
     "Neither the response nor its assertion is signed. Have the provider sign the assertion.",
   "unsigned-assertion":

@@ -197,7 +197,7 @@ function readAssertion(signed: VerifiedText, expected: Expected): Assertion {
   if (!subject) throw untrusted("no-subject");
   const confirmationEnd = checkConfirmation(subject, expected);
   const sessionEndsAt = readSignIn(assertion, expected.at);
-  if (childrenOf(subject, SAML, "EncryptedID").length > 0) throw untrusted("encrypted");
+  if (childrenOf(subject, SAML, "EncryptedID").length > 0) throw untrusted("encrypted-name-id");
   return {
     id,
     until: new Date(Math.min(conditionsEnd, confirmationEnd) + CLOCK_ALLOWANCE_MS),
@@ -297,7 +297,9 @@ function readNameId(subject: XmlElement): Assertion["nameId"] {
 function readAttributes(assertion: XmlElement): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const statement of childrenOf(assertion, SAML, "AttributeStatement")) {
-    if (childrenOf(statement, SAML, "EncryptedAttribute").length > 0) throw untrusted("encrypted");
+    if (childrenOf(statement, SAML, "EncryptedAttribute").length > 0) {
+      throw untrusted("encrypted-attribute");
+    }
     for (const attribute of childrenOf(statement, SAML, "Attribute")) {
       const name = attributeOf(attribute, "Name");
       if (!name) continue;

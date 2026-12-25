@@ -113,6 +113,9 @@ const subjects = async (): Promise<string[]> =>
     String(row.subject),
   );
 
+/** Where what Novi does not read would be, as canonical XML. */
+const ENCRYPTED = '<e:EncryptedData xmlns:e="http://www.w3.org/2001/04/xmlenc#"></e:EncryptedData>';
+
 /** An assertion about someone else, as only a forger would write it. */
 const forgedSaid = (kit: Kit): Said => kit.said({ nameId: "administrator" });
 
@@ -953,7 +956,29 @@ describe("refuses an answer that is not for this sign-in:", () => {
       (kit) =>
         responseXml(
           kit.said(),
-          `<saml:EncryptedAssertion xmlns:saml="${SAML}"><e:EncryptedData xmlns:e="http://www.w3.org/2001/04/xmlenc#"></e:EncryptedData></saml:EncryptedAssertion>`,
+          `<saml:EncryptedAssertion xmlns:saml="${SAML}">${ENCRYPTED}</saml:EncryptedAssertion>`,
+        ),
+    ],
+    [
+      "whose name ID is encrypted",
+      "encrypted-name-id",
+      (kit) =>
+        kit.edited((assertion) =>
+          assertion.replace(
+            /<saml:NameID .*<\/saml:NameID>/,
+            `<saml:EncryptedID>${ENCRYPTED}</saml:EncryptedID>`,
+          ),
+        ),
+    ],
+    [
+      "one of whose attributes is encrypted",
+      "encrypted-attribute",
+      (kit) =>
+        kit.edited((assertion) =>
+          assertion.replace(
+            "</saml:AttributeStatement>",
+            `<saml:EncryptedAttribute>${ENCRYPTED}</saml:EncryptedAttribute></saml:AttributeStatement>`,
+          ),
         ),
     ],
     [
