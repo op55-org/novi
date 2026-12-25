@@ -481,16 +481,16 @@ export async function touchAccessToken(
  */
 export function clientName(name: unknown, version: unknown): string | null {
   if (typeof name !== "string") return null;
-  const clean = (text: string) =>
+  const clean = (text: string, atMost: number) =>
     text
       .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, "")
       .trim()
-      .slice(0, 80)
+      .slice(0, atMost)
       // The cut may have gone through a character.
       .replace(/\p{Cs}$/u, "");
-  const base = clean(name);
+  const base = clean(name, 80);
   if (base === "") return null;
-  const suffix = typeof version === "string" ? clean(version).slice(0, 30) : "";
+  const suffix = typeof version === "string" ? clean(version, 30) : "";
   return suffix === "" ? base : `${base} ${suffix}`;
 }
 

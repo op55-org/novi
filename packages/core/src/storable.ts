@@ -75,66 +75,73 @@ export function textUse<S extends z.ZodType>(use: TextUse, schema: S): S {
   return schema;
 }
 
-/** What of a schema's definition leads to the schemas inside it. */
+/** What of a schema leads to the schemas inside it. */
 interface Inside {
   type: string;
   innerType?: z.ZodType;
   in?: z.ZodType;
   out?: z.ZodType;
-  getter?: () => z.ZodType;
   options?: readonly z.ZodType[];
   shape?: Record<string, z.ZodType>;
   element?: z.ZodType;
   valueType?: z.ZodType;
 }
 
-type Path = readonly (string | number)[];
+/** A schema that may read a part of a request, and whether nothing of what holds it is saved. */
+interface Reader {
+  schema: z.ZodType | undefined;
+  unsaved: boolean;
+}
+
+/** The schemas that read what is at `key` of what a schema of this definition reads, if it reads any. */
+function under(def: Inside, key: string | number): z.ZodType | undefined {
+  if (def.type === "array") return typeof key === "number" ? def.element : undefined;
+  if (typeof key === "number") return undefined;
+  if (def.type === "record") return def.valueType;
+  return def.shape !== undefined && Object.hasOwn(def.shape, key) ? def.shape[key] : undefined;
+}
 
 /**
  * What `schema` says becomes of the text at `path`: a `password`, or a
- * `source`'s that is not saved; null for text held to the whole rule.
+ * `source`'s that is not saved; null for text held to the whole rule. It
+ * goes down the path a key at a time, with every schema that may read what
+ * is there (a union's options), each looked at once.
  */
-function useAt(
-  schema: z.ZodType | undefined,
-  path: Path,
-  from = 0,
-  unsaved = false,
-): TextUse | null {
-  if (schema === undefined) return null;
-  const use = textUses.get(schema)?.use;
-  if (use === "password") return use;
-  if (use === "source" && unsaved) return use;
-  const within = unsaved || use === "unsaved";
-  const def = schema._zod.def as Inside;
-  const key = path[from];
-  switch (def.type) {
-    case "pipe":
-      return useAt(def.in, path, from, within) ?? useAt(def.out, path, from, within);
-    case "lazy":
-      return useAt(def.getter?.(), path, from, within);
-    case "union": {
-      for (const option of def.options ?? []) {
-        const found = useAt(option, path, from, within);
-        if (found !== null) return found;
+function useAt(schema: z.ZodType | undefined, path: readonly (string | number)[]): TextUse | null {
+  let readers: Reader[] = [{ schema, unsaved: false }];
+  for (let depth = 0; readers.length > 0; depth++) {
+    const key = path[depth];
+    const next: Reader[] = [];
+    const seen = new Set<z.ZodType>();
+    for (let reader = readers.pop(); reader !== undefined; reader = readers.pop()) {
+      const { schema: at } = reader;
+      if (at === undefined || seen.has(at)) continue;
+      seen.add(at);
+      const use = textUses.get(at)?.use;
+      if (use === "password" || (use === "source" && reader.unsaved)) return use;
+      const unsaved = reader.unsaved || use === "unsaved";
+      const def = at._zod.def as Inside;
+      if (def.type === "object" || def.type === "record" || def.type === "array") {
+        if (key !== undefined) next.push({ schema: under(def, key), unsaved });
+        continue;
       }
-      return null;
+      // A lazy schema makes its inner one once, here; a wrapper (optional, default) has it in its definition.
+      const inside =
+        def.type === "union"
+          ? (def.options ?? [])
+          : def.type === "pipe"
+            ? [def.in, def.out]
+            : [def.type === "lazy" ? (at as z.ZodLazy<z.ZodType>)._zod.innerType : def.innerType];
+      for (const inner of inside) readers.push({ schema: inner, unsaved });
     }
-    case "object":
-      if (typeof key !== "string" || !Object.hasOwn(def.shape ?? {}, key)) return null;
-      return useAt(def.shape?.[key], path, from + 1, within);
-    case "record":
-      return typeof key === "string" ? useAt(def.valueType, path, from + 1, within) : null;
-    case "array":
-      return typeof key === "number" ? useAt(def.element, path, from + 1, within) : null;
-    default:
-      // A wrapper: optional, nullable, default, prefault, readonly.
-      return useAt(def.innerType, path, from, within);
+    readers = next;
   }
+  return null;
 }
 
 /** Text that is refused: where it is in what was sent, and why. The text itself is not repeated. */
 export interface TextProblem {
-  /** The place of the text; of the object, for one of its keys. */
+  /** The place of the text; of the object, for one of its keys; of what holds it, past `DEEPEST`. */
   path: (string | number)[];
   message: string;
 }
@@ -142,11 +149,21 @@ export interface TextProblem {
 /** The most problems listed: they are shown beside fields, and one is enough to refuse. */
 const LISTED = 20;
 
+/**
+ * The most keys in a path. No contract takes text so deep, so what is
+ * deeper is held to the whole rule, and named by what holds it: a request
+ * can nest as many times as it has characters, and a path is not to grow
+ * with it.
+ */
+const DEEPEST = 512;
+
 /** A part of a value, and the way back to the whole. */
 interface Part {
   value: unknown;
   key: string | number;
   parent: Part | null;
+  /** How many keys lead to it. */
+  depth: number;
 }
 
 /** Whether a value can be, or hold, text that is refused: most of a request cannot, and is passed over. */
@@ -155,7 +172,9 @@ const matters = (value: unknown): boolean =>
 
 function pathOf(part: Part): (string | number)[] {
   const path: (string | number)[] = [];
-  for (let at = part; at.parent !== null; at = at.parent) path.push(at.key);
+  for (let at = part; at.parent !== null; at = at.parent) {
+    if (at.depth <= DEEPEST) path.push(at.key);
+  }
   return path.reverse();
 }
 
@@ -169,14 +188,15 @@ function pathOf(part: Part): (string | number)[] {
  */
 export function textProblems(value: unknown, schema?: z.ZodType): TextProblem[] {
   const problems: TextProblem[] = [];
-  const parts: Part[] = [{ value, key: "", parent: null }];
+  const parts: Part[] = [{ value, key: "", parent: null, depth: 0 }];
   while (problems.length < LISTED) {
     const part = parts.pop();
     if (part === undefined) break;
+    const inside = { parent: part, depth: part.depth + 1 };
     if (typeof part.value === "string") {
       if (isStorable(part.value)) continue;
       const path = pathOf(part);
-      const use = useAt(schema, path);
+      const use = part.depth > DEEPEST ? null : useAt(schema, path);
       const message = use === "password" ? null : refusalOf(part.value, use === "source");
       if (message !== null) problems.push({ path, message });
       continue;
@@ -186,7 +206,7 @@ export function textProblems(value: unknown, schema?: z.ZodType): TextProblem[] 
     // Last first, so that the first is the next looked at.
     if (Array.isArray(held)) {
       for (let index = held.length - 1; index >= 0; index--) {
-        if (matters(held[index])) parts.push({ value: held[index], key: index, parent: part });
+        if (matters(held[index])) parts.push({ value: held[index], key: index, ...inside });
       }
       continue;
     }
@@ -196,7 +216,7 @@ export function textProblems(value: unknown, schema?: z.ZodType): TextProblem[] 
       const message = refusalOf(key);
       // What is under such a key is not looked into: its path would repeat the key.
       if (message !== null) refused = message;
-      else if (matters(record[key])) parts.push({ value: record[key], key, parent: part });
+      else if (matters(record[key])) parts.push({ value: record[key], key, ...inside });
     }
     if (refused !== null) problems.push({ path: pathOf(part), message: refused });
   }
