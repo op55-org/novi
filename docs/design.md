@@ -346,8 +346,11 @@ A question is shown, and edited, as a sentence of parts:
   asks only its kind; it is named and wired at once, and its settings show
   card by card the column it filters, "Not filtered", or "No matching
   column".
-- **Full screen** shows the dashboard without the app around it; its
-  filters, menus, dialogs, and messages open there.
+- **Full screen** shows the dashboard without the app around it, laid out
+  as on its page; its filters, menus, dialogs, and messages open there.
+- **The header's buttons are whole at every width**, in the page and full
+  screen: under a phone's width they stand on a line of their own, and a
+  long name is cut short.
 - **Share** is in the header while viewing, as on a saved question's
   page: who can open it, in one sentence, which also says who of them can
   see its data where some cannot ("Everyone can open this question, but

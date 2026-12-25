@@ -73,7 +73,7 @@ const WALKTHROUGHS = [
   {
     name: "dashboard-phone",
     script: "dashboard-phone.steps",
-    sizes: "phone",
+    sizes: "phone,small",
     viewportOnly: true,
     needs: ["dashboard"],
   },
