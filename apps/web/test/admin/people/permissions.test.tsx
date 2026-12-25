@@ -279,8 +279,14 @@ describe("data permissions", () => {
     expect(within(editor).getByRole("combobox", { name: "Condition" }).textContent).toBe(
       "is the person's",
     );
-    await user.type(within(editor).getByRole("combobox", { name: "Attribute" }), "country");
-    await user.click(within(editor).getByRole("button", { name: "Limit rows" }));
+    // Each choice hands the keyboard to what takes its value: typed, and added by Enter.
+    const attribute = within(editor).getByRole("combobox", { name: "Attribute" });
+    await waitFor(() => expect(document.activeElement).toBe(attribute));
+    await choose(user, "Condition", "is not the person's");
+    await waitFor(() => expect(document.activeElement).toBe(attribute));
+    await choose(user, "Condition", "is the person's");
+    await waitFor(() => expect(document.activeElement).toBe(attribute));
+    await user.keyboard("country{Enter}");
 
     const phrase = await screen.findByRole("button", {
       name: "Rows of Support on Customers: Country is the person's country",

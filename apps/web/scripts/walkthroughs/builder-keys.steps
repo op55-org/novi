@@ -169,8 +169,6 @@
   press=ArrowDown
   expect-focus=role=option[name=/^is more than$/]
   press=Enter
-  expect-focus=role=combobox[name="Condition"]
-  press=Tab
   expect-focus=role=dialog[name="Add"] >> role=textbox[name="Value"]
   type=140
   tree=12-result-filter::role=dialog[name="Add"]

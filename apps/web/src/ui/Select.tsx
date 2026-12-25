@@ -3,12 +3,13 @@ import "./input.css";
 import "./Select.css";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { Select as Primitive } from "radix-ui";
-import { type PointerEvent, type ReactNode, useRef } from "react";
+import { type PointerEvent, type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { movedOn } from "./returnFocus.ts";
 import { styleNonce } from "./styleNonce.ts";
+import { focusValue } from "./valueFocus.ts";
 
 export interface SelectOption {
   value: string;
@@ -31,6 +32,12 @@ export interface SelectProps {
    * the chosen option.
    */
   shown?: string | undefined;
+  /**
+   * What holds the control that takes the chosen option's value
+   * (`useValueFocus`). It has the keyboard once a choice has been made and
+   * the list has closed; while it holds none, focus returns to the select.
+   */
+  leadsTo?: RefObject<HTMLElement | null>;
   disabled?: boolean;
   required?: boolean;
   invalid?: boolean;
@@ -43,6 +50,27 @@ export interface SelectProps {
   "aria-describedby"?: string | undefined;
 }
 
+/** Whether an option was chosen from the list. A closed select also changes, by a letter typed on it. */
+type ListState = "closed" | "open" | "chosen";
+
+/**
+ * Hands the keyboard on as the list leaves the page, in the same turn as the
+ * choice: focus given back a moment later, as Radix does, comes after what is
+ * typed at once. A field cannot take it by itself: it appears while the
+ * closing list still keeps focus within.
+ */
+function HandOn({ list, to }: { list: RefObject<ListState>; to: SelectProps["leadsTo"] }) {
+  useEffect(
+    () => () => {
+      if (list.current !== "chosen") return;
+      list.current = "closed";
+      focusValue(to?.current ?? null);
+    },
+    [list, to],
+  );
+  return null;
+}
+
 /**
  * One choice from a short list that needs no search. For long lists, or
  * lists of tables and columns, use `Combobox`.
@@ -53,6 +81,7 @@ export function Select({
   options,
   placeholder,
   shown,
+  leadsTo,
   disabled,
   required,
   invalid,
@@ -70,6 +99,7 @@ export function Select({
   const scrolling = useRef(new Set<number>());
   // Browsers that send a MouseEvent for a touch click omit its pointer id.
   const released = useRef<number | null>(null);
+  const list = useRef<ListState>("closed");
   function forget(event: PointerEvent<HTMLDivElement>) {
     scrolling.current.delete(event.pointerId);
     if (released.current === event.pointerId) released.current = null;
@@ -83,10 +113,17 @@ export function Select({
 
   return (
     <Primitive.Root
-      value={value ?? undefined}
-      onValueChange={onValueChange}
+      // Never undefined: Radix would keep the choice itself, and tell of it only after the list has gone.
+      value={value ?? ""}
+      onValueChange={(next) => {
+        if (list.current === "open") list.current = "chosen";
+        onValueChange(next);
+      }}
       onOpenChange={(open) => {
-        if (!open) {
+        if (open) {
+          list.current = "open";
+        } else {
+          if (list.current === "open") list.current = "closed";
           scrolling.current.clear();
           released.current = null;
         }
@@ -132,10 +169,15 @@ export function Select({
           onCloseAutoFocus={(event) => {
             if (movedOn()) event.preventDefault();
           }}
+          // The key that chose ends here: what has the keyboard next does not get it too.
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.preventDefault();
+          }}
           position="popper"
           sideOffset={4}
           collisionPadding={8}
         >
+          <HandOn list={list} to={leadsTo} />
           <Primitive.ScrollUpButton onPointerDown={focusList} className="ui-select__scroll">
             <ChevronUp size={16} aria-hidden />
           </Primitive.ScrollUpButton>
