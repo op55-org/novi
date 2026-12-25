@@ -8,7 +8,11 @@ import {
 } from "@novi/core";
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MAX_UNUSED_REGISTRATIONS } from "../src/agents/authorization/apps.ts";
+import {
+  MAX_UNUSED_REGISTRATIONS,
+  pruneApps,
+  UNUSED_APP_MS,
+} from "../src/agents/authorization/apps.ts";
 import { accessTokens, agentClients, agentCodes, auditEvents } from "../src/db/schema.ts";
 import { changeAgentSettings, turnOnAgents } from "./support/agents.ts";
 import {
@@ -220,6 +224,36 @@ for (const kind of CLUSTER_DATABASES) {
           const traded = await trade(novi(1), { clientId, code, verifier });
           expect(await said(traded)).toBe("400 invalid_grant");
           expect(await made(clientId)).toBe(0);
+        } finally {
+          await session.end();
+        }
+      },
+    );
+
+    it.runIf(kind === "postgres")(
+      "keep an app someone is allowing as those nobody uses are deleted",
+      async () => {
+        const session = await testSession(cluster.url ?? "");
+        try {
+          const clientId = await registerApp(novi(0));
+          await cluster.db
+            .update(agentClients)
+            .set({ createdAt: new Date(Date.now() - 2 * UNUSED_APP_MS) })
+            .where(eq(agentClients.id, clientId));
+          const person = cluster.client(0, "analyst");
+          const { query, verifier } = requestOf(clientId);
+          const { ticket } = await askedOf(novi(0), person, query);
+          // Their answer has found the app, and waits to write its code.
+          await session.query("begin");
+          await session.query("lock table agent_codes in share mode");
+          const allowed = watch(allow(person, ticket));
+          expect(await session.settledOrWaiting(allowed.settled, 1)).toBe(false);
+          const pruning = watch(pruneApps(novi(1).services));
+          await session.settledOrWaiting(pruning.settled, 2);
+          await session.query("commit");
+          await pruning.promise;
+          const code = (await allowed.promise).searchParams.get("code") ?? "";
+          expect(await said(await trade(novi(1), { clientId, code, verifier }))).toBe("200");
         } finally {
           await session.end();
         }

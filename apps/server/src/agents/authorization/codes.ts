@@ -152,7 +152,7 @@ export async function tradeCode(
         sentTo,
       },
       taken.days,
-      { sentTo },
+      { sentTo, name: taken.name },
     );
     await tx.update(agentCodes).set({ tokenId: row.id }).where(eq(agentCodes.id, taken.id));
     return { row, secrets };

@@ -359,8 +359,8 @@ export async function revokeAccessToken(
       entityId: id,
       details: {
         owner: row.userId,
-        // Said of an app: the event reads as its disconnection.
-        ...(row.sentTo === null ? {} : { sentTo: row.sentTo }),
+        // Said of an app: the event reads as its disconnection, and names it once the app is gone.
+        ...(row.sentTo === null ? {} : { sentTo: row.sentTo, name: row.name }),
       },
     });
     return revoked ?? row;

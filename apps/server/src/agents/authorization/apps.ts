@@ -8,7 +8,8 @@ import {
   newId,
   type RegisteredApp,
 } from "@novi/core";
-import { and, asc, eq, exists, gt, isNull, lt, not, sql } from "drizzle-orm";
+import { and, asc, eq, exists, gt, isNull, lt, not, or, sql } from "drizzle-orm";
+import { inIds, inTexts } from "../../db/arrays.ts";
 import type { Executor } from "../../db/database.ts";
 import { accessTokens, agentClients, agentCodes } from "../../db/schema.ts";
 import { transaction } from "../../db/transactions.ts";
@@ -27,8 +28,12 @@ import { type AppClaim, claimedName, usableAddresses, wantsRefresh } from "./met
  * | Kind | Kept |
  * | --- | --- |
  * | `document` | A row from the first time someone allows it, holding its address and name. Its document says the rest each time. |
- * | `dynamic` | A row from its registration, gone after a day in which nobody allowed it. |
+ * | `dynamic` | A row from its registration. |
  * | `registered` | A row until an administrator removes it. |
+ *
+ * A row of the first two goes once nobody has had the app connected for a
+ * day (`pruneApps`). Connected means a token of it lives: one that ended
+ * is history, which goes with the app.
  */
 
 /** An app as a request to connect names it. */
@@ -73,15 +78,15 @@ export const REGISTRATIONS_PER_ADDRESS: RateLimit = {
 };
 
 /**
- * Apps that registered themselves and nobody allowed yet, at most, over the
- * whole installation: the bound on the rows strangers can make. It takes
+ * Apps that registered themselves and nobody has connected, at most, over
+ * the whole installation: the bound on the rows strangers can make. It takes
  * twenty networks a day at their own limit to reach it, and it clears by
  * itself a day after.
  */
 export const MAX_UNUSED_REGISTRATIONS = 2_000;
 
-/** How long an app that registered itself is kept while nobody has it connected. */
-export const UNUSED_REGISTRATION_MS = 24 * 60 * 60_000;
+/** How long an app that nobody registered by hand is kept while nobody has it connected. */
+export const UNUSED_APP_MS = 24 * 60 * 60_000;
 
 /** Serializes registrations while they are counted, across servers; an arbitrary constant. */
 const REGISTRATION_LOCK = 7_366_840_147;
@@ -194,13 +199,19 @@ export async function keepApp(
   return row.id;
 }
 
-/** A token of an app: one that still stands, or ended within the month ended tokens are kept. */
-const connectedTo = (executor: Executor) =>
+/** Whether a token of an app lived at `at`, or has since. */
+const connectedSince = (executor: Executor, at: Date) =>
   exists(
     executor
       .select({ one: sql`1` })
       .from(accessTokens)
-      .where(eq(accessTokens.clientId, agentClients.id)),
+      .where(
+        and(
+          eq(accessTokens.clientId, agentClients.id),
+          gt(accessTokens.expiresAt, at),
+          or(isNull(accessTokens.revokedAt), gt(accessTokens.revokedAt, at)),
+        ),
+      ),
   );
 
 /** A code made for an app: someone is allowing it now, or did today. */
@@ -212,7 +223,9 @@ const allowedTo = (executor: Executor) =>
       .where(eq(agentCodes.clientId, agentClients.id)),
   );
 
-const unused = (executor: Executor) => and(not(connectedTo(executor)), not(allowedTo(executor)));
+/** Whether nobody has had an app connected since `at`, nor is connecting it. */
+const unusedSince = (executor: Executor, at: Date) =>
+  and(not(connectedSince(executor, at)), not(allowedTo(executor)));
 
 /** An app's registration of itself refused, by the protocol's code (RFC 7591, 3.2.2). */
 export interface RegistrationRefused {
@@ -253,7 +266,7 @@ export async function registerItself(
     const [held] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(agentClients)
-      .where(and(eq(agentClients.kind, "dynamic"), unused(tx)));
+      .where(and(eq(agentClients.kind, "dynamic"), unusedSince(tx, now)));
     if (Number(held?.count ?? 0) >= MAX_UNUSED_REGISTRATIONS) return true;
     await tx.insert(agentClients).values({
       id,
@@ -274,18 +287,31 @@ export async function registerItself(
   return { app, createdAt: now };
 }
 
-/** Deletes apps that registered themselves and nobody has connected for a day. Run by the pruning job. */
+/**
+ * Deletes the apps nobody registered by hand that nobody has had connected
+ * for a day, with what is left of their ended tokens. Run by the pruning
+ * job. An app is held before it is judged for good: one someone is allowing
+ * at this moment is passed over, and whoever allows it after finds it gone
+ * (`keepApp`), so no code is given for an app that goes with it.
+ */
 export async function pruneApps(services: Pick<Services, "db" | "clock">): Promise<void> {
-  const cutoff = new Date(services.clock.now().getTime() - UNUSED_REGISTRATION_MS);
-  await services.db
-    .delete(agentClients)
-    .where(
-      and(
-        eq(agentClients.kind, "dynamic"),
-        lt(agentClients.createdAt, cutoff),
-        unused(services.db),
-      ),
+  const cutoff = new Date(services.clock.now().getTime() - UNUSED_APP_MS);
+  await transaction(services.db, async (tx) => {
+    const gone = and(
+      inTexts(agentClients.kind, ["document", "dynamic"]),
+      lt(agentClients.createdAt, cutoff),
+      unusedSince(tx, cutoff),
     );
+    const held = await tx
+      .select({ id: agentClients.id })
+      .from(agentClients)
+      .where(gone)
+      .for("update", { skipLocked: true });
+    if (held.length === 0) return;
+    const ids = held.map((row) => row.id);
+    // Read again now they are held: a code written before they were is seen by this statement.
+    await tx.delete(agentClients).where(and(inIds(agentClients.id, ids), gone));
+  });
 }
 
 // ---------------------------------------------------------------------------

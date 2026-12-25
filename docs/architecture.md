@@ -6501,7 +6501,7 @@ logged by its kind alone.
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, connected apps among them, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
 | Made | By the person, or by their allowing an app; only once they show it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page sends them through their provider and back. |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later, or with their [app](#connecting-by-signing-in) when it goes first. |
 | Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ### Connecting by signing in
@@ -6534,8 +6534,14 @@ The product calls such a client an app.
 | Kind | Known by | Bounds |
 | --- | --- | --- |
 | `document` | The `https` address of a document that describes it (a client ID metadata document), which is its identifier. Novi reads the document through the outbound module, as a caller of its own kind: public addresses alone, even where the operator names a private one; the address that was checked; no redirect; 5 seconds; 5 KB. | 30 reads per address in 15 minutes, by signed-in people only. Kept in memory as long as it allows, from a minute to an hour. Every failure is told in the same words. |
-| `dynamic` | Registering itself. Given no secret, whatever it asks for. | 100 per address a day; 2,000 that nobody allowed, over the installation; gone after a day nobody has it connected. |
-| `registered` | An administrator, by hand; with a secret if they choose. | 100. |
+| `dynamic` | Registering itself. Given no secret, whatever it asks for. | 100 per address a day; 2,000 that nobody has connected, over the installation. |
+| `registered` | An administrator, by hand; with a secret if they choose. | 100. Kept until an administrator removes it. |
+
+An app is connected while someone has a live token through it. One of the
+first two kinds that nobody has had connected for a day, and that no code
+is waiting for, is deleted by the hourly job, with its ended tokens.
+Known by a document, it is known again the next time someone allows it;
+registered by itself, it has to register again. Activity goes on naming it.
 
 An administrator turns either of the first two off; the apps known that
 way are then refused, and connect again when it is on. What an app says of

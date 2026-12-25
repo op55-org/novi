@@ -222,12 +222,16 @@ async function end(
     .update(accessTokens)
     .set({ revokedAt: services.clock.now(), revokedBy: null })
     .where(and(eq(accessTokens.id, id), isNull(accessTokens.revokedAt)))
-    .returning({ userId: accessTokens.userId, sentTo: accessTokens.sentTo });
+    .returning({
+      userId: accessTokens.userId,
+      name: accessTokens.name,
+      sentTo: accessTokens.sentTo,
+    });
   if (!ended) return;
   await audit(services, tx, actor, {
     action: "token.revoke",
     entityType: "access-token",
     entityId: id,
-    details: { owner: ended.userId, sentTo: ended.sentTo ?? "", ...details },
+    details: { owner: ended.userId, name: ended.name, sentTo: ended.sentTo ?? "", ...details },
   });
 }

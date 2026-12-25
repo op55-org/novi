@@ -1,6 +1,6 @@
 import { gzipSync } from "node:zlib";
-import { connectRoutes, tokenRoutes } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { activityRoutes, connectRoutes, tokenRoutes } from "@novi/core";
+import { eq, ne } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DOCUMENTS_PER_ADDRESS } from "../src/agents/authorization/apps.ts";
 import {
@@ -8,7 +8,7 @@ import {
   DOCUMENT_TIMEOUT_MS,
   isDocumentAddress,
 } from "../src/agents/authorization/documents.ts";
-import { agentClients, rateLimits } from "../src/db/schema.ts";
+import { accessTokens, agentClients, agentCodes, rateLimits } from "../src/db/schema.ts";
 import { changeAgentSettings, turnOnAgents } from "./support/agents.ts";
 import {
   allow,
@@ -23,6 +23,7 @@ import {
   pageRequest,
   refresh,
   refusal,
+  registerApp,
   requestOf,
   SITE,
   trade,
@@ -40,6 +41,7 @@ import type { TestClient, TestServer } from "./support/server.ts";
  */
 
 const TIMEOUT_MS = 500;
+const DAY_MS = 24 * 60 * 60_000;
 
 let site: DocumentSite;
 let server: TestServer;
@@ -384,6 +386,74 @@ describe("a document that changes", () => {
       .filter((token) => token.app?.address === address)
       .map((token) => token.name);
     expect(names.sort()).toEqual(["After", "Before"]);
+  });
+});
+
+describe("an app nobody is connected through any more", () => {
+  it("is kept for a day, however it became known, and named in Activity after", async () => {
+    const own = await createConnectServer({ appDocuments: site.options });
+    try {
+      const boss = await own.setupAdmin();
+      await turnOnAgents(boss);
+      const { db, jobs } = own.services;
+      /** The apps left once `days` more have passed and the hourly job has run. */
+      const leftAfter = async (days: number) => {
+        own.clock.advance(days * DAY_MS);
+        // Codes are timed on the database's clock, which a test does not move.
+        await db.update(agentCodes).set({ createdAt: new Date(Date.now() - 2 * DAY_MS) });
+        await jobs.enqueue(db, { kind: "agents-prune" });
+        expect(await jobs.runDue()).toBeGreaterThan(0);
+        const rows = await db
+          .select({ name: agentClients.name })
+          .from(agentClients)
+          .where(ne(agentClients.kind, "personal"));
+        return rows.map((row) => row.name).sort();
+      };
+      const connected = async (name: string, expiresInDays: number, document: boolean) => {
+        const claim = { client_name: name };
+        const clientId = document
+          ? site.app(`/${name.replaceAll(" ", "-")}.json`, claim)
+          : await registerApp(own, claim);
+        return connectApp(own, boss, { clientId, choices: { scopes: [], expiresInDays } });
+      };
+      const disconnect = async (name: string) => {
+        const { tokens } = await boss.ok(tokenRoutes.list, {});
+        const id = tokens.find((token) => token.name === name)?.id ?? "";
+        await boss.ok(tokenRoutes.revoke, { params: { id } });
+      };
+      for (const document of [false, true]) {
+        const how = document ? "document" : "itself";
+        for (const [name, days] of [
+          ["ended at once", 30],
+          ["ended later", 30],
+          ["runs out", 30],
+          ["stays", 90],
+        ] as const) {
+          await connected(`${name}, by ${how}`, days, document);
+        }
+        await disconnect(`ended at once, by ${how}`);
+      }
+      const both = (...names: string[]) =>
+        names.flatMap((name) => [`${name}, by document`, `${name}, by itself`]).sort();
+
+      expect(await leftAfter(0.5)).toEqual(
+        both("ended at once", "ended later", "runs out", "stays"),
+      );
+      expect(await leftAfter(1)).toEqual(both("ended later", "runs out", "stays"));
+      // A day from when it ended, not from when the app became known.
+      for (const each of both("ended later")) await disconnect(each);
+      expect(await leftAfter(0.5)).toEqual(both("ended later", "runs out", "stays"));
+      const { events } = await boss.ok(activityRoutes.list, { query: { kind: "token.revoke" } });
+      expect(events.map((event) => event.entity?.name)).toEqual(
+        expect.arrayContaining(both("ended at once", "ended later")),
+      );
+      expect(await leftAfter(1)).toEqual(both("runs out", "stays"));
+      // Day 32: what was let run out on day 30 goes too, and nothing is left of what went.
+      expect(await leftAfter(29)).toEqual(both("stays"));
+      expect(await db.$count(accessTokens)).toBe(2);
+    } finally {
+      await own.stop();
+    }
   });
 });
 

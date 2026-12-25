@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   MAX_UNUSED_REGISTRATIONS,
   REGISTRATIONS_PER_ADDRESS,
-  UNUSED_REGISTRATION_MS,
+  UNUSED_APP_MS,
 } from "../src/agents/authorization/apps.ts";
 import { CODE_KEPT_MS } from "../src/agents/authorization/codes.ts";
 import { agentClients, agentCodes, auditEvents } from "../src/db/schema.ts";
@@ -191,7 +191,7 @@ describe("apps nobody connects", () => {
     });
 
     // Nothing goes before its day is over.
-    own.clock.advance(UNUSED_REGISTRATION_MS - 1);
+    own.clock.advance(UNUSED_APP_MS - 1);
     await pruned();
     expect(await dynamic()).toBe(MAX_UNUSED_REGISTRATIONS + 2);
     own.clock.advance(2);
@@ -209,7 +209,7 @@ describe("apps nobody connects", () => {
     const { db } = own.services;
     const coded = await codeFor(own, boss, await registerApp(own));
     const known = () => db.$count(agentClients, eq(agentClients.id, coded.clientId));
-    own.clock.advance(UNUSED_REGISTRATION_MS + 1);
+    own.clock.advance(UNUSED_APP_MS + 1);
     await pruned();
     expect(await known()).toBe(1);
     await db
