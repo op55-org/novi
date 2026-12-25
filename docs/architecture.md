@@ -1632,6 +1632,7 @@ and the blank is in one group with the rows that hold nothing.
 | --- | --- |
 | A comparison with a constant | Beside the bounds, which stay on the stored column for its index. Not at all where both bounds lie in the years 1 to 9999 and the column's type holds only times (`TimeDialect.readableWithinCalendar`) |
 | `is-null`, `not-null`, `coalesce`, a missing value in a list, `count`, `count-distinct`, `approx-distinct` | The value is read as missing where the test fails |
+| A choice between values (`case`) | Each result is read as missing where its own test fails, so what is chosen needs none |
 | A group by the column | Grouped as stored, which an index or a sort key serves, then each group tested once and the blank ones merged; for each row where an aggregate beside it does not merge (an average, a distinct count) |
 | A group by a bucket of it | For each row |
 | The same column in a step a filter on it already narrows | Not again |

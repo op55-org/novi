@@ -358,15 +358,20 @@ forEachEngine(({ engines, descriptor: { schema, keys, types: t, differences }, i
             { fields, orderBy: [{ by: col("id"), direction: "asc" as const }], limit: 10 },
           ];
           await holds(question, `${label}, a step later`, col(name), rows, { before });
-          // Read by a column of one's own, which another reads.
-          await holds(question, `${label}, a column of one's own`, custom("same"), rows, {
-            start: {
-              custom: [
-                { name: "same", expr: col(name) },
-                { name: "month", expr: call("time-bucket", [custom("same")], { unit: "month" }) },
-              ],
-            },
-          });
+          // Read by a column of one's own, chosen where a condition holds or not, which another reads.
+          for (const [how, expr] of [
+            ["a column of one's own", col(name)],
+            ["one chosen", call("case", [call(">", [col("id"), lit(0)]), col(name), lit(null)])],
+          ] as const) {
+            await holds(question, `${label}, ${how}`, custom("same"), rows, {
+              start: {
+                custom: [
+                  { name: "same", expr },
+                  { name: "month", expr: call("time-bucket", [custom("same")], { unit: "month" }) },
+                ],
+              },
+            });
+          }
         }
       }
     }, 120_000);

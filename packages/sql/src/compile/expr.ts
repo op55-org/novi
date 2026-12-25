@@ -217,17 +217,18 @@ function readsAsIs(call: ResolvedCall): boolean {
   }
 }
 
-/** The functions that tell a missing value from one that is there, beside those that ask only that. */
-const TELLS_MISSING = new Set(["coalesce", "count-distinct", "approx-distinct"]);
-
 /**
- * Whether a call tells a missing value from one that is there
- * (`FunctionDef.presence`, and those above that read the value too), so a
- * value that reads as blank is given to it as missing (`readable`). A
- * comparison makes the test itself, beside its bounds.
+ * The functions, beside those that ask only whether a value is there
+ * (`FunctionDef.presence`), that are given a value that reads as blank as
+ * missing (`readable`): those that tell a missing value from another, and a
+ * choice between values. What a choice gives is of no one column, so no
+ * test of a column can be made of it later.
  */
-const tellsMissing = (call: ResolvedCall): boolean =>
-  call.fn.presence === true || TELLS_MISSING.has(call.fn.name);
+const TAKES_READABLE = new Set(["case", "coalesce", "count-distinct", "approx-distinct"]);
+
+/** Whether a call takes a value that reads as blank as missing. A comparison tests it itself, beside its bounds. */
+const takesReadable = (call: ResolvedCall): boolean =>
+  call.fn.presence === true || TAKES_READABLE.has(call.fn.name);
 
 /** How a function's arguments are used, by position. */
 function argumentUse(call: ResolvedCall, index: number): Use {
@@ -394,7 +395,7 @@ export class ExprCompiler {
         // only one that is there; what reads as blank or is not finite is then missing.
         const kept = this.compile(arg, argumentUse(call, index));
         const value = call.fn.presence ? kept : this.ofOneKind(kept);
-        const read = tellsMissing(call) ? readable(value) : value;
+        const read = takesReadable(call) ? readable(value) : value;
         return readsAsIs(call) ? read : bounded(read, dialect);
       });
       const context: CallContext = {
