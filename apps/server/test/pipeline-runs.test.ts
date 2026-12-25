@@ -21,6 +21,7 @@ import { dataSources, queryExecutions } from "../src/db/schema.ts";
 import { HOOK_POINTS, type HookPoint, type RunHook } from "../src/pipeline/pipeline.ts";
 import { sampleWorld } from "./support/sample-copies.ts";
 import {
+  buildSampleWorld,
   rawRequest,
   runError,
   runEvents,
@@ -29,7 +30,7 @@ import {
 } from "./support/sample-world.ts";
 import { changeSource } from "./support/server.ts";
 import { readField, tablesWithFields } from "./support/tables.ts";
-import { waitFor } from "./support/waiting.ts";
+import { counting, waitFor } from "./support/waiting.ts";
 
 /**
  * Runs through the real pipeline: dashboards, limits, cancellation, time
@@ -43,6 +44,13 @@ const ENDLESS =
 /** One step of hours: SQLite does not return to JavaScript until the count is done. */
 const LONG_STEP =
   "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT count(*) AS n FROM c";
+
+/**
+ * Rounds of 100 ms a stopped SQLite run has to give back its places: the two
+ * seconds its engine's process has to answer the stop, and what it then
+ * takes to end that process. Short of a grace twice as long.
+ */
+const WITHIN_GRACE = 35;
 
 type Row = Record<string, string | number | null>;
 
@@ -267,6 +275,7 @@ describe("with the server's own limits", () => {
       const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       const first = new TextDecoder().decode((await reader.read()).value);
       expect(JSON.parse(first.split("\n")[0] ?? "")).toMatchObject({ type: "started" });
+      const rounds = counting(100);
       await reader.cancel();
       await waitFor(async () => {
         const rows = await world.server.services.db
@@ -280,6 +289,7 @@ describe("with the server's own limits", () => {
           );
         return rows.length > 0;
       });
+      expect(rounds()).toBeLessThan(50);
       // The place is given back once the stopped host has exited.
       await waitFor(
         async () => world.server.services.pipeline.gate.running(`user:${adminId}`) === 0,
@@ -303,6 +313,7 @@ describe("with the server's own limits", () => {
       const first = new TextDecoder().decode((await reader.read()).value);
       const runId = (JSON.parse(first.split("\n")[0] ?? "") as { runId: string }).runId;
       await new Promise((resolve) => setTimeout(resolve, 300));
+      const rounds = counting(100);
       await reader.cancel();
       await waitFor(async () => {
         const [row] = await world.server.services.db
@@ -313,6 +324,7 @@ describe("with the server's own limits", () => {
       });
       const { gate, stops } = world.server.services.pipeline;
       await waitFor(async () => gate.running(`user:${adminId}`) === 0);
+      expect(rounds()).toBeLessThan(WITHIN_GRACE);
       expect(gate.running(`source:${world.ids.source}`)).toBe(0);
       expect(stops.open).toBe(0);
       expect(stops.sent).toBeGreaterThan(0);
@@ -760,7 +772,8 @@ describe("with the server's own limits", () => {
 describe("the cache", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await sampleWorld();
+    // Its own sample file: a test here changes its tables.
+    world = await buildSampleWorld();
     await world.server.services.db
       .update(dataSources)
       .set({ cacheTtlSeconds: 60 })
@@ -887,10 +900,12 @@ describe("with low limits", () => {
     const events = await runEvents(world.clients.admin, runRoutes.adHoc, {
       body: { query: world.native(LONG_STEP) },
     });
+    const rounds = counting(100);
     expect(events.at(-1)).toMatchObject({ type: "error", error: { code: "query-timeout" } });
     expect(events.filter((event) => event.type === "heartbeat").length).toBeGreaterThan(3);
     const { gate } = world.server.services.pipeline;
     await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0);
+    expect(rounds()).toBeLessThan(WITHIN_GRACE);
   });
 
   it("holds the whole run to its time limit, not only the database's part", async () => {

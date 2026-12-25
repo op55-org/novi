@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
+import { STOP_DRAIN_MS } from "../src/pipeline/pipeline.ts";
 import {
   type Cluster,
   type ClusterOptions,
@@ -11,7 +12,7 @@ import {
   startCluster,
 } from "./support/cluster.ts";
 import { nearExpiry, open, run } from "./support/cluster-runs.ts";
-import { opening, waitFor } from "./support/waiting.ts";
+import { counting, opening, waitFor } from "./support/waiting.ts";
 
 /**
  * Several servers on one application database, against one slow data
@@ -259,8 +260,17 @@ for (const { kind, title } of ON) {
         const waiter = run(on, 1, "admin", query);
         await waitFor(() => (on.servers[1]?.novi.services.pipeline.executions.waiters ?? 0) === 1);
         const id = on.servers[0]?.novi.services.membership?.id as string;
-        // The statement never ends by itself: its server cancels it, or never stops.
+        // The statement never ends by itself: its server cancels it, and gives its place back as it
+        // ends, well before it would stop waiting for it.
+        const rounds = counting(100);
         await on.retire(0);
+        expect(rounds()).toBeLessThan((STOP_DRAIN_MS + 2_000) / 100);
+        expect(on.source.cancelled).toBe(1);
+        expect(
+          on.servers[0]?.logs.lines.filter((line) =>
+            String(line.msg).startsWith("A stopping server gave back its places"),
+          ),
+        ).toEqual([]);
         expect((await starter).error?.code).toBe("query-cancelled");
         // The other server's run claimed the statement and ran it.
         const answer = await waiter;

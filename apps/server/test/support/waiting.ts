@@ -37,6 +37,24 @@ export async function waitFor(
   await inRounds(check, (holds) => holds, `Never came: ${what}`);
 }
 
+/**
+ * Counts from now on how often a timer of this process comes round, once
+ * every `everyMs` at the soonest; what it returns ends the count and says
+ * it. It is for how soon something came: a process the machine gives no
+ * time counts nothing, and its other timers wait as long, so what one of
+ * them bounds comes within as many rounds on a busy machine.
+ */
+export function counting(everyMs: number): () => number {
+  let rounds = 0;
+  const timer = setInterval(() => {
+    rounds++;
+  }, everyMs);
+  return () => {
+    clearInterval(timer);
+    return rounds;
+  };
+}
+
 /** Lets `ms` pass: for what must not happen meanwhile, or a time the test itself is about. */
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
