@@ -21,6 +21,7 @@ export * from "./schedule.ts";
 export * from "./sort-key.ts";
 export * from "./sqlite-functions.ts";
 export * from "./statements.ts";
+export * from "./storable.ts";
 export * from "./time.ts";
 export * from "./types.ts";
 export * from "./view.ts";

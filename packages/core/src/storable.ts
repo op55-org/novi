@@ -1,0 +1,204 @@
+import { z } from "zod";
+
+/**
+ * Text Novi's own database can hold: one rule for all text that comes from
+ * outside, applied where it is read (the router for every route's params,
+ * query, and body; the registry of agents' tools for every tool's input),
+ * so a contract says nothing of it and a new one has it.
+ *
+ * PostgreSQL's `text` and `jsonb` hold every character but one, and only
+ * whole characters:
+ *
+ * | Text | In `text` | In `jsonb` |
+ * | --- | --- | --- |
+ * | The character U+0000 (NUL) | Refused | Refused |
+ * | Half of a surrogate pair | Saved as U+FFFD, which is other text | Refused |
+ * | Anything else: line breaks, control characters, blanks, unassigned characters | Kept as it is | Kept as it is |
+ *
+ * Text is saved as it was sent or refused, never made to fit. The rule is
+ * for what comes in: nothing stored is held to it on its way out.
+ */
+
+/** Half of a surrogate pair standing alone: with `u`, a whole pair is one character of another class. */
+const HALF = /\p{Cs}/u;
+
+/** Whether the application database keeps `text` exactly as it is. */
+export function isStorable(text: string): boolean {
+  return !text.includes("\0") && !HALF.test(text);
+}
+
+/**
+ * Others' words as a message of Novi's quotes them (an engine's error, a
+ * service's), with U+FFFD for each character the database cannot hold: a
+ * failure is told, and kept, whatever its words hold. For messages alone:
+ * a value is saved as it is or refused.
+ */
+export function quotable(text: string): string {
+  return text.replaceAll("\0", "\uFFFD").replace(/\p{Cs}/gu, "\uFFFD");
+}
+
+const refusal = (character: string) =>
+  `This holds a character that cannot be saved: ${character}. Remove it, or type the text again.`;
+
+/** Why text is refused, never repeating it; null when it is not. `nul` lets U+0000 through. */
+function refusalOf(text: string, nul = false): string | null {
+  if (!nul && text.includes("\0")) return refusal("the hidden character U+0000");
+  return HALF.test(text) ? refusal("half of an emoji or of another character") : null;
+}
+
+/**
+ * What becomes of text a schema reads, where that is not "Novi saves it":
+ *
+ * - `unsaved`: a request, or a part of one, nothing of which is saved (a
+ *   run's). The names in it are still looked up in Novi's database.
+ * - `source`: text a data source reads: a value it compares its own with
+ *   (a filter's, a search's, a pivot's key), or a query in its language.
+ *   Many engines hold U+0000 in text, so in an `unsaved` request it may
+ *   hold one, and the engine or its driver answers for it. Saved, in a
+ *   question or as a filter's default, it is held to the rule like any
+ *   text. Half a character is refused everywhere: a driver could only send
+ *   another in its place.
+ * - `password`: a password Novi checks against its hash. It is never
+ *   saved, and one that is wrong is told so, whatever it holds.
+ */
+export type TextUse = "unsaved" | "source" | "password";
+
+const textUses = z.registry<{ use: TextUse }>();
+
+/**
+ * Marks a schema with what becomes of the text it reads; returns it. A
+ * wrapper or a check added after (`.optional()`, `.max()`, `.describe()`)
+ * keeps the mark; `.extend()` and `.omit()` make a schema without it.
+ */
+export function textUse<S extends z.ZodType>(use: TextUse, schema: S): S {
+  textUses.add(schema, { use });
+  return schema;
+}
+
+/** What of a schema's definition leads to the schemas inside it. */
+interface Inside {
+  type: string;
+  innerType?: z.ZodType;
+  in?: z.ZodType;
+  out?: z.ZodType;
+  getter?: () => z.ZodType;
+  options?: readonly z.ZodType[];
+  shape?: Record<string, z.ZodType>;
+  element?: z.ZodType;
+  valueType?: z.ZodType;
+}
+
+type Path = readonly (string | number)[];
+
+/**
+ * What `schema` says becomes of the text at `path`: a `password`, or a
+ * `source`'s that is not saved; null for text held to the whole rule.
+ */
+function useAt(
+  schema: z.ZodType | undefined,
+  path: Path,
+  from = 0,
+  unsaved = false,
+): TextUse | null {
+  if (schema === undefined) return null;
+  const use = textUses.get(schema)?.use;
+  if (use === "password") return use;
+  if (use === "source" && unsaved) return use;
+  const within = unsaved || use === "unsaved";
+  const def = schema._zod.def as Inside;
+  const key = path[from];
+  switch (def.type) {
+    case "pipe":
+      return useAt(def.in, path, from, within) ?? useAt(def.out, path, from, within);
+    case "lazy":
+      return useAt(def.getter?.(), path, from, within);
+    case "union": {
+      for (const option of def.options ?? []) {
+        const found = useAt(option, path, from, within);
+        if (found !== null) return found;
+      }
+      return null;
+    }
+    case "object":
+      if (typeof key !== "string" || !Object.hasOwn(def.shape ?? {}, key)) return null;
+      return useAt(def.shape?.[key], path, from + 1, within);
+    case "record":
+      return typeof key === "string" ? useAt(def.valueType, path, from + 1, within) : null;
+    case "array":
+      return typeof key === "number" ? useAt(def.element, path, from + 1, within) : null;
+    default:
+      // A wrapper: optional, nullable, default, prefault, readonly.
+      return useAt(def.innerType, path, from, within);
+  }
+}
+
+/** Text that is refused: where it is in what was sent, and why. The text itself is not repeated. */
+export interface TextProblem {
+  /** The place of the text; of the object, for one of its keys. */
+  path: (string | number)[];
+  message: string;
+}
+
+/** The most problems listed: they are shown beside fields, and one is enough to refuse. */
+const LISTED = 20;
+
+/** A part of a value, and the way back to the whole. */
+interface Part {
+  value: unknown;
+  key: string | number;
+  parent: Part | null;
+}
+
+/** Whether a value can be, or hold, text that is refused: most of a request cannot, and is passed over. */
+const matters = (value: unknown): boolean =>
+  typeof value === "string" ? !isStorable(value) : typeof value === "object" && value !== null;
+
+function pathOf(part: Part): (string | number)[] {
+  const path: (string | number)[] = [];
+  for (let at = part; at.parent !== null; at = at.parent) path.push(at.key);
+  return path.reverse();
+}
+
+/**
+ * The text of a request the application database cannot hold (`isStorable`),
+ * in the order it comes, keys of objects included; empty when all of it can
+ * be saved. `value` is what was sent, before `schema` reads it, so nothing
+ * a schema says of it can repeat it; `schema` tells which texts are not
+ * saved (`TextUse`). It walks without recursion, so a value of any depth
+ * can be judged.
+ */
+export function textProblems(value: unknown, schema?: z.ZodType): TextProblem[] {
+  const problems: TextProblem[] = [];
+  const parts: Part[] = [{ value, key: "", parent: null }];
+  while (problems.length < LISTED) {
+    const part = parts.pop();
+    if (part === undefined) break;
+    if (typeof part.value === "string") {
+      if (isStorable(part.value)) continue;
+      const path = pathOf(part);
+      const use = useAt(schema, path);
+      const message = use === "password" ? null : refusalOf(part.value, use === "source");
+      if (message !== null) problems.push({ path, message });
+      continue;
+    }
+    if (typeof part.value !== "object" || part.value === null) continue;
+    const { value: held } = part;
+    // Last first, so that the first is the next looked at.
+    if (Array.isArray(held)) {
+      for (let index = held.length - 1; index >= 0; index--) {
+        if (matters(held[index])) parts.push({ value: held[index], key: index, parent: part });
+      }
+      continue;
+    }
+    const record = held as Record<string, unknown>;
+    let refused: string | null = null;
+    for (const key of Object.keys(record).reverse()) {
+      const message = refusalOf(key);
+      // What is under such a key is not looked into: its path would repeat the key.
+      if (message !== null) refused = message;
+      else if (matters(record[key])) parts.push({ value: record[key], key, parent: part });
+    }
+    if (refused !== null) problems.push({ path: pathOf(part), message: refused });
+  }
+  return problems;
+}
