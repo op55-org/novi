@@ -289,7 +289,12 @@
           "hashComments": false,
           "nestedBlockComments": true,
           "executableComments": false,
-          "placeholders": { "question": false, "dollarNumber": false, "named": ["@"] }
+          "placeholders": {
+            "question": false,
+            "dollarNumber": false,
+            "named": ["@"],
+            "serverValues": true
+          }
         }
       }
     ],

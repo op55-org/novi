@@ -137,13 +137,12 @@ describe("templateTags", () => {
         placeholders: { question: false, dollarNumber: true, named: [":", "@"] },
       }).diagnostics,
     ).toHaveLength(3);
-    // `@@name` is a value the server keeps, not one the statement is given.
-    expect(
-      templateTags("select @@version", {
-        ...plain,
-        placeholders: { question: false, dollarNumber: false, named: ["@"] },
-      }).diagnostics,
-    ).toEqual([]);
+    // `@@name` is a value the server keeps only where the engine says it has such values.
+    const at = { question: false, dollarNumber: false, named: ["@" as const] };
+    const version = (placeholders: NativeSyntax["placeholders"]) =>
+      templateTags("select @@version", { ...plain, placeholders }).diagnostics;
+    expect(version({ ...at, serverValues: true })).toEqual([]);
+    expect(version(at)).toHaveLength(1);
   });
 });
 

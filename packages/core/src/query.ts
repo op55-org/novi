@@ -421,6 +421,12 @@ export const nativeSyntaxSchema = z.strictObject({
     named: z.array(z.enum([":", "@", "$"])).max(3),
     /** `{name:Type}` */
     braces: z.boolean().optional(),
+    /**
+     * `@@name` is a value the server keeps (T-SQL's `@@VERSION`), and no
+     * placeholder. Absent where the engine has none, so `@name` after an
+     * `@` is one like any other.
+     */
+    serverValues: z.boolean().optional(),
   }),
 });
 export type NativeSyntax = z.infer<typeof nativeSyntaxSchema>;

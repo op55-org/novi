@@ -1246,7 +1246,7 @@ export const sqlserver: Dialect = {
     hashComments: false,
     nestedBlockComments: true,
     executableComments: false,
-    placeholders: { question: false, dollarNumber: false, named: ["@"] },
+    placeholders: { question: false, dollarNumber: false, named: ["@"], serverValues: true },
   },
   // Its applications mostly keep readings without a zone: datetimeoffset names its own.
   defaultTemporalStorage: "local",

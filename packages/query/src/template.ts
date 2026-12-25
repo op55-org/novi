@@ -222,8 +222,7 @@ export function lex(
       ((char === ":" || char === "@" || char === "$") &&
       syntax.placeholders.named.includes(char) &&
       !(char === ":" && (next === ":" || previous === ":")) &&
-      // `@@name` is a value the server keeps, never one a statement is given.
-      !(char === "@" && previous === "@") &&
+      !(char === "@" && previous === "@" && syntax.placeholders.serverValues === true) &&
       !(previous && IDENT_CHAR.test(previous))
         ? matchAt(NAMED, i)
         : null);
