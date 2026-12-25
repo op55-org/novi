@@ -45,16 +45,35 @@ const resultOf = (text: string, computedAt = Date.now()): CachedResult =>
     computedAt,
   }) as CachedResult;
 
-/** A result of one row and one column of numbers or times, whatever it holds. */
-const numberOf = (value: number | null, encoding: "f64" | "epoch-ms" = "f64"): CachedResult => {
-  const result = resultOf("");
-  for (const column of result.collected.columns) {
-    column.baseType = encoding === "f64" ? "integer" : "datetime";
-    column.encoding = encoding;
-    column.data = [value];
-  }
-  return result;
-};
+type Held = Pick<CachedResult["collected"]["columns"][number], "baseType" | "encoding" | "data">;
+
+/** `result` with one column of the values given, whatever they are. */
+const holding = (result: CachedResult, held: Held): CachedResult => ({
+  ...result,
+  collected: {
+    ...result.collected,
+    columns: result.collected.columns.slice(0, 1).map((column) => ({ ...column, ...held })),
+    rowCount: Array.isArray(held.data) ? held.data.length : held.data.codes.length,
+  },
+});
+
+const doubles = (...data: (number | null)[]): Held => ({
+  baseType: "integer",
+  encoding: "f64",
+  data,
+});
+const times = (...data: (number | null)[]): Held => ({
+  baseType: "datetime",
+  encoding: "epoch-ms",
+  data,
+});
+/** Whole numbers one of which is past 2^53. */
+const digits = (...data: (string | null)[]): Held => ({
+  baseType: "integer",
+  encoding: "string",
+  data,
+});
+const LARGE = "9223372036854775807";
 
 const noise = (bytes: number) => randomBytes(bytes).toString("base64");
 
@@ -249,24 +268,28 @@ describe("the shared result store", () => {
     cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     const { store } = storeOn(on);
-    for (const result of [
-      numberOf(Number.POSITIVE_INFINITY),
-      numberOf(Number.NEGATIVE_INFINITY),
-      numberOf(Number.NaN),
-      numberOf(Number.POSITIVE_INFINITY, "epoch-ms"),
+    for (const held of [
+      doubles(Number.POSITIVE_INFINITY),
+      doubles(3, Number.NEGATIVE_INFINITY),
+      doubles(Number.NaN),
+      times(Number.POSITIVE_INFINITY),
+      digits("3", "Infinity", LARGE),
+      digits("3", LARGE, "-Infinity"),
+      digits("3", "9".repeat(400)),
     ]) {
-      const entry = await store.write("numbers", result, await metaOf(on));
+      const entry = await store.write("numbers", holding(resultOf(""), held), await metaOf(on));
       expect(entry && (await store.read(entry))).toBeNull();
       expect(await store.find("numbers")).toBeNull();
       expect(await count(on)).toBe(0);
     }
     // Every number a result may hold, a missing one, and the word as text are served as they were.
-    for (const result of [
-      numberOf(Number.MAX_VALUE),
-      numberOf(null),
-      numberOf(0, "epoch-ms"),
-      resultOf("Infinity"),
-    ]) {
+    for (const held of [
+      doubles(Number.MAX_VALUE, null),
+      times(0, null),
+      digits("3", null, `-${LARGE}`, "0.0000001", String(BigInt(Number.MAX_VALUE))),
+      { baseType: "string", encoding: "string", data: ["Infinity", "-Infinity", "9".repeat(400)] },
+    ] as Held[]) {
+      const result = holding(resultOf(""), held);
       const entry = await store.write("numbers", result, await metaOf(on));
       expect(entry && (await store.read(entry))).toEqual(result);
     }
@@ -282,36 +305,41 @@ describe("the shared result store", () => {
       cacheTtlSeconds: 600,
     });
     const on = cluster;
-    // What the first server stores holds an infinity, as a release that let one through stored it.
     const write = DatabaseResultStore.prototype.write;
-    vi.spyOn(DatabaseResultStore.prototype, "write").mockImplementationOnce(function (
-      this: DatabaseResultStore,
-      key,
-      result,
-      meta,
-      claim,
-    ) {
-      const { columns, ...collected } = result.collected;
-      const infinite = columns.map((column) => ({
-        ...column,
-        encoding: "f64" as const,
-        data: [Number.POSITIVE_INFINITY],
-      }));
-      const stored = { ...result, collected: { ...collected, columns: infinite } };
-      return write.call(this, key, stored, meta, claim);
-    });
-    const query = on.native("select 'large' as n");
-    const first = await run(on, 0, "analyst", query);
-    expect(first.result?.fromCache).toBe(false);
-    expect(await count(on, sql`kind = 'cache'`)).toBe(1);
-    // The other server finds it, does not serve it, and asks the source.
-    const again = await run(on, 1, "analyst", query);
-    expect(again).toMatchObject({ error: null, result: { fromCache: false } });
-    expect(again.result?.data).toEqual(first.result?.data);
-    expect(on.source.received).toHaveLength(2);
-    // What it stored in its place is served.
-    expect((await run(on, 0, "analyst", query)).result?.fromCache).toBe(true);
-    expect(on.source.received).toHaveLength(2);
+    const kept = [
+      doubles(3, Number.POSITIVE_INFINITY),
+      digits("3", "Infinity", LARGE),
+      digits("3", LARGE, "-Infinity"),
+    ];
+    for (const [index, held] of kept.entries()) {
+      // What the first server stores holds an infinity, as a release that let one through stored it.
+      vi.spyOn(DatabaseResultStore.prototype, "write").mockImplementationOnce(function (
+        this: DatabaseResultStore,
+        key,
+        result,
+        meta,
+        claim,
+      ) {
+        return write.call(this, key, holding(result, held), meta, claim);
+      });
+      const query = on.native(`select 'large ${index}' as n`);
+      const asked = on.source.received.length;
+      const first = await run(on, 0, "analyst", query);
+      expect(first.result?.fromCache).toBe(false);
+      expect(await count(on, sql`kind = 'cache'`)).toBe(index + 1);
+      // The other server finds it, does not serve it, and asks the source.
+      const again = await run(on, 1, "analyst", query);
+      expect(again).toMatchObject({ error: null, result: { fromCache: false } });
+      expect(again.result?.data).toEqual(first.result?.data);
+      expect(on.source.received).toHaveLength(asked + 2);
+      // What it stored in its place is served, by both.
+      for (const server of [0, 1]) {
+        const after = await run(on, server, "analyst", query);
+        expect(after.result?.fromCache).toBe(true);
+        expect(after.result?.data).toEqual(first.result?.data);
+      }
+      expect(on.source.received).toHaveLength(asked + 2);
+    }
   });
 
   it("times entries by the database's clock, whatever the clock of the server that wrote them", {

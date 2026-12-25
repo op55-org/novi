@@ -115,17 +115,86 @@ describe("integers", () => {
     expect(result.nonFinite).toBe(true);
   });
 
-  it("checks a number written with a point or an exponent like one given as a number", async () => {
-    const past = await one("integer", [3, "1e999", "-1e999", "2.5", "1e3"]);
-    expect(past.encoding).toBe("f64");
-    expect(past.data).toEqual([3, null, null, 2.5, 1000]);
-    expect(past.nonFinite).toBe(true);
-    expect(past.lossy).toBeUndefined();
-    // Past 2^53 the column goes out as digits, as it does for the same double.
-    const large = await one("integer", ["1e18", 7]);
-    expect(large).toEqual(await one("integer", [1e18, 7]));
-    expect(large.data).toEqual(["1000000000000000000", "7"]);
-    expect(large.lossy).toBe(true);
+  it("turns a number written with an exponent that no double holds into null and says so", async () => {
+    const result = await one("integer", [3, "1e999", "-1e999", "2.5", "1e3"]);
+    expect(result.encoding).toBe("f64");
+    expect(result.data).toEqual([3, null, null, 2.5, 1000]);
+    expect(result.nonFinite).toBe(true);
+    expect(result.lossy).toBeUndefined();
+  });
+
+  it.each([
+    [
+      ["1e-7", "1e18"],
+      [1e-7, 1e18],
+    ],
+    [
+      ["1e18", "1e-7"],
+      [1e18, 1e-7],
+    ],
+    [
+      ["1e23", "9.007199254740993e15"],
+      [1e23, 2 ** 53],
+    ],
+    [
+      ["1e308", "-1.5e-300"],
+      [1e308, -1.5e-300],
+    ],
+  ])("reads numbers written with an exponent as the doubles they are: %j", async (texts, read) => {
+    const result = await one("integer", [3n, ...texts]);
+    expect(result).toEqual({ ...column("integer"), encoding: "f64", data: [3, ...read] });
+  });
+
+  it.each([
+    ["1e-7", "0.0000001"],
+    ["-2.5e-9", "-0.0000000025"],
+    ["1e18", "1000000000000000000"],
+    [1.5e-7, "0.00000015"],
+    [2.5, "2.5"],
+    [5e-324, `0.${"0".repeat(323)}5`],
+  ] as [DriverValue, string][])(
+    "writes %s without an exponent in a column of digits, before and after what makes it one",
+    async (value, digits) => {
+      const id = 2n ** 63n - 1n;
+      const result = await one("integer", [3n, value, id, value]);
+      expect(result.encoding).toBe("string");
+      expect(result.data).toEqual(["3", digits, id.toString(), digits]);
+      expect(result.lossy).toBeUndefined();
+    },
+  );
+
+  const LARGEST = BigInt(Number.MAX_VALUE);
+  it.each([
+    ["400 nines as text", "9".repeat(400)],
+    ["400 nines as text, below zero", `-${"9".repeat(400)}`],
+    ["PostgreSQL's digits of 1e999", `1${"0".repeat(999)}`],
+    ["PostgreSQL's digits of -1e999", `-1${"0".repeat(999)}`],
+    ["a thousand digits and a fraction", `1${"0".repeat(999)}.25`],
+    ["the first whole number that rounds past the largest double", String(LARGEST + 2n ** 970n)],
+    ["the same number as a bigint", LARGEST + 2n ** 970n],
+  ] as [string, DriverValue][])("turns %s into null and says so", async (_name, value) => {
+    for (const values of [
+      [3n, value],
+      [value, 3n],
+    ]) {
+      const result = await one("integer", values);
+      expect(result.encoding).toBe("f64");
+      expect(result.data).toEqual(values.map((each) => (each === 3n ? 3 : null)));
+      expect(result.nonFinite).toBe(true);
+      expect(result.lossy).toBeUndefined();
+    }
+  });
+
+  it("keeps the digits of every whole number up to the largest double", async () => {
+    const digits = [LARGEST, -LARGEST, LARGEST - 1n, 10n ** 38n + 1n].map(String);
+    for (const given of [digits, digits.map(BigInt)]) {
+      const result = await one("integer", [3n, ...given]);
+      expect(result).toEqual({
+        ...column("integer"),
+        encoding: "string",
+        data: ["3", ...digits],
+      });
+    }
   });
 
   it("turns text that is not a number into null and marks the column lossy", async () => {
@@ -184,6 +253,22 @@ describe("floats and decimals", () => {
       expect(result.lossy).toBeUndefined();
     }
   });
+
+  it.each([
+    ["1e999", `1${"0".repeat(999)}`],
+    ["-1e999", `-1${"0".repeat(999)}`],
+    [
+      "a number with a thousand digits on each side of its point",
+      `${"9".repeat(1000)}.${"9".repeat(1000)}`,
+    ],
+  ])("turns %s, written in full, into null and says so", async (_name, text) => {
+    for (const type of ["float", "decimal"] as const) {
+      const result = await one(type, [text, "1.5"]);
+      expect(result.data).toEqual([null, 1.5]);
+      expect(result.nonFinite).toBe(true);
+      expect(result.lossy).toBeUndefined();
+    }
+  });
 });
 
 describe("long text in a number column", () => {
@@ -195,10 +280,23 @@ describe("long text in a number column", () => {
     const integers = await one("integer", [`${digits}x`, digits]);
     expect(performance.now() - started).toBeLessThan(500);
     expect(floats.data).toEqual([null, null, null]);
-    expect(floats.lossy).toBe(true);
+    expect([floats.lossy, floats.nonFinite]).toEqual([true, true]);
     expect(integers.data).toEqual([null, null]);
+    expect([integers.lossy, integers.nonFinite]).toEqual([true, true]);
     expect(decimals.data).toEqual([1e-301]);
     expect(decimals.lossy).toBeUndefined();
+  });
+
+  it.each([
+    ["no number", `${"9".repeat(1000)}x`],
+    ["a fraction a double could hold", `0.${"3".repeat(1000)}`],
+    ["a small number after a thousand zeros", `${"0".repeat(1000)}7`],
+  ])("says nothing of a number too large for %s", async (_name, text) => {
+    for (const type of ["integer", "float", "decimal"] as const) {
+      const result = await one(type, [text]);
+      expect(result.data).toEqual([null]);
+      expect([result.lossy, result.nonFinite]).toEqual([true, undefined]);
+    }
   });
 });
 
@@ -512,6 +610,61 @@ describe("limits", () => {
     });
     expect([plain.rowCount, plain.truncated]).toEqual([1, false]);
     expect(JSON.stringify(escaped).length).toBe(6002);
+  });
+
+  describe("of a column that becomes digits", () => {
+    const LARGE = "9223372036854775807";
+    const read = (given: DriverValue[], maxBytes = 10_000, room?: RecordingRoom) => {
+      const { handle } = fakeHandle([column("integer")], [given.map((value) => [value])]);
+      return collect(handle, { ...defaults, maxBytes, room });
+    };
+
+    it("takes a large double while the column is doubles", async () => {
+      const result = await read([3n, "1e308"], 40);
+      expect(result.columns[0]?.data).toEqual([3, 1e308]);
+      expect(result.truncated).toBe(false);
+    });
+
+    it.each([
+      [
+        [3n, "1e308", LARGE],
+        [3, 1e308],
+      ],
+      [
+        [3n, 1e-300, LARGE],
+        [3, 1e-300],
+      ],
+      [
+        [3n, LARGE, "1e308"],
+        ["3", LARGE],
+      ],
+      [[LARGE, 1e-300, 3n], [LARGE]],
+    ] as [DriverValue[], (string | number)[]][])(
+      "ends the rows before a double's digits would pass maxBytes: %#",
+      async (given, kept) => {
+        const result = await read(given, 60);
+        expect(result.columns[0]?.data).toEqual(kept);
+        expect([result.rowCount, result.truncated]).toEqual([kept.length, true]);
+        expect(JSON.stringify(result.columns[0]?.data).length).toBeLessThanOrEqual(60);
+      },
+    );
+
+    it.each([
+      [[3n, "1e308", "1e-300", LARGE]],
+      [[LARGE, "1e308", 3n, "1e-300"]],
+      [["1e308", LARGE, "1e-300", 3n]],
+    ] as [DriverValue[]][])(
+      "counts every value as it goes out, and in the run's room: %#",
+      async (given) => {
+        const room = new RecordingRoom(10_000);
+        const result = await read(given, 10_000, room);
+        // Each value's text and a comma; the brackets are one more.
+        const sent = JSON.stringify(result.columns[0]?.data).length - 1;
+        expect([result.rowCount, result.bytes, room.taken]).toEqual([4, sent, sent]);
+        expect((await read(given, sent)).truncated).toBe(false);
+        expect((await read(given, sent - 1)).rowCount).toBe(3);
+      },
+    );
   });
 
   it("stops at a value the driver did not hand over because it was too large", async () => {

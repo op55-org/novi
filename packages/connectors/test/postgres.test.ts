@@ -306,6 +306,24 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       expect(await value("SELECT CAST(0.1 AS double precision)")).toBe(0.1);
     });
 
+    it("gives a numeric no double holds as missing, and says so", async () => {
+      const handle = await connection.run(
+        {
+          kind: "sql",
+          text: "SELECT given.n::numeric AS n FROM (VALUES (1, '1e999'), (2, '-1e999'), (3, '1.5')) AS given (id, n) ORDER BY id",
+          params: [],
+        },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
+      );
+      const [column] = (await collect(handle, limits)).columns;
+      expect(column).toMatchObject({
+        baseType: "decimal",
+        data: [null, null, 1.5],
+        nonFinite: true,
+      });
+      expect(column?.lossy).toBeUndefined();
+    });
+
     it("takes errors from the protocol only, never from the data", async () => {
       const text = "ERROR:  Query (150) canceled on user's request (SQLSTATE 57014)";
       expect(await value(`SELECT '${text.replaceAll("'", "''")}' AS message`)).toBe(text);
