@@ -2,14 +2,12 @@ import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type ConnectContext,
-  type Connection,
   createServiceFetch,
   type Driver,
   type LoopbackPlace,
   parseDeclaration,
   type SyncedContext,
   type SyncedSourceContext,
-  secretsOf,
 } from "@novi/connectors";
 import { type FormValue, type NativeSyntax, NoviError, type SessionNeeds } from "@novi/core";
 import { eq } from "drizzle-orm";
@@ -25,7 +23,7 @@ import { type Clock, systemClock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
 import type { StopStep } from "../platform/stopping.ts";
-import { withoutItsSecrets } from "../services/parts.ts";
+import { connectDriver, type SourceConnection } from "./driver-words.ts";
 import { type EngineRun, SourceHosts } from "./engine-hosts.ts";
 import { copyNotFound } from "./sync-folder.ts";
 
@@ -65,7 +63,7 @@ import { copyNotFound } from "./sync-folder.ts";
 
 /** A pool in use: given back with `release`. */
 export interface PoolLease {
-  connection: Connection;
+  connection: SourceConnection;
   driver: Driver;
   /**
    * For a synced source: when the copy this pool reads was taken from its
@@ -101,7 +99,7 @@ export interface ConnectionManager {
    * A connection that is not kept, for trying settings before they are
    * saved. The caller closes it.
    */
-  open(engine: string, config: FormValue, timeZone: string | null): Promise<Connection>;
+  open(engine: string, config: FormValue, timeZone: string | null): Promise<SourceConnection>;
   /**
    * Retires a source's pool if its settings have changed since it was
    * opened: it closes once the runs on it end. Call it after a change to
@@ -144,29 +142,8 @@ export function engineOf(engines: EngineRegistry, id: string): EngineDefinition 
   return engine;
 }
 
-/** Said of a driver's failure where its own words hold a secret too short to take out of them. */
-export const DRIVER_FAILED =
-  "The connection failed. What the driver said of it holds one of the data source's secrets, so it is not shown.";
-
-/**
- * Connects with `config`, whose secrets are opened. What the driver throws
- * may quote them (an address, a library's error), and goes to whoever asked
- * for the connection and to the log: it is thrown on without them.
- */
-async function connected(
-  { driver }: EngineDefinition,
-  config: FormValue,
-  context: Parameters<Driver["connect"]>[1],
-): Promise<Connection> {
-  try {
-    return await driver.connect(config, context);
-  } catch (error) {
-    throw withoutItsSecrets(error, {
-      failed: DRIVER_FAILED,
-      secrets: secretsOf(driver.form, config),
-    });
-  }
-}
+/** A signal's name, as the system has it: the one text a log line has of an engine's end. */
+const SIGNAL = /^SIG[A-Z0-9]{2,10}$/;
 
 /** One pool: a connection opened for one generation of a source's settings (and copy). */
 interface Pool {
@@ -176,7 +153,7 @@ interface Pool {
   copyGeneration: number;
   asOf: Date | null;
   driver: Driver;
-  connection: Promise<Connection>;
+  connection: Promise<SourceConnection>;
   leases: number;
   retired: boolean;
   /** Set once closing has begun. */
@@ -262,7 +239,7 @@ export function createConnectionManager(deps: {
             engine: engine.driver.id,
             cause: end.cause,
             code: end.code,
-            signal: end.signal,
+            signal: end.signal === null || SIGNAL.test(end.signal) ? end.signal : "unknown",
             waiting: end.waiting,
             people,
             apart: end.apart,
@@ -309,8 +286,8 @@ export function createConnectionManager(deps: {
   const open: ConnectionManager["open"] = async (id, config, timeZone) => {
     const engine = engineOf(deps.engines, id);
     const context = contextFor(engine, timeZone, null, null);
-    if (engine.synced === undefined) return connected(engine, config, context);
-    return connected(engine, config, {
+    if (engine.synced === undefined) return connectDriver(engine, config, context);
+    return connectDriver(engine, config, {
       ...context,
       synced: await syncedContext(context, null, null),
     });
@@ -396,10 +373,17 @@ export function createConnectionManager(deps: {
         pool.copyGeneration < copyGeneration
       ) {
         if (pool) retire(pool);
-        const config: FormValue = { ...source.settings };
-        for (const [key, sealed] of Object.entries(source.secrets)) {
-          config[key] = deps.secrets.open(sealed, datasourceSecret(id, key));
-        }
+        const secrets = Object.entries(source.secrets).map(
+          ([key, sealed]) => [key, deps.secrets.open(sealed, datasourceSecret(id, key))] as const,
+        );
+        const config: FormValue = { ...source.settings, ...Object.fromEntries(secrets) };
+        const connect = (given: ConnectContext) =>
+          connectDriver(
+            engine,
+            config,
+            given,
+            secrets.map(([, secret]) => secret),
+          );
         const generation = source.settingsVersion;
         const context = contextFor(
           engine,
@@ -415,9 +399,9 @@ export function createConnectionManager(deps: {
           driver: engine.driver,
           connection:
             engine.synced === undefined
-              ? connected(engine, config, context)
+              ? connect(context)
               : syncedContext(context, id, copy ?? null).then((synced) =>
-                  connected(engine, config, { ...context, synced }),
+                  connect({ ...context, synced }),
                 ),
           leases: 0,
           retired: false,

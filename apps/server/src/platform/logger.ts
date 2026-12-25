@@ -82,6 +82,12 @@ function operationOf(query: string | undefined): string | undefined {
 const isCoded = (chain: readonly object[]): boolean =>
   chain.some((cause) => textOf(cause, "code") !== undefined || carriesStatement(cause));
 
+/** The code of an error, or of the first it was caused by that has one, as a log line tells it. */
+export const codeOf = (error: unknown): string | undefined =>
+  causes(error)
+    .map((cause) => textOf(cause, "code"))
+    .find((code) => code !== undefined);
+
 /**
  * Whether a log line would hold an error's own words: whoever logs what was
  * thrown by a part that was given secrets takes them out of those first.
@@ -118,7 +124,7 @@ function describeError(error: Error): Record<string, unknown> {
         if (value !== undefined) out[key] = value;
       }
     } else {
-      const code = chain.map((cause) => textOf(cause, "code")).find((found) => found !== undefined);
+      const code = codeOf(error);
       if (code !== undefined) out.code = code;
     }
     const operation = operationOf(
@@ -127,10 +133,8 @@ function describeError(error: Error): Record<string, unknown> {
     if (operation !== undefined) out.operation = operation;
     return out;
   }
-  const coded = chain.find((cause) => textOf(cause, "code") !== undefined);
-  if (coded !== undefined) {
-    return { name: error.name, code: textOf(coded, "code"), driverError: true };
-  }
+  const code = codeOf(error);
+  if (code !== undefined) return { name: error.name, code, driverError: true };
   return {
     name: error.name,
     message: error.message,

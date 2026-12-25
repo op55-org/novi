@@ -235,6 +235,46 @@ export function holdsSecret(text: string, secrets: readonly string[]): boolean {
     );
 }
 
+/** How many texts and parts of one error are looked at; past it, the error is taken to hold a secret. */
+const MAX_ERROR_PARTS = 500;
+
+/**
+ * Whether an error holds one of `secrets` (`holdsSecret`) in any text of
+ * its own or of what it was caused by: its name, its words, the head of
+ * its stack, a code or a statement a library set on it, and the details of
+ * a `NoviError`, whose code is Novi's. Anything thrown is told, a bare
+ * string too.
+ */
+export function errorHoldsSecret(error: unknown, secrets: readonly string[]): boolean {
+  if (secrets.every((secret) => secret === "")) return false;
+  const seen = new Set<unknown>();
+  const holds = (value: unknown): boolean => {
+    if (typeof value === "string") return holdsSecret(value, secrets);
+    if (typeof value !== "object" || value === null || seen.has(value)) return false;
+    seen.add(value);
+    if (seen.size > MAX_ERROR_PARTS) return true;
+    if (!(value instanceof Error)) {
+      return Object.entries(value).some(([name, part]) => holds(name) || holds(part));
+    }
+    const novis = isNoviError(value);
+    const texts = Object.getOwnPropertyNames(value).some((name) => {
+      if (novis && (name === "code" || name === "name")) return false;
+      const text = (value as unknown as Record<string, unknown>)[name];
+      if (typeof text !== "string") return false;
+      // The stack's head is the words it was made with; its frames name files and functions.
+      return holds(name === "stack" ? text.split("\n    at ", 1)[0] : text);
+    });
+    return (
+      texts ||
+      (!novis && holds(value.name)) ||
+      holds(value.cause) ||
+      (value instanceof AggregateError && holds(value.errors)) ||
+      (novis && holds(value.details))
+    );
+  };
+  return holds(error);
+}
+
 /**
  * What a connection did on the network, for words that hold nothing of the
  * service's: how many answers it got, and the last one's host and status.
@@ -351,6 +391,6 @@ export function errorWithoutSecrets(
   }
   const message = error instanceof Error ? error.message : String(error);
   const cleaned = new Error(withoutSecrets(message, secrets));
-  cleaned.name = error instanceof Error ? error.name : "Error";
+  cleaned.name = error instanceof Error ? withoutSecrets(error.name, secrets) : "Error";
   return cleaned;
 }

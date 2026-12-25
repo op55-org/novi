@@ -1,7 +1,13 @@
-import { errorWithoutSecrets, holdsSecret, keepsServiceWords } from "@novi/connectors";
+import {
+  errorHoldsSecret,
+  errorWithoutSecrets,
+  holdsSecret,
+  keepsServiceWords,
+  withoutSecrets,
+} from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
 import { SignInError } from "../identity/providers.ts";
-import { logsWords } from "../platform/logger.ts";
+import { codeOf, logsWords } from "../platform/logger.ts";
 import type { Services } from "../services.ts";
 
 /**
@@ -47,24 +53,37 @@ export function callPart<T>(services: Pick<Services, "logger">, call: PartCall, 
   }
 }
 
+/** A part's secrets, and what is said where its own words cannot be. */
+type Told = Pick<PartCall, "failed" | "secrets">;
+
 /**
- * What a part threw, as it may be thrown on and logged: without `secrets`,
- * and with nothing it was caused by. A `NoviError` keeps its code and its
- * details, and may be answered too. One the log tells by its code alone
- * (`logsWords`) stays as it is, code and all.
+ * What a part threw, as it may be thrown on, answered, and logged. One that
+ * holds none of `secrets` (`errorHoldsSecret`) goes on as it is, whatever
+ * kind of error it is. One that does is told anew without them, with
+ * nothing it was caused by: a `NoviError` with its code and its details;
+ * any other with its class's name, and, where the log tells it by a code
+ * and not by its words (`logsWords`), with a code still.
  */
-export function withoutItsSecrets(
-  error: unknown,
-  call: Pick<PartCall, "failed" | "secrets">,
-): unknown {
-  if (call.secrets.length === 0 || !logsWords(error)) return error;
+export function withoutItsSecrets(error: unknown, call: Told): unknown {
+  if (!errorHoldsSecret(error, call.secrets)) return error;
   if (isNoviError(error)) return keptWords(error, call);
   const { short, long } = byLength(call.secrets);
   const said = errorWithoutSecrets(error, long);
-  if (!holdsSecret(said.message, short)) return said;
-  const kept = new Error(call.failed);
-  kept.name = said.name;
-  return kept;
+  const kept = holdsSecret(said.message, short) ? new Error(call.failed) : said;
+  kept.name = holdsSecret(said.name, short) ? "Error" : said.name;
+  if (logsWords(error)) return kept;
+  const code = codeOf(error);
+  return Object.assign(kept, {
+    code: code === undefined || holdsSecret(code, call.secrets) ? "hidden" : code,
+  });
+}
+
+/** `text`, which a part said, without `secrets`; `failed` where one is too short to take out of it. */
+export function wordsWithoutItsSecrets(text: string, { failed, secrets }: Told): string {
+  if (!holdsSecret(text, secrets)) return text;
+  const { short, long } = byLength(secrets);
+  const said = withoutSecrets(text, long);
+  return holdsSecret(said, short) ? failed : said;
 }
 
 /** Secrets by whether one can be taken out of ordinary words (`keepsServiceWords`). */
@@ -78,10 +97,7 @@ const byLength = (secrets: readonly string[]) => ({
  * ordinary words costs the words it is found in: the message, or an entry
  * of the details.
  */
-function keptWords(
-  error: NoviError,
-  { secrets, failed }: Pick<PartCall, "failed" | "secrets">,
-): NoviError {
+function keptWords(error: NoviError, { secrets, failed }: Told): NoviError {
   const { short, long } = byLength(secrets);
   const { error: said } = (errorWithoutSecrets(error, long) as NoviError).toBody();
   const kept = Object.entries(said.details ?? {}).filter(
