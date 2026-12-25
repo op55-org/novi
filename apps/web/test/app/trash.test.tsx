@@ -173,7 +173,13 @@ describe("deleting for good", () => {
     const { api, weekly, board } = office();
     api.dependents.set(weekly, {
       heldBy: {
-        questions: { count: 2, named: [{ id: board, name: "By region" }] },
+        questions: {
+          count: 2,
+          named: [
+            { id: board, name: "By month" },
+            { id: weekly, name: "By region" },
+          ],
+        },
         publicLinks: { count: 1, named: [{ id: board, name: "Website" }] },
       },
     });
@@ -182,9 +188,10 @@ describe("deleting for good", () => {
     expect(await within(dialog).findByText("It cannot be deleted yet")).toBeTruthy();
     expect(
       within(dialog).getByText(
-        "2 questions are built on it. Change or delete them first: By region and 1 more",
+        "2 questions are built on it. Change or delete them first: By month and By region",
       ),
     ).toBeTruthy();
+    expect(within(dialog).queryByText(/administrator/)).toBeNull();
     expect(
       within(dialog).getByText("1 public link to something else shows it. Stop it first: Website"),
     ).toBeTruthy();
@@ -197,6 +204,29 @@ describe("deleting for good", () => {
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     api.dependents.delete(weekly);
     await ready(await ask(user, tab, "Weekly totals"));
+  });
+});
+
+describe("what holds it out of the person's sight", () => {
+  it("is counted, and they are told who can see it, not to change it", async () => {
+    const user = userEvent.setup();
+    const { api, weekly, board } = office();
+    api.dependents.set(weekly, {
+      heldBy: {
+        questions: { count: 2, named: [{ id: board, name: "By region" }] },
+        publicLinks: { count: 1, named: [] },
+      },
+    });
+    const tab = openTab(api, "/trash");
+    const dialog = await ask(user, tab, "Weekly totals");
+    const title = await within(dialog).findByText("It cannot be deleted yet");
+    const lines = title.closest('[role="status"]')?.querySelectorAll("span") ?? [];
+    expect([...lines].map((each) => each.textContent)).toEqual([
+      "2 questions are built on it: By region and 1 more",
+      "1 public link to something else shows it",
+      "An administrator can see what holds it.",
+    ]);
+    expect(confirmIn(dialog).disabled).toBe(true);
   });
 });
 

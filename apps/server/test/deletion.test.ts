@@ -506,7 +506,10 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       body: { error: { code: "conflict", details: { heldBy: { questions: 2, publicLinks: 1 } } } },
     });
     const { message } = (refused.body as { error: { message: string } }).error;
-    expect(message).toContain("“Built by the analyst” and 1 more are built on it");
+    // Nobody is told to change what they cannot find, but who can.
+    expect(message).toBe(
+      "This question cannot be deleted: questions “Built by the analyst” and 1 more are built on it, and a public link to something else shows it. An administrator can see what holds it.",
+    );
     expect(JSON.stringify(refused.body)).not.toContain("Built out of sight");
     expect(JSON.stringify(shown)).not.toContain("Built out of sight");
     expect(JSON.stringify([shown, refused.body])).not.toContain(link.reference);
@@ -546,11 +549,15 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       await showOn(world.analyst, board, linked);
       await makeLink(world.admin, { kind: "dashboard", id: board });
       for (const { id, heldBy, says } of [
-        { id: built, heldBy: { questions: 1, publicLinks: 0 }, says: "is built on it" },
+        {
+          id: built,
+          heldBy: { questions: 1, publicLinks: 0 },
+          says: "question “The one built on it” is built on it. First change or delete what is built on it.",
+        },
         {
           id: linked,
           heldBy: { questions: 0, publicLinks: 1 },
-          says: "to something else shows it",
+          says: "a public link to something else shows it. An administrator can see what holds it.",
         },
       ]) {
         await trash(world.server, world.analyst, "question", id);

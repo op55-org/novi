@@ -6,6 +6,7 @@ import {
   type DeletionPreview,
   linkReference,
   NoviError,
+  someUnseen,
 } from "@novi/core";
 import { eq, type SQL, sql } from "drizzle-orm";
 import { type ContentFacts, requireAction } from "../access/actions.ts";
@@ -468,7 +469,11 @@ function listed(things: CountedThings, one: string, many: string): string {
   return `${count === 1 ? one : many} ${all}`;
 }
 
-/** Why a deletion is refused: what stays and needs what would go, named where the person may see it. */
+/**
+ * Why a deletion is refused: what stays and needs what would go, named
+ * where the person may see it, and what to do about it; nobody is told to
+ * change what they cannot find, but who can.
+ */
 export async function heldRefusal(
   services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
@@ -491,18 +496,21 @@ export async function heldRefusal(
       : []),
   ];
   const remedies = [
-    ...(built.count > 0 ? ["change or delete what is built on it"] : []),
-    ...(shown.count > 0 ? ["stop the links or publish them again without it"] : []),
+    ...(built.count > 0 && !someUnseen(built) ? ["change or delete what is built on it"] : []),
+    ...(shown.count > 0 && !someUnseen(shown)
+      ? ["stop the links or publish them again without it"]
+      : []),
   ];
-  return new NoviError(
-    "conflict",
-    `${what} cannot be deleted: ${reasons.join(", and ")}. First ${remedies.join(", and ")}.`,
-    {
-      details: {
-        heldBy: { questions: built.count, publicLinks: shown.count },
-      },
+  const sentences = [
+    `${what} cannot be deleted: ${reasons.join(", and ")}.`,
+    ...(remedies.length > 0 ? [`First ${remedies.join(", and ")}.`] : []),
+    ...(someUnseen(built) || someUnseen(shown) ? ["An administrator can see what holds it."] : []),
+  ];
+  return new NoviError("conflict", sentences.join(" "), {
+    details: {
+      heldBy: { questions: built.count, publicLinks: shown.count },
     },
-  );
+  });
 }
 
 /** What of a deletion does not come from its plan. */

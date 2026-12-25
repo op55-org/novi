@@ -157,6 +157,18 @@ export const en: Catalog = {
     one: "{count} other dashboard",
     other: "{count} other dashboards",
   },
+  "{count} questions are built on it": {
+    one: "{count} question is built on it",
+    other: "{count} questions are built on it",
+  },
+  "{count} questions are built on what is in it": {
+    one: "{count} question is built on what is in it",
+    other: "{count} questions are built on what is in it",
+  },
+  "{count} public links to something else show it": {
+    one: "{count} public link to something else shows it",
+    other: "{count} public links to something else show it",
+  },
   "{count} questions are built on it. Change or delete them first": {
     one: "{count} question is built on it. Change or delete it first",
     other: "{count} questions are built on it. Change or delete them first",

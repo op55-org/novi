@@ -1,4 +1,4 @@
-import type { CountedThings, DeletionAccount } from "@novi/core";
+import { type CountedThings, type DeletionAccount, someUnseen } from "@novi/core";
 import { locale, t } from "../../i18n/index.ts";
 import { Button, Notice } from "../../ui/index.ts";
 import type { Movable } from "./preview.tsx";
@@ -91,33 +91,30 @@ export function isHeld(account: DeletionAccount): boolean {
   return account.heldBy.questions.count > 0 || account.heldBy.publicLinks.count > 0;
 }
 
-/** What stands in the way of a deletion, and what to do about each. */
+/**
+ * What stands in the way of a deletion, and what to do about each; where
+ * the person may not see all of it, who can.
+ */
 function heldWords(kind: Movable, account: DeletionAccount): string[] {
   const { questions, publicLinks } = account.heldBy;
+  const { count } = questions;
+  const links = { count: publicLinks.count };
+  const built =
+    kind === "question"
+      ? someUnseen(questions)
+        ? t("{count} questions are built on it", { count })
+        : t("{count} questions are built on it. Change or delete them first", { count })
+      : someUnseen(questions)
+        ? t("{count} questions are built on what is in it", { count })
+        : t("{count} questions are built on what is in it. Change or delete them first", { count });
+  const linked = someUnseen(publicLinks)
+    ? t("{count} public links to something else show it", links)
+    : t("{count} public links to something else show it. Stop them first", links);
   return [
-    ...(questions.count > 0
-      ? [
-          withNames(
-            kind === "question"
-              ? t("{count} questions are built on it. Change or delete them first", {
-                  count: questions.count,
-                })
-              : t("{count} questions are built on what is in it. Change or delete them first", {
-                  count: questions.count,
-                }),
-            questions,
-          ),
-        ]
-      : []),
-    ...(publicLinks.count > 0
-      ? [
-          withNames(
-            t("{count} public links to something else show it. Stop them first", {
-              count: publicLinks.count,
-            }),
-            publicLinks,
-          ),
-        ]
+    ...(count > 0 ? [withNames(built, questions)] : []),
+    ...(publicLinks.count > 0 ? [withNames(linked, publicLinks)] : []),
+    ...(someUnseen(questions) || someUnseen(publicLinks)
+      ? [t("An administrator can see what holds it.")]
       : []),
   ];
 }

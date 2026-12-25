@@ -337,7 +337,7 @@ from under anyone; what could only fail or point at nothing goes.
 | Names what goes | What becomes of it |
 | --- | --- |
 | What a collection holds, at any depth; a dashboard's own questions | Goes. |
-| A question built on it, wherever it is, in the trash too | **Holds**: the deletion is refused and names it. |
+| A question built on it, wherever it is, in the trash too | **Holds**: the deletion is refused and names it, or says that an administrator can see it where the person may not. |
 | An open public link to something else whose copy shows it | **Holds**, as above. |
 | A question built on it that a dashboard no longer shows and keeps only for its history | Goes: nobody can open it to change it. |
 | A card on a dashboard that stays | Goes: the dashboard is saved without it at a new revision, and its history says so. |

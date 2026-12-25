@@ -514,7 +514,8 @@ more, a count ("4 more") that opens them all.
   a line for each kind: counted, and named where the person may see it.
   What they may not see is in the count and never named.
 - Where something still needs the thing, the dialog says what and what to
-  do about it, and its button stays unavailable.
+  do about it, and its button stays unavailable. Nobody is told to change
+  what they may not see: it is counted, and an administrator can see it.
 - The button names the act. Cancel has the focus first, Escape closes
   without deleting, and while the deletion is on its way the dialog stays
   as it was confirmed: nothing in it can be changed.

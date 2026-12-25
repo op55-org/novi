@@ -26,6 +26,10 @@ export const countedThingsSchema = z.strictObject({
 });
 export type CountedThings = z.infer<typeof countedThingsSchema>;
 
+/** Whether the person may not see some of these: fewer are named than there are, and than ever would be. */
+export const someUnseen = ({ count, named }: CountedThings): boolean =>
+  named.length < Math.min(count, DELETION_NAMES);
+
 /** What deleting something for good takes with it, and what stands in its way. */
 export const deletionAccountSchema = z.strictObject({
   /**
