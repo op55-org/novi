@@ -641,9 +641,15 @@ statement is run to find out.
   the unit an automatic grouping of a saved question takes now. There the
   unit is a guess (`isCertain`), and the page says none until the answer
   does.
-- Points are counted on the report's clock and week, as buckets are (R3). A
-  date is never cut finer than a day, nor a column already in months finer
-  than months. A period too long for a hundred years' points is by year.
+- Points are counted on the report's clock and week, as buckets are (R3),
+  through a change of the clock too: an hour it reads again after another
+  is counted with it (`holdsAtMost`). A relative period does not say which
+  night it is, so it counts as the longest its zone gives it
+  (`mostBuckets`): an hour in New York holds up to 120 minutes, the night
+  clocks go back, so "this hour" there is one hour on any day.
+- A date is never cut finer than a day, nor a column already in months
+  finer than months. A period too long for a hundred years' points is by
+  year.
 - `auto` is a unit of a step's grouping and nowhere else: a filter or a
   column computed from a bucket names its unit, and any other unit is
   refused, never guessed. A release that does not know `auto` refuses the

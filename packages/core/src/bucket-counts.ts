@@ -1,4 +1,4 @@
-import { bucketReading, shiftBucket, startOf } from "./time.ts";
+import { bucketReading, clockChangesNear, clockShifts, shiftBucket, startOf } from "./time.ts";
 import type { TimeUnit, WeekStart } from "./types.ts";
 
 /**
@@ -28,8 +28,8 @@ function bucketPlace(
     case "day":
       return reading / DAY;
     case "week":
-      // A week's days are seven whatever day it starts on: two weeks' places differ by whole weeks.
-      return reading / (7 * DAY);
+      // Weeks that start on one day of the week are whole weeks apart, whatever day it is.
+      return Math.floor(reading / (7 * DAY));
     default: {
       const date = new Date(reading);
       return (date.getUTCFullYear() * 12 + date.getUTCMonth()) / MONTHS[unit];
@@ -56,16 +56,28 @@ export function holdsAtMost(
   weekStart: WeekStart = 1,
 ): boolean {
   if (!(to > from)) return Number.isFinite(from) && Number.isFinite(to);
-  const first = bucketPlace(from, unit, timeZone, weekStart);
-  const last = bucketPlace(to - 1, unit, timeZone, weekStart);
-  // The places from one end to the other, those the clock skipped among them.
-  const places = Math.abs(last - first) + 1;
+  const place = (at: number) => bucketPlace(at, unit, timeZone, weekStart);
+  const jumps = unit !== "minute" && timeZone !== "UTC";
+  let earliest = from;
+  let latest = to - 1;
+  if (jumps) {
+    // The clock may read less than at the start just after it goes back near it, and more than at
+    // the end just before it goes back near that; between, it has passed all it repeats.
+    const near = [from, to].flatMap((end) => clockChangesNear(end, timeZone));
+    for (const { at } of near.filter((change) => change.at > from && change.at < to)) {
+      if (place(at) < place(earliest)) earliest = at;
+      if (place(at - 1) > place(latest)) latest = at - 1;
+    }
+  }
+  // Every bucket from the first to the last is read, but for those the clock skips.
+  const last = place(latest);
+  const places = last - place(earliest) + 1;
   if (places <= most) return true;
-  if (!(places <= most + MOST_SKIPPED) || unit === "minute" || timeZone === "UTC") return false;
-  // Near the bound, by stepping, which skips what the clock skips.
+  if (!jumps || !(places <= most + MOST_SKIPPED)) return false;
+  // Near the bound, by stepping, which steps over what the clock skips.
   let count = 0;
-  let at = startOf(from, unit, timeZone, weekStart);
-  while (at < to) {
+  let at = startOf(earliest, unit, timeZone, weekStart);
+  while (place(at) <= last) {
     count += 1;
     if (count > most) return false;
     at = shiftBucket(at, 1, unit, timeZone, weekStart);
@@ -91,27 +103,34 @@ const MONTH_DAYS = 365.2425 / 12;
 
 /**
  * The most buckets of `unit` that `amount` whole units of `of` in a row can
- * hold, wherever on the calendar they lie: thirty days hold at most 6
- * weeks, a month at most 31 days, a year at most 54 weeks. It says how long
- * a relative period is ("the previous 30 days") without saying when it is,
- * so its answer is the same whenever it is asked.
- *
- * Hours and minutes are counted on a clock that does not change: the night
- * clocks go back has an hour's minutes more.
+ * hold on `timeZone`'s clock, wherever on the calendar they lie: thirty days
+ * hold at most 6 weeks, a month at most 31 days, a year at most 54 weeks. It
+ * says how long a relative period is ("the previous 30 days") without saying
+ * when it is, so its answer is the same whenever it is asked: the night New
+ * York's clocks go back has an hour of 120 minutes, so an hour there holds
+ * at most that many on any day.
  */
-export function mostBuckets(amount: number, of: TimeUnit, unit: TimeUnit): number {
+export function mostBuckets(
+  amount: number,
+  of: TimeUnit,
+  unit: TimeUnit,
+  timeZone: string,
+): number {
   if (of === unit) return amount;
+  const { ahead, back } = clockShifts(timeZone);
   if (of === "minute" || of === "hour") {
     const minutes = of === "minute" ? 1 : 60;
-    if (unit === "minute") return amount * minutes;
-    if (unit === "hour") return spread(amount, 60);
-    return mostBuckets(spread(amount, (24 * 60) / minutes), "day", unit);
+    if (unit === "minute") return amount * minutes + back / MINUTE;
+    // Where the clock goes ahead, they reach as far on its face as that many more would.
+    const across = amount + Math.ceil(ahead / (minutes * MINUTE));
+    if (unit === "hour") return spread(across, 60);
+    return mostBuckets(spread(across, (24 * 60) / minutes), "day", unit, timeZone);
   }
   const days =
     of === "day" ? amount : of === "week" ? amount * 7 : mostDaysOfMonths(amount * MONTHS[of]);
   switch (unit) {
     case "minute":
-      return days * 24 * 60;
+      return days * 24 * 60 + back / MINUTE;
     case "hour":
       return days * 24;
     case "day":

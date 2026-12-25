@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  bucketReading,
+  clockShifts,
   holdsAtMost,
   mostBuckets,
   resolveDateRange,
@@ -55,6 +57,41 @@ describe("holdsAtMost", () => {
     },
   );
 
+  it("counts each hour, day, and week the clock reads near a change of it, whichever it reads last", () => {
+    // Hours that come back after another (Chatham, Troll), a midnight crossed twice (St. John's,
+    // whose clock went back at 00:01), a day left out (Apia), and changes of an hour and of half one.
+    const changes = [
+      ["Pacific/Chatham", "2026-04-04T14:00Z"],
+      ["Pacific/Chatham", "2026-09-26T14:00Z"],
+      ["Antarctica/Troll", "2026-10-25T01:00Z"],
+      ["America/St_Johns", "2006-10-29T02:31Z"],
+      ["America/New_York", "2026-11-01T06:00Z"],
+      ["Australia/Lord_Howe", "2026-04-04T15:00Z"],
+      ["Pacific/Apia", "2011-12-30T10:00Z"],
+    ] as const;
+    const MINUTE = 60_000;
+    for (const [zone, change] of changes) {
+      for (const unit of ["hour", "day", "week"] as const) {
+        for (const before of [5, 47, 190, 1500]) {
+          for (const after of [1, 8, 21, 74, 1450]) {
+            const from = at(change) - before * MINUTE;
+            const to = at(change) + after * MINUTE;
+            const read = new Set<string>();
+            for (let t = from; t < to; t += MINUTE) read.add(bucketReading(t, unit, zone));
+            const most = read.size;
+            const words = `${zone} by ${unit}, ${before} minutes before and ${after} after`;
+            expect([words, holdsAtMost(from, to, most, unit, zone)]).toEqual([words, true]);
+            expect([words, holdsAtMost(from, to, most - 1, unit, zone)]).toEqual([words, false]);
+          }
+        }
+      }
+    }
+    // A hundred hours by the clock at the ends, and one more it read before it went back.
+    const long = [at("2026-03-31T09:15Z"), at("2026-04-04T14:08Z")] as const;
+    expect(holdsAtMost(...long, 100, "hour", "Pacific/Chatham")).toBe(false);
+    expect(holdsAtMost(...long, 101, "hour", "Pacific/Chatham")).toBe(true);
+  });
+
   it("counts none in a span that holds no instant, and too many in one off the calendar", () => {
     const day = at("2026-01-15T00:00Z");
     expect(holdsAtMost(day, day, 0, "day", "UTC")).toBe(true);
@@ -82,7 +119,22 @@ describe("mostBuckets", () => {
     [90, "minute", "hour", 3],
     [48, "hour", "day", 3],
   ])("%i %ss hold at most this many %ss: %i", (amount, of, unit, most) => {
-    expect(mostBuckets(amount, of, unit)).toBe(most);
+    expect(mostBuckets(amount, of, unit, "UTC")).toBe(most);
+  });
+
+  it("holds the night the zone's clock changes, whenever it is asked", () => {
+    const HOUR = 3_600_000;
+    expect(clockShifts("America/New_York")).toEqual({ ahead: HOUR, back: HOUR });
+    expect(clockShifts("Australia/Lord_Howe")).toEqual({ ahead: HOUR / 2, back: HOUR / 2 });
+    expect(clockShifts("Asia/Kolkata")).toEqual({ ahead: 0, back: 0 });
+    // An hour that comes twice is one of 120 minutes; the hours of a day are its own, twice or not.
+    expect(mostBuckets(1, "hour", "minute", "America/New_York")).toBe(120);
+    expect(mostBuckets(1, "hour", "minute", "Australia/Lord_Howe")).toBe(90);
+    expect(mostBuckets(1, "hour", "minute", "Asia/Kolkata")).toBe(60);
+    expect(mostBuckets(4, "day", "hour", "America/New_York")).toBe(96);
+    // 2,377 hours touch at most 100 days, and one of them skipped, 101.
+    expect(mostBuckets(2377, "hour", "day", "UTC")).toBe(100);
+    expect(mostBuckets(2377, "hour", "day", "America/New_York")).toBe(101);
   });
 
   it("is never less than a period holds, whatever the day, and is reached on some", () => {
@@ -103,7 +155,7 @@ describe("mostBuckets", () => {
           spans.set(String(from), { from: from as number, to: to as number });
         }
         for (const unit of units) {
-          const most = mostBuckets(amount, own, unit);
+          const most = mostBuckets(amount, own, unit, "UTC");
           const held = [...spans.values()].map(({ from, to }) => counted(from, to, unit, "UTC", 1));
           const words = `${amount} ${own}s by ${unit}`;
           expect(Math.max(...held), words).toBeLessThanOrEqual(most);
@@ -115,6 +167,6 @@ describe("mostBuckets", () => {
   });
 
   it("counts a unit's own", () => {
-    for (const unit of TIME_UNITS) expect(mostBuckets(7, unit, unit)).toBe(7);
+    for (const unit of TIME_UNITS) expect(mostBuckets(7, unit, unit, "UTC")).toBe(7);
   });
 });

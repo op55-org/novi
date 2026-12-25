@@ -85,7 +85,9 @@ export function fittingUnit(held: Held, known: KnownTimes, calendar: Calendar): 
   }
   const { timeZone, weekStart } = calendar;
   const fits = (unit: TimeUnit) =>
-    held.lengths.some(({ amount, unit: of }) => mostBuckets(amount, of, unit) <= CHART_POINTS) ||
+    held.lengths.some(
+      ({ amount, unit: of }) => mostBuckets(amount, of, unit, timeZone) <= CHART_POINTS,
+    ) ||
     (period !== null &&
       holdsAtMost(period.from, period.to, CHART_POINTS, unit, timeZone, weekStart));
   return ladder.find(fits) ?? "year";

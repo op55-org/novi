@@ -64,6 +64,19 @@ describe("fittingUnit", () => {
     expect(CHART_POINTS).toBe(100);
   });
 
+  it("keeps to them the night a zone's clock changes, and does not change its mind for it", () => {
+    const thisHour = { lengths: [{ amount: 1, unit: "hour" as const }] };
+    expect(unit(thisHour)).toBe("minute");
+    // New York's 01:00 hour of 1 November 2026 has 120 minutes; Lord Howe Island's of 5 April, 90.
+    expect(unit(thisHour, {}, "America/New_York")).toBe("hour");
+    expect(unit(thisHour, {}, "Australia/Lord_Howe")).toBe("minute");
+    const twice = period("2026-11-01T05:00Z", "2026-11-01T07:00Z");
+    expect(unit(twice, {}, "America/New_York")).toBe("hour");
+    // A hundred hours by Chatham's clock at both ends, and one it read before it went back.
+    const long = period("2026-03-31T09:15Z", "2026-04-04T14:08Z");
+    expect(unit(long, {}, "Pacific/Chatham")).toBe("day");
+  });
+
   it.each<[string, Partial<Held>, TimeUnit]>([
     ["an hour", period("2026-01-15T10:00Z", "2026-01-15T11:00Z"), "minute"],
     ["one day", period("2026-01-15T00:00Z", "2026-01-16T00:00Z"), "hour"],
