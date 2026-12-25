@@ -109,16 +109,26 @@ describe("a tree's groups", () => {
     );
   });
 
-  it("stand for the values that lead to them when clicked, and with one row its amount", async () => {
+  it("stand for the values that lead to them when clicked, and the groups their amount adds up", async () => {
     const { drawing } = await chart(SHOPS);
+    const shop = (region: string, city: string, name: string) => [
+      { column: "region", value: region },
+      { column: "city", value: city },
+      { column: "shop", value: name },
+    ];
     expect(clicked(drawing, SHOPS, at(drawing, "North / Oslo"))).toEqual([
       { column: "region", value: "North" },
       { column: "city", value: "Oslo" },
+      {
+        column: "sales",
+        of: [shop("North", "Oslo", "Harbor"), shop("North", "Oslo", "Center")],
+        whole: true,
+      },
     ]);
-    // Around one group alone, a group still shows what those inside it add up to.
+    // Around one group alone, a group is of the same rows as that one.
     expect(clicked(drawing, SHOPS, at(drawing, "South / Rome"))).toEqual([
-      { column: "region", value: "South" },
-      { column: "city", value: "Rome" },
+      ...shop("South", "Rome", "Center"),
+      { column: "sales", value: 4 },
     ]);
     expect(clicked(drawing, SHOPS, at(drawing, "(empty) / Rome / (empty)"))).toEqual([
       { column: "region", value: null },
@@ -126,7 +136,11 @@ describe("a tree's groups", () => {
       { column: "shop", value: null },
       { column: "sales", value: 1 },
     ]);
-    expect(clicked(drawing, SHOPS, at(drawing, "Total"))).toEqual([]);
+    // All of them: no value is the same in every row, and no row is left out.
+    const [total, ...others] = clicked(drawing, SHOPS, at(drawing, "Total"));
+    expect(others).toEqual([]);
+    expect(total).toMatchObject({ column: "sales", whole: true });
+    expect(total && "of" in total ? total.of : []).toHaveLength(SHOPS.rowCount);
   });
 
   it("are said with their amounts to someone who cannot see them, the outermost ones", async () => {

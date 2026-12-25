@@ -1,4 +1,4 @@
-import { type ClickedValue, SERIES_SETTINGS_KEY, valueAt } from "@novi/core";
+import { SERIES_SETTINGS_KEY } from "@novi/core";
 import {
   type ChartConfig,
   type ColumnInput,
@@ -24,7 +24,6 @@ import {
   nameGroupings,
   requireAdditive,
 } from "../../charts/parts.ts";
-import { fromValue } from "../../click.ts";
 import { colorScale, emptyColor } from "../../colors.ts";
 import { columnNamed } from "../../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
@@ -43,7 +42,7 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { nestedNames } from "../../suitability.ts";
-import { isEmptyKey, keyText, MARK } from "../../table.ts";
+import { MARK } from "../../table.ts";
 import { themeFor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
 import { type Branch, branchesOf, foldSmallest, placeBranches, walk } from "./branches.ts";
@@ -388,27 +387,6 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
           members: branches.map((branch) => branch.rows),
           dimensions: levels.map(({ name }) => name),
           measures: value ? [value.name] : [],
-          // A group stands for the values that lead to it; the one that
-          // holds all of them, for nothing a filter could say. An innermost
-          // one of one row names its amount too; a group around others adds
-          // them up, and one row left of several is not what it holds.
-          click: (target) => {
-            const branch = branches[target.rows?.().positions[0] ?? target.row ?? -1];
-            if (branch === undefined) return [];
-            const values = branch.keys.flatMap((key, level): ClickedValue[] => {
-              const grouping = levels[level];
-              return grouping === undefined
-                ? []
-                : [fromValue(grouping, isEmptyKey(key) ? null : keyText(key), result.timeZone)];
-            });
-            const [only] = branch.rows;
-            const own =
-              value && result.data[result.columns.findIndex((one) => one.name === value.name)];
-            const alone = branch.rows.length === 1 && branch.keys.length === levels.length;
-            return value && own && only !== undefined && alone
-              ? [...values, fromValue(value, valueAt(own, only), result.timeZone)]
-              : values;
-          },
         },
       },
       truncated: result.truncated,

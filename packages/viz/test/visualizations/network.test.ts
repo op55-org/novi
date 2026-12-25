@@ -97,6 +97,16 @@ function onThing(drawing: ChartDrawing, result: ResultSet, name: string) {
   return clickedValues({ target }, { result, drawing });
 }
 
+/** What a click says of a number of several rows: the links it is of, by their ends. */
+const countOf = (links: readonly [string, string][], whole?: true) => ({
+  column: "count",
+  of: links.map(([from, to]) => [
+    { column: "from", value: from },
+    { column: "to", value: to },
+  ]),
+  ...(whole ? { whole } : {}),
+});
+
 /** A click on a link of these rows. */
 function onLink(drawing: ChartDrawing, result: ResultSet, positions: number[]) {
   const info = drawing.marks.network;
@@ -127,7 +137,7 @@ describe("a network's links", () => {
     ]);
   });
 
-  it("are one without arrows, which names nothing where its rows run both ways", async () => {
+  it("are one without arrows, which says the groups of both ways", async () => {
     const result = messages([
       ["Ana", "Ben", 5],
       ["Ben", "Ana", 2],
@@ -136,7 +146,15 @@ describe("a network's links", () => {
     const { drawing } = await chart(result, { arrows: false });
     const { links } = items(drawing);
     expect(links.map(({ rows }) => rows)).toEqual([[0, 1], [2]]);
-    expect(onLink(drawing, result, [0, 1])).toEqual([]);
+    expect(onLink(drawing, result, [0, 1])).toEqual([
+      countOf([
+        ["Ana", "Ben"],
+        ["Ben", "Ana"],
+      ]),
+    ]);
+    // Counting rows, it has no number to say them by, and no end the two share.
+    const rows = await chart(result, { arrows: false, value: null });
+    expect(onLink(rows.drawing, result, [0, 1])).toEqual([]);
     expect(onLink(drawing, result, [2])).toEqual([
       { column: "from", value: "Ana" },
       { column: "to", value: "Cleo" },
@@ -158,6 +176,7 @@ describe("a network's links", () => {
     expect(onLink((await chart(result)).drawing, result, [0, 1])).toEqual([
       { column: "from", value: "Ana" },
       { column: "to", value: "Ben" },
+      countOf([["Ana", "Ben"]], true),
     ]);
   });
 
@@ -285,7 +304,7 @@ describe("a network's things", () => {
     ]);
   });
 
-  it("are clicked for the rows their number counts: those of what starts from them, or of what ends there", async () => {
+  it("are clicked for the rows their number counts: those of their links, whichever end they are at", async () => {
     const result = messages([
       ["Ana", "Ben", 5],
       ["Ana", "Cleo", 2],
@@ -293,26 +312,54 @@ describe("a network's things", () => {
       [null, "Dan", 1],
     ]);
     const { drawing } = await chart(result);
-    expect(onThing(drawing, result, "Ana")).toEqual([{ column: "from", value: "Ana" }]);
-    expect(onThing(drawing, result, "Cleo")).toEqual([{ column: "to", value: "Cleo" }]);
+    const fromAna = countOf(
+      [
+        ["Ana", "Ben"],
+        ["Ana", "Cleo"],
+      ],
+      true,
+    );
+    const toCleo = countOf(
+      [
+        ["Ana", "Cleo"],
+        ["Eve", "Cleo"],
+      ],
+      true,
+    );
+    expect(onThing(drawing, result, "Ana")).toEqual([{ column: "from", value: "Ana" }, fromAna]);
+    expect(onThing(drawing, result, "Cleo")).toEqual([{ column: "to", value: "Cleo" }, toCleo]);
+    // Counting rows, they have no number to say groups by, and the end says them.
+    const rows = await chart(result, { value: null });
+    expect(onThing(rows.drawing, result, "Ana")).toEqual([{ column: "from", value: "Ana" }]);
     // One row: its amount too, whose measure says which rows it is of.
     expect(onThing(drawing, result, "Ben")).toEqual([
+      { column: "from", value: "Ana" },
       { column: "to", value: "Ben" },
       { column: "count", value: 5 },
     ]);
     expect(onThing(drawing, result, "Dan")).toEqual([
+      { column: "from", value: null },
       { column: "to", value: "Dan" },
       { column: "count", value: 1 },
     ]);
   });
 
-  it("with links both ways name nothing: no grouping says either end", async () => {
+  it("with links both ways say the groups of both", async () => {
     const result = messages([
       ["Ana", "Ben", 5],
       ["Ben", "Cleo", 2],
+      ["Ana", "Dan", 1],
     ]);
     const { drawing } = await chart(result);
-    expect(onThing(drawing, result, "Ben")).toEqual([]);
+    expect(onThing(drawing, result, "Ben")).toEqual([
+      countOf([
+        ["Ana", "Ben"],
+        ["Ben", "Cleo"],
+      ]),
+    ]);
+    // Counting rows, they have no number to say them by, and no filter says "either end".
+    const rows = await chart(result, { value: null });
+    expect(onThing(rows.drawing, result, "Ben")).toEqual([]);
   });
 
   it("never select a link that is not drawn", async () => {
@@ -336,7 +383,16 @@ describe("a network's things", () => {
     ]);
     const cut = await chart(thin);
     expect(items(cut.drawing).links).toHaveLength(MOST_LINKS);
-    expect(onThing(cut.drawing, thin, "Ben")).toEqual([{ column: "to", value: "Ben" }]);
+    expect(onThing(cut.drawing, thin, "Ben")).toEqual([
+      { column: "to", value: "Ben" },
+      countOf(
+        [
+          ["Ana", "Ben"],
+          ["Cleo", "Ben"],
+        ],
+        true,
+      ),
+    ]);
   });
 
   it("are two where one is a text and the other a yes or no", async () => {

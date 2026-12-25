@@ -23,7 +23,7 @@ import {
 import { originalRow } from "../src/issues.ts";
 import { FALSE_LABEL, MARK, TRUE_LABEL } from "../src/table.ts";
 import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
-import { isBranching, isInnermost } from "./branches.ts";
+import { isBranching } from "./branches.ts";
 import { dayOf } from "./days.ts";
 import type { Rect } from "./drawn.ts";
 import { isEdged } from "./edges.ts";
@@ -78,8 +78,8 @@ interface Item {
   keyed?: boolean | undefined;
   /**
    * A Sankey node, the flows in and out of it; a hexagon, the rows near
-   * its center; or a link of rows both ways: no grouping says which, so a
-   * click names nothing.
+   * its center; or a link of rows both ways that shows no number of the
+   * result's: no grouping says which, so a click names nothing.
    */
   node?: boolean | undefined;
 }
@@ -195,8 +195,10 @@ export function chartClickFaults(
  * no other but one a row of the result names; and a click on it selects,
  * of every row of the result, exactly those its number counts, the links
  * drawn from it and to it (or where it has none, the rows that name it
- * and nothing it is linked to). It may select nothing only where neither
- * end those rows share, nor both, would select them alone.
+ * and nothing it is linked to): said as those of any number of several
+ * rows (`countedFault`). Where links count rows there is no such number,
+ * and it may select nothing only where neither end those rows share, nor
+ * both, would select them alone.
  */
 function nodeFaults(
   drawing: ChartDrawing,
@@ -269,8 +271,11 @@ function nodeFaults(
     const picks = (keep: (row: number) => boolean) =>
       JSON.stringify(ends.flatMap((_, row) => (keep(row) ? [row] : [])));
     const want = JSON.stringify(counted);
-    const ok =
-      values.length > 0
+    const numbered = mark.info.measures.length > 0 && counted.length > 0;
+    const fault = numbered ? countedFault(mark, values, new Set(counted), result) : undefined;
+    const ok = numbered
+      ? fault === undefined
+      : values.length > 0
         ? picks((row) => values.every((value) => selects(value, row, result))) === want
         : counted.length === 0 ||
           // Nothing is right where no end, nor both, would do.
@@ -284,7 +289,8 @@ function nodeFaults(
           });
     if (!ok) {
       wrong++;
-      first ??= `${name}, of rows ${counted.slice(0, 5).join(", ") || "none"}: ${written(values)}`;
+      const rows = counted.slice(0, 5).join(", ") || "none";
+      first ??= `${name}, of rows ${rows}: ${written(values)}${fault ? `, ${fault}` : ""}`;
     }
   });
   if (wrong > 0) faults.push(`${wrong} clicks on things of ${id} select other rows (${first})`);
@@ -733,7 +739,7 @@ export function tileClickFaults(drawing: TileDrawing, result: ResultSet): string
  * made: undefined for a mark whose items the suite cannot make (a
  * histogram of bins Herceg chooses).
  */
-function itemsOf({ spec, table }: DataMark, timeZone: string): Item[] | undefined {
+function itemsOf({ spec, table, info }: DataMark, timeZone: string): Item[] | undefined {
   const own = (field: string | undefined): field is string =>
     field !== undefined && has(table, field);
   const series = seriesField(spec);
@@ -909,12 +915,12 @@ function itemsOf({ spec, table }: DataMark, timeZone: string): Item[] | undefine
         link.ways.add(way);
         links.set(key, link);
       }
-      // One of rows both ways: no grouping says which, so a click names nothing.
+      // Of rows both ways no grouping says which, but the groups of a number.
       return [...links.values()].map(({ positions, ways }) => ({
         fields: [from, to],
         positions,
         groups: [],
-        node: ways.size > 1,
+        node: ways.size > 1 && info.measures.length === 0,
       }));
     }
     case "waterfall": {
@@ -1163,13 +1169,16 @@ function clickFault(
   }
   const unheld = item.positions.length - filled.length > 0 && rows.size === 0;
   if (unheld) return clicked.length === 0 ? undefined : `its rows are none of the result's`;
-  // A cell of several rows of a summary is of groups no axis shows, which
-  // the click cannot name yet: it opens nothing rather than their other rows.
+  // Rows both ways between two things, and a cell of several rows of a
+  // summary, are of groups no axis or end may tell from others: those of
+  // the number are said, and of a cell that counts rows, which has none,
+  // the bins they share, or nothing where it is of several.
   const summary = result.columns.some((column) => column.kind === "aggregation");
-  if (isEdged(spec) && summary && rows.size > 1) {
-    return clicked.length === 0
-      ? undefined
-      : `it names ${written(clicked)}, and not the groups of its ${rows.size} rows`;
+  if (rows.size > 1 && (spec.type === "graph" || (isEdged(spec) && summary))) {
+    if (info.measures.length > 0) return countedFault(mark, clicked, rows, result);
+    if (clicked.length === 0 && info.dimensions.some((name) => !isShared(name, rows, result))) {
+      return undefined;
+    }
   }
   // A range is where the rows' values lie, a grouping of them whatever its
   // column, as is the one number a cell stands at along an axis.
@@ -1249,10 +1258,7 @@ function clickFault(
     return groupings.length === 0 ? "nothing" : `it selects ${others.length} rows more`;
   // A measure named is its one row's value; one shown alone is named.
   // Rows alike in every field it reads hold one value of each.
-  // A group around others shows what they add up to, however few they are.
-  const adds = isBranching(spec, info) && !item.positions.every((at) => isInnermost(info, at));
-  const single =
-    !adds && item.positions.length === 1 && (info.members ? rows.size === 1 : rows.size > 0);
+  const single = item.positions.length === 1 && (info.members ? rows.size === 1 : rows.size > 0);
   for (const value of named.filter(measured)) {
     if (!single || ![...rows].every((row) => selects(value, row, result))) {
       return `${written([value])} is no one row's value of it`;
@@ -1271,6 +1277,38 @@ function clickFault(
       return `it does not name the ${only} it shows`;
     }
   }
+  return numberFault(mark, clicked, rows, result);
+}
+
+/** Whether a field holds one value in all of some rows. */
+const isShared = (field: string, rows: ReadonlySet<number>, result: ResultSet): boolean =>
+  new Set([...rows].map((row) => resultKey(valueIn(result, field, row)))).size <= 1;
+
+/**
+ * What is wrong with a click on a number of rows whatever its mark places
+ * them by may not tell from others: it names each of the mark's groupings
+ * they share and nothing they do not all hold, and says the groups the
+ * number counts (`numberFault`).
+ */
+function countedFault(
+  mark: DataMark,
+  clicked: readonly ClickedValue[],
+  rows: ReadonlySet<number>,
+  result: ResultSet,
+): string | undefined {
+  const named = clicked.filter((value) => "value" in value || "from" in value);
+  for (const value of named) {
+    if (![...rows].every((row) => selects(value, row, result))) {
+      return `not every row it is drawn from holds ${written([value])}`;
+    }
+    if (rows.size > 1 && mark.info.measures.includes(value.column)) {
+      return `${written([value])} is no one row's value of it`;
+    }
+  }
+  const lost = mark.info.dimensions.find(
+    (name) => isShared(name, rows, result) && !named.some((value) => value.column === name),
+  );
+  if (lost !== undefined) return `it does not name the ${lost} its rows share`;
   return numberFault(mark, clicked, rows, result);
 }
 

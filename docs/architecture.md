@@ -5314,9 +5314,9 @@ measure of them adds up to, as cells colored by their amount.
   picture agree, and a click's filter holds exactly the cell's rows: both
   its ranges, the last closed where the greatest value lies on its end,
   and the range of the measure where rows without an amount lie between
-  the same edges. A cell of one of a summary's rows names its bins and its
-  measure, whose own condition says its rows; a cell that adds up several
-  names nothing, since no axis shows their other groups.
+  the same edges. A cell of a summary's rows says their groups, whether
+  other groupings lie in one bin or several bins in one cell, so it opens
+  what its number counts; of several bins with no measure, nothing.
 - "Hexagons" are drawn of rows alone (Herceg's `hexbin`), each handed its
   exact amount. No condition on two numbers says which rows one holds, so
   a click on one names nothing, and the panel says so.
@@ -5338,19 +5338,20 @@ adds up to, or as the pair has rows. A name in both groupings is one
 thing.
 
 - With arrows, a link each way between two things is two, bowed apart.
-  Without, it is one, and where its rows run both ways a click on it names
-  nothing.
+  Without, it is one, of the rows both ways.
 - A link from a thing to itself is not drawn, and is counted; the thing is
   drawn. A row that names one thing alone draws it with no link.
 - The 100 widest links are drawn, or as many of the widest as join 80
   things, at every size; things with no link take what room is left.
   Notices count the rows of the others. For a larger network, filter the
   question, or group its things into fewer.
-- A click on a link stands for its two ends. A thing's size is what its
-  links drawn add up to, and a click on it opens those rows and no others:
-  by the end it is at in all of them, or by both ends where they are one
-  link's. Where neither says exactly them (links from it and to it, or one
-  of its own that is not drawn), it names nothing.
+- A click on a link stands for its rows. A thing's size is what its links
+  drawn add up to, whichever end it is at, and a click on it opens those
+  rows and no others: it says their groups. Where links count rows, no
+  number of the result's says any, so a click names the end the thing is at
+  in all of them, or both ends where they are one link's; and where neither
+  is exactly them (links from it and to it, or one of its own that is not
+  drawn), nothing.
 - Herceg names at most fifty things, the largest where they are sized, and
   fewer in larger networks (forty of eighty), and leaves out a name that
   would cover a thing or another name. The tooltip names every one.
@@ -5384,8 +5385,8 @@ fifty things at most.
 - Its description, for someone who cannot see it, says the ten largest
   outermost groups with their amounts, before Herceg's words on points and
   segments.
-- A click on a group stands for the values that lead to it; on the point
-  of all, for nothing.
+- A click on a group stands for the values that lead to it and for the
+  rows its amount adds up; on the point of all, for every one of those.
 - It is offered under a treemap for groupings one inside the other, and
   never drawn automatically.
 

@@ -627,15 +627,15 @@ const digitRules = (value: VizColumn, { places, texts }: Sums): FieldRule[] =>
     : [];
 
 /**
- * What a cell stands for: exactly the rows its number counts, or nothing.
+ * What a cell stands for: exactly the rows its number counts.
  *
- * A summary's row is clicked as it is on any chart (undefined: `click.ts`
- * reads it, its measure with it, whose condition says which rows it is
- * of). Several in one cell are of groups no axis shows, or of several of
- * the query's bins, and nothing said of the cell's edges alone would leave
- * their other rows out. Rows are
- * those between the cell's edges, with an amount as theirs are where
- * others lie there without one that could be added.
+ * A summary's rows are clicked as they are on any chart (undefined:
+ * `click.ts` reads them, and says their groups, which no axis may show).
+ * Where a cell of several of the query's bins counts rows, there is no
+ * number of the result's to say those groups by, and it stands for
+ * nothing. Rows of a table are those between the cell's edges, with an
+ * amount as theirs are where others lie there without one that could be
+ * added.
  */
 function clicked(
   input: BuildInput<DensitySettings>,
@@ -644,9 +644,9 @@ function clicked(
   cell: Cell,
 ): ClickedValue[] | undefined {
   const { result, table } = input;
-  if (isSummary(result.columns) || cuts.x.joined || cuts.y.joined) {
-    return cell.rows.length === 1 ? undefined : [];
-  }
+  const joined = cuts.x.joined || cuts.y.joined;
+  if (joined && value === undefined && cell.rows.length > 1) return [];
+  if (joined || isSummary(result.columns)) return undefined;
   const between = (column: VizColumn, cut: Cut, span: Span): ClickedValue =>
     // A bin the query made is named as any chart names it; one whole number is that number.
     cut.made || isOne(column, cut)

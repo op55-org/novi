@@ -87,7 +87,7 @@ describe("the click contract", () => {
     expect(widths).toEqual([20, 4]);
   });
 
-  it("a network's items: the ends of a link, or the end a thing is in all of its links", async () => {
+  it("a network's items: a link's own row, and the links a thing's number is of", async () => {
     const { container, clicks } = await drawn("items-between-shops", "network");
     figureOf(container).focus();
     const user = userEvent.setup();
@@ -99,11 +99,12 @@ describe("the click contract", () => {
         values.map(({ column }) => column).join(" "),
       ]),
     );
-    // Six shops send items and receive some: no filter says those links, and a click says nothing.
+    // Three shops have one link, whose row theirs is; one only receives;
+    // six send items and receive some, which no end says but their groups.
     expect([...heard.values()].sort()).toEqual([
       ...Array.from({ length: 15 }, () => "from_shop to_shop sum_items"),
-      "to_shop",
-      ...Array.from({ length: 3 }, () => "to_shop sum_items"),
+      ...Array.from({ length: 6 }, () => "sum_items"),
+      "to_shop sum_items",
     ]);
   });
 

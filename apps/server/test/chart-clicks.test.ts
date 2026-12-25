@@ -41,14 +41,15 @@ import { describe, expect, it } from "vitest";
  *
  * What an item stands for is this suite's own reading. An item of rows
  * of a mark's table stands for the result's rows holding the same values
- * of every column of the result the table holds, or for the rows the mark
- * says it gathered (`members`, which the visualizations' own suite holds
- * to the result); a dial and a tile for the row they show (the first, or
- * the one the tile names). A result's row of a summary stands for the source rows whose groupings, worked out here
- * from the source's values, are its own; a row of a question of rows is
- * its source row. The rows a click selects are those of the drill that
- * shows them ("See these …"). A number that counts the rows where something
- * holds ("sum where") stands for those of them alone.
+ * of every column of the result the table holds, or a tree's group and a
+ * density's cell for the rows the mark says it gathered (`members`, which
+ * the visualizations' own suite holds to the result); a dial and a tile
+ * for the row they show (the first, or the one the tile names). A
+ * result's row of a summary stands for the source rows whose groupings,
+ * worked out here from the source's values, are its own; a row of a
+ * question of rows is its source row. The rows a click selects are those
+ * of the drill that shows them ("See these …"). A number that counts the
+ * rows where something holds ("sum where") stands for those of them alone.
  */
 
 const SOURCE = { schema: null, table: "facts" } as const;
@@ -473,8 +474,9 @@ function linkRows(result: ResultSet, rows: number[], shape: Record<string, unkno
 /**
  * The rows a click on a network's thing stands for: those of the links
  * drawn that its size counts, or where it has none, those that name it
- * alone. None where no filter on the two ends says those and no others:
- * links from it and to it, or a link of its own that is not drawn.
+ * alone. Where links count rows, which no number of the result's is of,
+ * none where no filter on the two ends says those and no others: links
+ * from it and to it, or a link of its own that is not drawn.
  */
 function thingRows(
   result: ResultSet,
@@ -487,6 +489,7 @@ function thingRows(
   const naming = rows.filter((row) => ends(row).some((end) => alike(end, name)));
   const linked = naming.filter((row) => !ends(row).includes(null));
   const own = linked.length > 0 ? linked : naming;
+  if (result.columns.some((column) => column.name === shape.value)) return own;
   const every = Array.from({ length: result.rowCount }, (_, row) => row);
   const same = (some: number[]) => some.length === own.length && own.every((r) => some.includes(r));
   const [from, to] = ends(own[0] ?? -1);
@@ -533,6 +536,7 @@ function chartClicks(
   const size = { width: CONTEXT.width, height: CONTEXT.height };
   const { items, unlisted } = renderToSVG({ ...drawing.options, ...size }, { report: "items" });
   const marks = drawing.options.marks;
+  const summary = result.columns.some((column) => column.kind === "aggregation");
   for (const [id, info] of Object.entries(drawing.marks)) {
     const index = marks.findIndex((mark) => (mark as { spec?: { id?: unknown } }).spec?.id === id);
     const listed = !unlisted.some((entry) => entry.markId === id);
@@ -564,6 +568,9 @@ function chartClicks(
               : comparesRows(result, shape)
                 ? comparedRows(result, info.table)
                 : undefined;
+    // A group of a hierarchy, or a cell between edges: its table holds none
+    // of the values that say its rows.
+    const gathers = shape?.type === "point" || typeof shape?.x1 === "string";
     const clicks: { what: string; values: ClickedValue[]; rows: number[] }[] = [];
     const own = listed
       ? items.filter((item) => item.markId === id && item.rowTable === "data")
@@ -581,7 +588,9 @@ function chartClicks(
       const interval = reference?.find(
         (part): part is [number, number] => Array.isArray(part) && part.length === 2,
       );
-      for (const field of info.dimensions) {
+      // Herceg names no groups of a point: it is a row of its table (its
+      // guide, "What a clicked item stands for").
+      for (const field of shape?.type === "point" ? [] : info.dimensions) {
         if (interval !== undefined && spec(drawing, id)?.type === "histogram") {
           const last = Math.max(
             ...items
@@ -629,8 +638,9 @@ function chartClicks(
             ? [0]
             : []
           : // No condition on two numbers says which rows lie nearest a hexagon's
-            // center, and none is needed for the group that holds every other.
-            shape?.type === "hexbin" || namesNoGroup(info, positions)
+            // center, and none is needed for the group that holds every other:
+            // it stands for rows only by the groups of a summary's number.
+            shape?.type === "hexbin" || (!summary && gathers && namesNoGroup(info, positions))
             ? []
             : bin !== undefined
               ? inRange(result, bin)
@@ -639,7 +649,8 @@ function chartClicks(
                     positions.flatMap((position) =>
                       eligible !== undefined
                         ? (eligible[position] ?? [])
-                        : (info.members?.[position] ?? heldBy(result, info.table, position)),
+                        : ((gathers ? info.members?.[position] : undefined) ??
+                          heldBy(result, info.table, position)),
                     ),
                   ),
                 ];
@@ -697,9 +708,8 @@ function chartClicks(
   return out;
 }
 
-/** Whether a gathering mark's items hold no value of any grouping: a tree's whole. */
+/** Whether items hold no value of any grouping: a tree's whole. */
 const namesNoGroup = (info: ChartDrawing["marks"][string], positions: number[]): boolean =>
-  info.members !== undefined &&
   positions.every((position) =>
     info.dimensions.every((field) => info.table.value(field, position) == null),
   );
@@ -1299,13 +1309,13 @@ describe("the clicks at the edges", () => {
     expect(of("Paris")).toMatchObject({ want: [5], got: [5] });
   });
 
-  it("a tree's group selects every row inside it, and the whole names nothing", async () => {
+  it("a tree's group selects every row it adds up, and so does the whole", async () => {
     const clicks = await followed(byNameAndRegion, "tree", { path: ["name", "region"] });
-    expect(clicks.filter((click) => click.values.length === 0)).toHaveLength(1);
-    expect(clicks.map((click) => click.got)).toContainEqual([1, 2, 3]);
-    for (const click of clicks) {
-      expect(click.got?.filter((id) => !click.apart.includes(id))).toEqual(click.want);
+    // Paris's Retail, row 4, is below zero: neither Paris nor the whole adds it up.
+    for (const own of [[1, 2, 3], [5], [1, 2, 3, 5, 6, 7, 8]]) {
+      expect(clicks.map((click) => click.got)).toContainEqual(own);
     }
+    for (const click of clicks) expect(click.got).toEqual(click.want);
   });
 
   it("a square of rows selects the rows between its edges, the last holding its end", async () => {

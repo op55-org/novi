@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import {
   type BaseType,
+  type ClickedValue,
   call,
   col,
   lit,
@@ -9,6 +10,7 @@ import {
   type ResultSet,
   SQLITE_FUNCTIONS,
   type StructuredQuery,
+  valueAt,
 } from "@novi/core";
 import { drills, resolve } from "@novi/query";
 import { compile, sqlite } from "@novi/sql";
@@ -19,7 +21,7 @@ import {
   drawVisualization,
   type StoredSettings,
 } from "@novi/viz";
-import { type ColumnSpec, makeResult } from "@novi/viz/fixtures";
+import { type ColumnSpec, itemsBetweenShops, makeResult } from "@novi/viz/fixtures";
 import { type ItemTarget, renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 
@@ -49,26 +51,49 @@ const ROWS = [
   [4, "B", "B", 3, 4, 9007199254741040n],
 ] as const;
 
-const metadata = metadataFrom([
-  {
-    schema: null,
-    name: "facts",
-    displayName: "Facts",
-    columns: COLUMNS.map(([name, baseType]) => ({
-      name,
-      displayName: name,
-      baseType,
-      databaseType: null,
-      semanticType: name === "id" ? "key" : null,
-      temporalStorage: null,
-      primaryKey: name === "id",
-      foreignKey: null,
-      visibility: "visible",
-      display: null,
-      fingerprint: null,
-    })),
-  },
-]);
+const MOVE_COLUMNS: [string, BaseType][] = [
+  ["id", "integer"],
+  ["from_shop", "string"],
+  ["to_shop", "string"],
+  ["items", "integer"],
+];
+
+/** The moves behind the network's own example, each of its links' items in two of them. */
+const MOVES = (() => {
+  const { data, rowCount } = itemsBetweenShops();
+  return Array.from({ length: 2 * rowCount }, (_, at) => {
+    const link = Math.floor(at / 2);
+    const [from, to, items] = data.map((column) => valueAt(column, link));
+    const first = Math.floor(Number(items) / 3);
+    return {
+      id: at + 1,
+      from: String(from),
+      to: String(to),
+      items: at % 2 === 0 ? first : Number(items) - first,
+    };
+  });
+})();
+
+const described = (name: string, columns: [string, BaseType][]) => ({
+  schema: null,
+  name,
+  displayName: name,
+  columns: columns.map(([name, baseType]) => ({
+    name,
+    displayName: name,
+    baseType,
+    databaseType: null,
+    semanticType: name === "id" ? ("key" as const) : null,
+    temporalStorage: null,
+    primaryKey: name === "id",
+    foreignKey: null,
+    visibility: "visible" as const,
+    display: null,
+    fingerprint: null,
+  })),
+});
+
+const metadata = metadataFrom([described("facts", COLUMNS), described("moves", MOVE_COLUMNS)]);
 
 const db = new DatabaseSync(":memory:");
 const own = { deterministic: true, directOnly: true, useBigIntArguments: true };
@@ -81,13 +106,16 @@ for (const [name, aggregate] of Object.entries(SQLITE_FUNCTIONS.aggregate)) {
 db.exec("CREATE TABLE facts (id INTEGER, src TEXT, dst TEXT, x REAL, y REAL, large INTEGER)");
 const insert = db.prepare("INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?)");
 for (const row of ROWS) insert.run(...row);
+db.exec("CREATE TABLE moves (id INTEGER, from_shop TEXT, to_shop TEXT, items INTEGER)");
+const move = db.prepare("INSERT INTO moves VALUES (?, ?, ?, ?)");
+for (const { id, from, to, items } of MOVES) move.run(id, from, to, items);
 
-const question = (stage: StructuredQuery["stages"][number]): StructuredQuery =>
+const question = (stage: StructuredQuery["stages"][number], table = "facts"): StructuredQuery =>
   ({
     type: "structured",
     version: 1,
     datasourceId: "0193a000-0000-7000-8000-000000000001",
-    source: { type: "table", schema: null, table: "facts" },
+    source: { type: "table", schema: null, table },
     stages: [stage],
   }) as StructuredQuery;
 
@@ -134,12 +162,19 @@ function run(query: StructuredQuery): ResultSet {
 
 const registry = createVisualizationRegistry(builtinVisualizations());
 
-/** The ids each item of a drawing selects when clicked, in the drawing's order; "nothing" where no drill is offered. */
-async function followed(
+/** The ids an item selects when clicked; "nothing" where no drill is offered. */
+type Selected = number[] | "nothing";
+
+/** What each item of a drawing selects, in the drawing's order. */
+const followed = async (...of: Parameters<typeof clicks>): Promise<Selected[]> =>
+  (await clicks(...of)).map(({ selected }) => selected);
+
+/** The items of a drawing, each with what names it and what it selects; and of a thing, its number. */
+async function clicks(
   query: StructuredQuery,
   type: string,
   settings: StoredSettings,
-): Promise<(number[] | "nothing")[]> {
+): Promise<{ names: unknown[]; selected: Selected; number: number | undefined }[]> {
   const result = run(query);
   const size = { width: 640, height: 360 };
   const { drawing } = await drawVisualization(
@@ -153,7 +188,7 @@ async function followed(
   if (id === undefined || info === undefined) throw new Error("no marks");
   const mark = drawing.options.marks?.find(
     (one) => (one as unknown as { spec?: { id?: string } }).spec?.id === id,
-  ) as unknown as { nodes?: typeof info.table } | undefined;
+  ) as unknown as { nodes?: typeof info.table; spec: { size?: string } } | undefined;
   const { items } = renderToSVG({ ...drawing.options, ...size }, { report: "items" });
   return items
     .filter((item) => item.markId === id)
@@ -176,23 +211,31 @@ async function followed(
         rows: () => ({ table: thing ? mark?.nodes : info.table, positions }),
       } as unknown as ItemTarget;
       const values = clickedValues({ target } as never, { drawing, result });
-      const offered =
-        values.length === 0 ? [] : drills(query, values, metadata, { timeZone: "UTC" });
-      const drill =
-        offered.find((one) => one.kind === "underlying") ??
-        offered.find((one) => one.kind === "filter");
-      if (drill?.query === undefined) return "nothing";
-      const rows = run(drill.query);
-      const ids = rows.data[rows.columns.findIndex(({ name }) => name === "id")];
-      if (!Array.isArray(ids)) throw new Error("the drill's question shows no id");
-      return ids.map(Number).sort((a, b) => a - b);
+      const size = mark?.spec.size;
+      return {
+        names: JSON.parse(item.key ?? "[]").slice(1),
+        selected: selectedBy(query, values),
+        number: thing && size !== undefined ? mark?.nodes?.numbers(size)[first] : undefined,
+      };
     });
+}
+
+function selectedBy(query: StructuredQuery, values: ClickedValue[]): Selected {
+  const offered = values.length === 0 ? [] : drills(query, values, metadata, { timeZone: "UTC" });
+  const drill =
+    offered.find((one) => one.kind === "underlying") ??
+    offered.find((one) => one.kind === "filter");
+  if (drill?.query === undefined) return "nothing";
+  const rows = run(drill.query);
+  const ids = rows.data[rows.columns.findIndex(({ name }) => name === "id")];
+  if (!Array.isArray(ids)) throw new Error("the drill's question shows no id");
+  return ids.map(Number).sort((a, b) => a - b);
 }
 
 describe("a click on a density's cell", () => {
   it("selects the rows its digits put in it, or offers no drill", async () => {
-    const clicks = await followed(question({}), "density", { x: "large", y: "y" });
-    expect(clicks).toEqual([[1], [2], [4], [3]]);
+    const selected = await followed(question({}), "density", { x: "large", y: "y" });
+    expect(selected).toEqual([[1], [2], [4], [3]]);
   });
 
   it("selects the rows of the question's own bins of large whole numbers", async () => {
@@ -210,17 +253,42 @@ describe("a click on a density's cell", () => {
     }
   });
 
-  it("offers no drill where it adds up several groups, which no axis names", async () => {
-    const bins = question({
-      breakouts: [bin("x", 4), bin("y", 5), by("dst")],
-      aggregations: [COUNT],
+  it("selects the rows of the several groups it adds up, which no axis names", async () => {
+    const bins = (stage: Partial<StructuredQuery["stages"][number]>) =>
+      question({
+        breakouts: [bin("x", 4), bin("y", 5), by("dst")],
+        aggregations: [COUNT],
+        ...stage,
+      });
+    const settings = { x: "x_bin", y: "y_bin" };
+    expect(await followed(bins({}), "density", settings)).toEqual([[1, 2, 3, 4]]);
+    // Of the largest group alone, its rows, and not the others' between the same edges.
+    const largest = bins({
+      orderBy: [{ by: { type: "output", name: "n" }, direction: "desc" }],
+      limit: 1,
     });
-    expect(await followed(bins, "density", { x: "x_bin", y: "y_bin" })).toEqual(["nothing"]);
+    expect(await followed(largest, "density", settings)).toEqual([[1, 2, 4]]);
+  });
+
+  it("selects the rows of several of the question's bins, where they are too many to draw each", async () => {
+    const thousands = { ...bin("items", 1000), name: "thousands" };
+    const bins = question(
+      { breakouts: [bin("items", 1), thousands], aggregations: [COUNT] },
+      "moves",
+    );
+    const selected = await followed(bins, "density", { x: "items_bin", y: "thousands" });
+    const ids = selected.flatMap((some) => (some === "nothing" ? [] : some));
+    // Every move is in one cell, and some cell is of moves of different numbers of items.
+    expect(ids.sort((a, b) => a - b)).toEqual(MOVES.map(({ id }) => id));
+    const itemsOf = (id: number) => MOVES[id - 1]?.items;
+    expect(selected.some((some) => some !== "nothing" && new Set(some.map(itemsOf)).size > 1)).toBe(
+      true,
+    );
   });
 
   it("offers none on a hexagon, which no condition on two numbers says", async () => {
-    const clicks = await followed(question({}), "density", { x: "x", y: "y", shape: "hexagons" });
-    expect(new Set(clicks)).toEqual(new Set(["nothing"]));
+    const selected = await followed(question({}), "density", { x: "x", y: "y", shape: "hexagons" });
+    expect(new Set(selected)).toEqual(new Set(["nothing"]));
   });
 });
 
@@ -242,13 +310,62 @@ describe("a click on a network", () => {
   it("selects what a count with a condition counts", async () => {
     expect(await followed(links(COUNT_OF_FIRST), "network", {})).toEqual([[1], [1], [1]]);
   });
+
+  it("selects the rows of a thing's links both ways, and exactly those its number counts", async () => {
+    const between = question(
+      {
+        breakouts: [by("from_shop"), by("to_shop")],
+        aggregations: [{ name: "sum_items", expr: call("sum", [col("items")]) }],
+      },
+      "moves",
+    );
+    const things = (await clicks(between, "network", {})).filter(({ names }) => names.length === 1);
+    const bothWays = things.filter(
+      ({ names: [name] }) =>
+        MOVES.some(({ from }) => from === name) && MOVES.some(({ to }) => to === name),
+    );
+    expect(bothWays.map(({ names: [name] }) => name).sort()).toEqual(
+      ["Bar", "Budva", "Kotor", "Nikšić", "Podgorica", "Tivat"].sort(),
+    );
+    expect(things).toHaveLength(10);
+    for (const { names, selected, number } of things) {
+      const [name] = names;
+      const own = MOVES.filter(({ from, to }) => from === name || to === name);
+      expect({ name, selected }).toEqual({ name, selected: own.map(({ id }) => id) });
+      expect({ name, number }).toEqual({
+        name,
+        number: own.reduce((sum, { items }) => sum + items, 0),
+      });
+    }
+  });
 });
 
 describe("a click on a tree", () => {
   it("selects the rows inside a group, at every level", async () => {
     const pairs = question({ breakouts: [by("src"), by("dst")], aggregations: [COUNT] });
-    const clicks = await followed(pairs, "tree", { path: ["src", "dst"] });
-    // All of them, which no filter says; A with B and C inside it; B with B.
-    expect(clicks).toEqual(["nothing", [1, 2, 3], [1, 2], [3], [4], [4]]);
+    const selected = await followed(pairs, "tree", { path: ["src", "dst"] });
+    // All of them; A with B and C inside it; B with B.
+    expect(selected).toEqual([[1, 2, 3, 4], [1, 2, 3], [1, 2], [3], [4], [4]]);
+  });
+
+  it("selects what a count with a condition counts, in a group around others too", async () => {
+    const pairs = question({ breakouts: [by("src"), by("dst")], aggregations: [COUNT_OF_FIRST] });
+    const selected = await followed(pairs, "tree", { path: ["src", "dst"] });
+    expect(selected).toEqual([[1], [1], [1], [], [], []]);
+  });
+
+  it("selects the groups shown and no others, of a question that shows some", async () => {
+    const pairs = question({
+      breakouts: [by("src"), by("dst")],
+      aggregations: [COUNT],
+      orderBy: ["src", "dst"].map((name) => ({
+        by: { type: "output" as const, name },
+        direction: "asc" as const,
+      })),
+      limit: 1,
+    });
+    // Of A, only what went to B is shown, and counted.
+    const selected = await followed(pairs, "tree", { path: ["src", "dst"] });
+    expect(new Set(selected.map(String))).toEqual(new Set(["1,2"]));
   });
 });

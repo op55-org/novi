@@ -484,7 +484,7 @@ describe("what an axis takes", () => {
 });
 
 describe("bins too many to see each", () => {
-  it("are drawn several to a cell, each whole, and named only where a cell is one of them", async () => {
+  it("are drawn several to a cell, each whole, and said one by one by its click", async () => {
     const result = inBins(
       [COUNT],
       [
@@ -506,7 +506,21 @@ describe("bins too many to see each", () => {
       { column: "y", from: 0, to: 1 },
       { column: "count", value: 1 },
     ]);
-    expect(clicked(drawing, result, 2)).toEqual([]);
+    const y = { column: "y", from: 2, to: 3 };
+    expect(clicked(drawing, result, 2)).toEqual([
+      y,
+      {
+        column: "count",
+        of: [
+          [{ column: "x", from: 5000, to: 5001 }, y],
+          [{ column: "x", from: 5001, to: 5002 }, y],
+        ],
+        whole: true,
+      },
+    ]);
+    // Of rows alone there is no number to say the bins by, and the cell is more than one of them.
+    const rows = await chart(result, { value: null });
+    expect(clicked(rows.drawing, result, 2)).toEqual([]);
   });
 
   it("are in the cell their middle is in, whichever side of an edge a start is rounded to", async () => {
@@ -541,7 +555,7 @@ describe("a cell's click", () => {
     }
   });
 
-  it("opens nothing for several summary rows, whose groups it cannot name", async () => {
+  it("says the groups of several summary rows, which no axis shows", async () => {
     const result = inBins(
       [TEAM, COUNT],
       [
@@ -555,8 +569,18 @@ describe("a cell's click", () => {
       "X: 0 – 2 | Y: 0 – 2 | Count: 3",
       "X: 0 – 2 | Y: 4 – 6 | Count: 3",
     ]);
-    expect(clicked(drawing, result, 0)).toEqual([]);
-    // What the click must open, once a click can name groups: rows of A and B between these edges.
+    const cell = [
+      { column: "x", from: 0, to: 2 },
+      { column: "y", from: 0, to: 2 },
+    ];
+    expect(clicked(drawing, result, 0)).toEqual([
+      ...cell,
+      {
+        column: "count",
+        of: ["A", "B"].map((team) => [...cell, { column: "team", value: team }]),
+        whole: true,
+      },
+    ]);
     expect(clicked(drawing, result, 1)).toEqual([
       { column: "x", from: 0, to: 2 },
       { column: "y", from: 4, to: 6 },

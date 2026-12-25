@@ -391,6 +391,10 @@ which rows of the result each row of its table is drawn from:
 The click then names the groups themselves (`ClickedValue.of`), and the
 query library keeps the drill to them, under the measure's own condition.
 
+A mark that hands Herceg a second table of its own (a network's things,
+beside its links) reads a click on that one as on a mark of its own:
+`clickedValues` over that table and its `members`.
+
 A mark's own `click(target)` and an element's clicks are read by no shared
 rule, so they need cases of their own: click each kind of mark the
 visualization draws, over results with an empty group, a missing value,
@@ -663,9 +667,10 @@ over each variation; one still left fails, naming it.
   and each is clicked with Herceg's key, series, and rows, and read as
   the page reads it: the values a click names select, among the rows
   the mark draws, exactly the item's rows, and name a measure only of
-  its one row; a Sankey node, a hexagon, and a network's link of rows
-  both ways name nothing, and a network's thing the rows that start
-  from it. Only a mark Herceg names unlisted is clicked through items
+  its one row; a Sankey node and a hexagon name nothing, and an item
+  whose rows no grouping it draws tells from others (a network's thing, a
+  density's cell of several of a summary's rows) says the groups of its
+  number. Only a mark Herceg names unlisted is clicked through items
   of the suite's own making; `test/items.test.ts` records which marks
   those are, and why. A table's cells, a pivot's, and a tile are
   clicked too;

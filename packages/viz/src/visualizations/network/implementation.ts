@@ -22,12 +22,12 @@ import {
   isPartMeasure,
   requireAdditive,
 } from "../../charts/parts.ts";
-import { fromValue } from "../../click.ts";
+import { clickedValues, fromValue } from "../../click.ts";
 import { columnNamed, family, type VizColumn } from "../../columns.ts";
 import type { BuildInput, ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { amountsOf, compareDigits, exactColumn, sumDigits } from "../../exact.ts";
 import { formatOf, labelOf } from "../../fields.ts";
-import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
+import { IssueList, keptRows, rowsMeeting, tableOf } from "../../issues.ts";
 import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
@@ -223,27 +223,42 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
         ? { interaction: zooming(context) }
         : {}),
     };
-    return {
+    const stands = {
+      dimensions: [source.name, target.name],
+      measures: value ? [value.name] : [],
+    };
+    const drawing = {
       kind: "chart",
       options,
       series: [],
+      truncated: result.truncated,
+      issues: issues.issues,
+    } as const;
+    // A thing's number is of the rows of its links, whichever end it is at,
+    // and is read as any number of several rows is.
+    const ofThings = { ...stands, table: nodes, members: things.map(({ rows }) => rows) };
+    return {
+      ...drawing,
       marks: {
         network: {
+          ...stands,
           table: links,
-          dimensions: [source.name, target.name],
-          measures: value ? [value.name] : [],
-          // A link is read by its rows, as any item is; one of rows both
-          // ways has neither end in common, and names nothing.
+          // A link is read by its rows, as any item is.
           click: (item) => {
             const picked = item.rows?.();
             if (picked === undefined || (picked.table as unknown) !== nodes) return undefined;
             const thing = things[picked.positions[0] ?? -1];
-            return thing === undefined ? [] : clicked(input, { source, target, value }, thing);
+            // One drawn for a link to itself, which is left out, has no rows of its own.
+            if (thing === undefined || thing.rows.length === 0) return [];
+            return value === undefined
+              ? endsOf(result, { source, target }, thing)
+              : clickedValues(
+                  { target: item },
+                  { result, drawing: { ...drawing, marks: { network: ofThings } } },
+                );
           },
         },
       },
-      truncated: result.truncated,
-      issues: issues.issues,
     };
   },
 };
@@ -407,7 +422,7 @@ function linksOf(
     [target.name, to.column],
   ] as const;
   return {
-    table: table(
+    table: tableOf(
       recordByName<ColumnInput>([
         ...plain,
         ...(typed
@@ -421,7 +436,7 @@ function linksOf(
           each ? Float64Array.from(each) : new Float64Array(kept.length).fill(1),
         ],
       ]),
-      { origin: input.table },
+      input.table,
     ),
     from: typed ? FROM : source.name,
     to: typed ? TO : target.name,
@@ -461,38 +476,32 @@ function endOf(source: HercegTable, column: VizColumn, typed: boolean) {
 }
 
 /**
- * What a click on a thing stands for: the rows its number counts and no
- * others. They are said by the end it is at in all of them, or by both
- * their ends, where that says exactly them. Nothing where neither does:
- * no filter says "either end" of links both ways, and a row among them
- * that is not drawn is said beside the drawing, never opened by a click.
+ * What a click on a thing stands for where its size counts rows, which is
+ * no number of the result's to name their groups by: the end it is at in
+ * all of them, or both their ends, where that says exactly them. Nothing
+ * where neither does: no filter says "either end" of links both ways, and
+ * a row among them that is not drawn is said beside the drawing, never
+ * opened by a click.
  */
-function clicked(
-  { result }: Pick<BuildInput<unknown>, "result">,
-  { source, target, value }: Ends,
+function endsOf(
+  result: BuildInput<unknown>["result"],
+  { source, target }: Pick<Ends, "source" | "target">,
   { rows, end }: Thing,
 ): ClickedValue[] {
   const [first] = rows;
   if (first === undefined || end === undefined) return [];
   const own = new Set(rows);
-  const dataOf = (column: VizColumn) =>
-    result.data[result.columns.findIndex(({ name }) => name === column.name)] ?? [];
   const mine = end === "source" ? source : target;
   for (const columns of [[mine], [source, target]]) {
     const held = columns.map((column) => {
-      const data = dataOf(column);
+      const data = result.data[result.columns.findIndex(({ name }) => name === column.name)] ?? [];
       return { column, data, raw: valueAt(data, first) };
     });
     let exact = true;
     for (let row = 0; exact && row < result.rowCount; row++) {
       exact = held.every(({ data, raw }) => valueAt(data, row) === raw) === own.has(row);
     }
-    if (!exact) continue;
-    const values = held.map(({ column, raw }) => fromValue(column, raw, result.timeZone));
-    // Of one row, its amount as well: whatever condition it counts by says its rows.
-    return value && rows.length === 1
-      ? [...values, fromValue(value, valueAt(dataOf(value), first), result.timeZone)]
-      : values;
+    if (exact) return held.map(({ column, raw }) => fromValue(column, raw, result.timeZone));
   }
   return [];
 }
