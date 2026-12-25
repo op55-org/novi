@@ -736,6 +736,33 @@ describe("a measure on its own axis", () => {
     },
   );
 
+  it.each([
+    { type: "line", labels: false, size: { width: 440, height: 175 } },
+    { type: "line", labels: true, size: { width: 440, height: 175 } },
+    { type: "line", labels: false, size: { width: 340, height: 238 } },
+    { type: "line", labels: true, size: { width: 340, height: 238 } },
+    { type: "combo", labels: true, size: { width: 440, height: 175 } },
+  ])(
+    "keeps a goal's name where a small chart writes no values: $type, values asked for $labels, $size.width by $size.height",
+    async ({ type, labels, size }) => {
+      const result = sales("names");
+      const lines = Object.fromEntries(three.map((name) => [name, { display: "line" }]));
+      const stored = {
+        y: three,
+        goal: 0.15,
+        goalFor: "rate",
+        goalLabel: "Target",
+        labels,
+        ...(type === "combo" ? { seriesSettings: lines } : {}),
+      };
+      const drawing = (await draw(type, result, stored, { ...staticContext(), ...size }))
+        .drawing as ChartDrawing;
+      const read = readDrawing(chartToSVG(drawing, size));
+      expect(read.texts.filter((text) => text.includes("Target"))).toEqual(["Target"]);
+      expect(saidOf("Target", read.description)).toEqual(["Target for Conversion: 15.0%."]);
+    },
+  );
+
   it("leaves the name off a goal's own line among values written on the marks, and says it", async () => {
     const result = sales("names");
     const stored = { y: ["revenue", "orders"], stack: "normalized", goal: 0.5, labels: true };
