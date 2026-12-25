@@ -161,8 +161,8 @@ for (const database of CLUSTER_DATABASES) {
       await waited(w, 60, { leftAt: false });
       await left();
       // It did nothing: the source and its copy are as the pass before left them.
-      const { leftAt: _, ...working } = (await w.row()).working ?? {};
-      expect(row.working).toMatchObject(working);
+      const { working } = await w.row();
+      expect({ ...working, leftAt: null }).toEqual({ ...row.working, leftAt: null });
       expect(await w.source()).toEqual(source);
       expect(listing(await ownFolder(w, 1))).toEqual([]);
 
