@@ -18,6 +18,21 @@ export const tableMatchSchema = z.strictObject({
 });
 export type TableMatch = z.infer<typeof tableMatchSchema>;
 
+/**
+ * Words to search names for. A NUL is refused here, before anything is
+ * read: PostgreSQL's text holds none, so no name has one, and a statement
+ * with one in it fails.
+ */
+const searchWordsSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (words) => !words.includes("\0"),
+    "The words hold a hidden character (NUL) that no name can hold. Take it out and search again",
+  );
+
 export const searchRoutes = {
   search: defineRoute({
     method: "GET",
@@ -28,7 +43,7 @@ export const searchRoutes = {
        * everything the person may see is listed, the most recently changed
        * first.
        */
-      q: z.string().trim().min(1).max(200).optional(),
+      q: searchWordsSchema.optional(),
       type: z.enum(["collection", "question", "dashboard"]).optional(),
       ...partQueryShape,
     }),
@@ -41,7 +56,7 @@ export const searchRoutes = {
     path: "/api/v1/search/collections",
     query: z.strictObject({
       /** Words to find in collections' names and descriptions, ignoring case. */
-      q: z.string().trim().min(1).max(200),
+      q: searchWordsSchema,
       ...partQueryShape,
     }),
     response: z.strictObject({ collections: z.array(collectionMatchSchema), ...partShape }),
@@ -53,7 +68,7 @@ export const searchRoutes = {
     path: "/api/v1/search/tables",
     query: z.strictObject({
       /** Words to find in tables' names and display names, ignoring case. */
-      q: z.string().trim().min(1).max(200),
+      q: searchWordsSchema,
       ...partQueryShape,
     }),
     response: z.strictObject({ tables: z.array(tableMatchSchema), ...partShape }),
