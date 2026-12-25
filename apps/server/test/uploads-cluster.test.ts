@@ -903,7 +903,11 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
                 reference: link.reference,
                 field: "region",
                 outputs,
-                ...(calculated ? { calculated: true } : {}),
+                ...(calculated
+                  ? { calculated: true, calculation: "Count of region", used: true }
+                  : kind === "expression"
+                    ? { calculated: true, calculation: "lowercase region" }
+                    : {}),
               },
             ]);
           if (manager && lost && joined)

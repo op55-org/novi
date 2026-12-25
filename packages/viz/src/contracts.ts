@@ -389,6 +389,8 @@ export interface GridDrawing {
   truncated: boolean;
   /** Rows not drawn as they are, and why. */
   issues?: DrawingIssue[] | undefined;
+  /** Why the rows are shown as a table instead of the drawing chosen, and what to do: said first. */
+  instead?: Pick<Notice, "text" | "source"> | undefined;
 }
 
 /** How a drawing reads past the row limit, and what changes where it does. */
@@ -422,6 +424,12 @@ export interface PivotDrawing {
   apart?: { column: string; several: string }[] | undefined;
   /** A totals row and column; only for measures that add up. */
   totals: boolean;
+  /**
+   * The rows of the answer as a table, where they make more columns than
+   * the grid takes (`pivotTooWide`): what is drawn of them. The pivot
+   * itself is drawn only while it reads on, which bounds its headings.
+   */
+  held?: GridDrawing | undefined;
   fields: FieldRule[];
   timeZone: string;
   locale: string;

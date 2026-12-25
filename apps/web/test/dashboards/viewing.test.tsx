@@ -138,6 +138,26 @@ describe("viewing a dashboard", () => {
     expect(within(orders).getByText("29,521")).toBeDefined();
   });
 
+  it("shows a title its card cuts short whole to a pointer over it, while viewing and editing", async () => {
+    const user = userEvent.setup();
+    openDashboard(shop());
+    const titleOf = async (name: string) =>
+      within(await screen.findByRole("region", { name })).getByRole("heading", { level: 2, name });
+    /** Lays a title out as the browser would: its words `needs` pixels in a box of `has`. */
+    const over = async (name: string, needs: number, has: number) => {
+      const title = await titleOf(name);
+      Object.defineProperty(title, "scrollWidth", { configurable: true, value: needs });
+      Object.defineProperty(title, "clientWidth", { configurable: true, value: has });
+      fireEvent.pointerOver(title);
+      return title.getAttribute("title");
+    };
+    expect(await over("Orders by status", 400, 240)).toBe("Orders by status");
+    expect(await over("Orders", 60, 240)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(document.querySelector(".dash-edit-grid")).not.toBeNull());
+    expect(await over("Orders by status", 400, 240)).toBe("Orders by status");
+  });
+
   it("says why a card's question the person may see is not shown, and does not run it", async () => {
     const api = shop();
     const board = api.board;
@@ -321,13 +341,13 @@ describe("filtering a dashboard", () => {
     run = await nextRun(api, 5);
     expect(run?.parameters).toMatchObject({ gift: true });
 
-    // Cleared: the value goes, and so does the filter from the address.
+    // Cleared: the value goes, and the address says that it did, which a reload keeps.
     await user.click(chip("Status"));
     await user.click(within(popover()).getByRole("button", { name: "Clear" }));
     run = await nextRun(api, 6);
     expect(run?.cardIds).toEqual([ORDERS, BY_STATUS].sort());
-    expect(run?.parameters).not.toHaveProperty("status");
-    expect(search()).not.toHaveProperty("status");
+    expect(run?.parameters.status).toBeNull();
+    expect(search().status).toBe("");
 
     // Reset: every filter back to its default; By status had none left to change.
     await user.click(screen.getByRole("button", { name: "Reset filters" }));

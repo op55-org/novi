@@ -147,6 +147,23 @@ export interface StoredFacts {
   complete?: boolean | undefined;
 }
 
+/**
+ * How to tell a time that reads as one from one that is there and reads as
+ * blank (`Compiled.present`).
+ */
+export interface Presence {
+  /** The column the time is kept in, as it is stored or as a select passed it on. */
+  column: Sql;
+  /**
+   * The test of a column that holds what `column` does: true exactly where
+   * its value reads, and false or missing where it reads as blank.
+   * Undefined where whatever is there reads.
+   */
+  test: (column: Sql) => Sql | undefined;
+  /** `Dialect.keyAbsent` of a column that holds what `column` does, where the dialect says it. */
+  absent?: ((column: Sql) => Sql | undefined) | undefined;
+}
+
 /** A constant of a list bound as one value (`Dialect.bindList`), and the kind it is bound as. */
 export interface ListChoice {
   value: string | number | boolean;
@@ -198,7 +215,14 @@ export interface Compiled {
    * column itself, so a comparison with a constant can compare the column
    * directly (and use an index) instead of converting every row.
    */
-  stored?: { storage: TemporalStorage; column: Sql; present?: Sql | undefined } | undefined;
+  stored?: { storage: TemporalStorage; column: Sql } | undefined;
+  /**
+   * For a time whose column may hold one no result shows: how to tell
+   * (`Presence`). Set wherever `sql` may still give such a time, a bucket
+   * made from one included, and read through `compile/presence.ts` by what
+   * tells a missing value from one that is there.
+   */
+  present?: Presence | undefined;
   /**
    * The type as the database names it, where known: a table's column read
    * as it is stored (`ColumnInfo.databaseType`), or a dialect's own result
@@ -586,6 +610,16 @@ export interface Dialect extends RenderTarget {
     /** On the target only, the reference whose reading is also checked. */
     reference?: JoinColumn,
   ) => Sql | undefined;
+  /**
+   * Where an index gives a column of times in order, so a summary by it,
+   * alone or beside other values, can stop at its limit: a condition that is
+   * true exactly where `keyPresent` or the column's reader takes the value as
+   * missing, a null included, and false (never missing) elsewhere, written
+   * as ranges of the bare column for that index to serve. The engine must
+   * sort by the alias of a grouping. Undefined elsewhere
+   * (`QueryCompiler.firstGroups`).
+   */
+  keyAbsent?: (value: Sql, column: JoinColumn, settings: TimeSettings) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
   keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
   /** Exact equality where the order by bytes is unnecessary or unavailable. */
@@ -899,6 +933,12 @@ export interface NativeColumns {
   key(name: string): string;
   /** Output keys that subquery renaming can assign to a different column. Receives folded keys. */
   shadowed?: (keys: readonly string[]) => ReadonlySet<string>;
+  /**
+   * Written before the text of a SQL question the statement reads in more
+   * than one place, where the engine would else keep all its rows to read
+   * them twice, and not stop at a limit (`NOT MATERIALIZED`).
+   */
+  again?: string;
   /** An engine may qualify the later of two equally named outputs on its own. */
   unqualifiedName?: (name: string) => string | undefined;
   /** A subquery with any repeated names needs a column list, even if they are unused. */

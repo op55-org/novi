@@ -5,7 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 import { clickedValues } from "../src/click.ts";
 import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
 import { pivotCellClick, pivotModelOptions } from "../src/grid.ts";
-import { pivotAggregates, remotePivotModelOptions, tableSource } from "../src/remote.ts";
+import {
+  pivotAggregates,
+  ReadingTooLarge,
+  remotePivotModelOptions,
+  tableSource,
+} from "../src/remote.ts";
 import { PivotHeadingMismatch, ReadingPivotModel, remotePivotClick } from "../src/remote-pivot.ts";
 import { toHercegTable } from "../src/table.ts";
 import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
@@ -33,7 +38,11 @@ async function models(
   data: FixtureRow[],
   measures: ColumnSpec[],
   keys: ColumnSpec[] = [down, across],
-  { cut, ...blocks }: { cut?: number; blockSize?: number; cachedBlocks?: number } = {},
+  {
+    cut,
+    cells,
+    ...blocks
+  }: { cut?: number; cells?: number; blockSize?: number; cachedBlocks?: number } = {},
 ) {
   const axes = keys.map((key) => key.name);
   const result = makeResult(
@@ -53,6 +62,7 @@ async function models(
     columns: result.columns,
     rows: data,
     ...(cut ? { cut } : {}),
+    ...(cells ? { cells } : {}),
   });
   const source = tableSource({
     columns: result.columns,
@@ -408,6 +418,74 @@ describe("what a remote pivot can show", () => {
     } finally {
       pair.close();
     }
+  });
+  it("orders text by its code points, as the databases do, on both axes and in the cells", async () => {
+    // UTF-16 writes the last with a unit below the one before it.
+    const texts = ["a", "\u{e000}", "\u{10000}"];
+    const pair = await models(
+      [
+        ...[...texts].reverse().map((text) => ({ down: text, across: text, word: null })),
+        ...[...texts].reverse().map((text) => ({ down: text, across: "Z", word: text })),
+      ],
+      [{ ...rate, name: "word", baseType: "string" }],
+    );
+    try {
+      const keys = () =>
+        texts.map((_, i) => {
+          const row = pair.model.row(i);
+          return row.kind === "row" ? row.key[0] : null;
+        });
+      expect(pair.remote.titles).toEqual(["Down", "Z", ...texts]);
+      expect(keys()).toEqual(texts);
+      await pair.sort({ across: "Z", aggregate: "word", order: "descending" });
+      expect(keys()).toEqual([...texts].reverse());
+    } finally {
+      pair.close();
+    }
+  });
+  it("tells a statement too large for the database from every other end, and reads one that fits", async () => {
+    const flags = Array.from({ length: 6 }, (_, i) => ({
+      ...rate,
+      name: `flag${i}`,
+      baseType: "boolean" as const,
+    }));
+    const data = ["East", "West"].map((across, n) => ({
+      down: "A",
+      across,
+      ...Object.fromEntries(flags.map(({ name }, i) => [name, n > i])),
+    }));
+    await expect(models(data, flags, undefined, { cells: 11 })).rejects.toBeInstanceOf(
+      ReadingTooLarge,
+    );
+    const pair = await models(data, flags, undefined, { cells: 12 });
+    try {
+      expect(pair.remote).toEqual(pair.local);
+    } finally {
+      pair.close();
+    }
+  });
+  it("reads on with as many values as a view takes, and stays the rows it holds past them", async () => {
+    const drawingOf = async (count: number) => {
+      const flags = Array.from({ length: count }, (_, i) => ({
+        ...rate,
+        name: `flag${i}`,
+        baseType: "boolean" as const,
+      }));
+      const result = makeResult([down, across, ...flags], [["A", "B", ...flags.map(() => true)]], {
+        truncated: true,
+      });
+      result.readsOn = true;
+      const { drawing } = await draw("pivot", result, { rows: "down", pivot: "across" });
+      if (drawing.kind !== "pivot") throw new Error("Expected a pivot");
+      return drawing;
+    };
+    expect((await drawingOf(6)).reading?.allowed).toBe(true);
+    const seven = await drawingOf(7);
+    expect(seven.measures).toHaveLength(7);
+    expect(seven.reading?.allowed).toEqual({
+      code: "invalid",
+      message: "Choose 6 values or fewer to read the rest.",
+    });
   });
   it("shows the first 64 keys and totals all 65, even on a row with none of the first 64", async () => {
     const pair = await models(

@@ -13,6 +13,7 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import * as reads from "../src/content/reads.ts";
 import { queueSync } from "../src/datasources/sync.ts";
 import { questions } from "../src/db/schema.ts";
 import {
@@ -56,6 +57,28 @@ const run = (id: string, parameters?: Record<string, string>) =>
   });
 
 describe("a question built on SQL", () => {
+  it("retires duplicate column names learned while the edit is being prepared", async () => {
+    const id = await save("Two amounts", world.native("SELECT 10 AS amount, 20 AS amount"));
+    // A run can teach the current revision its columns between the editor's
+    // first read and the write transaction, without changing that revision.
+    const prepare = reads.questionReads;
+    let learned: string[] = [];
+    const during = vi.spyOn(reads, "questionReads").mockImplementationOnce(async (...args) => {
+      learned = (await run(id)).columns.map((column) => column.name);
+      return prepare(...args);
+    });
+    try {
+      await update(id, world.native("SELECT 20 AS amount, 10 AS amount"));
+    } finally {
+      during.mockRestore();
+    }
+    expect(learned).toHaveLength(2);
+    expect((await get(id)).resultColumns).toEqual([]);
+    const next = await run(id);
+    expect(next.columns).toHaveLength(2);
+    for (const column of next.columns) expect(learned).not.toContain(column.name);
+  });
+
   it("reads the columns of the SQL as it is now, never of an earlier revision", async () => {
     const sql = await save("Money", world.native("SELECT 10 AS revenue, 20 AS cost"));
     // Not run yet: its columns are not known, so nothing can be built on it.
@@ -878,6 +901,55 @@ describe("a structured question whose table changed", () => {
       ...before,
       "aisle",
     ]);
+  });
+});
+
+describe("a SQL question's number variable", () => {
+  const scaled = (value: string | number) =>
+    world.native("SELECT {{x}} * 274877906944 AS scaled", [
+      { name: "x", kind: "value", type: "number", default: value },
+    ]);
+
+  it("runs with the default it was saved with, given as text or as a number", async () => {
+    for (const value of ["3.63797880709171295166015625e-12", 2 ** -38]) {
+      const id = await save(`Scaled by ${typeof value}`, scaled(value));
+      expect(resultRows(await run(id))).toEqual([{ scaled: 1 }]);
+    }
+  });
+
+  it("runs with every digit of a double, however many it has", async () => {
+    const answers = [];
+    for (const value of [`${5n ** 150n}e-150`, 2 ** -150, String(2 ** -150)]) {
+      const id = await save(`Scaled from ${String(value).length} characters`, scaled(value));
+      answers.push(resultRows(await run(id)));
+    }
+    expect(answers).toEqual(Array(3).fill([{ scaled: 2 ** -112 }]));
+  });
+
+  it.each([
+    ["with more digits than any database holds", "1.23456789012345678901e-30"],
+    ["that a double is only to a hundred digits", (2 ** -150).toPrecision(100)],
+  ])("is refused a number %s, at its default when saved and in a run", async (_, value) => {
+    const body = { name: "Rounded", collectionId: world.ids.shared, query: scaled(value) };
+    expect(
+      await world.clients.analyst.fails(questionRoutes.create, { body }, "invalid-request"),
+    ).toMatchObject({
+      details: {
+        issues: [
+          {
+            path: "body.query.tags.0.default",
+            message: "X cannot use its default. Choose another value or clear it.",
+          },
+        ],
+      },
+    });
+    const id = await save("Scaled by one", scaled(1));
+    expect(
+      await runError(world.clients.analyst, runRoutes.question, {
+        params: { id },
+        body: { parameters: { x: value } },
+      }),
+    ).toMatchObject({ message: expect.stringMatching(/^x does not accept/) });
   });
 });
 

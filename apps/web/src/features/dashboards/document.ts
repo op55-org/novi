@@ -54,7 +54,30 @@ export interface DashboardDraft {
    * puts it in the trash.
    */
   questions: OwnedQuestion[];
+  /**
+   * What each filter was set to that its comparison now does not use, by
+   * filter id: not shown and not saved, and the filter's again once a
+   * comparison uses it (`changeFilter`). It is of this draft, so undo, a
+   * reload and building a question keep it.
+   */
+  setAside?: Record<string, SetAside> | undefined;
+  /**
+   * The collection the first save makes the dashboard in; absent for one
+   * there is, which is moved rather than saved elsewhere. The first save
+   * sends it with the name, so it changes, is undone and is kept as the
+   * name is.
+   */
+  creatingIn?: string | undefined;
 }
+
+/** The settings of a filter that a comparison may have no use for. */
+export type SetAside = Pick<Parameter, "values" | "multiple">;
+
+/** The document the editor starts from. A dashboard being made has no revision yet (zero locally). */
+export type DashboardRead = Pick<
+  Dashboard,
+  Exclude<keyof DashboardDraft, "setAside" | "creatingIn"> | "revision"
+>;
 
 /** The draft of a dashboard as the server sent it: a dashboard, or an agent's draft of one. */
 export function draftOf(
@@ -98,11 +121,15 @@ function draftCard(card: Dashboard["cards"][number]): DraftCard {
 
 /** The document to save: the draft without what the page keeps of each question. */
 export function documentOf(draft: DashboardDraft, revision: number): DashboardDocument {
+  return { revision, ...newDocument(draft) };
+}
+
+/** What the first save sends, before there is a revision to check. */
+export function newDocument(draft: DashboardDraft): Omit<DashboardDocument, "revision"> {
   const shown = new Set(
     draft.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
   );
   return {
-    revision,
     name: draft.name,
     description: draft.description,
     parameters: draft.parameters,
@@ -145,7 +172,7 @@ export function unsavedQueries(
  * Whether `saved` is the dashboard as `read` has it, to what its cards say
  * of their questions.
  */
-export function sameRead(saved: DashboardDraft, read: Dashboard): boolean {
+export function sameRead(saved: DashboardDraft, read: DashboardRead): boolean {
   return sameExpr(saved, draftOf(read));
 }
 
@@ -153,7 +180,10 @@ export function sameRead(saved: DashboardDraft, read: Dashboard): boolean {
  * The questions `read` shows on cards otherwise than `saved` does, by
  * question id: a card of the same id showing the same question, read anew.
  */
-export function questionsRead(saved: DashboardDraft, read: Dashboard): Map<string, CardQuestion> {
+export function questionsRead(
+  saved: DashboardDraft,
+  read: DashboardRead,
+): Map<string, CardQuestion> {
   const before = new Map(saved.cards.map((card) => [card.id, card]));
   const changed = new Map<string, CardQuestion>();
   for (const card of read.cards) {

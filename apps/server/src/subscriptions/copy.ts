@@ -1,12 +1,12 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { NoviError, newId } from "@novi/core";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { type ReportAccess, sameReportAccess } from "../access/report.ts";
 import { deliveryPerson } from "../access/subscriptions.ts";
 import type { Channel, Sending } from "../channels/registry.ts";
 import { messagePlace } from "../channels/settings.ts";
 import type { Executor } from "../db/database.ts";
-import { isTransientConflict, isWaitEnded } from "../db/errors.ts";
+import { CommitUnknown, isTransientConflict, isWaitEnded } from "../db/errors.ts";
 import { deliveries, jobs, subscriptions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Attempt } from "../identity/rate-limit.ts";
@@ -44,13 +44,30 @@ export const contended = (error: unknown) => isTransientConflict(error) || isWai
 const PREPARATIONS = 3;
 /** The pause before a report the database held up is prepared again. */
 const CONTENTION_PAUSE_MS = 1000;
+/** Between tries to write down what the relay answered: the first pause, doubling to the longest. */
+const RECEIPT_PAUSE_MS = { first: 100, longest: 5000 };
+/** How long a run that was ended goes on trying to write that down. The queue waits 30 seconds. */
+const RECEIPT_GRACE_MS = 20_000;
 
 /** One reader of a sending. */
 export interface Reader {
   personId: string;
-  /** The unfinished handoff of an earlier attempt, or an acceptance the relay never confirmed. */
+  /** The receipt of a copy handed over before, which may be handed over once more (`mayGoAgain`). */
   deliveryId: string | null;
+  /** Whether that copy may have arrived all the same: the channel had it and never answered. */
+  uncertain: boolean;
 }
+
+type Receipt = typeof deliveries.$inferSelect;
+
+/**
+ * Whether a copy may be handed over once more: only when its sender wrote
+ * down that it saw no acceptance. An open receipt that says nothing is of a
+ * sender that was lost, or that cannot write down what it was told, so the
+ * copy may have been accepted, and whoever takes the sending over leaves it.
+ */
+export const mayGoAgain = ({ outcome, finishedAt, retryTokenHash }: Receipt) =>
+  outcome !== null && !finishedAt && !retryTokenHash;
 
 /** What every copy of one sending shares. */
 export interface CopyContext {
@@ -127,9 +144,11 @@ async function sendCopy(
 ): Promise<"changed" | "busy" | "ended" | "unanswered" | null> {
   const { services, run, signal, row, channel, session, pictures, unsent } = context;
   const { db, logger } = services;
-  const uncertain = reader.deliveryId !== null;
+  const { uncertain } = reader;
+  const again = reader.deliveryId !== null;
+  // A receipt speaks for a reader who has one.
   const count = (kind: UnsentCount) => {
-    if (!uncertain) unsent[kind]++;
+    if (!again) unsent[kind]++;
   };
   let handed = false;
   try {
@@ -164,16 +183,27 @@ async function sendCopy(
     const token = Buffer.from(services.secrets.digest("unsubscribe", id), "hex").toString(
       "base64url",
     );
-    const handoff = await handOver(context, subject, reading.access, { id, token, uncertain });
+    const unsentAs = uncertain ? "unknown" : "failed";
+    const handoff = await handOver(context, subject, reading.access, { id, token, again }).catch(
+      async (error: unknown) => {
+        // The receipt may stand, and nobody was offered this copy.
+        if (error instanceof CommitUnknown) await writeReceipt(context, id, unsentAs, false);
+        throw error;
+      },
+    );
     if (handoff === "changed" || handoff === "ended") return handoff;
+    // The server this sending was taken over from has written down that the relay took it.
+    if (handoff === "settled") return null;
     if (typeof handoff === "string") {
       count(handoff);
       return null;
     }
     handed = true;
-    signal.throwIfAborted();
-    let outcome: "sent" | "failed" | "unknown" = "sent";
+    let offered = false;
+    let outcome: Outcome = "sent";
     try {
+      signal.throwIfAborted();
+      offered = true;
       await session.send(handoff.target, {
         id,
         report: reading.report,
@@ -181,19 +211,28 @@ async function sendCopy(
         origin: services.config.site.origin,
       });
     } catch (error) {
-      run.signal.throwIfAborted();
       const kind = error instanceof NoviError ? (error.details?.kind ?? error.code) : "channel";
-      logger.warn("A report could not be delivered.", { kind, jobId: run.id });
-      if (kind === "unknown" && !uncertain && !signal.aborted) {
+      const unanswered = offered && kind === "unknown";
+      outcome = unanswered ? "unknown" : unsentAs;
+      if (run.signal.aborted) {
+        // The next attempt sends again what is known not to have been taken. An answer that was
+        // still awaited, or an error the channel has no words for, tells nothing.
+        if (!offered || (error instanceof NoviError && !unanswered))
+          await writeReceipt(context, id, outcome, false);
+        throw run.signal.reason;
+      }
+      if (offered) logger.warn("A report could not be delivered.", { kind, jobId: run.id });
+      if (unanswered && !again && !signal.aborted) {
+        await writeReceipt(context, id, outcome, false);
         reader.deliveryId = id;
+        reader.uncertain = true;
         return "unanswered";
       }
-      outcome = kind === "unknown" || uncertain ? "unknown" : "failed";
-      if (outcome === "failed")
+      if (offered && outcome === "failed")
         unsent.problem = error instanceof NoviError ? error.message : "Delivery failed.";
     }
     for (const fault of reading.faults) unsent[fault]++;
-    await finishReceipt(context, id, outcome);
+    await writeReceipt(context, id, outcome, true);
     return null;
   } finally {
     // The place ends with its minute if even this fails, which must not hide why it is given back.
@@ -209,7 +248,7 @@ function handOver(
   { services, run, row, channel }: CopyContext,
   subject: UserSubject,
   access: ReportAccess,
-  { id, token, uncertain }: { id: string; token: string; uncertain: boolean },
+  { id, token, again }: { id: string; token: string; again: boolean },
 ) {
   return transaction(
     services.db,
@@ -233,7 +272,7 @@ function handOver(
       const target = fresh && channel.destination(fresh);
       if (!target) return "unconfirmed" as const;
       if (!(await sameReportAccess(tx, subject, row.spec.item, access))) return "changed" as const;
-      if (!uncertain)
+      if (!again)
         await tx.insert(deliveries).values({
           tokenHash: hashToken(token),
           startedAt: services.clock.now(),
@@ -242,34 +281,65 @@ function handOver(
           subscriptionId: row.id,
           userId: subject.userId,
         });
-      else
-        await tx
+      else {
+        // `mayGoAgain` once more. The receipt says nothing again until this copy is answered.
+        const [open] = await tx
           .update(deliveries)
-          .set({ retryTokenHash: hashToken(token) })
-          .where(eq(deliveries.id, id));
+          .set({ retryTokenHash: hashToken(token), outcome: null })
+          .where(
+            and(
+              eq(deliveries.id, id),
+              isNull(deliveries.finishedAt),
+              isNull(deliveries.retryTokenHash),
+              isNotNull(deliveries.outcome),
+            ),
+          )
+          .returning({ id: deliveries.id });
+        if (!open) return "settled" as const;
+      }
       return { target };
     },
     { isolationLevel: "repeatable read" },
   );
 }
 
-/** A copy that went is never prepared again because its receipt met other work. */
-async function finishReceipt(
+/** What a sender saw of a copy it handed over: accepted, not taken, or no answer. */
+type Outcome = "sent" | "failed" | "unknown";
+
+/**
+ * Writes down what a sender saw of a copy, and returns only once it is
+ * written: whatever comes next may end this attempt, and what is written is
+ * all a later one knows. `final` closes the receipt; without it the copy may
+ * be handed over once more. It needs no claim on the job: what the relay said
+ * stays so when the run was stopped or another server has it, so it is tried
+ * for a while after that too. A finished receipt is left as it is.
+ */
+async function writeReceipt(
   { services, run }: CopyContext,
   id: string,
-  outcome: "sent" | "failed" | "unknown",
+  outcome: Outcome,
+  final: boolean,
 ) {
-  try {
-    await transaction(services.db, async (tx) => {
-      await current(tx, run);
-      await tx
-        .update(deliveries)
-        .set({ outcome, finishedAt: services.clock.now() })
-        .where(eq(deliveries.id, id));
-    });
-  } catch (error) {
-    if (!contended(error)) throw error;
-    // Left unfinished, the receipt ends as one nobody could confirm.
-    services.logger.warn("A report's receipt could not be finished.", { jobId: run.id });
-  }
+  let ended: number | null = null;
+  for (let pause = RECEIPT_PAUSE_MS.first; ; pause = Math.min(pause * 2, RECEIPT_PAUSE_MS.longest))
+    try {
+      await transaction(services.db, async (tx) => {
+        await tx
+          .update(deliveries)
+          .set({ outcome, ...(final ? { finishedAt: services.clock.now() } : {}) })
+          .where(and(eq(deliveries.id, id), isNull(deliveries.finishedAt)));
+      });
+      return;
+    } catch (error) {
+      if (pause === RECEIPT_PAUSE_MS.first)
+        services.logger.warn("A report's receipt could not be written yet.", {
+          jobId: run.id,
+          error,
+        });
+      if (run.signal.aborted) {
+        ended ??= performance.now();
+        if (performance.now() - ended > RECEIPT_GRACE_MS) throw error;
+      }
+      await wait(pause);
+    }
 }

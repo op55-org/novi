@@ -598,7 +598,7 @@ export const clickhouse: Dialect = {
       project: (value) =>
         sql`if(isNull(${value}), ${value}, if(isValidUTF8(${value}), concat(${param("v", "text")}, ${value}), ${param("", "text")}))`,
       accepts: (value) => typeof value === "string" && value.startsWith("v"),
-      decode: (value) => value.slice(1),
+      marker: { bytes: 1, remove: (value) => value.slice(1) },
     },
   },
   keyTypes: [

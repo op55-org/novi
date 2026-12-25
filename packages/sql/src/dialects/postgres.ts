@@ -10,6 +10,7 @@ import {
 import type { Compiled, Dialect, FunctionWriter, StoredRead, StoredText } from "../dialect.ts";
 import { ident, join, param, raw, type Sql, sql } from "../sql.ts";
 import {
+  calendarPast,
   calendarPresent,
   dateTrunc,
   doubleDivide,
@@ -427,7 +428,7 @@ export const postgres: Dialect = {
       }
       const limit = param(
         RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000),
-        "number",
+        "integer",
       );
       return sql`(${value} BETWEEN -${limit} AND ${limit})`;
     }
@@ -447,7 +448,18 @@ export const postgres: Dialect = {
       const overflow = param(String(BigInt(Number.MAX_VALUE) + (1n << 970n)), "text");
       return sql`(LENGTH(CAST(${value} AS text)) <= ${param(RESULT_READERS.MAX_NUMBER_TEXT, "integer")} AND ABS(${value}) < CAST(${overflow} AS numeric))`;
     }
-    return calendarPresent(value, field, settings, side);
+    const within = calendarPresent(value, field, settings, side);
+    // `-infinity` lies before every bound and reads as missing. A key equal
+    // to one is ruled out by `keyEquality`, and a date is read without it (`dateRead`).
+    return within !== undefined && base === "datetime" && side === "reference"
+      ? sql`(ISFINITE(${value}) AND ${within})`
+      : within;
+  },
+  // A B-tree gives a time in order, from `-infinity`, the one blank value
+  // before those that read, to the ones past the calendar and `infinity`.
+  keyAbsent(value, field, settings) {
+    const past = calendarPast(value, field, settings);
+    return past && sql`(${value} IS NULL OR ${value} = '-infinity' OR ${past})`;
   },
   // Check numeric promotions against the bound types. The table's row
   // type gives the referencing column's type without reading a row. The
@@ -524,6 +536,7 @@ export const postgres: Dialect = {
   defaultTemporalStorage: "instant",
   nativeColumns: {
     ...namedColumns,
+    again: "NOT MATERIALIZED",
     compatible: (type, before, after) =>
       type === "integer" && /^int[248]$/.test(before) && /^int[248]$/.test(after),
   },

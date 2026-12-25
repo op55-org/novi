@@ -5,7 +5,7 @@ import {
 } from "@duckdb/node-api";
 import { duckdb, type SqlParam } from "../../src/index.ts";
 import { compared, explain, type PlanShape, texts } from "../plans.ts";
-import { LOUD_UUID, MOODS, quote, UUIDS } from "./common.ts";
+import { infinities, LOUD_UUID, MOODS, quote, UUIDS } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -117,6 +117,14 @@ export const DUCKDB: EngineDescriptor = {
   keys: {
     blankCalendar: ["300000-01-01", "290000-01-01 00:00:00", "290000-01-01 00:00:00+00"],
     blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
+    blankEnds: infinities([
+      ["DATE", "date"],
+      ["TIMESTAMP", "local"],
+      ["TIMESTAMP_S", "local"],
+      ["TIMESTAMP_MS", "local"],
+      ["TIMESTAMP_NS", "local"],
+      ["TIMESTAMPTZ", "instant"],
+    ]),
     changedGroups: ["VARCHAR"],
     catalog: (engine, table) => engine.raw(`DESCRIBE ${engine.dialect.quoteIdentifier(table)}`, []),
     spellings: [
@@ -213,7 +221,7 @@ export const DUCKDB: EngineDescriptor = {
     costs: {
       "count by day": {
         states: 2,
-        why: "a date may be infinite, which reads as missing: the days are grouped as stored, then each group read once and the infinite ones counted together",
+        why: "a date may be infinite, or lie past the last day a result shows, and reads as blank: the days are grouped as stored, then each group read once and those counted with the missing ones",
       },
       "first rows by a double kept in order": {
         aim: 1.6,

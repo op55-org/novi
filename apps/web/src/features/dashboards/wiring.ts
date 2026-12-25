@@ -3,6 +3,7 @@ import type {
   ClickedValue,
   FieldOrigin,
   Parameter,
+  ParameterKind,
   ParameterTarget,
   ParameterValue,
   Question,
@@ -10,11 +11,11 @@ import type {
 } from "@novi/core";
 import {
   filterTargets,
-  type ParameterSpec,
+  outsideList,
   sameColumnAcross,
   sameExpr,
   sameField,
-  tagFits,
+  tagMismatch,
 } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
@@ -46,12 +47,7 @@ export interface TargetChoice {
  */
 export type WiredLike = { field: FieldOrigin; datasourceId: string } | { tag: string };
 
-/** A target as one key, for comparing and for a select's values. */
-export function targetKey(target: ParameterTarget): string {
-  return target.type === "tag"
-    ? `tag:${target.name}`
-    : `column:${target.stage}:${JSON.stringify(target.column)}`;
-}
+export { targetKey } from "@novi/core";
 
 /** Whether two targets are the same. */
 export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {
@@ -61,19 +57,19 @@ export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {
 /**
  * The targets a filter can be wired to on a card's question: the
  * columns `filterTargets` offers for a structured question (by step), or
- * the SQL variables of that type for one written in SQL. A field filter
+ * the SQL variables it fits (`tagMismatch`) for one written in SQL. A field filter
  * names its field, so a filter on that field wires to it as it does to
  * the field's column on a built question.
  */
 export function targetsFor(
   question: Question,
   metadata: QuestionMetadata | undefined,
-  parameter: ParameterSpec,
+  parameter: ParameterKind,
 ): TargetChoice[] {
   const query = question.query;
   if (query.type === "native") {
     return query.tags
-      .filter((tag) => tagFits(parameter, tag))
+      .filter((tag) => tagMismatch(parameter, tag) === null)
       .map((tag): TargetChoice => {
         const field = tag.kind === "field-filter" ? tag.field : undefined;
         return {
@@ -236,6 +232,46 @@ export function autoWire(
   return { name: columnName(best.label), wiring };
 }
 
+/** What a filter added from the menu asks at first. */
+export type FilterStart = Pick<Parameter, "type" | "values" | "multiple">;
+
+/**
+ * What a new filter of a type may start as, best first: text chosen from its
+ * columns' values, several of them, or one where every card takes only one.
+ */
+function startsOf(type: Parameter["type"]): [FilterStart, ...FilterStart[]] {
+  const values = { source: "targets" as const };
+  if (type === "text") {
+    return [
+      { type, values, multiple: true },
+      { type, values },
+    ];
+  }
+  return [type === "number" ? { type, values } : { type }];
+}
+
+/**
+ * A new filter of a type and its wires (`autoWire`). What it asks is settled
+ * before its targets are looked for, so each card is wired to one that takes
+ * it, and the save does too: the best start that fits any card, or the best
+ * of all where none does. `offered` gives what each card offers a start.
+ */
+export function startFilter(
+  type: Parameter["type"],
+  offered: (start: FilterStart) => readonly CardTargets[],
+  fallbackName: string,
+  taken?: ReadonlyMap<string, readonly ParameterTarget[]>,
+): AutoWiring & { start: FilterStart } {
+  const [best, ...others] = startsOf(type);
+  const wired = (start: FilterStart) => ({
+    start,
+    ...autoWire(offered(start), fallbackName, taken),
+  });
+  const first = wired(best);
+  if (first.wiring.size > 0) return first;
+  return others.map(wired).find(({ wiring }) => wiring.size > 0) ?? first;
+}
+
 /**
  * The wires a question gets as it is placed on a dashboard (added, or
  * replacing a card's question): to each filter wired on another card, or
@@ -285,7 +321,8 @@ export interface ClickFilter {
  * The filters a click sets: for each value clicked, the filters wired on
  * this card to a column of the same field, whose type takes the value. A
  * time bucket or a brushed range sets a date range filter; a value sets a
- * text, number, or yes-or-no filter.
+ * text, number, or yes-or-no filter. A filter with a fixed list is set only
+ * to what its list holds.
  */
 export function clickFilters(
   clicked: readonly ClickedValue[],
@@ -306,9 +343,11 @@ export function clickFilters(
         const from = instant(entry.from);
         const to = instant(entry.to);
         if (from === null || to === null) continue;
+        const range: ParameterValue = { type: "absolute", from, to };
+        if (outsideList(parameter, range)) continue;
         found.push({
           parameter,
-          value: { type: "absolute", from, to },
+          value: range,
           label: t("{filter}: {range}", { filter: parameter.name, range: formatRange(from, to) }),
         });
         continue;
@@ -324,6 +363,7 @@ export function clickFilters(
       const operator = parameter.operator ?? "equals";
       if (!fits || operator !== "equals") continue;
       const typed = number ?? value;
+      if (outsideList(parameter, typed)) continue;
       found.push({
         parameter,
         value: parameter.multiple && typeof typed !== "boolean" ? [typed] : typed,

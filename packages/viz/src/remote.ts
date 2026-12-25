@@ -460,14 +460,27 @@ export class ReadingRefused extends GridSourceError {
 }
 
 /**
+ * The statement of a window is larger than the engine takes, in the
+ * server's words. Asking again is refused again, so a page that has rows
+ * of the answer draws those.
+ */
+export class ReadingTooLarge extends GridSourceError {
+  constructor(message: string) {
+    super("unsupported-query", message);
+    this.name = "ReadingTooLarge";
+  }
+}
+
+/**
  * An expired reading ends the snapshot. A window its engine cannot reach
- * is refused on its own, in the reading's words. The code decides every
- * other refusal (`REFUSALS`).
+ * is refused on its own, in the reading's words, and one whose statement
+ * is too large as such. The code decides every other refusal (`REFUSALS`).
  */
 function sourceError(error: unknown): unknown {
   if (!isNoviError(error)) return error;
   if (error.details?.reading === "expired") return refuse("snapshot-expired", error.message);
   if (error.details?.reading === "too-far") return refuse("window-refused", error.message);
+  if (error.details?.reading === "too-large") return new ReadingTooLarge(error.message);
   switch (REFUSALS[error.code]) {
     case "ends":
       return new ReadingRefused(error.message);

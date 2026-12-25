@@ -667,7 +667,11 @@ export function setSource(
   if (!sourceSchema.safeParse(source).success) {
     return refuse(query, "That cannot be used as the data a question reads.");
   }
-  return checked(query, settle(query, { ...query, source }, context, new Set()));
+  // The parts that stay may lead elsewhere from the new source, so what the
+  // person chose is judged by itself, and the parts once those that no
+  // longer fit are gone.
+  const chosen = newQuery(query.datasourceId, source);
+  return checked(query, settle(query, { ...query, source }, context, new Set(), chosen));
 }
 
 /**
@@ -734,15 +738,26 @@ function brokenParts(
  * (a filter on a custom column that was dropped), so it repeats until stable.
  * When every listed column of a stage is dropped, the stage returns its
  * default columns, and `dropped` lists the ones that went.
+ *
+ * With `buildableOnly`, a table the person may not build on is refused
+ * twice over: first in what they asked for (`asked`, the whole of `after`
+ * unless the edit says otherwise), before anything is said of keys or
+ * types; then in what is left once the parts that broke are dropped. A part
+ * that goes needs nothing, so it refuses nothing.
  */
 function settle(
   before: StructuredQuery,
   after: StructuredQuery,
   context: EditContext,
   kept: ReadonlySet<unknown>,
+  asked: StructuredQuery = after,
 ): EditResult {
-  const blocked = context.buildableOnly ? newlyBlocked(before, after, context.metadata) : undefined;
-  if (blocked) return refuse(before, `You may not build questions on ${blocked}.`);
+  const blocked = (query: StructuredQuery) => {
+    const table = context.buildableOnly && newlyBlocked(before, query, context.metadata);
+    return table ? refuse(before, `You may not build questions on ${table}.`) : undefined;
+  };
+  const refused = blocked(asked);
+  if (refused) return refused;
   const resolvedBefore = resolve(before, context.metadata, context);
   const brokenBefore = brokenParts(before, resolvedBefore.diagnostics);
   // Parts are named as they read before the edit, when they existed then.
@@ -790,6 +805,8 @@ function settle(
       }),
     };
   }
+  const left = blocked(query);
+  if (left) return left;
   const unsupported = context.supports
     ? newlyUnsupported(
         resolvedBefore.diagnostics,

@@ -71,6 +71,7 @@
   list-style: none;
   color: var(--ink);
   font: var(--text-small);
+  overflow-wrap: anywhere;
 }
 
 .viz__notices > li {

@@ -365,6 +365,8 @@ async function walk(viewport) {
   await button(confirmRemoval, "Remove and continue").press("Enter");
   // The button that asked is gone with its filter: the keyboard goes on from the dialog.
   await page.locator('[role="dialog"]:focus, [role="dialog"] :focus').waitFor();
+  // A save goes with what the editor says it leads to, so it waits for that.
+  await dialog.getByText(/Next delivery/).waitFor();
   await button(dialog, "Save").press("Enter");
   await dialog.waitFor({ state: "hidden" });
   const saved = await send(`subscriptions/${after.id}/edit`);

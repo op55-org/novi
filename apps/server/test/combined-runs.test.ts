@@ -665,29 +665,35 @@ it("checks the storage of an integer key before a transfer can turn text into a 
     ["mixed_keys", "dest", [null, 2, null]],
     ["fractional_keys", "fractional_keys", [1, 2]],
   ] as const) {
-    const query: StructuredQuery = {
-      ...world.table("shop", table),
-      stages: [
-        {
-          fields: [col("n"), col("id", { join: "m" })],
-          joins: [
-            {
-              alias: "m",
-              strategy: "left",
-              source: world.joined("copy", target),
-              on: call("=", [col("n"), col("n", { join: "m" })]),
-            },
-          ],
-          orderBy: [{ by: col("id"), direction: "asc" }],
-        },
-      ],
-    };
-    const own = await runResult(admin, runRoutes.adHoc, { body: { query: ownSource(query) } });
-    expect.soft(own.data.at(-1), table).toEqual(expected);
-    const events = await runEvents(admin, runRoutes.adHoc, { body: { query } });
-    expect.soft(events.find((e) => e.type === "result")?.result.data.at(-1), table).toBeUndefined();
-    expect
-      .soft(events.find((e) => e.type === "error")?.error.message ?? "", table)
-      .toMatch(/cannot be matched exactly/);
+    // A key is matched, and checked before it is handed over, whether or not the answer shows it.
+    for (const shown of ["id", "n"]) {
+      const label = `${table} ${shown}`;
+      const query: StructuredQuery = {
+        ...world.table("shop", table),
+        stages: [
+          {
+            fields: [col(shown), col("id", { join: "m" })],
+            joins: [
+              {
+                alias: "m",
+                strategy: "left",
+                source: world.joined("copy", target),
+                on: call("=", [col("n"), col("n", { join: "m" })]),
+              },
+            ],
+            orderBy: [{ by: col("id"), direction: "asc" }],
+          },
+        ],
+      };
+      const own = await runResult(admin, runRoutes.adHoc, { body: { query: ownSource(query) } });
+      expect.soft(own.data.at(-1), label).toEqual(expected);
+      const events = await runEvents(admin, runRoutes.adHoc, { body: { query } });
+      expect
+        .soft(events.find((e) => e.type === "result")?.result.data.at(-1), label)
+        .toBeUndefined();
+      expect
+        .soft(events.find((e) => e.type === "error")?.error.message ?? "", label)
+        .toMatch(/cannot be matched exactly/);
+    }
   }
 });

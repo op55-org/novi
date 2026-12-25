@@ -1,10 +1,11 @@
 import { authRoutes, isNoviError, type SignInMethod } from "@novi/core";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { LogIn } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { authStatusQuery, call } from "../../api/index.ts";
 import { useKeptWork } from "../../app/keep.ts";
+import { useSaveMutation } from "../../app/saving.tsx";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import { Button, errorMessage, Field, Notice, PasswordField, TextField } from "../../ui/index.ts";
@@ -40,7 +41,8 @@ export function SignInPage() {
     if (failed !== undefined) void navigate({ search: { next }, replace: true });
   };
 
-  const signIn = useMutation({
+  const signIn = useSaveMutation({
+    target: null,
     mutationFn: () => call(authRoutes.signIn, { body: { email: email.trim(), password } }),
     onSuccess: (me) => session.signedIn(me, session.whereAfterSignIn(me, next)),
   });

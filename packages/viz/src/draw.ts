@@ -72,7 +72,14 @@ export interface Drawn {
   /** Words for the same drawing while it reads past the row limit. */
   readingNotices?: Notice[];
   stats: ResultStats;
+  /** What draws the rows of the answer. */
   drawing: Drawing;
+  /**
+   * What draws them while it reads past the row limit, where that is
+   * another drawing: a pivot whose own rows are shown as a table
+   * (`PivotDrawing.held`).
+   */
+  readingDrawing?: Drawing;
 }
 
 /**
@@ -144,7 +151,7 @@ export function drawWith(
     settings: resolved.settings,
     context,
   };
-  let drawing = fitSizeKeys(implementation.build(input), input);
+  const built = fitSizeKeys(implementation.build(input), input);
   const losses = new IssueList(input);
   // What the result says of a whole column, whatever draws it: its values
   // rounded on the way, or missing for being infinite, not a number, or not
@@ -154,10 +161,14 @@ export function drawWith(
     else if (column.lossy) losses.add("lossy", column.name, result.rowCount);
     if (column.nonFinite) losses.add("not-finite", column.name, result.rowCount);
   }
-  if (losses.issues.length)
-    drawing = { ...drawing, issues: [...(drawing.issues ?? []), ...losses.issues] };
+  const withLosses = (drawing: Drawing): Drawing =>
+    losses.issues.length
+      ? { ...drawing, issues: [...(drawing.issues ?? []), ...losses.issues] }
+      : drawing;
+  const drawing = withLosses(built);
+  const held = built.kind === "pivot" && built.held ? withLosses(built.held) : undefined;
   const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
-  const notices = noticesOf(drawing, changed, result, say);
+  const notices = noticesOf(held ?? drawing, changed, result, say);
   const reading = "reading" in drawing ? drawing.reading : undefined;
   const readingNotices =
     reading && drawing.truncated
@@ -172,8 +183,8 @@ export function drawWith(
           say,
         )
       : undefined;
-  let drawn = drawing;
-  if (drawing.kind === "grid" || drawing.kind === "pivot") {
+  const sourced = (drawing: Drawing): Drawing => {
+    if (drawing.kind !== "grid" && drawing.kind !== "pivot") return drawing;
     const sourceFields = fieldRules(result.columns, columnSettingsOf(resolved.settings), {
       ...words,
       raw: true,
@@ -184,17 +195,16 @@ export function drawWith(
       ...keyRules(result, sourceFields, true),
       ...drawing.fields.slice(rules.length),
     ];
-    drawn =
-      drawing.kind === "grid"
-        ? { ...drawing, fields, sourceFields }
-        : {
-            ...drawing,
-            fields,
-            ...(reading
-              ? { sourceFields: [...sourceFields, ...drawing.fields.slice(rules.length)] }
-              : {}),
-          };
-  }
+    return drawing.kind === "grid"
+      ? { ...drawing, fields, sourceFields }
+      : {
+          ...drawing,
+          fields,
+          ...(reading
+            ? { sourceFields: [...sourceFields, ...drawing.fields.slice(rules.length)] }
+            : {}),
+        };
+  };
   return {
     type,
     settings: resolved.settings,
@@ -203,7 +213,8 @@ export function drawWith(
     notices,
     ...(readingNotices ? { readingNotices } : {}),
     stats,
-    drawing: described(drawn, notices),
+    drawing: described(sourced(held ?? drawing), notices),
+    ...(held && reading ? { readingDrawing: sourced(drawing) } : {}),
   };
 }
 

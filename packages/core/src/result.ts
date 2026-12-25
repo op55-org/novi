@@ -96,11 +96,18 @@ export const queryColumnSchema = z.object({
     .object({
       storage: temporalStorageSchema.optional(),
       spelling: z.string().optional(),
+      /** No value was loaded, so none of its spelling is known. */
+      empty: z.literal(true).optional(),
       lost: z.literal(true).optional(),
     })
     .optional(),
   /** The combining engine groups this loaded column by exact equality. */
   exactGrouping: z.literal(true).optional(),
+  /**
+   * Set on a SQL question's column of `unknown` type whose values were of more
+   * than one kind. Without it, none was there to read a kind from.
+   */
+  mixed: z.literal(true).optional(),
   /** The type as the database names it, where known. */
   databaseType: z.string().optional(),
 });
@@ -157,8 +164,14 @@ export interface TransferCheck {
     value: unknown,
     sourceZone: string,
   ): boolean | { value: string | number; spelling: string };
-  /** Remove a source's evidence from a checked text value before loading it. */
-  decode?(text: string): string;
+  /**
+   * What the check's own statement adds to each text to carry its evidence:
+   * the most UTF-8 bytes it adds to one, and how to take them off again
+   * before the text is loaded. It is Novi's and not the person's, so it is
+   * never charged to a limit a person set; the driver is given room for it
+   * apart.
+   */
+  marker?: { bytes: number; remove(text: string): string };
 }
 
 export const columnDataSchema = z.union([

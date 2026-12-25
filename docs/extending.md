@@ -889,6 +889,11 @@ In short:
   warehouse's queue). `statementLimitPerServer` is true only where each
   server reads its own copy of the data (a synced source's), so the limit
   holds on each server instead of being divided among them.
+- **A change in what a value reads as is a new revision.** Raise
+  `readingRevision` (1 where left out) with any change that makes a stored
+  value arrive as another text, number, time, or type, or as missing where
+  it was not. Saved results are known by it, so none read the old way is
+  served, or joined with values read the new way.
 - **Limits are stated, and the engine enforces what it can**, never
   cutting a result short of what Novi's own limit keeps. Novi's measure is
   what cuts a result; an engine's limit is a backstop that fails the run
@@ -1152,7 +1157,10 @@ covers. What most often needs care:
   instant must be bound as its reading to compare with it as stored.
   Opt into `time.readableWithinCalendar` only if every ordered storage
   reads every value between two bounds in years 1 through 9999.
-  Open ranges still check whether the reader can display the value.
+  Open ranges still check whether the reader can display the value,
+  and so do counts and groups ("Times that show blank" in
+  [Time](architecture.md#time)): write the check so the engine works its
+  constants out once, not for each row.
   The shared tests allow the declared presence checks beside the bounds
   and require the bounds themselves to compare the bare column.
 - **Columns of SQL questions** (`nativeColumns`). Set `reference` to
@@ -1167,6 +1175,8 @@ covers. What most often needs care:
   by name. Use `canPosition` for limits on reading by position. An engine that adds
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling.
+  An engine that keeps the rows of a common table expression named twice
+  gives in `again` the words that have it read each time instead.
   The compiler reserves aliases across all the embedded SQL, folding
   case and applying `key`. Match the compiled outputs by position. Even
   `c0` can have a prefix. The compiler accounts for SQL Unicode escapes and, when
@@ -1392,6 +1402,8 @@ on every engine, or its default is never wrong, only slower:
 | `bindList` | Each choice bound as its own value | Never wrong: more parameters |
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
+| `keyAbsent` | The first groups by a time read every row | Never wrong: slower on a large table. Where given, it must be true exactly where the time reads as missing and false elsewhere: `postgres.test.ts` shows how to hold it to every limit. An engine that keeps the rows of a common table expression read twice needs `nativeColumns.again` beside it |
+| A driver's `readingRevision` | 1 | Never wrong until a release changes what a value reads as, which must raise it |
 
 ### Stored column comparisons
 
@@ -1437,11 +1449,14 @@ stored key the same way.
 
 The collector calls `accepts` for each non-null value of each requested
 key on the ordinary read. If decoding itself can merge two keys, supply
-`project` to preserve the evidence in that output of the same statement,
-and `decode` if the evidence needs removing. If equality depends on a
+`project` to preserve the evidence in that output of the same statement.
+If that adds to the text, declare it as the check's `marker`: the most
+UTF-8 bytes it adds to one value and how to `remove` it. A person's byte
+limit is then charged for their text alone. If equality depends on a
 single representation, `accepts` can return the value to keep and a
 `spelling` identifying its format. Each present value on both sides
-must use that same spelling. Preserve nulls. Test a
+must use that same spelling. A side with no present value has none to
+compare, which the keeper records itself. Preserve nulls. Test a
 genuine replacement character, invalid bytes that decode alike and an
 embedded zero. For dynamic SQL outputs supply `nativeColumns.checkValue`
 and `checkedTransfer`, preserving bytes until they have been checked.
@@ -1478,9 +1493,12 @@ number and each storage choice on the same physical type. The shared
 where non-null counts can produce a blank, in seconds and milliseconds.
 Use `keys.blankCalendar` for missing days, local times and instants the
 source can store. Both entries are required. Where an engine cannot
-store such a value, supply the reason as a string. Compare the rows
-shown with the rows a time filter admits. If the usual text fixture is not a time key, supply
-its declared type in `keys.clockType`.
+store such a value, supply the reason as a string. Name in
+`keys.blankEnds` each type of time that keeps two such values, as either
+infinity. The shared
+`presence.test.ts` holds every filter, list, count, and group of these
+values to the rows the engine shows. If the usual text fixture is not a
+time key, supply its declared type in `keys.clockType`.
 Set `keys.visibleLargeEpoch` if the engine returns a visible time even
 for counts beyond the result calendar. Adjacent counts must match only
 themselves, even when the engine displays the same time for both.
@@ -2266,7 +2284,10 @@ the registry.
   text for the destination format after this step. Write the parsed
   address and isolate the label's writing direction from its destination.
 - Return after acceptance. Translate failures to safe messages and a
-  fixed failure kind. Keep addresses, secrets, protocol replies and
+  fixed failure kind. Give the kind `unknown` when the message may have
+  been taken without an answer, also when the signal ended the wait: any
+  other failure lets a server that takes the sending over send the copy
+  again. Keep addresses, secrets, protocol replies and
   bodies out of logs. Test against a local stand-in with refusal, time
   limit, cancellation, credential changes and a repeated delivery.
 

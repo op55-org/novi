@@ -1,5 +1,12 @@
 import type { BaseType, ColumnInfo, LiteralExpr, TypeFamily } from "@novi/core";
-import { isDateOnly, parseTime, typeFamily } from "@novi/core";
+import {
+  decimalDigits,
+  isDateOnly,
+  numberValue,
+  parseTime,
+  typeFamily,
+  withoutEndZeroes,
+} from "@novi/core";
 
 /**
  * Types of expressions: the base type a column has once how it stores times
@@ -141,37 +148,44 @@ export function ordered(type: BaseType): boolean {
   return family === "any" || family === "number" || family === "string" || family === "temporal";
 }
 
-const DECIMAL = /^\s*([-+]?)(\d*)(?:\.(\d*))?\s*$/;
-const SCIENTIFIC = /^\s*[-+]?(\d+\.?\d*|\.\d+)[eE][-+]?\d+\s*$/;
+// Of text without blanks at its ends. Each character has one place in them, so text that does not
+// fit is known in one pass, however long it is.
+const DECIMAL = /^([-+]?)(\d*)(?:\.(\d*))?$/;
+const SCIENTIFIC = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)[eE][-+]?\d+$/;
 
 /** Decimal digits without a sign, leading zeros, or trailing zeros after the point. */
 function canonicalDecimal(whole: string, fraction: string): string {
   const integer = whole.replace(/^0+/, "") || "0";
-  const decimals = fraction.replace(/0+$/, "");
+  const decimals = withoutEndZeroes(fraction);
   return decimals === "" ? integer : `${integer}.${decimals}`;
 }
 
 /**
  * Text of a number as the value of a literal: a number when a double holds
  * it as written (`12`, `-0.5`, `1.50`, `1e3`), else its exact decimal digits
- * (`9007199254740993`, `0.12345678901234567890`) with `as: "number"`, so no
- * digit is lost on the way to the database. Whole numbers past 2^53 are
- * always exact digits, even those a double happens to hold, so they compare
- * with a database's integers as integers. Undefined when it is not a number,
- * or is exact digits past what databases hold (38).
+ * (`9007199254740993`, `9.007199254740993e15`, `0.12345678901234567890`)
+ * with `as: "number"`, so no digit is lost on the way to the database.
+ * Whole numbers past 2^53 written out are always exact digits, even those a
+ * double happens to hold, so they compare with a database's integers as
+ * integers. An exponent is read as every input's is (`numberValue`).
+ * Undefined when it is not a number, or is digits past what databases hold
+ * (38) that no double is.
  */
 export function numberLiteral(
-  text: string,
+  given: string,
 ): { value: number; as?: undefined } | { value: string; as: "number" } | undefined {
+  const text = given.trim();
   if (SCIENTIFIC.test(text)) {
-    const value = Number(text.trim());
-    return Number.isFinite(value) ? { value } : undefined;
+    const read = numberValue(text);
+    if (typeof read !== "string") return read === undefined ? undefined : { value: read };
+    const value = Number(text);
+    return read === decimalDigits(value) ? { value } : { value: read, as: "number" };
   }
   const match = DECIMAL.exec(text);
   if (!match) return undefined;
   const [, sign = "", whole = "", fraction = ""] = match;
   if (whole === "" && fraction === "") return undefined;
-  const value = Number(text.trim());
+  const value = Number(text);
   if (!Number.isFinite(value)) return undefined;
   const written = canonicalDecimal(whole, fraction);
   const shown = String(Math.abs(value));

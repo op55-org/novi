@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -895,6 +895,118 @@ describe("subscriptions after public link references", () => {
       const db = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
       cleanup.unshift(() => db.close());
       await compare(query, db, fresh.query);
+    },
+  );
+});
+
+describe("how far a subscription is settled", () => {
+  const tag = "0044_subscription_settled";
+  const DAY = 24 * 60 * 60;
+  /**
+   * What was left of a daily report, in seconds from an instant just before
+   * the upgrade: its next time, when its last sending ended, the time one
+   * that waits is for, and when either was queued. The servers' clocks may be
+   * ahead of the database's, so a time they sent may still be to come here.
+   * `settled` is the least that has to be settled, and 0 stands for the
+   * upgrade itself.
+   */
+  interface Left {
+    next: number;
+    ended?: number;
+    waiting?: number;
+    queued?: number;
+    /** The job's key was given back, and only the copy handed over names the subscription. */
+    keyless?: true;
+    settled: number;
+  }
+  const left: Record<string, Left> = {
+    "never sent": { next: DAY, settled: 0 },
+    "sent this morning": { next: DAY, queued: -300, ended: -290, settled: 0 },
+    "sent by a clock ahead": { next: DAY, queued: 500, ended: 600, settled: 600 },
+    "queued by a clock ahead, sent by another": { next: DAY, queued: 500, ended: 20, settled: 500 },
+    "queued by a clock ahead, its key given back": {
+      next: DAY,
+      queued: 500,
+      ended: 20,
+      keyless: true,
+      settled: 500,
+    },
+    "waiting to be sent": { next: DAY, waiting: 400, queued: 500, settled: 500 },
+    "waiting, its job gone": { next: DAY, waiting: 400, settled: 400 },
+    // A time already due is still to be sent, whatever was sent by hand since.
+    due: { next: -60, settled: -61 },
+    "due, and sent by hand after it": { next: -60, queued: -30, ended: -20, settled: -61 },
+    "due, with one by hand waiting": { next: -60, waiting: -30, queued: -30, settled: -61 },
+  };
+  async function settles(query: Query, db: DatabaseHandle) {
+    const [person] = (
+      await query(`INSERT INTO users (id,email,name,sort_key,attributes,created_at,updated_at)
+        VALUES (gen_random_uuid(),'a@example.org','A','a','{}',now(),now())
+        RETURNING id, now() AS now`)
+    ).rows;
+    if (!person) throw new Error("Nobody was made.");
+    const owner = person.id;
+    const start = (person.now as Date).getTime();
+    const at = (seconds: number | undefined) =>
+      seconds === undefined ? null : new Date(start + seconds * 1000).toISOString();
+    for (const [name, { next, ended, waiting, queued, keyless }] of Object.entries(left)) {
+      const id = randomUUID();
+      const job = randomUUID();
+      await query(
+        `INSERT INTO subscriptions (id,owner_id,spec,zone,next_at,last_at)
+         VALUES ($1,$2,'{}',$3,$4,$5)`,
+        [id, owner, name, at(next), at(ended)],
+      );
+      if (queued !== undefined)
+        await query(
+          `INSERT INTO jobs (id,kind,payload,status,run_at,dedupe_key,created_at)
+           VALUES ($1,'subscription','{}',$2,now(),$3,$4)`,
+          [
+            job,
+            waiting === undefined ? "done" : "queued",
+            keyless ? null : `subscription:${id}`,
+            at(queued),
+          ],
+        );
+      if (keyless)
+        await query(
+          `INSERT INTO deliveries (id,job_id,subscription_id,user_id,token_hash,outcome,started_at,finished_at)
+           VALUES (gen_random_uuid(),$1,$2,$3,'digest','sent',$4,$4)`,
+          [job, id, owner, at(ended)],
+        );
+      if (waiting !== undefined)
+        await query(
+          `INSERT INTO sendings (job_id,subscription_id,revision,requested_by,item_id,item_kind,due_at)
+           VALUES ($1,$2,1,$3,gen_random_uuid(),'question',$4)`,
+          [job, id, owner, at(waiting)],
+        );
+    }
+    await db.migrate();
+    const { rows } = await query(
+      "SELECT zone AS name, next_at, settled_at, now() AS now FROM subscriptions",
+    );
+    expect(rows).toHaveLength(Object.keys(left).length);
+    for (const row of rows) {
+      const name = String(row.name);
+      const time = (key: string) => (row[key] as Date).getTime();
+      const least = start + (left[name]?.settled ?? Number.NaN) * 1000;
+      expect(time("settled_at"), name).toBeGreaterThanOrEqual(least);
+      // Nothing beyond that is settled but the time the upgrade itself took, and what is due stays so.
+      expect(time("settled_at"), name).toBeLessThanOrEqual(Math.max(least, time("now")));
+      expect(time("settled_at"), name).toBeLessThan(time("next_at"));
+    }
+  }
+  it("is every time sent or waiting, and none that is due, on PGlite", async () => {
+    const { client } = await databaseBefore(tag);
+    await settles((text, params) => client.query(text, params), embeddedDatabase(client));
+  });
+  it.skipIf(POSTGRES_URL === null)(
+    "is every time sent or waiting, and none that is due, on PostgreSQL",
+    async () => {
+      const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
+      const db = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+      cleanup.unshift(() => db.close());
+      await settles(query, db);
     },
   );
 });
