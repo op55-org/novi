@@ -867,8 +867,8 @@ A paused cluster refuses connections until it is resumed; testing the
 connection says so.
 
 **Times.** `TIMESTAMPTZ` columns hold instants. `TIMESTAMP` columns hold
-wall-clock times, read in the data source's zone; where they hold UTC, as
-in many warehouses, set the data source's zone to UTC.
+wall-clock times, read in the data source's zone, and as UTC, which many
+warehouses hold, while it has none.
 
 **Text.** Redshift compares text without regard to trailing spaces, and
 in a database or column created `CASE_INSENSITIVE`, without regard to

@@ -805,10 +805,19 @@ function AdvancedSettings({
   );
   const zones = useMemo(
     () => [
-      { value: "", label: t("UTC (the default)") },
-      ...timeZones()
-        .filter((zone) => zone !== "UTC")
-        .map((zone) => ({ value: zone, label: zone.replaceAll("_", " "), keywords: zone })),
+      {
+        // Not UTC chosen, which would count this source's reports in UTC too.
+        value: "",
+        label: t("Not set"),
+        description: t(
+          "Times without a zone are read as UTC, and reports use the site's time zone.",
+        ),
+      },
+      ...timeZones().map((zone) => ({
+        value: zone,
+        label: zone.replaceAll("_", " "),
+        keywords: zone,
+      })),
     ],
     [],
   );

@@ -191,7 +191,10 @@ Permissions, group by group):
   statement reads, each sample is a query that reads rows nobody asked for,
   and costs money, so it starts off there.
 - *Database time zone.* Dates and times the database stores without a time
-  zone are read as this zone's local time. UTC by default.
+  zone are read as this zone's local time, and reports on the source are
+  counted in it. While it is not set, those times are read as UTC and
+  reports are counted in the site's time zone; choosing UTC counts them in
+  UTC.
 - *Sync tables and fields.* How often Novi reads the list of tables and
   fields. A sync reads no rows. Novi also syncs after the connection
   changes.
