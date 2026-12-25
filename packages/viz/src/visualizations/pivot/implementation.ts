@@ -1,4 +1,4 @@
-import { NoviError, type ResultSet, viewSorts } from "@novi/core";
+import { NoviError, type ResultSet, VIEW_PIVOT_MEASURES, viewSorts } from "@novi/core";
 import { displayOf } from "herceg/fields";
 import { requireColumn } from "../../charts/common.ts";
 import { columnNamed, isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
@@ -62,7 +62,7 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
             label: "Values",
             accepts: { role: "measure" },
             min: 1,
-            max: 6,
+            max: VIEW_PIVOT_MEASURES,
           },
           { kind: "toggle", key: "totals", label: "Totals" },
         ],
@@ -181,7 +181,11 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
   },
 };
 
-/** A pivot orders its own groups. Only limits on the answer itself still apply. */
+/**
+ * A pivot orders its own groups. Limits on the answer itself still apply,
+ * and the view's on its measures, which a question of more shows where none
+ * were chosen.
+ */
 function pivotReadsOn(result: ResultSet, measures: string[], keys: string[]): ResultSet["readsOn"] {
   const allowed = result.readsOn;
   if (
@@ -197,6 +201,11 @@ function pivotReadsOn(result: ResultSet, measures: string[], keys: string[]): Re
         message: `“${column.displayName}” cannot be used in a pivot in the database.`,
       };
   }
+  if (measures.length > VIEW_PIVOT_MEASURES)
+    return {
+      code: "invalid",
+      message: `Choose ${VIEW_PIVOT_MEASURES} values or fewer to read the rest.`,
+    };
   return true;
 }
 

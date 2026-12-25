@@ -440,6 +440,29 @@ describe("what a remote pivot can show", () => {
       pair.close();
     }
   });
+  it("reads on with as many values as a view takes, and stays the rows it holds past them", async () => {
+    const drawingOf = async (count: number) => {
+      const flags = Array.from({ length: count }, (_, i) => ({
+        ...rate,
+        name: `flag${i}`,
+        baseType: "boolean" as const,
+      }));
+      const result = makeResult([down, across, ...flags], [["A", "B", ...flags.map(() => true)]], {
+        truncated: true,
+      });
+      result.readsOn = true;
+      const { drawing } = await draw("pivot", result, { rows: "down", pivot: "across" });
+      if (drawing.kind !== "pivot") throw new Error("Expected a pivot");
+      return drawing;
+    };
+    expect((await drawingOf(6)).reading?.allowed).toBe(true);
+    const seven = await drawingOf(7);
+    expect(seven.measures).toHaveLength(7);
+    expect(seven.reading?.allowed).toEqual({
+      code: "invalid",
+      message: "Choose 6 values or fewer to read the rest.",
+    });
+  });
   it("shows the first 64 keys and totals all 65, even on a row with none of the first 64", async () => {
     const pair = await models(
       Array.from({ length: 65 }, (_, i) => ({
