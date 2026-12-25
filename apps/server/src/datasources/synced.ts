@@ -1525,7 +1525,8 @@ async function fail(run: Run, rows: number, requests: number, failure: Failure):
 /**
  * Asks the sync of a synced source that is waiting or running to stop.
  * It stops within a batch, keeping what it wrote; the next sync goes on
- * from there. Refused for a database, whose sync reads only its catalog.
+ * from there, or begins again where this one had closed its copy already
+ * (`stopFinished`). Refused for a database, whose sync reads only its catalog.
  */
 export async function stopCopySync(
   services: Services,

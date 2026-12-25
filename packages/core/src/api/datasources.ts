@@ -559,7 +559,7 @@ export const datasourceRoutes = {
     params: idParamsSchema,
     response: okSchema,
     summary:
-      "Stops a synced source's sync under way, within a batch: its copy stays as it was, and the next sync goes on from where this one stopped.",
+      "Stops a synced source's sync under way, within a batch: its copy stays as it was, and the next sync goes on from where this one stopped, or begins again where it had read everything.",
   }),
   startCopyOver: defineRoute({
     method: "POST",

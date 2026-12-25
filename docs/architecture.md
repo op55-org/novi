@@ -2158,7 +2158,8 @@ asks its questions there.
   finished copy that was not published cannot be gone on with, so a pass
   that read the last of the service in the second half of its time leaves
   finishing to the next. Each server tidies its own folder by the rules
-  below.
+  below. `pnpm several-servers` (`own-disks`) suspends a server between two
+  passes, and suspends and kills one as it copies a finished file over.
 - **Who may write the copy's row and its files.** Every write to the row
   is made holding it and is conditional on what its writer read there:
   a sync's on its claim; an administrator's stop and start over, and
