@@ -471,6 +471,8 @@ async function runStages(
     compiled = compile(resolved, engine.dialect, {
       reportTimeZone: "UTC",
       weekStart: 1,
+      // SQL Server takes no sort without a limit in a select another reads.
+      maxRows: 2000,
       questions: { [NATIVE]: { type: "native", query: nativeQuery(engine), values: {} } },
     });
   } catch (error) {
