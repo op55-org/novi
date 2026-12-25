@@ -48,27 +48,37 @@ export async function account(
       .limit(1);
     if (!first?.plan.reading) throw changed();
     const incoming = kept(reading);
-    const next = new Map(incoming.map((c) => [c.name, c]));
     const existing = kept(first.plan.reading);
+    // In the copy a name is one whatever the case of its letters: a replacement that changes only
+    // that renames the column. Rows added go under the names as they are.
+    const key = (name: string) => (row.mode === "replace" ? name.toLowerCase() : name);
+    const next = new Map(incoming.map((c) => [key(c.name), c]));
+    const now = new Map<string, string>();
+    let sameColumns = existing.length === incoming.length;
     for (const prior of existing) {
-      const match = next.get(prior.name);
-      if (!match || !sameType(prior, match)) {
-        if (row.mode === "replace") changedColumns.push(prior.name);
-        if (row.mode === "append")
-          problem ??= match
-            ? `Give “${prior.name}” the same type and decimal places as the table.`
-            : `The file needs a column called “${prior.name}”.`;
-      }
-      next.delete(prior.name);
+      const match = next.get(key(prior.name));
+      const same = match !== undefined && sameType(prior, match);
+      const name = match?.name ?? prior.name;
+      now.set(prior.name, name);
+      if (row.mode === "replace" && (!same || name !== prior.name))
+        changedColumns.push(name === prior.name ? name : `${prior.name} → ${name}`);
+      if (row.mode === "append" && !same)
+        problem ??= match
+          ? `Give “${prior.name}” the same type and decimal places as the table.`
+          : `The file needs a column called “${prior.name}”.`;
+      sameColumns &&= same;
+      next.delete(key(prior.name));
     }
-    if (row.mode === "replace") changedColumns.push(...next.keys());
-    if (row.mode === "replace" && !changedColumns.length) {
+    if (row.mode === "replace") changedColumns.push(...Array.from(next.values(), (c) => c.name));
+    if (row.mode === "replace" && sameColumns) {
       // Positional SQL sees the table's order, even after several replacements.
-      const order = first.plan.columnOrder ?? existing.map((c) => c.name);
+      const order = (first.plan.columnOrder ?? existing.map((c) => c.name)).map(
+        (name) => now.get(name) ?? name,
+      );
       if (order.some((name, i) => incoming[i]?.name !== name)) columnOrder = order;
     }
     if (row.mode === "append" && next.size)
-      problem ??= `Leave out “${next.keys().next().value}”. The table has no such column.`;
+      problem ??= `Leave out “${next.values().next().value?.name}”. The table has no such column.`;
   }
   const proposed = changedColumns.length
     ? await uploadRelation(db, row.tableId, row.physical, reading)

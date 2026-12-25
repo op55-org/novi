@@ -325,6 +325,89 @@ describe("a sync after the first", () => {
     ]);
   });
 
+  /** PEOPLE with `ratio` in other letters, and of the type a test gives it. */
+  const inOtherLetters = (type: "number" | "text" = "number"): SyncedTable => ({
+    ...PEOPLE,
+    columns: PEOPLE.columns.map((column) =>
+      column.name === "ratio" ? { name: "Ratio", type } : column,
+    ),
+  });
+  const ratios = async () => {
+    const columns = await query(
+      "SELECT column_name FROM duckdb_columns() WHERE table_name = 'people' ORDER BY column_index",
+    );
+    return {
+      columns: columns.flat(),
+      rows: await query('SELECT id, "Ratio" FROM people ORDER BY id'),
+    };
+  };
+
+  it("renames a column whose letters alone changed case, keeping its rows and its place", async () => {
+    seed();
+    await pass();
+    const names = PEOPLE.columns.map((column) => column.name);
+    expect((await ratios()).columns).toEqual(names);
+    feed.declare(inOtherLetters());
+    // Only this row is sent again. The others were written under the name as it was.
+    feed.put("people", { id: 2, name: "Bo", Ratio: 5, team_id: 2 });
+    await pass();
+    expect(await ratios()).toEqual({
+      columns: names.map((name) => (name === "ratio" ? "Ratio" : name)),
+      rows: [
+        [1n, 0.1],
+        [2n, 5],
+        [3n, null],
+      ],
+    });
+    feed.declare(PEOPLE);
+    await pass();
+    expect((await ratios()).columns).toEqual(names);
+  });
+
+  it("reads a table again when a column changes its type with its letters", async () => {
+    seed();
+    await pass();
+    feed.declare(inOtherLetters("text"));
+    feed.put(
+      "people",
+      { id: 1, name: "Ann", Ratio: "a tenth" },
+      { id: 2, name: "Bo", Ratio: "two" },
+      { id: 3, name: "Cy" },
+    );
+    await pass();
+    expect((await ratios()).rows).toEqual([
+      [1n, "a tenth"],
+      [2n, "two"],
+      [3n, null],
+    ]);
+  });
+
+  it("starts an unfinished read over when a column's letters change case under it", async () => {
+    seed();
+    await pass();
+    // A new column asks for the whole table again. That read stops after its first page.
+    const levelled = (table: SyncedTable): SyncedTable => ({
+      ...table,
+      columns: [...table.columns, { name: "level", type: "integer" }],
+    });
+    feed.declare(levelled(PEOPLE));
+    feed.throttleAt = { page: feed.pages + 2, seconds: 90 };
+    expect(await pass()).toMatchObject({ finished: false, stoppedBy: "throttled" });
+    feed.declare(levelled(inOtherLetters()));
+    feed.put(
+      "people",
+      { id: 1, name: "Ann", Ratio: 1, level: 1 },
+      { id: 2, name: "Bo", Ratio: 2, level: 2 },
+      { id: 3, name: "Cy", Ratio: 3, level: 3 },
+    );
+    expect(await pass()).toMatchObject({ finished: true });
+    expect((await ratios()).rows).toEqual([
+      [1n, 1],
+      [2n, 2],
+      [3n, 3],
+    ]);
+  });
+
   it.each([false, true])(
     "refuses an inexact relation before refresh and keeps the published copy (owner %s)",
     async (owner) => {

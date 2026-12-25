@@ -1100,6 +1100,9 @@ Check who can see the rows before replacing or appending. Anyone with
 a listed public link may see results from the file. Check the names before replacing
 a file. Approval follows the name. Reordering the file alone keeps the
 table's column order, including for SQL that reads columns by position.
+Changing only the case of a heading, `qty` to `QTY`, renames the column.
+Builder questions and their links go on. Check SQL that names its outputs
+by the column.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches
@@ -1119,8 +1122,9 @@ table's column order, including for SQL that reads columns by position.
   A link can also lose columns from its results. Check the affected questions and
   filters before removing a table, too.
 
-Link managers can expand calculations and renamed outputs for each
-address. A self-join can show a field under both names. Other senders
+Link managers can expand every output a changed column reaches, by
+address, with what a calculation does: a sum and a count both called
+`units` are two lines. A self-join can show a field under both names. Other senders
 see counts and the file’s column names. The audience notice tells them
 an administrator can identify the links.
 
@@ -1907,7 +1911,8 @@ and messages.
    filter needs the same comparison as the dashboard filter. Check whether a value is
    required or several are allowed, and read the fixed choices or the
    fields that supply them. Look for the calculation or join path beside a
-   field and the source or card when names match. For SQL, check the text and each variable’s field, type,
+   field and the source or card when names match. A card that could be
+   taken for another is marked with its place on the dashboard. For SQL, check the text and each variable’s field, type,
    comparison and default. Check every value used for the review before
    confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change

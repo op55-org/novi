@@ -12,8 +12,11 @@ import { type namesTable, uploadUses } from "./upload-uses.ts";
 type Summary = NonNullable<UploadImpact["links"]>;
 const group = () => ({ count: 0, references: [] as string[] });
 
-/** Count each live address once. Only a link manager sees even its
- * reference. No query, card title or label leaves the private graph. */
+/** How much of a calculation's words a mapping carries. A formula can be far longer. */
+const CALCULATION_SHOWN = 200;
+
+/** Count each live address once. Only a link manager sees even its reference, or what an output
+ * calculates from the file. No query, card title or label leaves the private graph. */
 export async function uploadLinks(
   services: Services,
   db: Executor,
@@ -74,7 +77,12 @@ export async function uploadLinks(
     possible = new Set<string>(),
     possibleGone = new Set<string>(),
     gone = new Set<string>();
-  const candidates = new Set([...added, ...renamed]);
+  // A name typed for a column can be a field's own in other letters.
+  const inAnyCase = new Map([...next].map((name) => [name.toLowerCase(), name]));
+  const candidates = new Set([
+    ...added,
+    ...renamed.map((name) => inAnyCase.get(name.toLowerCase()) ?? name),
+  ]);
   const fromFile = (field: InputField) =>
     field.datasourceId === source && field.schema === table.schema && field.table === table.name;
   for (const row of rows) {
@@ -115,8 +123,7 @@ export async function uploadLinks(
       for (const name of lost) possibleGone.add(name);
     }
     const missing = new Set<string>();
-    const visible = new Map<string, Set<string>>();
-    const calculated = new Map<string, Set<string>>();
+    const mappings = new Map<string, NonNullable<Summary["exposures"]>[number]>();
     let broken = false,
       filters = false;
     if (direct && (proposed !== undefined || renamed.length)) {
@@ -142,17 +149,27 @@ export async function uploadLinks(
           for (const field of fields)
             if (fromFile(field) && !next.has(field.column)) gone.add(field.column);
         }
-        for (const { name, fields } of future.outputs) {
+        for (const { name, fields, calculation: words } of future.outputs) {
           for (const field of fields) {
             if (!fromFile(field) || !candidates.has(field.column)) continue;
-            const value = field.role === "value";
-            (value ? shown : used).add(field.column);
-            if (identify && name !== null) {
-              const byField = value ? visible : calculated;
-              const outputs = byField.get(field.column) ?? new Set<string>();
-              outputs.add(name);
-              byField.set(field.column, outputs);
-            }
+            const onlyUsed = field.role !== "value";
+            (onlyUsed ? used : shown).add(field.column);
+            if (!identify || name === null) continue;
+            const calculation =
+              words && words.length > CALCULATION_SHOWN
+                ? `${words.slice(0, CALCULATION_SHOWN)}…`
+                : words;
+            // Outputs are listed together only where the same thing is said of each.
+            const key = JSON.stringify([field.column, calculation, onlyUsed]);
+            const mapping = mappings.get(key) ?? {
+              reference: linkReference(row.number),
+              field: field.column,
+              outputs: [],
+              ...(calculation === undefined ? {} : { calculated: true, calculation }),
+              ...(onlyUsed ? { used: true } : {}),
+            };
+            if (!mapping.outputs.includes(name)) mapping.outputs.push(name);
+            mappings.set(key, mapping);
           }
         }
         for (const { parameterId, target } of card.wiring ?? []) {
@@ -173,15 +190,7 @@ export async function uploadLinks(
       if (unresolved && candidates.size)
         for (const { name } of copy.inputs[table.id] ?? [])
           if (candidates.has(name)) possible.add(name);
-      for (const [field, outputs] of visible)
-        exposures.push({ reference: linkReference(row.number), field, outputs: [...outputs] });
-      for (const [field, outputs] of calculated)
-        exposures.push({
-          reference: linkReference(row.number),
-          field,
-          outputs: [...outputs],
-          calculated: true,
-        });
+      exposures.push(...mappings.values());
       if (broken) add(summary.broken);
       if (filters) add(summary.filters);
       if (missing.size) {

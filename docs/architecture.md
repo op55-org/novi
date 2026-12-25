@@ -331,7 +331,14 @@ until an administrator reviews and publishes each one again.
   Derive controls from the visitor layout. Show the kind, comparison in
   the filter bar’s words, required and multiple settings, all defaults,
   and each card with the column, step, join path, saved output or SQL
-  variable it filters. Number cards with matching titles by position.
+  variable it filters. Tell columns that would read alike there, in the
+  table, a join or a lookup, by the name a person or the database wrote,
+  or by place where Novi made the name. Where a card's words, its title
+  and what the filter lands on, could be another card's, send its place on
+  the dashboard, tab by tab, as a piece of its own (`cardNames`). The page
+  marks it beside the words and never writes it into them, so no title can
+  pass for it. The same mark follows the card to its query, to the choices
+  it supplies and to the list of cards left out.
   Show fixed choices or their sources separately. Keep distinct fields by
   source, schema, table, column and role. Quote dotted path segments and
   identify calculated lists by their expression. Name a field as a source
@@ -2434,7 +2441,8 @@ asks its questions there.
   and reads at most 500 tables.
 - **Columns change as the service's do.** A column a table newly declares
   (a custom field) or declares with another type makes that table read in
-  full again; one it no longer declares is dropped. The metadata sync
+  full again; one it no longer declares is dropped. One whose letters alone
+  change case is renamed and keeps its rows. The metadata sync
   then marks the field inactive, as for a database. A table of items of
   several shapes (`openColumns`, DynamoDB's) finds its columns in its
   rows: a batch adds the ones it brings and widens a column to a type
@@ -2596,6 +2604,13 @@ reading. A replacement compares the live schema with the proposed
 columns, including additions. Removal compares it with no table. Appending
 rows keeps the schema.
 
+- A replacement that changes only the case of a column's letters renames
+  that column: the copy compares names without case. The preview names one
+  change (`qty → QTY`) and the store renames the column where it stands. Its
+  field stays the same (`uploadedFields`), so builder questions, filters,
+  row policies, saved settings and links go on under the name they use and
+  show the new letters. SQL sees the new letters, and an output it takes
+  its name from may no longer match an approved one.
 - Novi resolves the saved question graph against each in a private scope
   of the query pipeline. A use that resolves now and fails on the proposed
   schema is named. This includes collisions with added columns, joined
@@ -2638,8 +2653,12 @@ rows keeps the schema.
   even when the field does not appear in the answer. A fixed list reads
   no field. Separate missing inputs from lost outputs and the audience
   of linked results from the audience of rows. Link managers see references
-  and losses per address. For a calculation or a renamed output, show
-  the whole mapping, including a matching name on a self-join.
+  and losses per address, and every way a changed field reaches an output
+  of an address: under its own name or another, or by a calculation. The
+  server says of each mapping whether it is a calculation, which, and
+  whether a value of the field can be read from it. Two of one name are
+  told apart by their address and by what they calculate, so the page
+  leaves none out by its name.
   Other senders see counts and the file's own column names.
   Tell them once, with the audience, who can identify the links.
   Put losses before possible SQL readers. Page long lists of names

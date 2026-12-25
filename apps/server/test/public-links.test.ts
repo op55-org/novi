@@ -216,20 +216,76 @@ describe("a published copy", () => {
       expect
         .soft(review.contents.controls[0]?.fields)
         .toEqual([
-          "Shop · public.orders.region",
-          "Warehouse · public.orders.region",
-          '"public.orders".region',
+          { text: "Shop · public.orders.region" },
+          { text: "Warehouse · public.orders.region" },
+          { text: '"public.orders".region' },
         ]);
-      expect(review.contents.controls[0]?.cards).toEqual([
-        "Stock (card 1) · Region",
-        "Stock (card 2) · Region",
-        "Stock (card 3) · Region",
-        "Stock (card 4) · Region",
-      ]);
+      expect(review.contents.controls[0]?.cards).toEqual(
+        [1, 2, 3, 4].map((place) => ({ text: "Stock · Region", place })),
+      );
     }
     expect(same.changes).toEqual([]);
     const page = await server.client().ok(visit.page, {}, link.options);
     expect(JSON.stringify(page)).not.toMatch(/Warehouse|public.orders.region/);
+  });
+
+  it("tells a filter on one card from the same filter on another, whatever their titles read", async () => {
+    const { admin, ids } = w;
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Shelves", collectionId: ids.shared },
+    });
+    const params = { id };
+    const cardIds = [newId(), newId(), newId()];
+    const review = async (titles: string[], filtered: number) => {
+      const doc = documentOf(await admin.ok(boards.get, { params }));
+      await admin.ok(boards.save, {
+        params,
+        body: {
+          ...doc,
+          parameters: [{ id: "area", name: "Area", slug: "area", type: "text", default: "EMEA" }],
+          cards: titles.map((title, i) => ({
+            id: cardIds[i] ?? newId(),
+            kind: "question" as const,
+            questionId: ids.ordersQuestion,
+            overrides: { title },
+            tabId: null,
+            x: 0,
+            y: i * 6,
+            w: 8,
+            h: 6,
+            wiring:
+              i === filtered
+                ? [
+                    {
+                      parameterId: "area",
+                      target: { type: "column" as const, stage: 0, column: col("region") },
+                    },
+                  ]
+                : [],
+          })),
+        },
+      });
+      return (await admin.ok(manage.preview, { body: { kind: "dashboard", id } })).contents;
+    };
+    const titles = ["Stock", "Stock", "Stock (card 1)"];
+    const reviews = [await review(titles, 0), await review(titles, 1), await review(titles, 2)];
+    expect(new Set(reviews.map((contents) => JSON.stringify(contents))).size).toBe(3);
+    expect(reviews.map((contents) => contents.controls[0]?.cards)).toEqual([
+      [{ text: "Stock · Region", place: 1 }],
+      [{ text: "Stock · Region", place: 2 }],
+      [{ text: "Stock (card 1) · Region" }],
+    ]);
+    const questionId = ids.ordersQuestion;
+    for (const { cards } of reviews)
+      expect(cards).toEqual([
+        { text: "Stock", place: 1, questionId },
+        { text: "Stock", place: 2, questionId },
+        { text: "Stock (card 1)", questionId },
+      ]);
+    // A card that shares its title with no other needs nothing more.
+    expect((await review(["Stock", "Sales", "Returns"], 0)).controls[0]?.cards).toEqual([
+      { text: "Stock · Region" },
+    ]);
   });
 
   it("keeps two calculated lists and two paths to the same field apart", async () => {
@@ -294,7 +350,7 @@ describe("a published copy", () => {
     });
     const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
     const area = review.contents.controls[0];
-    expect(area?.fields).toEqual([
+    expect(area?.fields.map((field) => field.text)).toEqual([
       "public.orders.region · Lower (lowercase Region)",
       "public.orders.region · Upper (uppercase Region)",
       "public.customers.name · via customer_id → Name",
@@ -302,7 +358,7 @@ describe("a published copy", () => {
       'Constant ("fixed", else Region)',
     ]);
     expect(area?.cards).toHaveLength(6);
-    expect(area?.cards[1]).toContain("Upper (uppercase Region)");
+    expect(area?.cards[1]?.text).toContain("Upper (uppercase Region)");
   });
 
   it("keeps identically named outputs of two saved SQL questions apart", async () => {
@@ -358,8 +414,8 @@ describe("a published copy", () => {
     const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
     expect(review.omitted).toEqual([]);
     expect(review.contents.controls[0]?.fields).toEqual([
-      expect.stringMatching(/Dispatches → region/i),
-      expect.stringMatching(/Deliveries → region/i),
+      { text: expect.stringMatching(/Dispatches → region/i) },
+      { text: expect.stringMatching(/Deliveries → region/i) },
     ]);
   });
 
@@ -418,12 +474,12 @@ describe("a published copy", () => {
     expect(same.changes).toEqual([]);
     const page = await w.server.client().ok(visit.page, {}, link.options);
     for (const { contents } of [same, link.preview]) {
-      expect.soft(contents.cards.map((c) => c.title)).toEqual(["Dispatches", url]);
+      expect.soft(contents.cards.map((c) => c.text)).toEqual(["Dispatches", url]);
       expect.soft(contents.controls).toEqual([
         {
           parameter: page.parameters[0],
-          cards: ["Dispatches · Region"],
-          fields: ["public.orders.region"],
+          cards: [{ text: "Dispatches · Region" }],
+          fields: [{ text: "public.orders.region" }],
         },
         { parameter: page.parameters[1], cards: [], fields: [] },
       ]);
@@ -629,10 +685,14 @@ describe("a published copy", () => {
     expect(link.preview.contents.controls).toEqual([
       {
         parameter: page.parameters[0],
-        cards: ["Regional orders · {{region}}"],
-        fields: ["public.orders.region"],
+        cards: [{ text: "Regional orders · {{region}}" }],
+        fields: [{ text: "public.orders.region" }],
       },
-      { parameter: page.parameters[1], cards: ["Regional orders · {{minimum}}"], fields: [] },
+      {
+        parameter: page.parameters[1],
+        cards: [{ text: "Regional orders · {{minimum}}" }],
+        fields: [],
+      },
     ]);
     expect(page.parameters).toMatchObject([
       { id: "region", values: { source: "targets" } },
@@ -803,7 +863,7 @@ describe("a published copy", () => {
     const partial = await makeLink(admin, target);
     const read = () => admin.ok(manage.preview, { body: { ...target, linkId: partial.id } });
     const review = await read();
-    expect(review).toMatchObject({ cards: 0, omitted: ["Unavailable"] });
+    expect(review).toMatchObject({ cards: 0, omitted: [{ text: "Unavailable" }] });
     await admin.ok(boards.save, { params, body: { ...documentOf(saved), cards: [] } });
     expect(await changed(partial)).toBe(true);
     expect(await read()).toMatchObject({
@@ -824,6 +884,51 @@ describe("a published copy", () => {
       },
       "conflict",
     );
+  });
+
+  it("says which of two cards of one title is left out", async () => {
+    const { admin, ids } = w;
+    const gone = await admin.ok(questionRoutes.create, {
+      body: { name: "Retired stock", collectionId: ids.shared, query: w.orders() },
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Depots", collectionId: ids.shared },
+    });
+    const params = { id };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    const [first, second] = [newId(), newId()];
+    // The second tab's card is stored first: a place counts one tab after another.
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...doc,
+        tabs: [
+          { id: first, name: "North" },
+          { id: second, name: "South" },
+        ],
+        cards: [
+          { questionId: ids.ordersQuestion, tabId: second, y: 0 },
+          { questionId: gone.id, tabId: first, y: 5 },
+        ].map((card) => ({
+          ...card,
+          id: newId(),
+          kind: "question" as const,
+          overrides: { title: "Stock" },
+          x: 0,
+          w: 8,
+          h: 6,
+        })),
+      },
+    });
+    await admin.ok(questionRoutes.trash, {
+      params: { id: gone.id },
+      body: { revision: gone.revision },
+    });
+    const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
+    expect(review.omitted).toEqual([{ text: "Stock", place: 1 }]);
+    expect(review.contents.cards).toEqual([
+      { text: "Stock", place: 2, questionId: ids.ordersQuestion },
+    ]);
   });
 
   it("keeps a publication and its pending review current when a run remembers SQL columns", async () => {
@@ -1159,7 +1264,7 @@ describe("a published copy", () => {
       .set({ archivedAt: new Date() })
       .where(eq(questions.id, ids.salariesQuestion));
     const reduced = await makeLink(admin, target);
-    expect(reduced.preview.omitted).toEqual([salary.title]);
+    expect(reduced.preview.omitted).toEqual([{ text: salary.title }]);
     expect((await guest.ok(visit.page, {}, reduced.options)).cards.map((c) => c.id)).not.toContain(
       salary.id,
     );
