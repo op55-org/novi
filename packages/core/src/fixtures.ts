@@ -3,7 +3,7 @@ import { AUTO_VISUALIZATION } from "./api/questions.ts";
 import { runRoutes } from "./api/runs.ts";
 import type { ErrorBody } from "./errors.ts";
 import { newId } from "./ids.ts";
-import type { Parameter, Query } from "./query.ts";
+import type { Parameter, ParameterTarget, Query, TemplateTag } from "./query.ts";
 import type { RouteContract } from "./route.ts";
 
 /**
@@ -149,6 +149,61 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
     },
   });
   const otherwise = { ...at.filter, operator: "not-equals" as const };
+
+  /**
+   * A filter wired to a card of the dashboard's own that it does not fit,
+   * refused alike by a first save, a save, and a preview, which refuses the
+   * card alone.
+   */
+  const unfit = (
+    name: string,
+    filter: Partial<Parameter>,
+    query: Query,
+    target: ParameterTarget,
+    message: string,
+  ): RefusedRequest[] => {
+    const parameter = { ...at.filter, ...filter } as Parameter;
+    const { questions, cards } = owned({ query });
+    const wiring = [{ parameterId: parameter.id, target }];
+    const wired = cards.map((card) => ({ ...card, wiring }));
+    const error: ErrorBody["error"] = {
+      code: "invalid-request",
+      message,
+      details: { parameterId: parameter.id },
+    };
+    const run = (where: string, route: RouteContract, id: string): RefusedRequest[] =>
+      wired.map((card) => ({
+        name: `${name}, on a preview ${where}`,
+        who: "editor",
+        route,
+        params: { id },
+        body: {
+          cardIds: [card.id],
+          draft: {
+            parameters: [parameter],
+            cards: [{ id: card.id, questionId: card.questionId, query, wiring }],
+          },
+        },
+        status: 200,
+        cardId: card.id,
+        error,
+      }));
+    return [
+      ...either(name, { parameters: [parameter], questions, cards: wired }, 400, error),
+      ...run("of a new dashboard", runRoutes.newDashboard, at.collectionId),
+      ...run("of the dashboard", runRoutes.dashboard, at.dashboard.id),
+    ];
+  };
+  const field = { schema: null, table: "orders", column: "status" };
+  const sql = (tag: Partial<TemplateTag> = {}): Query => ({
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: at.question.query.datasourceId,
+    text: "SELECT count(*) AS orders FROM orders WHERE {{status}}",
+    tags: [{ name: "status", kind: "field-filter", type: "text", field, ...tag }],
+  });
+  const variable: ParameterTarget = { type: "tag", name: "status" };
   const mistyped = {
     cardIds: [at.dashboard.cardId],
     draft: { parameters: [], cards: "all of them" },
@@ -249,6 +304,48 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       status: 400,
       error: notAList,
     },
+    ...unfit(
+      "a filter that compares otherwise than its SQL variable",
+      { operator: "not-equals" },
+      sql(),
+      variable,
+      "The filter “Status” and {{status}} compare differently. Choose the same comparison for both.",
+    ),
+    ...unfit(
+      "a filter of several values on a SQL variable that takes one",
+      { multiple: true },
+      sql(),
+      variable,
+      "The filter “Status” can ask for more than one value, and {{status}} takes one. Let the filter take one, or {{status}} several.",
+    ),
+    ...unfit(
+      "a filter of another type than its SQL variable",
+      { type: "number" },
+      sql(),
+      variable,
+      "The filter “Status” takes numbers, and {{status}} takes text.",
+    ),
+    ...unfit(
+      "a filter on a variable the SQL does not have",
+      {},
+      sql(),
+      { type: "tag", name: "region" },
+      "The filter “Status” is wired to {{region}}, which the card's SQL does not have.",
+    ),
+    ...unfit(
+      "a filter on a step the question does not have",
+      {},
+      at.question.query,
+      { type: "column", stage: 3, column: { type: "column", name: "status" } },
+      "The filter “Status” is wired to a column the card's question does not have.",
+    ),
+    ...unfit(
+      "a filter of another type than its column",
+      { type: "number" },
+      at.question.query,
+      { type: "column", stage: 0, column: { type: "column", name: "status" } },
+      "The filter “Status” takes numbers, and cannot filter “Status”.",
+    ),
     preview("a preview whose filter compares otherwise than the one stored", otherwise),
     {
       name: "a save whose filter compares otherwise than the one stored",

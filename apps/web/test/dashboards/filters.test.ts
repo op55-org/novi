@@ -1,4 +1,11 @@
-import type { FieldOrigin, Parameter, ParameterValue, Question, ResultColumn } from "@novi/core";
+import type {
+  FieldOrigin,
+  Parameter,
+  ParameterValue,
+  Question,
+  ResultColumn,
+  TemplateTag,
+} from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { parseExactJson } from "../../src/app/search.ts";
 import {
@@ -19,6 +26,7 @@ import {
   type CardTargets,
   clickFilters,
   columnName,
+  startFilter,
   targetFor,
   targetsFor,
 } from "../../src/features/dashboards/wiring.ts";
@@ -272,6 +280,38 @@ describe("wiring a filter", () => {
     expect(
       targetsFor(question(sql), undefined, { type: "text", operator: "not-equals" }),
     ).toHaveLength(1);
+  });
+
+  it("starts a filter of text with several values, or with one where every card takes one", () => {
+    const taking = (cardId: string, tag: Partial<TemplateTag>) => ({
+      cardId,
+      query: {
+        type: "native",
+        version: 1,
+        language: "sql",
+        datasourceId: DATASOURCE,
+        text: "select * from orders where status in ({{status}})",
+        tags: [{ name: "status", type: "text", kind: "value", ...tag }],
+      } satisfies Question["query"],
+    });
+    const start = (cards: ReturnType<typeof taking>[]) => {
+      const { start, wiring } = startFilter(
+        "text",
+        (asks) =>
+          cards.map(({ cardId, query }) => ({
+            cardId,
+            targets: targetsFor(question(query), undefined, asks),
+          })),
+        "Category",
+      );
+      return { several: start.multiple === true, wired: [...wiring.keys()] };
+    };
+    const [one, many] = [taking("one", {}), taking("many", { multiple: true })];
+    expect(start([many])).toEqual({ several: true, wired: ["many"] });
+    expect(start([one])).toEqual({ several: false, wired: ["one"] });
+    // Never wired to a card that would refuse it.
+    expect(start([one, many])).toEqual({ several: true, wired: ["many"] });
+    expect(start([taking("number", { type: "number" })])).toEqual({ several: true, wired: [] });
   });
 
   it("wires a filter on a field to a SQL field filter on that field, as to its column", () => {

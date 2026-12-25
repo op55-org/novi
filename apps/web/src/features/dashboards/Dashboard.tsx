@@ -204,9 +204,9 @@ import {
 } from "./stash.ts";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
 import {
-  autoWire,
   clickFilters,
   sameTarget,
+  startFilter,
   type TargetChoice,
   targetsFor,
   wiringForQuestion,
@@ -715,7 +715,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   const timeZone = useReportZone(useAnswerZone(runner, questionCards));
 
   const addFilter = (type: Parameter["type"]) => {
-    const targets = targetsByCard({ type });
     const taken = new Map(
       questionCards.map((card) => [
         card.id,
@@ -726,16 +725,20 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           .map((wire) => wire.target),
       ]),
     );
-    const wiring = autoWire(
-      questionCards.flatMap((card) => {
-        const choices = targets.get(card.id);
-        return choices ? [{ cardId: card.id, targets: choices }] : [];
-      }),
+    const started = startFilter(
+      type,
+      (start) => {
+        const targets = targetsByCard(start);
+        return questionCards.flatMap((card) => {
+          const choices = targets.get(card.id);
+          return choices ? [{ cardId: card.id, targets: choices }] : [];
+        });
+      },
       kindName(type),
       taken,
     );
     const name = uniqueName(
-      wiring.name,
+      started.name,
       draft.parameters.map((parameter) => parameter.name),
     );
     const parameter: Parameter = {
@@ -745,11 +748,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         name,
         draft.parameters.map((each) => each.slug),
       ),
-      type,
-      ...(type === "text" ? { values: { source: "targets" as const }, multiple: true } : {}),
-      ...(type === "number" ? { values: { source: "targets" as const } } : {}),
+      ...started.start,
     };
-    dispatch({ type: "add-parameter", parameter, wiring: wiring.wiring });
+    dispatch({ type: "add-parameter", parameter, wiring: started.wiring });
     setPanel({ kind: "filter", id: parameter.id });
   };
 

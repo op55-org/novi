@@ -25,6 +25,7 @@ import {
   parameterOperator,
   readParameterValue,
   tagMisfit,
+  targetKey,
   typeFamily,
 } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
@@ -136,6 +137,57 @@ export function tagMismatch(
     return "comparison";
   }
   return parameterLimit(parameter) > parameterLimit(tagKind(tag)) ? "count" : null;
+}
+
+/** What a filter of each type takes, in the words of a refusal. */
+const TAKES: Record<ParameterType, string> = {
+  text: "text",
+  number: "numbers",
+  boolean: "true or false",
+  date: "dates",
+  "date-range": "ranges of dates",
+};
+
+/**
+ * Why a filter does not fit a target of a card's query, in words that name
+ * the filter, for whoever saves the wire; null when it fits. `offered` is
+ * what the query offers a filter (`filterTargets`): without it, a column is
+ * held only to being of a step the query has. Whether someone may wire it
+ * is not decided here.
+ */
+export function wireRefusal(
+  parameter: Parameter,
+  query: Query,
+  target: ParameterTarget,
+  offered?: readonly FilterTarget[],
+): string | null {
+  const named = `The filter “${parameter.name}”`;
+  if (target.type === "tag") {
+    const tag = query.type === "native" ? query.tags.find((t) => t.name === target.name) : null;
+    const variable = `{{${target.name}}}`;
+    if (!tag) return `${named} is wired to ${variable}, which the card's SQL does not have.`;
+    switch (tagMismatch(parameter, tag)) {
+      case "type":
+        return `${named} takes ${TAKES[parameter.type]}, and ${variable} takes ${TAKES[tag.type]}.`;
+      case "variable":
+        return `${named} cannot be wired to ${variable}. ${tagMisfit(tag)?.message}`;
+      case "comparison":
+        return `${named} and ${variable} compare differently. Choose the same comparison for both.`;
+      case "count":
+        return `${named} can ask for more than one value, and ${variable} takes one. Let the filter take one, or ${variable} several.`;
+      case null:
+        return null;
+    }
+  }
+  const lost = `${named} is wired to a column the card's question does not have.`;
+  if (query.type !== "structured" || !query.stages[target.stage]) return lost;
+  if (offered === undefined) return null;
+  const key = targetKey(target);
+  const found = offered.find((each) => targetKey({ type: "column", ...each }) === key);
+  if (!found) return lost;
+  return parameterFits(parameter.type, found.baseType)
+    ? null
+    : `${named} takes ${TAKES[parameter.type]}, and cannot filter “${found.label}”.`;
 }
 
 /**

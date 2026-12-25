@@ -17,6 +17,7 @@ import {
   type FilterValues,
   invalidRequest,
   type Me,
+  metadataFrom,
   NoviError,
   type OwnedQuestion,
   type Parameter,
@@ -32,7 +33,9 @@ import {
   type StructuredQuery,
   type TableMetadata,
   targetKey,
+  toRelationInfo,
 } from "@novi/core";
+import { type FilterTarget, filterTargets, wireRefusal } from "@novi/query";
 import type { FixtureRow, FixtureTarget, WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
@@ -426,10 +429,11 @@ export class FakeDashboardApi {
   /** The queries run as composed: a card whose question the dashboard's draft made or changed. */
   queryRuns: Query[] = [];
   /**
-   * The filters (by id) the person may not wire anew: a draft's run fails
-   * a card with a wire to one that is not the saved card's own, naming
-   * the filter, and a save of it is refused, as the server refuses a wire
-   * the person may not make.
+   * The filters (by id) the person may not wire anew, for want of a right
+   * the fake does not keep: a draft's run fails a card with a wire to one
+   * that is not the saved card's own, naming the filter, and a save of it
+   * is refused. A wire that does not fit needs no list: it is refused by
+   * the query library's rule.
    */
   unwirable = new Set<string>();
   /** What a composed query answers. */
@@ -1171,10 +1175,11 @@ export class FakeDashboardApi {
   }
 
   /**
-   * Why the person may not make a card's wires; null when they may. A wire
-   * is the saved card's own, and stays, when that card shows the same
-   * question as saved, has the wire, and its filter asks what it asked
-   * then; any other to a filter in `unwirable` is refused, naming it.
+   * Why a card's wires are refused; null when they are not. A wire is the
+   * saved card's own, and stays, when that card shows the same question as
+   * saved, has the wire, and its filter asks what it asked then. Any other
+   * must fit the query the card runs, by the server's own rule
+   * (`wireRefusal`), and one to a filter in `unwirable` is refused.
    */
   private wireRefused(
     card: Pick<DashboardDraftRun["cards"][number], "id" | "questionId" | "query" | "wiring">,
@@ -1187,9 +1192,11 @@ export class FakeDashboardApi {
         ? saved.wiring
         : [];
     const asks = (each: Parameter | undefined) => each && parameterAsks(each);
+    // A card of the test's own board may show a question the fake has no query of.
+    const query = card.query ?? this.questions.get(card.questionId)?.query;
     for (const wire of card.wiring) {
-      if (!this.unwirable.has(wire.parameterId)) continue;
       const filter = filters.find((each) => each.id === wire.parameterId);
+      if (!filter) continue;
       const before = this.board.parameters.find((each) => each.id === wire.parameterId);
       const own =
         stored.some(
@@ -1198,13 +1205,30 @@ export class FakeDashboardApi {
             targetKey(each.target) === targetKey(wire.target),
         ) && asks(filter) === asks(before);
       if (own) continue;
+      const details = { parameterId: filter.id };
+      const unfit = query && wireRefusal(filter, query, wire.target, this.offeredBy(query));
+      if (unfit) return new NoviError("invalid-request", unfit, { details });
+      if (!this.unwirable.has(filter.id)) continue;
       return new NoviError(
         "forbidden",
-        `You may not filter this card by “${filter?.name ?? ""}”: that needs permission to query what its question reads. Ask an administrator for it.`,
-        { details: { parameterId: wire.parameterId } },
+        `You may not filter this card by “${filter.name}”: that needs permission to query what its question reads. Ask an administrator for it.`,
+        { details },
       );
     }
     return null;
+  }
+
+  /** What a query offers a filter, from the tables and the questions the fake has. */
+  private offeredBy(query: Query): FilterTarget[] {
+    if (query.type !== "structured") return [];
+    const saved = [...this.questions.values()].map(({ id, name, resultColumns }) => [
+      id,
+      { name, columns: resultColumns },
+    ]);
+    return filterTargets(
+      query,
+      metadataFrom(this.tables.map(toRelationInfo), Object.fromEntries(saved)),
+    );
   }
 
   private saveFromPage(

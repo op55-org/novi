@@ -232,6 +232,46 @@ export function autoWire(
   return { name: columnName(best.label), wiring };
 }
 
+/** What a filter added from the menu asks at first. */
+export type FilterStart = Pick<Parameter, "type" | "values" | "multiple">;
+
+/**
+ * What a new filter of a type may start as, best first: text chosen from its
+ * columns' values, several of them, or one where every card takes only one.
+ */
+function startsOf(type: Parameter["type"]): [FilterStart, ...FilterStart[]] {
+  const values = { source: "targets" as const };
+  if (type === "text") {
+    return [
+      { type, values, multiple: true },
+      { type, values },
+    ];
+  }
+  return [type === "number" ? { type, values } : { type }];
+}
+
+/**
+ * A new filter of a type and its wires (`autoWire`). What it asks is settled
+ * before its targets are looked for, so each card is wired to one that takes
+ * it, and the save does too: the best start that fits any card, or the best
+ * of all where none does. `offered` gives what each card offers a start.
+ */
+export function startFilter(
+  type: Parameter["type"],
+  offered: (start: FilterStart) => readonly CardTargets[],
+  fallbackName: string,
+  taken?: ReadonlyMap<string, readonly ParameterTarget[]>,
+): AutoWiring & { start: FilterStart } {
+  const [best, ...others] = startsOf(type);
+  const wired = (start: FilterStart) => ({
+    start,
+    ...autoWire(offered(start), fallbackName, taken),
+  });
+  const first = wired(best);
+  if (first.wiring.size > 0) return first;
+  return others.map(wired).find(({ wiring }) => wiring.size > 0) ?? first;
+}
+
 /**
  * The wires a question gets as it is placed on a dashboard (added, or
  * replacing a card's question): to each filter wired on another card, or
