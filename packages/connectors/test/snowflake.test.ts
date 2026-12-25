@@ -917,7 +917,11 @@ describe("the rows of a statement", () => {
         (text, partition) =>
           partition === "1" ? text.replace(/\}$/, ',"message":"" "code":"000604"}') : text,
       ],
-      ["cut in a value", refused, (text, partition) => (partition === "1" ? text.slice(0, 13) : text)],
+      [
+        "cut in a value",
+        refused,
+        (text, partition) => (partition === "1" ? text.slice(0, 13) : text),
+      ],
       ["a cell that is no text", refused, (text) => text.replace('["1"]', "[1]")],
       ["a cell of nothing", refused, (text) => text.replace('["1"]', "[{}]")],
       ["a row of no cell", refused, (text) => text.replace('["1"]', "[]")],
@@ -941,15 +945,26 @@ describe("the rows of a statement", () => {
     const own = { name: "N", type: "FIXED", precision: 38, scale: 0 };
     const first: { text?: string } = {};
     const cases: [string, string | null, (text: string) => string][] = [
-      ["another name", "query-failed", (text) => text.replace("{", described({ ...own, name: "M" }))],
-      ["another type", "query-failed", (text) => text.replace("{", described({ ...own, type: "TEXT" }))],
-      ["other places", "query-failed", (text) => text.replace("{", described({ ...own, scale: 2 }))],
+      [
+        "another name",
+        "query-failed",
+        (text) => text.replace("{", described({ ...own, name: "M" })),
+      ],
+      [
+        "another type",
+        "query-failed",
+        (text) => text.replace("{", described({ ...own, type: "TEXT" })),
+      ],
+      [
+        "other places",
+        "query-failed",
+        (text) => text.replace("{", described({ ...own, scale: 2 })),
+      ],
       ["a column more", "query-failed", (text) => text.replace("{", described(own, [own]))],
       [
         "said after its rows",
         "query-failed",
-        (text) =>
-          text.replace(/\}$/, `,${described({ ...own, name: "M" }).slice(1, -1)}}`),
+        (text) => text.replace(/\}$/, `,${described({ ...own, name: "M" }).slice(1, -1)}}`),
       ],
       ["the same columns", null, (text) => text.replace("{", described(own))],
       ["the first again", "query-failed", () => first.text ?? ""],
@@ -2221,11 +2236,19 @@ describe("listing Snowflake's tables", () => {
     const live = (then: (row: Cell[]) => unknown[][]) => (row: Cell[]) =>
       row[0] === "LIVE" ? then(row) : [row];
     const cases: [string, (row: Cell[]) => unknown[][], RegExp][] = [
-      ["no type", live(([own, name, , ...rest]) => [[own, name, null, ...rest]]), /name or its type/],
+      [
+        "no type",
+        live(([own, name, , ...rest]) => [[own, name, null, ...rest]]),
+        /name or its type/,
+      ],
       ["no name", live(([own, , ...rest]) => [[own, null, ...rest]]), /name or its type/],
       ["a short row", live((row) => [row, row.slice(0, 2)]), /in a form Novi cannot read/],
       ["a long row", live((row) => [[...row, "more"]]), /in a form Novi cannot read/],
-      ["a cell of nothing", live(([own, name, ...rest]) => [[own, name, {}, ...rest.slice(1)]]), /in a form/],
+      [
+        "a cell of nothing",
+        live(([own, name, ...rest]) => [[own, name, {}, ...rest.slice(1)]]),
+        /in a form/,
+      ],
       ["a row of no table", live((row) => [row, [null, ...row.slice(1)]]), /in a form/],
       ["one name twice", live((row) => [row, row]), /the same name/],
       ["no columns", live(() => []), /gave no columns/],
@@ -2233,13 +2256,10 @@ describe("listing Snowflake's tables", () => {
     for (const [what, change, why] of cases) {
       const { connection } = await columnsGiven(change);
       const tables = (await listed(connection)).flat();
-      expect(tables.map(({ name }) => name), what).toEqual([
-        "KEPT",
-        "LIVE",
-        "ORDERS",
-        "OUTSIDE",
-        "SEEN",
-      ]);
+      expect(
+        tables.map(({ name }) => name),
+        what,
+      ).toEqual(["KEPT", "LIVE", "ORDERS", "OUTSIDE", "SEEN"]);
       for (const table of tables) {
         // None of its fields, keys, or order: the rest of the table is what a sync has of it.
         const unread = table.name === "LIVE";
@@ -2266,11 +2286,14 @@ describe("listing Snowflake's tables", () => {
     const started = await service({
       script: (submitted) => {
         if (!submitted.statement.includes(READS.columns)) return catalogAnswer(SALES, submitted);
-        const answer = catalogAnswer(SALES, { ...submitted, bindings: [
-          { type: "TEXT", value: "SALES" },
-          { type: "TEXT", value: "LIVE" },
-          { type: "TEXT", value: "LIVE" },
-        ] });
+        const answer = catalogAnswer(SALES, {
+          ...submitted,
+          bindings: [
+            { type: "TEXT", value: "SALES" },
+            { type: "TEXT", value: "LIVE" },
+            { type: "TEXT", value: "LIVE" },
+          ],
+        });
         if (!answer || "refusal" in answer) return answer;
         return { ...answer, rows: (answer.rows as Cell[][]).map((row) => row.slice(0, 2)) };
       },
@@ -2298,7 +2321,10 @@ describe("listing Snowflake's tables", () => {
       tables: [table("SALES", passphrase, { columns: [] }), table("SALES", "ORDERS")],
     };
     const [page] = await listed(
-      await connect(await service({ script: (submitted) => catalogAnswer(echoed, submitted) }), settings),
+      await connect(
+        await service({ script: (submitted) => catalogAnswer(echoed, submitted) }),
+        settings,
+      ),
     );
     const named = page?.find(({ name }) => name === passphrase);
     expect(named?.unread).toMatch(/gave no columns/);
@@ -2312,10 +2338,7 @@ describe("listing Snowflake's tables", () => {
       ]) {
         const started = await standIn({ script: () => ({ refusal }) });
         const connection = await connect(started, settings);
-        for (const error of [
-          await runFailure(connection),
-          await failure(firstPage(connection)),
-        ]) {
+        for (const error of [await runFailure(connection), await failure(firstPage(connection))]) {
           expect(holding([error.toBody(), error.message, error.stack])).toEqual([]);
           expect(JSON.stringify(error.toBody()).length).toBeLessThan(20_000);
         }

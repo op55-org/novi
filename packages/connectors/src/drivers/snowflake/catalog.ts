@@ -158,8 +158,10 @@ async function columnsOf(
  * be anything.
  */
 function faultOf(columns: readonly CatalogRow[] | null | undefined): string | undefined {
-  if (columns === null) return "Snowflake gave the columns of this table in a form Novi cannot read.";
-  if (columns === undefined || columns.length === 0) return "Snowflake gave no columns of this table.";
+  if (columns === null)
+    return "Snowflake gave the columns of this table in a form Novi cannot read.";
+  if (columns === undefined || columns.length === 0)
+    return "Snowflake gave no columns of this table.";
   if (columns.some((column) => !column.name || !column.type)) {
     return "Snowflake gave a column of this table without its name or its type.";
   }
