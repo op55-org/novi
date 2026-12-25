@@ -26,6 +26,9 @@ import { EMPTY, MARK } from "../src/table.ts";
 import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
 import { draw, interactiveContext } from "./helpers.ts";
 
+/** The first value of a column of numbers; a column of category labels has none. */
+const firstNumber = (column: unknown) => (column instanceof Float64Array ? column[0] : undefined);
+
 /**
  * A table that reads on: Herceg's remote grid asks for rows by offset, and
  * the source asks the server for windows after the places it gave,
@@ -501,7 +504,7 @@ describe("a table's source", () => {
       signal(),
     );
     const sum = ROWS.reduce((all, row) => all + ((row.amount as number | null) ?? 0), 0);
-    expect(totals?.columns.amount?.[0]).toBe(sum);
+    expect(firstNumber(totals?.columns.amount)).toBe(sum);
     expect(states.length).toBe(server.asked.length);
   });
 
@@ -745,7 +748,7 @@ describe("exact numbers read on", () => {
       signal(),
     );
     expect(totals?.digits).toEqual({ key: [keySum(KEY_ROWS)] });
-    expect(totals?.columns.key?.[0]).toBe(Number(keySum(KEY_ROWS)));
+    expect(firstNumber(totals?.columns.key)).toBe(Number(keySum(KEY_ROWS)));
   });
 
   it("are written, totalled, exported, and clicked as their digits, not their doubles", async () => {
