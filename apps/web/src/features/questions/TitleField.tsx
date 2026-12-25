@@ -76,6 +76,7 @@ function useQuestionText(
   };
   return {
     value,
+    changed: value.trim() !== saved,
     onChange: (text: string) => {
       base.begin();
       setValue(text);

@@ -38,6 +38,13 @@ export interface InlineTextFieldProps {
    */
   onDrop: () => void;
   /**
+   * Whether what is typed differs from what is saved, as the page compares
+   * them. Once it does not, there is nothing left to save: a failure still
+   * shown goes at once, with the keyboard still in the field. A page that
+   * does not say has it go when the field is left.
+   */
+  changed?: boolean;
+  /**
    * Text submitted before the page was loaded again and not saved yet: the
    * field sends it once when it appears, as Enter would, and shows its
    * progress and failure as any save's.
@@ -82,6 +89,7 @@ export function InlineTextField({
   onChange,
   onSave,
   onDrop,
+  changed = true,
   resend,
   multiline = false,
   rows = 2,
@@ -98,6 +106,7 @@ export function InlineTextField({
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ text: string; error: unknown } | null>(null);
+  if (!changed && failure !== null) setFailure(null);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
