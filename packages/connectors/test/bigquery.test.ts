@@ -1,3 +1,5 @@
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import type { ClientRequest } from "node:http";
 import { Readable } from "node:stream";
 import { type NoviError, type ParamKind, valueAt } from "@novi/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1833,41 +1835,56 @@ describe("stopping a statement", () => {
     }
   }, 20_000);
 
-  it("is asked for unless a failure says that nothing was started", () => {
-    const failed = (code: string, syscall?: string) =>
-      Object.assign(new Error("Failed."), { code, ...(syscall === undefined ? {} : { syscall }) });
+  it("is asked for unless BigQuery itself refused the statement", () => {
     const refused = (status: number, reason: string, own = true) =>
-      new ServiceError(status, reason, "No.", { own });
-    const nothing: unknown[] = [
-      failed("ECONNREFUSED", "connect"),
-      failed("ENOTFOUND", "getaddrinfo"),
-      failed("EHOSTUNREACH"),
-      failed("CERT_HAS_EXPIRED"),
-      refused(400, "invalidQuery"),
-      refused(403, "rateLimitExceeded"),
-      refused(404, "notFound"),
-      refused(429, ""),
-    ];
-    const perhaps: unknown[] = [
-      // A connection that carried the request ends by the same names as one that was never made.
-      failed("EHOSTUNREACH", "read"),
-      failed("ENETUNREACH", "write"),
-      failed("ECONNRESET", "read"),
-      failed("ETIMEDOUT"),
-      new Error("Something else."),
-      new UnreadableAnswer("The answer is not JSON."),
-      refused(408, ""),
-      refused(499, "stopped"),
-      refused(500, "internalError"),
-      refused(503, "backendError"),
-      // A job's own failure is of one that was made, and a page of anybody else's says nothing.
-      refused(400, "jobInternalError"),
-      refused(400, "invalidQuery", false),
-      refused(403, "", false),
-    ];
-    expect(nothing.map(startedNothing)).toEqual(nothing.map(() => true));
-    expect(perhaps.map(startedNothing)).toEqual(perhaps.map(() => false));
+      startedNothing(new ServiceError(status, reason, "No.", { own }));
+    expect(refused(400, "invalidQuery")).toBe(true);
+    expect(refused(403, "rateLimitExceeded")).toBe(true);
+    expect(refused(404, "notFound")).toBe(true);
+    expect(refused(429, "")).toBe(true);
+    expect(refused(408, "")).toBe(false);
+    expect(refused(499, "stopped")).toBe(false);
+    expect(refused(500, "internalError")).toBe(false);
+    expect(refused(503, "backendError")).toBe(false);
+    // A job's own failure is of one that was made, and a page of anybody else's says nothing.
+    expect(refused(400, "jobInternalError")).toBe(false);
+    expect(refused(400, "invalidQuery", false)).toBe(false);
+    expect(startedNothing(new UnreadableAnswer("The answer is not JSON."))).toBe(false);
   });
+
+  it("is asked for where there was a connection to send the statement on, and not before", async () => {
+    // Nothing listens at the other of this machine's addresses.
+    const nowhere = await connect(
+      { location: "US" },
+      {
+        lookup: async (host) => [
+          host === BIGQUERY ? { address: "::1", family: 6 } : { address: "127.0.0.1", family: 4 },
+        ],
+      },
+    );
+    const never = stops();
+    const refused = await failure(read(nowhere, "SELECT 1 AS one", never));
+    expect(refused.message).toMatch(/Nothing accepted the connection/);
+    expect(await Promise.all(never.sent)).toEqual([]);
+    // One that was open ends by the same name for a request it carried.
+    const connection = await connect({ location: "US" });
+    await read(connection, "SELECT 1 AS one");
+    const error = Object.assign(new Error("read ECONNREFUSED"), { code: "ECONNREFUSED" });
+    const ends = (message: unknown) => {
+      const { request } = message as { request: ClientRequest };
+      if (request.method !== "POST" || !request.path.includes("/jobs?")) return;
+      request.once("socket", () => request.destroy(error));
+    };
+    subscribe("http.client.request.start", ends);
+    try {
+      const stopped = stops();
+      await failure(read(connection, "SELECT 1 AS one", { timeoutMs: 500, ...stopped }));
+      expect(await Promise.all(stopped.sent)).toMatchObject([{ confirmed: false }]);
+      expect(service.seen.some(isCancel)).toBe(true);
+    } finally {
+      unsubscribe("http.client.request.start", ends);
+    }
+  }, 20_000);
 
   it("is by the name Novi gave the job, whatever an answer calls it", async () => {
     service.answers("SELECT slow", forever);

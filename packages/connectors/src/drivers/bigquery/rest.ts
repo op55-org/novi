@@ -1,5 +1,6 @@
 import http from "node:http";
 import https from "node:https";
+import type { Socket } from "node:net";
 import { NoviError } from "@novi/core";
 import {
   errorField,
@@ -136,17 +137,18 @@ class NeverSent extends Error {
 /** Failures of the way there that pass, after which a request that is safe to repeat is sent again. */
 const PASSING = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "EAI_AGAIN", "ECONNREFUSED"]);
 
-/** A request whose answer never began: which host it was for, the failure's code, and what the system was doing. */
+/** A request whose answer never began: which host it was for, the failure's code, and whether it may have arrived. */
 class Unreached extends Error {
   readonly where: string;
   readonly code: string | undefined;
-  readonly syscall: string | undefined;
-  constructor(where: string, error: unknown) {
+  /** Whether there was a connection to send it on. What a failure is called does not say: one that carried it ends by the same names. */
+  readonly sent: boolean;
+  constructor(where: string, error: unknown, sent: boolean) {
     super(messageOf(error));
     this.where = where;
     const code = errorField(error, "code");
     this.code = code === undefined ? undefined : String(code);
-    this.syscall = String(errorField(error, "syscall") ?? "") || undefined;
+    this.sent = sent;
   }
 }
 
@@ -325,6 +327,15 @@ export class Rest {
       });
       let answer: http.IncomingMessage | undefined;
       let grace: NodeJS.Timeout | undefined;
+      // Whether a connection was ready for the request, which goes out as soon as one is.
+      let sent = false;
+      request.once("socket", (socket: Socket & { secureConnecting?: boolean }) => {
+        const ready = () => {
+          sent = true;
+        };
+        if (!socket.connecting && socket.secureConnecting !== true) ready();
+        else socket.once(this.#settings.plain ? "connect" : "secureConnect", ready);
+      });
       // An answer that has all arrived gave its connection back, which may
       // carry another request: only one still arriving is closed.
       const end = (error: Error) => (answer ?? request).destroy(error);
@@ -335,7 +346,7 @@ export class Rest {
         Math.max(0, asked.until - Date.now()),
       );
       const abort = () => {
-        if (asked.graceMs === 0) end(aborted());
+        if (asked.graceMs === 0 || !sent) end(aborted());
         else grace = setTimeout(() => end(aborted()), asked.graceMs);
       };
       signal?.addEventListener("abort", abort, { once: true });
@@ -351,13 +362,11 @@ export class Rest {
         response.on("error", () => undefined);
         resolve(response);
       });
-      request.on("error", (error) =>
-        reject(
-          error instanceof NoviError || error.name === "AbortError"
-            ? error
-            : new Unreached(`${asked.host}:${this.#settings.port}`, error),
-        ),
-      );
+      request.on("error", (error) => {
+        if (error instanceof NoviError) reject(error);
+        else if (error.name === "AbortError") reject(sent ? error : new NeverSent(error));
+        else reject(new Unreached(`${asked.host}:${this.#settings.port}`, error, sent));
+      });
       request.end(payload);
     });
     const status = response.statusCode ?? 0;
@@ -439,23 +448,9 @@ export function startedNothing(error: unknown): boolean {
   if (error instanceof ServiceError) {
     return error.own && isRefusal(error) && !error.reason.startsWith("job");
   }
-  if (error instanceof NoviError || error instanceof NeverSent) return true;
-  if (tlsMessage(error) !== undefined) return true;
-  // The same failures end a connection that carried the request.
-  const during = errorField(error, "syscall");
-  return (
-    NEVER_SENT.has(String(errorField(error, "code"))) && during !== "read" && during !== "write"
-  );
+  if (error instanceof Unreached) return !error.sent;
+  return error instanceof NoviError || error instanceof NeverSent;
 }
-
-/** Failures to make a connection. */
-const NEVER_SENT = new Set([
-  "ECONNREFUSED",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-]);
 
 export const closedError = (): NoviError => unavailable("This connection to BigQuery was closed.");
 
@@ -464,8 +459,8 @@ export function mayPass(error: unknown, again: ApiRequest["again"]): boolean {
   if (error instanceof ServiceError) {
     return again === "safe" && (isBusy(error) || error.status >= 500);
   }
-  const code = String(errorField(error, "code"));
-  return again === "safe" ? PASSING.has(code) : code === "ECONNREFUSED" || code === "EAI_AGAIN";
+  const passes = PASSING.has(String(errorField(error, "code")));
+  return passes && (again === "safe" || startedNothing(error));
 }
 
 /** How long to wait before trying again: what the service asks, or a wait that doubles, a part of it by chance. */
