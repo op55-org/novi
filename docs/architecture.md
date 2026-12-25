@@ -1323,6 +1323,12 @@ refuses it before suggesting or checking keys. This includes a lookup
 through a field a saved question returns. A trial join that reaches a
 limit reports that limit. The picker omits choices it cannot add.
 
+Choosing other data can lead a question's lookups to other tables, since
+the same key may point elsewhere. What was chosen is judged first; then
+the parts that no longer fit are dropped and listed; then what is left is
+judged. So data is refused where a lookup that stays would read a table
+the person cannot build on, and one that goes refuses nothing.
+
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). One warning exists,
 `join-repeats-rows`: an explicit join that may match several rows of what
