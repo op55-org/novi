@@ -7,6 +7,7 @@ import {
   type Query,
   questionRoutes,
   type RunEvent,
+  resultRows,
   runRoutes,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -374,7 +375,7 @@ describe("a card whose SQL compares otherwise than its filter", () => {
     const count = async (parameters = {}) => {
       const events = await runCards(id, [cardId], parameters);
       const result = events.find((event) => event.type === "result")?.result;
-      return result ? Number(result.data[0]?.[0]) : cardOutcome(events, cardId);
+      return result ? Number(resultRows(result)[0]?.n) : cardOutcome(events, cardId);
     };
     const all = Number(world.sample.prepare("select count(*) as n from orders").get()?.n);
     // Untouched, and cleared.

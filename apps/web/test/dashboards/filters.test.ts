@@ -83,10 +83,11 @@ describe("filters in the address", () => {
   it("keeps every digit of a number a double would change, through the address and back", () => {
     const large = "9007199254740993";
     const long = "0.12345678901234567891";
+    const several = { ...total, multiple: true };
     expect(decodeValue(total, large)).toBe(large);
-    expect(decodeValue(total, [long, 3])).toEqual([long, 3]);
+    expect(decodeValue(several, [long, 3])).toEqual([long, 3]);
     for (const value of [large, long, [large, long]] as ParameterValue[]) {
-      expect(readValues([total], writeValue({}, total, value))).toEqual({ [total.id]: value });
+      expect(readValues([several], writeValue({}, several, value))).toEqual({ [total.id]: value });
     }
     // One a double holds is written as a number, so the address stays plain.
     expect(writeValue({}, total, "250")).toEqual({ total: 250 });
@@ -105,6 +106,8 @@ describe("filters in the address", () => {
     expect(decodeValue(created, "~")).toBeUndefined();
     expect(decodeValue(gift, "maybe")).toBeUndefined();
     expect(readValues([total], { total: "many" })).toEqual({});
+    // More values than its comparison takes, which its cards would refuse.
+    expect(decodeValue(total, [1, 2])).toBeUndefined();
   });
 
   it("clears a filter that has a default, and drops one that has none", () => {

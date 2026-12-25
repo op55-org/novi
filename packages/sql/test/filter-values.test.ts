@@ -315,7 +315,7 @@ forEachEngine(({ engines, it }) => {
           now: 0,
           field: () => info,
         });
-        const kept = idsOf(await engine.raw(rendered.text, rendered.params));
+        const kept = idsOf(await engine.raw(rendered.text, rendered.params, rendered.kinds));
         expect({ engine: engine.name, kept }).toEqual({ engine: engine.name, kept: row.keeps });
 
         const others = Object.keys(PARAMETER_COMPARISONS[row.type]) as Row["operator"][];

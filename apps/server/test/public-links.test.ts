@@ -506,7 +506,7 @@ describe("a published copy", () => {
             wiring: filters.map(({ id, type }) => ({
               parameterId: id,
               target: {
-                type: "column",
+                type: "column" as const,
                 stage: 0,
                 column: col(type === "number" ? "total" : "region"),
               },
@@ -596,7 +596,7 @@ describe("a published copy", () => {
             h: 6,
             wiring: ["area", "areas"].map((parameterId) => ({
               parameterId,
-              target: { type: "column", stage: 0, column: col("region") },
+              target: { type: "column" as const, stage: 0, column: col("region") },
             })),
           },
         ],

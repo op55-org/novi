@@ -1365,10 +1365,10 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
 
   // While the first save makes the dashboard, a step to another place waits: only the name and
   // description would follow it.
-  const reaches = (to: DashboardDraft | undefined) =>
+  const mayStep = (to: DashboardDraft | undefined) =>
     to !== undefined && (to.creatingIn === creatingIn || !save.isPending);
-  const undoes = reaches(state.past.at(-1));
-  const redoes = reaches(state.future.at(-1));
+  const undoes = mayStep(state.past.at(-1));
+  const redoes = mayStep(state.future.at(-1));
   const undo = useCallback(() => {
     if (undoes) dispatch({ type: "undo" });
   }, [undoes]);

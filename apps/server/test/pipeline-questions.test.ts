@@ -918,15 +918,14 @@ describe("a SQL question's number variable", () => {
   });
 
   it("is refused at its default, when saved, where no run could use it", async () => {
-    const refused = await world.clients.analyst.fails(questionRoutes.create, {
-      body: {
-        name: "Rounded",
-        collectionId: world.ids.shared,
-        query: scaled("1.23456789012345678901e-30"),
-      },
-    });
-    expect(refused).toMatchObject({
-      code: "invalid-request",
+    const body = {
+      name: "Rounded",
+      collectionId: world.ids.shared,
+      query: scaled("1.23456789012345678901e-30"),
+    };
+    expect(
+      await world.clients.analyst.fails(questionRoutes.create, { body }, "invalid-request"),
+    ).toMatchObject({
       details: {
         issues: [
           {
