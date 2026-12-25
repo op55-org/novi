@@ -29,11 +29,16 @@ const fault = (where, what) => {
   faults.push(`${where}: ${what}`);
   console.log(`  FAILED ${where}: ${what}`);
 };
-/** That `text` holds each of `wanted`, words or a pattern, and none of `unwanted`. */
-const holds = (where, text, wanted, unwanted = []) => {
+/** What keeps `text` from holding each of `wanted`, words or a pattern, and none of `unwanted`. */
+const wrongIn = (text, wanted, unwanted = []) => {
   const has = (each) => (each instanceof RegExp ? each.test(text) : text.includes(each));
-  for (const each of wanted) if (!has(each)) fault(where, `no ${each} in "${text}"`);
-  for (const each of unwanted) if (has(each)) fault(where, `${each} in "${text}"`);
+  return [
+    ...wanted.filter((each) => !has(each)).map((each) => `no ${each} in "${text}"`),
+    ...unwanted.filter(has).map((each) => `${each} in "${text}"`),
+  ];
+};
+const holds = (where, text, wanted, unwanted) => {
+  for (const each of wrongIn(text, wanted, unwanted)) fault(where, each);
 };
 
 const number = (value) => value.toLocaleString("en-US");
@@ -536,11 +541,11 @@ const total = (text, pattern) =>
   );
 
 /**
- * What a chart says at whatever size a card gives it: every row of its
- * answer is drawn or said to have no room, under the chart as well, and one
- * that draws them all says what it says on its question.
+ * What is wrong in what a chart says at whatever size a card gives it: every
+ * row of its answer is drawn or said to have no room, under the chart as
+ * well, and one that draws them all says what it says on its question.
  */
-function checkCard(where, chart, words) {
+function wrongOnCard(chart, words) {
   const { describes = chart.describes } = chart.after;
   const drawn = total(
     words.describes,
@@ -550,14 +555,31 @@ function checkCard(where, chart, words) {
     words.describes,
     /(\d+) (?:earlier days are|rows? (?:is|are)) not shown, for want of room\./g,
   );
+  const wrong = [];
   if (drawn * (chart.each ?? 1) + left !== chart.rows) {
-    fault(where, `${drawn} drawn and ${left} left out of ${chart.rows}: "${words.describes}"`);
+    wrong.push(`${drawn} drawn and ${left} left out of ${chart.rows}: "${words.describes}"`);
   }
-  if (left > 0) holds(`${where}, under it`, words.notices, [`${left} `, "for want of room."]);
+  if (left > 0) wrong.push(...wrongIn(words.notices, [`${left} `, "for want of room."]));
   else if (!words.describes.includes("There is no room for its key.")) {
-    holds(`${where}, described`, words.describes, describes);
+    wrong.push(...wrongIn(words.describes, describes));
   }
-  if (chart.notice) holds(`${where}, under it`, words.notices, [chart.notice]);
+  if (chart.notice) wrong.push(...wrongIn(words.notices, [chart.notice]));
+  return wrong;
+}
+
+/**
+ * Checks what a chart says on a card, once its size has settled: a notice
+ * under it takes some of its height, and Herceg writes a chart's text
+ * alternative again at most once a second.
+ */
+async function checkCard(where, chart, figure) {
+  let words = await read(figure);
+  for (let tries = 0; tries < 30 && wrongOnCard(chart, words).length > 0; tries++) {
+    await new Promise((done) => setTimeout(done, 100));
+    words = await read(figure);
+  }
+  for (const each of wrongOnCard(chart, words)) fault(where, each);
+  return words;
 }
 
 async function walkBoard(page, size) {
@@ -570,11 +592,10 @@ async function walkBoard(page, size) {
       await card.scrollIntoViewIfNeeded();
       const figure = await figureIn(card);
       const box = await figure.boundingBox();
-      const words = await read(figure);
+      const words = await checkCard(where, chart, figure);
       console.log(
         `  ${Math.round(box?.width ?? 0)}×${Math.round(box?.height ?? 0)}: ${words.writes.join(" | ")}\n  ${words.notices}`,
       );
-      checkCard(where, chart, words);
       if (size === "phone") return shot(page, `phone-${chart.key.toLowerCase()}`);
       const pointed = await hover(page, figure, chart.names);
       if (!pointed.found) fault(`${where}, pointed at`, `"${pointed.words}" names no row`);
@@ -611,7 +632,7 @@ try {
     try {
       for (const chart of CHARTS) {
         const card = page.getByRole("region", { name: chart.title, exact: true });
-        checkCard(`${chart.title} in full screen`, chart, await read(await figureIn(card)));
+        await checkCard(`${chart.title} in full screen`, chart, await figureIn(card));
       }
       await shot(page, "board-2-full-screen");
     } finally {
@@ -650,10 +671,9 @@ try {
   for (const chart of CHARTS) {
     await part(phone.page, `${chart.title}, phone`, async () => {
       await phone.page.goto(`/question/${process.env[`PLACE_${chart.key}`]}`);
-      const words = await read(await figureIn(phone.page.locator(".question-result").first()));
-      checkCard(`${chart.title}, phone`, chart, words);
-      await shot(phone.page, `phone-question-${chart.key.toLowerCase()}`);
       const area = phone.page.locator(".question-result").first();
+      await checkCard(`${chart.title}, phone`, chart, await figureIn(area));
+      await shot(phone.page, `phone-question-${chart.key.toLowerCase()}`);
       const menu = await tap(phone.page, await figureIn(area));
       console.log(`  tapped: ${JSON.stringify(menu)}`);
       if (menu === "") fault(`${chart.title}, tapped`, "no menu stays open");
@@ -691,7 +711,7 @@ try {
           const card = guest.page.getByRole("region", { name: chart.title, exact: true });
           await card.scrollIntoViewIfNeeded();
           const figure = await figureIn(card);
-          checkCard(where, chart, await read(figure));
+          await checkCard(where, chart, figure);
           if (size === "phone") return;
           const pointed = await hover(guest.page, figure, chart.names);
           if (!pointed.found) fault(`${where}, pointed at`, `"${pointed.words}" names no row`);
