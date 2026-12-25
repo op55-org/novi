@@ -305,6 +305,7 @@ describe("choosing a large table for a question already open", () => {
     const api = shop(large, archive, customers);
     const { router } = openQuestion(api, address("orders"));
     const user = userEvent.setup();
+    await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }]));
     (await screen.findByRole("button", { name: PHRASE })).focus();
     await user.keyboard("{Delete}");
     await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }, {}]));
