@@ -231,13 +231,22 @@ describe("a save on its way", () => {
     return { user, api, app, held };
   }
 
-  it("is asked about before the page is left, and what it made is said afterwards", async () => {
+  it.each([
+    ["once the page they chose is shown", "shown"],
+    ["before the page they chose is shown", "asked for"],
+  ])("is asked about before the page is left, and what it made is said, %s", async (_when, by) => {
     const { user, api, app, held } = await connecting();
     act(() => void app.router.navigate({ to: "/admin/groups" }));
     const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
     expect(leave.textContent).toContain("The save you sent may still finish.");
+    if (by === "asked for") {
+      const stop = app.router.history.subscribe(() => {
+        stop();
+        held.end();
+      });
+    }
     await user.click(within(leave).getByRole("button", { name: "Leave" }));
-    await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/groups"));
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
     held.end();
     expect(await screen.findByText(toastSaying("Connected “Shop”"))).toBeTruthy();
     expect(created(api)).toHaveLength(1);
