@@ -299,7 +299,8 @@ export function ToastProvider({ toaster, children }: { toaster?: Toaster; childr
               onOpenChange={(open) => (open ? undefined : store.close(item.id))}
               // Over a dialog, Escape is the dialog's; the toast stays to be read.
               onEscapeKeyDown={(event) => {
-                if (escapeUpperDialog(document)) event.preventDefault();
+                // A press with the keyboard in the toast is heard twice; the second closes nothing more.
+                if (!event.defaultPrevented && escapeUpperDialog(document)) event.preventDefault();
               }}
               duration={item.action || tone === "error" ? 8000 : 5000}
               type={tone === "error" ? "foreground" : "background"}

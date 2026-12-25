@@ -16,25 +16,16 @@ export function escapeUpperDialog(page: Document): boolean {
 }
 
 /**
- * A ref for a dialog's content, with which Escape closes the dialog from
- * the moment it is on the page. Radix gives Escape to the layer opened last
- * and counts a toast as one: a dialog hears it only some renders after it
- * is shown when a toast was there first, and not at all once a toast shows
- * after it. `close` decides whether the dialog may close.
+ * A ref for a dialog's content, by which a toast hands Escape to the dialog
+ * from the moment it is on the page. Radix gives Escape to the layer opened
+ * last and counts a toast as one: a dialog opened while a toast shows would
+ * hear it only some renders later, and one a toast shows over not at all.
+ * `close` decides whether the dialog may close.
  */
 export function useEscape(close: () => void): RefCallback<HTMLElement> {
   const latest = useRef(close);
   latest.current = close;
   return useCallback((content: HTMLElement | null) => {
-    if (!content) return;
-    const page = content.ownerDocument;
-    closers.set(content, () => latest.current());
-    // After everything else that hears the key: what was dealt with is not for the dialog.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (escapeUpperDialog(page)) event.preventDefault();
-    };
-    page.addEventListener("keydown", onKeyDown);
-    return () => page.removeEventListener("keydown", onKeyDown);
+    if (content) closers.set(content, () => latest.current());
   }, []);
 }

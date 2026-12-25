@@ -170,7 +170,9 @@ describe("Escape in a dialog while toasts show", () => {
         },
         0,
       );
-      (await screen.findByRole("button", { name: "Open it" })).click();
+      const opener = await screen.findByRole("button", { name: "Open it" });
+      opener.focus();
+      opener.click();
       await waitFor(() => expect(shown).toBe(1));
       await waitFor(() => expect(screen.queryByRole(role)).toBeNull());
       expect(closes).toEqual([false]);
