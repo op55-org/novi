@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { rateLimits } from "../src/db/schema.ts";
+import { MAX_GUESSES, takeGuess } from "../src/identity/guesses.ts";
 import { Browser } from "./support/browser.ts";
 import { makeCertificate } from "./support/certificate.ts";
 import {
@@ -13,6 +14,7 @@ import {
   ownAddress,
   PEOPLE,
   SERVICE,
+  settingsFor,
 } from "./support/ldap.ts";
 import {
   type DirectoryMisbehaviour,
@@ -284,6 +286,124 @@ describe("guessing", () => {
     } finally {
       await other.stop();
     }
+  });
+
+  it("counts a right password as no guess, whatever is asked after it", async () => {
+    // Its groups are where the directory has nothing: every sign-in fails once the password was taken.
+    const other = await ldapWorld({
+      entries: [ada],
+      settings: {
+        wrongPasswords: 1,
+        groups: "search",
+        groupBase: "ou=nowhere,dc=example,dc=com",
+      },
+    });
+    try {
+      other.directory.lockAfter = 2;
+      for (let round = 0; round < 3; round++) {
+        expect((await other.signIn("ada", "ada's password")).code).toBe("unavailable");
+      }
+      await other.change({ settings: settingsFor(other.directory, { wrongPasswords: 1 }) });
+      expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+      // A wrong one is still held to its one.
+      for (let round = 0; round < 3; round++) await other.signIn("ada", "wrong");
+      expect(other.directory.failures.get(ada.dn.toLowerCase())).toBe(1);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  it.each([
+    ["is busy", { bindCode: 51 }, 503],
+    ["sends Novi elsewhere", { referral: { to: "ldap://127.0.0.1:1", for: "bind" } }, 401],
+  ] as [string, DirectoryMisbehaviour, number][])(
+    "counts nothing against a person whose password the directory did not look at: one that %s",
+    async (_what, misbehave, status) => {
+      const other = await ldapWorld({ entries: [ada], settings: { wrongPasswords: 1 } });
+      try {
+        other.directory.misbehave = misbehave;
+        for (let round = 0; round < 2; round++) {
+          expect((await other.signIn("ada", "ada's password")).status).toBe(status);
+        }
+        other.directory.misbehave = {};
+        expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+      } finally {
+        await other.stop();
+      }
+    },
+  );
+
+  it("counts one the connection broke under: the directory may have", async () => {
+    const other = await ldapWorld({ entries: [ada], settings: { wrongPasswords: 1 } });
+    try {
+      other.directory.misbehave = { breaksOn: "their bind" };
+      expect((await other.signIn("ada", "ada's password")).code).toBe("unavailable");
+      other.directory.misbehave = {};
+      expect((await other.signIn("ada", "ada's password")).status).toBe(401);
+      await elapse(other.server, 31 * 60_000);
+      expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  describe("each guess by itself", () => {
+    const at = (person: string, most: number) => takeGuess(world.server.services, person, most);
+    /** How many more guesses at `person` there is room for, by making them; none is left counted. */
+    const room = async (person: string, most: number) => {
+      const made = [];
+      for (let guess = await at(person, most); guess !== null; guess = await at(person, most)) {
+        made.push(guess);
+      }
+      for (const guess of made) await guess.answered("not-judged");
+      return made.length;
+    };
+    const later = () => new Promise((resolve) => setTimeout(resolve, 3));
+
+    it("a right one leaves those still out, and those answered since it was sent", async () => {
+      const early = await at("ada", 5);
+      await early?.answered("wrong");
+      await later();
+      const right = await at("ada", 5);
+      const wrong = await at("ada", 5);
+      const out = await at("ada", 5);
+      expect([right, wrong, out]).not.toContain(null);
+      await wrong?.answered("wrong");
+      expect(await room("ada", 5)).toBe(1);
+      await right?.answered("right");
+      // The one before it is forgotten, with its own; the directory may have counted the others after it.
+      expect(await room("ada", 5)).toBe(3);
+      await out?.answered("right");
+      expect(await room("ada", 5)).toBe(4);
+    });
+
+    it("two counted, one of them right: the other still counts", async () => {
+      const [first, second] = [await at("ada", 2), await at("ada", 2)];
+      expect(await at("ada", 2)).toBeNull();
+      await first?.answered("right");
+      expect(await room("ada", 2)).toBe(1);
+      await second?.answered("wrong");
+      expect(await room("ada", 2)).toBe(1);
+    });
+
+    it("no more than there is room for are let through at once", async () => {
+      const guesses = await Promise.all(Array.from({ length: 12 }, () => at("ada", 4)));
+      expect(guesses.filter((guess) => guess !== null)).toHaveLength(4);
+      // Another person's are their own.
+      expect(await room("bo", 4)).toBe(4);
+    });
+
+    it("one never answered counts for half an hour", async () => {
+      expect(await at("ada", 1)).not.toBeNull();
+      await elapse(world.server, 29 * 60_000);
+      expect(await at("ada", 1)).toBeNull();
+      await elapse(world.server, 2 * 60_000);
+      expect(await at("ada", 1)).not.toBeNull();
+    });
+
+    it("holds as many as a provider's settings may allow", async () => {
+      expect(await room("ada", MAX_GUESSES)).toBe(MAX_GUESSES);
+    });
   });
 
   it("is noted once in the activity log, by the person's account when they have one", async () => {

@@ -45,8 +45,8 @@ export interface DirectoryMisbehaviour {
   delayMs?: number;
   /** Never answers a request of this kind. */
   silentOn?: "bind" | "search" | "starttls";
-  /** Sends half of its answer to one and closes the connection. */
-  breaksOn?: "bind" | "search";
+  /** Sends half of its answer to one and closes the connection; `their bind` is any but the service account's. */
+  breaksOn?: "bind" | "their bind" | "search";
   /** Answers with a referral to this address: in place of an answer, or beside the entries. */
   referral?: { to: string; for: "bind" | "search" | "beside" };
   /** The result code of every search, in place of an answer. */
@@ -346,7 +346,10 @@ export async function startTestDirectory(options: DirectoryOptions): Promise<Tes
       }
       const code = bindResult(dn, password);
       as = code === 0 ? dn : "";
-      send(message(id, result(OP.bound, code)), misbehave.breaksOn === "bind");
+      const breaks =
+        misbehave.breaksOn === "bind" ||
+        (misbehave.breaksOn === "their bind" && dn !== options.service?.dn);
+      send(message(id, result(OP.bound, code)), breaks);
     }
 
     function mayRead(): boolean {

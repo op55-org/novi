@@ -5886,7 +5886,7 @@ block one subscriber is given.
 | Password sign-in, one account from anywhere | 100 failures | As above. Its tripping is audited (`user.sign-in-limited`, with the address) once per window. |
 | Password sign-in, one address | 50 failures | As above. |
 | A name and password a provider checks | As the three above | By the name as typed (letter case, blanks, and characters that show nothing make no other name) at that provider; the count for an address is the same one, so a provider adds no guesses. Not counted when the provider did not answer. |
-| Wrong passwords for one person at a provider that checks them | As many in a row as its settings say (4 by default), then none for 30 minutes after the last | Before each is sent on, by the provider's own id for the person, so the ways of typing one name share it. A right one begins it again. Audited as above. |
+| Wrong passwords for one person at a provider that checks them | As many in a row as its settings say (4 by default), then none for 30 minutes after the last | Before each is sent on, by the provider's own id for the person, so the ways of typing one name share it, and settled as soon as the provider answers it, as below. Audited as above. |
 | Checking a person's own password, one account (changing it; making a token) | 10 wrong passwords | Before the check; a right one gives it back. |
 | Sign-ins through a provider begun, one address | 200 that did not end in a sign-in | At the start; given back when the callback signs someone in. |
 | Callbacks from a provider, one address | 50 that did not sign anyone in | Only once the binding cookie matched a live attempt: a page elsewhere can make its visitors' browsers send callbacks, and none of them is counted. |
@@ -5899,6 +5899,16 @@ someone out of the directory, as long as the directory forgets wrong
 passwords within the 30 minutes too: at most, someone who keeps guessing
 keeps them out of Novi's page. While it is used up, the right password is
 answered as a wrong one is, and not sent on.
+
+Each guess at a provider that checks passwords is counted by itself
+(`identity/guesses.ts`), since what counts depends on how it was answered:
+
+| The guess | Counts |
+| --- | --- |
+| On its way, or never answered (the connection broke, the server died) | Yes: the directory may have counted it |
+| Answered as wrong | Yes, from when it was answered |
+| Answered as right | No, whatever fails after it (the groups cannot be read, the rules let no one in); nor do the wrong ones answered before it was sent, which the directory forgets with it. Those still on their way, and those answered since, go on counting. |
+| Answered without a look at the password (the directory is busy, takes none on this connection, or names another server) | No |
 
 Ten guesses from another address never keep an account's owner out. The
 account's own ceiling bounds guessing spread over many addresses: 100 in

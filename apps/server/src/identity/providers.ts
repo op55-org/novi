@@ -12,6 +12,7 @@ import { and, eq } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { users } from "../db/schema.ts";
 import type { Services } from "../services.ts";
+import type { PendingGuess } from "./guesses.ts";
 import type { OutboundFetch } from "./outbound.ts";
 
 /**
@@ -218,16 +219,17 @@ export interface RedirectProvider extends ProviderKind {
   ): Promise<ExternalIdentity>;
 }
 
-/** One guess at a person's password, counted by the shared code before it is sent on. */
+/** Guesses at people's passwords, counted by the shared code before each is sent on (`guesses.ts`). */
 export interface Guess {
   /**
-   * Whether the password may be tried on `person` (their stable id at the
-   * provider, however their name was typed), counting it. At most `most`
-   * wrong ones in a row are, then none for half an hour after the last;
-   * a right one starts again. When it may not, the kind answers as it does
-   * to a wrong password, having sent none.
+   * The guess at the password of `person` (their stable id at the
+   * provider, however their name was typed), counted; the kind sends it on
+   * and says how it was `answered` before it asks the provider anything
+   * else. Null when it may not be tried: at most `most` wrong ones in a
+   * row are, then none for half an hour after the last. The kind then
+   * answers as it does to a wrong password, having sent none.
    */
-  at(person: string, most: number): Promise<boolean>;
+  at(person: string, most: number): Promise<PendingGuess | null>;
 }
 
 /**

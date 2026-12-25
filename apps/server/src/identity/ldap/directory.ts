@@ -10,6 +10,7 @@ import {
   OrFilter,
   PresenceFilter,
 } from "ldapts";
+import type { PendingGuess } from "../guesses.ts";
 import { SignInError } from "../providers.ts";
 import { misconfigured, resultCode } from "./connection.ts";
 import { isUsableDn, type LdapSettings } from "./settings.ts";
@@ -180,18 +181,31 @@ function notNow(code: number): SignInError | null {
   }
 }
 
-/** Whether the directory takes a password as an entry's. Any refusal but its being busy is a no. */
-async function takes(client: Client, dn: string, password: string): Promise<boolean> {
+/**
+ * Whether the directory takes a password as an entry's. Any refusal but
+ * its being busy is a no. What became of it is said to `guess` at once,
+ * before anything else is asked: a guess the connection broke under is
+ * left as one that may have been counted.
+ */
+async function takes(
+  client: Client,
+  dn: string,
+  password: string,
+  guess: PendingGuess | null,
+): Promise<boolean> {
   try {
     await client.bind(dn, password);
-    return true;
   } catch (error) {
     const code = resultCode(error);
     if (code === null) throw error;
     const problem = notNow(code);
+    // Sent elsewhere, or not now: it did not look at the password.
+    await guess?.answered(problem || code === CODES.referral ? "not-judged" : "wrong");
     if (problem) throw problem;
     return false;
   }
+  await guess?.answered("right");
+  return true;
 }
 
 /** Whether text a person typed can be a name: every character is one, and none ends it early. */
@@ -239,7 +253,8 @@ export interface Person {
 
 /**
  * Finds the one entry a name belongs to and tries the password on it, once
- * `mayTry` allows it for the person found.
+ * `guessAt` has counted it for the person found, and unless it says it may
+ * not be tried.
  *
  * Nobody, more than one, an entry whose password may not be tried, and a
  * wrong password are all `refused`, and all ask the directory the same:
@@ -253,7 +268,7 @@ export async function authenticate(
   settings: LdapSettings,
   typed: { name: string; password: string },
   attributes: string[],
-  mayTry: (person: string) => Promise<boolean>,
+  guessAt: (person: string) => Promise<PendingGuess | null>,
 ): Promise<Person> {
   const refused = (said: string) => new SignInError("refused", null, said);
   const entries = await named(client, settings, typed.name, attributes);
@@ -262,8 +277,9 @@ export async function authenticate(
     entry && isUsableDn(entry.dn)
       ? { entry, dn: entry.dn, id: idOf(entry, settings.idAttribute) }
       : null;
-  if (person === null || !(await mayTry(person.id ?? person.dn))) {
-    await takes(client, `cn=${random()},${settings.base}`, random());
+  const guess = person && (await guessAt(person.id ?? person.dn));
+  if (person === null || guess === null) {
+    await takes(client, `cn=${random()},${settings.base}`, random(), null);
     throw refused(
       person
         ? "Too many wrong passwords in a row for this person. Wait half an hour."
@@ -272,7 +288,7 @@ export async function authenticate(
           : "One entry must have that name, and none does, or the directory gives too many.",
     );
   }
-  if (!(await takes(client, person.dn, typed.password))) {
+  if (!(await takes(client, person.dn, typed.password, guess))) {
     throw refused("The directory did not take the password.");
   }
   const { dn, id } = person;

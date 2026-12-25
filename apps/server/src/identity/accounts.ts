@@ -232,7 +232,11 @@ export async function completeSetup(
  */
 export async function noteSignInsPaused(
   services: Services,
-  paused: { limit: RateLimit; account: string; userId: () => Promise<string | null> },
+  paused: {
+    limit: Pick<RateLimit, "name" | "windowMs">;
+    account: string;
+    userId: () => Promise<string | null>;
+  },
   request: RequestInfo,
 ): Promise<void> {
   const { limit, account } = paused;

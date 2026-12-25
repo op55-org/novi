@@ -5,16 +5,18 @@ import { identities } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
 import { noteSignInsPaused, type SignedIn } from "./accounts.ts";
-import { type CredentialsProvider, type ExternalIdentity, SignInError } from "./providers.ts";
+import { GUESSES, takeGuess } from "./guesses.ts";
+import {
+  type CredentialsProvider,
+  type ExternalIdentity,
+  type Guess,
+  SignInError,
+} from "./providers.ts";
 import {
   addressKey,
-  forgetAttempts,
-  providerPasswordLimit,
-  type RateLimit,
   SIGN_IN_PER_ACCOUNT,
   SIGN_IN_PER_ACCOUNT_ADDRESS,
   SIGN_IN_PER_ADDRESS,
-  takeAttempt,
   takeAttempts,
 } from "./rate-limit.ts";
 import { configOf, findProvider, type ProviderRow } from "./sign-in-providers.ts";
@@ -135,29 +137,22 @@ async function check(
   const giveBack = async () => {
     for (const attempt of counted) await attempt.giveBack();
   };
-  const guesses: { limit: RateLimit; key: string }[] = [];
-  const guess = {
-    async at(person: string, most: number) {
-      const limit = providerPasswordLimit(most);
-      const key = JSON.stringify([row.id, person]);
-      try {
-        await takeAttempt(services, limit, key);
-      } catch (error) {
-        if (!(error instanceof NoviError) || error.code !== "rate-limited") throw error;
+  const guess: Guess = {
+    async at(person, most) {
+      const account = JSON.stringify([row.id, person]);
+      const pending = await takeGuess(services, account, most);
+      if (pending === null) {
         await noteSignInsPaused(
           services,
-          { limit, account: key, userId: () => personAt(services, row.id, person) },
+          { limit: GUESSES, account, userId: () => personAt(services, row.id, person) },
           request,
         );
-        return false;
       }
-      guesses.push({ limit, key });
-      return true;
+      return pending;
     },
   };
   try {
     const identity = await kind.authenticate(services, configOf(services, row), typed, guess);
-    for (const { limit, key } of guesses) await forgetAttempts(services, limit, key);
     return { identity, giveBack };
   } catch (error) {
     if (error instanceof SignInError && error.failure === "refused") {
@@ -165,8 +160,8 @@ async function check(
       const rounds = Math.max(1, Math.ceil(took / kind.refusalTakesMs));
       await wait(rounds * kind.refusalTakesMs - took);
     } else {
-      // Nothing was learned of the password, so nothing was guessed. What was counted against the
-      // person stays: it may have been sent before the connection broke.
+      // It was not refused for what was typed, so nothing was guessed. What is counted against the
+      // person the kind has said, by how the password was answered.
       await giveBack();
     }
     throw error;
