@@ -309,8 +309,12 @@ see the database's own query error.
 
 ### Temporary storage for downloads
 
-A download ends at its row limit or before a row larger than 64 MB.
-Direct streams also end at their byte limit. A download built on a SQL
+A download ends at its row limit (`NOVI_DOWNLOAD_MAX_ROWS`) or before a
+row larger than 64 MB. Direct streams also end at their byte limit,
+1 GB. The last two are not settings. The file is then a valid file of
+the first rows, and Novi tells whoever downloaded it that there are more.
+Its run is recorded with what cut it in `query_executions.error_code`
+(`cut-rows`, `cut-bytes` or `cut-value`). A download built on a SQL
 question that needs a final column check waits in a private file in the
 server's system temporary directory (Node's `os.tmpdir()`, usually
 `$TMPDIR` or `/tmp` on Unix). This includes emailed CSVs. Novi removes

@@ -1,5 +1,6 @@
 import { runRoutes } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
+import { downloadOutcome } from "../access/downloads.ts";
 import type { Router } from "../http/router.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -155,6 +156,9 @@ export function registerPipeline(router: Router, services: Services): void {
       body.format,
       body,
     ),
+  );
+  router.route(runRoutes.downloadOutcome, async ({ subject, params }) =>
+    downloadOutcome(services.db, subject, params.id),
   );
   router.route(runRoutes.sql, async ({ subject, body, c }) =>
     statementOf(environment(subject, c.req.raw.signal), body.query),

@@ -22,6 +22,7 @@ import {
   type BaseType,
   baseTypeSchema,
   type ColumnDecoding,
+  type DownloadCut,
   type Expr,
   isNoviError,
   type Json,
@@ -94,7 +95,13 @@ import {
   type StoredColumns,
   withReservations,
 } from "../db/result-columns.ts";
-import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
+import {
+  CUT_CODES,
+  dataSources,
+  queryExecutionInputs,
+  queryExecutions,
+  questions,
+} from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject, UserSubject } from "../identity/subject.ts";
@@ -414,8 +421,9 @@ export interface RunContext {
   result: ResultSet | null;
   /** Names that must not be reassigned on the next run of this SQL revision. */
   retiredNames?: string[];
-  /** For a download: the rows written. */
+  /** For a download: the rows written, and the limit that ended them before the answer's last. */
   downloaded: number | null;
+  cut: DownloadCut | null;
   /**
    * What the run's statement read, by the engine's account, as last
    * reported (`RunOptions.reportRead`); null where the engine said nothing.
@@ -515,6 +523,7 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     fromCache: false,
     result: null,
     downloaded: null,
+    cut: null,
     read: null,
     recorded: false,
     error: null,
@@ -715,6 +724,8 @@ export interface DownloadColumn {
 
 /** A download under way: its statement is running, and its rows are read as they are written. */
 export interface OpenDownload {
+  /** The run's id, by which the person asks how the download ended (`access/downloads.ts`). */
+  id: string;
   /** Key after authorization and compilation, only for a sending's attachments. */
   attachmentKey?: string;
   columns: DownloadColumn[];
@@ -740,12 +751,13 @@ export interface OpenDownload {
    */
   release(): void;
   /**
-   * Ends the download, once: `error` when it failed or was stopped. Gives
-   * back what it holds (`release`, and a combined answer's memory, held
-   * until then, while its file is read) and records the run with the rows
-   * written.
+   * Ends the download, once: `error` when it failed or was stopped, `cut`
+   * when a limit ended its file before its answer's last row. Gives back
+   * what it holds (`release`, and a combined answer's memory, held until
+   * then, while its file is read) and records the run with the rows
+   * written. Settles once that is recorded, or could not be.
    */
-  finish(rows: number, error?: unknown): Promise<void>;
+  finish(rows: number, error?: unknown, cut?: DownloadCut | null): Promise<void>;
 }
 
 /**
@@ -891,6 +903,7 @@ export async function openDownload(
     });
     let finished = false;
     return {
+      id: context.runId,
       columns,
       ...(attachmentKey ? { attachmentKey } : {}),
       maxRows: statement.maxRows,
@@ -900,10 +913,11 @@ export async function openDownload(
       deadline: context.deadline,
       stop: () => stopper.abort(),
       release: giveBack,
-      async finish(rows, error) {
+      async finish(rows, error, cut = null) {
         if (finished) return;
         finished = true;
         context.downloaded = rows;
+        context.cut = cut;
         if (error !== undefined) context.error = await publicError(context, error);
         giveBack();
         letGo();
@@ -2298,6 +2312,7 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
     fromCache: false,
     result: null,
     downloaded: null,
+    cut: null,
     read: null,
     recorded: false,
     error: null,
@@ -2912,7 +2927,7 @@ function nativeColumns(collected: Collected, context: RunContext): ResultColumn[
 /**
  * Writes the run's `query_executions` row: who, what kind of run, the
  * question and dashboard, how long, how many rows, from the cache or not,
- * and the error code. Never parameters, and never the statement: only a
+ * and the error code, or what cut a download's file. Never parameters, and never the statement: only a
  * digest of its text, which holds placeholders rather than values. Then
  * remembers a saved native question's columns from a good run.
  *
@@ -2941,7 +2956,7 @@ async function record(context: RunContext): Promise<void> {
       durationMs: Math.round(performance.now() - context.began),
       rowCount: context.result?.rowCount ?? context.downloaded,
       cacheHit: context.cacheHit,
-      errorCode: context.error?.code ?? null,
+      errorCode: context.error?.code ?? (context.cut === null ? null : CUT_CODES[context.cut]),
       readingId: context.reading?.id ?? null,
       publicLinkId: context.env.scope.checker.link?.id,
       publicationId: context.env.scope.checker.link?.publicationId,
