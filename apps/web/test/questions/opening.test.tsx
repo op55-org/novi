@@ -10,7 +10,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiQuery, fetchTables, tableKey } from "../../src/api/index.ts";
+import { apiQuery, tableKey, tableQuery } from "../../src/api/index.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
@@ -29,6 +29,8 @@ import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  // The tables used last, which the list of data would read before a test does.
+  localStorage.clear();
 });
 
 const ID = "0193b000-0000-7000-8000-00000000be01";
@@ -72,7 +74,8 @@ const READS = [
     what: "the table",
     method: "POST",
     path: /\/tables\/fields$/,
-    ask: (client: QueryClient): Promise<unknown> => fetchTables(client, [ORDERS_AT]),
+    ask: (client: QueryClient): Promise<unknown> =>
+      client.fetchQuery({ ...tableQuery(client, ORDERS_AT), staleTime: 0 }),
   },
   {
     what: "the settings",
