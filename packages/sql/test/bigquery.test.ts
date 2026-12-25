@@ -466,9 +466,9 @@ describe("what BigQuery's statements come to, on a stand-in", () => {
       expect(support.has(fn, "string")).toBe(true);
       expect(support.has(fn, "json")).toBe(false);
       for (const databaseType of ["JSON", "ARRAY<INT64>", "STRUCT<a INT64>"]) {
-        expect(() =>
-          compiled([["x", { baseType: "json", databaseType }]], summary(fn)),
-        ).toThrow(/cannot compute .* of JSON, lists, or records\.$/);
+        expect(() => compiled([["x", { baseType: "json", databaseType }]], summary(fn))).toThrow(
+          /cannot compute .* of JSON, lists, or records\.$/,
+        );
       }
     }
     expect(compiled([["x", { baseType: "json" }]], summary("count")).text).toContain("COUNT(");

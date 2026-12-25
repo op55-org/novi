@@ -217,9 +217,7 @@ export class JobRun {
       textOf(projectId)?.toLowerCase() !== project.toLowerCase() ||
       textOf(jobId) !== id ||
       (where !== undefined && !isLocation(where)) ||
-      (where !== undefined &&
-        here !== undefined &&
-        where.toLowerCase() !== here.toLowerCase())
+      (where !== undefined && here !== undefined && where.toLowerCase() !== here.toLowerCase())
     ) {
       throw new UnreadableAnswer("The answer is about another job.");
     }

@@ -44,13 +44,7 @@ import { type FailureContext, ServiceError, sourceFailure, statementFailure } fr
 import { API_HOST, isApiHost } from "./hosts.ts";
 import { isLocation, JobRun, jobReference } from "./job.ts";
 import { type JsonObject, objectOf, UnreadableAnswer } from "./json.ts";
-import {
-  closedError,
-  type Lane,
-  pathOf,
-  pause,
-  Rest,
-} from "./rest.ts";
+import { closedError, type Lane, pathOf, pause, Rest } from "./rest.ts";
 import { ResultPages } from "./results.ts";
 import { type Dataset, datasetOf, schemaName } from "./tables.ts";
 import { baseTypeOf, type Field, queryParameters, readFields, readRow } from "./types.ts";
@@ -69,11 +63,6 @@ import { baseTypeOf, type Field, queryParameters, readFields, readRow } from "./
  */
 
 const ROWS_PER_BATCH = 2000;
-/** How long BigQuery may keep the first request open for a statement that ends soon, in milliseconds. */
-const FIRST_ANSWER_MS = 1000;
-/** The waits between asking whether a statement ended: the first, and the longest they grow to. */
-const FIRST_POLL_MS = 250;
-const LONGEST_POLL_MS = 3000;
 /** The JSON around each value of a row (`{"v":""},`), which no limit on values counts. */
 const CELL_BYTES = 12;
 /** How long closing waits for the statements it stopped, in milliseconds. */

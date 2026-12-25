@@ -136,10 +136,7 @@ const FEATURED: Record<string, readonly string[]> = {
 };
 
 /** A column's operators, the featured ones first. */
-function orderedOperators(
-  type: BaseType,
-  supports: FunctionSupport | undefined,
-): OperatorChoice[] {
+function orderedOperators(type: BaseType, supports: FunctionSupport | undefined): OperatorChoice[] {
   const choices = operatorsFor(type, { supports });
   const featured = FEATURED[familyOf(type)] ?? [];
   const rank = (fn: string) => {

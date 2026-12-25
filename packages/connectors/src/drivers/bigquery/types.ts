@@ -231,7 +231,7 @@ function scalarOf(value: unknown, type: string): DriverValue {
 }
 
 /** A cell's value: every cell says one, a missing value as null. */
-function valueOf(cell: unknown): unknown {
+function cellValue(cell: unknown): unknown {
   const { v } = objectOf(cell);
   if (v === undefined) throw new UnreadableAnswer("A cell says no value.");
   return v;
@@ -243,7 +243,7 @@ function cellsOf(row: unknown, fields: readonly Field[]): unknown[] {
   if (cells.length !== fields.length) {
     throw new UnreadableAnswer("A row does not have the columns its result does.");
   }
-  return cells.map(valueOf);
+  return cells.map(cellValue);
 }
 
 /**
@@ -255,7 +255,7 @@ function jsonOf(value: unknown, field: Field): string {
   if (field.repeated) {
     const one = { ...field, repeated: false };
     return `[${listOf(value)
-      .map((item) => jsonOf(valueOf(item), one))
+      .map((item) => jsonOf(cellValue(item), one))
       .join(",")}]`;
   }
   if (value === null) return "null";

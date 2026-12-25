@@ -123,10 +123,7 @@ export class ResultPages {
   #check(around: JsonObject, whole: boolean): void {
     this.#job.check(around, whole);
     if (listOf(around.rows).length > 0) throw new UnreadableAnswer("The rows are out of place.");
-    if (
-      around.schema !== undefined &&
-      JSON.stringify(readFields(around.schema)) !== this.#shape
-    ) {
+    if (around.schema !== undefined && JSON.stringify(readFields(around.schema)) !== this.#shape) {
       throw new UnreadableAnswer("A page has other columns than the first.");
     }
     const total = countOf(around.totalRows);

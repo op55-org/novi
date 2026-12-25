@@ -583,7 +583,9 @@ describe("signing in", () => {
     expect(claims(wider).scope).toBe("https://www.googleapis.com/auth/bigquery");
     // The key's text is never sent, only what it signed.
     expect(reading?.body).not.toMatch(/PRIVATE|private/);
-    const wide = new Set(service.seen.filter((seen) => isStart(seen) || isCancel(seen)).map(carriedBy));
+    const wide = new Set(
+      service.seen.filter((seen) => isStart(seen) || isCancel(seen)).map(carriedBy),
+    );
     const narrow = new Set(service.seen.filter((seen) => seen.method === "GET").map(carriedBy));
     expect([wide.size, narrow.size, new Set([...wide, ...narrow]).size]).toEqual([1, 1, 2]);
   });
@@ -851,7 +853,9 @@ describe("a statement", () => {
     service.answers("SELECT wide", { ...numbers(1), bytesBilled: 3 * 2 ** 40 });
     const error = await failure(read(connection, "SELECT wide"));
     expect(error.code).toBe("query-failed");
-    expect(error.message).toMatch(/^BigQuery estimates that this question reads up to 3 TB, and one statement may read 1 GB here\./);
+    expect(error.message).toMatch(
+      /^BigQuery estimates that this question reads up to 3 TB, and one statement may read 1 GB here\./,
+    );
     expect(error.details).toMatchObject({
       exhausted: true,
       databaseCode: "bytesBilledLimitExceeded",
@@ -1813,7 +1817,9 @@ describe("what BigQuery refuses", () => {
     ];
     // When its job ends, or before there is one; only a job that runs is stopped.
     const asked = cases.flatMap((each) =>
-      each[1] === "stopped" ? [[each, false] as const] : [[each, false] as const, [each, true] as const],
+      each[1] === "stopped"
+        ? [[each, false] as const]
+        : [[each, false] as const, [each, true] as const],
     );
     for (const [[status, reason, message, code, words], atStart] of asked) {
       service.answers("SELECT wrong", {

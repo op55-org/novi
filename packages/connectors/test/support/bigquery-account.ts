@@ -84,7 +84,8 @@ export function openAccount({ key, location, standIn }: TestAccountOptions): Tes
     });
     const job = textOf(objectOf(answer.jobReference).jobId);
     const more = (query: Record<string, string>) => {
-      if (job === undefined) throw new Error("BigQuery named no job for a statement of the tests'.");
+      if (job === undefined)
+        throw new Error("BigQuery named no job for a statement of the tests'.");
       return rest.json("statements", {
         method: "GET",
         path: pathOf("projects", project, "queries", job),

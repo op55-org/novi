@@ -320,9 +320,7 @@ function datasetIn(item: JsonObject, project: string): string {
 
 /** Whether BigQuery refused a request for `reason`. */
 const refusedAs = (error: unknown, reason: string): boolean =>
-  error instanceof Failed &&
-  error.why instanceof ServiceError &&
-  error.why.reason === reason;
+  error instanceof Failed && error.why instanceof ServiceError && error.why.reason === reason;
 
 /** The datasets in the order of their schemas' names, as a listing goes and is gone on with. */
 const inOrder = (places: ReadonlyMap<string, Dataset>): Dataset[] =>

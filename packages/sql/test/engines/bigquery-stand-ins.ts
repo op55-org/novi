@@ -39,7 +39,10 @@ const onDuckdb = (text: string): string =>
   text
     .replace(/`([^`]*)`/g, '"$1"')
     .replace(/@p(\d+)/g, "$$$1")
-    .replace(/ARRAY_AGG\((.*?) IGNORE NULLS ORDER BY \1\)/gs, "(LIST($1 ORDER BY $1) FILTER (WHERE $1 IS NOT NULL))")
+    .replace(
+      /ARRAY_AGG\((.*?) IGNORE NULLS ORDER BY \1\)/gs,
+      "(LIST($1 ORDER BY $1) FILTER (WHERE $1 IS NOT NULL))",
+    )
     .replaceAll("[SAFE_OFFSET(", "[1 + (")
     .replace(/(DATETIME_TRUNC\(.*?), (MINUTE)\)/gs, "$1, '$2')")
     .replace(/\b(?:DATETIME|TIMESTAMP)\(/g, "utc_local(")

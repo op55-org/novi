@@ -26,5 +26,4 @@ const OTHER_API_HOSTS =
   /^bigquery\.(?:[a-z]{2,12}-){1,2}[a-z]{2,12}\d{1,2}\.rep\.googleapis\.com$|^bigquery-[a-z0-9]{1,20}\.p\.googleapis\.com$/;
 
 /** Whether `host` is one BigQuery's API answers at. */
-export const isApiHost = (host: string): boolean =>
-  host === API_HOST || OTHER_API_HOSTS.test(host);
+export const isApiHost = (host: string): boolean => host === API_HOST || OTHER_API_HOSTS.test(host);

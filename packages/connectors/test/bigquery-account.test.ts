@@ -109,9 +109,7 @@ describe("the live tests' statements", () => {
     service.answers("SELECT 1", { schema: [{ name: "n", type: "INT64" }], rows: [["1"]] });
     const key = service.key({ token_uri: "https://storage.googleapis.com/elsewhere" });
     await open({ key }).run("SELECT 1");
-    expect(new Set(asked)).toEqual(
-      new Set(["oauth2.googleapis.com", "bigquery.googleapis.com"]),
-    );
+    expect(new Set(asked)).toEqual(new Set(["oauth2.googleapis.com", "bigquery.googleapis.com"]));
     for (const host of ["oauth2.googleapis.com", "bigquery.googleapis.com"]) {
       service.next((seen) => seen.host === host, {
         status: 307,
