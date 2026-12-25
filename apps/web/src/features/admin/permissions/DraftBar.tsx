@@ -115,12 +115,12 @@ export function DraftBar({
         onKeepMine={onKeepMine}
       />
       <LeaveGuard
-        unsaved={() => dirty}
-        // Another tab of the same screen keeps the changes; a save under way is let finish.
+        // A save under way is let finish, unasked.
+        unsaved={() => dirty && !saving}
+        // Another tab of the same screen keeps the changes.
         lets={({ current, next }) =>
-          saving ||
-          (current.pathname === next.pathname &&
-            JSON.stringify(current.search) === JSON.stringify(next.search))
+          current.pathname === next.pathname &&
+          JSON.stringify(current.search) === JSON.stringify(next.search)
         }
         description={t("Your changes to {subject} will be lost.", { subject })}
       />
