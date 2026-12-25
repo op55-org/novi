@@ -57,12 +57,11 @@ describe("a failing statement", () => {
     const value = sentinel();
     // The table refuses the row, as a constraint a request got past would.
     await server.services.db.execute(
-      sql`alter table groups add constraint refused check (description <> ${sql.raw(`'${value}'`)})`,
+      sql`alter table groups add constraint refused check (description is null) not valid`,
     );
-    const result = await admin.call(groupRoutes.create, {
-      body: { name: "Sentinels", description: value },
-    });
-    await server.services.db.execute(sql`alter table groups drop constraint refused`);
+    const result = await admin
+      .call(groupRoutes.create, { body: { name: "Sentinels", description: value } })
+      .finally(() => server.services.db.execute(sql`alter table groups drop constraint refused`));
     expect(result.status).toBe(500);
     expect(JSON.stringify(result.body)).not.toContain(value);
     const log = JSON.stringify(server.logs.lines);
