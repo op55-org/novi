@@ -965,7 +965,7 @@
               "key": "routedHosts",
               "kind": "text",
               "label": "Hosts this server may send the connection on to",
-              "placeholder": "replica.example.com",
+              "placeholder": "replica.example.com or .example.com",
               "multiline": true,
               "advanced": true
             },
