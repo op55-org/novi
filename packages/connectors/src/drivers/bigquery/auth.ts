@@ -1,5 +1,6 @@
 import { createPrivateKey, type KeyObject, sign } from "node:crypto";
 import { invalidSetting, unavailable } from "../../errors.ts";
+import { TOKEN_AUDIENCE } from "./hosts.ts";
 import { countOf, type JsonObject, objectOf, textOf } from "./json.ts";
 
 /**
@@ -7,7 +8,8 @@ import { countOf, type JsonObject, objectOf, textOf } from "./json.ts";
  * Google's "Using OAuth 2.0 for Server to Server Applications" gives it): a
  * token request signed with the account's private key is exchanged for an
  * access token of an hour. The key is read from the connection form and
- * never from a file or the environment, and tokens live in memory only.
+ * never from a file or the environment, and tokens live in memory only. The
+ * address a key gives for tokens (`token_uri`) is not read: Google has one.
  */
 
 /** What a token may do, by the scope Google grants it. */
@@ -28,9 +30,6 @@ const TOKEN_SECONDS = 3600;
 /** A token this near its end is replaced before it is used, in milliseconds. */
 const EARLY_MS = 5 * 60_000;
 
-/** The hosts a token may be asked of. A key's own address is kept to Google's, since it receives a signed request. */
-const TOKEN_HOST = /^(?:[a-z0-9-]+\.)*googleapis\.com$|^accounts\.google\.com$/;
-
 /** The parts of a service account's key Novi reads. */
 export interface ServiceAccount {
   email: string;
@@ -38,8 +37,6 @@ export interface ServiceAccount {
   keyId: string | undefined;
   /** The project the account belongs to, where the key says it. */
   project: string | undefined;
-  /** Where tokens are asked for. */
-  token: { host: string; path: string };
   /** What must never be shown: the key's own text, line by line and whole. */
   secrets: readonly string[];
 }
@@ -76,7 +73,6 @@ export function readServiceAccount(text: string): ServiceAccount {
     privateKey: readPrivateKey(pem),
     keyId: textOf(key.private_key_id),
     project: textOf(key.project_id),
-    token: readTokenAddress(textOf(key.token_uri) ?? "https://oauth2.googleapis.com/token"),
     // A key's last line may be a few characters, which are no secret and might be part of any word.
     secrets: [
       pem,
@@ -102,28 +98,6 @@ function readPrivateKey(pem: string): KeyObject {
   return key;
 }
 
-function readTokenAddress(address: string): ServiceAccount["token"] {
-  let url: URL | undefined;
-  try {
-    url = new URL(address);
-  } catch {
-    // Refused below.
-  }
-  if (
-    url === undefined ||
-    url.protocol !== "https:" ||
-    url.port !== "" ||
-    url.username !== "" ||
-    url.password !== "" ||
-    !TOKEN_HOST.test(url.hostname)
-  ) {
-    throw invalidSetting(
-      "The address this key signs in at (token_uri) is not one of Google's, so Novi does not send a signed request there. Paste the JSON file as Google gave it.",
-    );
-  }
-  return { host: url.hostname, path: `${url.pathname}${url.search}` };
-}
-
 /** The signed request for a token of `scope`: a JWT the account asserts of itself. */
 function assertion(account: ServiceAccount, scope: Scope, now: number): string {
   const seconds = Math.floor(now / 1000);
@@ -136,7 +110,7 @@ function assertion(account: ServiceAccount, scope: Scope, now: number): string {
   const claims = {
     iss: account.email,
     scope: SCOPES[scope],
-    aud: `https://${account.token.host}${account.token.path}`,
+    aud: TOKEN_AUDIENCE,
     iat: seconds,
     exp: seconds + TOKEN_SECONDS,
   };

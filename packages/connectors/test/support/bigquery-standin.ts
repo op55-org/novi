@@ -391,7 +391,7 @@ export class BigqueryStandIn {
     const now = Date.now() / 1000;
     if (iss !== key.client_email)
       return refuse("invalid_grant", "Invalid grant: account not found");
-    if (aud !== key.token_uri)
+    if (aud !== "https://oauth2.googleapis.com/token")
       return refuse("invalid_grant", "Invalid JWT: Failed audience check.");
     if (
       typeof iat !== "number" ||

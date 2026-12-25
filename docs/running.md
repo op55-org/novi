@@ -953,7 +953,7 @@ Novi speaks its REST API as a service account, by the account's key.
 | Other projects to read (advanced) | | Projects whose datasets are listed beside the first one's, one a line (`bigquery-public-data`). Their datasets are shown as `project.dataset`. |
 | Dataset of tables named without one (advanced) | | Where a question in SQL finds `orders` when it does not say `sales.orders`. A dataset, or `project.dataset`. |
 | Location (advanced) | Chosen by BigQuery | Where statements run: `EU`, `US`, or a region such as `europe-west3`. BigQuery otherwise runs each where its tables are kept. With one set, only the datasets kept there are listed. |
-| API host (advanced) | `bigquery.googleapis.com` | Another of Google's: a region's (`bigquery.europe-west3.rep.googleapis.com`), so that queries are answered within it, or a private endpoint's. Only hosts under `googleapis.com` are taken, since the account's token goes there. |
+| API host (advanced) | `bigquery.googleapis.com` | Another of BigQuery's own: a region's (`bigquery.europe-west3.rep.googleapis.com`), so that queries are answered within it, or a Private Service Connect endpoint's (`bigquery-myendpoint.p.googleapis.com`). The account's token goes there, so no other host is taken, Google's others included. |
 | Connections at most (advanced) | 5 | How many statements each Novi server runs on BigQuery at once. |
 
 **An account that can only read.** Give Novi an account nothing else uses:
@@ -1004,7 +1004,7 @@ limits hosts adds to `NOVI_ALLOWED_HOSTS`
 
 | Host | For |
 | --- | --- |
-| `oauth2.googleapis.com` | Signing in: exchanging the key for a token that lasts an hour. |
+| `oauth2.googleapis.com` | Signing in: exchanging the key for a token that lasts an hour. The address in the key (`token_uri`) is not used. |
 | `bigquery.googleapis.com`, or the API host set above | Everything else. |
 
 Certificates are always verified. A proxy that opens encrypted connections

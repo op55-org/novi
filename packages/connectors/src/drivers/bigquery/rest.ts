@@ -15,6 +15,7 @@ import { retryAfterSeconds } from "../../synced/fetch.ts";
 import type { ConnectContext } from "../../types.ts";
 import { type Scope, type ServiceAccount, type TokenAnswer, Tokens, tokenRequest } from "./auth.ts";
 import { isBusy, readRefusal, ServiceError } from "./failures.ts";
+import { TOKEN_HOST, TOKEN_PATH } from "./hosts.ts";
 import { type JsonObject, objectOf } from "./json.ts";
 import { SaidBack, UnreadableAnswer } from "./rows.ts";
 import { SILENCE_MS, StalledAnswer, whileItComes } from "./silence.ts";
@@ -50,7 +51,7 @@ export type Lane = "statements" | "control" | "catalog";
 
 export interface RestSettings {
   account: ServiceAccount;
-  /** The API's host: `bigquery.googleapis.com`, or a region's or a private one of Google's. */
+  /** The API's host, one that is (`isApiHost`). */
   host: string;
   /** Statements at once, each with a connection. */
   size: number;
@@ -216,9 +217,9 @@ export class Rest {
       try {
         const answer = await this.#exchange({
           agent: this.#agents.control,
-          host: account.token.host,
+          host: TOKEN_HOST,
           method: "POST",
-          path: account.token.path,
+          path: TOKEN_PATH,
           headers: { Accept: "application/json" },
           body: {
             type: "application/x-www-form-urlencoded",

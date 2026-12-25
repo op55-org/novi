@@ -45,6 +45,7 @@ import {
 } from "../../types.ts";
 import { readServiceAccount, type ServiceAccount } from "./auth.ts";
 import { type FailureContext, ServiceError, sourceFailure, statementFailure } from "./failures.ts";
+import { API_HOST, isApiHost } from "./hosts.ts";
 import { countOf, type JsonObject, listOf, objectOf, textOf } from "./json.ts";
 import {
   type ApiRequest,
@@ -89,8 +90,6 @@ const NAMES_PER_PAGE = "1000";
 /** The time limit of the statement that tests a connection, in milliseconds. */
 const TEST_LIMIT_MS = 30_000;
 const GIGABYTE = 2 ** 30;
-
-const HOST = "bigquery.googleapis.com";
 
 /** The connection form. What its settings mean is in "Connecting data sources" in docs/running.md. */
 const FORM: FormSpec = {
@@ -149,7 +148,7 @@ const FORM: FormSpec = {
           key: "endpoint",
           kind: "text",
           label: "API host",
-          default: HOST,
+          default: API_HOST,
           advanced: true,
         },
         {
@@ -210,11 +209,11 @@ function readSettings(config: FormValue): Settings {
   if (project === undefined) {
     throw invalidSetting("Enter the project to run in: this key does not say its own.");
   }
-  const host = textSetting(config, "endpoint")?.toLowerCase() ?? HOST;
+  const host = textSetting(config, "endpoint")?.toLowerCase() ?? API_HOST;
   // The account's token goes there with every request.
-  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.googleapis\.com$/.test(host)) {
+  if (!isApiHost(host)) {
     throw invalidSetting(
-      `The API host must be one of Google's, such as ${HOST} or bigquery.europe-west3.rep.googleapis.com.`,
+      `The API host must be one of BigQuery's: ${API_HOST}, a region's such as bigquery.europe-west3.rep.googleapis.com, or a Private Service Connect endpoint's such as bigquery-myendpoint.p.googleapis.com.`,
     );
   }
   const location = textSetting(config, "location");

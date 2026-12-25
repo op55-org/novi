@@ -138,6 +138,7 @@ async function eventually(check: () => boolean, ms = 5000): Promise<void> {
   }
 }
 
+const whole = (seen: Seen) => `${seen.host}${seen.path}`;
 const isQuery = (seen: Seen) => seen.method === "POST" && seen.path === QUERIES;
 const isPage = (seen: Seen) => seen.method === "GET" && seen.path.startsWith(`${QUERIES}/`);
 const numbers = (count: number): Answer => ({
@@ -383,10 +384,6 @@ describe("a service account's key", () => {
       [service.key({ private_key: secret }), /cannot be read/],
       [service.key({ client_email: undefined }), /not a service account's key/],
       [service.key({ universe_domain: "example.goog" }), /sovereign/],
-      [service.key({ token_uri: `https://${secret}.example.com/token` }), /not one of Google's/],
-      [service.key({ token_uri: "http://oauth2.googleapis.com/token" }), /not one of Google's/],
-      [service.key({ token_uri: "https://oauth2.googleapis.com.evil.com/t" }), /not one of/],
-      [service.key({ token_uri: "https://oauth2.googleapis.com:8443/token" }), /not one of/],
     ];
     for (const [text, message] of cases) {
       const error = refusal(text);
@@ -415,9 +412,25 @@ describe("the connection form", () => {
       [{ key: "" }, /Paste the service account's key/],
       [{ project: "My Project" }, /not a project's id/],
       [{ projects: "fine-project\nnot one" }, /not a project's id/],
-      [{ endpoint: "bigquery.example.com" }, /one of Google's/],
-      [{ endpoint: "googleapis.com.evil.com" }, /one of Google's/],
-      [{ endpoint: "127.0.0.1" }, /one of Google's/],
+      // An address that is not Google's, and hosts of Google's that are not BigQuery's API.
+      ...[
+        "bigquery.example.com",
+        "googleapis.com.evil.com",
+        "bigquery.googleapis.com.evil.com",
+        "127.0.0.1",
+        "googleapis.com",
+        "storage.googleapis.com",
+        "oauth2.googleapis.com",
+        "bigquerystorage.googleapis.com",
+        "storage.europe-west3.rep.googleapis.com",
+        "bigquery.evil.rep.googleapis.com",
+        "bigquery.europe-west3.googleapis.com",
+        "storage-xyz.p.googleapis.com",
+        "bigquery-xyz.evil.p.googleapis.com",
+        "bigquery.googleapis.com/bigquery",
+        "bigquery.googleapis.com:8443",
+        "user@bigquery.googleapis.com",
+      ].map((endpoint): [Record<string, string>, RegExp] => [{ endpoint }, /one of BigQuery's/]),
       [{ location: "the moon" }, /location/],
       [{ dataset: "my sales" }, /not a dataset's name/],
       [{ maxGigabytes: 0 }, /Most|most/],
@@ -601,9 +614,37 @@ describe("the hosts it reaches", () => {
   });
 
   it("are a region's or a private one where the form says so", async () => {
-    const endpoint = "bigquery.europe-west3.rep.googleapis.com";
-    await (await connect({ endpoint })).test();
-    expect(new Set(asked)).toEqual(new Set([SIGN_IN, endpoint]));
+    for (const endpoint of [
+      "bigquery.europe-west3.rep.googleapis.com",
+      "bigquery.northamerica-northeast1.rep.googleapis.com",
+      "bigquery-xyz1.p.googleapis.com",
+    ]) {
+      asked = [];
+      await (await connect({ endpoint })).test();
+      expect(new Set(asked)).toEqual(new Set([SIGN_IN, endpoint]));
+    }
+  });
+
+  it("are not the one a key names for its tokens", async () => {
+    for (const token_uri of [
+      "https://storage.googleapis.com/a-path?x=1",
+      "https://accounts.google.com/o/oauth2/token",
+      "https://169.254.169.254/token",
+      "http://oauth2.googleapis.com/token",
+      "https://oauth2.googleapis.com.evil.com/token",
+      "not an address",
+      undefined,
+    ]) {
+      asked = [];
+      service.seen.length = 0;
+      const connection = await connect({ key: service.key({ token_uri }) });
+      // The stand-in takes a signed request for its own address alone.
+      await connection.test();
+      expect(new Set(asked)).toEqual(new Set([SIGN_IN, BIGQUERY]));
+      expect(service.seen.filter((seen) => seen.body.includes("assertion=")).map(whole)).toEqual([
+        `${SIGN_IN}/token`,
+      ]);
+    }
   });
 
   it("are not another that an answer sends it to", async () => {
