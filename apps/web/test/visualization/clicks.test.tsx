@@ -68,7 +68,7 @@ describe("the click contract", () => {
     ]);
   });
 
-  it("a density's cell: a bin of each of its two numbers", async () => {
+  it("a density's cell: a bin of each of its two numbers, and its count", async () => {
     const { container, clicks } = await drawn("orders-by-total-discount", "density");
     figureOf(container).focus();
     await userEvent.setup().keyboard("{ArrowRight}{Enter}");
@@ -77,24 +77,32 @@ describe("the click contract", () => {
     expect(cell?.values).toEqual([
       { column: "total_bins", from: expect.any(Number), to: expect.any(Number) },
       { column: "discount_bins", from: expect.any(Number), to: expect.any(Number) },
+      { column: "count", value: expect.any(Number) },
     ]);
-    const widths = cell?.values.map((value) =>
-      "from" in value ? Number(value.to) - Number(value.from) : undefined,
+    const widths = cell?.values.flatMap((value) =>
+      "from" in value ? [Number(value.to) - Number(value.from)] : [],
     );
     expect(widths).toEqual([20, 4]);
   });
 
-  it("a network's items: the ends of a link, or the end a thing is", async () => {
+  it("a network's items: the ends of a link, or the end a thing is in all of its links", async () => {
     const { container, clicks } = await drawn("items-between-shops", "network");
     figureOf(container).focus();
     const user = userEvent.setup();
-    // Through everything drawn: nine shops and fifteen links.
-    for (let step = 0; step < 24; step++) await user.keyboard("{ArrowRight}{Enter}");
-    const named = clicks().map((click) => click.values.map((value) => value.column).join(" "));
-    expect(named).toHaveLength(24);
-    expect(new Set(named)).toEqual(
-      new Set(["from_shop", "to_shop", "from_shop to_shop sum_items"]),
+    // Past everything drawn: ten shops and fifteen links.
+    for (let step = 0; step < 26; step++) await user.keyboard("{ArrowRight}{Enter}");
+    const heard = new Map(
+      clicks().map(({ values }) => [
+        JSON.stringify(values),
+        values.map(({ column }) => column).join(" "),
+      ]),
     );
+    // Six shops send items and receive some: no filter says those links, and a click says nothing.
+    expect([...heard.values()].sort()).toEqual([
+      ...Array.from({ length: 15 }, () => "from_shop to_shop sum_items"),
+      "to_shop",
+      ...Array.from({ length: 3 }, () => "to_shop sum_items"),
+    ]);
   });
 
   it("a brush across a time axis: one range, once the keys let go", async () => {
