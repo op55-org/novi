@@ -443,6 +443,45 @@ describe("clickedValues", () => {
     ).toEqual([]);
   });
 
+  it("says the rows of no groups a part adds by their numbers, where a row beside them is left out", async () => {
+    const rows = (...amounts: [string, number | null][]) =>
+      fixtures.makeResult(
+        [
+          { name: "region", baseType: "string", kind: "raw" },
+          { name: "amount", baseType: "float", kind: "raw", role: "measure" },
+        ],
+        amounts,
+      );
+    const clicked = async (result: ReturnType<typeof rows>) => {
+      const drawing = chart((await draw("pie", result)).drawing);
+      const mark = drawing.marks.pie;
+      if (!mark) throw new Error("no slices");
+      const positions = Array.from({ length: mark.table.length }, (_, row) => row).filter(
+        (row) => mark.table.value("region", row) === "Retail",
+      );
+      const click = itemClick(mark.table, { markId: "pie", positions, groups: [] });
+      return clickedValues(click, { result, drawing });
+    };
+    const retail = { column: "region", value: "Retail" };
+    const number = (...values: number[]) => ({
+      column: "amount",
+      of: values.map((value) => [{ column: "amount", value }]),
+    });
+    const others: [string, number][] = [
+      ["Retail", 4],
+      ["Corporate", 9],
+      ["Retail", 7],
+      ["Retail", 4],
+    ];
+    // One below zero is not drawn: the two 4s are said once.
+    expect(await clicked(rows(["Retail", -2], ...others))).toEqual([retail, number(4, 7)]);
+    // Every row of the name but one with no number, which adds none: the name says them.
+    expect(await clicked(rows(["Retail", null], ...others))).toEqual([retail]);
+    // Rows the database cut off may hold the same numbers.
+    const cut = { ...rows(["Retail", -2], ...others), truncated: true };
+    expect(await clicked(cut)).toEqual([retail, number()]);
+  });
+
   it("reads clicks on nothing that stands for values as nothing", async () => {
     const result = fixtures.revenueByCategory();
     const drawing = chart((await draw("bar", result)).drawing);

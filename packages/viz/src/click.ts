@@ -325,29 +325,61 @@ function numberOf(
     (!grouped || groupOf(first).every((value) => says.has(JSON.stringify(value))))
   )
     return one;
-  const whole = !truncated && holdsNoOther(result, values, rows, named);
+  const others = othersHolding(result, values, rows, named);
+  const whole = !truncated && others.length === 0;
   if (!grouped && whole) return undefined;
   return {
     ...(one !== undefined && "value" in one ? one : { column: measure.name }),
-    // Two rows of one group are that group, once.
     of:
-      grouped && rows.length <= MOST_GROUPS
-        ? [...new Map(rows.map(groupOf).map((group) => [JSON.stringify(group), group])).values()]
-        : [],
+      rows.length > MOST_GROUPS
+        ? []
+        : grouped
+          ? // Two rows of one group are that group, once.
+            [...new Map(rows.map(groupOf).map((one) => [JSON.stringify(one), one])).values()]
+          : truncated
+            ? []
+            : ownNumbers(measure, values, rows, others, result.timeZone),
     ...(whole ? { whole: true as const } : {}),
   };
 }
 
 /**
- * Whether no other row of the result holds what a click names: none but
- * those with no number, which a sum passes over as well.
+ * What tells rows of no groups from the others that hold what a click
+ * names: the numbers they hold, each once. None where one of the others
+ * holds one of them too.
  */
-function holdsNoOther(
+function ownNumbers(
+  measure: ResultColumn,
+  values: ColumnData,
+  rows: readonly number[],
+  others: readonly number[],
+  timeZone: string,
+): ClickedGrouping[][] {
+  const numbers = (of: readonly number[]) =>
+    new Map(
+      of.flatMap((row) => {
+        const number = fromValue(measure, valueAt(values, row), timeZone);
+        return "value" in number && number.value !== null
+          ? [[number.value, { column: measure.name, value: number.value }] as const]
+          : [];
+      }),
+    );
+  const own = numbers(rows);
+  return [...numbers(others).keys()].some((number) => own.has(number))
+    ? []
+    : [...own.values()].map((number) => [number]);
+}
+
+/**
+ * The other rows of the result that hold what a click names, but for those
+ * with no number, which a sum passes over as well.
+ */
+function othersHolding(
   result: DrawingContext["result"],
   values: ColumnData,
   rows: readonly number[],
   named: readonly ClickedValue[],
-): boolean {
+): number[] {
   const own = new Set(rows);
   const tests = named.flatMap((value) => {
     const index = result.columns.findIndex((column) => column.name === value.column);
@@ -355,11 +387,12 @@ function holdsNoOther(
     const data = result.data[index];
     return column && data ? [(row: number) => holds(value, column, valueAt(data, row))] : [];
   });
+  const others: number[] = [];
   for (let row = 0; row < result.rowCount; row++) {
     if (own.has(row) || valueAt(values, row) === null) continue;
-    if (tests.every((test) => test(row))) return false;
+    if (tests.every((test) => test(row))) others.push(row);
   }
-  return true;
+  return others;
 }
 
 /** Whether a value of a column is the one a click names, or lies in its range. */

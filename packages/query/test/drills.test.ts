@@ -639,6 +639,35 @@ describe("drills", () => {
       expect(kinds(rows, [range, { column: "total", of: [] }])).toEqual([]);
     });
 
+    it("show rows of no groups by the numbers they hold, where the click lists them", () => {
+      const paid = { column: "status", value: "paid" };
+      const number = (...values: (number | string)[]) => ({
+        column: "total",
+        of: values.map((value) => [{ column: "total", value }]),
+      });
+      const behind = (query: StructuredQuery, clicked: readonly ClickedValue[]) => {
+        const found = drills(query, clicked, metadata).find((drill) => drill.kind === "underlying");
+        if (found?.query) valid(found.query);
+        return found?.query?.stages;
+      };
+      const among = [
+        call("=", [col("status"), lit("paid")]),
+        call("in", [col("total"), lit(4), lit(7)]),
+      ];
+      // A filter by the value alone would show others.
+      expect(behind(ordersQuery(), [paid, number(4, 7)])).toEqual([{ filters: among }]);
+      // After a limit that chose the rows.
+      const first = ordersQuery({ orderBy: [{ by: col("id"), direction: "asc" }], limit: 10 });
+      expect(behind(first, [paid, number(4, 7)])).toEqual([...first.stages, { filters: among }]);
+      // One number, held by two rows; and a number of no value beside it.
+      expect(behind(first, [number(4)])?.at(-1)).toEqual({
+        filters: [call("=", [col("total"), lit(4)])],
+      });
+      // More of them than a question names.
+      const many = Array.from({ length: 101 }, (_, index) => index);
+      expect(behind(first, [paid, number(...many)])).toBeUndefined();
+    });
+
     it("keep to the rows the number counts by its own condition, wherever it is worked out", () => {
       const paid = call("=", [col("status"), lit("paid")]);
       const open = call("=", [col("status"), lit("open")]);

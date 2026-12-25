@@ -17,6 +17,7 @@ import {
   bucketEnd,
   bucketIsSpan,
   call,
+  col,
   isDateOnly,
   isTemporal,
   lit,
@@ -47,8 +48,9 @@ import { numberLiteral } from "./types.ts";
  *
  * A click on a number opens the rows that number counts, and no others: the
  * rows of the groups it is of (`ClickedValue`'s `of`), under the number's
- * own condition. Where a click does not say which rows they are, no drill
- * opens them.
+ * own condition. In a question of rows they are the rows holding the click's
+ * values and, where a chart leaves some of those out, one of the numbers it
+ * lists. Where a click does not say which rows they are, no drill opens them.
  */
 
 export type DrillKind = "filter" | "underlying" | "zoom" | "breakout";
@@ -154,24 +156,24 @@ function countedOf(clicks: readonly Click[]): Counted | undefined {
 /** Whether a click names a value or a range of its column, and not only the groups its number counts. */
 const names = ({ clicked }: Click): boolean => "value" in clicked || "from" in clicked;
 
-/** Whether a click on unsummarized rows says them all: its number, where it is of several, is of every one it names. */
-const saysRows = (clicks: readonly Click[]): boolean => {
-  const counted = countedOf(clicks);
-  return counted === undefined || counted.whole === true;
-};
-
 /**
  * Whether a click on unsummarized rows stands for rows no one filter by a
  * value says: a range (a bin a chart made of the rows' numbers), values of
- * several columns at once (a point of a scatter plot), or any value of
- * rows a limit chose, where a filter would let the limit choose others.
+ * several columns at once (a point of a scatter plot), any value of rows a
+ * limit chose, where a filter would let the limit choose others, or some
+ * of the rows holding its values, which its number tells from the others
+ * by theirs (`of`). Where it is of some of them and does not say which,
+ * nothing shows them.
  */
-function standsForRows(query: StructuredQuery, clicks: readonly Click[]): boolean {
-  if (clicks.length === 0 || clicks.some((click) => click.origin.kind !== "raw")) return false;
+function standsForRows(query: StructuredQuery, all: readonly Click[]): boolean {
+  const counted = countedOf(all);
+  if (all.some((click) => click.origin.kind !== "raw")) return false;
+  if (counted !== undefined && counted.whole !== true) return counted.of.length > 0;
+  const clicks = all.filter(names);
   return (
     clicks.length > 1 ||
     clicks.some((click) => !("value" in click.clicked)) ||
-    limited(query, clicks)
+    (clicks.length > 0 && limited(query, clicks))
   );
 }
 
@@ -275,8 +277,8 @@ export function drills(
       if (choices.length > 0)
         result.push({ kind: "breakout", label: "Split by…", options: choices });
     }
-  } else if (standsForRows(query, clicks) && saysRows(all)) {
-    const rows = clickedRows(query, clicks, timeZone);
+  } else if (standsForRows(query, all)) {
+    const rows = clickedRows(query, resolved, all, timeZone);
     if (rows && check(rows))
       result.push({ kind: "underlying", label: `See these ${sourceName(resolved)}`, query: rows });
   }
@@ -491,19 +493,15 @@ function conditions(
   asNamed = false,
 ): Expr[] | undefined {
   const exprs = clicks.map((click) =>
-    condition(
-      query,
-      click,
-      timeZone,
-      asNamed ? { type: "column", name: click.column.name } : undefined,
-    ),
+    condition(query, click, timeZone, asNamed ? col(click.column.name) : undefined),
   );
   return exprs.every((expr) => expr !== undefined) ? (exprs as Expr[]) : undefined;
 }
 
 /**
  * The rows a click on unsummarized rows stands for (`standsForRows`): the
- * question with each click's condition in the stage its column comes from.
+ * question with each click's condition in the stage its column comes from,
+ * and that of the numbers they hold where the click lists them.
  * Where a limit at or after that stage chooses among the rows, filtering
  * there would let it choose others; the conditions then go in a stage after
  * the last, on the columns as the result names them, so the rows are among
@@ -511,17 +509,40 @@ function conditions(
  */
 function clickedRows(
   query: StructuredQuery,
-  clicks: readonly Click[],
+  resolved: ResolvedQuery,
+  all: readonly Click[],
   timeZone: string,
 ): StructuredQuery | undefined {
+  const counted = countedOf(all);
+  const numbers =
+    counted === undefined || counted.whole === true
+      ? []
+      : counted.of.flatMap((row) => clicksOf(resolved, row));
+  const clicks = [...all.filter(names), ...numbers];
+  // The conditions of some of the clicks: each named value's, and one that a row holds one of the numbers.
+  const held = (own: readonly Click[], asNamed: boolean): Expr[] | undefined => {
+    const named = conditions(
+      query,
+      own.filter((click) => !numbers.includes(click)),
+      timeZone,
+      asNamed,
+    );
+    const listed = own.filter((click) => numbers.includes(click));
+    if (listed.length === 0) return named;
+    const among = oneOfGrouping(query, listed, timeZone, asNamed);
+    const [only] = among ?? [];
+    return named && only && among?.length === 1 ? [...named, only] : undefined;
+  };
   if (limited(query, clicks)) {
-    const filters = conditions(query, clicks, timeZone, true);
+    const filters = held(clicks, true);
     return filters ? { ...query, stages: [...query.stages, { filters }] } : undefined;
   }
   let next = query;
   for (const index of new Set(clicks.map((click) => click.origin.stage))) {
-    const own = clicks.filter((click) => click.origin.stage === index);
-    const filters = conditions(query, own, timeZone);
+    const filters = held(
+      clicks.filter((click) => click.origin.stage === index),
+      false,
+    );
     if (!filters) return undefined;
     next = withStage(next, index, narrowTo(next.stages[index] ?? {}, filters, timeZone));
   }
@@ -710,15 +731,19 @@ function amongGroups(
   ];
 }
 
-/** Conditions of which a row of any of several groups of one grouping meets one. */
+/**
+ * Conditions of which a row of any of several groups of one grouping meets
+ * one; with `asNamed`, on its column as the last stage outputs it.
+ */
 function oneOfGrouping(
   query: StructuredQuery,
   clicks: readonly Click[],
   timeZone: string,
+  asNamed = false,
 ): (Expr | undefined)[] | undefined {
   const valued = clicks.filter(({ clicked }) => "value" in clicked && clicked.value !== null);
   const [any] = valued;
-  const subject = any && originExpr(query, any.origin);
+  const subject = any && (asNamed ? col(any.column.name) : originExpr(query, any.origin));
   const constants = valued.map(({ clicked, column }) =>
     "value" in clicked ? valueConstant(clicked.value, column.baseType) : undefined,
   );
@@ -733,7 +758,9 @@ function oneOfGrouping(
             ? call("=", [subject, ...(constants as Expr[])])
             : call("in", [subject, ...(constants as Expr[])]),
         ]),
-    ...others.map((click) => condition(query, click, timeZone)),
+    ...others.map((click) =>
+      condition(query, click, timeZone, asNamed ? col(click.column.name) : undefined),
+    ),
   ];
 }
 

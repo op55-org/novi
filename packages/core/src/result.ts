@@ -252,7 +252,9 @@ export type ClickedGrouping = z.infer<typeof clickedGroupingSchema>;
 const countedGroups = {
   /**
    * The groups of the result the number is of, each by the values of its
-   * groupings: a day's hours, the two years an arrow goes between. Empty
+   * groupings: a day's hours, the two years an arrow goes between. In a
+   * question of rows, which has no groups, each number its rows hold, where
+   * a chart leaves out others that hold the click's other values. Empty
    * where what was clicked cannot say them.
    */
   of: z.array(z.array(clickedGroupingSchema)),

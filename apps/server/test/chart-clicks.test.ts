@@ -764,8 +764,8 @@ function clicksOf(
 /**
  * The rows a click selects: those of the drill that shows them; none where
  * it offers none. In a question of rows, a click of one value (a box, a
- * node) is said by its first filter, the rows holding the value: its
- * number, which may leave some of them out, opens none by itself.
+ * node) whose number is of every row holding it is said by its first
+ * filter, the rows holding the value.
  */
 function follow(query: StructuredQuery, values: readonly ClickedValue[]): number[] | undefined {
   if (values.length === 0) return [];
@@ -1302,6 +1302,27 @@ describe("the clicks at the edges", () => {
       for (const day of days) expect(day.got).toEqual(day.want);
     }
   });
+
+  // Retail's rows are of 0, -2, 4, and 7: no size draws -2, and a slice leaves out 0 too.
+  const seven = { filters: [call("!=", [col("id"), lit(5)])] };
+  const chosen = { ...seven, orderBy: [{ by: col("id"), direction: "asc" as const }], limit: 7 };
+  const parts: [string, StoredSettings, number[]][] = [
+    ["pie", { dimension: "region" }, [6, 8]],
+    ["treemap", { path: ["region"] }, [1, 6, 8]],
+    ["sunburst", { path: ["region"] }, [1, 6, 8]],
+  ];
+  for (const [type, settings, retail] of parts) {
+    for (const [name, query] of Object.entries({
+      "rows a limit chose": question(chosen),
+      rows: question(seven),
+    })) {
+      it(`${type} of ${name}: a part opens the rows it adds, and none it leaves out`, async () => {
+        const clicks = await followed(query, type, { ...settings, value: "amount" });
+        expect(clicks.map(({ want }) => want).sort()).toEqual([retail, [2, 3, 7]].sort());
+        for (const click of clicks) expect(click.got).toEqual(click.want);
+      });
+    }
+  }
 
   it("a waterfall's added total stands for no row, and names none", async () => {
     const clicks = await followed(byName, "waterfall", { closing: "added" });
