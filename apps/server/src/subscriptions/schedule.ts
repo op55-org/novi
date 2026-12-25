@@ -304,17 +304,20 @@ const NOTHING_UNSENT: Unsent = {
 
 /**
  * Ends subscriptions for good, because what they send or the person they
- * belong to is deleted: each with an event in Activity, a sending under way
- * recorded as far as it came (its worker finds it ended before its next
- * message), and nothing of them kept.
+ * belong to is deleted: each with an event in Activity, and nothing of them
+ * kept. A sending under way is recorded once, as far as it came (its worker
+ * finds it ended before its next message): one of these subscriptions, and
+ * one of any of `items`, the questions and dashboards deleted, whose
+ * subscription may have been stopped since it began.
  */
 export async function endSubscriptions(
   services: Services,
   db: Executor,
   actor: AuditActor,
   ids: readonly string[],
+  items: readonly string[] = [],
 ): Promise<void> {
-  if (ids.length === 0) return;
+  if (ids.length === 0 && items.length === 0) return;
   const ended = rowsOf(
     await db.execute(sql`
       delete from subscriptions where id = any(${sql.param([...ids])}::uuid[])
@@ -334,15 +337,22 @@ export async function endSubscriptions(
   const sending = await db
     .select({ jobId: sendings.jobId })
     .from(sendings)
-    .where(inIds(sendings.subscriptionId, ids));
-  for (const { jobId } of sending) await finishSending(services, db, jobId, NOTHING_UNSENT);
-  await db.delete(deliveries).where(inIds(deliveries.subscriptionId, ids));
+    .where(or(inIds(sendings.subscriptionId, ids), inIds(sendings.itemId, items)))
+    .orderBy(sendings.jobId);
+  const under = sending.map(({ jobId }) => jobId);
+  for (const jobId of under) await finishSending(services, db, jobId, NOTHING_UNSENT);
+  await db
+    .delete(deliveries)
+    .where(or(inIds(deliveries.subscriptionId, ids), inIds(deliveries.jobId, under)));
   await db.delete(jobs).where(
     and(
       ne(jobs.status, "running"),
-      inTexts(
-        jobs.dedupeKey,
-        ids.map((id) => subscriptionKey(id)),
+      or(
+        inIds(jobs.id, under),
+        inTexts(
+          jobs.dedupeKey,
+          ids.map((id) => subscriptionKey(id)),
+        ),
       ),
     ),
   );

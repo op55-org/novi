@@ -10,7 +10,7 @@ import {
   ROOT_COLLECTION_ID,
   subscriptionRoutes,
 } from "@novi/core";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/database.ts";
 import {
@@ -18,12 +18,14 @@ import {
   auditEvents,
   dashboardCards,
   dashboards,
+  deliveries,
   drafts,
   jobs,
   publicLinks,
   queryExecutions,
   questions,
   revisions,
+  sendings,
   storedResultChunks,
   storedResults,
   subscriptions,
@@ -500,6 +502,43 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       status: 404,
       body: { error: { message: "There is no such question, or you do not have access to it." } },
     });
+  });
+
+  it.skipIf(skipped)("a sending under way ends once, its subscription stopped or not", async () => {
+    const id = await question(`Sent ${newId()}`, world.ids.shared);
+    const input = {
+      item: { kind: "question", id } as const,
+      now: world.server.clock.now(),
+    };
+    const subscriptionOf = (ownerId: string) =>
+      subscribe(db, {
+        ...input,
+        ownerId,
+        people: [ownerId],
+        sending: { requestedBy: ownerId, to: ownerId },
+      });
+    const stopped = await subscriptionOf(analystId);
+    const goesOn = await subscriptionOf(world.ids.viewer);
+    await world.analyst.ok(subscriptionRoutes.change, {
+      params: { id: stopped },
+      body: { revision: 1, action: "stop" },
+    });
+    await trash(world.server, world.analyst, "question", id);
+    expect((await deleteForGood(world.analyst, "question", id)).subscriptions).toBe(1);
+    expect(await db.select().from(sendings).where(eq(sendings.itemId, id))).toEqual([]);
+    expect(
+      await db
+        .select()
+        .from(deliveries)
+        .where(inArray(deliveries.subscriptionId, [stopped, goesOn])),
+    ).toEqual([]);
+    const sent = await db
+      .select({ details: auditEvents.details })
+      .from(auditEvents)
+      .where(and(eq(auditEvents.action, "subscription.send"), eq(auditEvents.entityId, id)));
+    expect(sent.map((event) => event.details.subscriptionId).sort()).toEqual(
+      [stopped, goesOn].sort(),
+    );
   });
 
   it.skipIf(skipped)("a draft that only mentions it stays, and is not counted", async () => {

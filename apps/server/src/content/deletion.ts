@@ -506,7 +506,7 @@ export async function carryOut(
       details: { revision, cardsDeleted: cards },
     })),
   );
-  await endSubscriptions(services, tx, actor, plan.subscriptions);
+  await endSubscriptions(services, tx, actor, plan.subscriptions, items);
   await endLinks(services, tx, actor, [...plan.openLinks, ...plan.closedLinks]);
   await tx.delete(drafts).where(inIds(drafts.id, [...plan.openDrafts, ...plan.closedDrafts]));
   // A draft that would have gone into a collection that goes is saved in its person's own.
