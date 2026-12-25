@@ -12,10 +12,10 @@ import {
   lostOnTheWay,
   type Named,
   readStatus,
-  refusedUnrun,
   requestFailure,
   ServerError,
   type Status,
+  saysUnrun,
   serverFailure,
 } from "./failures.ts";
 import type { Secrets } from "./secrets.ts";
@@ -68,7 +68,11 @@ export interface Sent {
   stops?: boolean;
   /** Whether 429 is an answer (a statement still runs) and not a refusal. */
   running?: boolean;
-  /** Aborted once what is asked for is no longer wanted: a request that was refused is not sent again then. */
+  /**
+   * Aborted once what is asked for is no longer wanted. The request in flight
+   * goes on, since only its answer says what came of it; it is not sent again,
+   * however it ends, since that could start what was stopped.
+   */
   stopped?: AbortSignal;
 }
 
@@ -194,10 +198,11 @@ export class Api {
    * Sends a request, again after a wait where it was lost on the way or
    * Snowflake was too busy, and resolves with an answer of status 200 or
    * 202. Rejects with a `ServerError` for any other, and with the last
-   * failure once it was sent `ATTEMPTS` times, or once it was refused and
-   * is no longer wanted.
+   * failure once it was sent `ATTEMPTS` times or is no longer wanted.
    */
   async send(sent: Sent): Promise<http.IncomingMessage> {
+    /** Whether the API may have taken it an earlier time: it was lost, or refused in no words of the API's. */
+    let taken = false;
     for (let attempt = 1; ; attempt++) {
       let failure: unknown;
       try {
@@ -209,7 +214,9 @@ export class Api {
         if (status === 200 || status === 202 || (status === 429 && sent.running === true)) {
           return response;
         }
-        failure = new ServerError(await this.status(response));
+        const refusal = new ServerError(await this.status(response));
+        refusal.sentBefore = taken;
+        failure = refusal;
       } catch (error) {
         failure = error;
       }
@@ -217,10 +224,9 @@ export class Api {
         failure instanceof ServerError
           ? PASSING.has(failure.answer.status)
           : lostOnTheWay(failure) && !sent.signal.aborted;
-      if (!again || attempt >= ATTEMPTS) throw failure;
-      // One lost on the way may have arrived: it is sent again to learn what became of it.
-      const refused = failure instanceof ServerError && refusedUnrun(failure.answer);
-      const unwanted = refused ? sent.stopped : undefined;
+      const unwanted = sent.stopped;
+      if (!again || attempt >= ATTEMPTS || unwanted?.aborted === true) throw failure;
+      taken ||= !(failure instanceof ServerError && saysUnrun(failure.answer));
       // Between half the wait and all of it, so that runs refused together do not come back together.
       const wait = FIRST_WAIT_MS * 2 ** (attempt - 1) * (0.5 + Math.random() / 2);
       const signals = unwanted === undefined ? [sent.signal] : [sent.signal, unwanted];

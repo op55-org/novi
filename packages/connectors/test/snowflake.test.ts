@@ -1287,18 +1287,35 @@ describe("stopping a statement at Snowflake", () => {
     expect(service.requests).toHaveLength(1);
   });
 
-  it("sends one again whose answer was lost, to learn what to stop", async () => {
-    let lost = 0;
-    const service = await standIn({
-      script: () => ENDLESS,
-      fault: (arrived) => (isSubmission(arrived) && lost++ === 0 ? "reset" : undefined),
-    });
-    const { sent } = await stopped(await connect(service), () =>
-      until(() => service.requests.length === 1),
+  it("sends nothing again once it was stopped, and waits out what may have been taken", async () => {
+    const cases: Record<string, Fault> = {
+      "an answer that was lost": "reset",
+      "a gateway that waited too long": {
+        status: 504,
+        body: { code: "390504", message: "Not processed." },
+      },
+      "a refusal that says nothing": { status: 429, body: {} },
+      "a page that is not the API's": { status: 503, body: "<html>Busy</html>" },
+    };
+    await Promise.all(
+      Object.entries(cases).map(async ([what, answer]) => {
+        let asked = 0;
+        const service = await standIn({
+          script: () => ENDLESS,
+          fault: (arrived) => (isSubmission(arrived) && asked++ === 0 ? answer : undefined),
+        });
+        const { error, sent } = await stopped(
+          await ready(service),
+          () => until(() => service.requests.length === 1),
+          { timeoutMs: 500 },
+        );
+        expect(error.code, what).toBe("query-cancelled");
+        expect(await Promise.all(sent), what).toMatchObject([{ confirmed: false }]);
+        // Sent again, it would have started what was stopped.
+        expect(service.requests, what).toHaveLength(1);
+        expect(service.statements, what).toHaveLength(0);
+      }),
     );
-    expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
-    expect(service.requests.filter(isSubmission)[1]?.query.get("retry")).toBe("true");
-    expect(service.statements.map((each) => each.state)).toEqual(["cancelled"]);
   });
 
   it("is confirmed only by Snowflake's own word for the statement, and waited out otherwise", async () => {
@@ -1320,6 +1337,14 @@ describe("stopping a statement at Snowflake", () => {
       "another statement's end": (arrived) => ({
         status: isCancel(arrived) ? 200 : 422,
         body: about("000604", "SQL execution canceled", other),
+      }),
+      "a refusal that says it still runs": (arrived) => ({
+        status: 422,
+        body: about("333334", "Asynchronous execution in progress.", own(arrived)),
+      }),
+      "a refusal cut short": (arrived) => ({
+        status: 422,
+        body: JSON.stringify(about("000604", "SQL execution canceled", own(arrived))).slice(0, -1),
       }),
       "words without a code": (arrived) => ({
         status: isCancel(arrived) ? 200 : 422,
@@ -1417,21 +1442,34 @@ describe("stopping a statement at Snowflake", () => {
     expect(Date.now() - from).toBeGreaterThanOrEqual(2950);
   });
 
-  it("is not confirmed by a refusal in words that are not Snowflake's", async () => {
-    // Something in between refused the answer, and may have passed the statement on.
-    const service = await standIn({
-      script: () => ENDLESS,
-      fault: (arrived) =>
-        isSubmission(arrived) ? { status: 403, body: "<html>Blocked</html>" } : undefined,
-    });
-    const connection = await ready(service);
-    const sent: Promise<StopOutcome>[] = [];
-    const error = await runFailure(connection, "SELECT 1", {
-      timeoutMs: 500,
-      lingering: (each) => sent.push(each),
-    });
-    expect(error.code).toBe("datasource-unavailable");
-    expect(await Promise.all(sent)).toMatchObject([{ confirmed: false }]);
+  it("is confirmed by a refusal only where it is whole, Snowflake's own, and of a statement never taken", async () => {
+    const own = { status: 403, body: { code: "390999", message: "Not allowed." } };
+    // Something in between refused the rest, and may have passed the statement on.
+    const cases: [string, Fault[], boolean][] = [
+      ["Snowflake's own", [own], true],
+      ["a page", [{ status: 403, body: "<html>Blocked</html>" }], false],
+      ["a bare number", [{ status: 403, body: { code: "403", message: "Blocked." } }], false],
+      ["no message", [{ status: 403, body: { code: "390999" } }], false],
+      ["cut short", [{ status: 403, body: '{"code":"390999","message":"Not all' }], false],
+      ["after one that was lost", ["reset", own], false],
+    ];
+    await Promise.all(
+      cases.map(async ([what, answers, confirmed]) => {
+        let asked = 0;
+        const service = await standIn({
+          script: () => ENDLESS,
+          fault: (arrived) => (isSubmission(arrived) ? answers[asked++] : undefined),
+        });
+        const sent: Promise<StopOutcome>[] = [];
+        const error = await runFailure(await ready(service), "SELECT 1", {
+          timeoutMs: 900,
+          lingering: (each) => sent.push(each),
+        });
+        expect(error.code, what).toBe("datasource-unavailable");
+        expect(await Promise.all(sent), what).toMatchObject([{ confirmed }]);
+        expect(service.requests, what).toHaveLength(answers.length);
+      }),
+    );
   });
 
   it("is not confirmed where Snowflake does not answer, and is waited out", async () => {

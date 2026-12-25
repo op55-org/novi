@@ -253,6 +253,7 @@ function checkAnswer(statement: Statement, reader: AnswerReader, whole: boolean)
       sqlState: null,
       message: "",
       statementHandle: handle,
+      whole,
     });
   }
   if (code === null && whole) throw unreadableAnswer();

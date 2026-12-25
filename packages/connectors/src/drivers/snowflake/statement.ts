@@ -6,7 +6,7 @@ import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { SqlParam, StopOutcome } from "../../types.ts";
 import { AnswerReader, unreadableAnswer } from "./answer.ts";
 import { type Api, bodyOf } from "./api.ts";
-import { refusedUnrun, ServerError, saysCancelled, saysHowItEnded, saysOver } from "./failures.ts";
+import { ServerError, saysCancelled, saysHowItEnded, saysOver, saysUnrun } from "./failures.ts";
 import type { Secrets } from "./secrets.ts";
 
 /**
@@ -115,8 +115,8 @@ export class Statement {
    * Submits the statement under an ID of its own, which Snowflake knows it
    * by when it is sent again (`retry=true`): it runs once however often its
    * request is lost. A stop does not end this request, since only its
-   * answer says what to stop; but one that was refused is not sent again
-   * then, since nothing of it runs.
+   * answer says what to stop, but it is not sent again then: where the
+   * answer was lost, the statement may run until its own time limit.
    */
   async #submit(): Promise<http.IncomingMessage | null> {
     const { text, params, kinds, database, warehouse, role, parameters, limitMs } =
@@ -147,8 +147,9 @@ export class Statement {
         stopped: this.#reading.signal,
       });
     } catch (error) {
-      // Refused: nothing runs. Lost, or failed on the way: it may.
-      this.#ended = error instanceof ServerError && refusedUnrun(error.answer);
+      // Refused by Snowflake, and never taken before: nothing runs. Else it may.
+      this.#ended =
+        error instanceof ServerError && !error.sentBefore && saysUnrun(error.answer);
       throw error;
     } finally {
       this.#deadline = Date.now() + this.#seconds * 1000;

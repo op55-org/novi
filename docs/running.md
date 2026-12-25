@@ -493,7 +493,7 @@ database says the statement has ended.
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
-| Snowflake | Its SQL API is asked to cancel the statement, on connections kept for stopping, besides "Connections at most". The stop is confirmed once the API says that this statement was cancelled or has ended. A statement it accepted and does not find may start yet: it is asked again until the statement's time limit. A proxy's page in place of an answer confirms nothing. |
+| Snowflake | Its SQL API is asked to cancel the statement, on connections kept for stopping, besides "Connections at most". The stop is confirmed once the API says that this statement was cancelled or has ended. A statement it accepted and does not find may start yet: it is asked again until the statement's time limit. A statement whose request was lost or refused on the way is not sent again once it was stopped, since that could start it: its place is held until its time limit. An answer of a proxy's, a code in it or not, confirms nothing. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
 | DuckDB | Interrupts the connection. If the stop is still unconfirmed after two seconds, ends the host and every statement in it. |
 
@@ -1109,7 +1109,8 @@ as failed. What it had listed by then is kept all the same: a table that
 is gone from a schema it had finished is gone from Novi, and in the other
 schemas no table is taken to be gone. A limit on the rows of a result
 (`ROWS_PER_RESULTSET`) that the account or the user has does not hold for
-Novi's statements: each is sent with its own. A single table whose columns Snowflake gives without a name or a type, twice, or not at all is listed
+Novi's statements: each is sent with its own. A single table whose columns
+Snowflake gives without a name or a type, twice, or not at all is listed
 as not read: what Novi knew of it stays, and the sync goes on.
 
 **Finding Novi's statements.** Each runs with its query tag set to

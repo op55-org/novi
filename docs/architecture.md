@@ -1640,8 +1640,10 @@ written in, registered with the server as one entry
   statement on, but cannot say that it did. Snowflake is asked to cancel
   the statement by its handle, and, where it does not say that it did, how
   the statement stands: it refuses to cancel one that has ended. Only an
-  answer of its API that names this statement as cancelled, failed, or
-  done confirms the stop; "not found", or a page of a proxy's, does not.
+  answer of its API, whole, that names this statement as cancelled, failed,
+  or done confirms the stop; "not found", "still running", or an answer of
+  a proxy's does not. That a request may be sent again is another question:
+  a statement not yet accepted is, and never once it was stopped.
   A stop not confirmed within 5 seconds, or whose connection was cut,
   keeps the places until the engine's own time limit for the statement
   has passed; where the engine has none (InfluxDB), until the run's own

@@ -35,6 +35,12 @@ export interface Status {
   sqlState: string | null;
   message: string;
   statementHandle: string | null;
+  /**
+   * Whether it is an error or a status as the API writes one, read to its
+   * end: a JSON object with a code and a message. Only then does it say what
+   * became of a statement; what is made of any other is shown, not relied on.
+   */
+  whole: boolean;
   /** The bytes of the whole body, where only its head was kept. */
   bytes?: number;
 }
@@ -42,6 +48,11 @@ export interface Status {
 /** An answer other than the one asked for. */
 export class ServerError extends Error {
   readonly answer: Status;
+  /**
+   * Whether the request was sent before with another end: the API may have
+   * taken it then, whatever it says of it now.
+   */
+  sentBefore = false;
   constructor(answer: Status) {
     super(answer.message);
     this.answer = answer;
@@ -100,6 +111,7 @@ export async function readStatus(
       sqlState: formed(cutField(body, "sqlState"), SQL_STATE),
       message: /^\s*\{/.test(body) ? strip(cutMessage(body)) : body.trim(),
       statementHandle: null,
+      whole: false,
       ...(head.bytes > MESSAGE_BYTES ? { bytes: head.bytes } : {}),
     };
   }
@@ -109,6 +121,7 @@ export async function readStatus(
     sqlState: formed(text(value, "sqlState"), SQL_STATE),
     message: strip(text(value, "message") ?? ""),
     statementHandle: text(value, "statementHandle"),
+    whole: formed(text(value, "code"), CODE) !== null && text(value, "message") !== null,
   };
 }
 
@@ -220,16 +233,37 @@ export const TOO_LARGE = "391908";
 export const saysHowItEnded = (code: string): boolean =>
   code === SUCCEEDED || code === TOO_LARGE || isTrouble(code);
 
-/**
- * Whether the API refused a request before anything came of it, in its own
- * words: with one of its codes. A page of something in between says nothing
- * of what the API did with what it was passed.
- */
-export const refusedUnrun = ({ status, code }: Status): boolean =>
-  code !== null && (status === 503 || (status < 500 && status !== 408));
-
 /** The code for a handle Snowflake does not find, or whose statement it cannot stop. */
 const NOT_FOUND = "000709";
+/** The codes of the API's own layer, which signs in, limits, and reads requests before a statement is made of them. */
+const API_CODE = /^39\d{4}$/;
+
+/**
+ * Whether a code is one a statement ends with that did not succeed: one of
+ * Snowflake's six digits, but for those that say it is still running
+ * (`333333`, `333334`) or is not found.
+ */
+const endsStatement = (code: string | null): boolean =>
+  code !== null &&
+  /^\d{6}$/.test(code) &&
+  !/^3333/.test(code) &&
+  code !== NOT_FOUND &&
+  code !== SUCCEEDED &&
+  code !== TOO_LARGE;
+
+/**
+ * Whether an answer is Snowflake's word that nothing runs of the statement
+ * it was sent: the API's own layer refused the request, or the statement
+ * has ended. A gateway may answer with a status and a code of its own, for
+ * a request it passed on or not. This says nothing of whether the request
+ * may be sent again (`Api.send`).
+ */
+export const saysUnrun = (answer: Status): boolean =>
+  saysOver(answer, answer.statementHandle) ||
+  (answer.whole &&
+    answer.code !== null &&
+    API_CODE.test(answer.code) &&
+    (answer.status === 503 || (answer.status >= 400 && answer.status < 500 && answer.status !== 408)));
 
 /**
  * Whether an answer is Snowflake's word that the statement `handle` is
@@ -239,10 +273,10 @@ const NOT_FOUND = "000709";
  */
 export const saysOver = (answer: Status, handle: string | null): boolean =>
   (answer.status === 422 || answer.status === 408) &&
+  answer.whole &&
   handle !== null &&
   answer.statementHandle === handle &&
-  answer.code !== null &&
-  answer.code !== NOT_FOUND;
+  endsStatement(answer.code);
 
 /** Codes of an answer that says a statement was cancelled ("CancelStatus" and its example). */
 const CANCELLED = new Set(["000604", "0"]);
@@ -250,6 +284,7 @@ const CANCELLED = new Set(["000604", "0"]);
 /** Whether the answer to a cancellation is Snowflake's word that it stopped the statement `handle`. */
 export const saysCancelled = (answer: Status, handle: string | null): boolean =>
   answer.status === 200 &&
+  answer.whole &&
   handle !== null &&
   answer.statementHandle === handle &&
   answer.code !== null &&
