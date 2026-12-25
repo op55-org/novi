@@ -23,6 +23,7 @@ import {
 import {
   type BaseType,
   baseTypeSchema,
+  type ColumnData,
   type ColumnDecoding,
   type Expr,
   isNoviError,
@@ -149,6 +150,7 @@ import {
   availableColumns,
   builderConflict,
   columnsAfterEdit,
+  columnsSeen,
   nativeNames,
   sqlSignature,
 } from "./native-names.ts";
@@ -2871,6 +2873,7 @@ async function normalize(context: RunContext): Promise<void> {
   const zones = need(context.zones, "load");
   const collected = executed.collected;
   let columns: ResultColumn[];
+  let data = collected.columns.map((column) => column.data);
   if (statement.columns) {
     if (statement.columns.length !== collected.columns.length) {
       throw new NoviError(
@@ -2882,14 +2885,14 @@ async function normalize(context: RunContext): Promise<void> {
       withEncoding(column, collected.columns[index] as CollectedColumn),
     );
   } else {
-    columns = nativeColumns(collected, context);
+    ({ columns, data } = nativeColumns(collected, context));
   }
   context.result = {
     version: RESULT_VERSION,
     runId: context.runId,
     timeZone: zones.report,
     columns,
-    data: collected.columns.map((column) => column.data),
+    data,
     rowCount: collected.rowCount,
     truncated: collected.truncated,
     ...(statement.someRows === undefined ? {} : { someRows: statement.someRows }),
@@ -2981,29 +2984,56 @@ function nativeName(name: string, index: number): string {
   return blankColumn(name) ? `column_${index + 1}` : name;
 }
 
+/** An output with the kind it is known by. */
+interface KnownColumn extends CollectedColumn {
+  /** Whether it is known to hold values of more than one kind. */
+  mixed: boolean;
+}
+
 /**
  * An output as this run read it, or with the kind already known of the
- * same output of the same SQL where this run saw less: no value to read a
- * kind from says nothing, and whole numbers in an answer cut short do not
- * rule out the fraction seen before.
+ * same output of the same SQL where this run saw less. No value to read a
+ * kind from says nothing. An answer cut short says nothing of the rows
+ * after it, so the kinds of its values join the one seen before: which
+ * rows come first does not decide what the column holds.
  */
 function withKnownKind(
   column: CollectedColumn,
   known: QueryColumn | undefined,
   truncated: boolean,
-): CollectedColumn {
-  if (column.inferredFrom === undefined || !known || known.databaseType) return column;
-  const { baseType } = known;
-  if (column.inferredFrom === 0) {
+): KnownColumn {
+  const seen = column.inferredFrom ?? 0;
+  const read = { ...column, mixed: seen > 0 && column.baseType === "unknown" };
+  if (column.inferredFrom === undefined || !known || known.databaseType) return read;
+  const { baseType, mixed = false } = known;
+  if (seen === 0) {
     const encoding = baseType === "integer" || baseType === "float" ? "f64" : column.encoding;
-    return { ...column, baseType, encoding };
+    return { ...column, baseType, encoding, mixed };
   }
-  const cut = truncated && column.encoding === "f64" && column.baseType === "integer";
-  return cut && baseType === "float" ? { ...column, baseType } : column;
+  if (!truncated || baseType === column.baseType || (baseType === "unknown" && !mixed)) return read;
+  const numeric = (kind: BaseType) => kind === "integer" || kind === "float";
+  // Numbers that travel as text hold one too wide to stand beside a fraction.
+  if (numeric(baseType) && numeric(column.baseType) && column.encoding === "f64")
+    return { ...read, baseType: "float" };
+  return asText({ ...read, baseType: "unknown", mixed: true });
 }
 
-/** Names used in a result are the same ones a saved question will remember. */
-function nativeColumns(collected: Collected, context: RunContext): ResultColumn[] {
+/** A column of numbers as a column of more than one kind travels. */
+function asText(column: KnownColumn): KnownColumn {
+  if (column.encoding !== "f64") return column;
+  const data = (column.data as (number | null)[]).map((n) => (n === null ? null : String(n)));
+  return { ...column, encoding: "string", data };
+}
+
+/** Whether this run gave a native question's tags a value. Its columns can be others than the question's own. */
+const hasTagValues = (context: RunContext): boolean =>
+  Object.keys(context.bound?.tagValues ?? {}).length > 0;
+
+/** SQL's columns and their values. Names used in a result are the same ones a saved question will remember. */
+function nativeColumns(
+  collected: Collected,
+  context: RunContext,
+): { columns: ResultColumn[]; data: ColumnData[] } {
   const { namedAs } = context.spec;
   const before = context.question?.resultColumns ?? namedAs?.columns ?? [];
   const known = new Map(currentLayout(before).map((column) => [column.name, column]));
@@ -3014,12 +3044,15 @@ function nativeColumns(collected: Collected, context: RunContext): ResultColumn[
     context.question?.id ?? namedAs?.id ?? "",
     () => sqlSignature(context.env.services.secrets, need(context.bound, "load").query),
     context.question?.visualization.settings ?? namedAs?.settings,
+    hasTagValues(context),
   );
   context.reservations = state;
-  return collected.columns.map((read, index) => {
+  const read = collected.columns.map((column, index) =>
+    withKnownKind(column, known.get(keys[index] ?? ""), collected.truncated),
+  );
+  const columns = read.map((column, index) => {
     const name = keys[index];
     if (name === undefined) throw Error("Missing native column name");
-    const column = withKnownKind(read, known.get(name), collected.truncated);
     const base = nativeName(column.name, index);
     const description: QueryColumn = {
       name,
@@ -3029,9 +3062,11 @@ function nativeColumns(collected: Collected, context: RunContext): ResultColumn[
       kind: "raw",
       role: rawRole(column.baseType, null),
     };
+    if (column.mixed) description.mixed = true;
     if (column.databaseType !== "") description.databaseType = column.databaseType;
     return withEncoding(description, column);
   });
+  return { columns, data: read.map((column) => column.data) };
 }
 
 // ---------------------------------------------------------------------------
@@ -3319,16 +3354,23 @@ function recordedView(context: RunContext): RecordedView {
  * they differ from those stored: a native question's columns as the driver
  * reported them with stable builder names, a structured
  * one's as `describe()` gives them now (a sync may have changed them). Only a
- * run of the question itself counts, with no values for a native question's
- * tags, and only for the revision it ran: a query changed meanwhile keeps
- * its own (cleared) columns.
+ * whole answer of the question itself counts, with no values for a native
+ * question's tags. Any other good run shows people columns of the builder's
+ * questions it reads: names those have not given before are kept beside the
+ * ones they hold (`columnsSeen`), so a later loss of one is known.
  */
 async function rememberColumns(context: RunContext): Promise<void> {
-  const question = context.question;
-  const result = context.result;
-  if (!question || !result || context.error) return;
-  if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
-  if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
+  const { graph, question, result, spec } = context;
+  if (context.error) return;
+  for (const { row, resolved, columns } of graph?.questions.values() ?? [])
+    if (resolved) await keepColumns(context, row, columnsSeen(row, columns));
+  if (!question) return;
+  if (!result || spec.window !== undefined) {
+    const root = graph?.root.resolved;
+    if (root) await keepColumns(context, question, columnsSeen(question, outputColumns(root)));
+    return;
+  }
+  if (hasTagValues(context)) return;
   const described = result.columns.map(
     ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
   );
@@ -3340,6 +3382,19 @@ async function rememberColumns(context: RunContext): Promise<void> {
           Array.isArray(question.resultColumns) ? "known" : "saved",
         )
       : columnsAfterEdit(question, described, "run");
+  await keepColumns(context, question, columns);
+}
+
+/**
+ * Stores a question's columns as a run read them, only for the revision and
+ * the columns it read: a query changed meanwhile keeps its own (cleared) ones,
+ * and two runs of one revision may have learned different names.
+ */
+async function keepColumns(
+  context: RunContext,
+  question: QuestionRow,
+  columns: StoredColumns,
+): Promise<void> {
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
   // Take the database release fence too. A migration can start while
   // the source is answering, before this request learns the layout.
@@ -3347,7 +3402,6 @@ async function rememberColumns(context: RunContext): Promise<void> {
     await tx
       .update(questions)
       .set({ resultColumns: columns })
-      // Two runs of the same revision may have learned different names.
       .where(
         and(
           eq(questions.id, question.id),

@@ -43,7 +43,7 @@ import { lostNames } from "../pipeline/lost-names.ts";
 import { availableColumns, columnsForSave, settingTexts } from "../pipeline/native-names.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { chartToSave, copiedColumns } from "./chart-choices.ts";
+import { type CopyOf, chartToSave, newChart } from "./chart-choices.ts";
 import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
@@ -297,6 +297,7 @@ export async function createQuestion(
     dashboardId?: string;
     query: Query;
     visualization?: Visualization;
+    copyOf?: CopyOf;
   },
   options: { draft?: DraftSave | undefined } = {},
 ): Promise<Question> {
@@ -324,16 +325,13 @@ export async function createQuestion(
         checker,
         input.query,
       );
-      const copied = await copiedColumns(services, checker, input.query, input.visualization);
-      const resultColumns = described ?? copied.resultColumns;
-      const visualization =
-        input.visualization &&
-        (await chartToSave(
-          services,
-          { id, name: input.name, query: input.query, resultColumns },
-          input.visualization,
-          copied.held,
-        ));
+      const { resultColumns, visualization } = await newChart(
+        services,
+        checker,
+        { id, name: input.name, query: input.query, described },
+        input.visualization,
+        input.copyOf,
+      );
       const reads = await questionReads(services.db, input.query, id, services.engines);
       return { resultColumns, visualization, reads };
     },

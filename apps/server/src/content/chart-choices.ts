@@ -1,4 +1,11 @@
-import { isNoviError, type Json, NoviError, type Query, type Visualization } from "@novi/core";
+import {
+  isNoviError,
+  type Json,
+  NoviError,
+  type Query,
+  type QueryColumn,
+  type Visualization,
+} from "@novi/core";
 import { columnHint, generatedName } from "@novi/query";
 import {
   builtinVisualizations,
@@ -17,14 +24,16 @@ import {
   chosenColumn,
   columnsForSave,
   copiedLayout,
+  copiedName,
   settingTexts,
   sqlSignature,
 } from "../pipeline/native-names.ts";
 import { digestOf } from "../pipeline/readings.ts";
-import { scopeFor } from "../pipeline/scope.ts";
+import { type QueryScope, scopeFor } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 import type { QuestionRow } from "./items.ts";
 import { canSeeQuestion } from "./questions.ts";
+import { readVersion } from "./versions.ts";
 
 /**
  * The columns a chart is saved with. A chart names its columns as the
@@ -55,6 +64,11 @@ function renamed(value: Json, names: ReadonlyMap<string, string>): Json {
   return Object.fromEntries(
     Object.entries(value).map(([key, each]) => [names.get(key) ?? key, renamed(each, names)]),
   );
+}
+
+function withNames(chart: Visualization, names: ReadonlyMap<string, string>): Visualization {
+  if (!names.size) return chart;
+  return { ...chart, settings: renamed(chart.settings, names) as Visualization["settings"] };
 }
 
 /**
@@ -91,8 +105,108 @@ export async function chartToSave(
       `The chart of “${row.name}” has ${chosen} as its “${label}” from an answer that is out of date. Run the question, choose the column again, and save.`,
     );
   }
-  if (!moved.size) return chart;
-  return { ...chart, settings: renamed(chart.settings, moved) as Visualization["settings"] };
+  return withNames(chart, moved);
+}
+
+/** A saved question that the person may see, or undefined: which it is of the reasons not to is not said. */
+async function readable(
+  services: Services,
+  scope: QueryScope,
+  id: string,
+): Promise<QuestionRow | undefined> {
+  const stored = await scope.stored(id).catch((error: unknown) => {
+    // One this version cannot read is no help here, and no reason to refuse the save.
+    if (isNoviError(error)) return undefined;
+    throw error;
+  });
+  if (!stored || !(await canSeeQuestion(services, scope.checker, stored.row))) return undefined;
+  return stored.row;
+}
+
+/** A saved question as an edit to this SQL would leave it. */
+async function withQuery(
+  services: Services,
+  checker: AccessChecker,
+  row: QuestionRow,
+  query: Query,
+): Promise<Pick<QuestionRow, "id" | "query" | "resultColumns">> {
+  const { id, resultColumns } = row;
+  if (digestOf(row.query) === digestOf(query)) return { id, query, resultColumns };
+  const lost = await lostNames(services, checker, row);
+  const { db, engines } = services;
+  return { id, query, resultColumns: await columnsForSave(db, engines, row, null, query, lost) };
+}
+
+/** The question a new one is saved as a copy of, at the revision the person read. */
+export interface CopyOf {
+  id: string;
+  revision: number;
+}
+
+/**
+ * What a copy written in SQL starts with: its chart, checked and stored as
+ * saving it over the question it copies would, and then given the copy's
+ * own names. So a column the chart lost there, by whatever edit since the
+ * person read it, is lost here too: its name is reserved in the copy.
+ * Undefined where that question is gone or the person may not see it.
+ */
+async function copiedChart(
+  services: Services,
+  checker: AccessChecker,
+  { id, name, query }: Pick<QuestionRow, "id" | "name" | "query">,
+  chart: Visualization,
+  copyOf: CopyOf,
+): Promise<{ resultColumns: StoredColumns; visualization: Visualization } | undefined> {
+  const row = await readable(services, scopeFor(services, checker), copyOf.id);
+  if (!row) return undefined;
+  const held = settingTexts(row.visualization.settings);
+  if (copyOf.revision !== row.revision) {
+    // What the chart held when the person read it was not chosen since, whatever it holds now.
+    const past = await readVersion(
+      services,
+      checker,
+      { kind: "question", id: row.id },
+      copyOf.revision,
+    ).catch((error: unknown) => {
+      if (isNoviError(error)) return undefined;
+      throw error;
+    });
+    if (past?.kind === "question")
+      for (const text of settingTexts(past.question.visualization.settings)) held.add(text);
+  }
+  const original = await withQuery(services, checker, row, query);
+  const saved = await chartToSave(services, { ...original, name }, chart, held);
+  const texts = settingTexts(saved.settings);
+  const sign = () => sqlSignature(services.secrets, query);
+  const names = new Map([...texts].map((text) => [text, copiedName(text, original, id, sign)]));
+  return {
+    resultColumns: copiedLayout(original, texts) ?? [],
+    visualization: withNames(saved, names),
+  };
+}
+
+/** The columns a new question starts with, and its chart as it is stored with them. */
+export async function newChart(
+  services: Services,
+  checker: AccessChecker,
+  made: Pick<QuestionRow, "id" | "name" | "query"> & {
+    /** The columns of a structured query, as `describe()` gives them. */
+    described: QueryColumn[] | null;
+  },
+  chart: Visualization | undefined,
+  copyOf: CopyOf | undefined,
+): Promise<{ resultColumns: StoredColumns; visualization: Visualization | undefined }> {
+  const { described, ...question } = made;
+  if (chart && copyOf && question.query.type === "native") {
+    const copy = await copiedChart(services, checker, question, chart, copyOf);
+    if (copy) return copy;
+  }
+  const { resultColumns, held } = await copiedColumns(services, checker, question.query, chart);
+  const row = { ...question, resultColumns: described ?? resultColumns };
+  return {
+    resultColumns: row.resultColumns,
+    visualization: chart && (await chartToSave(services, row, chart, held)),
+  };
 }
 
 /** At most this many keys are looked for, and this many questions that have one are read. */
@@ -143,21 +257,11 @@ export async function copiedColumns(
     .limit(COPIED_FROM);
   const scope = scopeFor(services, checker);
   for (const { id } of rows) {
-    const stored = await scope.stored(id).catch((error: unknown) => {
-      // One this version cannot read is no help here, and no reason to refuse the save.
-      if (isNoviError(error)) return undefined;
-      throw error;
-    });
-    if (!stored || !(await canSeeQuestion(services, checker, stored.row))) continue;
-    const { row } = stored;
-    let { resultColumns } = row;
-    if (digestOf(row.query) === digestOf(query)) {
+    const row = await readable(services, scope, id);
+    if (!row) continue;
+    const { resultColumns } = await withQuery(services, checker, row, query);
+    if (digestOf(row.query) === digestOf(query))
       for (const text of settingTexts(row.visualization.settings)) held.add(text);
-    } else {
-      const lost = await lostNames(services, checker, row);
-      const { db, engines } = services;
-      resultColumns = await columnsForSave(db, engines, row, null, query, lost);
-    }
     const layout = copiedLayout({ id, query, resultColumns });
     if (layout && keys.some((key) => known(key, layout))) return { resultColumns: layout, held };
   }

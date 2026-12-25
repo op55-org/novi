@@ -414,6 +414,14 @@ function everyRoute(): RouteContract[] {
   return routes;
 }
 
+/**
+ * Saving a new question can name the one it copies, at the revision its
+ * person read (`copyOf`). It is refused for neither, so the walk leaves it
+ * out: `sql-question-kept.test.ts` holds that a question they may not see,
+ * at any revision, is to them as one that is not there.
+ */
+const COPIES: RouteContract = questionRoutes.create;
+
 /** Whether a route's request carries a revision of something. */
 function takesRevision(route: RouteContract): boolean {
   const schema = route.body ?? route.query;
@@ -426,7 +434,9 @@ function takesRevision(route: RouteContract): boolean {
 
 describe("a revision, to someone who may not see what it is of", () => {
   it("is answered alike, current or stale, on every route that takes one", async () => {
-    const routes = everyRoute().filter((route) => route.access !== "admin" && takesRevision(route));
+    const routes = everyRoute().filter(
+      (route) => route.access !== "admin" && route !== COPIES && takesRevision(route),
+    );
     // The walk finds what the API has.
     for (const route of [
       questionRoutes.update,

@@ -42,6 +42,7 @@ import type { WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
+import { z } from "zod";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { KeptWork } from "../../src/app/keep.ts";
 import { draftAddress, type QuestionDraft } from "../../src/features/questions/draft.ts";
@@ -82,6 +83,7 @@ import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
  */
 
 const NOW = "2026-12-05T10:00:00.000Z";
+const copyOfSchema = z.strictObject({ id: idSchema, revision: z.number().int().min(1) });
 export const COLLECTION_ID = "0193b000-0000-7000-8000-000000000002";
 /** Another collection the person may add to. */
 export const OTHER_COLLECTION_ID = "0193b000-0000-7000-8000-000000000003";
@@ -822,6 +824,7 @@ export class FakeQuestionApi {
             "query",
             "visualization",
             "draftId",
+            "copyOf",
           ]
         : /^PATCH \/api\/v1\/questions\/[^/]+$/.test(route)
           ? ["revision", "name", "description", "query", "visualization", "draftId"]
@@ -842,6 +845,13 @@ export class FakeQuestionApi {
       const { error } = queryInputSchema.safeParse(body.query);
       if (error) {
         const { code, message, details } = invalidRequest(error, "body.query");
+        return refuse(400, code, message, details);
+      }
+    }
+    if (known !== null && body.copyOf !== undefined) {
+      const { error } = copyOfSchema.safeParse(body.copyOf);
+      if (error) {
+        const { code, message, details } = invalidRequest(error, "body.copyOf");
         return refuse(400, code, message, details);
       }
     }

@@ -572,6 +572,35 @@ describe("a rename and Save changes of one question", () => {
   });
 });
 
+describe("a copy of a question", () => {
+  useBoxes(1200, 800);
+
+  it("says which question it is of, at the revision the draft was started from", async () => {
+    const { api, counted } = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    api.saveAsSomeoneElse(ID, { query: theirQuery(counted) });
+    await reload(app, api);
+    await user.click(await screen.findByRole("button", { name: "Save as new" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save as a new question" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]).toMatchObject({ copyOf: { id: ID, revision: 1 } });
+  });
+
+  it("is of none where the question is new", async () => {
+    const { api } = shop();
+    openQuestion(api, withDraft("/question/new", draftOf(ordersQuery())));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save question" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]).not.toHaveProperty("copyOf");
+  });
+});
+
 describe("a question an agent drafted", () => {
   useBoxes(1200, 800);
   const DRAFT = "0193b000-0000-7000-8000-0000000a9002";

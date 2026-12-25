@@ -1105,11 +1105,17 @@ single names privately. On a move or restore across sources, the
 issuing dialect determines which old outputs relied on position. The
 names that wait for the run were single by its rules, and stay so
 whatever the next dialect folds together, which is asked of the new
-layout alone. Uncertain positions end with the move. An edit of a builder first asks
-what its old query gives now. A name saved with it that a question or
-table below has lost since is reserved, since its readers were shown it
-as missing and a run of theirs changes no other question. An input
-that is not there or not known as a whole loses no name. The question carries
+layout alone. Uncertain positions end with the move.
+
+A builder's question can give names it was not saved with, when the SQL
+or table below gains columns. Every good signed-in run that reads the
+question, a file or a draft of another one included, notes such names
+beside those it holds, for the revision and the columns the run read.
+It takes none away. The question's own whole answer does, and so does
+an edit, which first asks what the old query gives now. A name the
+question holds that a question or table below has lost since is then
+reserved, since its readers were shown it as missing. An input that is
+not there or not known as a whole loses no name. The question carries
 its reservations across edits, restores and changes between SQL and
 the builder. Builders must give a conflicting output another name.
 Public copies respect the live question's reservations too. Removing
@@ -1146,7 +1152,7 @@ among them, and stores the name the column has there:
 | One the question's columns have, known or waiting for a run | Itself |
 | A key made for this SQL, before the SQL has run | The key this question's next run gives the same place |
 | A key made for this SQL and these ordered names, once they are known | The name the output has now |
-| A key made for this SQL with variables and other names, by the generation after the question's | The key an answer with those names gives the same place. A variable's value can add columns to an answer, and the question keeps only those it has without one |
+| A key made for this SQL with variables and other names, of the generation that names its answers | The key an answer with those names gives the same place. A variable's value can add columns to an answer, and the question keeps only those it has without one |
 | Any other key, a reserved name, or the label of a column under another key | Nothing. The save asks the person to run the question and choose again |
 
 Both halves of a key's digest are keyed by the server. One proves the
@@ -1154,19 +1160,35 @@ question, the SQL and the place. The other proves the SQL and its
 ordered names, which only an answer can check: where the first run
 returns others, the chart says the column is missing. A key kept
 through edits, or made before keys named their question, proves
-nothing by itself. A new question whose chart holds one starts with
-the layout of a question the person may see that has the key,
-preferring the same SQL. With other SQL it starts with what an edit
-would leave of that layout. It takes none of the reservations.
+nothing by itself.
 
-A name the chart held already, or that a copy of the same SQL brings
-with it, was not chosen now. It is stored as it is, and a lost one
-still reads as missing. A question never answers with a key it
-retired. Restoring a version keeps the chart as it was.
+Saving a question as a new one names the question it copies and the
+revision the person read (`copyOf` on `POST /api/v1/questions`). Where
+they may see it, the copy starts with what saving the same over that
+question would leave: its layout, and its chart as checked against it.
+A column the chart lost there stays missing in the copy, whose own
+history starts with those of the chart's names that may not be given
+again, and no other reservation. One lost since that revision counts
+too. A key the copied question was to give with its next answer
+becomes the one the copy gives. A new question whose chart holds a
+kept key without saying where it is from starts with the layout of a
+question the person may see that has the key, preferring the same
+SQL. With other SQL it starts with what an edit would leave of that
+layout. It takes none of the reservations.
+
+A name the chart held already, or that a copy brings with it, was not
+chosen now. It is stored as it is, and a lost one still reads as
+missing. A question never answers with a key it retired. Restoring a
+version keeps the chart as it was.
 
 The version 3 `result_columns` document keeps one generation number
 for all keys issued in this question's namespace. A run issuing keys
-advances it once. Ordinary names and keys outside that namespace cost
+advances it once. An answer with a value for a variable is not kept, so
+it takes no generation of its own: one SQL's answers share the
+generation its kept layout took, or the next where that layout took
+none, and the ordered names tell their keys apart. An edit gives that
+generation up where the SQL had variables, so SQL that comes back names
+every answer anew. Ordinary names and keys outside that namespace cost
 one SHA-256 digest each for the life of the question and a second
 digest for a restorable table field. The bound is 4,096 names
 (up to 512 KiB of hex plus JSON punctuation). On overflow the
@@ -1179,8 +1201,8 @@ A saved layout that contains a reserved key is withheld as a whole,
 since removing one column could shift another column's position.
 A question built on one whose columns are unknown asks the person to
 run the SQL first. Clients never write columns. A structured question's stored columns are `describe()`'s,
-refreshed the same way when a sync changed its tables. Runs never read
-them.
+refreshed the same way when a sync changed its tables, with the names
+that runs of other questions read from it since. Runs never read them.
 
 Each embedded statement must read the same tables it reads on its own.
 A common table expression can hide a database table in a later part
@@ -1279,9 +1301,12 @@ even unused duplicates can prevent the engine from reading the rows.
   values in SQL first.
 - A smaller look never narrows a kind known of the same output of the
   same SQL. An answer with no value in the column keeps the kind there
-  was. Whole numbers in an answer cut short keep the floating point a
-  fraction gave it before. This holds for a run of the SQL question and
-  for a publication's review alike.
+  was. An answer cut short adds the kinds of its values to those read
+  before, by the collector's rules: which rows come first decides
+  nothing. A column known to hold more than one kind says so (`mixed`),
+  which tells it from one that held no value. A whole answer or another
+  SQL text settles the kind anew. This holds for a run of the SQL
+  question and for a publication's review alike.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can
