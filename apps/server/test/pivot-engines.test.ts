@@ -827,9 +827,11 @@ describe.skipIf(!HERE.clickhouse)("a pivot of yes or no under 64 headings on cli
   }, 120_000);
 
   it("says they are too large under a long filter, for a reason the page draws its own rows on", async () => {
-    // Every row passes. The question itself is well within what ClickHouse takes.
+    // As many parts as a step takes. Every row passes, and the question itself is well within
+    // what ClickHouse takes.
+    const other = (value: number) => call("!=", [col("n"), lit(value)]);
     const { result, model } = await opened(
-      Array.from({ length: 300 }, (_, i) => call("!=", [col("n"), lit(100 + i)])),
+      Array.from({ length: 200 }, (_, i) => call("or", [other(100 + i), other(300 + i)])),
     );
     try {
       expect(result.truncated).toBe(true);
