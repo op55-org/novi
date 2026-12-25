@@ -40,6 +40,41 @@ describe("text to be read", () => {
     );
   });
 
+  it("breaks anywhere in a choice's name and what is said of it", () => {
+    worn = wearStyles("ui/base.css", "ui/floating.css");
+    render(
+      <div className="ui-item">
+        <span className="ui-item__label">
+          {`Choice ${RUN}`}
+          <span className="ui-item__description">{`About ${RUN}`}</span>
+        </span>
+      </div>,
+    );
+    expect(breaks(screen.getByText(`About ${RUN}`))).toBe("anywhere");
+    expect(breaks(screen.getByText(`Choice ${RUN}`))).toBe("anywhere");
+  });
+
+  it("wraps in a dashboard's name", () => {
+    worn = wearStyles("ui/base.css", "features/dashboards/dashboard.css");
+    render(<h1 className="dash__name">{RUN}</h1>);
+    const name = getComputedStyle(screen.getByRole("heading"));
+    expect(name.getPropertyValue("overflow-wrap")).toBe("anywhere");
+    expect(name.getPropertyValue("white-space")).not.toBe("nowrap");
+  });
+
+  // What is laid out in one column is as wide as the longest run in it, unless the column may be
+  // narrower: the `long-text` walkthrough measures the pages.
+  it.each([
+    ["the choices of a list", "question-choices", "features/questions/questions.css"],
+    ["a dashboard", "dash", "features/dashboards/dashboard.css"],
+  ])("does not widen the column of %s", (_what, className, stylesheet) => {
+    worn = wearStyles(stylesheet);
+    render(<div className={className} data-testid="column" />);
+    expect(
+      getComputedStyle(screen.getByTestId("column")).getPropertyValue("grid-template-columns"),
+    ).toBe("minmax(0, 1fr)");
+  });
+
   it("is given no other rule by any stylesheet", () => {
     const others = sourceFiles(".css").flatMap((path) =>
       [...styleOf(path).matchAll(/overflow-wrap: ?([\w-]+)/g)].flatMap(([, value]) =>
