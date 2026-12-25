@@ -588,7 +588,14 @@ describe("a chart", () => {
   });
 
   it("shows a visitor the column chosen before the question ran as saved", async () => {
-    const id = await save(pair(), number((await draft(pair())).columns[1]?.name));
+    const other = await save(world.native("SELECT 20 AS amount"));
+    await run(other);
+    await edit(other, world.native("SELECT 1 AS rid"));
+    await run(other);
+    const query = world.native("SELECT 300 AS amount, 4 AS units");
+    const [choice] = await draftOver(other, query);
+    expect(choice).not.toBe("amount");
+    const id = await save(query, number(choice));
     const link = await makeLink(world.clients.admin, { kind: "question", id });
     const guest = world.server.client();
     const page = await guest.ok(visitorRoutes.page, {}, link.options);
