@@ -12,12 +12,18 @@ import {
   type ProviderCheck,
   type ProviderImpact,
   type ProviderRefusal,
+  type SecretStates,
   type SignInProvider,
   type SignInProviderKind,
   type SignInProviderSummary,
 } from "@novi/core";
 import { and, asc, eq, sql } from "drizzle-orm";
-import { checkFormValue, secretControlKeys, splitSecrets } from "../datasources/forms.ts";
+import {
+  checkFormValue,
+  savedSecret,
+  secretControlKeys,
+  splitSecrets,
+} from "../datasources/forms.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
@@ -94,6 +100,29 @@ function sealSecrets(
   return services.secrets.seal(JSON.stringify(secrets), secretBinding(id));
 }
 
+/** The provider's saved secrets as a form is told of them, and those this server can read. */
+interface SavedSecrets {
+  states: SecretStates;
+  stored: Record<string, string>;
+}
+
+function savedSecrets(
+  services: Pick<Services, "secrets">,
+  implementation: RedirectProvider | undefined,
+  row: ProviderRow,
+): SavedSecrets {
+  const keys = implementation ? secretControlKeys(implementation.form) : [];
+  const unset = Object.fromEntries(keys.map((key) => [key, { set: false }]));
+  if (row.secret === null) return { states: unset, stored: {} };
+  const saved = savedSecret(services.secrets, row.secret, secretBinding(row.id));
+  // Sealed together, so unread it does not say which were set: each has to be entered again.
+  if (saved.lost)
+    return { states: Object.fromEntries(keys.map((key) => [key, saved])), stored: {} };
+  const stored = openSecrets(services, row);
+  const set = Object.fromEntries(Object.keys(stored).map((key) => [key, saved]));
+  return { states: { ...unset, ...set }, stored };
+}
+
 /** The configuration its implementation receives. */
 export function configOf(
   services: Pick<Services, "secrets">,
@@ -107,6 +136,10 @@ export function configOf(
     secrets: openSecrets(services, row),
   };
 }
+
+/** Whether its secrets are saved but cannot be read, so no one can sign in through it. */
+export const secretsLost = (services: Pick<Services, "secrets">, row: ProviderRow): boolean =>
+  row.secret !== null && !services.secrets.canOpen(row.secret, secretBinding(row.id));
 
 /** The one address to register at the provider. */
 export function callbackUrl(services: Pick<Services, "config">, slug: string): string {
@@ -170,9 +203,6 @@ async function describe(
 ): Promise<SignInProvider> {
   const people = (await peopleCounts(executor, [row.id])).get(row.id) ?? 0;
   const implementation = services.signIn.redirect(row.type);
-  const secretKeys = new Set(implementation ? secretControlKeys(implementation.form) : []);
-  const stored = openSecrets(services, row);
-  for (const key of Object.keys(stored)) secretKeys.add(key);
   const mapped = row.groupMappings.mappings.map((mapping) => mapping.groupId);
   const named =
     mapped.length === 0
@@ -191,7 +221,7 @@ async function describe(
     slug: row.slug,
     callbackUrl: callbackUrl(services, row.slug),
     settings: row.settings,
-    secrets: Object.fromEntries([...secretKeys].map((key) => [key, { set: key in stored }])),
+    secrets: savedSecrets(services, implementation, row).states,
     admission: row.admission.rules,
     groupMappings: row.groupMappings.mappings.map((mapping) => ({
       ...mapping,
@@ -282,11 +312,11 @@ async function readForm(
   services: Services,
   implementation: RedirectProvider,
   value: FormValue,
-  stored: Record<string, string>,
+  saved: SavedSecrets,
 ): Promise<{ settings: FormValue; secrets: Record<string, string> }> {
-  checkFormValue(implementation.form, value, new Set(Object.keys(stored)));
+  checkFormValue(implementation.form, value, saved.states);
   const split = splitSecrets(implementation.form, value);
-  const secrets = { ...stored };
+  const secrets = { ...saved.stored };
   for (const [key, secret] of Object.entries(split.secrets)) {
     if (secret === null) delete secrets[key];
     else secrets[key] = secret;
@@ -294,6 +324,8 @@ async function readForm(
   const settings = await implementation.normalize(services, split.settings, secrets);
   return { settings, secrets };
 }
+
+const NONE_SAVED: SavedSecrets = { states: {}, stored: {} };
 
 const slugTaken = () =>
   new NoviError(
@@ -316,7 +348,12 @@ export async function createProvider(
   },
 ): Promise<SignInProvider> {
   const implementation = implementationOf(services, input.type);
-  const { settings, secrets } = await readForm(services, implementation, input.settings, {});
+  const { settings, secrets } = await readForm(
+    services,
+    implementation,
+    input.settings,
+    NONE_SAVED,
+  );
   return transaction(services.db, async (tx) => {
     await checkGroupMappings(tx, input.groupMappings ?? []);
     const now = services.clock.now();
@@ -369,10 +406,20 @@ export async function updateProvider(
   const read = await loadProvider(services.db, id);
   const implementation = implementationOf(services, read.type);
   // Read and checked before the transaction: normalizing may be slow. Compared again under the lock.
+  const { settings: given } = changes;
+  // One that gives every secret anew needs nothing of the old ones, so nothing opens them.
+  const replaced =
+    given !== undefined &&
+    secretControlKeys(implementation.form).every((key) => given[key] !== undefined);
   const form =
-    changes.settings === undefined
+    given === undefined
       ? null
-      : await readForm(services, implementation, changes.settings, openSecrets(services, read));
+      : await readForm(
+          services,
+          implementation,
+          given,
+          replaced ? NONE_SAVED : savedSecrets(services, implementation, read),
+        );
   return transaction(services.db, async (tx) => {
     const [current] = await tx
       .select()

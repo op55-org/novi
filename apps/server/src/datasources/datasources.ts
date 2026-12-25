@@ -10,6 +10,7 @@ import {
   JOIN_STRATEGIES,
   NoviError,
   newId,
+  type SecretStates,
   type SourceLanguage,
   type SyncRequest,
   type SyncState,
@@ -27,7 +28,13 @@ import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { datasourceSecret } from "./connections.ts";
-import { checkFormValue, secretControlKeys, splitSecrets } from "./forms.ts";
+import {
+  checkFormValue,
+  refuseLostSecrets,
+  savedSecret,
+  secretControlKeys,
+  splitSecrets,
+} from "./forms.ts";
 import { queueSync, syncKey } from "./sync.ts";
 import { copyState, startCopyOver, stopCopySync, syncAgain } from "./synced.ts";
 
@@ -202,8 +209,20 @@ async function summarize(
   };
 }
 
+/** Each saved secret of a source, by its setting's key. */
+const savedSecrets = (
+  services: Pick<Services, "secrets">,
+  row: Pick<SourceRow, "id" | "secrets">,
+): SecretStates =>
+  Object.fromEntries(
+    Object.entries(row.secrets).map(([key, sealed]) => [
+      key,
+      savedSecret(services.secrets, sealed, datasourceSecret(row.id, key)),
+    ]),
+  );
+
 function detail(
-  services: Pick<Services, "engines">,
+  services: Pick<Services, "engines" | "secrets">,
   summary: DatasourceSummary,
   row: SourceRow,
   copy: DatasourceDetail["copy"],
@@ -218,9 +237,10 @@ function detail(
     settings: row.settings,
     settingsVersion: row.settingsVersion,
     revision: row.revision,
-    secrets: Object.fromEntries(
-      [...secretKeys].map((key) => [key, { set: row.secrets[key] !== undefined }]),
-    ),
+    secrets: {
+      ...Object.fromEntries([...secretKeys].map((key) => [key, { set: false }])),
+      ...savedSecrets(services, row),
+    },
     timeZone: row.timeZone,
     syncIntervalMinutes: row.syncIntervalMinutes,
     copyLimitGb:
@@ -471,7 +491,7 @@ export async function updateDatasource(
     let secretsChanged: string[] = [];
     if (fields.settings !== undefined) {
       const driver = requireDriver(services, current.engine);
-      checkFormValue(driver.form, fields.settings, new Set(Object.keys(current.secrets)));
+      checkFormValue(driver.form, fields.settings, savedSecrets(services, current));
       const split = splitSecrets(driver.form, fields.settings);
       secretsChanged = Object.keys(split.secrets);
       connection = {
@@ -639,7 +659,7 @@ export async function connectionForm(
   const driver = requireDriver(services, input.engine);
   const config: FormValue = { ...input.settings };
   let timeZone: string | null = null;
-  let stored = new Set<string>();
+  let stored: SecretStates = {};
   if (input.datasourceId !== undefined) {
     const source = await loadSource(services, input.datasourceId);
     if (source.engine !== input.engine) {
@@ -649,10 +669,11 @@ export async function connectionForm(
       throw new NoviError("conflict", "The connection changed. Open the data source again.");
     }
     timeZone = source.timeZone;
-    stored = new Set(Object.keys(source.secrets));
+    stored = savedSecrets(services, source);
+    refuseLostSecrets(driver.form, config, stored);
     for (const key of secretControlKeys(driver.form)) {
       const sealed = source.secrets[key];
-      if (config[key] === undefined && sealed !== undefined) {
+      if (config[key] === undefined && sealed !== undefined && !stored[key]?.lost) {
         config[key] = services.secrets.open(sealed, datasourceSecret(source.id, key));
       }
     }

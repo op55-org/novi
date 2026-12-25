@@ -2219,15 +2219,23 @@ docker compose -f deploy/compose.yaml up -d
 ### After restoring
 
 Sign in, open a dashboard, open an uploaded table, and test a data source
-under **Admin → Data sources**. The log names at `warn` every stored
-password the server has no key for.
+under **Admin → Data sources**. As it starts, a server names at `warn`
+each kind of stored secret it has no key for, and what it belongs to
+(*Password of the data source Shop; Client secret of the sign-in provider
+Acme*).
 
 | Restored without | What happens |
 | --- | --- |
 | `secret.key`, in embedded mode | The server does not start, and says so. Put the file back, or set `NOVI_SECRET_KEY` to the key. If the key is lost, set it to a new one (`openssl rand -base64 32`): what is lost then is in the next line. |
-| The key it was saved with (another `NOVI_SECRET_KEY`) | Novi starts. People sign in; questions, dashboards, and uploaded tables are there and answer. Lost are the passwords and tokens of data sources, the secrets of sign-in providers, and the password of the email relay: whatever needs one, a synced source's questions too, is refused until the key is added to `NOVI_SECRET_KEY`, after the new one, or an administrator enters it again. |
+| The key it was saved with (another `NOVI_SECRET_KEY`) | Novi starts, and people sign in with their passwords; questions, dashboards, and uploaded tables are there and answer. Lost are the passwords and tokens of data sources, the secrets of sign-in providers, and the password of the email relay: whatever needs one, a synced source's questions and signing in through a provider too, is refused until the key is added to `NOVI_SECRET_KEY`, after the new one, or an administrator enters the secret again. Its form says which cannot be read. |
 | The files | Questions on uploaded tables and synced sources are refused, saying that the copy is not there. **Start the copy over** makes a synced source's again. Nothing makes an uploaded file's again, and new ones are refused while the installation looks for the old. |
 | The same folder | A data source on a file keeps the file's whole path, the sample's too. Restore to the same folder (`/data` in the image), or give each its new path under **Admin → Data sources**. |
+
+**Single sign-on alone, and the key lost.** Where everyone must sign in
+through a provider and its secret is lost, no one can. Run
+[`recovery-link`](#locked-out) for an administrator: the link signs them in
+once with a password, without the provider. Under **Admin → Sign-in**,
+they enter the provider's secret again.
 
 ### Backups on AWS
 
@@ -2271,7 +2279,8 @@ any person, not only an administrator's, and makes a deactivated account
 active again: whoever can run commands on the server can sign in as
 anyone. It works while single sign-on is required, which stops every
 other link and password sign-in: it signs the person in once, to fix the
-provider or stop requiring single sign-on.
+provider (to enter its secret again, where the server's key was lost) or
+stop requiring single sign-on. The link itself needs no key.
 
 When no active administrator can sign in (none has a password they may
 use, nor an identity at a provider that is on), the command also makes

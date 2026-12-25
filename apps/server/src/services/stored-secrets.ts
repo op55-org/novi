@@ -1,5 +1,11 @@
-import { isNotNull } from "drizzle-orm";
-import { channelConfigs, dataSources, signInProviders } from "../db/schema.ts";
+import type { FormSpec } from "@novi/core";
+import { isNotNull, sql } from "drizzle-orm";
+import { z } from "zod";
+import { savedChannels } from "../channels/settings.ts";
+import { noteLeftOut } from "../content/unreadable.ts";
+import { secretControlKeys } from "../datasources/forms.ts";
+import { readsAs } from "../db/documents.ts";
+import { dataSources, signInProviders } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 
 /**
@@ -11,56 +17,93 @@ import type { Services } from "../services.ts";
 /** Names listed before the rest are counted. */
 const NAMED = 10;
 
-/** `the password of the data source Shop`, `the passwords of 12 data sources (Shop, …, and 2 more)`. */
-function said(one: string, many: string, names: readonly string[]): string {
-  if (names.length === 1) return `${one} ${names[0]}`;
+/** `the data source Shop`, `12 data sources (Shop, …, and 2 more)`. */
+function owners(what: string, names: readonly string[]): string {
+  if (names.length === 1) return `the ${what} ${names[0]}`;
   const rest = names.length - NAMED;
   const listed = names.slice(0, NAMED).join(", ");
-  return `${many.replace("#", String(names.length))} (${listed}${rest > 0 ? `, and ${rest} more` : ""})`;
+  return `${names.length} ${what}s (${listed}${rest > 0 ? `, and ${rest} more` : ""})`;
 }
+
+/** Secrets lost, by what they belong to and then by what its form calls them (Password, Token). */
+class Lost {
+  readonly #byKind = new Map<string, { what: string; label: string; names: string[] }>();
+
+  /** `keys` of what `name` names, a `what`, cannot be read. */
+  add(what: string, name: string, form: FormSpec | undefined, keys: readonly string[]): void {
+    const controls = form?.sections.flatMap((section) => section.controls) ?? [];
+    const labels = keys.map((key) => controls.find((each) => each.key === key)?.label ?? "Secret");
+    for (const label of new Set(labels)) {
+      const kind = `${what}/${label}`;
+      const found = this.#byKind.get(kind) ?? { what, label, names: [] };
+      found.names.push(name);
+      this.#byKind.set(kind, found);
+    }
+  }
+
+  /** `Password of the data source Shop; Client secret of the sign-in provider Acme`, or null for none. */
+  said(): string | null {
+    const all = [...this.#byKind.values()];
+    if (all.length === 0) return null;
+    return all.map(({ what, label, names }) => `${label} of ${owners(what, names)}`).join("; ");
+  }
+}
+
+const sealedByKey = z.record(z.string(), z.string());
 
 /**
  * What the server's keys cannot read, and what to do, for whoever runs it;
- * null when they read everything. It names what each secret belongs to,
- * as administrators named it, and nothing of the secrets.
+ * null when they read everything. It names each kind of secret as its form
+ * does and what it belongs to, as administrators named it, and nothing of
+ * the secrets. A record it cannot read is left out and logged: it is
+ * refused where it is used, and stops nothing else.
  */
 export async function unreadableSecrets(
-  services: Pick<Services, "db" | "secrets" | "channels">,
+  services: Pick<Services, "db" | "secrets" | "channels" | "engines" | "signIn" | "logger">,
 ): Promise<string | null> {
   const { db, secrets } = services;
-  const lost = (sealed: readonly string[]) => sealed.some((each) => !secrets.hasKeyFor(each));
+  const lost = new Lost();
+  const lostKeys = (sealed: Record<string, string>) =>
+    Object.keys(sealed).filter((key) => !secrets.hasKeyFor(sealed[key] ?? ""));
 
   const sources = await db
-    .select({ name: dataSources.name, secrets: dataSources.secrets })
+    .select({
+      id: dataSources.id,
+      name: dataSources.name,
+      engine: dataSources.engine,
+      // As stored: read by its column, one damaged record would fail them all.
+      sealed: sql<unknown>`${dataSources.secrets}`,
+    })
     .from(dataSources)
     .orderBy(dataSources.name);
+  for (const { id, name, engine, sealed } of sources) {
+    if (readsAs(sealedByKey, sealed))
+      lost.add("data source", name, services.engines.get(engine)?.driver.form, lostKeys(sealed));
+    else noteLeftOut(services.logger, "data source", id);
+  }
+
   const providers = await db
-    .select({ name: signInProviders.name, secret: signInProviders.secret })
+    .select({
+      name: signInProviders.name,
+      type: signInProviders.type,
+      secret: signInProviders.secret,
+    })
     .from(signInProviders)
     .where(isNotNull(signInProviders.secret))
     .orderBy(signInProviders.name);
-  const channels = await db.select().from(channelConfigs).orderBy(channelConfigs.id);
+  for (const { name, type, secret } of providers) {
+    if (secret === null || secrets.hasKeyFor(secret)) continue;
+    const form = services.signIn.redirect(type)?.form;
+    // Sealed together: any of its form's secrets.
+    lost.add("sign-in provider", name, form, form ? secretControlKeys(form) : ["secret"]);
+  }
 
-  const found = [
-    {
-      one: "the password of the data source",
-      many: "the passwords of # data sources",
-      names: sources.filter((row) => lost(Object.values(row.secrets))).map((row) => row.name),
-    },
-    {
-      one: "the secret of the sign-in provider",
-      many: "the secrets of # sign-in providers",
-      names: providers.filter((row) => lost([row.secret ?? ""])).map((row) => row.name),
-    },
-    {
-      one: "the password of the delivery channel",
-      many: "the passwords of # delivery channels",
-      names: channels
-        .filter((row) => lost(Object.values(row.settings.secrets)))
-        .map((row) => services.channels.get(row.id)?.name ?? row.id),
-    },
-  ].filter(({ names }) => names.length > 0);
-  if (found.length === 0) return null;
-  const what = found.map(({ one, many, names }) => said(one, many, names)).join("; ");
-  return `This server does not have the secret key some stored secrets were saved with, so it cannot read them: ${what}. What needs them is refused until it can; everything else works. Add the key they were saved with to NOVI_SECRET_KEY, after the one there, separated by a comma. If that key is lost, so are they: an administrator enters each again.`;
+  for (const { id, settings } of await savedChannels(services)) {
+    const channel = services.channels.get(id);
+    lost.add("delivery channel", channel?.name ?? id, channel?.form, lostKeys(settings.secrets));
+  }
+
+  const said = lost.said();
+  if (said === null) return null;
+  return `This server does not have the secret key some stored secrets were saved with, so it cannot read them: ${said}. What needs one of them is refused. Add the key they were saved with to NOVI_SECRET_KEY, after the one there, separated by a comma. If that key is lost, so are they: an administrator enters each again.`;
 }

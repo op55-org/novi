@@ -31,6 +31,8 @@ export interface SecretBox {
    * belongs to another record or field.
    */
   open(sealed: string, binding: SecretBinding): string;
+  /** Whether `open` would give the value for this binding; false where it would throw. */
+  canOpen(sealed: string, binding: SecretBinding): boolean;
   /** Whether the key `sealed` was sealed with is one of this box's; false for text in another form. */
   hasKeyFor(sealed: string): boolean;
   /** Encrypts bytes for the record and field in `binding`. */
@@ -131,6 +133,15 @@ export function createSecretBox(keys: readonly Buffer[]): SecretBox {
           "internal",
           "A stored secret could not be decrypted: it was changed, or copied from another record. Enter it again.",
         );
+      }
+    },
+
+    canOpen(sealed, binding) {
+      try {
+        this.open(sealed, binding);
+        return true;
+      } catch {
+        return false;
       }
     },
 

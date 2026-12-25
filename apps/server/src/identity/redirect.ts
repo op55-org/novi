@@ -44,6 +44,7 @@ import {
   findProvider,
   type ProviderRow,
   rulesOf,
+  secretsLost,
 } from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
 
@@ -116,6 +117,18 @@ export async function beginAttempt(
       "This way of signing in is not available. Reload the page to see the ways there are.",
     );
   }
+  const notSetUp = () =>
+    new NoviError(
+      "unavailable",
+      `${row.name} is not set up so that Novi can sign people in with it. Tell an administrator.`,
+    );
+  if (secretsLost(services, row)) {
+    services.logger.warn(
+      "A sign-in through a provider could not begin: its saved secret cannot be read with this server's secret key.",
+      { requestId: input.request.requestId, providerId: row.id },
+    );
+    throw notSetUp();
+  }
   const state = newToken();
   const nonce = newToken();
   // 43 characters of the unreserved set: a PKCE verifier as RFC 7636 asks.
@@ -137,11 +150,10 @@ export async function beginAttempt(
       providerId: row.id,
       failure,
     });
+    if (failure !== "unreachable") throw notSetUp();
     throw new NoviError(
       "unavailable",
-      failure === "unreachable"
-        ? `Novi could not reach ${row.name}. Try again in a moment, and tell an administrator if it goes on.`
-        : `${row.name} is not set up so that Novi can sign people in with it. Tell an administrator.`,
+      `Novi could not reach ${row.name}. Try again in a moment, and tell an administrator if it goes on.`,
     );
   }
   await services.db.insert(signInTransactions).values({

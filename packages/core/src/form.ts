@@ -23,6 +23,20 @@ const controlBase = {
   advanced: z.boolean().optional(),
 };
 
+/** What a form is told of a secret setting's saved value, which it is never given. */
+export const secretStateSchema = z.strictObject({
+  /** Whether a value is saved. */
+  set: z.boolean(),
+  /**
+   * True where the server cannot read the saved value: it has not the
+   * secret key it was saved with. The value has to be entered again.
+   */
+  lost: z.boolean().optional(),
+});
+export type SecretState = z.infer<typeof secretStateSchema>;
+/** Each secret setting's state, by its key. */
+export type SecretStates = Readonly<Record<string, SecretState>>;
+
 /** A list named by the form's owner. Only visible prerequisites must be filled. */
 export const formListSchema = z.strictObject({
   list: z.string().min(1).max(64),
@@ -213,12 +227,12 @@ export function offeredFormList(
   return undefined;
 }
 
-/** A stored secret counts only while the person has left it untouched. */
+/** A stored secret counts only while the person has left it untouched, and the server can read it. */
 export function canListChoices(
   spec: FormSpec,
   list: FormList,
   value: FormValue,
-  stored: Readonly<Record<string, { set: boolean }>> = {},
+  stored: SecretStates = {},
 ): boolean {
   const controls = spec.sections.flatMap((section) => section.controls);
   return list.requires.every((key) => {
@@ -227,7 +241,7 @@ export function canListChoices(
     if (!formControlShown(control, value, controls)) return true;
     let current = value[key];
     if (current === undefined) {
-      if (control.kind === "secret") return stored[key]?.set === true;
+      if (control.kind === "secret") return stored[key]?.set === true && !stored[key].lost;
       if ("default" in control) current = control.default;
     }
     return (

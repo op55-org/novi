@@ -6,6 +6,7 @@ import {
   formListSchema,
   formSpecSchema,
   formValueSchema,
+  secretStateSchema,
 } from "../form.ts";
 import { idSchema } from "../ids.ts";
 import { keyTypesSchema } from "../metadata.ts";
@@ -304,8 +305,8 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
    * based on.
    */
   revision: z.number().int().min(1),
-  /** Whether each secret setting of the engine's form has a value. */
-  secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
+  /** Whether each secret setting of the engine's form has a value, and can be read. */
+  secrets: z.record(z.string(), secretStateSchema),
   /** The zone dates and times without one are read in; null for UTC. */
   timeZone: z.string().nullable(),
   /** Minutes between syncs. */
