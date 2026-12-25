@@ -457,8 +457,8 @@ describe("a number of bins in a question", () => {
       breakouts: [{ name: "b", expr: call("bin", [col(column)], { count: of }) }],
       aggregations: [count],
     });
-  const binning = (query: StructuredQuery, md = metadata) => {
-    const resolved = resolve(query, md);
+  const binning = (query: StructuredQuery, md = metadata, options: ResolveOptions = {}) => {
+    const resolved = resolve(query, md, options);
     return {
       codes: resolved.diagnostics.map(({ code, severity }) => [code, severity]),
       binning: resolved.stages[0]?.outputs[0]?.column.binning,
@@ -509,27 +509,29 @@ describe("a number of bins in a question", () => {
     const byFormula = { ...own, breakouts: [{ name: "b", expr: custom("tens") }] };
     expect(binning(ordersQuery(byFormula), known).binning).toEqual(inTens);
 
-    // So does a bin a later step tests, computes from, or counts; one it only shows fits its range.
+    // So does a grouping's where anything reads it: a step after it, whatever that asks, or another
+    // question. One that is only shown fits its range.
     const then = (...later: Stage[]): StructuredQuery => {
       const query = bins({ filters: narrowed }, "quantity");
       return { ...query, stages: [...query.stages, ...later] };
     };
     const b = col("b");
-    const fitted = { width: 0.5, origin: 50 };
-    for (const [later, expected] of [
-      [[], fitted],
-      [[{ filters: [call(">", [col("count"), lit(1)])] }], fitted],
-      [[{ fields: [b] }], fitted],
-      [[{ breakouts: [{ name: "again", expr: b }] }, { fields: [col("again")] }], fitted],
-      [[{ filters: [at50(b)] }], inTens],
-      [[{ breakouts: [{ name: "again", expr: b }] }, { filters: [at50(col("again"))] }], inTens],
-      [[{ custom: [{ name: "double", expr: call("*", [b, lit(2)]) }] }], inTens],
-      [[{ aggregations: [{ name: "top", expr: call("max", [b]) }] }], inTens],
-      [[{ breakouts: [{ name: "count", expr: col("count") }] }], inTens],
-      [[{ fields: [col("count")] }], inTens],
-    ] as [Stage[], unknown][]) {
-      expect([later, binning(then(...later), known).binning]).toEqual([later, expected]);
+    expect(binning(then(), known).binning).toEqual({ width: 0.5, origin: 50 });
+    expect(binning(then(), known, { asSource: true }).binning).toEqual(inTens);
+    for (const later of [
+      { filters: [at50(b)] },
+      { filters: [call(">", [col("count"), lit(1)])] },
+      { fields: [b] },
+      { breakouts: [{ name: "again", expr: b }] },
+      { custom: [{ name: "double", expr: call("*", [b, lit(2)]) }] },
+      { aggregations: [{ name: "top", expr: call("max", [b]) }] },
+      { limit: 5 },
+    ] satisfies Stage[]) {
+      expect([later, binning(then(later), known).binning]).toEqual([later, inTens]);
     }
+    // Nothing is said of a range that would change nothing.
+    const [unknown] = resolve(then({ filters: [at50(b)] }), metadata).diagnostics;
+    expect(unknown?.message).toBe("The range of this column is not known: give a bin width.");
   });
 
   it("is written by the width it comes to for a run that cuts rows of no known range", () => {

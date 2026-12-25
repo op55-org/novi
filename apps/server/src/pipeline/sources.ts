@@ -229,7 +229,7 @@ export async function resolveSources(
       row,
       own.metadata,
       columns,
-      options.resolve(own),
+      asSource(options.resolve(own)),
       others,
       planned,
     );
@@ -337,6 +337,12 @@ async function maySeeData(
 function questionsRead(query: Query): string[] {
   return query.type === "structured" ? requiredMetadata(query).questions : [];
 }
+
+/** Options for resolving a question another reads: what it returns is read, and not only shown. */
+export const asSource = (options: ResolveOptions): ResolveOptions => ({
+  ...options,
+  asSource: true,
+});
 
 async function resolveNode(
   row: QuestionRow,

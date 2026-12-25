@@ -32,6 +32,9 @@ import {
  * | Is not held, and its own range is known | The same, over that range | That range |
  * | Neither | `DEFAULT_TIME_UNIT` | No range: the bins are as wide as a sample suggests, and may be more than asked |
  *
+ * Bins follow what a question holds their column to only where they are
+ * shown and nothing reads them (`Resolver.binning`).
+ *
  * A column's range is known only from a profile that read the whole table
  * (`knownRange`). A sample's smallest and largest say nothing of where the
  * column's values end: the first rows an engine gives are often the oldest.

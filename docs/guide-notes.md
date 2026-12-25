@@ -84,7 +84,9 @@ the screen they belong to.
   round width, so there may be one more or a few less. When Novi has seen
   only a part of a large table, it says there may be many more: filter the
   number to a range. A bin in a filter or a formula goes by the column's
-  whole range instead, and does not change with other filters.
+  whole range instead, and so do bins that something reads: a step after
+  them, such as a filter on a summary, or another question. What those
+  select does not change with other filters.
 - **View the SQL** shows the statement a question sends to its data source.
   Values are sent apart from the text, as parameters, never written into it.
 - A question written by hand takes variables, `{{name}}`, filled in from

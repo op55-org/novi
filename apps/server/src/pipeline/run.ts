@@ -178,7 +178,13 @@ import {
 import { type Attempt, readied, withRoom } from "./room.ts";
 import { calendarOf, type QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
-import { graphColumns, graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
+import {
+  asSource,
+  graphColumns,
+  graphErrors,
+  resolveSources,
+  type SourceGraph,
+} from "./sources.ts";
 import type { Turn } from "./turns.ts";
 import { inOwnWords } from "./words.ts";
 
@@ -1389,7 +1395,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     } else if (query) {
       nested[id] = {
         type: "structured",
-        resolved: await graph.metadata.resolve(query, columns, "all", options),
+        resolved: await graph.metadata.resolve(query, columns, "all", asSource(options)),
       };
     }
   }

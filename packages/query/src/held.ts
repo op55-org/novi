@@ -7,7 +7,7 @@ import type {
   StructuredQuery,
   TimeUnit,
 } from "@novi/core";
-import { AUTOMATIC_UNIT, mostBuckets, TIME_UNITS, timeUnitSchema, walkExpr } from "@novi/core";
+import { AUTOMATIC_UNIT, mostBuckets, TIME_UNITS, timeUnitSchema } from "@novi/core";
 import {
   type Calendar,
   type Comparison,
@@ -428,36 +428,6 @@ function heldAfter(query: StructuredQuery, stage: number, name: string, reading:
     if (!sameExpr(outputExpr(next, name), column)) break;
   }
   return held;
-}
-
-/**
- * Whether what a step's grouping returns as `name` is only shown: the
- * steps after pass it on as it is, and none tests it, computes from it, or
- * leaves it out. What Novi chooses for a grouping may follow what is shown
- * only then: a condition someone saved on a bin ("the bin at 50") means the
- * same rows whatever the question is filtered to.
- */
-export function isShown(query: StructuredQuery, stage: number, name: string): boolean {
-  let column: Expr = { type: "column", name };
-  const reads = (expr: Expr): boolean => {
-    let found = false;
-    walkExpr(expr, (each) => {
-      if (sameExpr(each, column)) found = true;
-    });
-    return found;
-  };
-  for (const next of query.stages.slice(stage + 1)) {
-    const { joins = [], custom = [], filters = [], breakouts = [], aggregations = [] } = next;
-    const passed = breakouts.find(({ expr }) => sameExpr(expr, column));
-    const computed = [...custom, ...aggregations, ...breakouts.filter((each) => each !== passed)];
-    if ([...joins.map(({ on }) => on), ...filters, ...computed.map(({ expr }) => expr)].some(reads))
-      return false;
-    if (breakouts.length > 0 || aggregations.length > 0) {
-      if (passed === undefined) return false;
-      column = { type: "column", name: passed.name };
-    } else if (next.fields !== undefined && !next.fields.some(reads)) return false;
-  }
-  return true;
 }
 
 /** The range a number is held to, both ends included. */

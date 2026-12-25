@@ -31,7 +31,7 @@ import { outputNames, suggestName, uniqueName } from "./names.ts";
 import { type Origin, originOf } from "./origins.ts";
 import { narrowedFilters, rangeIsBuckets } from "./ranges.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
-import type { ResolvedQuery } from "./resolved.ts";
+import type { Binning, ResolvedNamed, ResolvedQuery } from "./resolved.ts";
 import { scopeOf } from "./scope.ts";
 import { filterText } from "./sentence.ts";
 import { numberLiteral } from "./types.ts";
@@ -205,7 +205,7 @@ export function drills(
   // Filters by a clicked value.
   for (const click of clicks) {
     if (!("value" in click.clicked)) continue;
-    for (const drill of filterDrills(query, click, metadata, options)) {
+    for (const drill of filterDrills(resolved, click, metadata, options)) {
       if (drill.query && check(drill.query)) result.push(drill);
     }
   }
@@ -472,12 +472,43 @@ const narrowTo = (stage: Stage, filters: readonly Expr[], timeZone: string): Sta
     ? stage
     : { ...stage, filters: narrowedFilters(stage.filters ?? [], filters, timeZone) };
 
+/**
+ * The question with a step after its last, which reads what that returned.
+ * A number of bins it showed over the range it is filtered to would divide
+ * the column's own range once a step reads them, and the clicked group be
+ * gone: those are named by the width they were shown in.
+ */
+function withStepAfter(
+  shown: ResolvedQuery,
+  metadata: MetadataProvider,
+  options: DrillOptions | undefined,
+): StructuredQuery {
+  const { query } = shown;
+  const last = query.stages.length - 1;
+  const next: StructuredQuery = { ...query, stages: [...query.stages, {}] };
+  const read = resolve(next, metadata, options).stages[last]?.breakouts;
+  const breakouts = query.stages[last]?.breakouts?.map((named, index) => {
+    const bins = binsOf(shown.stages[last]?.breakouts[index]);
+    if (bins === undefined || named.expr.type !== "call") return named;
+    const drawn = options?.answer?.find(({ name }) => name === named.name)?.binning ?? bins;
+    const as = binsOf(read?.[index]);
+    if (as?.width === drawn.width && as.origin === drawn.origin) return named;
+    const { width, origin } = drawn;
+    return { ...named, expr: { ...named.expr, options: { width, origin } } };
+  });
+  return breakouts ? withStage(next, last, { ...query.stages[last], breakouts }) : next;
+}
+
+const binsOf = (named: ResolvedNamed | undefined): Binning | undefined =>
+  named?.expr.kind === "call" ? named.expr.binning : undefined;
+
 function filterDrills(
-  query: StructuredQuery,
+  resolved: ResolvedQuery,
   click: Click,
   metadata: MetadataProvider,
-  options: ResolveOptions | undefined,
+  options: DrillOptions | undefined,
 ): Drill[] {
+  const { query } = resolved;
   const entry = click.clicked;
   if (!("value" in entry)) return [];
   const lastIndex = query.stages.length - 1;
@@ -502,10 +533,10 @@ function filterDrills(
         : ["=", "!="];
   const value = valueConstant(entry.value, click.column.baseType);
   if (!value) return [];
+  const base = target < query.stages.length ? query : withStepAfter(resolved, metadata, options);
   return operators.map((fn) => {
     const filter =
       fn === "is-null" || fn === "not-null" ? call(fn, [subject]) : call(fn, [subject, value]);
-    const base = target < query.stages.length ? query : { ...query, stages: [...query.stages, {}] };
     const next = withStage(base, target, addFilters(base.stages[target] ?? {}, [filter]));
     const words = resolve(next, metadata, options).stages[target]?.filters.at(-1);
     return { kind: "filter", label: words ? filterText(words) : fn, query: next };

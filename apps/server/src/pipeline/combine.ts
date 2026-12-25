@@ -74,7 +74,7 @@ import {
   waitingForTurn,
 } from "./run.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "./shares.ts";
-import { graphColumns } from "./sources.ts";
+import { asSource, graphColumns } from "./sources.ts";
 import type { Turn } from "./turns.ts";
 
 /**
@@ -283,7 +283,7 @@ export async function planCombined(context: RunContext): Promise<void> {
     const own = graph.sources.get(node.row.query.datasourceId);
     let resolved: ResolvedQuery | null = null;
     if (query !== undefined && own !== undefined) {
-      const options = optionsFor(context, dialectOf(context, own.id));
+      const options = asSource(optionsFor(context, dialectOf(context, own.id)));
       const again = (as: StructuredQuery) =>
         own.metadata.resolve(as, columns, "all", options, others);
       resolved = await cutByWidth(await again(query), again);

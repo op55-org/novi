@@ -1,6 +1,7 @@
 import {
   call,
   col,
+  type Expr,
   lit,
   metadataFrom,
   type Query,
@@ -10,6 +11,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   canDrill,
+  type DrillOptions,
   describe as columnsOf,
   drills,
   filterText,
@@ -152,6 +154,34 @@ describe("drills", () => {
     expect(equals?.query?.stages[1]).toEqual({
       filters: [call("=", [col("sum_total"), lit(120)])],
     });
+  });
+
+  it("keep the bins shown where they filter their summary, which a step after them reads", () => {
+    const bins = (filters: Expr[]) =>
+      ordersQuery({
+        filters,
+        breakouts: [{ name: "b", expr: call("bin", [col("total")], { count: 10 }) }],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      });
+    const click = [{ column: "count", value: 3 }];
+    const kept = (query: StructuredQuery, options?: DrillOptions) => {
+      const [filter] = drills(query, click, metadata, options);
+      valid(filter?.query);
+      expect(filter?.query?.stages[1]).toEqual({ filters: [call("=", [col("count"), lit(3)])] });
+      return filter?.query?.stages[0]?.breakouts?.[0]?.expr;
+    };
+    // Read by a step, ten bins would divide the whole of the column again, and hold other rows.
+    const narrow = bins([call("between", [col("total"), lit(0), lit(50)])]);
+    expect(kept(narrow)).toEqual(call("bin", [col("total")], { width: 5, origin: 0 }));
+    // As the answer clicked was cut.
+    const answer = columnsOf(narrow, metadata).map((column) =>
+      column.name === "b" ? { ...column, binning: { width: 2, origin: 1 } } : column,
+    );
+    expect(kept(narrow, { answer })).toEqual(
+      call("bin", [col("total")], { width: 2, origin: 1 }),
+    );
+    // Those that divide the whole of it already stay as they are written.
+    expect(kept(bins([]))).toEqual(call("bin", [col("total")], { count: 10 }));
   });
 
   it("show the rows behind a bar, with the conditions of conditional summaries", () => {

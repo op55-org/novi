@@ -44,7 +44,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
-import { heldPeriod, heldRange, isAutomatic, isShown, NOT_HELD } from "./held.ts";
+import { heldPeriod, heldRange, isAutomatic, NOT_HELD } from "./held.ts";
 import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
@@ -104,7 +104,17 @@ export interface ResolveOptions {
    * never compiled.
    */
   unchosen?: boolean | undefined;
+  /**
+   * Whether another question reads this one, as its source or a join. What
+   * its last step returns is then read, and not only shown: a number of
+   * bins divides the column's own range, whatever the question is filtered
+   * to, so what is built on it selects the same rows.
+   */
+  asSource?: boolean | undefined;
 }
+
+/** What `resolve` chooses by, and for whom. */
+type Choosing = Pick<ResolveOptions, "timeZone" | "weekStart" | "unchosen" | "asSource">;
 
 /**
  * Binds every reference of a structured query to the column it means, types
@@ -182,14 +192,14 @@ class Resolver {
   /** The query, and its steps resolved so far; none for an expression resolved alone. */
   asked: StructuredQuery | undefined;
   stages: ResolvedStage[] = [];
-  readonly choosing: Pick<ResolveOptions, "timeZone" | "weekStart" | "unchosen">;
+  readonly choosing: Choosing;
 
   constructor(
     metadata: MetadataProvider,
     functions: FunctionRegistry,
     supports: ReadonlySet<string> | undefined,
     combines?: ReadonlySet<string> | undefined,
-    choosing: Pick<ResolveOptions, "timeZone" | "weekStart" | "unchosen"> = {},
+    choosing: Choosing = {},
   ) {
     this.metadata = metadata;
     this.functions = functions;
@@ -1104,10 +1114,12 @@ class Resolver {
 
   /**
    * A `bin` call's width and origin, worked out from a range when it gives
-   * a count: for a step's grouping that is only shown (`isShown`), the
-   * range the question holds the column to; anywhere else, the column's own
-   * alone, so a condition or a formula written with the call says the same
-   * whatever else the question asks.
+   * a count. A grouping of what a question shows, its last step's where no
+   * other question reads it (`asSource`), divides the range the question
+   * holds the column to. Anywhere else the bins are read, by a condition, a
+   * formula, a later step, or another question, and divide the column's own
+   * range alone: what is selected by them stays the same rows whatever the
+   * question is filtered to.
    */
   binning(
     call: Extract<Expr, { type: "call" }>,
@@ -1122,12 +1134,14 @@ class Resolver {
     const count = options.count;
     if (typeof count !== "number" || this.choosing.unchosen) return undefined;
     const query = this.asked;
-    const grouping = this.groupingAt(path);
     const [expr] = call.args;
-    const held =
-      query && grouping && expr && isShown(query, stage, grouping.name)
-        ? heldRange({ query, stage, expr }, this.metadata)
-        : NOT_HELD;
+    const shown =
+      query !== undefined &&
+      expr !== undefined &&
+      stage === query.stages.length - 1 &&
+      this.choosing.asSource !== true &&
+      this.groupingAt(path) !== undefined;
+    const held = shown ? heldRange({ query, stage, expr }, this.metadata) : NOT_HELD;
     const profile = arg ? profileOf(arg, this.stages, this.metadata) : null;
     const range = fittingRange(held, profile);
     // What says the range is not all at hand here; where the question runs it is, and is judged.
@@ -1137,11 +1151,13 @@ class Resolver {
       this.report(
         [...path, "options"],
         "unknown-range",
-        "The range of this column is not known: filter it to a range, or give a bin width.",
+        shown
+          ? "The range of this column is not known: filter it to a range, or give a bin width."
+          : "The range of this column is not known: give a bin width.",
       );
       return undefined;
     }
-    if (!range.known && !unread && grouping) {
+    if (!range.known && !unread && shown) {
       this.diagnostics.push({
         path: formatPath(path),
         code: "bins-may-not-fit",

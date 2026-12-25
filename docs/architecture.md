@@ -619,12 +619,13 @@ decided from the question and what is already known of the column
   relative periods too: the previous 7 days or the previous 30 are the 30.
   A condition that is not a comparison with constants or a relative period
   holds nothing.
-- **Bins follow the filters only where they are shown**: a step's grouping
-  that the steps after pass on as it is (`isShown`). A number of bins in a
-  condition, in a formula, or in a grouping that a later step tests,
-  computes from, or leaves out divides the column's own range alone, so
-  "the bin at 50" is the same rows whatever else the question is filtered
-  to.
+- **Bins follow the filters only where nothing reads them**: a grouping of
+  the last step, in a question no other question reads (`asSource`). A
+  number of bins anywhere else (in a condition, in a formula, in a step
+  another step follows, in a question another is built on or joins) divides
+  the column's own range alone. So "the bin at 50", a filter on a bin's
+  count, and all that is built on a saved question select the same rows
+  whatever the question is filtered to.
 - **A relative period counts by its length**, the most buckets it can
   hold wherever it lies ("the previous month" is 31 days), not by when it
   is. So the same period takes the same unit at any time, and the runs of
@@ -665,9 +666,11 @@ decided from the question and what is already known of the column
   Week", with their `unit`), and all that reads them (axes, clicks,
   cross-filters, downloads, reports, public pages) hold a unit like any
   other. A click filters the bucket or the bin of the answer it was made
-  on, whatever the question would take since. A saved question read as
-  data takes its units from its own filters: those of what reads it do not
-  cut it again.
+  on, whatever the question would take since. A click that filters a
+  summary adds a step that reads the bins, so the question it leads to
+  names their width as it was drawn (`withStepAfter`). A saved question
+  read as data takes its units from its own filters: those of what reads
+  it do not cut it again.
 
 A histogram of numbers the query did not bin is binned by Herceg. A click
 on one of its bins is a range from the bin's start to its end, its end
