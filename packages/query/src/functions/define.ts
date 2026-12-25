@@ -51,15 +51,19 @@ export const isLiteralArg = (call: CallInfo, index: number): boolean =>
  * | Rule | Given values that are not finite | Its own result | Such as |
  * | --- | --- | --- | --- |
  * | `finite` | Never | Finite | A square root, a rounding, `case` |
- * | `overflowing` | Never | May pass the range | A power, a median |
- * | `arithmetic` | As they are | May pass the range, or carry one on | `+`, a sum |
+ * | `overflowing` | Never | May pass the range | A power |
+ * | `arithmetic` | As they are | May pass the range, or carry one on | `+` |
  * | `carrying` | As they are | Is one only where it was given one | An absolute value, a count |
+ * | `totalling` | As they are | As `arithmetic`, where it is given doubles; finite of other numbers | A sum, an average |
+ * | `stepping` | Never | As `overflowing`, where it is given doubles; finite of other numbers | A median |
  */
 export const NON_FINITE = {
   finite: { reads: false, makes: false },
   overflowing: { reads: false, makes: true },
   arithmetic: { reads: true, makes: true },
   carrying: { reads: true, makes: false },
+  totalling: { reads: true, makes: "of-doubles" },
+  stepping: { reads: false, makes: "of-doubles" },
 } as const satisfies Record<string, NonFiniteRule>;
 
 /**

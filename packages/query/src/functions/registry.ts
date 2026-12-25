@@ -118,12 +118,14 @@ export interface NonFiniteRule {
    */
   reads: boolean;
   /**
-   * Whether its result may be one. For a scalar, although every argument is
-   * finite: past the largest double, on an engine whose arithmetic gives
-   * infinity there. For an aggregate of doubles, on every engine: carried
-   * on from a row, or made by a total past the range.
+   * Whether its result, where it is a double, may be one. For a scalar,
+   * although every argument is finite: past the largest double, on an
+   * engine whose arithmetic gives infinity there. For an aggregate, on
+   * every engine: carried on from a row, or made by a total past the range.
+   * `of-doubles` where only a double among its arguments can lead to one,
+   * so an average of whole numbers is known to be finite.
    */
-  makes: boolean;
+  makes: boolean | "of-doubles";
   /**
    * For a scalar that `reads` them: the arguments, by position, from which
    * one passes to the result. Every argument when absent.

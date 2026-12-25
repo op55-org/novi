@@ -153,18 +153,30 @@ export function nonFiniteRule(fn: FunctionDef): NonFiniteRule {
 }
 
 /**
+ * Whether a double `fn` gives may be an infinity or not a number by itself
+ * (`NonFiniteRule.makes`), given whether there is a double among its
+ * arguments: the one reading of the rule for every step a query is written in.
+ */
+export function makesNonFinite(fn: FunctionDef, ofDoubles: boolean): boolean {
+  const { makes } = nonFiniteRule(fn);
+  return makes === "of-doubles" ? ofDoubles : makes;
+}
+
+/**
  * Whether the double a call computes may be an infinity or not a number
  * (`Compiled.nonFinite`): a scalar's that carries on an argument that may
  * be one, or that can leave a double's range on an engine whose arithmetic
- * gives infinity there (`Dialect.overflow`); an aggregate's of doubles
- * whose total or step can (`quantileOf`), or that carries a row's on. It is
- * made missing where it is used, an aggregate's once for each group.
+ * gives infinity there (`Dialect.overflow`); an aggregate's whose total or
+ * step can (`quantileOf`), or that carries a row's on. It is made missing
+ * where it is used, an aggregate's once for each group.
  */
 function mayNotBeFinite(call: ResolvedCall, args: readonly Compiled[], dialect: Dialect): boolean {
-  const { reads, makes, carries } = nonFiniteRule(call.fn);
-  if (call.fn.kind === "aggregate") {
-    return makes && (args[0]?.type === "float" || args[0]?.nonFinite === true);
-  }
+  const { reads, carries } = nonFiniteRule(call.fn);
+  const makes = makesNonFinite(
+    call.fn,
+    args.some((arg) => arg.type === "float" || arg.nonFinite === true),
+  );
+  if (call.fn.kind === "aggregate") return makes;
   if (makes && dialect.overflow === "infinity") return true;
   return (
     reads && args.some((arg, index) => arg.nonFinite === true && (carries?.includes(index) ?? true))

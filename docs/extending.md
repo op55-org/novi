@@ -2293,7 +2293,7 @@ safe to assume of any function:
 
 | Member | Says | Left out |
 | --- | --- | --- |
-| `nonFinite` | What it does with a double that is infinite or not a number: whether it is given one as it is, and whether its result may be one. One of `NON_FINITE`: `finite`, `overflowing`, `arithmetic`, `carrying`. | It is given none, and one it makes is read as missing |
+| `nonFinite` | What it does with a double that is infinite or not a number: whether it is given one as it is, and whether its result may be one. One of `NON_FINITE`: `finite`, `overflowing`, `arithmetic`, `carrying`; for an aggregate whose answer over whole numbers is always in range, `totalling` and `stepping`. | It is given none, and one it makes is read as missing |
 | `conditionArguments` | The arguments that are conditions it only tells holding from not holding, so a missing one may reach its SQL | A condition is made true or false first |
 | `textRules` | The [rules for text](architecture.md#structured-queries) its answer depends on, asked of each call: `onText(...)`, with none when engines agree. A question over several data sources runs a filter at its source only where the text it reads is judged alike there. | It depends on every rule |
 | `timeDetail` | How finely it reads a time: whether it is there (`presence`), to the `microsecond`, or so only beside `constants` | Every digit counts |

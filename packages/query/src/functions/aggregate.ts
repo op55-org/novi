@@ -46,7 +46,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     changedByRepeats: true,
     keepsMeaning: true,
     listedAt: 1,
-    nonFinite: NON_FINITE.arithmetic,
+    nonFinite: NON_FINITE.totalling,
     format: ([a]) => `Sum of ${a}`,
   }),
   aggregate({
@@ -57,7 +57,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     changedByRepeats: true,
     keepsMeaning: true,
     listedAt: 2,
-    nonFinite: NON_FINITE.arithmetic,
+    nonFinite: NON_FINITE.totalling,
     format: ([a]) => `Average of ${a}`,
   }),
   aggregate({
@@ -70,7 +70,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     changedByRepeats: false,
     keepsMeaning: true,
     listedAt: 3,
-    nonFinite: NON_FINITE.arithmetic,
+    nonFinite: NON_FINITE.totalling,
     timeDetail: "microsecond",
     format: ([a]) => `Minimum of ${a}`,
   }),
@@ -84,7 +84,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     changedByRepeats: false,
     keepsMeaning: true,
     listedAt: 4,
-    nonFinite: NON_FINITE.arithmetic,
+    nonFinite: NON_FINITE.totalling,
     timeDetail: "microsecond",
     format: ([a]) => `Maximum of ${a}`,
   }),
@@ -96,7 +96,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     returns: "float",
     changedByRepeats: true,
     keepsMeaning: true,
-    nonFinite: NON_FINITE.overflowing,
+    nonFinite: NON_FINITE.stepping,
     format: ([a]) => `Median of ${a}`,
   }),
   aggregate({
@@ -108,7 +108,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     returns: "float",
     changedByRepeats: true,
     keepsMeaning: true,
-    nonFinite: NON_FINITE.overflowing,
+    nonFinite: NON_FINITE.stepping,
     format: ([a], opts) => `${Math.round(Number(opts.p) * 100)}th percentile of ${a}`,
   }),
   aggregate({
@@ -118,7 +118,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     params: [param("value", "number")],
     returns: "float",
     changedByRepeats: true,
-    nonFinite: NON_FINITE.arithmetic,
+    nonFinite: NON_FINITE.totalling,
     format: ([a]) => `Variance of ${a}`,
   }),
   aggregate({
@@ -128,7 +128,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     params: [param("value", "number")],
     returns: "float",
     changedByRepeats: true,
-    nonFinite: NON_FINITE.arithmetic,
+    nonFinite: NON_FINITE.totalling,
     format: ([a]) => `Standard deviation of ${a}`,
   }),
   aggregate({
