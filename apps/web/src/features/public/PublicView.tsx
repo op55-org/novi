@@ -289,7 +289,9 @@ function Answer({
           if (event.type === "result") answer = event.result;
           if (event.type === "error")
             throw new NoviError(
-              event.error.code === "rate-limited" ? "rate-limited" : "unavailable",
+              ["rate-limited", "invalid-query"].includes(event.error.code)
+                ? event.error.code
+                : "unavailable",
               event.error.message,
             );
         },
@@ -309,6 +311,8 @@ function Answer({
       <div className="dash-card__body">
         {missing ? (
           <p className="dash-card__state">{t("Choose a value for the required filter.")}</p>
+        ) : isNoviError(error) && error.code === "invalid-query" ? (
+          <p className="dash-card__state">{error.message}</p>
         ) : error ? (
           <div className="dash-card__state">
             <span>{busy(error) ?? t("This question cannot be shown.")}</span>

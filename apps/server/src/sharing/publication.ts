@@ -6,6 +6,8 @@ import {
   neededTags,
   type Parameter,
   type ParameterTarget,
+  type ParameterValue,
+  parameterOperator,
   type Publication,
   type PublicLink,
   type PublicPreview,
@@ -14,6 +16,8 @@ import {
   tagParameter,
 } from "@novi/core";
 import {
+  applyParameters,
+  asksForBins,
   compareVersions,
   type HistoryNames,
   hasValue,
@@ -35,9 +39,7 @@ import { dashboardSnapshot, questionSnapshot } from "../content/revisions.ts";
 import { knownColumns, type StoredColumns } from "../db/result-columns.ts";
 import { queryLanguage } from "../engines.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { choosing } from "../pipeline/choices.ts";
 import { sourceOptions } from "../pipeline/combine.ts";
-import { bindValues } from "../pipeline/parameters.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { graphTable, resolveSources, type SourceGraph } from "../pipeline/sources.ts";
@@ -237,6 +239,10 @@ export function reviewQueries(
   return { changes, queries, contents };
 }
 
+/** The least a value of a number filter says: a range for one that takes a range, else one number. */
+const anyNumbers = (parameter: Parameter): ParameterValue =>
+  parameter.type !== "number" ? null : parameterOperator(parameter) === "between" ? [0, 1] : 0;
+
 /** A refused query or copy can be left out. Operational failures must surface. */
 export function cannotPublish(error: unknown) {
   return (
@@ -278,6 +284,8 @@ export async function publication(
   const tables = new Map<string, { datasourceId: string; name: string }>();
   const nativeSources = new Map<string, string>();
   const omitted: string[] = [];
+  /** What would let a card left out be shared, where its publisher can do it here. */
+  const repairs = new Set<string>();
   const cards: CardInput[] = [];
   const choices = new Map<string, ChoiceFields>();
   // Use only the graphs of included cards. A later wire can still cause
@@ -398,21 +406,52 @@ export async function publication(
     }
   const authorized = new Map<string, SourceGraph>();
   const visitors = new ReviewedScope(scope);
-  /** Refuses a question whose bins only the whole table's range would size, which visitors are not given. */
-  const requireSized = async (q: QuestionRow, graph: SourceGraph, wiring: ParameterWiring[]) => {
-    if (!choosing(graph)) return;
-    const shown = await resolveSources(visitors, bindValues(q.query, wiring, {}).query, {
-      rootQuestionId: q.id,
-      rootScope: "all",
-      resolve: ({ engine }) => sourceOptions(services, services.engines.get(engine)?.dialect),
-    });
-    const resolved = [shown.root, ...shown.questions.values()].map((node) => node.resolved);
-    if (resolved.some((each) => each?.diagnostics.some(({ code }) => code === "unknown-range")))
-      throw new NoviError(
-        "invalid-query",
-        `Give the bins of “${q.name}” a width, or filter them to a range, before you share it.`,
-        { details: { questionId: q.id } },
+  /**
+   * What to do before a question's bins can be shared, in words; null where
+   * a visitor has a width for each of them, in a filter or a formula too,
+   * however they set the page's filters. They are given no table's range,
+   * and may clear a filter that is not required.
+   */
+  const unsized = async (
+    { id, query }: QuestionRow,
+    label: string,
+    graph: SourceGraph,
+    wiring: ParameterWiring[],
+  ) => {
+    const asked = [query, ...[...graph.questions.values()].map(({ row }) => row.query)];
+    if (!asked.some(asksForBins)) return null;
+    /** The bins with no width where only the filters `on` hold: whether each is a grouping shown. */
+    const without = async (on: (parameter: Parameter) => boolean) => {
+      const values = wiring.map(({ parameter }) => [
+        parameter.id,
+        on(parameter) ? anyNumbers(parameter) : null,
+      ]);
+      const bound = applyParameters(query, wiring, Object.fromEntries(values)).query;
+      const { root, questions: read } = await resolveSources(visitors, bound, {
+        rootQuestionId: id,
+        rootScope: "all",
+        resolve: ({ engine }) => sourceOptions(services, services.engines.get(engine)?.dialect),
+      });
+      const last = root.resolved ? root.resolved.stages.length - 1 : 0;
+      const grouping = (path: string) =>
+        path.startsWith(`stages[${last}].breakouts[`) && path.endsWith("].expr.options");
+      return [root, ...read.values()].flatMap((node) =>
+        (node.resolved?.diagnostics ?? [])
+          .filter(({ code }) => code === "unknown-range")
+          .map(({ path }) => node === root && grouping(path)),
       );
+    };
+    const found = await without(({ required }) => required === true);
+    if (found.length === 0) return null;
+    const give = `Give the bins of “${label}” a width`;
+    if (!found.every((shown) => shown)) return `${give} before you share it.`;
+    const optional = wiring.map(({ parameter }) => parameter).filter((p) => !p.required);
+    for (const { id: only, name: filter } of optional) {
+      const left = await without((p) => p.required === true || p.id === only);
+      if (left.length === 0)
+        return `${give}, or make the filter “${filter}” required, before you share it.`;
+    }
+    return `${give}, or filter them to a range, before you share it.`;
   };
   const include = async (id: string, card?: Extract<CardInput, { kind: "question" }>) => {
     let label =
@@ -438,7 +477,11 @@ export async function publication(
           graph: await authorizeWire(services, checker, q.query, parameter, wire.target),
         });
       }
-      await requireSized(q, graph, wires);
+      const repair = await unsized(q, label, graph, wires);
+      if (repair !== null) {
+        if (card) repairs.add(repair);
+        throw new NoviError("invalid-query", repair, { details: { questionId: q.id } });
+      }
       remember(q, graph, graph.root.resolved);
       inspect(graph);
       for (const wire of wires) {
@@ -513,6 +556,7 @@ export async function publication(
     revision,
     cards: board ? cards.length : 1,
     omitted,
+    ...(repairs.size > 0 ? { repairs: [...repairs] } : {}),
     tables: [
       ...[...tables.values()].map((t) => t.name),
       ...[...nativeSources.values()].map((name) => `${name} · SQL (may read any table)`),

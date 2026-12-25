@@ -176,8 +176,9 @@ chart and press **i** to read the values.
   dates says; such an hour sets no filter.
 - A dashboard or a question shared by a public link says nothing of rows it
   does not show. Its Automatic times go by the dates it is filtered to, or
-  by month; bins need a width, or a filter that gives their range, before
-  it can be shared.
+  by month; bins need a width, or a filter that always gives their range,
+  before it can be shared: the question's own, or a required filter of the
+  dashboard. The review says which.
 - When someone else saves the dashboard while you edit it, nothing of
   yours is lost yet: keep your changes on top of theirs, or discard yours.
 - When the run itself fails (Novi's server cannot be reached, or the

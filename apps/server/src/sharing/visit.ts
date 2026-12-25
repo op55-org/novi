@@ -97,8 +97,16 @@ function inputs(visit: Visit, input: { publicationId: string; parameters: Parame
 function failure(error: unknown) {
   if (isNoviError(error) && error.code === "rate-limited")
     return new NoviError("rate-limited", "Busy. Try again in a moment.");
+  // The review lets no bins through that a visitor's filters could leave without a width, but for a
+  // required range given by one end.
+  if (isNoviError(error) && isUnknownRange(error.details?.diagnostics))
+    return new NoviError("invalid-query", "Choose where the range starts and where it ends.");
   return new NoviError("unavailable", "This question cannot be shown.");
 }
+
+const isUnknownRange = (diagnostics: unknown): boolean =>
+  Array.isArray(diagnostics) &&
+  diagnostics.some((each: { code?: unknown }) => each.code === "unknown-range");
 
 function environment(services: Services, visit: Visit, signal: AbortSignal): RunEnvironment {
   return {

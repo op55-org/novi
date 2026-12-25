@@ -10,6 +10,7 @@ import type {
 import { AUTOMATIC_UNIT, call, col, custom, lit, metadataFrom, querySchema } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
+  asksForBins,
   CHART_POINTS,
   describe as columnsOf,
   DEFAULT_TIME_UNIT,
@@ -241,6 +242,12 @@ describe("what a profile says of a column's range", () => {
       { from: 900 },
       profile(3, 487),
       { min: 3, max: 487, known: false },
+    ],
+    [
+      "what the filters say where they leave no number, and nothing is known",
+      { from: 50, to: 10 },
+      null,
+      { min: 10, max: 50, known: true },
     ],
     ["none", {}, null, null],
     ["none with one end alone", { from: 100 }, null, null],
@@ -570,6 +577,23 @@ describe("a number of bins in a question", () => {
       codes: [["unknown-range", "error"]],
       binning: undefined,
     });
+  });
+});
+
+describe("a query that asks for a number of bins", () => {
+  const tens = call("bin", [col("total")], { count: 10 });
+
+  it("does so in any of its expressions", () => {
+    const at50 = call("=", [tens, lit(50)]);
+    const of = (stage: Stage) => asksForBins(ordersQuery({}, stage));
+    expect(of({ breakouts: [{ name: "b", expr: tens }] })).toBe(true);
+    expect(of({ custom: [{ name: "b", expr: call("+", [tens, lit(1)]) }] })).toBe(true);
+    expect(of({ aggregations: [{ name: "b", expr: call("max", [tens]) }] })).toBe(true);
+    expect(of({ filters: [call("or", [at50, call("is-null", [col("total")])])] })).toBe(true);
+    expect(of({ orderBy: [{ by: tens, direction: "asc" }] })).toBe(true);
+    expect(
+      of({ filters: [call("=", [call("bin", [col("total")], { width: 5 }), lit(5)])] }),
+    ).toBe(false);
   });
 });
 

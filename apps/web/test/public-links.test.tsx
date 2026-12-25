@@ -118,6 +118,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     allowed,
     multiple: false,
     required: false,
+    left: {} as Pick<PublicPreview, "repairs"> & { omitted?: string[] },
   };
   const reviewInputs = [
     {
@@ -173,6 +174,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       return ok(
         manage.preview.response.parse({
           ...preview,
+          ...state.left,
           contents: { ...preview.contents, controls: state.controls },
           reviewValues: values,
           revision: state.revision,
@@ -352,6 +354,22 @@ describe("public links in Share", () => {
         .map((item) => item.textContent),
     ).toEqual(["Held", "Sent"]);
   });
+  it("says what lets a card left out be shared, and nothing where none is known", async () => {
+    const { state } = await share();
+    const user = userEvent.setup();
+    const repair = "Give the bins of “Amounts” a width before you share it.";
+    const left = "Left out because they can’t be shared · Amounts";
+    state.left = { omitted: ["Amounts"], repairs: [repair] };
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText(repair);
+    expect(screen.getByText(left)).toBeTruthy();
+    await user.keyboard("{Escape}");
+    state.left = { omitted: ["Amounts"] };
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText(left);
+    expect(screen.queryByText(repair)).toBeNull();
+  });
+
   it("names every value used to review a multiple SQL variable", async () => {
     const { state, wire } = await share();
     const user = userEvent.setup();
@@ -880,6 +898,25 @@ describe("a visitor", () => {
       expect(init?.redirect).toBe("error");
     }
   });
+  it("is asked for what a card needs of its filters, and shown no other reason", async () => {
+    const wire = visitor();
+    const refusal = (code: string, message: string) =>
+      wire.interrupt("POST", /run$/, () => ok({ type: "error", error: { code, message } }));
+    const asks = "Choose where the range starts and where it ends.";
+    refusal("invalid-query", asks);
+    render(<PublicView token={token} />);
+    await screen.findByText(asks);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    refusal("unavailable", "relation orders does not exist");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Total/ }));
+    await user.type(screen.getByRole("textbox", { name: "Total" }), "5");
+    await user.click(button("Apply"));
+    await screen.findByText("This question cannot be shown.");
+    expect(screen.queryByText(/relation orders/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
   it("keeps compatible choices on a card conflict and reloads only once until asked", async () => {
     const state = { page };
     const wire = visitor(state);

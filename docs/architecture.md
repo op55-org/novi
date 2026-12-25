@@ -332,9 +332,13 @@ until an administrator reviews and publishes each one again.
   affected cards and either the fixed choices or the fields that supply
   them. Keep distinct fields by source, schema, table and column. Qualify
   matching paths with the data source and, if needed, the card title.
-  A question in a number of bins that nothing on the page gives a range
-  is not published: its card is left out, or, shared by itself, its bins
-  are asked for a width or a range (`ReviewedScope`).
+  A number of bins, in a filter or a formula too, has to have a width
+  however a visitor sets the page: judged as the page resolves it, with no
+  column's range (`ReviewedScope`) and every filter that is not required
+  cleared. Where one has none, the question is refused, or its card left
+  out, in words that say what to do: give the bins a width, or make the
+  filter that holds them required (`repairs`). A required range given by
+  one end alone gives bins none either, and the visitor is asked for both.
   The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.
@@ -387,8 +391,8 @@ until an administrator reviews and publishes each one again.
   inputs from other sources. A field's profile is left behind: it is made
   from every row, and a unit or a width chosen from it would tell of rows
   the page does not show. So a grouping by time takes the unit that fits
-  the period the page shows, or a month, and bins divide a range it shows
-  or have a width of their own. Direct SQL runs intact and returns its
+  the period the page shows, or a month, and bins divide a range it always
+  shows or have a width of their own. Direct SQL runs intact and returns its
   current kinds. Before caching or sending a result, keep only approved
   outputs by exact reported name. Refuse an ambiguous match or no
   matching names. On ClickHouse, adding or losing a qualified sibling
@@ -638,7 +642,7 @@ decided from the question and what is already known of the column
 - **A column's own range is known** only from a profile that read the whole
   table ([Sync](#sync)). Someone whose rows are limited is given no
   profile, nor is a [public page](#public-links): there the unit is the
-  default, and bins need a range or a width.
+  default, and bins need a width, or a range where they follow the filters.
 - **What is stored of a question says what it asks**, and nothing chosen:
   its columns are kept as "Created at: Automatic", with no unit, and
   "Total: about 10 bins", with no width (`unchosenColumns`). What is chosen

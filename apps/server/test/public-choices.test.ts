@@ -8,10 +8,12 @@ import {
   lit,
   publicLinkRoutes as manage,
   newId,
+  type ParameterValues,
   type Query,
   type QueryColumn,
   questionRoutes,
   type ResultSet,
+  type Stage,
   type StructuredQuery,
   visitorRoutes,
 } from "@novi/core";
@@ -137,22 +139,59 @@ describe("a public page", () => {
     }
   });
 
-  it("is not made of bins only the whole table would size, and the one sharing it is told why", async () => {
+  const tens = bins({ count: 10 });
+  const count = { name: "count", expr: call("count", []) };
+
+  it.each<[string, string, () => StructuredQuery | Promise<StructuredQuery>]>([
+    ["shows", ", or filter them to a range,", () => visits(tens, shown)],
+    [
+      "filters by",
+      "",
+      () => ({
+        ...visits(tens),
+        stages: [{ filters: [call("=", [tens, lit(50)]), amounts], aggregations: [count] }],
+      }),
+    ],
+    [
+      "computes from",
+      "",
+      () => ({
+        ...visits(tens),
+        stages: [{ custom: [{ name: "twice", expr: call("*", [tens, lit(2)]) }], filters: [amounts] }],
+      }),
+    ],
+    [
+      "reads in a later step",
+      "",
+      () => {
+        const query = visits(tens, amounts);
+        const kept: Stage = { filters: [call(">", [col("count"), lit(3)])] };
+        return { ...query, stages: [...query.stages, kept] };
+      },
+    ],
+    [
+      "reads from a saved question",
+      "",
+      async () => ({
+        ...visits(tens),
+        source: { type: "question", questionId: await save("Bins", visits(tens, amounts)) },
+        stages: [{}],
+      }),
+    ],
+  ])("is not made of a number of bins it %s, where only the whole table would size them", async (_, how, query) => {
     const { admin } = world.clients;
-    const id = await save("Visits by amount", visits(bins({ count: 10 }), shown));
+    const id = await save("Visits by amount", await query());
     const refused = await admin.fails(
       manage.preview,
       { body: { kind: "question", id } },
       "invalid-query",
     );
     expect(refused.message).toBe(
-      "Give the bins of “Visits by amount” a width, or filter them to a range, before you share it.",
+      `Give the bins of “Visits by amount” a width${how} before you share it.`,
     );
+  });
 
-    // On a dashboard, the card is left out, unless a filter it is wired to starts with a range.
-    const made = await admin.ok(dashboardRoutes.create, {
-      body: { name: "Visits", collectionId: world.ids.shared },
-    });
+  describe("of a dashboard", () => {
     const amount = {
       id: "amount",
       name: "Amount",
@@ -160,12 +199,11 @@ describe("a public page", () => {
       type: "number" as const,
       operator: "between" as const,
     };
-    const document = documentOf(made);
-    const card = {
+    const card = (questionId: string) => ({
       id: newId(),
       tabId: null,
       kind: "question" as const,
-      questionId: id,
+      questionId,
       x: 0,
       y: 0,
       w: 4,
@@ -176,19 +214,73 @@ describe("a public page", () => {
           target: { type: "column" as const, stage: 0, column: col("amount") },
         },
       ],
-    };
-    const omittedWith = async (revision: number, parameter: object) => {
-      const params = { id: made.id };
-      const saved = await admin.ok(dashboardRoutes.save, {
-        params,
-        body: { ...document, revision, parameters: [{ ...amount, ...parameter }], cards: [card] },
+    });
+    /** A dashboard of one card, its bins filtered by a filter that is as `parameter` says. */
+    const board = async (parameter: object, query = visits(tens, shown)) => {
+      const { admin } = world.clients;
+      const made = await admin.ok(dashboardRoutes.create, {
+        body: { name: "Visits", collectionId: world.ids.shared },
       });
-      const target = { kind: "dashboard" as const, ...params };
-      const { omitted } = await admin.ok(manage.preview, { body: target });
-      return { omitted, revision: saved.revision };
+      const params = { id: made.id };
+      const cards = [card(await save("Visits by amount", query))];
+      await admin.ok(dashboardRoutes.save, {
+        params,
+        body: {
+          ...documentOf(made),
+          revision: made.revision,
+          parameters: [{ ...amount, ...parameter }],
+          cards,
+        },
+      });
+      return { target: { kind: "dashboard" as const, ...params }, cardId: cards[0]?.id ?? "" };
     };
-    const open = await omittedWith(made.revision, {});
-    expect(open.omitted).toEqual(["Visits by amount"]);
-    expect((await omittedWith(open.revision, { default: [0, 59] })).omitted).toEqual([]);
+    const byRequired =
+      "Give the bins of “Visits by amount” a width, or make the filter “Amount” required, before you share it.";
+
+    it.each<[string, object, StructuredQuery | undefined, string]>([
+      ["that starts with no range", {}, undefined, byRequired],
+      ["that a visitor may clear", { default: [0, 59] }, undefined, byRequired],
+      [
+        "that gives one end",
+        { operator: "greater-than", required: true, default: 0 },
+        undefined,
+        "Give the bins of “Visits by amount” a width, or filter them to a range, before you share it.",
+      ],
+    ])("leaves out a card sized by a filter %s, and says what to do", async (_, parameter, query, repair) => {
+      const { target } = await board(parameter, query);
+      const { omitted, repairs } = await world.clients.admin.ok(manage.preview, { body: target });
+      expect({ omitted, repairs }).toEqual({ omitted: ["Visits by amount"], repairs: [repair] });
+    });
+
+    it("shows a card sized by a required filter, however a visitor sets it", async () => {
+      const { target, cardId } = await board({ required: true, default: [0, 59] });
+      const link = await makeLink(world.clients.admin, target);
+      expect(link.preview.omitted).toEqual([]);
+      expect(link.preview.repairs).toBeUndefined();
+      const page = await guest.ok(visitorRoutes.page, {}, link.options);
+      const read = async (parameters?: ParameterValues) =>
+        drawn(await answer(guest, link, page.publicationId, cardId, parameters));
+      expect(await read()).toEqual({ cut: { width: 10, origin: 0 }, groups: 6, rows: 60 });
+      expect(await read({ amount: [10, 14] })).toEqual({
+        cut: { width: 0.5, origin: 10 },
+        groups: 5,
+        rows: 5,
+      });
+      // No number is both, and no row either way.
+      expect(await read({ amount: [59, 0] })).toMatchObject({ groups: 0, rows: 0 });
+      // One end alone is no range: the page asks for the other.
+      expect(await read({ amount: 10 })).toBe("Choose where the range starts and where it ends.");
+    });
+
+    it("shows a card whose question has a range of its own, whatever its filters leave of it", async () => {
+      const { target, cardId } = await board({}, visits(tens, amounts));
+      const link = await makeLink(world.clients.admin, target);
+      const page = await guest.ok(visitorRoutes.page, {}, link.options);
+      const read = async (parameters?: ParameterValues) =>
+        drawn(await answer(guest, link, page.publicationId, cardId, parameters));
+      expect(await read()).toMatchObject({ groups: 6, rows: 60 });
+      expect(await read({ amount: 30 })).toMatchObject({ rows: 30 });
+      expect(await read({ amount: [100, 200] })).toMatchObject({ groups: 0, rows: 0 });
+    });
   });
 });

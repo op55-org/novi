@@ -176,6 +176,8 @@ const preview = confirmation.extend({
   }),
   tables: z.array(z.string()),
   omitted: z.array(z.string()),
+  /** What to do so that a card left out can be shared, in words, where that is known. */
+  repairs: z.array(z.string()).optional(),
   changes: z.array(z.string()),
   link: publicLinkSchema
     .pick({

@@ -12,6 +12,7 @@ import { holdsAtMost, mostBuckets, TIME_UNITS, timeUnitSchema, walkExpr } from "
 import type { Calendar } from "./conditions.ts";
 import { type Held, isAutomatic } from "./held.ts";
 import { originOf } from "./origins.ts";
+import { visitStage } from "./required.ts";
 import {
   type Binning,
   type ResolvedExpr,
@@ -126,7 +127,8 @@ function periodOf(
  * The range a number of bins divides, by the same rule; `known` is false
  * where all there is is a sample, whose smallest and largest say how far
  * apart values tend to lie and not where they end, so the bins may be more
- * than asked. Null where there is no profile either.
+ * than asked. Null where there is no profile either, unless the filters
+ * leave no value.
  */
 export function fittingRange(
   held: Pick<Held, "from" | "to">,
@@ -144,7 +146,9 @@ export function fittingRange(
     within(from, to, true) ??
     (range && within(range.min, range.max, true)) ??
     within(from ?? least, to ?? greatest, false) ??
-    within(least, greatest, false)
+    within(least, greatest, false) ??
+    // Filters no number meets, and nothing known: there is no row to put in a bin, however wide.
+    within(to, from, true)
   );
 }
 
@@ -239,6 +243,17 @@ export function leavesChoices(query: Query): boolean {
     for (const named of [custom, breakouts, aggregations]) named?.forEach(look);
   }
   return leaves;
+}
+
+/** Whether a query asks for a number of bins anywhere, a filter included: they need a width. */
+export function asksForBins(query: Query): boolean {
+  if (query.type !== "structured") return false;
+  let asks = false;
+  for (const stage of query.stages)
+    visitStage(stage, (expr) => {
+      if (isNumberOfBins(expr)) asks = true;
+    });
+  return asks;
 }
 
 const isNumberOfBins = (expr: Expr): boolean =>
