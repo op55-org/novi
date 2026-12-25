@@ -1064,7 +1064,10 @@ milliseconds.
 
 **Numbers.** `INT64`, `NUMERIC`, and `BIGNUMERIC` keep every digit. A product
 of decimals whose columns declare more than 38 places together is refused,
-since BigQuery would round it: round a factor first.
+since BigQuery would round it: round a factor first. Variance and standard
+deviation are offered for those columns and not for `FLOAT64` ones, over
+which BigQuery's own are unstable, and distinct values are not counted of
+`JSON`, a list, or a record.
 
 **Finding Novi's statements.** Each job carries the label `novi-run` with the
 run's id: `SELECT * FROM region-us.INFORMATION_SCHEMA.JOBS WHERE EXISTS

@@ -1,16 +1,18 @@
-import type { Expr, QueryColumn, Stage } from "@novi/core";
+import type { ColumnInfo, Expr, QueryColumn, RelationInfo, Stage } from "@novi/core";
 import { call, col, custom, lit, metadataFrom } from "@novi/core";
-import { lex, resolve, templateTags } from "@novi/query";
-import { describe, expect, it } from "vitest";
-import { bigquery, compile, param, render, sql } from "../src/index.ts";
+import { builtinFunctions, lex, resolve, templateTags } from "@novi/query";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bigquery, compile, dialectSupport, param, render, sql } from "../src/index.ts";
+import { openStandIn, type StandIn } from "./engines/bigquery-stand-ins.ts";
 import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
 import { expectBinding } from "./harness.ts";
 
 /**
  * What must hold in BigQuery statements as text: values named by number,
  * ranges on stored times (a table is billed by the partitions a filter
- * leaves), names quoted part by part, and only syntax GoogleSQL has. The
- * suites every engine runs check answers, on an account only when
+ * leaves), names quoted part by part, and only syntax GoogleSQL has; and
+ * what some of its expressions come to, on a stand-in. The suites every
+ * engine runs check answers, on an account only when
  * `NOVI_TEST_BIGQUERY_KEY` names one.
  */
 
@@ -269,6 +271,198 @@ describe("BigQuery statements", () => {
       ["1000000000000000000000000000000000000000", "at most 38 digits before the point"],
       ["0.000000000000000000000000000000000000001", "38 after it"],
     ]);
+  });
+});
+
+describe("what BigQuery's statements come to, on a stand-in", () => {
+  let standIn: StandIn;
+  beforeAll(async () => {
+    standIn = await openStandIn();
+  });
+  afterAll(() => standIn?.close());
+
+  const relation = (columns: readonly [string, Partial<ColumnInfo>][]): RelationInfo => ({
+    schema: "s",
+    name: "t",
+    displayName: "T",
+    columns: columns.map(([name, info]) => ({
+      name,
+      displayName: name,
+      baseType: "string",
+      databaseType: null,
+      semanticType: null,
+      temporalStorage: null,
+      primaryKey: false,
+      foreignKey: null,
+      visibility: "visible",
+      display: null,
+      fingerprint: null,
+      ...info,
+    })),
+  });
+
+  /** The statement of a stage over the table `t`, whose columns are `columns`. */
+  const compiled = (columns: readonly [string, Partial<ColumnInfo>][], stage: Stage) =>
+    compile(
+      resolve(
+        {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: "s", table: "t" },
+          stages: [stage],
+        },
+        metadataFrom([relation(columns)]),
+      ),
+      bigquery,
+      { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 },
+    ).request;
+
+  /** Makes the table `t` anew: its columns as DuckDB types them, and its rows. */
+  const table = async (columns: string, rows: string): Promise<void> => {
+    await standIn.run("CREATE SCHEMA IF NOT EXISTS s");
+    await standIn.run(`CREATE OR REPLACE TABLE s.t (${columns})`);
+    await standIn.run(`INSERT INTO s.t VALUES ${rows}`);
+  };
+
+  const double: [string, Partial<ColumnInfo>] = [
+    "x",
+    { baseType: "float", databaseType: "FLOAT64" },
+  ];
+  const summary = (fn: string, options?: Record<string, number>): Stage => ({
+    aggregations: [{ name: "v", expr: call(fn, [col("x")], options) }],
+  });
+
+  it("give a percentile at a value's own place that value, however far the next is", async () => {
+    const at = async (rows: string, p: number) => {
+      await table("x DOUBLE", rows);
+      const [row] = await standIn.ask(compiled([double], summary("percentile", { p })));
+      return row?.[0];
+    };
+    const ends = "(-1e308), (1e308), (NULL)";
+    expect(await at(ends, 0)).toBe(-1e308);
+    expect(await at(ends, 1)).toBe(1e308);
+    // Between the two, the step is past a double's range.
+    expect(await at(ends, 0.5)).toBeNull();
+    const five = "(5), (1), (4), (2), (3), (NULL)";
+    expect(await at(five, 0.5)).toBe(3);
+    expect(await at(five, 0.9)).toBeCloseTo(4.6, 12);
+    expect(await at("(7)", 0.3)).toBe(7);
+    expect(await at("(NULL)", 0)).toBeNull();
+    expect(await at("(NULL)", 0.3)).toBeNull();
+  });
+
+  it("leave a missing JSON value out of text, and out of nothing else", async () => {
+    await table("id INTEGER, j VARCHAR", "(1, NULL), (2, 'null'), (3, '{\"a\":1}')");
+    const columns: [string, Partial<ColumnInfo>][] = [
+      ["id", { baseType: "integer", databaseType: "INT64" }],
+      ["j", { baseType: "json", databaseType: "JSON" }],
+    ];
+    const rows = await standIn.ask(
+      compiled(columns, {
+        custom: [
+          { name: "joined", expr: call("concat", [lit("X"), col("j")]) },
+          { name: "text", expr: call("to-text", [col("j")]) },
+        ],
+        fields: [custom("joined"), custom("text")],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+      }),
+    );
+    expect(rows).toEqual([
+      ["X", null],
+      ["Xnull", "null"],
+      ['X{"a":1}', '{"a":1}'],
+    ]);
+  });
+
+  it("put a fraction of a second in the minute it falls in, on both sides of 1970", async () => {
+    // Seconds since 1970, and the seconds its minute starts at.
+    const moments: [string, number][] = [
+      ["59.9999999", 0],
+      ["60", 60],
+      ["60.0000001", 60],
+      ["-0.0000001", -60],
+      ["-60", -60],
+      ["-60.0000001", -120],
+      ["1772951399.9999998", 1772951340],
+      ["1772951400", 1772951400],
+    ];
+    for (const [storage, most] of [
+      ["epoch-seconds", 1],
+      ["epoch-ms", 1000],
+    ] as const) {
+      for (const [type, stored] of [
+        ["DOUBLE", "FLOAT64"],
+        ["DECIMAL(38, 9)", "NUMERIC"],
+      ] as const) {
+        await table(
+          `id INTEGER, e ${type}`,
+          moments
+            .map(([seconds], id) => `(${id}, CAST(${seconds} AS DECIMAL(38, 9)) * ${most})`)
+            .join(", "),
+        );
+        const minutes = await standIn.ask(
+          compiled(
+            [
+              ["id", { baseType: "integer", databaseType: "INT64" }],
+              ["e", { baseType: "datetime", databaseType: stored, temporalStorage: storage }],
+            ],
+            {
+              custom: [{ name: "m", expr: call("time-bucket", [col("e")], { unit: "minute" }) }],
+              fields: [custom("m")],
+              orderBy: [{ by: col("id"), direction: "asc" }],
+            },
+          ),
+        );
+        expect({ storage, stored, minutes: minutes.map(([at]) => Number(at) / 1000) }).toEqual({
+          storage,
+          stored,
+          minutes: moments.map(([, minute]) => minute),
+        });
+      }
+    }
+  });
+
+  it("keep a decimal fraction of a second the time it shows", async () => {
+    await table("e DOUBLE", "(1.001), (-1.001), (1e300), ('nan')");
+    const rows = await standIn.ask(
+      compiled([["e", { baseType: "datetime", temporalStorage: "epoch-seconds" }]], {
+        fields: [col("e")],
+      }),
+    );
+    expect(rows.map(([at]) => at && Number(at))).toEqual([1001, -1001, null, null]);
+  });
+
+  it("compute a spread of exact numbers, and none of doubles", async () => {
+    await table("x BIGINT", "(4), (0), (-3), (7), (NULL)");
+    const whole: [string, Partial<ColumnInfo>] = [
+      "x",
+      { baseType: "integer", databaseType: "INT64" },
+    ];
+    const [variance] = await standIn.ask(compiled([whole], summary("variance")));
+    expect(variance?.[0]).toBeCloseTo(58 / 3, 12);
+    const [deviation] = await standIn.ask(compiled([whole], summary("stddev")));
+    expect(deviation?.[0]).toBeCloseTo(Math.sqrt(58 / 3), 12);
+    // [0, 1e-40] and [1e40, 1e40] are what BigQuery has no exact type for.
+    for (const fn of ["variance", "stddev"]) {
+      expect(() => compiled([double], summary(fn))).toThrow(
+        /^Google BigQuery cannot compute .* of floating-point numbers\.$/,
+      );
+    }
+  });
+
+  it("count no distinct values of what BigQuery cannot group", () => {
+    const support = dialectSupport(bigquery, builtinFunctions());
+    for (const fn of ["count-distinct", "approx-distinct"]) {
+      expect(support.has(fn, "string")).toBe(true);
+      expect(support.has(fn, "json")).toBe(false);
+      for (const databaseType of ["JSON", "ARRAY<INT64>", "STRUCT<a INT64>"]) {
+        expect(() =>
+          compiled([["x", { baseType: "json", databaseType }]], summary(fn)),
+        ).toThrow(/cannot compute .* of JSON, lists, or records\.$/);
+      }
+    }
+    expect(compiled([["x", { baseType: "json" }]], summary("count")).text).toContain("COUNT(");
   });
 });
 

@@ -86,6 +86,13 @@ async function open(): Promise<Engine | Lacking> {
 const NO_ORDER =
   "BigQuery takes no index and enforces no key; clustering keeps blocks near each other, in no order a statement reads them in";
 
+/** Why it computes no spread of doubles. */
+const UNSTABLE =
+  "BigQuery calls its variance and standard deviation of doubles potentially unstable, and no exact type of its holds every double";
+
+/** Why it counts no distinct values of JSON, lists, and records. */
+const UNGROUPED = "BigQuery counts no distinct values of JSON, lists, or records";
+
 /** The type of a decimal of `precision` digits with `scale` places: a `NUMERIC` has room for 29 and 9. */
 const decimalType = (precision: number, scale: number): string => {
   // A type has at least one digit before the point.
@@ -181,6 +188,12 @@ export const BIGQUERY: EngineDescriptor = {
   },
   differences: {
     duplicateNames: "renamed",
+    withholds: {
+      variance: { types: ["float"], why: UNSTABLE },
+      stddev: { types: ["float"], why: UNSTABLE },
+      "count-distinct": { types: ["json"], why: UNGROUPED },
+      "approx-distinct": { types: ["json"], why: UNGROUPED },
+    },
     plainNames:
       "BigQuery's names hold letters, digits, spaces, dashes, and a few signs: no quotes, dots, or semicolons",
     refusedNumbers: {

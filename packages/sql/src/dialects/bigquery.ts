@@ -1,4 +1,5 @@
 import { formatLocal, NoviError, type TimeUnit } from "@novi/core";
+import type { WithheldFunctions } from "@novi/query";
 import {
   binWriter,
   roundDigits,
@@ -158,13 +159,27 @@ function textMatch(value: Sql, needle: Compiled, where: TextMatch, caseSensitive
   return sql`(${fold(value)} LIKE CONCAT(${join(parts, ", ")}))`;
 }
 
-/** A value as text, as BigQuery writes it. A record, a list, or JSON is its JSON, and bytes are in base64. */
+/**
+ * A value as text, as BigQuery writes it. A record, a list, or JSON is its
+ * JSON, and bytes are in base64. TO_JSON_STRING gives a missing value the
+ * text `null` (json_functions, "JSON encodings"), which here stays missing.
+ */
 function asText(value: Compiled): Sql {
   if (value.type === "string") return value.sql;
-  if (value.type === "json") return sql`TO_JSON_STRING(${value.sql})`;
+  if (value.type === "json") {
+    return sql`(CASE WHEN ${value.sql} IS NOT NULL THEN TO_JSON_STRING(${value.sql}) END)`;
+  }
   if (value.type === "binary") return sql`TO_BASE64(${value.sql})`;
   return sql`CAST(${value.sql} AS STRING)`;
 }
+
+/**
+ * A number as its shortest decimal, which is how it shows, in the type that
+ * holds 38 places on either side of the point: exact for a whole number or a
+ * decimal, and for a double the decimal that reads back as it. Missing for a
+ * number with more digits before the point.
+ */
+const shortest = (value: Sql): Sql => sql`SAFE_CAST(CAST(${value} AS STRING) AS BIGNUMERIC)`;
 
 const SAFE = { "+": "SAFE_ADD", "-": "SAFE_SUBTRACT", "*": "SAFE_MULTIPLY" } as const;
 
@@ -255,8 +270,7 @@ const keepingPlaces =
 /**
  * `round`. Halves go away from zero for every type (mathematical_functions,
  * "ROUND"). A double is rounded as the shortest decimal that reads back as
- * it, which is how it shows, so 1.005 to two places is 1.01: through its
- * text as a `BIGNUMERIC`, which holds every double below 1e19 to 38 places.
+ * it (`shortest`), so 1.005 to two places is 1.01.
  */
 const round: FunctionWriter = (context) => {
   const value = first(context);
@@ -264,8 +278,7 @@ const round: FunctionWriter = (context) => {
   const digits = raw(String(places));
   const type = context.call.type;
   if (value.type === "float") {
-    const written = sql`SAFE_CAST(CAST(${value.sql} AS STRING) AS BIGNUMERIC)`;
-    const rounded = double(sql`ROUND(${written}, ${digits})`);
+    const rounded = double(sql`ROUND(${shortest(value.sql)}, ${digits})`);
     const large = roundLarge(value.sql, places, rounded);
     const result = sql`(CASE WHEN ABS(${value.sql}) >= 1e19 THEN ${large} ELSE ${rounded} END)`;
     return type === "integer"
@@ -283,8 +296,10 @@ const round: FunctionWriter = (context) => {
  * A continuous percentile. BigQuery's `PERCENTILE_CONT` is a window function
  * only, and its `APPROX_QUANTILES` is approximate, so the values are gathered
  * in order (`ARRAY_AGG`, which leaves missing ones out) and the two beside
- * the place asked for are read: the lower one and the step to the next, as
- * every engine interpolates. A group's values are held in one array, which
+ * the place asked for are read. A place that is a value's own gives that
+ * value, and one between two the lower and the step to the next, as every
+ * engine interpolates: missing where the step is past a double's range. A
+ * group's values are held in one array, which
  * BigQuery limits to 100 MB (some twelve million numbers): a larger group
  * fails, saying it ran out of resources (aggregate_functions, "ARRAY_AGG";
  * quotas, "Maximum row size").
@@ -297,30 +312,45 @@ const percentile =
     const values = sql`ARRAY_AGG(${value} IGNORE NULLS ORDER BY ${value})`;
     const at = (index: Sql) => sql`${values}[SAFE_OFFSET(CAST(${index} AS INT64))]`;
     const low = at(sql`FLOOR(${place})`);
-    const high = sql`COALESCE(${at(sql`FLOOR(${place}) + 1`)}, ${low})`;
+    const high = at(sql`FLOOR(${place}) + 1`);
     const step = sql`SAFE_MULTIPLY(SAFE_SUBTRACT(${high}, ${low}), ${place} - FLOOR(${place}))`;
-    return { sql: sql`SAFE_ADD(${low}, ${step})`, type: "float", nonFinite: false };
-  };
-
-/**
- * A variance or a standard deviation. Over doubles BigQuery calls its own
- * "potentially unstable", and over a `NUMERIC` or a `BIGNUMERIC` stable
- * (statistical_aggregate_functions, "VAR_SAMP"), so every value is given to
- * it as a `BIGNUMERIC`: to 38 places after the point, so values far below
- * 1e-20 keep fewer digits. A group that holds a value a `BIGNUMERIC` cannot
- * (5.7e38 and over, or not a number) has none.
- */
-const spread =
-  (name: "VAR_SAMP" | "STDDEV_SAMP"): FunctionWriter =>
-  (context) => {
-    const value = first(context).sql;
-    const held = sql`SAFE_CAST(${value} AS BIGNUMERIC)`;
     return {
-      sql: sql`(CASE WHEN COUNTIF(${value} IS NOT NULL AND ${held} IS NULL) = 0 THEN ${raw(name)}(${held}) END)`,
+      sql: sql`(CASE WHEN ${place} = FLOOR(${place}) THEN ${low} ELSE SAFE_ADD(${low}, ${step}) END)`,
       type: "float",
       nonFinite: false,
     };
   };
+
+/**
+ * A variance or a standard deviation of whole numbers or decimals, each of
+ * which a `BIGNUMERIC` holds exactly: over that type BigQuery calls its own
+ * stable, and over doubles "potentially unstable"
+ * (statistical_aggregate_functions, "VAR_SAMP"). See `WITHHELD`.
+ */
+const spread =
+  (name: "VAR_SAMP" | "STDDEV_SAMP"): FunctionWriter =>
+  (context) => ({
+    sql: sql`${raw(name)}(CAST(${first(context).sql} AS BIGNUMERIC))`,
+    type: "float",
+    nonFinite: false,
+  });
+
+/**
+ * What BigQuery does not compute by the rules every engine shares:
+ *
+ * - The spread of doubles. Its own is not stable over them, and the type it
+ *   is stable over holds neither the smallest doubles nor the largest.
+ * - The distinct values of JSON, a list, or a record, by either count: JSON
+ *   cannot be grouped, a list and a record only by a GROUP BY or a SELECT
+ *   DISTINCT (data types, "Groupable data types"), and
+ *   APPROX_COUNT_DISTINCT takes neither (approximate_aggregate_functions).
+ */
+const WITHHELD: WithheldFunctions = {
+  variance: ["float"],
+  stddev: ["float"],
+  "count-distinct": ["json"],
+  "approx-distinct": ["json"],
+};
 
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
@@ -431,8 +461,16 @@ const toLocal = (instant: Sql, name: string): Sql => sql`DATETIME(${instant}, ${
  */
 const fromLocal = (local: Sql, name: string): Sql => sql`TIMESTAMP(${local}, ${zone(name)})`;
 
-/** Whole microseconds since 1970 as an instant, missing outside the years 1 to 9999. */
-const fromMicros = (micros: Sql): Sql => sql`SAFE.TIMESTAMP_MICROS(SAFE_CAST(${micros} AS INT64))`;
+/**
+ * A number since 1970, `micros` microseconds to each one of it, as an
+ * instant: the microsecond it falls in, before 1970 too, since a cast to a
+ * whole number rounds and could reach the next minute (conversion_functions,
+ * "CAST AS INT64"). Computed on the number as it shows, so 1.001 seconds is
+ * 1001000 microseconds and not one fewer. Missing outside the years 1 to
+ * 9999.
+ */
+const fromEpoch = (value: Sql, micros: number): Sql =>
+  sql`SAFE.TIMESTAMP_MICROS(SAFE_CAST(FLOOR(SAFE_MULTIPLY(${shortest(value)}, ${raw(String(micros))})) AS INT64))`;
 
 /**
  * ISO text's date and time to the millisecond, as text BigQuery casts:
@@ -500,6 +538,7 @@ export const bigquery: Dialect = {
   // Text compares by its code points, and a collated column is read without its collation.
   departures: new Set(),
   functions,
+  withheld: WITHHELD,
   quoteIdentifier,
   namesParams: true,
   bind(index, value, type) {
@@ -557,12 +596,9 @@ export const bigquery: Dialect = {
           };
         }
         case "epoch-seconds":
-          return {
-            sql: fromMicros(sql`SAFE_MULTIPLY(${double(column)}, 1000000)`),
-            time: "instant",
-          };
+          return { sql: fromEpoch(column, 1_000_000), time: "instant" };
         case "epoch-ms":
-          return { sql: fromMicros(sql`SAFE_MULTIPLY(${double(column)}, 1000)`), time: "instant" };
+          return { sql: fromEpoch(column, 1_000), time: "instant" };
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
