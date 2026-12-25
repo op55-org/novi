@@ -552,6 +552,8 @@ test("a second interrupted handoff stays unknown and both stop links work across
   jobs,
 }) => {
   const id = await save({ people: [owner] });
+  // Each server is lost with its message on the way, and never hears what became of it.
+  options.dropAnswer = true;
   options.received = async () => {
     await db
       .update(jobRows)
