@@ -346,6 +346,56 @@ describe("a card whose wire no longer fits", () => {
   });
 });
 
+describe("a card whose SQL compares otherwise than its filter", () => {
+  it("runs while nothing is compared, and never as its own comparison under the filter's name", async () => {
+    const status = (operator?: "not-equals") => ({
+      name: "status",
+      kind: "field-filter" as const,
+      type: "text" as const,
+      ...(operator ? { operator } : {}),
+      field: { schema: null, table: "orders", column: "status" },
+    });
+    const sql = "SELECT count(*) AS n FROM orders WHERE {{status}}";
+    const question = await save("Orders by SQL", world.native(sql, [status()]));
+    const cardId = newId();
+    const card = {
+      id: cardId,
+      questionId: question,
+      wiring: [{ parameterId: "status", target: { type: "tag", name: "status" } }],
+    };
+    const { id } = await saveDashboard(
+      world.clients.admin,
+      world.ids.shared,
+      [text("status")],
+      [card],
+    );
+    await updateQuestion(question, world.native(sql, [status("not-equals")]));
+
+    const count = async (parameters = {}) => {
+      const events = await runCards(id, [cardId], parameters);
+      const result = events.find((event) => event.type === "result")?.result;
+      return result ? Number(result.data[0]?.[0]) : cardOutcome(events, cardId);
+    };
+    const all = Number(world.sample.prepare("select count(*) as n from orders").get()?.n);
+    // Untouched, and cleared.
+    expect(await count()).toBe(all);
+    expect(await count({ status: null })).toBe(all);
+    expect(await count({ status: "Shipped" })).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/“Status” does not fit this card.*ask the dashboard's owner/),
+      details: { parameterId: "status" },
+    });
+    // The wire as it was is kept by a save; one made anew is refused.
+    expect(
+      (await resave(world.clients.admin, id, [text("status")], [card])).error,
+    ).toBeUndefined();
+    const anew = { ...card, id: newId() };
+    expect(
+      (await resave(world.clients.admin, id, [text("status")], [anew])).error,
+    ).toMatchObject({ code: "invalid-request", details: { parameterId: "status" } });
+  });
+});
+
 describe("a filter that needs a value", () => {
   it("fails the cards wired to it, naming it, until it has one; others run", async () => {
     const wired = newId();

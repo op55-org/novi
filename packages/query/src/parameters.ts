@@ -181,7 +181,9 @@ export interface AppliedParameters {
  *
  * A required parameter left without a value, and a wiring to a step,
  * column kind, or tag the query does not have, are diagnostics: a filter
- * that was asked for is never dropped silently.
+ * that was asked for is never dropped silently. So is a value for a SQL
+ * variable that compares otherwise (`tagFits`): the SQL's own comparison
+ * never answers under the filter's name.
  */
 export function applyParameters(
   query: Query,
@@ -225,9 +227,13 @@ export function applyParameters(
         );
         continue;
       }
-      if (!tagFits(parameter, tag)) {
+      // Without a value nothing is compared, so only a value meets a comparison that is not its own.
+      if (hasValue(value) && !tagFits(parameter, tag)) {
         diagnostics.push(
-          problem(path, `Match the type and comparison of ${parameter.name} to {{${tag.name}}}.`),
+          problem(
+            path,
+            `The filter “${parameter.name}” does not fit this card, so the card did not run. Clear the filter to see the card, or ask the dashboard's owner to mend it.`,
+          ),
         );
         continue;
       }

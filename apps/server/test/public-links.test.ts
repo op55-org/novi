@@ -696,6 +696,75 @@ describe("a published copy", () => {
     expect((await save("not-equals")).status).toBe(200);
   });
 
+  it("opens a copy whose SQL compares otherwise than its filter, and refuses only a value", async () => {
+    const { admin, ids, server } = w;
+    const { id: questionId } = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Orders by SQL",
+        collectionId: ids.shared,
+        query: {
+          type: "native",
+          version: 1,
+          language: "sql",
+          datasourceId: ids.source,
+          text: "select id from public.orders where {{region}}",
+          tags: [
+            {
+              name: "region",
+              type: "text",
+              kind: "field-filter",
+              field: { schema: "public", table: "orders", column: "region" },
+            },
+          ],
+        },
+      },
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "By SQL", collectionId: ids.shared },
+    });
+    const params = { id };
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...documentOf(await admin.ok(boards.get, { params })),
+        parameters: [{ id: "where", slug: "where", type: "text", name: "Region" }],
+        cards: [
+          {
+            id: newId(),
+            tabId: null,
+            kind: "question",
+            questionId,
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 6,
+            wiring: [{ parameterId: "where", target: { type: "tag", name: "region" } }],
+          },
+        ],
+      },
+    });
+    const link = await makeLink(admin, { kind: "dashboard", id });
+    // A copy approved before the two had to agree.
+    const [row] = await server.services.db
+      .select()
+      .from(publicLinks)
+      .where(eq(publicLinks.id, link.id));
+    const copy = structuredClone(row?.copy);
+    const filter = copy?.dashboard?.parameters[0];
+    if (!copy || !filter) throw new Error("Missing copy");
+    filter.operator = "not-equals";
+    await server.services.db.update(publicLinks).set({ copy }).where(eq(publicLinks.id, link.id));
+
+    const guest = server.client();
+    const page = await guest.ok(visit.page, {}, link.options);
+    expect(page.parameters[0]?.operator).toBe("not-equals");
+    const read = (parameters: ParameterValues) =>
+      answer(guest, link, page.publicationId, page.cards[0]?.id ?? "", parameters);
+    expect(await read({})).toMatchObject({ rowCount: 4 });
+    expect(await read({ where: null })).toMatchObject({ rowCount: 4 });
+    expect(await read({ where: "EMEA" })).toBe("This question cannot be shown.");
+  });
+
   it("opens the same address after replacing and then retiring the installation key", async () => {
     const { admin, server, ids } = w;
     const link = await makeLink(admin, { kind: "question", id: ids.ordersQuestion });

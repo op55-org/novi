@@ -24,8 +24,9 @@ import {
  * - A required filter (or tag) with no value and no default refuses the run
  *   (`missing`), after it is authorized.
  * - A filter with a value whose wire no longer fits the question (a tag it
- *   no longer has, a column of a query that is now SQL, a step or column it
- *   no longer has) refuses the run: it never runs unfiltered. A wire whose
+ *   no longer has or that compares otherwise, a column of a query that is
+ *   now SQL, a step or column it no longer has) refuses the run: it never
+ *   runs unfiltered, nor as another comparison. A wire whose
  *   filter has no value filters nothing, so it does not stop the card.
  */
 

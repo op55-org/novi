@@ -493,7 +493,7 @@ describe("applyParameters", () => {
     tags: [{ name: "status", kind: "value" as const, type: "text" as const, default: "paid" }],
   };
 
-  it("refuses a wire that would reverse the comparison, even without a value", () => {
+  it("refuses a value for a wire that would reverse the comparison, and compares nothing without one", () => {
     const query = {
       ...native,
       tags: [
@@ -507,15 +507,21 @@ describe("applyParameters", () => {
       ],
     };
     const target = { type: "tag" as const, name: "status" };
-    const attempts: ParameterValues[] = [{}, { p1: "Paid" }];
-    for (const values of attempts) {
-      const result = applyParameters(
+    const apply = (values: ParameterValues, extra: Partial<Parameter> = {}) =>
+      applyParameters(
         query,
-        [{ parameter: parameter({ type: "text" }), target }],
+        [{ parameter: parameter({ type: "text", ...extra }), target }],
         values,
       );
-      expect(result.diagnostics.map((d) => d.code)).toEqual(["invalid-parameter"]);
-      expect(result.tagValues).toEqual({});
+    // Untouched the SQL has its own default, if any; cleared, nothing.
+    expect(apply({})).toMatchObject({ diagnostics: [], tagValues: {} });
+    expect(apply({ p1: null })).toMatchObject({ diagnostics: [], tagValues: { status: null } });
+    expect(apply({ p1: null }, { default: "Paid" }).diagnostics).toEqual([]);
+    for (const refused of [apply({ p1: "Paid" }), apply({}, { default: "Paid" })]) {
+      expect(refused.diagnostics.map((d) => [d.code, d.message])).toEqual([
+        ["invalid-parameter", expect.stringMatching(/“Filter” does not fit this card/)],
+      ]);
+      expect(refused.tagValues).toEqual({});
     }
     const matching = parameter({ type: "text", operator: "not-equals" });
     expect(

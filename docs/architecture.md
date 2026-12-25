@@ -1270,8 +1270,13 @@ each card by a *target*: a column in the input scope of one stage of a
 structured query (it becomes a filter in that stage, so a date filter on a
 question grouped by month goes where the date still exists), or a template
 tag of a native one. A SQL field filter must agree with the dashboard
-on the comparison as well as the type. The editor marks a mismatch and
+on the comparison as well as the type: a save refuses a new wire that does
+not. The editor marks a mismatch and
 keeps the wire so changing the comparison back restores the selection.
+A wire saved before, a published copy's, and a scheduled report's are read
+by the same rule: without a value nothing is compared and the card runs;
+with one it is refused, naming the filter, and never runs the SQL's own
+comparison under the dashboard's name for it.
 A value tag only takes the value.
 The widget, settings, review and server ask one rule which settings a
 comparison uses (`filterOptions`). A fixed list restricts what may be

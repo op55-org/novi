@@ -140,6 +140,73 @@ it("binds a saved dashboard value to its SQL variable for the recipient", async 
   }
 }, 60000);
 
+it("says which filter a scheduled card could not take, and reads the card without a value", async () => {
+  const w = await buildSampleWorld();
+  try {
+    const { admin, viewer } = w.clients;
+    const collectionId = w.ids.shared;
+    const status = (operator?: "not-equals") =>
+      w.native("select count(*) as n from orders where {{status}}", [
+        {
+          name: "status",
+          kind: "field-filter",
+          type: "text",
+          ...(operator ? { operator } : {}),
+          field: { schema: null, table: "orders", column: "status" },
+        },
+      ]);
+    const visualization = { type: "table", settings: {} };
+    const make = (name: string, query: ReturnType<typeof status>) =>
+      admin.ok(questionRoutes.create, { body: { name, collectionId, query, visualization } });
+    const wired = await make("Wired", status());
+    const apart = await make("Apart", w.native("select 7 as n"));
+    const d = await admin.ok(dashboardRoutes.create, { body: { name: "Orders", collectionId } });
+    await admin.ok(dashboardRoutes.save, {
+      params: { id: d.id },
+      body: {
+        name: d.name,
+        revision: d.revision,
+        description: null,
+        tabs: [],
+        questions: [],
+        parameters: [{ id: "plan", name: "Order status", slug: "plan", type: "text" }],
+        cards: [wired, apart].map((question, y) => ({
+          id: newId(),
+          kind: "question" as const,
+          tabId: null,
+          x: 0,
+          y: y * 6,
+          w: 8,
+          h: 6,
+          questionId: question.id,
+          wiring:
+            question === wired
+              ? [{ parameterId: "plan", target: { type: "tag" as const, name: "status" } }]
+              : [],
+        })),
+      },
+    });
+    // The SQL turned its comparison round since the wire was made.
+    await admin.ok(questionRoutes.update, {
+      params: { id: wired.id },
+      body: { revision: wired.revision, query: status("not-equals") },
+    });
+    const item = { kind: "dashboard" as const, id: d.id };
+    const all = w.sample.prepare("select count(*) as n from orders").get();
+    const tables = (parts: Awaited<ReturnType<typeof read>>) =>
+      parts.flatMap((part) => (part.kind === "table" ? [part.lines[1]] : []));
+    expect(tables(await read(w.server, viewer, item))).toEqual([[String(all?.n)], ["7"]]);
+    const parts = await read(w.server, viewer, item, { plan: "Shipped" });
+    expect(tables(parts)).toEqual([["7"]]);
+    expect(parts).toContainEqual({
+      kind: "text",
+      text: "The filter “Order status” could not be applied to this question, so it did not run. The dashboard's owner can mend it.",
+    });
+  } finally {
+    await w.stop();
+  }
+}, 60000);
+
 it("keeps the same per-person totals and CSV across two data sources", async () => {
   const w = await buildCombinedWorld();
   try {
