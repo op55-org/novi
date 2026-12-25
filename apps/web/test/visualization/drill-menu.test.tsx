@@ -55,6 +55,13 @@ async function drawn() {
   const figure = container.querySelector<HTMLElement>("[role=figure]");
   const svg = figure?.querySelector("svg");
   if (!figure || !svg) throw new Error("No chart was drawn.");
+  // What finds the item under a click loads with the first one, which the
+  // page hears late; every later click is heard as it is made.
+  tap(svg, ON_THE_BAR);
+  await waitFor(() => expect(menu()).not.toBeNull());
+  await settled();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await waitFor(() => expect(menu()).toBeNull());
   return { figure, svg, onAction };
 }
 
