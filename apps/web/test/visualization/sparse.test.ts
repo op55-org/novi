@@ -7,11 +7,46 @@ import {
   storedAt,
   storedVisualization,
 } from "../../src/features/visualization/index.ts";
+import { putBackAt } from "../../src/features/visualization/sparse.ts";
 
 const stored: StoredSettings = {
   markers: true,
   seriesSettings: { Books: { color: "#e0464f", title: "Reading" }, Toys: { color: "#109e7f" } },
 };
+
+describe("one value put back as it was", () => {
+  const bands = (...ends: number[]) => ({ bands: ends.map((to) => ({ to })) });
+
+  it("leaves what else changed, in the same object and the same list", () => {
+    expect(putBackAt({ a: { x: 2, y: 2 }, b: 2 }, { a: { x: 1 } }, ["a", "x"])).toEqual({
+      a: { x: 1, y: 2 },
+      b: 2,
+    });
+    expect(putBackAt(bands(5, 30), bands(10, 20), ["bands", "0", "to"])).toEqual(bands(10, 30));
+  });
+
+  it("takes out what was not there, with the objects made for it and no other", () => {
+    expect(putBackAt({ a: { b: { x: 1 } } }, {}, ["a", "b", "x"])).toBeUndefined();
+    expect(putBackAt({ a: { b: { x: 1 } } }, { a: { b: {} } }, ["a", "b", "x"])).toEqual({
+      a: { b: {} },
+    });
+  });
+
+  it("puts back a value taken out with the objects it stood in", () => {
+    expect(putBackAt({}, { a: { x: 1, y: 1 } }, ["a", "x"])).toEqual({ a: { x: 1 } });
+  });
+
+  it("leaves a list that lost or gained an entry, or is gone", () => {
+    for (const now of [bands(5), bands(5, 20, 30), {}])
+      expect(putBackAt(now, bands(10, 20), ["bands", "0", "to"])).toEqual(now);
+  });
+
+  it.each(["constructor", "__proto__"])("reads and writes %s as any other name", (name) => {
+    const at = (value: number) => Object.fromEntries([[name, { x: value }]]);
+    expect(putBackAt(at(2), at(1), [name, "x"])).toEqual(at(1));
+    expect(putBackAt({ y: 1 }, {}, [name, "x"])).toEqual({ y: 1 });
+  });
+});
 
 describe("stored settings stay sparse", () => {
   it("reads what is stored, and nothing where nothing is", () => {

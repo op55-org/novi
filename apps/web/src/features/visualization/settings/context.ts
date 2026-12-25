@@ -11,6 +11,14 @@ import {
 import type { SettingPath } from "../sparse.ts";
 
 /** What every control of the panel reads and writes through. */
+/** What one field edits of a setting that holds more (a list of bands, a format). */
+export interface HeldPart {
+  /** The values the field writes, by their paths in the setting. */
+  values: readonly SettingPath[];
+  /** The whole setting as its control writes it, where that can differ from what is stored. */
+  written?: Json | undefined;
+}
+
 export interface PanelContext {
   resources?: VizResources;
   settingHelp?: PanelState["settingHelp"];
@@ -30,10 +38,11 @@ export interface PanelContext {
   set: (path: SettingPath, value: Json) => void;
   reset: (path: SettingPath) => void;
   /**
-   * Holds the setting at a path as it is. What it returns puts that back
-   * into the settings as they are by then, and leaves what else was set.
+   * Holds the setting at a path as it is, or the part of it one field
+   * edits. What it returns puts that back into the settings as they are by
+   * then, and leaves what else was set, in the same setting too.
    */
-  hold: (path: SettingPath) => () => void;
+  hold: (path: SettingPath, part?: HeldPart) => () => void;
 }
 
 /** The value at a path of resolved settings (plain objects), or undefined. */

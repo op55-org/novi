@@ -614,6 +614,13 @@ function readBands(value: unknown): Band[] {
   });
 }
 
+/** Bands as they are stored. */
+const storedBands = (bands: readonly Band[]): Json =>
+  bands.map((band) => ({
+    to: band.to ?? 0,
+    ...(band.color !== undefined ? { color: band.color } : {}),
+  }));
+
 /** Colored ranges of a dial, each up to its end, in order. */
 export function BandsSetting({
   control,
@@ -628,13 +635,7 @@ export function BandsSetting({
       context.reset(path);
       return;
     }
-    context.set(
-      path,
-      next.map((band) => ({
-        to: band.to ?? 0,
-        ...(band.color !== undefined ? { color: band.color } : {}),
-      })),
-    );
+    context.set(path, storedBands(next));
   };
   const row = rowProps(control, path, context);
   return (
@@ -647,7 +648,12 @@ export function BandsSetting({
                 size="compact"
                 aria-label={t("Band {number} ends at", { number: index + 1 })}
                 value={band.to}
-                hold={() => context.hold(path)}
+                hold={() =>
+                  context.hold(path, {
+                    values: [[String(index), "to"]],
+                    written: storedBands(bands),
+                  })
+                }
                 onValueChange={(to) =>
                   write(bands.map((other, at) => (at === index ? { ...other, to } : other)))
                 }

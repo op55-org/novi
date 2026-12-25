@@ -5,7 +5,7 @@ import { type ReactNode, useId } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, NumberField, Select, Switch, TextField } from "../../../ui/index.ts";
 import { isChanged, type SettingPath, storedAt } from "../sparse.ts";
-import type { PanelContext } from "./context.ts";
+import type { HeldPart, PanelContext } from "./context.ts";
 import { PaletteSelect } from "./controls.tsx";
 import { SettingRow } from "./SettingRow.tsx";
 
@@ -132,6 +132,8 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
     else context.set(path, next);
   };
 
+  const hold = (key: string, part: HeldPart) => context.hold([...path, key], part);
+
   return (
     <SettingRow
       label={label}
@@ -143,7 +145,7 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
       {() => (
         <div className="viz-format">
           {kind === "number" ? (
-            <NumberFormat display={display} update={update} hold={() => context.hold(path)} />
+            <NumberFormat display={display} update={update} hold={hold} />
           ) : kind === "temporal" ? (
             <TimeFormat display={display} update={update} />
           ) : null}
@@ -161,7 +163,7 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
             )}
           </FormatField>
           {kind === "number" ? (
-            <Thresholds display={display} update={update} hold={() => context.hold(path)} />
+            <Thresholds display={display} update={update} hold={hold} />
           ) : null}
         </div>
       )}
@@ -174,7 +176,8 @@ type Update = (patch: { [key: string]: Json | undefined }) => void;
 interface NumbersProps {
   display: Display;
   update: Update;
-  hold: () => () => void;
+  /** Holds what one field edits of a key of the display (`PanelContext.hold`). */
+  hold: (key: string, part: HeldPart) => () => void;
 }
 
 function NumberFormat({ display, update, hold }: NumbersProps) {
@@ -228,7 +231,11 @@ function NumberFormat({ display, update, hold }: NumbersProps) {
               min={0}
               max={10}
               value={decimals}
-              hold={hold}
+              hold={() =>
+                hold("format", {
+                  values: [["minimumFractionDigits"], ["maximumFractionDigits"]],
+                })
+              }
               placeholder={t("Automatic")}
               onValueChange={(value) =>
                 set(
@@ -343,17 +350,16 @@ function Thresholds({ display, update, hold }: NumbersProps) {
           : [],
       )
     : [];
+  const written = (nextBase: string | null, nextSteps: Step[]): Json => ({
+    ...(nextBase !== null ? { base: nextBase } : {}),
+    steps: nextSteps.map((step) => ({ value: step.value ?? 0, color: step.color })),
+  });
   const write = (nextBase: string | null, nextSteps: Step[]) => {
     if (nextBase === null && nextSteps.length === 0) {
       update({ thresholds: undefined });
       return;
     }
-    update({
-      thresholds: {
-        ...(nextBase !== null ? { base: nextBase } : {}),
-        steps: nextSteps.map((step) => ({ value: step.value ?? 0, color: step.color })),
-      },
-    });
+    update({ thresholds: written(nextBase, nextSteps) });
   };
   return (
     <fieldset className="viz-format__thresholds">
@@ -375,7 +381,12 @@ function Thresholds({ display, update, hold }: NumbersProps) {
             size="compact"
             aria-label={t("Step {number} starts at", { number: index + 1 })}
             value={step.value}
-            hold={hold}
+            hold={() =>
+              hold("thresholds", {
+                values: [["steps", String(index), "value"]],
+                written: written(base, steps),
+              })
+            }
             onValueChange={(value) =>
               write(
                 base,

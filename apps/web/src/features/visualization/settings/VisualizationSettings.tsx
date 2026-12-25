@@ -1,5 +1,5 @@
 import "./settings.css";
-import type { ResultSet } from "@novi/core";
+import type { Json, ResultSet } from "@novi/core";
 import { choiceLabels } from "@novi/query";
 import {
   isNewerThan,
@@ -26,7 +26,7 @@ import { ErrorState, SkeletonText } from "../../../ui/index.ts";
 import { DrawBoundary } from "../drawing/DrawBoundary.tsx";
 import { statsOf, useDrawingModule, useImplementation } from "../loading.ts";
 import { useVisualizationRegistry, VizResourcesContext } from "../registry.tsx";
-import { isChanged, removeAt, type SettingPath, setAt, storedAt } from "../sparse.ts";
+import { isChanged, putBackAt, removeAt, type SettingPath, setAt, storedAt } from "../sparse.ts";
 import { drawnType } from "../state.ts";
 import { type PanelContext, panelState, resolvedAt } from "./context.ts";
 import {
@@ -207,12 +207,17 @@ function Panel({
         ),
         storedVersionOf(ready),
       ),
-    hold: (path) => {
-      const before = storedAt(settings, path);
+    hold: (path, part) => {
+      const written = part?.written ?? storedAt(settings, path);
+      const before = written === undefined ? settings : setAt(settings, path, written);
+      const putBack = (now: StoredSettings, from: StoredSettings, at: SettingPath) =>
+        (putBackAt(now as Json, from as Json, at) ?? {}) as StoredSettings;
       return () => {
         const now = latest.current;
-        const next =
-          before === undefined ? removeAt(now.settings, path) : setAt(now.settings, path, before);
+        let next = now.settings;
+        for (const value of part?.values ?? [[]]) next = putBack(next, before, [...path, ...value]);
+        // Whole again, it takes the form it was stored in, or is not stored.
+        if (sameValue(storedAt(next, path), written)) next = putBack(next, settings, path);
         // With nothing else set since, all is as the page stored it, not brought up to this version.
         if (sameValue(next, settings)) now.onChange(stored, version);
         else now.onChange(next, storedVersionOf(ready));
