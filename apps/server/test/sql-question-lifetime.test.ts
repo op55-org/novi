@@ -677,7 +677,7 @@ it("asks again when the SQL, place or layout behind a draft chart choice does no
       },
       "invalid-request",
     );
-    expect(error.message).toMatch(/“amount” as its “Value”.*choose the column again/);
+    expect(error.message).toMatch(/“amount” as its “Number”.*choose the column again/);
   }
 
   sqlite.exec("CREATE VIEW changing_sales AS SELECT 1 AS id");

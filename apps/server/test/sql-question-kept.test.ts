@@ -3,8 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import {
   call,
   col,
+  dashboardRoutes,
   datasourceRoutes,
   lit,
+  newId,
   type Query,
   type QueryColumn,
   questionRoutes,
@@ -345,6 +347,228 @@ describe("a chart", () => {
     const copy = await save(saved.query, saved.visualization as Chart);
     expect(await drawn(id)).toBe(300);
     expect(await drawn(copy)).toBe(300);
+  });
+
+  /** The names of a draft's answer, read as a draft of a saved question. */
+  const draftOver = async (id: string, query: Query, who = world.clients.admin) =>
+    (await runResult(who, runRoutes.adHoc, { body: { query, draftOf: id } })).columns.map(
+      (column) => column.name,
+    );
+  const refused = async (id: string, query: Query, visualization: Chart) =>
+    (
+      await world.clients.admin.fails(
+        questionRoutes.update,
+        {
+          params: { id },
+          body: { revision: (await get(id)).revision, query, visualization },
+        },
+        "invalid-request",
+      )
+    ).message;
+  const outOfDate =
+    "The chart of “Sales” has “amount” as its “Number” from an answer that is out of date. Run the question, choose the column again, and save.";
+
+  it("keeps a column chosen from a draft of a question that gave its name away before", async () => {
+    const id = await save(world.native("SELECT 20 AS amount"));
+    await run(id);
+    await edit(id, world.native("SELECT 1 AS rid"));
+    await run(id);
+    const query = world.native("SELECT 300 AS amount, 4 AS units");
+    const [choice] = await draftOver(id, query);
+    expect(choice).not.toBe("amount");
+    // An answer that is of no question calls it by the name this one may not give again.
+    expect((await draft(query)).columns[0]?.name).toBe("amount");
+    expect(await refused(id, query, number("amount"))).toBe(outOfDate);
+    expect((await get(id)).revision).toBe(2);
+    // A new question has not given the name away, and keeps the choice all the same.
+    expect(await drawn(await save(query, number(choice)))).toBe(300);
+    await edit(id, query, number(choice));
+    expect(await drawn(id)).toBe(300);
+    expect((await run(id)).columns.map((column) => column.name)).toEqual([choice, "units"]);
+    // Read again as a draft, the SQL as saved gives the names it is saved with.
+    expect(await draftOver(id, query)).toEqual([choice, "units"]);
+  });
+
+  it("gives the second amount a name of its own each time the SQL comes back", async () => {
+    const id = await save(world.native("SELECT 1 AS rid"));
+    await run(id);
+    const [, first] = await draftOver(id, pair());
+    await edit(id, pair(), number(first));
+    expect(await drawn(id)).toBe(300);
+    await edit(id, world.native("SELECT 1 AS rid"), { type: "table", settings: {} });
+    await run(id);
+    const [, second] = await draftOver(id, pair());
+    expect(second).not.toBe(first);
+    // The first name was lost with the SQL before and is not given out again. Chosen anew from
+    // an old answer of the same SQL, it is carried to the name the column has now.
+    await edit(id, pair(), number(first));
+    expect((await get(id)).visualization.settings).toEqual({ value: second });
+    expect(await drawn(id)).toBe(300);
+  });
+
+  it("leaves a lost column missing in a chart that nobody chose it for again", async () => {
+    const id = await save(pair());
+    const lost = (await run(id)).columns[1]?.name;
+    await edit(id, pair(), number(lost));
+    await edit(id, world.native("SELECT 1 AS rid"));
+    await run(id);
+    await edit(id, pair(), number(lost));
+    expect((await get(id)).visualization.settings).toEqual({ value: lost });
+    expect((await run(id)).columns.map((column) => column.name)).not.toContain(lost);
+    expect(await drawn(id)).toMatch(/amount/);
+  });
+
+  it("keeps a repeated column chosen in place of a single one of its name", async () => {
+    const id = await save(world.native("SELECT 1 AS amount"), number("amount"));
+    expect(await drawn(id)).toBe(1);
+    await edit(id, pair(), number((await draft(pair())).columns[1]?.name));
+    expect(await drawn(id)).toBe(300);
+  });
+
+  it("asks for the column again where the SQL changed after it was chosen", async () => {
+    const id = await save(world.native("SELECT 1 AS rid"));
+    await run(id);
+    const changed = world.native("SELECT 300 AS amount, 20 AS amount");
+    for (const choice of [
+      (await draftOver(id, pair()))[1],
+      (await draft(pair())).columns[1]?.name,
+    ]) {
+      expect(await refused(id, changed, number(choice))).toBe(outOfDate);
+      // A name that no part of the chart is drawn from is only left behind.
+      const table = { type: "table", settings: { columns: { [choice ?? ""]: { hidden: true } } } };
+      await edit(id, changed, table as unknown as Chart);
+      await edit(id, world.native("SELECT 1 AS rid"), { type: "table", settings: {} });
+      await run(id);
+    }
+  });
+
+  it("stores the question's own name for a column chosen in another answer of its SQL", async () => {
+    const id = await save(pair());
+    const own = (await run(id)).columns[1]?.name;
+    const other = (await draft(pair())).columns[1]?.name;
+    expect(other).not.toBe(own);
+    await edit(id, pair(), number(other));
+    expect((await get(id)).visualization.settings).toEqual({ value: own });
+    expect(await drawn(id)).toBe(300);
+  });
+
+  it("keeps a choice through saving a draft of one question as another", async () => {
+    const id = await save(world.native("SELECT 20 AS amount"));
+    await run(id);
+    await edit(id, world.native("SELECT 1 AS rid"));
+    await run(id);
+    await edit(id, world.native("SELECT 300 AS amount"));
+    const kept = (await run(id)).columns[0]?.name;
+    const wider = world.native("SELECT 300 AS amount, 4 AS units");
+    const [amount] = await draftOver(id, wider);
+    expect(amount).toBe(kept);
+    expect(await drawn(await save(wider, number(amount)))).toBe(300);
+    const [, second] = await draftOver(id, pair());
+    expect(await drawn(await save(pair(), number(second)))).toBe(300);
+  });
+
+  it("is copied as it was where its column is lost already", async () => {
+    const id = await save(pair());
+    const own = (await run(id)).columns[1]?.name;
+    await edit(id, pair(), number(own));
+    await edit(id, world.native("SELECT 1 AS rid"));
+    await run(id);
+    const { query, visualization } = await get(id);
+    expect(visualization).toEqual(number(own));
+    const copy = await save(query, visualization as Chart);
+    expect(await drawn(id)).toMatch(/amount/);
+    expect(await drawn(copy)).toBe(await drawn(id));
+  });
+
+  it("says nothing of a question that the person may not see", async () => {
+    const { admin, analyst } = world.clients;
+    const query = world.native("SELECT 20 AS amount");
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: { name: "Mine", collectionId: (await admin.me()).user.personalCollectionId, query },
+    });
+    await run(id);
+    await edit(id, world.native("SELECT 1 AS rid"));
+    await run(id);
+    await edit(id, query);
+    const kept = (await run(id)).columns[0]?.name;
+    expect(kept).not.toBe("amount");
+    const copied = {
+      body: { name: "Sales", collectionId: world.ids.shared, query, visualization: number(kept) },
+    };
+    expect((await analyst.fails(questionRoutes.create, copied, "invalid-request")).message).toBe(
+      outOfDate,
+    );
+    await admin.ok(questionRoutes.create, copied);
+    // Nor does a draft of it differ from a draft of no question.
+    expect(await draftOver(id, query, analyst)).toEqual(["amount"]);
+    expect(await draftOver(newId(), query, analyst)).toEqual(["amount"]);
+    expect(await draftOver(id, query)).toEqual([kept]);
+  });
+
+  it("is kept with a question of a dashboard's own, on the draft and once saved", async () => {
+    const { admin } = world.clients;
+    const board = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Board", collectionId: world.ids.shared },
+    });
+    const tab = newId();
+    const place = { tabId: tab, x: 0, y: 0, w: 12, h: 6 };
+    const id = newId();
+    const card = { ...place, id: newId(), kind: "question" as const, questionId: id };
+    const write = async (question: { query: Query; visualization: Chart; revision?: number }) =>
+      admin.ok(dashboardRoutes.save, {
+        params: { id: board.id },
+        body: {
+          revision: (await admin.ok(dashboardRoutes.get, { params: { id: board.id } })).revision,
+          name: "Board",
+          description: null,
+          parameters: [],
+          tabs: [{ id: tab, name: "All" }],
+          cards: [card],
+          questions: [{ id, name: "Sales", description: null, ...question }],
+        },
+      });
+    const [first] = (await draft(pair())).columns.slice(1);
+    await write({ query: pair(), visualization: number(first?.name) });
+    expect(await drawn(id)).toBe(300);
+    await write({
+      query: world.native("SELECT 1 AS rid"),
+      visualization: { type: "table", settings: {} },
+      revision: (await get(id)).revision,
+    });
+    await run(id);
+
+    const [, second] = await draftOver(id, pair());
+    const events = await runEvents(admin, runRoutes.dashboard, {
+      params: { id: board.id },
+      body: {
+        cardIds: [card.id],
+        draft: {
+          parameters: [],
+          cards: [{ id: card.id, questionId: id, query: pair(), wiring: [] }],
+        },
+      },
+    });
+    const shown = events.find((event) => event.type === "result")?.result;
+    expect(shown?.columns[1]?.name).toBe(second);
+    const { revision } = await get(id);
+    const swapped = world.native("SELECT 300 AS amount, 20 AS amount");
+    await expect(
+      write({ query: swapped, visualization: number(second), revision }),
+    ).rejects.toThrow(/out of date/);
+    await write({ query: pair(), visualization: number(first?.name), revision });
+    expect((await get(id)).visualization.settings).toEqual({ value: second });
+    expect(await drawn(id)).toBe(300);
+  });
+
+  it("shows a visitor the column chosen before the question ran as saved", async () => {
+    const id = await save(pair(), number((await draft(pair())).columns[1]?.name));
+    const link = await makeLink(world.clients.admin, { kind: "question", id });
+    const guest = world.server.client();
+    const page = await guest.ok(visitorRoutes.page, {}, link.options);
+    const result = await answer(guest, link, page.publicationId, page.cards[0]?.id ?? "");
+    if (typeof result === "string") throw Error(result);
+    expect(await drawn(id, result)).toBe(300);
+    expect(await drawn(id)).toBe(300);
   });
 });
 

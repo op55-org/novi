@@ -1100,6 +1100,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         snapshot={snapshot}
         answerKey={answerKey}
         savedRequest={request}
+        draftOf={question?.id ?? owned?.id}
         values={values}
         onValues={setValues}
         visualization={present.visualization}
