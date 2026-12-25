@@ -11,8 +11,8 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   canDrill,
-  type DrillOptions,
   describe as columnsOf,
+  type DrillOptions,
   drills,
   filterText,
   readFilterExpr,
@@ -177,9 +177,7 @@ describe("drills", () => {
     const answer = columnsOf(narrow, metadata).map((column) =>
       column.name === "b" ? { ...column, binning: { width: 2, origin: 1 } } : column,
     );
-    expect(kept(narrow, { answer })).toEqual(
-      call("bin", [col("total")], { width: 2, origin: 1 }),
-    );
+    expect(kept(narrow, { answer })).toEqual(call("bin", [col("total")], { width: 2, origin: 1 }));
     // Those that divide the whole of it already stay as they are written.
     expect(kept(bins([]))).toEqual(call("bin", [col("total")], { count: 10 }));
   });

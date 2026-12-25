@@ -15,7 +15,12 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { rowsOf } from "./support/combined-world.ts";
-import { buildSampleWorld, runEvents, runResult, type SampleWorld } from "./support/sample-world.ts";
+import {
+  buildSampleWorld,
+  runEvents,
+  runResult,
+  type SampleWorld,
+} from "./support/sample-world.ts";
 
 /**
  * Bins that something reads: a step after them, a question built on

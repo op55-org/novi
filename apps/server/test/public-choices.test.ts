@@ -180,18 +180,21 @@ describe("a public page", () => {
         stages: [{}],
       }),
     ],
-  ])("is not made of a number of bins it %s, where only the whole table would size them", async (_, how, query) => {
-    const { admin } = world.clients;
-    const id = await save("Visits by amount", await query());
-    const refused = await admin.fails(
-      manage.preview,
-      { body: { kind: "question", id } },
-      "invalid-query",
-    );
-    expect(refused.message).toBe(
-      `Give the bins of “Visits by amount” a width${how} before you share it.`,
-    );
-  });
+  ])(
+    "is not made of a number of bins it %s, where only the whole table would size them",
+    async (_, how, query) => {
+      const { admin } = world.clients;
+      const id = await save("Visits by amount", await query());
+      const refused = await admin.fails(
+        manage.preview,
+        { body: { kind: "question", id } },
+        "invalid-query",
+      );
+      expect(refused.message).toBe(
+        `Give the bins of “Visits by amount” a width${how} before you share it.`,
+      );
+    },
+  );
 
   describe("of a dashboard", () => {
     const amount = {
@@ -247,11 +250,14 @@ describe("a public page", () => {
         { operator: "greater-than", required: true, default: 0 },
         "Give the bins of “Visits by amount” a width, or filter them to a range, before you share it.",
       ],
-    ])("leaves out a card sized by a filter %s, and says what to do", async (_, parameter, repair) => {
-      const { target } = await board(parameter);
-      const { omitted, repairs } = await world.clients.admin.ok(manage.preview, { body: target });
-      expect({ omitted, repairs }).toEqual({ omitted: ["Visits by amount"], repairs: [repair] });
-    });
+    ])(
+      "leaves out a card sized by a filter %s, and says what to do",
+      async (_, parameter, repair) => {
+        const { target } = await board(parameter);
+        const { omitted, repairs } = await world.clients.admin.ok(manage.preview, { body: target });
+        expect({ omitted, repairs }).toEqual({ omitted: ["Visits by amount"], repairs: [repair] });
+      },
+    );
 
     it("shows a card sized by a required filter, however a visitor sets it", async () => {
       const { target, cardId } = await board({ required: true, default: [0, 59] });

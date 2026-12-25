@@ -591,9 +591,9 @@ describe("a query that asks for a number of bins", () => {
     expect(of({ aggregations: [{ name: "b", expr: call("max", [tens]) }] })).toBe(true);
     expect(of({ filters: [call("or", [at50, call("is-null", [col("total")])])] })).toBe(true);
     expect(of({ orderBy: [{ by: tens, direction: "asc" }] })).toBe(true);
-    expect(
-      of({ filters: [call("=", [call("bin", [col("total")], { width: 5 }), lit(5)])] }),
-    ).toBe(false);
+    expect(of({ filters: [call("=", [call("bin", [col("total")], { width: 5 }), lit(5)])] })).toBe(
+      false,
+    );
   });
 });
 
