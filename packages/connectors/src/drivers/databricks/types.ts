@@ -1,6 +1,7 @@
 import type { BaseType, ParamKind, TemporalStorage } from "@novi/core";
 import { plainDecimal } from "../../keep.ts";
 import type { DriverValue } from "../../types.ts";
+import { unreadable } from "./errors.ts";
 
 /**
  * Databricks' types, as its catalog (`full_data_type`) and its results
@@ -92,28 +93,58 @@ export const zoned = (text: string): boolean =>
 
 const asWritten = (text: string): DriverValue => text;
 
+/** How a value of each kind may be written. Text in any other form is refused, never read as a value. */
+const WHOLE = /^-?\d+$/;
+const NUMBER = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?$/i;
+const DOUBLE = /^(?:NaN|-?Infinity)$/;
+const FLAG = /^(?:true|false)$/i;
+const DAY = /^[+-]?\d{4,}-\d{2}-\d{2}$/;
+const TIME =
+  /^[+-]?\d{4,}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?)?$/i;
+/** The same without an offset; `Z` alone may end it, which some write after any time. */
+const READING = /^[+-]?\d{4,}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i;
+/** Base64 ("The Base16, Base32, and Base64 Data Encodings"), four characters for each three bytes. */
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/** `read` for text of one of these forms; anything else is an answer Novi cannot read. */
+const formed =
+  (forms: readonly RegExp[], read: (text: string) => DriverValue) =>
+  (text: string): DriverValue => {
+    if (!forms.some((form) => form.test(text))) throw unreadable();
+    return read(text);
+  };
+
 /** How the text of a type's value is read. */
 export function databricksReader(type: string): (text: string) => DriverValue {
   switch (databricksBaseType(type)) {
     case "integer":
       // Up to 15 digits every whole number is a double; past them it stays its digits.
-      return (text) => (text.length <= 15 ? Number(text) : text);
+      return formed([WHOLE], (text) => (text.length <= 15 ? Number(text) : text));
     case "float":
       // As the 32-bit float it is, not the double nearest its text.
-      return nameOf(type) === "DOUBLE" ? Number : (text) => Math.fround(Number(text));
+      return formed(
+        [NUMBER, DOUBLE],
+        nameOf(type) === "DOUBLE" ? Number : (text) => Math.fround(Number(text)),
+      );
     case "decimal":
       // Plain digits, whichever notation the service writes a small one in.
-      return (text) => (/e/i.test(text) ? (plainDecimal(text) ?? text) : text);
+      return formed([NUMBER], (text) => {
+        const plain = /e/i.test(text) ? plainDecimal(text) : text;
+        if (plain === undefined) throw unreadable();
+        return plain;
+      });
     case "boolean":
-      return (text) => text.toLowerCase() === "true";
+      return formed([FLAG], (text) => text.toLowerCase() === "true");
+    case "date":
+      return formed([DAY], asWritten);
     case "datetime":
       // An instant without an offset is a reading of UTC's clock, which the driver makes sure of
       // first; a reading without a zone is not made an instant by how it is written.
       return isInstant(type)
-        ? (text) => (zoned(text) ? text : `${text}Z`)
-        : (text) => text.replace(/Z$/i, "");
+        ? formed([TIME], (text) => (zoned(text) ? text : `${text}Z`))
+        : formed([READING], (text) => text.replace(/Z$/i, ""));
     case "binary":
-      return binaryLength;
+      return formed([BASE64], binaryLength);
     default:
       return asWritten;
   }

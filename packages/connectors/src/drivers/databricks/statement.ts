@@ -2,11 +2,19 @@ import type http from "node:http";
 import type { Readable } from "node:stream";
 import { NoviError, type ParamKind } from "@novi/core";
 import { JsonRows } from "../../json-rows.ts";
+import type { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import type { RunRoom } from "../../room.ts";
-import type { NO_ROOM, TOO_LONG } from "../../row-pieces.ts";
 import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { SqlParam, StopOutcome } from "../../types.ts";
-import { endedEarly, FailedStatement, RefusedRequest, unreadable } from "./errors.ts";
+import {
+  endedEarly,
+  FailedStatement,
+  mismatched,
+  RefusedRequest,
+  STATES,
+  type State,
+  unreadable,
+} from "./errors.ts";
 import { databricksType, paramType } from "./types.ts";
 import { broken, brokeOff, pause, record, StorageRefused, type Workspace } from "./workspace.ts";
 
@@ -65,65 +73,106 @@ export interface StatementRequest {
   rows?: number | undefined;
 }
 
+/**
+ * The most an answer may hold beside its rows: a result's columns, and
+ * where each of its parts begins.
+ */
+const AROUND_BYTES = 16 * 1024 * 1024;
+
 /** What the service says of a result (`manifest`). */
 export interface Manifest {
   columns: { name: string; type: string }[];
-  /** How many parts and rows it has; null where it does not say. */
-  parts: number | null;
-  rows: number | null;
+  /** How many parts and rows it has. */
+  parts: number;
+  rows: number;
   /** Whether a limit cut it. */
   truncated: boolean;
 }
 
-/** Where a part of a result is in cloud storage. */
-interface Link {
+/** Which part of a result an answer has, and where the part stands in it. */
+interface Place {
   part: number;
-  url: string;
-  /** When it stops working, in epoch milliseconds; null where it does not say. */
-  expires: number | null;
+  /** The rows before it, and its own. */
+  offset: number;
+  rows: number;
   /** The part after it; null for the last. */
   next: number | null;
 }
 
-/** An answer about a statement: its state, and its result as far as the answer holds it. */
-interface Answer {
-  id: string | null;
-  state: string;
+/** Where a part of a result is in cloud storage. */
+interface Link extends Place {
+  url: string;
+  /** When it stops working, in epoch milliseconds; null where it does not say. */
+  expires: number | null;
+}
+
+/** An answer about a statement, without its rows. */
+interface Said {
+  state: State;
   error: { code: string; message: string };
   sqlState: string | null;
   manifest: Manifest | null;
-  links: Link[];
-  /** The first part's rows, where the answer holds them, read as they arrive. */
-  rows: JsonRows | null;
 }
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
-/** A count, which the service may write as a number or, as 64 bits are often written in JSON, as text. */
+
+/**
+ * A count, which the service may write as a number or, as 64 bits are often
+ * written in JSON, as digits; null for anything else, and for none.
+ */
 function count(value: unknown): number | null {
-  const number = typeof value === "string" && value !== "" ? Number(value) : value;
+  const number = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
   return typeof number === "number" && Number.isSafeInteger(number) && number >= 0 ? number : null;
 }
+
+/** A count that must be there: without it nobody could say whether an answer is whole. */
+function counted(value: unknown): number {
+  const number = count(value);
+  if (number === null) throw unreadable();
+  return number;
+}
+
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
-function readManifest(value: unknown): Manifest | null {
-  if (value === undefined || value === null) return null;
+function readManifest(value: unknown): Manifest {
   const manifest = record(value);
-  const columns = list(record(manifest.schema).columns).map((each) => {
+  const schema = record(manifest.schema);
+  const columns = list(schema.columns).map((each) => {
     const column = record(each);
     const type = text(column.type_text) || text(column.type_name);
     const name = text(column.name);
     if (name === null || type === null || type === "") throw unreadable();
-    return { name, type: databricksType(type), position: count(column.position) };
+    return { name, type: databricksType(type), position: counted(column.position) };
   });
   // As the rows hold them, however they are listed.
-  if (columns.every((column) => column.position !== null)) {
-    columns.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  columns.sort((a, b) => a.position - b.position);
+  const parts = counted(manifest.total_chunk_count);
+  const rows = counted(manifest.total_row_count);
+  if (
+    manifest.format !== "JSON_ARRAY" ||
+    counted(schema.column_count) !== columns.length ||
+    columns.some(({ position }, index) => position !== index) ||
+    typeof manifest.truncated !== "boolean" ||
+    (rows > 0 && parts === 0)
+  ) {
+    throw unreadable();
   }
   return {
     columns: columns.map(({ name, type }) => ({ name, type })),
-    parts: count(manifest.total_chunk_count),
-    rows: count(manifest.total_row_count),
-    truncated: manifest.truncated === true,
+    parts,
+    rows,
+    truncated: manifest.truncated,
+  };
+}
+
+/** The place an answer gives a part: of a link's, or of the rows beside it. */
+function readPlace(value: Readonly<Record<string, unknown>>): Place {
+  const next = value.next_chunk_index;
+  return {
+    part: counted(value.chunk_index),
+    offset: counted(value.row_offset),
+    rows: counted(value.row_count),
+    next: next === undefined || next === null ? null : counted(next),
   };
 }
 
@@ -132,43 +181,44 @@ function readLinks(value: unknown): Link[] {
   return list(record(value).external_links).map((each) => {
     const link = record(each);
     const url = text(link.external_link);
-    // A field left out of the API's answers has its type's zero: the first part.
-    const part = count(link.chunk_index ?? 0);
-    if (url === null || part === null) throw unreadable();
+    if (url === null) throw unreadable();
     const expires = Date.parse(text(link.expiration) ?? "");
-    return {
-      part,
-      url,
-      expires: Number.isNaN(expires) ? null : expires,
-      next: count(link.next_chunk_index),
-    };
+    return { ...readPlace(link), url, expires: Number.isNaN(expires) ? null : expires };
   });
 }
 
-/** Reads an answer up to its rows, where it holds any. */
-async function readAnswer(response: http.IncomingMessage, room?: RunRoom): Promise<Answer> {
-  const rows = new JsonRows(response, "data_array", room);
-  const answer = record(await rows.before());
+/** Whether a statement in this state has ended, as the reference has it. */
+const terminal = (state: State): boolean => state !== "PENDING" && state !== "RUNNING";
+
+/** The state an answer gives its statement: one the reference has, and nothing is made of another. */
+function readState(answer: Readonly<Record<string, unknown>>): State {
+  const state = STATES.find((each) => each === record(answer.status).state);
+  if (state === undefined) throw unreadable();
+  return state;
+}
+
+/** Reads what an answer says of statement `id`, which must be the one it is about. */
+function readSaid(value: unknown, id: string): Said {
+  const answer = record(value);
+  if (answer.statement_id !== id) throw mismatched();
+  const state = readState(answer);
   const status = record(answer.status);
   const failure = record(status.error);
-  // Only a statement that succeeded has rows, so where they come first they say so.
-  const state = text(status.state) ?? (rows.found ? "SUCCEEDED" : null);
-  if (state === null) throw unreadable();
   return {
-    id: text(answer.statement_id),
     state,
     error: {
       code: text(failure.error_code) ?? "",
       message: text(failure.message) ?? "",
     },
     sqlState: text(status.sql_state),
-    manifest: readManifest(answer.manifest),
-    links: readLinks(answer.result),
-    rows: rows.found ? rows : null,
+    // Present where the statement succeeded, and nowhere else.
+    manifest: state === "SUCCEEDED" ? readManifest(answer.manifest) : null,
   };
 }
 
-const running = (state: string): boolean => state === "PENDING" || state === "RUNNING";
+/** A failed statement's error, from what an answer says of it. */
+const failureOf = ({ state, error, sqlState }: Said): FailedStatement =>
+  new FailedStatement({ state, ...error, sqlState });
 
 export class ServiceStatement {
   readonly #workspace: Workspace;
@@ -181,8 +231,6 @@ export class ServiceStatement {
   /** Whether the service said it ended. */
   #ended = false;
   #id: string | null = null;
-  /** The answer that ended it, where it is the one that started it. */
-  #first: Answer | null = null;
 
   /** `room`: the run's, where the rows are read for one. */
   constructor(workspace: Workspace, request: StatementRequest, room?: RunRoom) {
@@ -229,23 +277,22 @@ export class ServiceStatement {
       if (signal.aborted) throw new NoviError("query-cancelled", "The query was cancelled.");
       this.#sent = true;
       try {
-        const answer = await readAnswer(
-          await this.#workspace.open({ method: "POST", path: STATEMENTS, body }),
-          this.#room,
+        // Without waiting, the answer is its id and that it waits its turn: small, and without rows.
+        const answer = record(
+          await this.#workspace.whole({ method: "POST", path: STATEMENTS, body }),
         );
-        if (answer.id === null || !/^[\w-]{1,128}$/.test(answer.id)) throw unreadable();
-        this.#id = answer.id;
-        if (!running(answer.state)) {
-          this.#ended = true;
-          this.#first = answer;
-        }
+        const id = text(answer.statement_id);
+        if (id === null || !/^[\w-]{1,128}$/.test(id)) throw unreadable();
+        this.#id = id;
+        this.#ended = terminal(readState(answer));
         return;
       } catch (error) {
         const refusal = error instanceof RefusedRequest ? error : null;
         // Refused, or never reached: nothing runs. A connection that broke after the statement was
         // sent, or a server in between that failed, does not say.
         this.#sent =
-          refusal === null ? broken(error) : refusal.status >= 500 && refusal.status !== 503;
+          this.#id !== null ||
+          (refusal === null ? broken(error) : refusal.status >= 500 && refusal.status !== 503);
         if (refusal?.status !== 429 || attempt === START_TRIES) throw error;
         await pause(refusal.waitMs ?? 1000 * 2 ** attempt, signal);
       }
@@ -256,34 +303,69 @@ export class ServiceStatement {
    * Waits for it to end and gives its result; rejects with what the
    * service says where it failed. `seen` is told each state it is found in.
    */
-  async result(signal: AbortSignal, seen?: (state: string) => void): Promise<Result> {
-    let answer = this.#first;
-    this.#first = null;
-    for (let poll = 0; answer === null; poll++) {
-      await pause(pollWait(poll), signal);
-      const found = await readAnswer(
+  async result(signal: AbortSignal, seen?: (state: State) => void): Promise<Result> {
+    for (let poll = 0; ; poll++) {
+      // One that had ended as it was started is asked for at once.
+      if (!this.#ended) await pause(pollWait(poll), signal);
+      const rows = new JsonRows(
         await this.#workspace.patiently({ method: "GET", path: this.#path() }, signal),
+        { rows: ["result", "data_array"], documentBytes: AROUND_BYTES },
         this.#room,
       );
-      seen?.(found.state);
-      if (!running(found.state)) answer = found;
+      try {
+        const head = record(await rows.head());
+        if (rows.found) return this.#begun(rows, head, signal);
+        const said = readSaid(head, this.#named());
+        seen?.(said.state);
+        if (!terminal(said.state)) continue;
+        this.#ended = true;
+        if (said.manifest === null) throw failureOf(said);
+        return this.#resultOf(said.manifest, signal, { links: readLinks(head.result) });
+      } catch (error) {
+        rows.destroy();
+        throw error;
+      }
     }
-    this.#ended = true;
-    if (answer.state !== "SUCCEEDED") {
-      throw new FailedStatement({
-        state: answer.state,
-        ...answer.error,
-        sqlState: answer.sqlState,
-      });
+  }
+
+  /**
+   * The result whose first rows stand in the answer that says the statement
+   * succeeded, maybe before it says so. What it has said by then (`head`)
+   * must be right already, its columns among it; all of it is held to that
+   * once the rows are read, so rows of another statement, or of one that
+   * failed after them, never pass for this one's.
+   */
+  #begun(rows: JsonRows, head: Readonly<Record<string, unknown>>, signal: AbortSignal): Result {
+    const id = this.#named();
+    if (head.statement_id !== undefined && head.statement_id !== id) throw mismatched();
+    if (head.status !== undefined) {
+      const said = readSaid({ statement_id: id, ...head }, id);
+      if (said.manifest === null) throw terminal(said.state) ? failureOf(said) : unreadable();
+      this.#ended = head.statement_id !== undefined;
     }
-    // Its columns must be known before its first row.
-    if (answer.manifest === null) throw unreadable();
+    const manifest = readManifest(head.manifest);
+    const close = (whole: unknown): Place => {
+      const said = readSaid(whole, id);
+      this.#ended = terminal(said.state);
+      if (said.manifest === null) throw terminal(said.state) ? failureOf(said) : unreadable();
+      if (JSON.stringify(said.manifest) !== JSON.stringify(manifest)) throw mismatched();
+      // Of no rows there is no place to give.
+      if (manifest.rows === 0) return { part: 0, offset: 0, rows: 0, next: null };
+      return readPlace(record(record(whole).result));
+    };
+    return this.#resultOf(manifest, signal, { rows, close });
+  }
+
+  #resultOf(manifest: Manifest, signal: AbortSignal, first: FirstPart): Result {
     const linked = this.#request.disposition === "EXTERNAL_LINKS";
-    return new Result(
-      { workspace: this.#workspace, path: this.#path(), linked, signal, room: this.#room },
-      answer.manifest,
-      answer,
-    );
+    const from = {
+      workspace: this.#workspace,
+      path: this.#path(),
+      linked,
+      signal,
+      room: this.#room,
+    };
+    return new Result(from, manifest, first);
   }
 
   /**
@@ -307,8 +389,6 @@ export class ServiceStatement {
 
   async #halt(until: number): Promise<StopOutcome> {
     await this.#starting;
-    this.#first?.rows?.destroy();
-    this.#first = null;
     if (this.ended) return CONFIRMED;
     if (this.#id === null) return waitedOut(until, unconfirmed(LOST));
     let asked = false;
@@ -329,9 +409,7 @@ export class ServiceStatement {
           path: this.#path(),
           lane: "control",
         });
-        const { state, rows } = await readAnswer(response);
-        if (rows !== null) response.destroy();
-        this.#ended = !running(state);
+        this.#ended = terminal(await this.#stateIn(response));
       } catch (error) {
         // Nothing more can be asked: the connection was closed.
         if (error instanceof NoviError) return waitedOut(until, unconfirmed(NOT_STOPPED));
@@ -345,9 +423,34 @@ export class ServiceStatement {
     }
   }
 
+  /** The state an answer gives it, which may come after the rows of its result. */
+  async #stateIn(response: http.IncomingMessage): Promise<State> {
+    const rows = new JsonRows(response, {
+      rows: ["result", "data_array"],
+      documentBytes: AROUND_BYTES,
+    });
+    try {
+      let said = record(await rows.head());
+      if (rows.found && (said.statement_id === undefined || said.status === undefined)) {
+        while (typeof (await rows.next(INLINE_BYTES)) === "string") {
+          // Nobody asks for the rows of a statement that is being stopped.
+        }
+        said = record(await rows.rest());
+      }
+      if (said.statement_id !== this.#id) throw mismatched();
+      return readState(said);
+    } finally {
+      rows.destroy();
+    }
+  }
+
+  #named(): string {
+    if (this.#id === null) throw new Error("A statement has no name before it was started.");
+    return this.#id;
+  }
+
   #path(): string {
-    if (this.#id === null) throw new Error("A statement has no path before it was started.");
-    return `${STATEMENTS}/${this.#id}`;
+    return `${STATEMENTS}/${this.#named()}`;
   }
 }
 
@@ -385,30 +488,47 @@ interface ResultPlace {
   room: RunRoom | undefined;
 }
 
+/** A part being read. */
+interface Reading {
+  rows: JsonRows;
+  /**
+   * Where it stands in the result, read from the whole answer that holds
+   * its rows; it rejects where that answer is not the statement's.
+   */
+  close: (whole: unknown) => Place;
+}
+
+/** What the answer that says a statement succeeded holds of its result: its first rows, or links. */
+type FirstPart = Reading | { links: readonly Link[] };
+
 /**
  * The rows of a statement that succeeded, part after part, each read as it
  * arrives. The parts are asked for in order, the next once the last was
- * read, so nothing of the result waits in memory.
+ * read, so nothing of the result waits in memory. Each must be the part
+ * asked for, begin where the one before ended, hold the rows it says, and
+ * together be all the statement gave: anything else fails the read, never
+ * passes for a result.
  */
 export class Result {
   readonly manifest: Manifest;
   readonly #from: ResultPlace;
   /** Links given and not used yet, by their part. */
   readonly #links = new Map<number, Link>();
-  /** The part being read, and which it is; null between two. */
-  #rows: JsonRows | null;
+  /** The part being read; null between two. */
+  #reading: Reading | null;
+  /** Which part is read, or read next, and the rows before it. */
   #part = 0;
-  /** Whether part `#part` is there to be read. */
+  #offset = 0;
+  /** Whether part `#part` is still to be read. */
   #more: boolean;
   #count = 0;
 
-  constructor(from: ResultPlace, manifest: Manifest, first: Pick<Answer, "links" | "rows">) {
+  constructor(from: ResultPlace, manifest: Manifest, first: FirstPart) {
     this.manifest = manifest;
     this.#from = from;
-    this.#rows = first.rows;
-    this.#keep(first.links);
-    const parts = Math.max(first.links.length, manifest.parts ?? 0);
-    this.#more = first.rows !== null || (parts > 0 && manifest.rows !== 0);
+    this.#reading = "rows" in first ? first : null;
+    if ("links" in first) this.#keep(first.links);
+    this.#more = this.#reading !== null || manifest.rows > 0;
   }
 
   /** How many rows were read. */
@@ -418,52 +538,64 @@ export class Result {
 
   /** Bytes of the row being read that are held. */
   get held(): number {
-    return this.#rows?.held ?? 0;
+    return this.#reading?.rows.held ?? 0;
   }
 
   /** Bytes of the row the room could not take. */
   get dropped(): number {
-    return this.#rows?.dropped ?? 0;
+    return this.#reading?.rows.dropped ?? 0;
   }
 
-  /** The next row's text, as `JsonRows.row`; null once every part was read to its end. */
+  /** The next row's text, as `JsonRows.next`; null once every part was read to its end. */
   async row(limit: number): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
     while (this.#more) {
-      this.#rows ??= await this.#open();
+      this.#reading ??= await this.#open();
       try {
-        const row = await this.#rows.row(limit);
+        const row = await this.#reading.rows.next(limit);
         if (row !== null) {
           if (typeof row === "string") this.#count += 1;
           return row;
         }
-        await this.#next(this.#rows);
+        this.#next(this.#reading.close(await this.#reading.rows.rest()));
       } catch (error) {
         // Rows were handed over already, so what is missing cannot be asked for again.
         throw brokeOff(error) ? endedEarly() : error;
       }
     }
-    // Every row the service counted must have arrived.
-    if (this.manifest.rows !== null && this.#count !== this.manifest.rows) throw endedEarly();
     return null;
   }
 
-  /** Moves on to the part after the one `rows` read, which must have arrived whole. */
-  async #next(rows: JsonRows): Promise<void> {
-    const around = record(await rows.after());
-    const said = this.#from.linked
-      ? (this.#links.get(this.#part)?.next ?? null)
-      : count(record(around.result ?? around).next_chunk_index);
+  /** Moves on to the part after the one just read, which must be the one asked for, whole. */
+  #next(place: Place): void {
+    this.#check(place);
+    if (this.#count !== place.offset + place.rows) throw endedEarly();
     this.#links.delete(this.#part);
-    this.#rows = null;
-    const { parts } = this.manifest;
-    this.#more = parts === null ? said !== null : this.#part + 1 < parts;
-    this.#part = parts === null && said !== null ? said : this.#part + 1;
+    this.#reading = null;
+    this.#offset = this.#count;
+    this.#part += 1;
+    this.#more = place.next !== null;
+    // Every row the service counted must have arrived.
+    if (!this.#more && this.#count !== this.manifest.rows) throw endedEarly();
+  }
+
+  /** Refuses a part that is not `#part`, or does not stand where that one must. */
+  #check(place: Place): void {
+    const { parts, rows } = this.manifest;
+    const last = this.#part + 1 >= parts;
+    if (
+      place.part !== this.#part ||
+      place.offset !== this.#offset ||
+      place.offset + place.rows > rows ||
+      place.next !== (last ? null : this.#part + 1)
+    ) {
+      throw mismatched();
+    }
   }
 
   /** Closes what is being read. */
   destroy(): void {
     this.#more = false;
-    this.#rows?.destroy();
+    this.#reading?.rows.destroy();
   }
 
   #keep(links: readonly Link[]): void {
@@ -471,7 +603,7 @@ export class Result {
   }
 
   /** Opens part `#part`, from the workspace or by its link. */
-  async #open(): Promise<JsonRows> {
+  async #open(): Promise<Reading> {
     const { workspace, path, linked, signal } = this.#from;
     if (!linked) {
       const rows = await this.#begin(
@@ -479,12 +611,14 @@ export class Result {
           { method: "GET", path: `${path}/result/chunks/${this.#part}` },
           signal,
         ),
+        ["data_array"],
       );
-      if (!rows.found) throw endedEarly();
-      return rows;
+      return { rows, close: (whole) => readPlace(record(whole)) };
     }
     for (let again = false; ; again = true) {
       const link = await this.#link(again);
+      // Before anything of it is fetched: a link to another part leads to other rows.
+      this.#check(link);
       let body: Readable;
       try {
         body = await workspace.storage(link.url, signal);
@@ -495,20 +629,20 @@ export class Result {
         if (error.status >= 500) await pause(BUSY_STORAGE_MS, signal);
         continue;
       }
-      const rows = await this.#begin(body);
-      if (!rows.found) throw unreadable();
-      return rows;
+      // What storage holds is the rows alone; where they stand, the link said.
+      return { rows: await this.#begin(body, []), close: () => link };
     }
   }
 
-  /** The rows of a part whose answer has begun, read up to the first. */
-  async #begin(body: Readable): Promise<JsonRows> {
-    const rows = new JsonRows(body, "data_array", this.#from.room);
+  /** The rows of a part whose answer has begun, read up to the first; `at`: where they are in it. */
+  async #begin(body: Readable, at: readonly string[]): Promise<JsonRows> {
+    const rows = new JsonRows(body, { rows: at, documentBytes: AROUND_BYTES }, this.#from.room);
     try {
-      await rows.before();
+      await rows.head();
     } catch (error) {
       throw brokeOff(error) ? endedEarly() : error;
     }
+    if (!rows.found) throw unreadable();
     return rows;
   }
 

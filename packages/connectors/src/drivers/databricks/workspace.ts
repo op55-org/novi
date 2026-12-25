@@ -5,6 +5,7 @@ import { NoviError } from "@novi/core";
 import { trustedBeside } from "../../authorities.ts";
 import { errorField, messageOf, networkMessage, tlsMessage, unavailable } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
+import { UnreadableAnswer } from "../../json-rows.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
 import { OutboundError, openOutbound, prepareOutbound, STORAGE_CALLER } from "../../outbound.ts";
 import { retryAfterSeconds } from "../../synced/fetch.ts";
@@ -170,7 +171,7 @@ export class Workspace {
       return requestError(error, this.#settings.credentials.kind, this.#secrets);
     }
     if (error instanceof FailedStatement) return statementError(error, this.#secrets, position);
-    if (error instanceof SyntaxError) return unreadable();
+    if (error instanceof SyntaxError || error instanceof UnreadableAnswer) return unreadable();
     if (error instanceof OutboundError || error instanceof StorageRefused) {
       return storageError(error);
     }
@@ -248,7 +249,12 @@ export class Workspace {
     }
   }
 
-  /** A small answer of the API, whole, as JSON. */
+  /** A small answer of the API, whole, as JSON; the request is sent once. */
+  async whole(request: ApiRequest, signal?: AbortSignal): Promise<unknown> {
+    return readSmall(await this.open(request, signal));
+  }
+
+  /** The same, asked for as `patiently` does. */
   async json(request: ApiRequest, signal?: AbortSignal): Promise<unknown> {
     return readSmall(await this.patiently(request, signal));
   }

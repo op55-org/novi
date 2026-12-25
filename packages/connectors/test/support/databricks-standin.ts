@@ -144,6 +144,10 @@ export class DatabricksStandin {
   linkMs = 15 * 60_000;
   /** Changes a link before it is given. */
   link: (url: string) => string = (url) => url;
+  /** Changes what a part of a result says of its place. */
+  part: ((place: Readonly<Record<string, unknown>>) => Record<string, unknown>) | undefined;
+  /** Changes the body of every answer that holds rows. */
+  rewrite: ((body: string) => string) | undefined;
   /** Whether a request to cancel stops a statement; one that is ignored is answered all the same. */
   cancels = true;
 
@@ -197,6 +201,8 @@ export class DatabricksStandin {
     this.answer = () => ({ columns: [["one", "INT"]], rows: [["1"]] });
     this.interfere = () => undefined;
     this.link = (url) => url;
+    this.part = undefined;
+    this.rewrite = undefined;
     this.stateLast = false;
     this.cancels = true;
     this.tokenSeconds = 3600;
@@ -269,7 +275,7 @@ export class DatabricksStandin {
       return;
     }
     if (found.late !== undefined) await new Promise((resolve) => setTimeout(resolve, found.late));
-    const body = found.instead ?? reply.body;
+    const body = found.instead ?? this.rewrite?.(reply.body) ?? reply.body;
     const headers = { "Content-Type": "application/json" };
     if (found.hold === "body") {
       response.writeHead(reply.status, headers);
@@ -499,7 +505,6 @@ export class DatabricksStandin {
   #part(held: Held, part: number): object {
     const size = held.outcome.partRows ?? Math.max(1, held.rows.length);
     const rows = held.rows.slice(part * size, (part + 1) * size);
-    const place = { chunk_index: part, row_offset: part * size, row_count: rows.length };
     const next =
       part + 1 < this.#parts(held)
         ? {
@@ -507,7 +512,9 @@ export class DatabricksStandin {
             next_chunk_internal_link: `/api/2.0/sql/statements/${held.sent.id}/result/chunks/${part + 1}`,
           }
         : {};
-    if (held.sent.disposition === "INLINE") return { ...place, data_array: rows, ...next };
+    const own = { chunk_index: part, row_offset: part * size, row_count: rows.length, ...next };
+    const place = this.part?.(own) ?? own;
+    if (held.sent.disposition === "INLINE") return { ...place, data_array: rows };
     const signature = `sig-${this.#links.size + 1}-of-a-link`;
     const until = Date.now() + this.linkMs;
     this.#links.set(signature, { id: held.sent.id, part, until });
@@ -519,7 +526,6 @@ export class DatabricksStandin {
           byte_count: Buffer.byteLength(JSON.stringify(rows)),
           external_link: this.link(url),
           expiration: new Date(until).toISOString(),
-          ...next,
         },
       ],
     };

@@ -1,228 +1,400 @@
 import type { Readable } from "node:stream";
+import { READ_SLACK } from "./batch-bytes.ts";
+import { NO_ROOM, TOO_LONG } from "./lines.ts";
 import type { RunRoom } from "./room.ts";
-import { type NO_ROOM, RowPieces, TOO_LONG } from "./row-pieces.ts";
+
+/** Which JSON document `JsonRows` reads. */
+export interface JsonRowsOptions {
+  /**
+   * Where the rows are: the keys from the document's object to the array of
+   * them (`["ResultSet", "Rows"]`); none where the document is itself that
+   * array.
+   */
+  rows: readonly string[];
+  /**
+   * Values read past and left out of the document, `null` in their place:
+   * each the keys to it, an array's place not counted among them.
+   */
+  skip?: readonly (readonly string[])[];
+  /** The most bytes the document may hold besides its rows and what is skipped. */
+  documentBytes: number;
+}
+
+/** The error for an answer that is not the document `JsonRows` was told to read. */
+export class UnreadableAnswer extends Error {}
 
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
-const COLON = 0x3a;
 const COMMA = 0x2c;
-const ARRAY = 0x5b;
-const ARRAY_END = 0x5d;
-const OBJECT = 0x7b;
-const OBJECT_END = 0x7d;
+const COLON = 0x3a;
+const OPEN_ARRAY = 0x5b;
+const CLOSE_ARRAY = 0x5d;
+const OPEN_OBJECT = 0x7b;
+const CLOSE_OBJECT = 0x7d;
+const SMALL_N = 0x6e;
 
 const isSpace = (byte: number): boolean =>
   byte === 0x20 || byte === 0x0a || byte === 0x0d || byte === 0x09;
 
-/** The most bytes of a document's own, beside its rows, that are read. */
-const AROUND_BYTES = 16 * 1024 * 1024;
+/**
+ * The most values within values an answer may hold, its rows' own among
+ * them. A nested type takes about five to be described, so types of some
+ * twenty levels are read.
+ */
+const DEEPEST = 100;
+
+/** An object or array the document is inside of. */
+interface Frame {
+  array: boolean;
+  /** An object's key whose value is being read. */
+  key: string;
+  /** Whether an object's next string is a key. */
+  naming: boolean;
+}
+
+const pathOf = (keys: readonly string[]): string => JSON.stringify(keys);
+
+const tooDeep = () => new UnreadableAnswer("An answer holds values nested deeper than Novi reads.");
 
 /**
- * The rows of one JSON document, each an array, read as they arrive: the
- * document itself (`[["1"],["2"]]`), or the array of one of its keys, with
- * what the service says of them around it
- * (`{"columns":[…],"rows":[["1"],["2"]],"next":2}`). A whole answer of
- * rows is never held: `before` reads up to the first row, `row` one after
- * another, and `after` what follows the last.
+ * The rows of one JSON document whose rows are an array somewhere inside
+ * it, for services that answer a page at a time: each row's JSON text as it
+ * arrives, never the page whole. Around the rows, `head` gives what came
+ * before them (the columns, where the service writes them first) and
+ * `rest`, once they have been read, the whole document with the rows left
+ * out (the next page, an error).
  *
- * A document that is not JSON, or ends before it should, rejects with a
- * `SyntaxError`.
+ * Rows are taken in as `Lines` takes lines in: at most `limit` bytes of
+ * each, counted in the run's room as their pieces are kept, and the stream
+ * read on only with room for another piece, so until then the rest waits at
+ * the service. The document around them is no row and is not counted; it is
+ * bounded by `documentBytes`.
+ *
+ * An answer that is not such a document is refused (`UnreadableAnswer`), and
+ * never read as one with fewer rows: rows that are no list or `null`, a
+ * second list of them, two rows without a comma between them or a comma with
+ * no row beside it, values nested past `DEEPEST`. A row's own text is only
+ * told apart from the next; whoever parses it refuses what is no JSON.
  */
-export class JsonRows extends RowPieces {
-  readonly #key: Buffer;
-  /** The document's text with its rows left out, and how many bytes it holds. */
-  readonly #around: Buffer[] = [];
-  #aroundBytes = 0;
-  /** What closes each array and object open where the reading is, outermost first. */
-  readonly #open: number[] = [];
-  /** Whether the document's own value has begun. */
-  #begun = false;
-  /** Whether the reading is among the rows. */
-  #inRows = false;
-  /** Whether the document has rows: the array read by `row` was found. */
-  #found = false;
-  /** Within a row, how many of its arrays and objects are open. */
-  #depth = 0;
-  #inString = false;
-  #escaped = false;
-  /** How much of `#key` the string being read has matched; -1 where it differs. */
-  #matched = -1;
-  /** Whether what was last read is the string `#key`, and whether it was one a colon followed. */
+export class JsonRows {
+  readonly #stream: Readable;
+  readonly #room: RunRoom | null;
+  readonly #iterator: AsyncIterator<Buffer>;
+  readonly #rows: string;
+  readonly #skip: ReadonlySet<string>;
+  readonly #documentBytes: number;
+  /** The piece being read, and where its unread part starts. */
+  #piece: Buffer | null = null;
+  #offset = 0;
+  /** Where reading is: around the rows, among them, or past the document's end. */
+  #at: "around" | "rows" | "end" = "around";
+  /** Whether the document has named its rows, and whether it has a list of them. */
   #named = false;
-  #keyed = false;
+  #found = false;
+  /** What may come next among the rows, where they do not end: any row, a comma, or the row after one. */
+  #due: "first" | "comma" | "row" = "first";
+  /** The document without its rows, and its bytes. */
+  readonly #kept: Buffer[] = [];
+  #keptBytes = 0;
+  readonly #frames: Frame[] = [];
+  /** The pieces of the row being read, and how many bytes they hold. */
+  #pieces: Buffer[] = [];
+  #held = 0;
 
-  /** `key`: the key whose array holds the rows, where the document is not that array itself. */
-  constructor(stream: Readable, key: string, room?: RunRoom) {
-    super(stream, room);
-    this.#key = Buffer.from(key, "utf8");
+  constructor(stream: Readable, options: JsonRowsOptions, room?: RunRoom) {
+    this.#stream = stream;
+    this.#room = room ?? null;
+    this.#iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+    this.#rows = pathOf(options.rows);
+    this.#skip = new Set((options.skip ?? []).map(pathOf));
+    this.#documentBytes = options.documentBytes;
   }
 
-  /** Whether the document has rows, known once `before` has resolved. */
+  /** Bytes of the row being read that are kept, and counted in the room. */
+  get held(): number {
+    return this.#held;
+  }
+
+  /** Bytes of the row `NO_ROOM` was given for, as far as it had arrived. */
+  dropped = 0;
+
+  /** Whether what was read so far has a list of rows, be it an empty one. */
   get found(): boolean {
     return this.#found;
   }
 
-  /**
-   * The document as far as its rows, which are left out of it (`[]`); all
-   * of it where it has none.
-   */
-  async before(): Promise<unknown> {
-    // What is still open closes after the rows; a document without them must close by itself.
-    const closing = (await this.#scan()) ? [...this.#open].reverse() : [];
-    return JSON.parse(Buffer.concat([...this.#around, Buffer.from(closing)]).toString("utf8"));
-  }
-
-  /**
-   * The next row's text; null after the last; `TOO_LONG` for one of more
-   * than `limit` bytes and `NO_ROOM` for one the room could not take, after
-   * either of which nothing more is read. A stream that fails (a
-   * connection closed early) rejects; so does a refusal of the room it
-   * waited for.
-   */
-  async row(limit: number): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
-    while (this.#inRows) {
-      const { piece } = this;
-      if (piece !== null && this.#reachesRow(piece)) {
-        const end = this.#rowEnd(piece);
-        const part = piece.subarray(this.offset, end < 0 ? piece.length : end);
-        if (this.held + part.length > limit) {
-          this.#inRows = false;
-          return this.stop(TOO_LONG);
-        }
-        if (end >= 0) {
-          this.offset = end;
-          return this.take(part);
-        }
-        this.piece = null;
-        const refused = this.keep(part);
-        if (refused !== null) {
-          this.#inRows = false;
-          return refused;
-        }
-      }
-      if (!this.#inRows) break;
-      if (this.done) throw new SyntaxError("The document ended among its rows.");
-      await this.readOn(true);
+  /** The document as far as its first row, or all of it where it has none. */
+  async head(): Promise<unknown> {
+    if (this.#at === "around") await this.#around();
+    let text = Buffer.concat(this.#kept).toString("utf8");
+    for (let index = this.#frames.length - 1; index >= 0; index--) {
+      text += this.#frames[index]?.array ? "]" : "}";
     }
-    return null;
+    return parsed(text);
   }
 
-  /** The whole document without its rows, once `row` has given the last of them. */
-  async after(): Promise<unknown> {
-    if (await this.#scan()) throw new SyntaxError("The document holds its rows twice.");
-    return JSON.parse(Buffer.concat(this.#around).toString("utf8"));
-  }
-
-  /** Reads the document on to where its rows begin (true), or to its end. */
-  async #scan(): Promise<boolean> {
+  /**
+   * The next row's JSON text; null once there are no more; `TOO_LONG` for a
+   * row of more than `limit` bytes, and `NO_ROOM` for one the room could not
+   * take, after either of which nothing more is read. A stream that fails
+   * rejects, and so does a refusal of the room it waited for.
+   */
+  async next(limit: number): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
+    if (this.#at === "around") await this.#around();
+    if (this.#at !== "rows") return null;
+    if (!(await this.#rowStarts())) return null;
+    let depth = 0;
+    let inText = false;
+    let escaped = false;
     for (;;) {
-      const { piece } = this;
-      if (piece !== null) {
-        let at = this.offset;
-        while (at < piece.length && !this.#entersRows(piece[at] as number)) at++;
-        this.#keepAround(piece.subarray(this.offset, at));
-        if (at < piece.length) {
-          this.offset = at + 1;
-          this.#keepAround(Buffer.from([ARRAY, ARRAY_END]));
-          this.#inRows = true;
-          this.#found = true;
-          return true;
+      const piece = this.#piece;
+      if (piece === null) {
+        await this.#readOn(true);
+        continue;
+      }
+      const from = this.#offset;
+      let at = from;
+      let ended = false;
+      while (at < piece.length && !ended) {
+        const byte = piece[at++];
+        if (inText) {
+          if (escaped) escaped = false;
+          else if (byte === BACKSLASH) escaped = true;
+          else if (byte === QUOTE) inText = false;
+        } else if (byte === QUOTE) inText = true;
+        else if (byte === OPEN_ARRAY || byte === OPEN_OBJECT) {
+          depth += 1;
+          if (depth > DEEPEST) throw tooDeep();
+        } else if (byte === CLOSE_ARRAY || byte === CLOSE_OBJECT) {
+          depth -= 1;
+          ended = depth === 0;
         }
-        this.piece = null;
       }
-      if (this.done) return false;
-      await this.readOn(false);
+      const part = piece.subarray(from, at);
+      if (this.#held + part.length > limit) return this.#stop(TOO_LONG);
+      if (ended) {
+        this.#offset = at;
+        this.#due = "comma";
+        const row = this.#pieces.length === 0 ? part : Buffer.concat([...this.#pieces, part]);
+        const text = row.toString("utf8");
+        this.#drop();
+        return text;
+      }
+      this.#piece = null;
+      if (this.#room !== null && !this.#room.take(part.length)) {
+        this.dropped = this.#held + part.length;
+        return this.#stop(NO_ROOM);
+      }
+      this.#pieces.push(part);
+      this.#held += part.length;
     }
   }
 
-  #keepAround(part: Buffer): void {
-    this.#aroundBytes += part.length;
-    if (this.#aroundBytes > AROUND_BYTES) {
+  /** The whole document without its rows, read to its end; its rows must have been read. */
+  async rest(): Promise<unknown> {
+    if (this.#at === "rows") throw new Error("An answer's rows are read before what follows them.");
+    while (this.#at !== "end") await this.#around();
+    return parsed(Buffer.concat(this.#kept).toString("utf8"));
+  }
+
+  destroy(): void {
+    this.#drop();
+    this.#stream.destroy();
+  }
+
+  /** Whether a row starts where reading is, past the spaces and the comma before it; else the rows ended. */
+  async #rowStarts(): Promise<boolean> {
+    for (;;) {
+      const piece = this.#piece;
+      if (piece === null) {
+        await this.#readOn(true);
+        continue;
+      }
+      while (this.#offset < piece.length) {
+        const byte = piece[this.#offset] as number;
+        const due = this.#due;
+        if ((byte === OPEN_ARRAY || byte === OPEN_OBJECT) && due !== "comma") return true;
+        if (byte === CLOSE_ARRAY && due !== "row") {
+          // The bracket belongs to the document, which goes on after it.
+          this.#at = "around";
+          return false;
+        }
+        if (byte === COMMA && due === "comma") this.#due = "row";
+        else if (!isSpace(byte)) {
+          throw new UnreadableAnswer("An answer's rows are not a list of rows.");
+        }
+        this.#offset += 1;
+      }
+      this.#piece = null;
+    }
+  }
+
+  /** Reads the document around the rows: to the first of them, or to its end. */
+  async #around(): Promise<void> {
+    const frames = this.#frames;
+    let inText = false;
+    let escaped = false;
+    /** The bytes of a key being read. */
+    let key: number[] | null = null;
+    /** The containers open inside a value being skipped; null while none is. */
+    let skipped: number | null = null;
+    /**
+     * Whether a value of an object, or the document's own, starts at the
+     * next byte that is no space.
+     */
+    let valued = this.#keptBytes === 0;
+    for (;;) {
+      const piece = this.#piece;
+      if (piece === null) {
+        if (await this.#readOn(false)) continue;
+        if (frames.length > 0 || this.#keptBytes === 0) {
+          throw new UnreadableAnswer("An answer ended before its end.");
+        }
+        this.#at = "end";
+        return;
+      }
+      let at = this.#offset;
+      /** Where what is kept of this piece starts; null while nothing is kept. */
+      let from = skipped === null ? at : null;
+      while (at < piece.length) {
+        const byte = piece[at] as number;
+        const frame = frames[frames.length - 1];
+        if (inText) {
+          if (!escaped && byte === QUOTE) {
+            inText = false;
+            if (key !== null && frame !== undefined) {
+              frame.key = String(parsed(`"${Buffer.from(key).toString("utf8")}"`));
+              key = null;
+            }
+          } else key?.push(byte);
+          escaped = !escaped && byte === BACKSLASH;
+          at += 1;
+          continue;
+        }
+        if (skipped !== null) {
+          const opens = byte === OPEN_ARRAY || byte === OPEN_OBJECT;
+          const closes = byte === CLOSE_ARRAY || byte === CLOSE_OBJECT;
+          if (skipped > 0 || !(closes || byte === COMMA)) {
+            if (opens) skipped += 1;
+            else if (closes) skipped -= 1;
+            else if (byte === QUOTE) inText = true;
+            at += 1;
+            continue;
+          }
+          // What follows the value is the document's again.
+          skipped = null;
+          from = at;
+        }
+        if (isSpace(byte)) {
+          at += 1;
+          continue;
+        }
+        if (valued) {
+          valued = false;
+          const path = pathOf(frames.filter((each) => !each.array).map((each) => each.key));
+          if (this.#skip.has(path)) {
+            if (byte === COMMA || byte === CLOSE_OBJECT) {
+              throw new UnreadableAnswer("An answer names something and gives it no value.");
+            }
+            this.#keep(piece.subarray(from ?? at, at));
+            this.#keep(Buffer.from("null"));
+            from = null;
+            skipped = 0;
+            continue;
+          }
+          if (path === this.#rows) {
+            if (this.#named) throw new UnreadableAnswer("An answer has its rows twice.");
+            this.#named = true;
+            // Only `null` begins so; what else might is refused as the document is parsed.
+            if (byte !== OPEN_ARRAY && byte !== SMALL_N) {
+              throw new UnreadableAnswer("An answer's rows are not a list of rows.");
+            }
+            if (byte === OPEN_ARRAY) {
+              this.#keep(piece.subarray(from ?? at, at + 1));
+              frames.push({ array: true, key: "", naming: false });
+              this.#offset = at + 1;
+              this.#at = "rows";
+              this.#found = true;
+              return;
+            }
+          }
+        }
+        if (byte === QUOTE) {
+          inText = true;
+          if (frame?.naming) key = [];
+        } else if (byte === OPEN_ARRAY || byte === OPEN_OBJECT) {
+          const array = byte === OPEN_ARRAY;
+          if (frames.length >= DEEPEST) throw tooDeep();
+          frames.push({ array, key: "", naming: !array });
+        } else if (byte === CLOSE_ARRAY || byte === CLOSE_OBJECT) frames.pop();
+        else if (byte === COLON && frame !== undefined) {
+          frame.naming = false;
+          valued = true;
+        } else if (byte === COMMA && frame !== undefined) frame.naming = !frame.array;
+        at += 1;
+      }
+      if (from !== null) this.#keep(piece.subarray(from));
+      this.#piece = null;
+    }
+  }
+
+  /** Keeps `bytes` of the document, within its bound. */
+  #keep(bytes: Buffer): void {
+    if (bytes.length === 0) return;
+    this.#keptBytes += bytes.length;
+    if (this.#keptBytes > this.#documentBytes) {
       this.destroy();
-      throw new SyntaxError("The document says more beside its rows than is read.");
+      throw new UnreadableAnswer("An answer holds more around its rows than Novi reads.");
     }
-    if (part.length > 0) this.#around.push(part);
-  }
-
-  /** Reads one byte outside the rows: whether it opens the array that holds them. */
-  #entersRows(byte: number): boolean {
-    if (this.#inString) {
-      if (this.#escaped) this.#escaped = false;
-      else if (byte === BACKSLASH) {
-        this.#escaped = true;
-        this.#matched = -1;
-      } else if (byte === QUOTE) {
-        this.#inString = false;
-        this.#named = this.#matched === this.#key.length;
-      } else {
-        const matches = this.#matched >= 0 && byte === this.#key[this.#matched];
-        this.#matched = matches ? this.#matched + 1 : -1;
-      }
-      return false;
-    }
-    if (isSpace(byte)) return false;
-    const keyed = this.#keyed;
-    const whole = !this.#begun;
-    this.#keyed = byte === COLON && this.#named;
-    this.#named = false;
-    this.#begun = true;
-    switch (byte) {
-      case QUOTE:
-        this.#inString = true;
-        this.#matched = 0;
-        return false;
-      case ARRAY:
-        if (keyed || whole) return true;
-        this.#open.push(ARRAY_END);
-        return false;
-      case OBJECT:
-        this.#open.push(OBJECT_END);
-        return false;
-      case ARRAY_END:
-      case OBJECT_END:
-        this.#open.pop();
-        return false;
-      default:
-        return false;
-    }
+    this.#kept.push(bytes);
   }
 
   /**
-   * Whether `piece` has a part of a row at `offset`: the one being read, or
-   * the next, after what separates them. False at the piece's end, and at
-   * the end of the rows.
+   * Reads the next piece off the stream; false once it has ended. Among the
+   * rows, only once the room has room for another piece; a refusal of that
+   * room rejects.
    */
-  #reachesRow(piece: Buffer): boolean {
-    if (this.#depth > 0) return true;
-    let at = this.offset;
-    while (at < piece.length && (isSpace(piece[at] as number) || piece[at] === COMMA)) at++;
-    this.offset = at;
-    if (at === piece.length) {
-      this.piece = null;
-      return false;
-    }
-    if (piece[at] === ARRAY) return true;
-    if (piece[at] !== ARRAY_END) throw new SyntaxError("A row of the document is not an array.");
-    this.offset = at + 1;
-    this.#inRows = false;
-    return false;
-  }
-
-  /** Where the row being read ends in `piece`, after its last byte; -1 where it goes on past it. */
-  #rowEnd(piece: Buffer): number {
-    for (let at = this.offset; at < piece.length; at++) {
-      const byte = piece[at];
-      if (this.#inString) {
-        if (this.#escaped) this.#escaped = false;
-        else if (byte === BACKSLASH) this.#escaped = true;
-        else if (byte === QUOTE) this.#inString = false;
-      } else if (byte === QUOTE) this.#inString = true;
-      else if (byte === ARRAY || byte === OBJECT) this.#depth += 1;
-      else if (byte === ARRAY_END || byte === OBJECT_END) {
-        this.#depth -= 1;
-        if (this.#depth === 0) return at + 1;
+  async #readOn(row: boolean): Promise<boolean> {
+    const room = this.#room;
+    if (row && room !== null && room.held - room.taken < READ_SLACK) {
+      try {
+        await room.ask(READ_SLACK);
+      } catch (error) {
+        this.destroy();
+        throw error;
       }
     }
-    return -1;
+    const { done, value } = await this.#iterator.next();
+    if (done) {
+      if (row) throw new UnreadableAnswer("An answer ended among its rows.");
+      return false;
+    }
+    this.#piece = value;
+    this.#offset = 0;
+    return true;
+  }
+
+  /** Stops reading: what is held is dropped, and the stream is not read further. */
+  #stop<T extends typeof TOO_LONG | typeof NO_ROOM>(why: T): T {
+    this.#at = "end";
+    this.#piece = null;
+    this.destroy();
+    return why;
+  }
+
+  /** Forgets the pieces held, given back in the room. */
+  #drop(): void {
+    if (this.#held > 0) this.#room?.take(-this.#held);
+    this.#pieces = [];
+    this.#held = 0;
+  }
+}
+
+/** `text` as JSON, or the error of an answer Novi cannot read. */
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new UnreadableAnswer("An answer is not JSON.");
   }
 }

@@ -271,6 +271,17 @@ export const endedEarly = (): NoviError =>
     "Databricks stopped sending this result before its end. Run the question again.",
   );
 
+/**
+ * The error for an answer about another statement than the one asked about,
+ * or for a part of a result that is not the one asked for: its rows would
+ * pass for the question's.
+ */
+export const mismatched = (): NoviError =>
+  new NoviError(
+    "query-failed",
+    "Databricks answered with rows that are not this query's, so Novi did not use them. Run the question again.",
+  );
+
 /** The error for an answer that is not what the API documents. */
 export const unreadable = (): NoviError =>
   new NoviError(

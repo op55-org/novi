@@ -791,7 +791,7 @@ outside the repository needs no import by source path:
 | For | Exported |
 | --- | --- |
 | A run and its stops | `RunControl`, `untilStopped`, `runLabel`, `stoppedError`, `CONFIRMED`, `unconfirmed`, `waitedOut` |
-| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `rowBytes`, `droppedRow`, `binaryText`, `Lines`, `JsonRows`, `TOO_LONG`, `NO_ROOM` |
+| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `rowBytes`, `droppedRow`, `binaryText`, `Lines`, `JsonRows`, `UnreadableAnswer`, `TOO_LONG`, `NO_ROOM` |
 | Room | `RunRoom`, `unboundedRoom` |
 | Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
@@ -1631,6 +1631,8 @@ What Databricks' documentation taught, none of it run against a warehouse:
 | Is variance stable? | No promise | Not offered |
 | How do rows arrive? | As links to cloud storage, each a credential of 15 minutes, or from the API up to 25 MiB | `openOutbound` under the storage's own rules (`STORAGE_CALLER`), part after part; the API where the source is set so |
 | How are rows framed? | Arrays in one JSON document | `JsonRows`: a row at a time, the rest of the document around them |
+| What says a result is whole? | An answer names its statement and its state, which may stand after the rows; each part its index, where it begins, its rows, and the part after it | All of it held to the statement and the part asked for, and the parts to the counts of the whole; anything else fails the result |
+| Is a value always one of its column's type? | Values are text | Text that is no number, no date, or neither `true` nor `false` fails the result; it is never read as a value |
 | Does a run hold a connection? | Not where it is started without waiting (`wait_timeout` `0s`) | Asked for its state after longer and longer waits, up to 5 s |
 | How is a statement stopped? | A cancel request whose answer says only that it was received | Its state asked for until it has ended; bounded by the run's own limit |
 | What if the answer that names a statement is lost? | It runs until the warehouse's own limit | Its place held until the run's own limit, reported as not confirmed |

@@ -65,7 +65,7 @@ export { type Hosting, hostedDriver } from "./host/driver.ts";
 export { serveDriver } from "./host/serve.ts";
 export { HostGroup } from "./host/slots.ts";
 export { type CheckedAgentOptions, checkedAgent } from "./http-agent.ts";
-export { JsonRows } from "./json-rows.ts";
+export { JsonRows, type JsonRowsOptions, UnreadableAnswer } from "./json-rows.ts";
 export { Lines, NO_ROOM, TOO_LONG } from "./lines.ts";
 export { MESSAGE_BYTES, MessageHead, readMessage } from "./message.ts";
 export { checkedSocket, connectChecked } from "./net.ts";

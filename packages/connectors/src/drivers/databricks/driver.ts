@@ -16,8 +16,8 @@ import {
   textSetting,
 } from "../../config.ts";
 import { type DatabasePosition, invalidSetting, notReadOnly, unavailable } from "../../errors.ts";
+import { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { ResourcePool } from "../../pool.ts";
-import { NO_ROOM, TOO_LONG } from "../../row-pieces.ts";
 import {
   type BatchSource,
   BatchStream,
@@ -44,7 +44,7 @@ import type {
   StopOutcome,
 } from "../../types.ts";
 import { type CatalogRows, listTables } from "./catalog.ts";
-import { unreadable } from "./errors.ts";
+import { type State, unreadable } from "./errors.ts";
 import { type Disposition, type Result, ServiceStatement } from "./statement.ts";
 import { databricksBaseType, databricksReader, isInstant, zoned } from "./types.ts";
 import { type Credentials, pause, Workspace, type WorkspaceSettings } from "./workspace.ts";
@@ -379,7 +379,7 @@ class DatabricksConnection implements Connection {
       kinds: [],
       disposition: limit.disposition ?? "INLINE",
     });
-    let state = "PENDING";
+    let state: State = "PENDING";
     let result: Result | undefined;
     try {
       await untilAborted(statement.start(signal), signal);

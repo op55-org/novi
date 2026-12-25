@@ -200,6 +200,27 @@ describe("Databricks' types", () => {
     expect(read("BINARY", "AQI=")).toEqual({ byteLength: 2 });
     expect(read("array<int>", "[1,2]")).toBe("[1,2]");
   });
+
+  it("have no value that is not written as one: text in its place is refused, not read", () => {
+    const cases: [string, string[]][] = [
+      ["BIGINT", ["", " ", "1.5", "1e3", "0x10", "one", "NaN"]],
+      ["DECIMAL(38,2)", ["", ".", "1,5", "NaN", "1e999", "-"]],
+      ["DOUBLE", ["", "1,5", "nan", "Inf", "0x10"]],
+      ["FLOAT", ["", "Infinity1"]],
+      ["BOOLEAN", ["", "whatever", "0", "yes", "true "]],
+      ["DATE", ["", "2026-3-8", "08/03/2026", "2026-03-08 00:00:00"]],
+      ["TIMESTAMP", ["", "2026-03-08", "now", "1767243600"]],
+      ["TIMESTAMP_NTZ", ["", "2026-03-08", "2026-03-08 02:30:00+05:00"]],
+      ["BINARY", ["AQI", "[1, 2]"]],
+    ];
+    for (const [type, texts] of cases) {
+      for (const text of texts) {
+        expect(() => databricksReader(type)(text), `${type} ${JSON.stringify(text)}`).toThrow(
+          /cannot read/,
+        );
+      }
+    }
+  });
 });
 
 describe("Databricks' connection form", () => {
@@ -538,6 +559,180 @@ describe("a Databricks result", () => {
     standin.interfere = () => undefined;
     standin.answer = () => ({ ...answer, manifest: { total_row_count: 1001 } });
     expect(await failure(rowsOf(connection))).toMatchObject({ code: "query-failed", message });
+  });
+
+  it("is made of the parts asked for, each where it says and as long as it says", async () => {
+    const parts: Outcome = { columns: NUMBERS, rows: numbers(4), partRows: 2 };
+    /** What a part says of itself, apart from what it is. */
+    const cases: [string, Record<string, unknown>][] = [
+      ["the part before it again", { chunk_index: 0, row_offset: 0 }],
+      ["another place", { row_offset: 1 }],
+      ["the part before's place", { row_offset: 0 }],
+      ["more rows than it has", { row_count: 3 }],
+      ["fewer rows than it has", { row_count: 1 }],
+      ["no place", { row_offset: undefined }],
+      ["a count that is none", { row_count: "" }],
+      ["a part after the last", { next_chunk_index: 2 }],
+    ];
+    for (const results of ["workspace", "storage"]) {
+      const connection = await connect({ results });
+      standin.answer = () => parts;
+      standin.part = undefined;
+      expect((await rowsOf(connection)).rows).toEqual([[1], [2], [3], [4]]);
+      for (const [name, says] of cases) {
+        standin.part = (place) => (place.chunk_index === 1 ? { ...place, ...says } : place);
+        const error = await failure(rowsOf(connection));
+        expect(error, `${results}: ${name}`).toMatchObject({
+          code: "query-failed",
+          message: expect.stringMatching(/not this query's|before its end|cannot read/),
+        });
+      }
+    }
+    // The rows of the first part, handed over as the second's: as many as were counted.
+    standin.part = undefined;
+    const connection = await connect({ results: "workspace" });
+    standin.interfere = ({ path }) =>
+      path.endsWith("/result/chunks/1")
+        ? {
+            instead: JSON.stringify({
+              chunk_index: 0,
+              row_offset: 0,
+              row_count: 2,
+              data_array: [["1"], ["2"]],
+              next_chunk_index: 1,
+            }),
+          }
+        : undefined;
+    expect((await failure(rowsOf(connection))).message).toMatch(/not this query's/);
+  });
+
+  it("is the statement's it was asked for, and only of one that succeeded to its last word", async () => {
+    const connection = await connect({ results: "workspace" });
+    standin.answer = () => ({ columns: NUMBERS, rows: [["77"]] });
+    const { rows } = await rowsOf(connection);
+    expect(rows).toEqual([[77]]);
+    /** An answer whose first rows come before it says whose they are, and how the statement ended. */
+    const answer = (id: string, status: object, extra: object = {}) =>
+      JSON.stringify({
+        manifest: {
+          format: "JSON_ARRAY",
+          schema: { column_count: 1, columns: [{ name: "n", position: 0, type_text: "INT" }] },
+          total_chunk_count: 1,
+          total_row_count: 1,
+          truncated: false,
+        },
+        result: { chunk_index: 0, row_offset: 0, row_count: 1, data_array: [["77"]] },
+        statement_id: id,
+        status,
+        ...extra,
+      });
+    const own = () => standin.statements.at(-1)?.id ?? "";
+    const failed = {
+      state: "FAILED",
+      error: { error_code: "UNKNOWN", message: "Lost an executor." },
+    };
+    const cases: [string, () => string, RegExp][] = [
+      ["another statement", () => answer("01ef9999", { state: "SUCCEEDED" }), /not this query's/],
+      ["one that failed after its rows", () => answer(own(), failed), /could not run this query/],
+      ["one still running", () => answer(own(), { state: "RUNNING" }), /cannot read/],
+      ["a state there is not", () => answer(own(), { state: "OTHER" }), /cannot read/],
+      ["no state", () => answer(own(), {}), /cannot read/],
+      [
+        "other counts after the rows",
+        () =>
+          answer(own(), { state: "SUCCEEDED" }).replace(/\}$/, "") +
+          `,"manifest":${JSON.stringify({
+            format: "JSON_ARRAY",
+            schema: { column_count: 1, columns: [{ name: "n", position: 0, type_text: "INT" }] },
+            total_chunk_count: 2,
+            total_row_count: 2,
+            truncated: false,
+          })}}`,
+        /not this query's/,
+      ],
+    ];
+    for (const [name, instead, message] of cases) {
+      standin.interfere = ({ method, path }) =>
+        method === "GET" && path.endsWith(own()) ? { instead: instead() } : undefined;
+      const error = await failure(rowsOf(connection));
+      expect(error, name).toMatchObject({
+        code: "query-failed",
+        message: expect.stringMatching(message),
+      });
+    }
+    expect(await sayingOf(() => answer(own(), failed))).toBe("Lost an executor.");
+
+    // The state alone, of another statement.
+    standin.interfere = ({ method }) =>
+      method === "GET"
+        ? { instead: JSON.stringify({ statement_id: "01ef9999", status: { state: "RUNNING" } }) }
+        : undefined;
+    expect((await failure(rowsOf(connection))).message).toMatch(/not this query's/);
+
+    /** What the database itself said, of a run answered so. */
+    async function sayingOf(instead: () => string) {
+      standin.interfere = ({ method }) => (method === "GET" ? { instead: instead() } : undefined);
+      return (await failure(rowsOf(connection))).details?.databaseMessage;
+    }
+  });
+
+  it("says what it is in full: its counts, its columns in their order, and whether it was cut", async () => {
+    const connection = await connect();
+    for (const manifest of [
+      { total_row_count: undefined },
+      { total_row_count: "" },
+      { total_chunk_count: undefined },
+      { total_chunk_count: 0 },
+      { truncated: undefined },
+      { truncated: "false" },
+      { format: "CSV" },
+      { schema: { column_count: 2, columns: [{ name: "n", position: 0, type_text: "BIGINT" }] } },
+      { schema: { column_count: 1, columns: [{ name: "n", position: 1, type_text: "BIGINT" }] } },
+      { schema: { column_count: 1, columns: [{ name: "n", type_text: "BIGINT" }] } },
+    ]) {
+      standin.answer = () => ({ columns: NUMBERS, rows: numbers(1), manifest });
+      expect(await failure(rowsOf(connection)), JSON.stringify(manifest)).toMatchObject({
+        code: "query-failed",
+        message: expect.stringMatching(/cannot read/),
+      });
+    }
+    // As the rows hold them, however they are listed; counts of 64 bits may be digits.
+    standin.answer = () => ({
+      columns: [
+        ["a", "BIGINT"],
+        ["b", "STRING"],
+      ],
+      rows: [["1", "x"]],
+      manifest: {
+        total_row_count: "1",
+        schema: {
+          column_count: 2,
+          columns: [
+            { name: "b", position: 1, type_text: "STRING" },
+            { name: "a", position: 0, type_text: "BIGINT" },
+          ],
+        },
+      },
+    });
+    const { rows, columns } = await rowsOf(connection);
+    expect(rows).toEqual([[1, "x"]]);
+    expect(columns.map(({ name }) => name)).toEqual(["a", "b"]);
+  });
+
+  it("is no list of rows where one is not a comma apart from the next", async () => {
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(2) });
+    for (const results of ["storage", "workspace"]) {
+      const connection = await connect({ results });
+      for (const rows of ['[["1"]["2"]]', '[["1"],,["2"]]', '[["1"],["2"],]', '[,["1"],["2"]]']) {
+        standin.rewrite = (body) => body.replace('[["1"],["2"]]', rows);
+        expect(await failure(rowsOf(connection)), `${results} ${rows}`).toMatchObject({
+          code: "query-failed",
+          message: expect.stringMatching(/cannot read/),
+        });
+      }
+      standin.rewrite = undefined;
+      expect((await rowsOf(connection)).rows).toEqual([[1], [2]]);
+    }
   });
 
   it("is held to its run's limits and room, and read no further past them", async () => {
@@ -1067,8 +1262,7 @@ describe("what Databricks repeats of a credential", () => {
   it("in the answer to a sign-in goes no further: only what kind of refusal it is does", async () => {
     const description = `Authorization: Basic ${BASIC} was refused for ${CLIENT_SECRET}`;
     const refused = async (status: number, body: string | object) => {
-      standin.interfere = ({ path }) =>
-        path === "/oidc/v1/token" ? { status, body } : undefined;
+      standin.interfere = ({ path }) => (path === "/oidc/v1/token" ? { status, body } : undefined);
       const error = await failure(rowsOf(await connect(PRINCIPAL)));
       holdsNoSecret(error);
       expect(JSON.stringify(error.toBody())).not.toContain("Authorization");
