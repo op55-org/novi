@@ -240,9 +240,16 @@ export function reviewQueries(
   return { changes, queries, contents };
 }
 
-/** The least a value of a number filter says: a range for one that takes a range, else one number. */
-const anyNumbers = (parameter: Parameter): ParameterValue =>
-  parameter.type !== "number" ? null : parameterOperator(parameter) === "between" ? [0, 1] : 0;
+/**
+ * What a visitor first meets a filter set to: its default, which may be one
+ * end of a range alone. One with none is asked for before anything is drawn,
+ * so it stands for the least a number says: a range where it takes a range.
+ */
+const firstValue = (parameter: Parameter): ParameterValue => {
+  if (hasValue(parameter.default ?? null)) return parameter.default ?? null;
+  if (parameter.type !== "number") return null;
+  return parameterOperator(parameter) === "between" ? [0, 1] : 0;
+};
 
 /** A refused query or copy can be left out. Operational failures must surface. */
 export function cannotPublish(error: unknown) {
@@ -410,8 +417,8 @@ export async function publication(
   /**
    * What to do before a question's bins can be shared, in words; null where
    * a visitor has a width for each of them, in a filter or a formula too,
-   * however they set the page's filters. They are given no table's range,
-   * and may clear a filter that is not required.
+   * as the page opens and whichever filters they clear. They are given no
+   * table's range, and may clear a filter that is not required.
    */
   const unsized = async (
     { id, query }: QuestionRow,
@@ -425,7 +432,7 @@ export async function publication(
     const without = async (on: (parameter: Parameter) => boolean) => {
       const values: ParameterValues = {};
       for (const { parameter } of wiring)
-        values[parameter.id] = on(parameter) ? anyNumbers(parameter) : null;
+        values[parameter.id] = on(parameter) ? firstValue(parameter) : null;
       const bound = applyParameters(query, wiring, values).query;
       const { root, questions: read } = await resolveSources(visitors, bound, {
         rootQuestionId: id,

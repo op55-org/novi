@@ -333,12 +333,13 @@ until an administrator reviews and publishes each one again.
   them. Keep distinct fields by source, schema, table and column. Qualify
   matching paths with the data source and, if needed, the card title.
   A number of bins, in a filter or a formula too, has to have a width
-  however a visitor sets the page: judged as the page resolves it, with no
-  column's range (`ReviewedScope`) and every filter that is not required
-  cleared. Where one has none, the question is refused, or its card left
-  out, in words that say what to do: give the bins a width, or make the
-  filter that holds them required (`repairs`). A required range given by
-  one end alone gives bins none either, and the visitor is asked for both.
+  as the page opens and whichever filters a visitor clears: judged as the
+  page resolves it, with no column's range (`ReviewedScope`), the required
+  filters at their defaults, and every other cleared. Where one has none,
+  the question is refused, or its card left out, in words that say what to
+  do: give the bins a width, filter them to a range, or make the filter
+  that holds them required (`repairs`). A visitor who then gives a required
+  range by one end alone is asked for both.
   The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.

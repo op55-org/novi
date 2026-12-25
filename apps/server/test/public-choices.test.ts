@@ -241,15 +241,15 @@ describe("a public page", () => {
     };
     const byRequired =
       "Give the bins of “Visits by amount” a width, or make the filter “Amount” required, before you share it.";
+    const byRange =
+      "Give the bins of “Visits by amount” a width, or filter them to a range, before you share it.";
 
     it.each<[string, object, string]>([
       ["that starts with no range", {}, byRequired],
       ["that a visitor may clear", { default: [0, 59] }, byRequired],
-      [
-        "that gives one end",
-        { operator: "greater-than", required: true, default: 0 },
-        "Give the bins of “Visits by amount” a width, or filter them to a range, before you share it.",
-      ],
+      ["that gives one end", { operator: "greater-than", required: true, default: 0 }, byRange],
+      ["that opens with one end of its range", { required: true, default: 10 }, byRange],
+      ["that would open with one end, were it required", { default: 10 }, byRange],
     ])(
       "leaves out a card sized by a filter %s, and says what to do",
       async (_, parameter, repair) => {
