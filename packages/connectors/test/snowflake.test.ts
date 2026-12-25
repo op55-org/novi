@@ -868,6 +868,18 @@ describe("the rows of a statement", () => {
     expect(await read(5001)).toEqual({ rows: 5000, end: { complete: true } });
   });
 
+  it("are as many as the run may have, whatever limit the account or the user has", async () => {
+    const service = await standIn({ script: () => NUMBERS(50), rowsPerResultset: 10 });
+    const connection = await connect(service);
+    for (const [options, rows, truncated] of [
+      [{}, 50, false],
+      [{ maxRows: 20 }, 20, true],
+    ] as const) {
+      const result = await collect(await run(connection, "SELECT 1", options), LIMITS);
+      expect([result.rowCount, result.truncated]).toEqual([rows, truncated]);
+    }
+  });
+
   it("past the run's own limit are given to no one, though Snowflake sends them", async () => {
     // In the answer that holds the limit's last row, and in partitions after it.
     for (const partitionRows of [10, 2]) {
@@ -2273,6 +2285,34 @@ describe("listing Snowflake's tables", () => {
       const { given, code } = await outcomeOf(await connect(started));
       expect({ what, given, code }).toEqual({ what, given: [], code: "datasource-unavailable" });
       expect(handles.size).toBe(1);
+    }
+  });
+
+  it("is of every table and key, however few rows the account or the user lets a result have", async () => {
+    const catalog: FixtureCatalog = {
+      database: "SHOP",
+      schemas: ["BIG", "SALES"],
+      tables: [
+        table("BIG", "T1"),
+        table("SALES", "A", {
+          foreignKeys: [{ columns: ["ID"], schema: "BIG", table: "T1", to: ["ID"] }],
+        }),
+        table("SALES", "B", {
+          columns: ["REGION", "NUMBER"].map((name) => ({ name, type: "TEXT" })),
+          foreignKeys: [
+            { columns: ["REGION", "NUMBER"], schema: "BIG", table: "T1", to: ["ID", "NAME"] },
+          ],
+        }),
+      ],
+    };
+    const whole = await listed(await connect(await service({}, catalog)));
+    expect(names(whole)).toEqual(["BIG.T1", "SALES.A", "SALES.B"]);
+    // One would lose every table; two, the second column of a key, which would be offered as a link.
+    for (const rowsPerResultset of [1, 2]) {
+      const started = await service({ ...SEEN, rowsPerResultset }, catalog);
+      expect(await listed(await connect(started))).toEqual(whole);
+      const sent = started.statements.map((each) => each.submitted.parameters.rows_per_resultset);
+      expect(new Set(sent)).toEqual(new Set([0]));
     }
   });
 

@@ -128,6 +128,11 @@ export interface StandInOptions {
   sessionsApart?: boolean;
   /** Sends every row a statement has, past the `rows_per_resultset` it was sent with. */
   ignoresRowLimit?: boolean;
+  /**
+   * The rows of a result at most (`ROWS_PER_RESULTSET`) as the account or
+   * the user has it set, for a statement sent without a number of its own.
+   */
+  rowsPerResultset?: number;
   /** Milliseconds since the epoch, by the service's clock. */
   now?: () => number;
   port?: number;
@@ -566,7 +571,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
     const most =
       options.ignoresRowLimit === true
         ? 0
-        : Number(held.submitted.parameters.rows_per_resultset ?? 0);
+        : Number(held.submitted.parameters.rows_per_resultset ?? options.rowsPerResultset ?? 0);
     const count = most > 0 ? Math.min(most, all) : all;
     const each = scripted.partitionRows ?? 10_000;
     const partitions = Math.max(1, Math.ceil(count / each));

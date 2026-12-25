@@ -383,6 +383,9 @@ class SnowflakeConnection implements Connection {
         // Text, as the API's reference gives it.
         multi_statement_count: "1",
         client_result_chunk_size: PARTITION_MB,
+        // Every row, unless a run says how many it may have. Unsaid, the account's or the user's own
+        // limit holds, and an answer it cut does not say so: a listing would lose tables.
+        rows_per_resultset: 0,
         ...parameters,
       },
     };

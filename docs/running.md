@@ -1056,7 +1056,8 @@ statement reads.
 | A question, a dashboard, a refresh | The warehouse starts where it was suspended, and runs until it has been idle for `AUTO_SUSPEND` seconds. |
 | A sync of the data model | The same: Snowflake answers its `INFORMATION_SCHEMA` only with a warehouse running. Two statements for each hundred tables and one for the schemas. |
 | Profiling | Reads every table it may. Turn it off for the data source to avoid it. |
-| Testing the connection, the check of its session, a table's keys, the names a form offers | No warehouse. |
+| A table's keys, the names a form offers | No warehouse: they are `SHOW` commands, which run without one. |
+| Testing the connection, the check of its session | A `SELECT` that reads no table. Snowflake does not say that it never starts the warehouse. |
 
 Bound it with a small warehouse of Novi's own, a short `AUTO_SUSPEND`, and
 a resource monitor that stops it:
@@ -1102,11 +1103,14 @@ columns, a row would meet every row that differs in the others. A schema
 with 10,000 columns or more in its keys is listed without them, since
 Snowflake shows no more and does not say which it left out.
 
-**A sync takes the whole list of tables or none of it.** An answer that
-holds only part of the catalog, or whose pages do not follow one another,
-fails the sync, and the tables Novi knew stay as they were. A single table
-whose columns Snowflake gives without a name or a type, twice, or not at
-all is listed as not read: what Novi knew of it stays, and the sync goes on.
+**A sync uses no answer it knows to be partial.** One that holds only part
+of what was asked, or whose pages do not follow one another, ends the sync
+as failed. What it had listed by then is kept all the same: a table that
+is gone from a schema it had finished is gone from Novi, and in the other
+schemas no table is taken to be gone. A limit on the rows of a result
+(`ROWS_PER_RESULTSET`) that the account or the user has does not hold for
+Novi's statements: each is sent with its own. A single table whose columns Snowflake gives without a name or a type, twice, or not at all is listed
+as not read: what Novi knew of it stays, and the sync goes on.
 
 **Finding Novi's statements.** Each runs with its query tag set to
 `novi-run-<run id>`: `QUERY_TAG` in the query history. Novi's own
