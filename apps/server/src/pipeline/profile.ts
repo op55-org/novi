@@ -197,8 +197,15 @@ async function profileTable(
   for (let start = 0; start < chosen.length; start += COLUMNS_PER_QUERY) {
     const chunk = chosen.slice(start, start + COLUMNS_PER_QUERY);
     const fingerprints = await sample(env, datasourceId, table, chunk);
-    for (const [fieldId, fingerprint] of fingerprints) {
-      await services.db.update(fields).set({ fingerprint }).where(eq(fields.id, fieldId));
+    for (const { id, baseType } of chunk) {
+      const fingerprint = fingerprints.get(id);
+      if (!fingerprint) continue;
+      // A sync that gave the field another type meanwhile dropped what was known of its
+      // values, and a sample of them as the type before does not bring it back.
+      await services.db
+        .update(fields)
+        .set({ fingerprint })
+        .where(and(eq(fields.id, id), eq(fields.baseType, baseType)));
       count++;
     }
   }

@@ -313,6 +313,8 @@ function applyColumns(
       ...(column.description !== null && !edited<FieldEdit>(own, "description")
         ? { description: column.description }
         : {}),
+      // What was learned of its values was learned of them as another type.
+      ...(baseType === prior.baseType ? {} : { fingerprint: null }),
       found,
     };
     const differs = Object.entries(next).filter(

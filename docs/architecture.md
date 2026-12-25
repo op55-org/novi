@@ -2152,6 +2152,9 @@ After a source is added, and on a schedule, Novi:
    - Smallest and largest are exact or left out: a number a double cannot
      hold is not rounded. A profile is stamped with when its sample was
      computed (for a cached sample, when it was cached).
+   - A sync that gives a field another type drops its profile, in the
+     transaction that changes the type. A profile that sampled the field
+     as the type before is not kept.
    - Each pass profiles at most 200 tables within 10 minutes, the least
      recently profiled first, so the next pass continues where one
      stopped. A table that fails or runs out of time is skipped.

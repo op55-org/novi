@@ -14,7 +14,8 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
-import { queryExecutions } from "../src/db/schema.ts";
+import { fields, queryExecutions } from "../src/db/schema.ts";
+import { profileDatasource } from "../src/pipeline/profile.ts";
 import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
 import { tablesWithFields } from "./support/tables.ts";
 
@@ -261,6 +262,54 @@ it("keeps the type it knew while a table has no values, and reads it once there 
   shop.exec("INSERT INTO things SELECT * FROM aside; UPDATE things SET later = 4");
   await sync();
   expect((await types("things")).later).toBe("decimal");
+});
+
+it("forgets the values of a column whose type changed, whatever a late profile saw", async () => {
+  const { services } = world.server;
+  const price = async () => {
+    const found = (await tablesWithFields(world.clients.admin, world.ids.source)).find(
+      (each) => each.name === "quotes",
+    );
+    const [field] = found?.fields ?? [];
+    if (!field) throw Error("Missing the field");
+    const [row] = await services.db
+      .select({ baseType: fields.baseType, fingerprint: fields.fingerprint })
+      .from(fields)
+      .where(eq(fields.id, field.id));
+    return row;
+  };
+  shop.exec("CREATE TABLE quotes (price EURO); INSERT INTO quotes VALUES (7), (12), ('TBC')");
+  await sync();
+  expect(await price()).toMatchObject({
+    baseType: "string",
+    fingerprint: { values: ["12", "7", "TBC"] },
+  });
+  // The sync alone, before the profile that follows it.
+  shop.exec("UPDATE quotes SET price = 17 WHERE price = 'TBC'");
+  await syncDatasource(services, world.ids.source);
+  expect(await price()).toEqual({ baseType: "decimal", fingerprint: null });
+  expect(await choices("quotes", "price")).toEqual([7, 12, 17]);
+
+  // A profile that sampled the column as text ends after a sync has made a number of it.
+  shop.exec("UPDATE quotes SET price = 'TBC' WHERE price = 17");
+  await syncDatasource(services, world.ids.source);
+  let changed = false;
+  const remove = services.pipeline.hooks.add("afterExecute", async (view) => {
+    if (changed || !view.tables.some((table) => table.table === "quotes")) return;
+    changed = true;
+    shop.exec("UPDATE quotes SET price = 17 WHERE price = 'TBC'");
+    await syncDatasource(services, world.ids.source);
+  });
+  try {
+    await profileDatasource(services, world.ids.source);
+  } finally {
+    remove();
+  }
+  expect(changed).toBe(true);
+  expect(await price()).toEqual({ baseType: "decimal", fingerprint: null });
+  expect(await choices("quotes", "price")).toEqual([7, 12, 17]);
+  await profileDatasource(services, world.ids.source);
+  expect(await price()).toMatchObject({ fingerprint: { min: 7, max: 17 } });
 });
 
 it("reads the values as upkeep of the source, on the one connection it has", async () => {
