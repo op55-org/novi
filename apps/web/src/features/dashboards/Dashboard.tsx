@@ -1134,6 +1134,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         wiredOf(wiring, entry),
         () => "",
         () => "",
+        answered?.timeZone ?? timeZone,
       ).length > 0
     );
   };
@@ -1160,6 +1161,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       (value) => (typeof value === "boolean" ? (value ? t("Yes") : t("No")) : String(value)),
       // A range is written in the zone of the answer it was brushed on.
       (from, to) => rangeWords(from, to, answered?.timeZone ?? timeZone),
+      answered?.timeZone ?? timeZone,
     );
     let found: Drill[] = [];
     if (canExplore(entry)) {

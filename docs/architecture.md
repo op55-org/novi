@@ -5447,8 +5447,10 @@ too, for scheduled reports, and titles a chart's items the same way.
   refreshes never stack. Parameter values live in the URL, so a filtered
   view is a link and the back button undoes a filter.
 - **Cross-filtering** sets parameters: clicking a bar sets the filter wired
-  to its column, and brushing a time axis sets the date range. Cards then
-  run again on the server. **Drill-through** opens a new question from a
+  to its column, and brushing a time axis sets the date range. A bucket or
+  a brush that no one range of times says (an hour that comes again after
+  another, R3) sets none: the test is the one the drill to its rows makes
+  (`rangeIsBuckets`). Cards then run again on the server. **Drill-through** opens a new question from a
   click and needs `query` on the data.
 - **Editing** works on the same page, on one draft of the dashboard, with
   undo, saved or discarded as a whole. Cards are moved and resized by

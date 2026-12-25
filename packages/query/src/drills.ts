@@ -13,14 +13,13 @@ import type {
 import {
   AUTOMATIC_UNIT,
   binRange,
-  bucketIsSpan,
+  bucketEnd,
   call,
   isDateOnly,
   isTemporal,
   lit,
   TIME_UNITS,
   typeFamily,
-  ZONED_EVERYWHERE,
 } from "@novi/core";
 import { unitsTaken, withUnitsTaken } from "./automatic.ts";
 import { rawRole } from "./columns.ts";
@@ -30,7 +29,7 @@ import { UNIT_WORDS } from "./functions/time.ts";
 import { isAutomatic } from "./held.ts";
 import { outputNames, suggestName, uniqueName } from "./names.ts";
 import { type Origin, originOf } from "./origins.ts";
-import { narrowedFilters } from "./ranges.ts";
+import { narrowedFilters, rangeIsBuckets } from "./ranges.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery } from "./resolved.ts";
 import { scopeOf } from "./scope.ts";
@@ -76,7 +75,7 @@ export interface DrillOptions extends ResolveOptions {
   /**
    * The zone the clicked result's times were truncated in
    * (`ResultSet.timeZone`). A click on a time bucket that is not one span of
-   * instants there (`bucketIsSpan`) filters the bucket itself, not the
+   * instants there (`rangeIsBuckets`) filters the bucket itself, not the
    * instants from its start to the next bucket's. UTC when absent.
    */
   timeZone?: string | undefined;
@@ -359,24 +358,25 @@ function condition(click: Click, timeZone: string, subject?: Expr): Expr | undef
     const value = valueConstant(entry.value, click.column.baseType);
     return value ? call("=", [expr, value]) : undefined;
   }
-  // A range stands for a bin or a bucket: compare what was binned or truncated,
-  // where the range holds exactly the bucket's rows; otherwise the bucket
-  // itself. A bucket reaching outside the instants every engine reads in a
-  // zone is missing for some of them there, so it is compared itself too.
+  // A range stands for a bin or for buckets: compare what was binned or truncated, where the
+  // range holds exactly their rows (`rangeIsBuckets`); otherwise the bucket itself, or, brushed,
+  // the buckets from the first on and before the one after the last.
   const bucket = expr.type === "call" && expr.fn === "time-bucket" ? expr : undefined;
   const unit = bucket?.options?.unit as TimeUnit | undefined;
-  const [first, last] = ZONED_EVERYWHERE;
+  const { from: start, to: end } = entry;
   if (
     bucket !== undefined &&
     unit !== undefined &&
-    typeof entry.from === "number" &&
-    (!bucketIsSpan(entry.from, unit, timeZone) ||
-      (timeZone !== "UTC" &&
-        unit !== "minute" &&
-        (entry.from < first || (typeof entry.to === "number" && entry.to > last + 1))))
+    typeof start === "number" &&
+    typeof end === "number" &&
+    !rangeIsBuckets(start, end, unit, timeZone)
   ) {
-    const start = valueConstant(entry.from, "datetime");
-    return start ? call("=", [bucket, start]) : undefined;
+    const from = valueConstant(start, "datetime");
+    const to = valueConstant(end, "datetime");
+    if (!from || !to) return undefined;
+    return bucketEnd(start, unit, timeZone) === end
+      ? call("=", [bucket, from])
+      : call("and", [call(">=", [bucket, from]), call("<", [bucket, to])]);
   }
   const inner =
     expr.type === "call" && (expr.fn === "bin" || expr.fn === "time-bucket")

@@ -252,6 +252,20 @@ describe("drills", () => {
     expect(words && filterText(words)).toBe("Created at: Hour is April 4, 2026 at 12:15");
     // Read in the filter editor, it is a filter of its own expression, kept whole.
     expect(readFilterExpr(bucket, "datetime")).toEqual({ kind: "custom", filter: bucket });
+    // A brush that ends in that hour takes the hours from its first to its last.
+    const brushed = behind(
+      Date.parse("2026-04-04T10:15:00Z"),
+      Date.parse("2026-04-04T13:15:00Z"),
+      "Pacific/Chatham",
+    );
+    const hour = call("time-bucket", [col("created_at")], { unit: "hour" });
+    expect(brushed?.stages[0]?.filters).toEqual([
+      call("and", [
+        call(">=", [hour, lit("2026-04-04T10:15:00.000Z", "datetime")]),
+        call("<", [hour, lit("2026-04-04T13:15:00.000Z", "datetime")]),
+      ]),
+    ]);
+    valid(brushed);
   });
 
   it("filter a clicked bucket by itself where it reaches outside the instants every engine reads in a zone", () => {

@@ -1,4 +1,11 @@
-import type { FieldOrigin, Parameter, ParameterValue, Question, ResultColumn } from "@novi/core";
+import type {
+  FieldOrigin,
+  Parameter,
+  ParameterValue,
+  Question,
+  ResultColumn,
+  TimeUnit,
+} from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { parseExactJson } from "../../src/app/search.ts";
 import {
@@ -495,6 +502,7 @@ describe("what a click filters", () => {
       ],
       format,
       formatRange,
+      "UTC",
     );
     expect(found).toEqual([
       { parameter: one, value: "Paid", label: "Status is Paid" },
@@ -521,6 +529,7 @@ describe("what a click filters", () => {
       ],
       format,
       formatRange,
+      "UTC",
     );
     expect(found.map((each) => each.parameter.name)).toEqual(["Shipping country"]);
   });
@@ -539,6 +548,7 @@ describe("what a click filters", () => {
       [{ parameter: id, field: customerColumn.field }],
       format,
       formatRange,
+      "UTC",
     );
     expect(found.map((each) => each.value)).toEqual(["9007199254740993"]);
   });
@@ -558,6 +568,7 @@ describe("what a click filters", () => {
       ],
       format,
       formatRange,
+      "UTC",
     );
     expect(found).toEqual([
       {
@@ -570,5 +581,34 @@ describe("what a click filters", () => {
         label: "Created at: 2026-03-01T00:00:00.000Z – 2026-04-01T00:00:00.000Z",
       },
     ]);
+  });
+
+  it("sets a date range only where one says the buckets clicked, as the drill to their rows does", () => {
+    // Chatham's clock goes back from 03:45 to 02:45 on 5 April 2026: its 02:00 hour is 12:15 to
+    // 13:15 UTC and again from 14:00 to 14:15, after a part of its 03:00 hour.
+    const created = parameter("Created at", "date-range");
+    const taken = (from: string, to: string, unit: TimeUnit | undefined, timeZone: string) =>
+      clickFilters(
+        [{ column: "created_at", from: Date.parse(from), to: Date.parse(to) }],
+        [{ ...createdColumn, unit } as ResultColumn],
+        [{ parameter: created, field: createdColumn.field }],
+        format,
+        formatRange,
+        timeZone,
+      ).length;
+    const CHATHAM = "Pacific/Chatham";
+    const twice = ["2026-04-04T12:15:00Z", "2026-04-04T13:15:00Z"] as const;
+    expect(taken(...twice, "hour", CHATHAM)).toBe(0);
+    // Nor a brush that ends in it; one that holds both of its parts does.
+    expect(taken("2026-04-04T10:15:00Z", "2026-04-04T13:15:00Z", "hour", CHATHAM)).toBe(0);
+    expect(taken("2026-04-04T10:15:00Z", "2026-04-04T17:15:00Z", "hour", CHATHAM)).toBe(1);
+    // An hour that comes once, the day it is in, and New York's two 01:00 hours end to end.
+    expect(taken("2026-04-04T11:15:00Z", "2026-04-04T12:15:00Z", "hour", CHATHAM)).toBe(1);
+    expect(taken("2026-04-04T10:15:00Z", "2026-04-05T11:15:00Z", "day", CHATHAM)).toBe(1);
+    expect(
+      taken("2026-11-01T05:00:00Z", "2026-11-01T07:00:00Z", "hour", "America/New_York"),
+    ).toBe(1);
+    // A brush of times that were put in no buckets is a range as it is.
+    expect(taken(...twice, undefined, CHATHAM)).toBe(1);
   });
 });

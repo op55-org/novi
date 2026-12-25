@@ -1,5 +1,11 @@
-import type { Expr } from "@novi/core";
-import { clockStart, isDateOnly, parseTime } from "@novi/core";
+import type { Expr, TimeUnit } from "@novi/core";
+import {
+  bucketEdgeIsExact,
+  clockStart,
+  isDateOnly,
+  parseTime,
+  ZONED_EVERYWHERE,
+} from "@novi/core";
 import { sameExpr } from "./equal.ts";
 
 /**
@@ -82,4 +88,29 @@ export function narrowedFilters(
     else if (!holds(range, held)) result[index] = filter;
   }
   return result;
+}
+
+/**
+ * Whether the instants from `from` up to `to` are exactly those of the
+ * buckets of `unit` a click or a brush took, from the one starting at
+ * `from` to the one ending at `to`: whether a range of times can say them.
+ * It cannot where `timeZone`'s clock goes back across either end, since a
+ * part of the buckets then lies outside the range, or of others inside it;
+ * nor where the range reaches past the instants every engine reads in a
+ * zone, since some have no bucket for those (`ZONED_EVERYWHERE`).
+ */
+export function rangeIsBuckets(
+  from: number,
+  to: number,
+  unit: TimeUnit,
+  timeZone: string,
+): boolean {
+  if (unit === "minute" || timeZone === "UTC") return true;
+  const [first, last] = ZONED_EVERYWHERE;
+  return (
+    from >= first &&
+    to <= last + 1 &&
+    bucketEdgeIsExact(from, unit, timeZone) &&
+    bucketEdgeIsExact(to, unit, timeZone)
+  );
 }

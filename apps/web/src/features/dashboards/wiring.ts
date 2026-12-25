@@ -9,7 +9,13 @@ import type {
   Question,
   ResultColumn,
 } from "@novi/core";
-import { filterTargets, sameColumnAcross, sameExpr, sameField } from "@novi/query";
+import {
+  filterTargets,
+  rangeIsBuckets,
+  sameColumnAcross,
+  sameExpr,
+  sameField,
+} from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
 import { numberValue } from "./filters.ts";
@@ -278,8 +284,9 @@ export interface ClickFilter {
 /**
  * The filters a click sets: for each value clicked, the filters wired on
  * this card to a column of the same field, whose type takes the value. A
- * time bucket or a brushed range sets a date range filter; a value sets a
- * text, number, or yes-or-no filter.
+ * time bucket or a brushed range sets a date range filter, where a range of
+ * times can say its rows (`rangeIsBuckets`); a value sets a text, number, or
+ * yes-or-no filter. `timeZone` is the one the answer's times were cut in.
  */
 export function clickFilters(
   clicked: readonly ClickedValue[],
@@ -287,6 +294,7 @@ export function clickFilters(
   wired: readonly { parameter: Parameter; field: FieldOrigin | undefined }[],
   format: (value: string | number | boolean, column: ResultColumn) => string,
   formatRange: (from: string, to: string) => string,
+  timeZone: string,
 ): ClickFilter[] {
   const found: ClickFilter[] = [];
   for (const entry of clicked) {
@@ -300,6 +308,8 @@ export function clickFilters(
         const from = instant(entry.from);
         const to = instant(entry.to);
         if (from === null || to === null) continue;
+        const { unit } = column;
+        if (unit && !rangeIsBuckets(Date.parse(from), Date.parse(to), unit, timeZone)) continue;
         found.push({
           parameter,
           value: { type: "absolute", from, to },
