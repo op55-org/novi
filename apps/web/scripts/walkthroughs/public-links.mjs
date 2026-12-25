@@ -615,7 +615,7 @@ async function walk(viewport) {
     "PUT",
   );
   const looksWide =
-    (count, shotName, title = "Day") =>
+    (count, shotName, title = "Created at: Day") =>
     async () => {
       const boxes = view.locator(".dash-card");
       assert.equal(await boxes.count(), count);
