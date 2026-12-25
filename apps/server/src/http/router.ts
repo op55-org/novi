@@ -5,6 +5,7 @@ import {
   type RouteContract,
   type RouteRequest,
   type RouteResponse,
+  textProblems,
   uploadRoutes,
 } from "@novi/core";
 import type { Context, Hono } from "hono";
@@ -24,6 +25,7 @@ import {
   checkBodyLength,
   checkUnusedBody,
   declaredLength,
+  NOT_UTF8,
 } from "./body.ts";
 
 /**
@@ -32,8 +34,10 @@ import {
  * `publicRoute` bind a handler to it. Before the handler runs, the helper
  * enforces its `access` (a route for signed-in people checks the session
  * before reading the body) and parses params, query, and body with the
- * contract's schemas; with `validateResponses` on (tests) it checks the
- * answer too. Public routes take bodies of at most `PUBLIC_BODY_LIMIT_BYTES`.
+ * contract's schemas, refusing first any text Novi's database cannot hold
+ * (`textProblems` in `@novi/core`): no contract and no route says that of
+ * itself. With `validateResponses` on (tests) it checks the answer too.
+ * Public routes take bodies of at most `PUBLIC_BODY_LIMIT_BYTES`.
  */
 
 /** Largest body a public route (signing in, setup, invitations) reads: anyone may send one. */
@@ -151,11 +155,14 @@ function nodeOutgoing(env: unknown): { destroy(): void } | null {
   return typeof destroy === "function" ? { destroy: () => destroy.call(outgoing) } : null;
 }
 
-/** Turns zod issues into the `invalid-request` error clients show beside each field. */
-export function invalidRequest(error: z.ZodError, where: string): NoviError {
-  const issues = error.issues.slice(0, 20).map((issue) => ({
-    path: [where, ...issue.path.map(String)].join("."),
-    message: issue.message,
+/** Turns what is wrong, by path, into the `invalid-request` error clients show beside each field. */
+export function invalidRequest(
+  problems: readonly { path: readonly PropertyKey[]; message: string }[],
+  where: string,
+): NoviError {
+  const issues = problems.slice(0, 20).map((problem) => ({
+    path: [where, ...problem.path.map(String)].join("."),
+    message: problem.message,
   }));
   const first = issues[0];
   return new NoviError(
@@ -168,15 +175,37 @@ export function invalidRequest(error: z.ZodError, where: string): NoviError {
 }
 
 function parse<T extends z.ZodType>(schema: T, value: unknown, where: string): z.output<T> {
+  // Before the schema, whose own refusals can repeat what was sent (a key it does not know).
+  const unstorable = textProblems(value, schema);
+  if (unstorable.length > 0) throw invalidRequest(unstorable, where);
   const result = schema.safeParse(value);
-  if (!result.success) throw invalidRequest(result.error, where);
+  if (!result.success) throw invalidRequest(result.error.issues, where);
   return result.data;
 }
 
+/** Percent-encoded bytes, together: UTF-8 writes no part of a character as anything else. */
+const ENCODED = /(?:%[0-9a-f]{2})+/gi;
+
+/**
+ * Refuses a query string whose percent-encoded bytes are not UTF-8: read
+ * as text, each would become U+FFFD, which is not what was sent.
+ */
+function checkEncoding(search: string): void {
+  for (const [bytes] of search.matchAll(ENCODED)) {
+    try {
+      decodeURIComponent(bytes);
+    } catch {
+      throw new NoviError("invalid-request", NOT_UTF8);
+    }
+  }
+}
+
 /** The query string as an object: one value as a string, repeated keys as a list. */
-function queryObject(url: string): Record<string, string | string[]> {
+function queryObject(address: string): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
-  for (const [key, value] of new URL(url).searchParams) {
+  const url = new URL(address);
+  checkEncoding(url.search);
+  for (const [key, value] of url.searchParams) {
     const existing = out[key];
     out[key] =
       existing === undefined

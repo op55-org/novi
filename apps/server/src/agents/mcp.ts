@@ -19,6 +19,7 @@ import { z } from "zod";
 import { RELEASE } from "../db/database.ts";
 import {
   BODY_CUT_SHORT,
+  BodyNotText,
   BodyTooLarge,
   bodyText,
   checkBodyLength,
@@ -222,7 +223,7 @@ function cancelledRequest(body: unknown): string | number | null {
 /** A running call's key: its token and the id its client gave the request. */
 const callKey = (tokenId: string, requestId: unknown) => `${tokenId} ${JSON.stringify(requestId)}`;
 
-/** A JSON-RPC parse error, as the protocol answers a body that is not JSON. */
+/** A JSON-RPC parse error, as the protocol answers a body that is not JSON, or not text. */
 const parseError = () =>
   Response.json(
     { jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null },
@@ -372,6 +373,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
       return await answer(c);
     } catch (error) {
       if (error instanceof BodyTooLarge) return c.text(error.message, 413);
+      if (error instanceof BodyNotText) return parseError();
       throw error;
     }
   });

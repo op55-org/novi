@@ -7,6 +7,7 @@ import {
   type Json,
   NoviError,
   type ToolRefusal,
+  textProblems,
 } from "@novi/core";
 import { z } from "zod";
 import { type AccessChecker, accessFor } from "../access/checker.ts";
@@ -264,6 +265,17 @@ export function refusalOf(error: NoviError, results: AgentResultKind): ToolRefus
   };
 }
 
+/** The refusal of a tool's input: what is wrong, by path. */
+const invalidInput = (
+  problems: readonly { path: readonly PropertyKey[]; message: string }[],
+): NoviError =>
+  refuse("invalid-request", "The input is not valid. data.problems says where.", {
+    issues: problems.slice(0, 20).map((problem) => ({
+      path: problem.path.map(String).join(".") || "(input)",
+      message: problem.message,
+    })),
+  });
+
 /** What a call needs besides the tool's name and input. */
 export interface CallOptions {
   /** The settings read for this request. */
@@ -275,7 +287,8 @@ export interface CallOptions {
 /**
  * Calls one tool for an agent: the call is counted against the budgets; the
  * tool must be one the invocation may call where results may hold what the
- * settings say; its input is parsed; the handler runs with a checker for the
+ * settings say; its input is parsed, once its text is known to be text
+ * Novi's database can hold; the handler runs with a checker for the
  * call; its output is checked against its schema; what it used is charged;
  * and one audit event records the call (the tool and how it ended, never
  * its input or output), but for a call refused because a budget is spent,
@@ -322,15 +335,11 @@ export async function callTool(
           `There is no tool named “${name.slice(0, 64)}” for this token. List the tools to see those it may call.`,
         );
       }
+      // Before the schema, as the router reads a request: no tool says of itself what text can be saved.
+      const unstorable = textProblems(input, tool.input);
+      if (unstorable.length > 0) throw invalidInput(unstorable);
       const parsed: z.ZodSafeParseResult<unknown> = tool.input.safeParse(input);
-      if (!parsed.success) {
-        throw refuse("invalid-request", "The input is not valid. data.problems says where.", {
-          issues: parsed.error.issues.slice(0, 20).map((issue) => ({
-            path: issue.path.map(String).join(".") || "(input)",
-            message: issue.message,
-          })),
-        });
-      }
+      if (!parsed.success) throw invalidInput(parsed.error.issues);
       const output = await tool.handler(
         {
           services,
