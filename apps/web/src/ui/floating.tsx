@@ -1,4 +1,11 @@
-import { createContext, type ReactNode, useContext, useState, useSyncExternalStore } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 const Container = createContext<HTMLElement | null>(null);
 
@@ -27,7 +34,9 @@ export function FloatingContainer({
  * A part that says whether it is `open` stays where it opened until it is
  * opened again, unless full screen begins elsewhere and would hide it:
  * moved, it would start over, and lose the focus and what was typed in it.
- * So a dialog open as full screen ends is still open in the page.
+ * So a dialog open as full screen ends is still open in the page. Where
+ * the place itself goes, as when another page is opened under a dialog of
+ * the app's own, the dialog is opened again in the place there is now.
  */
 export function useFloatingContainer(open?: boolean): HTMLElement | undefined {
   const given = useContext(Container);
@@ -37,6 +46,15 @@ export function useFloatingContainer(open?: boolean): HTMLElement | undefined {
     open: false,
     in: null,
   });
+  useEffect(() => {
+    const place = held.open ? held.in : null;
+    if (!place) return;
+    const watch = new MutationObserver(() => {
+      if (!place.isConnected) setHeld({ open: false, in: null });
+    });
+    watch.observe(place.ownerDocument.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [held]);
   if (open === undefined) return now ?? undefined;
   const hidden = shown !== null && !(held.in !== null && shown.contains(held.in));
   const place = open && (!held.open || hidden) ? now : held.in;
