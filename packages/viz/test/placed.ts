@@ -14,7 +14,14 @@ import {
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, heldAs, heldText, type Spec } from "./accounting.ts";
-import { type AxisSide, axisMap, type DrawingRead, type Rect, readDrawing } from "./drawn.ts";
+import {
+  type AxisSide,
+  axisMap,
+  type DrawingRead,
+  PRECISION,
+  type Rect,
+  readDrawing,
+} from "./drawn.ts";
 import { digitsOf, writeDigits } from "./numbers.ts";
 import { type Declared, declared, writeInstant, writeNumber } from "./written.ts";
 
@@ -228,6 +235,14 @@ export function slotsOf({ spec, table }: DataMark): number {
   return values * Math.max(1, valueFields(spec).length);
 }
 
+/** Where a place's bars may stand: in one of these columns, or apart in a group so wide around it. */
+export interface Standing {
+  /** The columns it may be in, by their pixels: two where its pixel reads at their edge. */
+  columns: { from: number; to: number }[];
+  apart: boolean;
+  group: number;
+}
+
 /**
  * Where unstacked bars along a number or time axis stand where their
  * places crowd, by Herceg's guide ("Marks", Bars: crowded positions) at
@@ -238,20 +253,59 @@ export function slotsOf({ spec, table }: DataMark): number {
  * give a bar under a pixel. A crowded run is drawn in columns a pixel a
  * slot wide, from the first whole pixel at or past `start` to `end`, the
  * plot's edges along the axis; each place stands in the column holding
- * its pixel (one past the last column in the last), read to the tenth of
- * a pixel SVG writes: either column where it reads at their edge.
- * Undefined for a place standing apart.
+ * its pixel (one past the last column in the last).
+ *
+ * `pixels` are read to the tenth of a pixel SVG writes, which does not
+ * tell on which side of a column's edge a place within that of it stands,
+ * nor whether a run that near the least gap is crowded: both are given
+ * then, for what is drawn there to say.
  */
 export function crowdedColumn(
   pixels: readonly number[],
   slots: number,
   start: number,
   end: number,
-): (pixel: number) => { column: number; from: number; to: number } | undefined {
+): (pixel: number) => Standing {
   const width = Math.max(1, slots);
   const origin = Math.ceil(start - 1e-6);
   const count = Math.max(1, Math.floor((end - origin) / width + 1e-6));
   const sorted = [...pixels].sort((a, b) => a - b);
+  const columnAt = (pixel: number) =>
+    Math.min(count - 1, Math.max(0, Math.floor((pixel - origin) / width)));
+  // Two pixels read are a tenth nearer or farther than they stand at most.
+  const readings = [-PRECISION, 0, PRECISION].map((slack) =>
+    runsOf(sorted, slots, slack, (low, high) => ({
+      left: origin + columnAt(low) * width,
+      right: origin + (columnAt(high) + 1) * width,
+    })),
+  );
+  return (pixel) => {
+    const runs = readings.flatMap(
+      (reading) => reading.find((one) => one.low - 1e-6 <= pixel && pixel <= one.high + 1e-6) ?? [],
+    );
+    const crowded = runs.some((run) => run.crowded);
+    const columns = new Set([columnAt(pixel - PRECISION / 2), columnAt(pixel + PRECISION / 2)]);
+    return {
+      columns: crowded
+        ? [...columns].map((one) => ({
+            from: origin + one * width,
+            to: origin + (one + 1) * width,
+          }))
+        : [],
+      apart: runs.some((run) => !run.crowded),
+      group: Math.max(0, ...runs.map(({ group }) => group)),
+    };
+  };
+}
+
+/** The runs places are cut into, and whether each is crowded, read with every gap so much wider. */
+function runsOf(
+  sorted: readonly number[],
+  slots: number,
+  slack: number,
+  columnsOf: (low: number, high: number) => { left: number; right: number },
+): { low: number; high: number; group: number; crowded: boolean }[] {
+  const width = Math.max(1, slots);
   const runs: { low: number; high: number; group: number; crowded: boolean }[] = [];
   let low = Number.NaN;
   let smallest = Number.POSITIVE_INFINITY;
@@ -267,7 +321,7 @@ export function crowdedColumn(
       low = pixel;
       return;
     }
-    const between = pixel - previous;
+    const between = Math.max(0, pixel - previous + slack);
     if (between > 2 * width) {
       close(previous, between);
       low = pixel;
@@ -278,12 +332,9 @@ export function crowdedColumn(
   if (last !== undefined) close(last, Number.POSITIVE_INFINITY);
   // A run standing apart whose groups would reach the columns of a
   // crowded neighbour is drawn in columns too, as long as any does.
-  const columnAt = (pixel: number) =>
-    Math.min(count - 1, Math.max(0, Math.floor((pixel - origin) / width)));
   const reaches = (own: (typeof runs)[number], other: (typeof runs)[number]) => {
-    const half = own.group / 2 + 0.1;
-    const left = origin + columnAt(other.low) * width;
-    const right = origin + (columnAt(other.high) + 1) * width;
+    const half = own.group / 2 + PRECISION - slack;
+    const { left, right } = columnsOf(other.low, other.high);
     return own.low - half < right - 1e-9 && own.high + half > left + 1e-9;
   };
   for (let changed = true; changed; ) {
@@ -298,14 +349,7 @@ export function crowdedColumn(
       }
     });
   }
-  return (pixel) => {
-    const run = runs.find((one) => one.low - 1e-6 <= pixel && pixel <= one.high + 1e-6);
-    if (run === undefined || !run.crowded) return undefined;
-    const column = columnAt(pixel);
-    const first = columnAt(pixel - 0.05);
-    const last = columnAt(pixel + 0.05);
-    return { column, from: origin + first * width, to: origin + (last + 1) * width };
-  };
+  return runs;
 }
 
 /**
@@ -541,22 +585,31 @@ export function barsByPlace<B extends Rect>(
             horizontal ? plot.y1 : plot.x1,
           )
         : undefined;
-    const columns = at.flatMap(({ key, at: pixel }) => {
-      const own = pixel === undefined ? undefined : columnOf?.(pixel);
-      return own === undefined || pixel === undefined ? [] : [{ key, pixel, ...own }];
-    });
+    const standing = at.flatMap(({ key, at: pixel }) =>
+      pixel === undefined || columnOf === undefined ? [] : [{ key, pixel, ...columnOf(pixel) }],
+    );
+    const columns = standing.filter((one) => one.columns.length > 0);
     if (columns.length > 0) {
-      if (new Set(columns.map((one) => one.column)).size < columns.length) return undefined;
-      const centers = at.flatMap(({ key, at: pixel }) =>
-        pixel === undefined || columns.some((one) => one.key === key) ? [] : [{ key, at: pixel }],
-      );
+      // A place at the edge of two may be in either, so neither is another's,
+      // nor may it stand apart instead: else what is drawn there is not told
+      // apart by place here (`crowdedBars` reads it).
+      const taken = columns.flatMap((one) => one.columns.map(({ from }) => from));
+      if (new Set(taken).size < taken.length || columns.some((one) => one.apart)) return undefined;
+      const centers = standing.filter((one) => one.columns.length === 0);
       for (const box of boxes) {
-        const middle = horizontal ? (box.y0 + box.y1) / 2 : (box.x0 + box.x1) / 2;
-        const held = columns
-          .filter((one) => one.from - 0.05 <= middle && middle <= one.to + 0.05)
-          .sort((a, b) => Math.abs(a.pixel - middle) - Math.abs(b.pixel - middle))[0];
+        const held = columns.find((one) =>
+          one.columns.some(({ from, to }) => from < middle(box) && middle(box) < to),
+        );
         if (held !== undefined) add(held.key, box);
-        else if (centers.length > 0) add(nearest(centers, box), box);
+        else if (centers.length > 0) {
+          add(
+            nearest(
+              centers.map(({ key, pixel }) => ({ key, at: pixel })),
+              box,
+            ),
+            box,
+          );
+        }
       }
       return out;
     }
