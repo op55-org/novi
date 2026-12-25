@@ -18,6 +18,15 @@ import { sessionCookieName } from "./sessions.ts";
  */
 
 /**
+ * How long the cookie of a session with `lifetimeMs` left lasts, in the
+ * whole seconds a cookie's age is given in, so it never outlives the
+ * session. At none the browser keeps no cookie, so there is no session to
+ * start.
+ */
+export const cookieSeconds = (lifetimeMs: number): number =>
+  Math.max(0, Math.floor(lifetimeMs / 1000));
+
+/**
  * The session cookie of a session just started, lasting as long as the
  * session: counted from now, so the browser's clock and no server's decide
  * when it goes.
@@ -33,7 +42,7 @@ export function setSessionCookie(
     httpOnly: true,
     sameSite: "Lax",
     secure,
-    maxAge: Math.max(0, Math.floor(signedIn.lifetimeMs / 1000)),
+    maxAge: cookieSeconds(signedIn.lifetimeMs),
   });
 }
 

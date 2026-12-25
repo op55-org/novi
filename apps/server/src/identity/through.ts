@@ -1,6 +1,6 @@
 import { NoviError, type SignInFailure, type TrialAnswer, type TrialProblem } from "@novi/core";
 import { and, eq, sql } from "drizzle-orm";
-import { type Executor, rowsOf } from "../db/database.ts";
+import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { DB_CLOCK } from "../db/now.ts";
 import { signInAnswers, signInProviders } from "../db/schema.ts";
@@ -10,6 +10,7 @@ import { audit } from "../services/audit.ts";
 import type { RequestInfo, Services } from "../services.ts";
 import type { SignedIn } from "./accounts.ts";
 import { applyPlan, describePlan, planSignIn } from "./admission.ts";
+import { cookieSeconds } from "./cookies.ts";
 import { confirmDeliveryAddress } from "./delivery.ts";
 import type { ExternalIdentity, SignInError } from "./providers.ts";
 import { createSession } from "./sessions.ts";
@@ -58,13 +59,8 @@ async function useOnce(
   return found ? "used" : "expired";
 }
 
-/** Whether `end` is past on the database's clock as it runs. */
-async function isPast(executor: Executor, end: Date): Promise<boolean> {
-  const [row] = rowsOf(
-    await executor.execute(sql`select ${end.toISOString()}::timestamptz <= ${DB_CLOCK} as past`),
-  );
-  return row?.past === true;
-}
+/** Undoes a sign-in whose session has no time left that a cookie could last. */
+class NoTimeLeft extends Error {}
 
 /**
  * Decides and acts on a sign-in in one transaction with its session, the
@@ -75,7 +71,8 @@ async function isPast(executor: Executor, end: Date): Promise<boolean> {
  * used up whether or not the rules let its person in: a refusal is
  * returned, never thrown, so that its record is kept. The session ends by
  * the instant the provider names (`ExternalIdentity.endsAt`), and there is
- * none past it.
+ * none, nor anything else a sign-in makes, where that leaves its cookie no
+ * whole second.
  */
 export async function signInThrough(
   services: Services,
@@ -85,6 +82,7 @@ export async function signInThrough(
   request: RequestInfo,
 ): Promise<SignedIn | Refused> {
   const refused = (failure: SignInFailure, byAddress = false): Refused => ({ failure, byAddress });
+  let noTimeLeft = false;
   for (let round = 0; ; round++) {
     try {
       return await transaction(services.db, async (tx) => {
@@ -98,8 +96,7 @@ export async function signInThrough(
         // Judged only once the provider's row is had, which may have been waited for.
         const spent = identity.once ? await useOnce(tx, providerId, identity.once) : null;
         if (spent !== null) return refused(spent);
-        const endsAt = identity.endsAt ?? null;
-        if (endsAt !== null && (await isPast(tx, endsAt))) return refused("expired");
+        if (noTimeLeft) return refused("expired");
         const rules = rulesOf(row);
         const plan = await planSignIn(tx, rules, identity, { lock: true });
         if (!plan.admitted) return refused(plan.failure, plan.byAddress);
@@ -112,8 +109,10 @@ export async function signInThrough(
           row.id,
           request,
           row.sessionHours * 60 * 60_000,
-          endsAt,
+          identity.endsAt,
         );
+        // Judged by what the cookie will last: a sign-in may have waited for others until here.
+        if (cookieSeconds(started.lifetimeMs) === 0) throw new NoTimeLeft();
         await audit(
           services,
           tx,
@@ -128,6 +127,11 @@ export async function signInThrough(
         return { userId, ...started };
       });
     } catch (error) {
+      // Run again for the record of the answer alone, which went with the rest.
+      if (error instanceof NoTimeLeft) {
+        noTimeLeft = true;
+        continue;
+      }
       // The other's account or identity, made meanwhile (also when wrapped in a `conflict`).
       if (round < 2 && isUniqueViolation(error)) continue;
       throw error;

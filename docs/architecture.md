@@ -5621,7 +5621,8 @@ provider takes) or public.
 4. **Who gets in** (below), in one transaction with the session it
    starts. Where the provider names an instant its own session ends by,
    Novi's ends then at the latest, on the database's clock, and so does
-   its cookie; past it there is no session to start. The browser goes to
+   its cookie; past it, or with less than the whole second a cookie lasts
+   at least, no session starts, and the person is told it expired. The browser goes to
    the return path, signed in; or to
    `/auth/sign-in?failed=<kind>&provider=<id>`, where the page says in
    Novi's words what happened and what to do (`SIGN_IN_FAILURES`). Every
