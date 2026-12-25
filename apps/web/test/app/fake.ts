@@ -788,7 +788,11 @@ export class FakeBrowserNovi {
         (each) => each.email === String(body.email).trim().toLowerCase(),
       );
       if (!person || person.password !== body.password) {
-        return refuse(401, "invalid-credentials", "That email and password do not match.");
+        return refuse(
+          401,
+          "unauthenticated",
+          "That email and password do not match an active account. Check them and try again.",
+        );
       }
       this.signedIn = person.id;
       this.signedInRecently = true;

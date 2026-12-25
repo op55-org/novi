@@ -445,8 +445,11 @@ describe("signing in with a name and password a provider checks", () => {
     await user.type(tab.page().getByLabelText("Password"), "not it");
     await user.click(tab.page().getByRole("button", { name: "Sign in" }));
     // Said once, in the form it was typed in.
-    const words = "That email and password do not match.";
-    const said = await tab.page().findAllByText(words);
+    const said = await tab
+      .page()
+      .findAllByText(
+        "That email and password do not match an active account. Check them and try again.",
+      );
     expect(said.map((each) => each.closest("form") !== null)).toEqual([true]);
 
     await user.type(tab.page().getByLabelText("Password"), ana.password);
