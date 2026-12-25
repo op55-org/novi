@@ -26,7 +26,9 @@ export interface InlineTextFieldProps {
    * the field is a save on its way: Enter, leaving it, and Retry do
    * nothing, decided at the press. When it fails, the field keeps what was
    * typed (the page must not put the saved text back) and says why under
-   * it, with Retry; the page says nothing more.
+   * it, with Retry; the page says nothing more. Returning nothing says
+   * there is nothing to save (the text is the saved one again), and a
+   * failure still shown goes.
    */
   // biome-ignore lint/suspicious/noConfusingVoidType: a page whose saves the field need not wait for returns nothing at all.
   onSave: (text: string) => void | Promise<unknown>;
@@ -108,7 +110,10 @@ export function InlineTextField({
   const save = (text: string) => {
     if (sending.current) return;
     const answer = onSave(text);
-    if (!(answer instanceof Promise)) return;
+    if (!(answer instanceof Promise)) {
+      setFailure(null);
+      return;
+    }
     sending.current = true;
     setBusy(true);
     setFailure(null);

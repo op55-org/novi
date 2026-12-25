@@ -30,7 +30,10 @@ export interface QuestionTextProps {
   save: (part: QuestionText, text: string, from: number) => Promise<TextSaved>;
   /** A change submitted before the page was loaded again and not saved: it is sent again. */
   resumed?: KeptText | null | undefined;
-  /** The typed text was dropped with Escape. */
+  /**
+   * The typed text was dropped, with Escape or by typing back what is
+   * saved: a change that failed is given up with it.
+   */
   onDrop?: () => void;
 }
 
@@ -77,11 +80,14 @@ function useQuestionText(
       base.begin();
       setValue(text);
       onBegin?.();
+      // At once: a reload does not leave the field first.
+      if (text.trim() === saved) onDrop?.();
     },
     onSave: (text: string) => {
       const next = text.trim();
       if (next === saved || (part === "name" && next === "")) {
         putBack();
+        onDrop?.();
         return;
       }
       return save(part, next, base.from()).then((ended) => {
