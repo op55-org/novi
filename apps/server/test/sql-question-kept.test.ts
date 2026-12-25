@@ -273,6 +273,16 @@ describe("a published answer", () => {
     expect(await visit()).toEqual([{ total: 300 }]);
   });
 
+  it("follows a fraction that came after the last run, in a row past the first", async () => {
+    shop.exec("CREATE TABLE lengths (metres); INSERT INTO lengths VALUES (1)");
+    const source = await save(world.native("SELECT metres + 0 AS amount FROM lengths"));
+    await run(source);
+    const report = await sum(source);
+    shop.exec("INSERT INTO lengths VALUES (0.5)");
+    const visit = await visitor(report);
+    expect(await visit()).toEqual([{ total: 1.5 }]);
+  });
+
   it("keeps a fraction seen before where a cut answer holds whole numbers alone", async () => {
     const { limits } = world.server.services.pipeline;
     const { maxRows } = limits;
@@ -766,6 +776,20 @@ describe("a name that was lost", () => {
       error: { message: expect.stringMatching(/amount.*reserved for a missing column/) },
     });
     for (const total of totals) expect(await outcome(total)).toMatch(/amount.*missing/);
+  });
+
+  it("stays lost where the SQL that lost it was edited again and waits for a run", async () => {
+    const source = await save(world.native("SELECT 1 AS rid, 300 AS amount"));
+    await run(source);
+    const middle = await save(on(source));
+    const total = await sum(middle);
+    await edit(source, world.native("SELECT 1 AS rid"));
+    await run(source);
+    expect(await outcome(total)).toMatch(/amount.*missing/);
+    await edit(source, world.native("SELECT 2 AS rid"));
+    await edit(middle, world.native("SELECT 1 AS rid, 20 AS amount"));
+    await run(middle);
+    expect(await outcome(total)).toMatch(/amount.*missing/);
   });
 
   it("is not lost while the SQL under it only waits for a run", async () => {
