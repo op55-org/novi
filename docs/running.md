@@ -949,7 +949,7 @@ Novi speaks its REST API as a service account, by the account's key.
 | --- | --- | --- |
 | Service account key (JSON) | | The whole JSON file Google gives when a key is made (below), pasted. Novi keeps it encrypted and never shows it again. It is read from this form only, never from a file or the environment. |
 | Project to run and bill in | The key's own project | The project Novi's queries run in, and that pays for them. |
-| Most one statement may read (GB) | 100 | A statement that would be billed for more is refused by BigQuery before it runs, and costs nothing. A gigabyte is 2^30 bytes. |
+| Most one statement may read (GB) | 100 | A statement BigQuery estimates it would bill for more is refused before it runs, and costs nothing. A gigabyte is 2^30 bytes. |
 | Other projects to read (advanced) | | Projects whose datasets are listed beside the first one's, one a line (`bigquery-public-data`). Their datasets are shown as `project.dataset`. |
 | Dataset of tables named without one (advanced) | | Where a question in SQL finds `orders` when it does not say `sales.orders`. A dataset, or `project.dataset`. |
 | Location (advanced) | Chosen by BigQuery | Where statements run: `EU`, `US`, or a region such as `europe-west3`. BigQuery otherwise runs each where its tables are kept. With one set, only the datasets kept there are listed. |
@@ -1020,15 +1020,21 @@ a filter on the column a table is partitioned by does, and one on its
 clustered columns may. To keep a bill small:
 
 - Lower "Most one statement may read". BigQuery judges a statement by its
-  estimate, which for a clustered table can be more than the statement would
-  read in the end, so one near the limit may be refused.
+  estimate, the most it may bill for it: of a clustered table the statement
+  might read less in the end, so one near the limit may be refused.
 - Set a [custom quota](https://cloud.google.com/bigquery/docs/custom-quotas)
   on what the account may read in a day, which holds for everything it runs.
 - Profiling is off for a new BigQuery data source, since it reads every
   column it describes ([Large data](architecture.md#large-data)).
-- Novi asks each question anew only when its own cache is out of date, and
-  BigQuery answers a text it answered in the last 24 hours from what it kept,
-  for nothing, where the tables have not changed.
+- Novi asks each question anew only when its own cache is out of date.
+  BigQuery then answers from
+  [what it kept](https://cloud.google.com/bigquery/docs/cached-results), for
+  nothing, only where that applies: the same text and values within some 24
+  hours, over tables that have not changed. It keeps no answer over a table
+  with rows streamed in recently, with row-level security, or outside
+  BigQuery (Cloud Storage aside), over several tables by a wildcard, or of a
+  function such as `CURRENT_TIMESTAMP()`, and it may drop one sooner. Every
+  other repeat is billed as the first was.
 
 Testing a connection, listing tables, and finding a question's columns read
 no data and are not billed. What each run read, and what it was billed for,
@@ -1062,9 +1068,13 @@ wall-clock times, read in the data source's zone; where they hold UTC, set the
 data source's zone to UTC. Both keep microseconds, and a result shows
 milliseconds.
 
-**Numbers.** `INT64`, `NUMERIC`, and `BIGNUMERIC` keep every digit. A product
-of decimals whose columns declare more than 38 places together is refused,
-since BigQuery would round it: round a factor first. Variance and standard
+**Numbers.** BigQuery compares, adds, and multiplies `INT64`, `NUMERIC`, and
+`BIGNUMERIC` with every digit. A quotient, an average, a median, and a
+variance are doubles, as on every engine. In a result an `INT64` keeps every
+digit, and a decimal with more than a double holds is shown rounded, with a
+notice that names its column; "As text" shows such a value's digits. A
+product of decimals whose columns declare more than 38 places together is
+refused, since BigQuery would round it: round a factor first. Variance and standard
 deviation are offered for those columns and not for `FLOAT64` ones, over
 which BigQuery's own are unstable, and distinct values are not counted of
 `JSON`, a list, or a record.
@@ -1114,6 +1124,8 @@ errors each refusal names. Only a run on an account shows:
   table is within a row policy's select;
 - weeks and moves of a time at the ends of the years BigQuery holds;
 - medians of large groups, against the 100 MB an array may hold;
+- that a `FLOAT64` cast to text is the shortest that reads back as it, which
+  rounding a double and reading one as a time rest on;
 - how a `GEOGRAPHY`, an `INTERVAL`, and a `RANGE` are written.
 
 ### InfluxDB

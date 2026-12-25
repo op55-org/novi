@@ -251,9 +251,11 @@ function knownFailure(error: ServiceError, context: FailureContext): NoviError |
       );
     case "bytesBilledLimitExceeded": {
       const needed = /(\d{6,}) or higher required/.exec(message)?.[1];
-      const reads = needed === undefined ? "" : ` It would read ${readableBytes(Number(needed))}.`;
+      // Its estimate is the most it may bill: of a clustered table it may read less
+      // (docs/best-practices-costs, "Restrict the number of bytes billed per query").
+      const most = needed === undefined ? "more" : `up to ${readableBytes(Number(needed))}`;
       return resourcesExhausted(
-        `This question reads more data than the ${readableBytes(context.mostBilled)} one statement may read here.${reads} BigQuery did not run it, and bills nothing for it. Filter it on a column its tables are kept in parts by, read fewer columns, or ask an administrator to raise the limit.`,
+        `BigQuery estimates that this question reads ${most}, and one statement may read ${readableBytes(context.mostBilled)} here. It did not run it, and bills nothing for it. Filter it on a column its tables are kept in parts by, read fewer columns, or ask an administrator to raise the limit.`,
         message,
         options,
       );
@@ -267,7 +269,7 @@ function knownFailure(error: ServiceError, context: FailureContext): NoviError |
       );
     case "responseTooLarge":
       return resourcesExhausted(
-        "A row of this result is larger than BigQuery sends. Leave out its largest columns.",
+        "This question's result, a step on the way to it, or one of its rows is larger than BigQuery allows. Leave out its largest columns, or narrow it with filters.",
         message,
         options,
       );

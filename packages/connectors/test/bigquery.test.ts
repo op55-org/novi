@@ -851,7 +851,7 @@ describe("a statement", () => {
     service.answers("SELECT wide", { ...numbers(1), bytesBilled: 3 * 2 ** 40 });
     const error = await failure(read(connection, "SELECT wide"));
     expect(error.code).toBe("query-failed");
-    expect(error.message).toMatch(/reads more data than the 1 GB .* It would read 3 TB\./);
+    expect(error.message).toMatch(/^BigQuery estimates that this question reads up to 3 TB, and one statement may read 1 GB here\./);
     expect(error.details).toMatchObject({
       exhausted: true,
       databaseCode: "bytesBilledLimitExceeded",
@@ -1767,7 +1767,13 @@ describe("what BigQuery refuses", () => {
         "query-timeout",
         /took longer than allowed/,
       ],
-      [403, "responseTooLarge", "Response too large to return.", "query-failed", /larger than/],
+      [
+        403,
+        "responseTooLarge",
+        "Response too large to return.",
+        "query-failed",
+        /result, a step on the way to it, or one of its rows is larger than/,
+      ],
       [
         403,
         "quotaExceeded",
