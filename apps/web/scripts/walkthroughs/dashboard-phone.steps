@@ -1,8 +1,9 @@
-# The built dashboard on a phone: one column, and the filters in a sheet.
+# The built dashboard on a phone and on a small one: one column, the filters
+# in a sheet, and the header's buttons whole, in the page and full screen.
 # Run it after dashboard.steps:
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only \
-#     --sizes phone --script scripts/walkthroughs/dashboard-phone.steps
+#     --sizes phone,small --script scripts/walkthroughs/dashboard-phone.steps
 
 # Titles told apart by their last words, and a heading longer than the screen:
 # each is whole, and the numbers under titles of one, two and three lines are
@@ -27,3 +28,26 @@
   expect=role=checkbox[name="Completed"]
   wait=300
   shot=02-filter-sheet-status
+
+# The header's buttons under a name longer than the screen: each is on the
+# screen, with nothing over its middle or its foot, in the page, full screen,
+# and full screen while the dashboard is edited.
+/
+  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Shop%20overview%2C%20weekly&type=dashboard&limit=50")).json(); const latest = found.items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]; location.assign(`/dashboard/${latest.id}`); })()
+  expect=role=region[name="Orders" s]
+  wait=2000
+  eval=(() => { document.querySelector("h1.dash__name").textContent = "Orders, returns and refunds of every channel, week by week"; window.wholeHeader = (where) => { const hidden = [...document.querySelectorAll(".dash__header button")].filter((button) => button.offsetWidth > 0).filter((button) => { const { left, right, top, bottom } = button.getBoundingClientRect(); const over = (y) => button.contains(document.elementFromPoint((left + right) / 2, y)); return !(left >= 0 && right <= screen.width && over((top + bottom) / 2) && over(bottom - 3)); }); if (hidden.length > 0) throw new Error(`${where}: ${hidden.map((button) => button.getAttribute("aria-label") ?? button.textContent).join(", ")} covered or off the screen`); }; })()
+  wait=300
+  eval=wholeHeader("In the page")
+  click=role=button[name="Full screen" s]
+  expect=role=button[name="Leave full screen"]
+  wait=500
+  eval=wholeHeader("Full screen")
+  shot=03-full-screen
+  click=role=button[name="Edit" s]
+  expect=role=button[name="Discard"]
+  wait=500
+  eval=wholeHeader("Full screen, edited")
+  shot=04-full-screen-edited
+  click=role=button[name="Discard"]
+  expect=role=button[name="Edit" s]

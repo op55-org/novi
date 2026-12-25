@@ -6,11 +6,19 @@
 
 .dash {
   display: grid;
+  /* As wide as the page: a long name is cut short, and does not push the actions off a phone. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }
 
+/*
+ * As tall as the screen, and scrolled: each row is as tall as what it holds,
+ * so a header of two lines is not covered by the cards under it, nor the
+ * rows of a short dashboard spread over the screen.
+ */
 .dash[data-full-screen] {
+  grid-auto-rows: max-content;
   padding: var(--space-5);
   overflow: auto;
   background: var(--stone-0);
@@ -577,6 +585,10 @@
 
   .dash-grid__item[data-phone-height="auto"] .dash-card {
     min-height: 56px;
+  }
+
+  .dash[data-full-screen] {
+    padding: var(--space-4);
   }
 
   .dash__name {
