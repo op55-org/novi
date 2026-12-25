@@ -36,7 +36,11 @@ import {
   users,
 } from "../db/schema.ts";
 import { treeChange } from "../db/transactions.ts";
-import { takeCollectionsFromTokens, tokensLimitedTo } from "../identity/access-tokens.ts";
+import {
+  type LimitedTokens,
+  takeCollectionsFromTokens,
+  tokensLimitedTo,
+} from "../identity/access-tokens.ts";
 import { systemSubject } from "../identity/subject.ts";
 import { type AuditActor, type AuditEntry, auditAll } from "../services/audit.ts";
 import {
@@ -73,7 +77,7 @@ import { takeCardsOff } from "./revisions.ts";
  * | A card on a dashboard that stays | Goes: the dashboard is saved without it, at a new revision |
  * | A subscription to it, a public link to it, a draft that would replace, show, or read it | Goes: there is nothing left to send, show, or change |
  * | A stopped or ended link whose copy shows it; its history, recent views, and kept results | Goes: nothing opens it any more |
- * | An agent's token limited to a collection | Loses that limit's entry; with none left it is revoked, never widened |
+ * | An agent's token limited to a collection | Loses that limit's entry; with none left it is revoked, never widened. Making one waits for a deletion of its collections, or a deletion for it (`identity/access-tokens.ts`, `holdLimit`) |
  * | An event in Activity, and an older version of a dashboard that stays | Stays: a record of what was |
  *
  * A deletion holds the collection tree's lock alone, so no save of content
@@ -108,7 +112,8 @@ export interface DeletionPlan {
   openDrafts: string[];
   /** Drafts published or expired, kept until they are pruned. */
   closedDrafts: string[];
-  tokens: string[];
+  /** Agents' tokens limited to collections that go. */
+  tokens: LimitedTokens;
   heldBy: { questions: string[]; links: string[] };
   /**
    * Everything it deletes or changes as it is now: each thing, dashboard
@@ -254,7 +259,7 @@ export async function planDeletion(
     closedLinks: linksThat((row) => row.open !== true),
     openDrafts: draftRows.filter((row) => row.open === true).map((row) => String(row.id)),
     closedDrafts: draftRows.filter((row) => row.open !== true).map((row) => String(row.id)),
-    tokens: (await tokensLimitedTo(executor, collectionIds)).ended,
+    tokens: await tokensLimitedTo(executor, collectionIds, now, lock),
     heldBy: {
       questions: await idsOf(
         executor,
@@ -318,7 +323,7 @@ export function sealOf(
       plan.subscriptions,
       plan.openLinks,
       plan.openDrafts,
-      plan.tokens,
+      plan.tokens.ended,
       plan.asFound,
     ]),
   );
@@ -435,7 +440,7 @@ export async function accountOf(
     subscriptions: await countedSubscriptions(db, checker, plan.subscriptions),
     publicLinks: await countedLinks(db, checker, plan.openLinks),
     drafts: await countedDrafts(db, checker.subject, plan.openDrafts),
-    tokens: plan.tokens.length,
+    tokens: plan.tokens.ended.length,
     versions: Number(versions?.count ?? 0),
     results: await services.pipeline.cache.keptFor(
       plan.questions,
@@ -559,7 +564,7 @@ export async function carryOut(
     .update(drafts)
     .set({ collectionId: null })
     .where(inIds(drafts.collectionId, plan.collections));
-  await takeCollectionsFromTokens(services, tx, actor, plan.collections);
+  await takeCollectionsFromTokens(services, tx, actor, plan.collections, plan.tokens);
   await tx.delete(recentViews).where(inIds(recentViews.entityId, [...items, ...plan.collections]));
   await tx.delete(revisions).where(historyOf(plan));
   await tx.execute(sql`

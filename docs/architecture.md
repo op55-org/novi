@@ -327,7 +327,8 @@ not there, nor to one that is in the trash only because what holds it is.
 - **One transaction** under the collection tree's lock, held alone, so no
   save of content is under way beside it. Every row that goes or changes
   is locked before what refers to it is read. What refers to content
-  without the tree's lock (a subscription, an agent's draft) holds what it
+  without the tree's lock (a subscription, an agent's draft, the limit of
+  an agent's token) holds what it
   names while it writes (`db/held-content.ts`), so it is found, or finds
   the thing gone. A dashboard saved with a card of a question deleted
   since, or a question built on one, is refused, as is restoring a version
@@ -346,7 +347,7 @@ from under anyone; what could only fail or point at nothing goes.
 | A card on a dashboard that stays | Goes: the dashboard is saved without it at a new revision, and its history says so. |
 | A subscription to it, a public link to it | Ends and goes. |
 | An agent's draft that would replace it, shows it, or reads it | Goes. |
-| An agent's token limited to a collection that goes | Loses that part of its limit; with none left it is revoked, since a token without a limit reads more. |
+| An agent's token limited to a collection that goes | Loses that part of its limit; with none left it is revoked, since a token without a limit reads more. The tokens that end are those the preview counted: one made since refuses the deletion, and none is made for a collection that is gone. |
 | Grants on a collection, its history, recent views, kept results, closed links | Go. |
 | Older versions of a dashboard that stays | Stay; a card that showed it has nothing to show. |
 | Events in Activity, records of runs | Stay: they say what was done. |
@@ -6326,7 +6327,8 @@ checker decides as for the person, then narrows:
 - A limit to data sources hides every other source; a limit to
   collections hides every other collection and what it holds. The
   person's own collection is not implied: a token limited to Finance does
-  not write to it.
+  not write to it. Since a limit to collections says nothing of data, a
+  token whose every collection is gone is not a token at all.
 - Where an agent may write is part of the narrowing, so every change
   decides it as it decides a person's level: inside the change's own
   transaction, under the collection tree's lock. A folder of the person's

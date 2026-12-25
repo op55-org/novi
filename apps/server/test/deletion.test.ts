@@ -12,6 +12,7 @@ import {
   ROOT_COLLECTION_ID,
   runRoutes,
   subscriptionRoutes,
+  tokenRoutes,
   trashRoutes,
 } from "@novi/core";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -485,8 +486,14 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       expect((await previewOf(world.analyst, "collection", first)).tokens).toBe(0);
       await deleteForGood(world.analyst, "collection", first);
       expect(await limits()).toEqual([[second]]);
+      // One revoked already is not said to end; it goes all the same.
+      const revoked = await makeToken(world.analyst, ["content:read"], { collectionIds: [second] });
+      await world.analyst.ok(tokenRoutes.revoke, { params: { id: revoked.id } });
       expect((await deleteForGood(world.analyst, "collection", second)).tokens).toBe(1);
       expect(await limits()).toEqual([]);
+      expect(await db.select().from(accessTokens).where(eq(accessTokens.id, revoked.id))).toEqual(
+        [],
+      );
       const events = await db
         .select({ details: auditEvents.details, entityId: auditEvents.entityId })
         .from(auditEvents)

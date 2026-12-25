@@ -2,6 +2,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import {
   collectionRoutes,
   dashboardRoutes,
+  newId,
   type Query,
   questionRoutes,
   tokenRoutes,
@@ -145,6 +146,52 @@ describe("a token limited to a collection deleted for good", () => {
     expect(await answers(secret)).toBe(200);
     await deleted("collection", outer);
     expect(await answers(secret)).toBe(401);
+  });
+});
+
+/**
+ * No deletion leaves one so, and a limit to collections says nothing of
+ * data. Were one there all the same, it is no token.
+ */
+describe("a token limited to what is gone", () => {
+  it("reaches nothing: no content, and no data either", async () => {
+    const stays = await collection("Still here");
+    await question("Here still", stays);
+    const { client, secret, id } = await agent([stays]);
+    const { db } = world.server.services;
+    const limitTo = (collectionIds: string[]) =>
+      db.update(accessTokens).set({ collectionIds }).where(eq(accessTokens.id, id));
+    expect(await ask(client, "list_data_sources")).toHaveProperty("data");
+    await limitTo([newId(), newId()]);
+    expect(await answers(secret)).toBe(401);
+    for (const name of ["find_content", "list_data_sources"]) {
+      await expect(client.callTool({ name, arguments: {} })).rejects.toThrow();
+    }
+    // With one of them there, it reaches that and nothing for the other.
+    await limitTo([newId(), stays]);
+    expect(await found(client)).toEqual(["Here still", "Still here"]);
+  });
+
+  it("is not made: a collection deleted, never there, or out of sight is answered alike", async () => {
+    const gone = await collection("Gone already");
+    await deleted("collection", gone);
+    const { personalCollectionId: unseen } = (await world.admin.me()).user;
+    const stays = await collection("Beside it");
+    const answered = [];
+    for (const each of [gone, newId(), unseen]) {
+      const answer = await world.analyst.call(tokenRoutes.create, {
+        body: {
+          name: "Limited to nothing",
+          scopes: ["content:read"],
+          password: "a good password",
+          collectionIds: [stays, each],
+        },
+      });
+      expect(answer.status).toBe(400);
+      answered.push((answer.body as { error: { message: string } }).error.message);
+    }
+    expect(answered[1]).toEqual(answered[0]);
+    expect(answered[2]).toEqual(answered[0]);
   });
 });
 
