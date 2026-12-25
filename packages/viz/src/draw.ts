@@ -199,13 +199,19 @@ export function drawWith(
 }
 
 /**
- * A drawing whose own description ends with what it says of itself: a
- * chart's is its text alternative, and its exports'.
+ * A drawing whose own description says the amounts its marks' sentences
+ * are only near, and ends with what it says of itself: a chart's is its
+ * text alternative, and its exports'.
  */
 function described(drawing: Drawing, notices: readonly Notice[]): Drawing {
-  if (drawing.kind !== "chart" || notices.length === 0) return drawing;
+  if (drawing.kind !== "chart") return drawing;
+  if (notices.length === 0 && drawing.said === undefined) return drawing;
   const own = drawing.options.description;
-  const description = [typeof own === "string" ? own.trim() : "", ...noticeTexts(notices)]
+  const description = [
+    typeof own === "string" ? own.trim() : "",
+    drawing.said ?? "",
+    ...noticeTexts(notices),
+  ]
     .filter((text) => text !== "")
     .join(" ");
   return { ...drawing, options: { ...drawing.options, description } };

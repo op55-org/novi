@@ -251,8 +251,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
     const named =
       gathered && titles[OTHER] === undefined ? { ...titles, [OTHER]: say("Other") } : titles;
     const fields = withSeriesTitles(input.fields, dimension.name, named);
-    const approximate = layoutAmounts(input, issues, rows, measure, fields, [by]);
-    const reduced = sumsNeedDigits(input, rows, measure, fields, parts)
+    const reduced = sumsNeedDigits(input, rows, measure, fields, parts, { whole: true })
       ? summedRows(input, rows, by, measure, fields, {
           parts,
           names: parts.map((part) => part.name),
@@ -270,6 +269,15 @@ export const implementation: VisualizationImplementation<PieSettings> = {
             { origin: input.table },
           )
         : rows);
+    const approximate = layoutAmounts(
+      input,
+      issues,
+      rows,
+      measure,
+      fields,
+      [by],
+      slices.numbers(measure.name),
+    );
     const name = valueNames(fields, dimension.name);
     const series: SeriesInfo[] = keys.map((key) => ({
       key,

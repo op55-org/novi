@@ -210,14 +210,19 @@ describe("a table's groups", () => {
       { column: "status", value: header.key[0] },
     ]);
     expect(gridGroupClick(model, { rowIndex: 1, column: "status" }, result)).toBeUndefined();
-    // A click on its total is on a number of every row of the group, unless the result was cut short.
+    // A click on its total is on a number of its rows' groups: every one there is of its value,
+    // unless the result was cut short.
     const total = (of: ResultSet) => {
       const at = gridGroupClick(model, { rowIndex: 0, column: "count" }, of);
       return at && clickedValues(at, { result: of, drawing });
     };
     const status = { column: "status", value: header.key[0] };
-    expect(total(result)).toEqual([status, { column: "count", of: [], whole: true }]);
-    expect(total({ ...result, truncated: true })).toEqual([status, { column: "count", of: [] }]);
+    const of = own.map((row) => [
+      { column: "product__category", value: cell(result, "product__category", row) },
+      { column: "status", value: cell(result, "status", row) },
+    ]);
+    expect(total(result)).toEqual([status, { column: "count", of, whole: true }]);
+    expect(total({ ...result, truncated: true })).toEqual([status, { column: "count", of }]);
   });
 
   it("stands for an exact number's digits on a group's row, and a boolean's value", async () => {

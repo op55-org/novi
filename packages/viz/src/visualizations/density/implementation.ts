@@ -12,7 +12,7 @@ import {
   table,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
-import { amountDiffers, sayApproximate } from "../../charts/amounts.ts";
+import { amountDiffers, amountWriter, sayApproximate } from "../../charts/amounts.ts";
 import {
   axisTitle,
   baseOptions,
@@ -37,7 +37,7 @@ import {
   sumDigits,
   writeDigits,
 } from "../../exact.ts";
-import { formatOf, labelOf, valueWriter } from "../../fields.ts";
+import { labelOf, valueWriter } from "../../fields.ts";
 import { columnsOf, countKept, IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import { recordByName } from "../../records.ts";
 import {
@@ -453,11 +453,14 @@ function sumsOf(
   const digits = groups.map((rows) =>
     amount && each ? sumDigits(rows.map((row) => amount(each[row] ?? 0))) : String(rows.length),
   );
-  const format = value && formatOf(input.fields, value.name);
+  const write =
+    value === undefined
+      ? (count: string) => writeDigits(count, undefined, input.context.locale)
+      : amountWriter(input.fields, value, input.context);
   return {
     digits,
     places: exactColumn(digits, digits.length).values,
-    texts: digits.map((sum) => writeDigits(sum, format, input.context.locale)),
+    texts: digits.map(write),
   };
 }
 
@@ -508,20 +511,16 @@ function squares(
   const { groups: cells, sums } = drawnGroups(input, value, all, issues);
   const { places: amounts, texts } = sums;
   const extents = (column: VizColumn, cut: Cut, spans: readonly Span[]) => {
-    const write = valueWriter(fields, column, {
+    const label = labelOf(fields, column);
+    const written = amountWriter(fields, column, {
       locale: context.locale,
       timeZone: result.timeZone,
     });
-    const format = formatOf(fields, column.name);
-    const written = (digits: string) =>
-      carriedAsDigits(column)
-        ? writeDigits(digits, format, context.locale)
-        : write.amount(Number(digits));
     return category(
       spans.map((span) =>
         isOne(column, cut)
-          ? `${write.label}: ${written(span.from)}`
-          : `${write.label}: ${range(span, written)}`,
+          ? `${label}: ${written(span.from)}`
+          : `${label}: ${range(span, written)}`,
       ),
     );
   };
@@ -721,7 +720,10 @@ function hexagons(
       issues,
       value,
       rounded.reduce((count, { group }) => count + group.rows.length, 0),
-      rounded.map(({ group, at }) => `${named(group)}: ${sums.texts[at]}`),
+      rounded.map(({ group, at }) => ({
+        near: true,
+        words: () => `${named(group)}: ${sums.texts[at]}`,
+      })),
     );
   }
   return {

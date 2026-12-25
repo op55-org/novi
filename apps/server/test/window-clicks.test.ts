@@ -293,6 +293,39 @@ describe("a total of a grouped table or a pivot that reads on, followed to the r
     expect(shows(click("status"))).toContain("underlying");
     model.dispose();
   });
+
+  it("opens a total's orders under a limit where its groups name one group in full", async () => {
+    const status = { name: "status", expr: col("status") };
+    const query: StructuredQuery = {
+      ...world.table("orders"),
+      stages: [
+        {
+          breakouts: [status],
+          aggregations: [{ name: "large", expr: call("sum-if", [col("total"), large]) }],
+          orderBy: [{ by: { type: "output", name: "large" }, direction: "desc" }],
+          limit: 2,
+        },
+      ],
+    };
+    const { model, columns } = await tableOf(query, [{ field: "large", order: "descending" }]);
+    model.setQuery({
+      sort: [{ field: "large", order: "descending" }],
+      group: { by: ["status"], aggregate: [{ op: "sum", field: "large", as: "large" }] },
+    });
+    await until(() => model.rowCount === 2 && model.row(1).kind === "group");
+    for (const rowIndex of [0, 1]) {
+      const group = model.row(rowIndex);
+      if (group.kind !== "group") throw new Error("Not a group.");
+      const values = named(remoteCellClick(model, { rowIndex, column: "large" }, columns), columns);
+      expect(drills(query, values, metadata).map((drill) => drill.kind)).toContain("underlying");
+      const want = ids(
+        sample("SELECT id FROM orders WHERE status = ? AND total > 100", String(group.key[0])),
+      );
+      expect(want.length).toBeGreaterThan(0);
+      expect(await follow(query, values)).toEqual(want);
+    }
+    model.dispose();
+  });
 });
 
 describe("a table grouped by its setting, read through the window route", () => {

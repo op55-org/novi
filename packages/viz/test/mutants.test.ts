@@ -2050,8 +2050,45 @@ describe("arrows that do not go from the number before to the number after", () 
       segment(table(columns), { ...options, x: ["this_year", "last_year"] }),
     );
     expect(faultsOf(mutant, "change", revenueByYear(), {})).toEqual([
-      expect.stringMatching(/^7 tooltips say what no row is/),
+      "7 arrows are not drawn between the numbers they name",
+      "7 arrows are too short to show the way they point",
     ]);
+  });
+
+  it("fails where a change too small to see is drawn between its own ends", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "team", baseType: "string" },
+        ...["before", "after"].map((name) => ({
+          name,
+          baseType: "integer" as const,
+          kind: "aggregation" as const,
+        })),
+      ],
+      [
+        ["A", 4000, 4001],
+        ["B", 0, 9000],
+      ],
+    );
+    expect(faultsOf(await registry.load("change"), "change", result, {})).toEqual([]);
+    const mutant = await arrowsChanged((columns, options) =>
+      segment(table(columns), { ...options, x: ["before", "after"] }),
+    );
+    expect(faultsOf(mutant, "change", result, {})).toEqual([
+      "1 arrows are too short to show the way they point",
+    ]);
+  });
+
+  it("fails where an arrow is drawn further than its head takes to be seen", async () => {
+    const mutant = await arrowsChanged((columns, options) => {
+      const [, to = ""] = options.x as unknown as string[];
+      const past = Float64Array.from(columns[to] as Float64Array, (value) => value * 1.4);
+      const lengthened: Record<string, ColumnInput> = { ...columns, past };
+      return segment(table(lengthened), { ...options, x: ["last_year", "past"] });
+    });
+    expect(faultsOf(mutant, "change", revenueByYear(), {})).toContainEqual(
+      expect.stringMatching(/^\d+ arrows are not drawn between the numbers they name$/),
+    );
   });
 
   it("fails where they have no heads: nothing says which way they go", async () => {

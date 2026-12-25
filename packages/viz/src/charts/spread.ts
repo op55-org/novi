@@ -9,7 +9,7 @@ import { type ResultStats, statsOf } from "../stats.ts";
 import { shapeOf } from "../suitability.ts";
 import type { HercegTable } from "../table.ts";
 import { wordsOf } from "../words.ts";
-import { sayApproximate } from "./amounts.ts";
+import { type SaidAmount, sayApproximate } from "./amounts.ts";
 import { isFormatChosen, valueNames } from "./common.ts";
 
 /**
@@ -116,7 +116,7 @@ export function quartileRules(
   const write = (digits: string) => writeDigits(digits, format, input.context.locale);
   const drawn = new Set([...groups.values()].flat());
   const texts = new Map<number, string>();
-  const rounded: string[] = [];
+  const rounded: SaidAmount[] = [];
   let rows = 0;
   const say = wordsOf(input.context);
   const nameOf = valueNames(input.fields, group.name);
@@ -136,16 +136,18 @@ export function quartileRules(
     rows += held.length;
     const key = dictionary[code] ?? "";
     const [low, median, high] = quartiles.map(write);
-    rounded.push(
-      say("{group}: median {median}, quartiles {low} to {high}", {
-        group: nameOf(key),
-        median: median ?? "",
-        low: low ?? "",
-        high: high ?? "",
-      }),
-    );
+    rounded.push({
+      near: true,
+      words: () =>
+        say("{group}: median {median}, quartiles {low} to {high}", {
+          group: nameOf(key),
+          median: median ?? "",
+          low: low ?? "",
+          high: high ?? "",
+        }),
+    });
   }
-  if (rounded.length > 0) sayApproximate(issues, value, rows, rounded.slice(0, MOST_QUARTILES));
+  sayApproximate(issues, value, rows, rounded.slice(0, MOST_QUARTILES));
   if (texts.size === 0) return [];
   let mappings: readonly ValueMapping[] = [];
   for (const rule of input.fields) {

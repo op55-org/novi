@@ -75,11 +75,31 @@ const aCountry = (at) => (text) =>
   COUNTRIES.some((row) => text.includes(row[0]) && text.includes(number(row[at])));
 
 /**
+ * What a tap on the mark whose tooltip is `text` is on: its menu's first
+ * words, the action that leads to its rows, words of theirs, and words of
+ * another mark's rows.
+ */
+const tapped = (rows, { menu, action, shows = ([name]) => name }) => {
+  return (text) => {
+    const row = rows.find((each) => text.includes(shows(each)));
+    const other = rows.find((each) => each !== row && shows(each) !== shows(row ?? each));
+    assert.ok(row && other, `"${text}" names no row`);
+    return { menu: menu(row), action, shows: shows(row), hides: shows(other) };
+  };
+};
+const tappedDay = tapped(DAYS, {
+  menu: ([, count]) => `Sum of Orders is ${number(count)}`,
+  action: "See these Days",
+  shows: ([iso]) => dayOf(iso),
+});
+
+/**
  * The six: the question that holds each, the chart type to choose, words of
  * its description and of its drawing, the setting to change and what then
  * reads otherwise, and whether a tooltip or an announcement names a row.
  * `rows` is how many rows its answer has, and `each` how many of them one
- * thing drawn stands for; `lines` are the rows a line each is drawn for.
+ * thing drawn stands for; `lines` are the rows a line each is drawn for,
+ * and `tapped` what a tap on a mark leads to, by its tooltip.
  */
 const CHARTS = [
   {
@@ -99,6 +119,7 @@ const CHARTS = [
       ],
     },
     names: aDay,
+    tapped: tappedDay,
     table: ["Day", "Sum of Orders", "Jan 1, 2025"],
   },
   {
@@ -115,6 +136,7 @@ const CHARTS = [
       loses: ["Mon"],
     },
     names: aDay,
+    tapped: tappedDay,
     table: ["Day", "Sum of Orders", "Jan 1, 2025"],
   },
   {
@@ -138,6 +160,7 @@ const CHARTS = [
         [task, team, dayOf(start), dayOf(end)].every((word) => text.includes(word)),
       ),
     before: aPiece,
+    tapped: tapped(WORK, { menu: ([task]) => `Task is ${task}`, action: "See these Work" }),
     table: ["Task", "Starts on", "Wireframes", "Mar 24, 2025"],
   },
   {
@@ -152,6 +175,7 @@ const CHARTS = [
     after: { first: "Bergen", last: "Aarhus" },
     names: aChange(SHOPS),
     lines: SHOPS,
+    tapped: tapped(SHOPS, { menu: ([shop]) => `Shop is ${shop}`, action: "See these Shops" }),
     table: ["Shop", "Last year", "Bergen", "41,000"],
   },
   {
@@ -175,6 +199,10 @@ const CHARTS = [
     names: aChange(CATEGORIES.map(([name, before, after]) => [name, after, before])),
     before: aChange(CATEGORIES),
     lines: CATEGORIES,
+    tapped: tapped(CATEGORIES, {
+      menu: ([category]) => `Category is ${category}`,
+      action: "See these Sales",
+    }),
     table: ["Category", "Year", "Books", "48,000"],
   },
   {
@@ -197,6 +225,10 @@ const CHARTS = [
     },
     names: aCountry(2),
     before: aCountry(1),
+    tapped: tapped(COUNTRIES, {
+      menu: ([country]) => `Country is ${country}`,
+      action: "See these Exports",
+    }),
     table: ["Country", "Sum of Revenue", "Atlantis"],
   },
 ];
@@ -342,22 +374,23 @@ const tooltip = (figure) =>
       .filter((text) => text !== "")
       .join("\n"),
   );
-/** Moves the pointer over the chart until its tooltip names a row; the last words it showed. */
+/**
+ * Moves the pointer over the chart until its tooltip names a row; the last
+ * words it showed, and where on the chart the pointer then is.
+ */
 async function hover(page, figure, names) {
   const box = await figure.boundingBox();
   assert.ok(box);
   let last = "";
   for (let down = 1; down < 24; down++) {
     for (let across = 1; across < 24; across++) {
-      await page.mouse.move(
-        box.x + (box.width * across) / 24,
-        box.y + (box.height * ((down * 7) % 24)) / 24,
-      );
+      const at = { x: (box.width * across) / 24, y: (box.height * ((down * 7) % 24)) / 24 };
+      await page.mouse.move(box.x + at.x, box.y + at.y);
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
       const words = await tooltip(figure);
       if (words === "") continue;
       last = words;
-      if (names(words)) return { found: true, words };
+      if (names(words)) return { found: true, words, at };
     }
   }
   return { found: false, words: last };
@@ -404,52 +437,92 @@ async function press(page, figure, key, before) {
   return (await told()).trim();
 }
 
-/**
- * That a tap on something drawn opens its menu and leaves it open: the
- * browser sends a mouse's press and click after the finger lifts, which
- * must neither close it nor choose from it. Taps over the chart until one
- * does; the words of the menu, empty where none stayed.
- */
-async function tap(page, figure) {
+/** Longer than the browser waits to send the mouse's press and click that follow a finger. */
+const AFTER_TOUCH = 400;
+
+/** A mark of a chart a phone shows: where on it, and its words, read by a pointer that then leaves. */
+async function markOf(page, figure, names) {
+  await figure.scrollIntoViewIfNeeded();
+  const { found, words, at } = await hover(page, figure, names);
+  await page.mouse.move(1, 1);
+  assert.ok(found && at, `"${words}" names no row to touch`);
+  return { at, words };
+}
+
+/** Where a place on a chart is in the window now; it must be the chart's own there. */
+async function placeOf(figure, at) {
   await figure.scrollIntoViewIfNeeded();
   const box = await figure.boundingBox();
   assert.ok(box);
-  const menu = page.getByRole("menu", { name: "Explore this value" });
-  for (let down = 1; down < 12; down++) {
-    for (let across = 1; across < 8; across++) {
-      await page.touchscreen.tap(
-        box.x + (box.width * across) / 8,
-        box.y + (box.height * ((down * 5) % 12)) / 12,
-      );
-      // Longer than the browser waits to send what follows a tap.
-      await page.waitForTimeout(400);
-      if ((await menu.count()) > 0) return (await menu.textContent()) ?? "";
-    }
-  }
-  return "";
+  const place = { x: box.x + at.x, y: box.y + at.y };
+  const own = await figure.evaluate(
+    (element, { x, y }) => element.contains(document.elementFromPoint(x, y)),
+    place,
+  );
+  assert.ok(own, `the chart is not what lies at ${Math.round(place.x)}, ${Math.round(place.y)}`);
+  return place;
 }
 
 /**
- * How far a finger drawn 120 pixels over a chart moves the page: up, or
- * down where the page ends under the chart. Nothing either way where the
- * chart keeps the finger to itself.
+ * That a tap on a mark opens its menu and leaves it open, twice: the
+ * browser sends a mouse's press and click after the finger lifts, which
+ * must neither close it nor choose from it. A tap beside it closes it, and
+ * its action leads to the mark's rows and no others.
  */
-async function swipe(page, figure) {
+async function tapTwice(page, chart, where) {
+  const area = page.locator(".question-result").first();
+  const figure = await figureIn(area);
+  const { at, words } = await markOf(page, figure, chart.names);
+  const wanted = chart.tapped(words);
+  const menu = page.getByRole("menu", { name: "Explore this value" });
+  const tap = async (which) => {
+    const { x, y } = await placeOf(figure, at);
+    await page.touchscreen.tap(x, y);
+    await page.waitForTimeout(AFTER_TOUCH);
+    const says = (await menu.count()) > 0 ? ((await menu.textContent()) ?? "") : "";
+    console.log(`  ${which} tap on ${JSON.stringify(words)}: ${JSON.stringify(says)}`);
+    assert.ok(says !== "", `the ${which} tap leaves no menu open`);
+    holds(`${where}, the ${which} tap's menu`, says, [wanted.menu, wanted.action]);
+    await inWindow(page, where);
+  };
+  await tap("first");
+  await shot(page, `phone-tapped-${chart.key.toLowerCase()}`);
+  const over = await menu.boundingBox();
+  assert.ok(over && over.x > 6, "the menu leaves no margin beside it");
+  await page.touchscreen.tap(3, over.y + over.height / 2);
+  await page.waitForTimeout(AFTER_TOUCH);
+  assert.equal(await menu.count(), 0, "a tap beside the menu leaves it open");
+  await tap("second");
+  await menu.getByRole("menuitem", { name: wanted.action, exact: true }).tap();
+  const rows = page.locator(".question-result").getByRole("grid").first();
+  await rows.getByText(wanted.shows, { exact: true }).first().waitFor();
+  holds(`${where}, its rows`, (await rows.textContent()) ?? "", [wanted.shows], [wanted.hides]);
+}
+
+/**
+ * How far a finger drawn 120 pixels from a mark moves the page: up, or down
+ * where the page ends under the chart. Nothing either way where the chart
+ * keeps the finger to itself; and a finger drawn chooses nothing, so no
+ * menu opens.
+ */
+async function swipe(page, figure, names, where) {
+  const { at } = await markOf(page, figure, names);
   const session = await page.context().newCDPSession(page);
   let moved = 0;
   for (const yDistance of [-120, 120]) {
-    await figure.scrollIntoViewIfNeeded();
-    const box = await figure.boundingBox();
-    assert.ok(box);
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
+    const { x, y } = await placeOf(figure, at);
+    const before = (await figure.boundingBox())?.y ?? 0;
     await session.send("Input.synthesizeScrollGesture", {
       x,
       y,
       yDistance,
       gestureSourceType: "touch",
     });
-    moved = Math.max(moved, Math.abs(((await figure.boundingBox())?.y ?? box.y) - box.y));
+    await page.waitForTimeout(AFTER_TOUCH);
+    moved = Math.max(moved, Math.abs(((await figure.boundingBox())?.y ?? before) - before));
+    if ((await page.getByRole("menu", { name: "Explore this value" }).count()) > 0) {
+      fault(where, "a finger drawn from a mark opens its menu");
+    }
     if (moved > 60) break;
   }
   await session.detach();
@@ -634,7 +707,7 @@ async function walkBoard(page, size) {
       );
       if (size === "phone") {
         await shot(page, `phone-${chart.key.toLowerCase()}`);
-        const moved = await swipe(page, figure);
+        const moved = await swipe(page, figure, chart.names, where);
         console.log(`  swiped: the page moved ${Math.round(moved)} pixels`);
         if (moved < 60) fault(where, `a finger over it moves the page ${moved} pixels of 120`);
         return;
@@ -716,11 +789,7 @@ try {
       const area = phone.page.locator(".question-result").first();
       await checkCard(`${chart.title}, phone`, chart, await figureIn(area));
       await shot(phone.page, `phone-question-${chart.key.toLowerCase()}`);
-      const menu = await tap(phone.page, await figureIn(area));
-      console.log(`  tapped: ${JSON.stringify(menu)}`);
-      if (menu === "") fault(`${chart.title}, tapped`, "no menu stays open");
-      else await inWindow(phone.page, `${chart.title}, tapped`);
-      await shot(phone.page, `phone-tapped-${chart.key.toLowerCase()}`);
+      await tapTwice(phone.page, chart, `${chart.title}, tapped`);
     });
   }
   await walkBoard(phone.page, "phone");

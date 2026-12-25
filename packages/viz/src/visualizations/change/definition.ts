@@ -5,6 +5,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { ownValue } from "../../records.ts";
 import { type ResultStats, statsOf } from "../../stats.ts";
 import {
   comparedBy,
@@ -26,6 +27,9 @@ export const JUST_TWO =
 /** Why no arrow can be drawn between two values no name has a number at both of. */
 const NO_PAIR =
   "Needs a name with a number at both of the two values compared; none here has both.";
+
+/** Why no arrow can be drawn between two numbers no row holds both of. */
+const NO_ROW = "Needs a row that holds both numbers compared; none here has both.";
 
 /** Words that name the number before and the number after, in a column's names or a grouping's values. */
 const BEFORES = new Set(
@@ -51,29 +55,37 @@ export interface Ends {
   to: VizColumn;
   /** What says they go together: their names, that both hold one kind of number, or their order alone. */
   by: "names" | "kind" | "order";
+  /** Whether some row holds both, so an arrow can be drawn; so taken where no rows were read. */
+  meet: boolean;
 }
 
 /**
  * The numbers named for a before and an after, where the result has one of
  * each; otherwise its first two of one kind (two amounts of money, two
- * counts), else its first two.
+ * counts), else its first two: of those that some row holds together, where
+ * any are.
  */
-export function endsOf(columns: readonly VizColumn[]): Ends | undefined {
+export function endsOf(columns: readonly VizColumn[], stats: ResultStats): Ends | undefined {
   const numbers = columns.filter(isMeasure);
   const named = (end: "before" | "after") =>
-    numbers.find((one) => saysEnd([one.name, one.displayName]) === end);
-  const [from, to] = [named("before"), named("after")];
-  if (from !== undefined && to !== undefined) return { from, to, by: "names" };
-  for (const [index, first] of numbers.entries()) {
-    const second = numbers
-      .slice(index + 1)
-      .find((one) => one.semanticType === first.semanticType && one.baseType === first.baseType);
-    if (second !== undefined) return { from: first, to: second, by: "kind" };
-  }
-  const [first, second] = numbers;
-  return first === undefined || second === undefined
-    ? undefined
-    : { from: first, to: second, by: "order" };
+    numbers.filter((one) => saysEnd([one.name, one.displayName]) === end);
+  const meet = (from: VizColumn, to: VizColumn) =>
+    stats.together === undefined ||
+    (ownValue(stats.together, from.name)?.includes(to.name) ?? false);
+  const after = named("after");
+  const all = numbers.flatMap((from, index) =>
+    numbers.slice(index + 1).map((to) => ({ from, to })),
+  );
+  const ranked = [
+    ...named("before").flatMap((from) => after.map((to) => ({ from, to, by: "names" as const }))),
+    ...all
+      .filter(
+        ({ from, to }) => from.semanticType === to.semanticType && from.baseType === to.baseType,
+      )
+      .map((pair) => ({ ...pair, by: "kind" as const })),
+    ...all.map((pair) => ({ ...pair, by: "order" as const })),
+  ].map((pair) => ({ ...pair, meet: meet(pair.from, pair.to) }));
+  return ranked.find((pair) => pair.meet) ?? ranked[0];
 }
 
 /** The grouping that names the arrows, and the one whose two values they go between. */
@@ -145,7 +157,7 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
     const score = isPeriod(pair.split, stats) ? SCORES.names : SCORES.kind;
     return fit(isTemporal(pair.name) ? Math.min(OVER_TIME, score) : score);
   }
-  const ends = endsOf(columns);
+  const ends = endsOf(columns, stats);
   if (ends === undefined) {
     return misfit(
       "Needs two numbers to compare, such as last year's and this year's, or a second grouping of two values.",
@@ -155,6 +167,7 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const empty = [ends.from, ends.to].find((end) => statsOf(stats, end.name).missing === 1);
   if (empty !== undefined)
     return misfit("Needs two numbers to compare: one of the two holds none.");
+  if (!ends.meet) return misfit(NO_ROW);
   return fit(isTemporal(name) ? Math.min(OVER_TIME, SCORES[ends.by]) : SCORES[ends.by]);
 }
 

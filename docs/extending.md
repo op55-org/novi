@@ -395,6 +395,8 @@ which rows of the result each row of its table is drawn from:
 
 The click then names the groups themselves (`ClickedValue.of`), and the
 query library keeps the drill to them, under the measure's own condition.
+In a question of rows, which has no groups, it lists its rows' numbers where
+the mark leaves out other rows of the same name.
 
 A mark that hands Herceg a second table of its own (a network's things,
 beside its links) reads a click on that one as on a mark of its own:

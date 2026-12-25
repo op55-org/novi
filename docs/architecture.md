@@ -1237,7 +1237,7 @@ every edit on generated queries broken in each of these ways.
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
 | `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a target, it checks the actions `drills` offers for the clicked values with the current metadata. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
-| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. A click on a number opens the rows that number counts, and no others: its groups', under the condition of its own ("sum where"), read from the question however many stages later the number stands. Its groups are those the click's values name; or, for a number of several groups or of part of what those values name, those it lists (`ClickedValue.of`), named one by one, up to 100 of them, periods that follow each other as one; or every group holding those values (`whole`), where the question shows every group it makes (no limit, no later filter or join). Where a click does not say which rows its number counts, no drill is offered for them. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to the groups clicked, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone; several such buckets, brushed or drawn as one day, from the first to the last), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. A click on a number opens the rows that number counts, and no others: its groups', under the condition of its own ("sum where"), read from the question however many stages later the number stands. Its groups are those the click's values name; or, for a number of several groups or of part of what those values name, those it lists (`ClickedValue.of`), named one by one, up to 100 of them, periods that follow each other as one; or every group holding those values (`whole`), where the question shows every group it makes (no limit, no later filter or join). Where a click does not say which rows its number counts, no drill is offered for them. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to the groups clicked, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone; several such buckets, brushed or drawn as one day, from the first to the last), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), any value of rows a limit chose, or a part whose chart leaves out other rows holding the same values (a slice draws no amount below zero): the click then lists the numbers of its own rows (`of`), and the drill keeps to those numbers too. It is offered only where none of the rows left out holds one of them and the database returned every row; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). One warning exists,
@@ -4759,7 +4759,7 @@ says how.
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
 | `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
-| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal). |
+| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal) and the amounts Herceg's own sentences are only near (`said`). |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
@@ -5073,18 +5073,28 @@ says how.
   in a format of many decimals) is written from its digits
   (`charts/amounts.ts`, `grid-sums.ts`).
   Two numbers on one axis, a before and an after, are placed together, so
-  equal ones stand at one place and a larger one further on.
+  equal ones stand at one place and a larger one further on. An arrow
+  whose number changed is drawn past its end where its head would not be
+  seen (`seenEnds`), so every change shows its direction at any size; its
+  tooltip reads the numbers, and only one that stayed is a dot.
   A waterfall carries exact balances. Category order, stacked extents and
   the choice of slices to gather use the amounts. A normalized stack
   shows the raw value and flags its native share as approximate when
   the value travels as digits. A slice, single-level
   tree, stage, spoke or heatmap cell can carry its exact sum as a field
-  of one row, with the positions of the rows it stands for. A layout's
-  native labels and description read doubles, as do tooltips for trees
-  of several levels and flows, whose nodes can span several rows.
-  A notice names the approximation and gives up to six amounts from
-  the original values. A default native amount bears “≈” where the
-  layout rounds. The reading tests reckon sums from the input rows in
+  of one row, with the positions of the rows it stands for.
+  Every amount a chart says is written by one function (`amountWriter`):
+  titles, labels, the description, the keyboard's words, notices and
+  pictures say one sum one way. Where Herceg writes an amount itself it
+  has only the double: a layout's native labels and description, tooltips
+  for trees of several levels and flows, whose nodes can span several
+  rows, a histogram's bins, a waterfall's opening and closing and the ends
+  of arrows in its description, and the place the keyboard says an arrow
+  starts at. There the amount bears “≈” in the default format, and the
+  original values stand beside it, up to six, those that read otherwise
+  first, the whole among them where the chart says one: in a notice, or in
+  the description alone (`ChartDrawing.said`) where nothing drawn is
+  approximate. The reading tests reckon sums from the input rows in
   whole units of their finest decimal place (`test/numbers.ts`).
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
@@ -5275,18 +5285,20 @@ far.
 | Part | Is |
 | --- | --- |
 | Names | A grouping, a line for each value, in the result's order or by the change, the largest rise or fall first. A name longer than three tenths of the drawing's width is shortened. |
-| Before, after: two numbers | In a result of one grouping. Unless chosen, the two whose names say so ("Last year", "This year"; "Plan", "Actual"), else the first two of one kind, else the first two. |
+| Before, after: two numbers | In a result of one grouping. Unless chosen, the two whose names say so ("Last year", "This year"; "Plan", "Actual"), else the first two of one kind, else the first two: of those that some row holds both of, where any do. |
 | Before, after: one number | In a result of two groupings, one of just two values ("revenue by category and year"): the number at each. The earlier time or the lesser value is before, unless the values' words say otherwise; a person may swap them. With one value the chart says which is left, with more than two that it needs two. The axis' title and the swap a person sets belong to the columns compared and are stored with them, so a filter that takes a side away never turns them to another comparison. |
 | Left out | A row with no number, or with no value of the two, and a name's row with no other to compare with: each counted. |
-| Colors | A rise and a fall take the colors of a waterfall's, which a person may set. A number that stayed is a gray dot. An arrow points the way its color says, so there is no legend. |
+| Colors | A rise and a fall take the colors of a waterfall's, which a person may set. A number that stayed is a gray dot, and no other is: a change too small to see is drawn as long as its arrowhead. An arrow points the way its color says, so there is no legend. |
 | The change | Is worked out from the digits of both numbers, orders the names, and is written in the tooltip as the number after is, a rise with a plus sign. |
 | The axis | Runs over the numbers, its ends rounded to ticks. It need not start at zero: an arrow's length is a difference, not an amount. Its title names both ends, in the arrows' direction ("Revenue: 2025 to 2026"), on a phone too, in words an emailed picture's fonts can write. |
 | Room | A line is at least 13 pixels high, so every arrow is named. The names past those that fit are left out and counted, the last of the order chosen. |
 | A click | Stands for its name and the number after; of an arrow between two rows, for both, by their name. |
 
 It is offered where a result has a grouping with a row for each value and
-two numbers, or a number and a second grouping of two values that some
-name has a number at both of (`ResultStats.pairs`); best where the numbers' names say before and after, or the two values are periods.
+two numbers that some row holds both of (`ResultStats.together`), or a
+number and a second grouping of two values that some name has a number at
+both of (`ResultStats.pairs`); best where the numbers' names say before
+and after, or the two values are periods.
 It is never chosen of itself: two numbers of a row need not measure the
 same thing, and two values need not be a before and an after.
 

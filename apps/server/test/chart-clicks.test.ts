@@ -13,6 +13,7 @@ import {
   SQLITE_FUNCTIONS,
   type StructuredQuery,
   valueAt,
+  viewGroups,
 } from "@novi/core";
 import { drills, resolve } from "@novi/query";
 import { compile, sqlite } from "@novi/sql";
@@ -23,13 +24,17 @@ import {
   createVisualizationRegistry,
   type Drawing,
   drawVisualization,
+  gridGroupClick,
+  gridModelOptions,
   isEmptyKey,
   resultStats,
   type StoredSettings,
+  toHercegTable,
   type VizContext,
 } from "@novi/viz";
 import { makeResult } from "@novi/viz/fixtures";
 import { type ItemTarget, referenceOf, renderToSVG } from "herceg";
+import { createGridModel } from "herceg/grid";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -588,9 +593,11 @@ function chartClicks(
       const interval = reference?.find(
         (part): part is [number, number] => Array.isArray(part) && part.length === 2,
       );
-      // Herceg names no groups of a point: it is a row of its table (its
+      // A Sankey's node is of the flows in and out of it: Herceg says no groups of it, so it opens nothing.
+      const node = shape?.type === "sankey" && "kind" in item && item.kind === "node";
+      // Nor does it name any of a point, which is a row of its table (its
       // guide, "What a clicked item stands for").
-      for (const field of shape?.type === "point" ? [] : info.dimensions) {
+      for (const field of node || shape?.type === "point" ? [] : info.dimensions) {
         if (interval !== undefined && spec(drawing, id)?.type === "histogram") {
           const last = Math.max(
             ...items
@@ -632,8 +639,9 @@ function chartClicks(
         (group): group is { field: string; from: number; to: number; closed: boolean } =>
           group !== null && typeof group === "object" && "from" in group,
       );
-      const rows =
-        shape?.type === "gauge"
+      const rows = node
+        ? []
+        : shape?.type === "gauge"
           ? result.rowCount > 0
             ? [0]
             : []
@@ -851,8 +859,8 @@ function clicksOf(
 /**
  * The rows a click selects: those of the drill that shows them; none where
  * it offers none. In a question of rows, a click of one value (a box, a
- * node) is said by its first filter, the rows holding the value: its
- * number, which may leave some of them out, opens none by itself.
+ * node) whose number is of every row holding it is said by its first
+ * filter, the rows holding the value.
  */
 function follow(query: StructuredQuery, values: readonly ClickedValue[]): number[] | undefined {
   if (values.length === 0) return [];
@@ -1213,6 +1221,124 @@ const byBins = QUESTIONS[7]?.query ?? question({});
 const rows = QUESTIONS[8]?.query ?? question({});
 const firstFive = QUESTIONS[9]?.query ?? question({});
 
+describe("a click on a grouped table's group, followed to the rows it selects", () => {
+  /** Each group's row of a question's table grouped by some columns, clicked on its name and its totals. */
+  async function groupClicks(
+    { query, where }: Pick<Question, "query" | "where">,
+    by: readonly string[],
+  ): Promise<Clicked[]> {
+    const { result } = run(query);
+    const sources = sourcesOf(query, result);
+    const { drawing } = await drawVisualization(
+      registry,
+      result,
+      { type: "table", settings: { groupBy: [...by], totals: true } },
+      CONTEXT,
+    );
+    if (drawing.kind !== "grid") throw new Error("not a table");
+    const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
+    model.expandAll();
+    const all = Array.from({ length: result.rowCount }, (_, row) => row);
+    const breakouts = query.stages[0]?.breakouts ?? [];
+    const out: Clicked[] = [];
+    for (let rowIndex = 0; rowIndex < model.rowCount; rowIndex++) {
+      const shown = model.row(rowIndex);
+      if (shown.kind !== "group") continue;
+      // The rows below a group say what it is of: the grid's own reading of it.
+      const names = by.slice(0, shown.key.length);
+      const own = all.filter((row) =>
+        names.every((name, level) => alike(valueIn(result, name, row), shown.key[level] ?? null)),
+      );
+      expect(own).toHaveLength(shown.rows);
+      const what = `the group ${names.map((name, level) => `${name} ${String(shown.key[level])}`).join(", ")}`;
+      const values = (column: string) => {
+        const click = gridGroupClick(model, { rowIndex, column }, result);
+        if (click === undefined) throw new Error(`${what} takes no click`);
+        return clickedValues(click, { drawing, result });
+      };
+      // A name is every row's that holds it: a number says which of them the question kept.
+      const named = ROWS.filter((source) =>
+        names.every((name) => {
+          const breakout = breakouts.find((each) => each.name === name);
+          return (
+            breakout !== undefined &&
+            alike(groupingOf(breakout.expr, source), valueIn(result, name, own[0] ?? -1))
+          );
+        }),
+      );
+      out.push({
+        what,
+        values: values(names.at(-1) ?? ""),
+        want: named.map(({ id }) => id),
+        apart: [],
+      });
+      const kept = own.flatMap(sources).sort((a, b) => a - b);
+      const counted = kept.filter(
+        (id) =>
+          where === undefined ||
+          ROWS.some((row) => row.id === id && row[where.column] === where.value),
+      );
+      for (const column of result.columns) {
+        if (column.kind !== "aggregation") continue;
+        out.push({
+          what: `the total ${column.name} of ${what}`,
+          values: values(column.name),
+          want: counted,
+          apart: [],
+        });
+      }
+    }
+    return out;
+  }
+
+  /** What the clicks that select other rows than they stand for select. */
+  const astray = (query: StructuredQuery, clicks: readonly Clicked[]): string[] =>
+    clicks.flatMap(({ what, values, want }) => {
+      const these = drills(query, values, metadata, { timeZone: "UTC" }).find(
+        (drill) => drill.kind === "underlying",
+      );
+      const got = these?.query && selected(these.query);
+      return JSON.stringify(got) === JSON.stringify(want)
+        ? []
+        : [
+            `${what}: selects ${JSON.stringify(got ?? "nothing")}, stands for ${JSON.stringify(want)}`,
+          ];
+    });
+
+  for (const question of QUESTIONS) {
+    const breakouts = (question.query.stages[0]?.breakouts ?? []).map(({ name }) => name);
+    const { result } = run(question.query);
+    // A table groups by the columns whose groups are their values.
+    const groups = breakouts.filter((name) =>
+      result.columns.some((column) => column.name === name && viewGroups(column)),
+    );
+    if (groups.length === 0) continue;
+    it(`${question.name}: by each grouping, and by all of them`, async () => {
+      const wrong: string[] = [];
+      for (const by of [...groups.map((name) => [name]), ...(groups.length > 1 ? [groups] : [])]) {
+        const clicks = await groupClicks(question, by);
+        expect(clicks.length).toBeGreaterThan(0);
+        wrong.push(...astray(question.query, clicks).map((each) => `by ${by.join(", ")}: ${each}`));
+      }
+      expect(wrong).toEqual([]);
+    });
+  }
+
+  it("splits a total under a limit into the rows it counts, and no others", async () => {
+    // Paris's Retail is left out: its total is of its Corporate row alone.
+    const { query } = QUESTIONS.find(({ name }) => name.startsWith("the five largest")) ?? {};
+    if (query === undefined) throw new Error("no such question");
+    const clicks = await groupClicks({ query }, ["name"]);
+    const total = clicks.find(({ what }) => what === "the total amount of the group name Paris");
+    expect(total?.want).toEqual([5]);
+    const splits = drills(query, total?.values ?? [], metadata, { timeZone: "UTC" }).flatMap(
+      (drill) => (drill.kind === "breakout" ? (drill.options ?? []) : []),
+    );
+    expect(splits.length).toBeGreaterThan(0);
+    for (const split of splits) expect(rowsOfGroups(split.query)).toBe(1);
+  });
+});
+
 describe("the clicks at the edges", () => {
   it("a map point selects its own row with a grouping the map does not show", async () => {
     const query = question({
@@ -1283,6 +1409,27 @@ describe("the clicks at the edges", () => {
       for (const day of days) expect(day.got).toEqual(day.want);
     }
   });
+
+  // Retail's rows are of 0, -2, 4, and 7: no size draws -2, and a slice leaves out 0 too.
+  const seven = { filters: [call("!=", [col("id"), lit(5)])] };
+  const chosen = { ...seven, orderBy: [{ by: col("id"), direction: "asc" as const }], limit: 7 };
+  const parts: [string, StoredSettings, number[]][] = [
+    ["pie", { dimension: "region" }, [6, 8]],
+    ["treemap", { path: ["region"] }, [1, 6, 8]],
+    ["sunburst", { path: ["region"] }, [1, 6, 8]],
+  ];
+  for (const [type, settings, retail] of parts) {
+    for (const [name, query] of Object.entries({
+      "rows a limit chose": question(chosen),
+      rows: question(seven),
+    })) {
+      it(`${type} of ${name}: a part opens the rows it adds, and none it leaves out`, async () => {
+        const clicks = await followed(query, type, { ...settings, value: "amount" });
+        expect(clicks.map(({ want }) => want).sort()).toEqual([retail, [2, 3, 7]].sort());
+        for (const click of clicks) expect(click.got).toEqual(click.want);
+      });
+    }
+  }
 
   it("a waterfall's added total stands for no row, and names none", async () => {
     const clicks = await followed(byName, "waterfall", { closing: "added" });

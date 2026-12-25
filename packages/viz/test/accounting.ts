@@ -48,8 +48,21 @@ export const fieldOf = (spec: Spec, key: string): string | undefined => {
   return undefined;
 };
 
-/** The fields a spec's channel reads: one, or a list. */
+/**
+ * The fields a spec's channel is of: those it is drawn at, but for a
+ * segment along x the two ends its tooltip names first, which an arrow too
+ * short to be seen is drawn past (`segmentFaults` holds how far).
+ */
 export const fieldsOf = (spec: Spec, key: string): string[] => {
+  const drawn = placesOf(spec, key);
+  if (spec.type !== "segment" || key !== "x" || drawn.length !== 2) return drawn;
+  const tooltip = spec.tooltip as { fields?: readonly unknown[] } | undefined;
+  const said = (tooltip?.fields ?? []).slice(0, 2);
+  return said.length === 2 && said.every((field) => typeof field === "string") ? said : drawn;
+};
+
+/** The fields a spec's channel is drawn at: one, or a list. */
+export const placesOf = (spec: Spec, key: string): string[] => {
   const value = spec[key];
   if (Array.isArray(value))
     return value.filter((entry): entry is string => typeof entry === "string");

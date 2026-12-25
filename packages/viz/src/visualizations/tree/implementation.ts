@@ -10,6 +10,7 @@ import {
   table,
   text,
 } from "herceg";
+import { amountWriter } from "../../charts/amounts.ts";
 import {
   baseOptions,
   isSmall,
@@ -28,7 +29,7 @@ import { colorScale, emptyColor } from "../../colors.ts";
 import { columnNamed } from "../../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
 import { amountsOf, compareDigits, exactColumn, sumDigits, writeDigits } from "../../exact.ts";
-import { formatOf, labelOf } from "../../fields.ts";
+import { labelOf } from "../../fields.ts";
 import { IssueList, rowsMeeting } from "../../issues.ts";
 import { ownValue, recordByName } from "../../records.ts";
 import {
@@ -238,9 +239,12 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
       branches.map((branch) => branch.total),
       branches.length,
     ).values;
-    const format = value ? formatOf(fields, value.name) : undefined;
     const amountName = value ? labelOf(fields, value) : say("Rows");
-    const written = (branch: Branch) => writeDigits(branch.total, format, context.locale);
+    const write =
+      value === undefined
+        ? (count: string) => writeDigits(count, undefined, context.locale)
+        : amountWriter(fields, value, context);
+    const written = (branch: Branch) => write(branch.total);
     const size = value?.name ?? ROWS;
     const data = recordByName<ColumnInput>([
       [DEPTH, Float64Array.from(branches, (branch) => branch.depth)],

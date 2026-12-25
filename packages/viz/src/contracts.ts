@@ -385,6 +385,11 @@ export interface ChartDrawing {
    */
   lines?: readonly DrawnLine[] | undefined;
   /**
+   * A sentence its description adds: the amounts that the sentences Herceg
+   * writes read off the places drawn, in their digits (`nearPlaces`).
+   */
+  said?: string | undefined;
+  /**
    * What became of settings that only drawing decides (a goal's measure
    * the chart does not draw), in English as `resolve` gives its issues:
    * the page, the panel, and exports say them as they say those.
