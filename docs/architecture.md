@@ -1344,11 +1344,17 @@ standard deviation, variance, and the `-if` and share forms) counts rows
 or reads a column that is not the join's own; minimum, maximum, and
 distinct counts are not. A summary whose aggregate the library cannot
 place (one a plugin adds) is not named, and the warning says other
-summaries may be changed too. A join matches at most one row when its
-condition equates the joined table's single-column primary key (or a
-saved question's one grouping) with something; joins through foreign
-keys always do. The answer is what SQL says; the page shows the warning
-where the library puts it, on the join, and adds none of its own.
+summaries may be changed too. A join is taken to match at most one row
+when its condition equates the joined table's single-column primary key
+(or a saved question's one grouping) with something. A lookup through a
+foreign key matches one row for each row of its target that holds the
+value: at most one where the target holds each value once, as a key's
+target is meant to. Novi does not check that it does, and gives no
+warning for a lookup. A target with two rows for one code repeats each
+row that has the code, or counts it twice in a summary (see [The
+compiler](#the-compiler)). The answer is what SQL says; the page shows
+the warning where the library puts it, on the join, and adds none of its
+own.
 
 Metadata reaches the library through a synchronous `MetadataProvider`:
 the server builds one from its database, the web app from the metadata
