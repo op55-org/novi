@@ -924,8 +924,9 @@ async function syncHeld(
   try {
     marks = await copy.marks();
     declaration = { ...(await copy.finish()), release: RELEASE };
-    // Its last statements and the log folded into it can grow it past what its batches left.
-    checkSize((await stat(join(work.folder, ours.file))).size, limitBytes);
+    // Its last statements and the log folded into it can grow it past what its batches left. One
+    // that is gone was tidied away after this sync lost its claim, which the publication finds.
+    checkSize(await fileBytes(join(work.folder, ours.file)), limitBytes);
   } catch (error) {
     await unwatch();
     throw new SyncFailure({ error, discard: discards(error) });
@@ -1297,15 +1298,19 @@ async function copyLimitBytes(services: Services, datasourceId: string): Promise
   return (row?.limit ?? DEFAULT_COPY_LIMIT_GB) * 1024 ** 3;
 }
 
+/** A file's bytes; none for one that is not there. */
+const fileBytes = async (path: string): Promise<number> =>
+  (await stat(path).catch(() => null))?.size ?? 0;
+
 /** Bytes a working copy takes: its file, its log, and its temporary folder's files. */
 async function workingBytes(folder: string, file: string): Promise<number> {
   let total = 0;
   for (const path of [join(folder, file), join(folder, `${file}.wal`)]) {
-    total += (await stat(path).catch(() => null))?.size ?? 0;
+    total += await fileBytes(path);
   }
   const temporary = join(folder, `${file}.tmp`);
   for (const entry of await readdir(temporary).catch(() => [] as string[])) {
-    total += (await stat(join(temporary, entry)).catch(() => null))?.size ?? 0;
+    total += await fileBytes(join(temporary, entry));
   }
   return total;
 }
