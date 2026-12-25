@@ -200,7 +200,7 @@ describe("a saved question that leaves its unit to Novi", () => {
         expect(await stored(id)).toEqual(before);
       }
       const [revision] = await db.select().from(revisions).where(eq(revisions.entityId, id));
-      expect((revision?.snapshot as { resultColumns: unknown }).resultColumns).toEqual(before);
+      expect(revision?.snapshot).toHaveProperty("resultColumns", before);
     }
   });
 
