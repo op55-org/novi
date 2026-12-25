@@ -57,6 +57,8 @@ export interface SaveDialogProps {
   collectionId: string | null;
   /** "Save" for a new question, "Save as new" for a copy of a saved one. */
   title: string;
+  /** For a copy: the saved question, and the revision of it that the draft was started from. */
+  copyOf?: { id: string; revision: number } | undefined;
   /** Saved, while the page that asked is still there: the question, and the draft that was sent. */
   onSaved: (question: Question, sent: QuestionDraft) => void;
 }
@@ -77,6 +79,7 @@ export function SaveDialog({
   suggestedName,
   collectionId,
   title,
+  copyOf,
   onSaved,
 }: SaveDialogProps) {
   const me = useMe();
@@ -118,6 +121,7 @@ export function SaveDialog({
       query: sent.query,
       visualization: sent.visualization,
       ...(sent.fromDraft === undefined ? {} : { draftId: sent.fromDraft }),
+      ...(copyOf === undefined ? {} : { copyOf }),
     };
     // Held until the page has taken the answer: the reads that follow it are part of
     // the save, so the dialog cannot be closed between the answer and the page acting on it.

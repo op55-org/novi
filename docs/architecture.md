@@ -1121,15 +1121,26 @@ question, the SQL and the place. The other proves the SQL and its
 ordered names, which only an answer can check: where the first run
 returns others, the chart says the column is missing. A key kept
 through edits, or made before keys named their question, proves
-nothing by itself. A new question whose chart holds one starts with
-the layout of a question the person may see that has the key,
-preferring the same SQL. With other SQL it starts with what an edit
-would leave of that layout. It takes none of the reservations.
+nothing by itself.
 
-A name the chart held already, or that a copy of the same SQL brings
-with it, was not chosen now. It is stored as it is, and a lost one
-still reads as missing. A question never answers with a key it
-retired. Restoring a version keeps the chart as it was.
+Saving a question as a new one names the question it copies and the
+revision the person read (`copyOf` on `POST /api/v1/questions`). Where
+they may see it, the copy starts with what saving the same over that
+question would leave: its layout, and its chart as checked against it.
+A column the chart lost there stays missing in the copy, whose own
+history starts with those of the chart's names that may not be given
+again, and no other reservation. One lost since that revision counts
+too. A key the copied question was to give with its next answer
+becomes the one the copy gives. A new question whose chart holds a
+kept key without saying where it is from starts with the layout of a
+question the person may see that has the key, preferring the same
+SQL. With other SQL it starts with what an edit would leave of that
+layout. It takes none of the reservations.
+
+A name the chart held already, or that a copy brings with it, was not
+chosen now. It is stored as it is, and a lost one still reads as
+missing. A question never answers with a key it retired. Restoring a
+version keeps the chart as it was.
 
 The version 3 `result_columns` document keeps one generation number
 for all keys issued in this question's namespace. A run issuing keys

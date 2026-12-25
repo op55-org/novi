@@ -501,6 +501,141 @@ describe("a chart", () => {
     expect(await drawn(copy)).toBe(await drawn(id));
   });
 
+  /** A question saved as a new one, as its page sends it: as changed on screen, and which it copies. */
+  const asNew = async (
+    id: string,
+    changed: { query?: Query; visualization?: Chart } = {},
+    copyOf: { id?: string; revision?: number } = {},
+  ) => {
+    const { query, visualization, revision } = await get(id);
+    return {
+      body: {
+        name: "Sales",
+        collectionId: world.ids.shared,
+        query,
+        visualization,
+        ...changed,
+        copyOf: { id, revision, ...copyOf },
+      },
+    };
+  };
+  const saveAsNew = async (...copied: Parameters<typeof asNew>) =>
+    (await world.clients.admin.ok(questionRoutes.create, await asNew(...copied))).id;
+  /** A question whose chart shows an amount that its SQL gave away, and then gave another. */
+  const lostAmount = async (query: Query) => {
+    const id = await save(world.native("SELECT 300 AS amount"), number("amount"));
+    expect(await drawn(id)).toBe(300);
+    await edit(id, world.native("SELECT 1 AS rid"));
+    await run(id);
+    await edit(id, query);
+    expect(await drawn(id)).toMatch(/amount/);
+    return id;
+  };
+
+  it("stays without a lost column in a copy, whatever else of it was changed", async () => {
+    const query = world.native("SELECT 20 AS amount, 4 AS units");
+    const id = await lostAmount(query);
+    const missing = await drawn(id);
+    const renamed: Chart = { type: "number", settings: { value: "amount", label: "This month" } };
+    const other = world.native("SELECT 21 AS amount, 4 AS units");
+    for (const changed of [
+      {},
+      { visualization: renamed },
+      { query: other },
+      { query: other, visualization: renamed },
+    ]) {
+      const copy = await saveAsNew(id, changed);
+      expect(await drawn(copy)).toBe(missing);
+      // Nor does a later run or edit of the copy give the name to another column.
+      expect(await drawn(copy)).toBe(missing);
+      await edit(copy, world.native("SELECT 22 AS amount"));
+      expect(await drawn(copy)).toBe(missing);
+    }
+    // Chosen again, it is the column of the answer it was chosen in.
+    const [chosen] = await draftOver(id, query);
+    expect(await drawn(await saveAsNew(id, { visualization: number(chosen) }))).toBe(20);
+    const [next] = await draftOver(id, other);
+    const changed = { query: other, visualization: number(next) };
+    expect(await drawn(await saveAsNew(id, changed))).toBe(21);
+    // The names the chart does not hold are free for the copy, as for any new question.
+    const free = await saveAsNew(id, { visualization: number("units") });
+    expect(await drawn(free)).toBe(4);
+  });
+
+  it("stays without a lost column in a copy of a question that changed since it was read", async () => {
+    const id = await lostAmount(world.native("SELECT 20 AS amount, 4 AS units"));
+    const { query, revision } = await get(id);
+    const mine = { query, visualization: number("amount") };
+    // Someone else chose another chart meanwhile. This one was not chosen since it was read.
+    await edit(id, world.native("SELECT 5 AS units"), number("units"));
+    await run(id);
+    expect(await drawn(await saveAsNew(id, mine, { revision }))).toMatch(/amount/);
+    // Read as it is now, the question holds no such choice, so it was made in another answer.
+    const { admin } = world.clients;
+    const now = await asNew(id, mine);
+    expect((await admin.fails(questionRoutes.create, now, "invalid-request")).message).toBe(
+      outOfDate,
+    );
+  });
+
+  it("draws in a copy what it drew before its question was run as saved", async () => {
+    const id = await save(world.native("SELECT 1 AS rid"));
+    await run(id);
+    const [, second] = await draftOver(id, pair());
+    await edit(id, pair(), number(second));
+    expect(await drawn(await saveAsNew(id))).toBe(300);
+    expect(await drawn(id)).toBe(300);
+    expect(await drawn(await saveAsNew(id))).toBe(300);
+  });
+
+  it("draws in a copy a column that only an answer with a filter's value has", async () => {
+    const tags = [{ name: "other", kind: "value" as const, type: "number" as const }];
+    const id = await save(world.native("SELECT 1 AS sales"));
+    await run(id);
+    await edit(id, world.native("SELECT 1 AS rid"));
+    await run(id);
+    const query = world.native("SELECT 20 AS amount [[, {{other}} AS sales]]", tags);
+    await edit(id, query);
+    await run(id);
+    const filtered = (of: string) =>
+      runResult(world.clients.admin, runRoutes.question, {
+        params: { id: of },
+        body: { parameters: { other: 300 }, fresh: true },
+      });
+    const choice = (await filtered(id)).columns[1]?.name;
+    expect(choice).not.toBe("sales");
+    const copy = await saveAsNew(id, { visualization: number(choice) });
+    expect(await drawn(copy, await filtered(copy))).toBe(300);
+    expect(await drawn(copy)).toMatch(/sales/);
+    expect(await drawn(copy, await filtered(copy))).toBe(300);
+  });
+
+  it("copies nothing of a question that the person may not see", async () => {
+    const { admin, analyst } = world.clients;
+    const query = world.native("SELECT 20 AS amount, 4 AS units");
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Mine",
+        collectionId: (await admin.me()).user.personalCollectionId,
+        query: world.native("SELECT 300 AS amount"),
+        visualization: number("amount"),
+      },
+    });
+    await run(id);
+    await edit(id, world.native("SELECT 1 AS rid"));
+    await run(id);
+    await edit(id, query);
+    expect(await drawn(id)).toMatch(/amount/);
+    // One they may not see and one that is not there are one to them.
+    for (const copyOf of [{}, { id: newId() }]) {
+      const sent = await asNew(id, {}, copyOf);
+      const { id: copy } = await analyst.ok(questionRoutes.create, sent);
+      expect(await stored(copy)).toEqual([]);
+      expect(await drawn(copy)).toBe(20);
+    }
+    expect(await drawn(await saveAsNew(id))).toMatch(/amount/);
+  });
+
   it("says nothing of a question that the person may not see", async () => {
     const { admin, analyst } = world.clients;
     const first = world.native("SELECT 20 AS amount");

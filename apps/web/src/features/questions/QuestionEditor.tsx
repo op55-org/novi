@@ -1243,6 +1243,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           }
           collectionId={question?.collectionId ?? present.proposed?.collectionId ?? null}
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
+          copyOf={
+            dialog === "save-as" && question
+              ? { id: question.id, revision: present.revision ?? question.revision }
+              : undefined
+          }
           onSaved={(created, sent) => {
             toast({ title: t("Saved"), tone: "success" });
             // The answer acts on what was sent: what changed since, by any path, stays a change of

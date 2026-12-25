@@ -370,16 +370,33 @@ export function chosenColumn(name: string, row: Owner, sign: () => string): stri
 }
 
 /** The layout another question starts from when it takes this one's chart: the
- * names as they are here, and a history of its own. Null where none is known. */
-export function copiedLayout(row: Owner): StoredColumns | null {
+ * names as they are here, and a history of its own. Of what this one may not
+ * give again it reserves the names that `chart` holds, so that none of them
+ * stands for another column there. Null where there is nothing to start from. */
+export function copiedLayout(row: Owner, chart: Iterable<string> = []): StoredColumns | null {
   const waits = awaitsRun(row.resultColumns);
   const columns = waits ? previousColumns(row.resultColumns) : availableColumns(row);
-  if (!columns.length) return null;
-  return withReservations(
-    columns,
-    { generation: 0, retiredNames: [] },
-    waits ? "pending" : "known",
-  );
+  const from = history(row.id, row.resultColumns);
+  const own = history("", []);
+  for (const text of chart) {
+    // A key is made where its output may not have the name in its hint.
+    for (const name of [text, columnHint(text)]) if (name && from.blocked(name)) own.retire(name);
+  }
+  const state = own.state();
+  if (!columns.length && state.retiredNames?.length === 0) return null;
+  return withReservations(columns, state, waits || !columns.length ? "pending" : "known");
+}
+
+/** What a column chosen for a chart of this question is called in a copy that
+ * starts from its layout. Only a key that waits for this question's next
+ * answer is another there: the copy's next answer gives it in its own name. */
+export function copiedName(name: string, row: Owner, copy: string, sign: () => string): string {
+  const book = history(row.id, row.resultColumns);
+  const key = readKey(name);
+  if (!key || key.prefix !== book.prefix || key.generation !== book.generation + 1) return name;
+  if (key.mark !== markOf(sign(), tokenOf(key.prefix, key.generation, key.index))) return name;
+  const token = tokenOf(prefixOf(copy), 1, key.index);
+  return `${token}${markOf(sign(), token)}${key.names}`;
 }
 
 /** A published reference can outlive the SQL and even a change to a builder.
