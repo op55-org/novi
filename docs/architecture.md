@@ -7157,6 +7157,13 @@ Every response carries one (`apps/server/src/http/security.ts`).
   at every end. What this leaves: the text of an unsaved question stays in
   that tab's session storage while nobody is signed in, until the tab
   closes or someone else signs in there. Nothing shows it.
+- A page takes the reading of the thing it shows through `keptRead`
+  (`api/kept-read.ts`): it is loading, lost and why, or shown. What was
+  read stays when reading it again fails, with whatever is open on it and
+  the revision a draft was started from, and `Page` says so with Retry
+  (`unread`). A refusal (`forbidden`, `not-found`) puts `LostPage` in its
+  place. A page's own list does the same (`keep` of `useListParts`), and
+  several readings on one page are said as one (`allUnread`).
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was
@@ -7248,8 +7255,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   shown when typing began, whatever the page reads in the background
   since (`useEditBase`); only the page's own saves and the person's
   choice move it. A reading in the background that fails leaves the page
-  and the edit as they are, and a refusal (`forbidden`, `not-found`)
-  closes both. Once submitted and until it is saved or given up, it is
+  and the edit as they are, and a refusal closes both (`keptRead`).
+  Once submitted and until it is saved or given up, it is
   kept in the tab with that revision (`question-rename.…`), and a reload
   sends it again from there. A save waiting for the person's choice is
   kept too (`question-asking.…`; a dashboard's draft in

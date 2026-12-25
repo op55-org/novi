@@ -54,7 +54,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
+import { apiKey, apiQuery, call, type ReadAgain, useMe } from "../../api/index.ts";
 import { type KeptWork, useKeptWork, useShownKept, useUnkeptWork } from "../../app/keep.ts";
 import {
   type Conflict,
@@ -158,8 +158,8 @@ export interface QuestionEditorProps {
   initial: QuestionDraft;
   /** The saved question being looked at or changed, as last read; null for a new one. */
   question: Question | null;
-  /** The latest read of the saved question failed: what is shown may be behind, and says so. */
-  unread?: { retrying: boolean; onRetry: () => void } | undefined;
+  /** The latest reading of the saved question failed: the page says so. */
+  unread?: ReadAgain | undefined;
   /**
    * The dashboard a new question is built for: it belongs to that
    * dashboard, and the page goes back to it with the question placed, to be
@@ -1148,14 +1148,6 @@ export function QuestionEditor({
           ) : null}
         </>
       ) : null}
-      {unread ? (
-        <p className="question-page__line" role="status">
-          {t("Novi could not read this question again.")}{" "}
-          <Button size="compact" variant="quiet" loading={unread.retrying} onClick={unread.onRetry}>
-            {t("Retry")}
-          </Button>
-        </p>
-      ) : null}
       {unkept ? <UnkeptLine /> : null}
     </>
   );
@@ -1165,7 +1157,7 @@ export function QuestionEditor({
   const loadError = native ? (sql.loaded ? null : sql.error) : metadataError;
   if (loadError && !ready) {
     return (
-      <Page title={name} crumbs={crumbs} width="full">
+      <Page title={name} crumbs={crumbs} width="full" unread={unread}>
         <ErrorState
           title={t("Novi could not load this question's data")}
           error={loadError}
@@ -1254,7 +1246,7 @@ export function QuestionEditor({
     ) : null;
 
   return (
-    <Page title={name} crumbs={crumbs} width="full">
+    <Page title={name} crumbs={crumbs} width="full" unread={unread}>
       <div className="question-page">
         {question === null && native ? (
           <header className="question-page__header">

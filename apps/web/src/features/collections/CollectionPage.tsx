@@ -4,7 +4,6 @@ import {
   type CollectionSortDirection,
   collectionRoutes,
   type Item,
-  isNoviError,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
@@ -20,9 +19,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { apiQuery, call, useListParts, useMe } from "../../api/index.ts";
+import { allUnread, apiQuery, call, keptRead, useListParts, useMe } from "../../api/index.ts";
 import { useSaveMutation } from "../../app/saving.tsx";
 import { useShell } from "../../app/shell/context.ts";
+import { LostPage } from "../../app/shell/LostPage.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { useCanWriteSql } from "../../app/sql.ts";
 import { formatRelative } from "../../i18n/format.ts";
@@ -37,7 +37,6 @@ import {
   LoadMore,
   Menu,
   type MenuEntry,
-  NoAccess,
   Notice,
   PageHeader,
   Skeleton,
@@ -76,46 +75,28 @@ export function CollectionPage() {
     collectionRoutes.items,
     { params: { id }, query: orderOf(sort) },
     (answer) => answer.items,
+    { keep: true },
   );
   // Once the table is on the page, it stays while another order loads, so its header keeps focus.
   const tableShown = useRef(false);
   if (!items.isPending && !items.firstError && items.items.length > 0) tableShown.current = true;
   const me = useMe();
 
-  if (collection.isError) {
-    const error = collection.error;
-    if (isNoviError(error) && error.code === "forbidden") {
-      return (
-        <Page title={t("Collection")}>
-          <NoAccess what={t("this collection")} headingLevel={1} />
-        </Page>
-      );
-    }
-    if (isNoviError(error) && error.code === "not-found") {
-      return (
-        <Page title={t("Collection not found")}>
-          <EmptyState
-            title={t("This collection is not available")}
-            description={t("It does not exist, or you do not have access to it.")}
-            headingLevel={1}
-          />
-        </Page>
-      );
-    }
+  const kept = keptRead(collection);
+  if (kept.state === "lost") {
     return (
-      <Page title={t("Collection")}>
-        <ErrorState
-          title={t("Novi could not load this collection")}
-          error={error}
-          onRetry={() => void collection.refetch()}
-          retrying={collection.isRefetching}
-          headingLevel={1}
+      <Page title={kept.why === "not-found" ? t("Collection not found") : t("Collection")}>
+        <LostPage
+          lost={kept}
+          what={t("this collection")}
+          missing={t("This collection is not available")}
+          failed={t("Novi could not load this collection")}
         />
       </Page>
     );
   }
 
-  if (collection.isPending) {
+  if (kept.state === "pending") {
     return (
       <Page title={t("Collection")}>
         <Loading label={t("Loading the collection")}>
@@ -127,7 +108,7 @@ export function CollectionPage() {
     );
   }
 
-  const data = collection.data;
+  const data = kept.data;
   const name = collectionName(data, me);
   const crumbs: ReactNode[] = [
     ...data.path.map((step) => (
@@ -137,7 +118,7 @@ export function CollectionPage() {
   ];
 
   return (
-    <Page title={name} crumbs={crumbs}>
+    <Page title={name} crumbs={crumbs} unread={allUnread(kept.unread, items.unread)}>
       <CollectionHeader collection={data} name={name} />
       {data.archived ? <ArchivedNotice collection={data} /> : null}
       {items.firstError ? (

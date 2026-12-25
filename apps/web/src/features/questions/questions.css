@@ -80,8 +80,7 @@
   overflow-wrap: anywhere;
 }
 
-/* What the page says of itself: work held in memory alone, a question that could not be read
-   again. A line at the end of the actions, under the save buttons. */
+/* Work held in memory alone, said at the end of the actions, under the save buttons. */
 .question-page__line {
   flex-basis: 100%;
   margin: 0;

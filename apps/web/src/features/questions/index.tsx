@@ -1,11 +1,12 @@
 import "./questions.css";
-import { isNoviError, type OwnedQuestion, QUERY_VERSION, questionRoutes } from "@novi/core";
+import { type OwnedQuestion, QUERY_VERSION, questionRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
-import { apiQuery, useMe } from "../../api/index.ts";
+import { apiQuery, keptRead, useMe } from "../../api/index.ts";
 import { useKeptWork, useUnkeptWork } from "../../app/keep.ts";
+import { LostPage } from "../../app/shell/LostPage.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -13,7 +14,6 @@ import {
   EmptyState,
   ErrorState,
   Loading,
-  NoAccess,
   PageHeader,
   Skeleton,
   SkeletonText,
@@ -147,7 +147,8 @@ export function SavedQuestionPage() {
   // The question whose editor is open: from then on, the address is the editor's.
   const opened = useRef<string | null>(null);
 
-  if (question.isPending) {
+  const kept = keptRead(question);
+  if (kept.state === "pending") {
     return (
       <Page title={t("Question")} width="full">
         <Loading label={t("Loading the question")}>
@@ -160,34 +161,19 @@ export function SavedQuestionPage() {
       </Page>
     );
   }
-  const error = question.error;
-  const forbidden = isNoviError(error) && error.code === "forbidden";
-  const gone = isNoviError(error) && error.code === "not-found";
-  // A read that fails once the question is shown leaves it shown, with what is being typed in it:
-  // only an answer that it is gone, or not theirs to see, takes the page.
-  if (question.data === undefined || forbidden || gone) {
+  if (kept.state === "lost") {
     return (
       <Page title={t("Question")} width="full">
-        {forbidden ? (
-          <NoAccess what={t("this question")} headingLevel={1} />
-        ) : gone ? (
-          <EmptyState
-            title={t("This question is not available")}
-            description={t("It does not exist, or you do not have access to it.")}
-            headingLevel={1}
-          />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load this question")}
-            error={error}
-            onRetry={() => void question.refetch()}
-            headingLevel={1}
-          />
-        )}
+        <LostPage
+          lost={kept}
+          what={t("this question")}
+          missing={t("This question is not available")}
+          failed={t("Novi could not load this question")}
+        />
       </Page>
     );
   }
-  const data = question.data;
+  const data = kept.data;
   const asSaved = savedDraft(data);
   if (opened.current !== data.id) {
     if (read?.kind === "missing") return <MissingDraft question={data.id} />;
@@ -197,18 +183,7 @@ export function SavedQuestionPage() {
   // A draft from an address that says no revision is taken as started from the first one: saving
   // it then meets the conflict of anything saved since, never writing over it.
   const initial = editing ? { ...editing, revision: editing.revision ?? 1 } : asSaved;
-  return (
-    <QuestionEditor
-      key={data.id}
-      initial={initial}
-      question={data}
-      unread={
-        question.isError
-          ? { retrying: question.isRefetching, onRetry: () => void question.refetch() }
-          : undefined
-      }
-    />
-  );
+  return <QuestionEditor key={data.id} initial={initial} question={data} unread={kept.unread} />;
 }
 
 /**

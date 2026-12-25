@@ -7,6 +7,7 @@ export type {
   RunStreamOptions,
 } from "./client.ts";
 export { createApiClient, isUnreachable, sessionEnded, UNREACHABLE } from "./client.ts";
+export * from "./kept-read.ts";
 export * from "./parts.ts";
 export * from "./queries.ts";
 export * from "./tables.ts";

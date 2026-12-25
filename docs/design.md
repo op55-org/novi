@@ -536,10 +536,10 @@ alone, and its one action.
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
 | Made by a newer version | A chart whose settings a newer version of Novi saved: "This chart was made by a newer version of Novi", "Update Novi to draw it.", and Show as table |
 
-A saved question that cannot be read again in the background stays on
-screen, with what is being typed in it: a line at the end of its actions
-says "Novi could not read this question again.", with Retry. Only an
-answer that it is gone, or not the person's to see, takes the page.
+A page that cannot be read again in the background stays on screen,
+with what is open or being typed in it: a line above it says "Novi
+could not read this page again.", with Retry. Only an answer that what
+it shows is gone, or not the person's to see, takes the page.
 
 Lists of people, groups, collections, and tables to manage or browse are
 searched by one field (`SearchField`). While it holds words it has a

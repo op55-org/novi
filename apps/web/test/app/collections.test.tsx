@@ -327,6 +327,95 @@ describe("a background read", () => {
     ).toBe("Numbers for the sales team");
   });
 
+  /** Every read of the collection's own page, refused or failing until the answer is called. */
+  const failItsReads = (
+    api: FakeBrowserNovi,
+    id: string,
+    answer: Parameters<typeof api.wire.failWhile>[2],
+  ) => {
+    const recover = [`/collections/${id}$`, `/collections/${id}/items$`].map((route) =>
+      api.wire.failWhile("GET", new RegExp(route), answer),
+    );
+    return () => {
+      for (const each of recover) each();
+    };
+  };
+  const unavailable = () => refuse(503, "unavailable", "Novi's server is restarting. Try again.");
+  const BEHIND = "Novi could not read this page again.";
+
+  it("that fails leaves the page, what is in it, and a name being typed, and says so in one line", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    api.addThing("question", "Weekly report", sales);
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("table", { name: "What is in this collection" });
+    await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename collection" });
+    const name = within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    await user.clear(name);
+    await user.type(name, "Reven");
+
+    const stored = api.collections.get(sales);
+    if (!stored) throw new Error("No Sales collection.");
+    stored.description = "Changed by someone else";
+    stored.revision++;
+    const recover = failItsReads(api, sales, unavailable);
+    await act(() => tab.app.queryClient().refetchQueries());
+    expect(await screen.findAllByText(BEHIND)).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Sales", hidden: true })).toBeTruthy();
+    expect(screen.getByText("Weekly report")).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Name" })).toBe(name);
+    expect(document.activeElement).toBe(name);
+    await user.keyboard("ue");
+
+    recover();
+    await act(() => tab.app.queryClient().refetchQueries());
+    await waitFor(() => expect(screen.queryByText(BEHIND)).toBeNull());
+    expect(name.value).toBe("Revenue");
+    // Still the change begun on the version first read: someone else's save is met, not undone.
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await screen.findByRole("dialog", { name: "Someone else changed this collection" });
+    expect(api.callsTo("PATCH", /^\/api\/v1\/collections\//).map((call) => call.body)).toEqual([
+      { revision: 1, name: "Revenue" },
+    ]);
+  });
+
+  it("that failed is asked for again by Retry, with all that failed", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    api.addThing("question", "Weekly report", sales);
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("table", { name: "What is in this collection" });
+    const recover = failItsReads(api, sales, unavailable);
+    await act(() => tab.app.queryClient().refetchQueries());
+    await tab.page().findByText(BEHIND);
+
+    const stored = api.collections.get(sales);
+    if (stored) stored.name = "Revenue";
+    api.addThing("question", "Daily report", sales);
+    recover();
+    await user.click(tab.page().getByRole("button", { name: "Retry" }));
+    await tab.page().findByRole("heading", { name: "Revenue" });
+    await tab.page().findByText("Daily report");
+    await waitFor(() => expect(tab.page().queryByText(BEHIND)).toBeNull());
+  });
+
+  it.each([
+    ["is no longer theirs to see", 403, "forbidden", "You don't have access to this collection"],
+    ["is gone", 404, "not-found", "This collection is not available"],
+  ] as const)("that finds the collection %s takes the page", async (_what, status, code, title) => {
+    const { api, sales } = office();
+    api.addThing("question", "Weekly report", sales);
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("table", { name: "What is in this collection" });
+    failItsReads(api, sales, () => refuse(status, code, "Not for you."));
+    await act(() => tab.app.queryClient().refetchQueries());
+    await tab.page().findByRole("heading", { name: title });
+    expect(tab.page().queryByText("Weekly report")).toBeNull();
+    expect(tab.page().queryByText(BEHIND)).toBeNull();
+  });
+
   it("takes a newer name on the account page while nothing is typed, and leaves a name being typed alone", async () => {
     const user = userEvent.setup();
     const { api, ana } = office();
