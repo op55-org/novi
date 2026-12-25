@@ -5,7 +5,7 @@ import { ChevronRight, Filter, RotateCw, Rows3, Split, ZoomIn } from "lucide-rea
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useRef } from "react";
 import { t } from "../../i18n/index.ts";
-import { useFloatingContainer, useItemsLoading } from "../../ui/index.ts";
+import { useEscape, useFloatingContainer, useItemsLoading } from "../../ui/index.ts";
 import type { ScreenRect } from "../visualization/index.ts";
 
 /**
@@ -85,6 +85,10 @@ export function DrillMenu({
   const container = useFloatingContainer();
   const content = useRef<HTMLDivElement>(null);
   const escaped = useRef(false);
+  const menu = useEscape(() => {
+    escaped.current = true;
+    onClose();
+  }, content);
   // The page clears what it passed as the menu closes, before the menu is asked where the focus
   // goes: the last one given stands until then.
   const giveBack = useRef(returnTo);
@@ -117,7 +121,7 @@ export function DrillMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal container={container}>
         <DropdownMenu.Content
-          ref={content}
+          ref={menu}
           className="ui-floating drill-menu"
           align="start"
           sideOffset={4}

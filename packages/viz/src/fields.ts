@@ -62,8 +62,13 @@ export function timeFormat(column: Pick<VizColumn, "unit" | "baseType">): string
   return undefined;
 }
 
-/** A column's display before its metadata and settings: from what it is. */
-export function defaultDisplay(column: VizColumn): FieldDisplay {
+/**
+ * A column's display before its metadata and settings: from what it is.
+ * One declared whole that holds a fraction all the same (`fractions`; an
+ * engine may give each value a type of its own) is written as a decimal
+ * column is, or a value that is not zero would read 0.
+ */
+export function defaultDisplay(column: VizColumn, fractions = false): FieldDisplay {
   const display: FieldDisplay = { label: column.displayName };
   const kind = fieldKind(column);
   if (kind === "time") {
@@ -100,10 +105,11 @@ export function defaultDisplay(column: VizColumn): FieldDisplay {
       display.format = { maximumFractionDigits: 4 };
       break;
     default:
-      if (column.binning === undefined && isDimension(column) && column.baseType === "integer") {
+      if (column.baseType !== "integer" || fractions) break;
+      if (column.binning === undefined && isDimension(column)) {
         // Years, codes, and counts people group by: "2026", not "2,026".
         display.format = { useGrouping: false, maximumFractionDigits: 0 };
-      } else if (column.baseType === "integer" && column.kind !== "aggregation") {
+      } else if (column.kind !== "aggregation") {
         display.format = { maximumFractionDigits: 0 };
       }
   }
@@ -128,6 +134,8 @@ export interface RuleWords {
   raw?: boolean;
   /** Date and datetime columns whose default format must distinguish eras. */
   eras?: ReadonlySet<string>;
+  /** Columns that hold a number with a fraction (`ColumnStats.fractions`), which their default format must show. */
+  fractions?: ReadonlySet<string>;
 }
 
 const ENGLISH_RULE_WORDS: RuleWords = { empty: "(empty)" };
@@ -158,7 +166,7 @@ export function fieldRulesWithIssues(
   const issues: DisplayIssue[] = [];
   for (const column of columns) {
     const kind = fieldKind(column);
-    const defaults = defaultDisplay(column);
+    const defaults = defaultDisplay(column, words.fractions?.has(column.name));
     if (words.eras?.has(column.name)) {
       const date = { year: "numeric", month: "short", day: "numeric", era: "short" } as const;
       defaults.format =

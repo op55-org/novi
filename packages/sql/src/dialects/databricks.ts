@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { NoviError, readableCalendar } from "@novi/core";
 import {
   binWriter,
   quantileOf,
@@ -120,6 +120,7 @@ const asDouble = (value: Sql): Sql => sql`CAST(${value} AS DOUBLE)`;
 const doubled = (value: Compiled): Sql =>
   value.type === "float" && value.literal === undefined ? value.sql : asDouble(value.sql);
 
+const DAY_MS = 86_400_000;
 const EPOCH = raw("TIMESTAMP_NTZ'1970-01-01 00:00:00'");
 const zone = (name: string): Sql => param(name, "zone");
 
@@ -494,6 +495,41 @@ function storedDouble(column: Sql, databaseType: string | undefined): StoredRead
   return databaseType?.toUpperCase() === "FLOAT" ? { ...read, sql: asDouble(column) } : read;
 }
 
+/**
+ * Whether a stored time is one a result shows (`Dialect.keyPresent`). A
+ * `DATE` and a `TIMESTAMP` reach past both ends of a result's calendar
+ * ("DATE type" and "TIMESTAMP type", "Limits"). Each bound is a constant of
+ * the column's own type, an instant's counted from 1970, so the session's
+ * zone is not read. The last visible millisecond counts whole: the end is
+ * the one after it.
+ */
+const withinCalendar: NonNullable<Dialect["keyPresent"]> = (value, field, settings) => {
+  const { baseType, temporalStorage: storage } = field;
+  if (baseType !== "date" && baseType !== "datetime") return undefined;
+  // A count or a text is there where it is read as a time (`storedPresence`).
+  if (storage === "epoch-seconds" || storage === "epoch-ms" || storage === "iso-text") {
+    return undefined;
+  }
+  const at = (ms: number) => new Date(ms).toISOString();
+  if (baseType === "date") {
+    const [first, last] = readableCalendar(settings.reportTimeZone);
+    const from = Math.ceil(first / DAY_MS) * DAY_MS;
+    const [start, end] = [from, last].map((ms) => param(at(ms).replace(/T.*$/, ""), "date"));
+    return sql`(${value} >= ${start as Sql} AND ${value} <= ${end as Sql})`;
+  }
+  if (storage === "local" || (!storage && /_NTZ\b/i.test(field.databaseType ?? ""))) {
+    const [first, last] = readableCalendar(settings.sourceTimeZone);
+    // Every zone's last is a whole second.
+    const [start, end] = [at(first), at(last).replace(".000Z", ".001Z")].map((text) =>
+      param(text.replace(/Z$/, ""), "local"),
+    );
+    return sql`(${value} >= ${start as Sql} AND ${value} < ${end as Sql})`;
+  }
+  const [first, last] = readableCalendar("UTC");
+  const instant = (ms: number) => raw(`TIMESTAMP_MICROS(${BigInt(ms) * 1000n})`);
+  return sql`(${value} >= ${instant(first)} AND ${value} < ${instant(last + 1)})`;
+};
+
 /** Databricks' error classes for a number past what its type holds. */
 const PAST_RANGE =
   /\b(?:ARITHMETIC_OVERFLOW|NUMERIC_VALUE_OUT_OF_RANGE|CAST_OVERFLOW|INTERVAL_ARITHMETIC_OVERFLOW|BINARY_ARITHMETIC_OVERFLOW|DECIMAL_PRECISION_EXCEEDS_MAX_PRECISION)\b/;
@@ -590,6 +626,7 @@ export const databricks: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    readableWithinCalendar: true,
     // Every TIMESTAMP and TIMESTAMP_NTZ holds microseconds, or finer.
     finerThanMilliseconds: () => true,
     storedInstant: null,
@@ -661,6 +698,7 @@ export const databricks: Dialect = {
     value.time === undefined ? value.sql : databricks.time.output(value.sql, value.time),
   limit: limitClause,
   offset: offsetClause,
+  keyPresent: withinCalendar,
   keyTypes: [
     { baseType: "integer", pattern: "TINYINT|SMALLINT|INT|BIGINT", group: "whole" },
     { baseType: "decimal", pattern: "DECIMAL\\(\\d+,\\s*\\d+\\)", group: "same", identical: true },

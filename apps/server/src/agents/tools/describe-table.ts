@@ -28,6 +28,7 @@ export const describeTable = defineTool({
       const profile = field.fingerprint;
       return {
         name: field.name,
+        ...(field.storedAs === undefined ? {} : { storedAs: field.storedAs }),
         displayName: field.displayName,
         description: field.description,
         databaseType: field.databaseType,

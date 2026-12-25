@@ -2,6 +2,7 @@ import {
   ADMIN_GROUP_ID,
   type Admission,
   type AttributeMapping,
+  canSendPassword,
   DEFAULT_ADMISSION,
   DEFAULT_SESSION_HOURS,
   EVERYONE_GROUP_ID,
@@ -17,7 +18,7 @@ import {
   signInSettingsRoutes,
   type TrialAnswer,
 } from "@novi/core";
-import { type Answer, type Call, ok, refuse, Wire } from "../../wire.ts";
+import { type Answer, type Call, messageOf, ok, refuse, Wire } from "../../wire.ts";
 import served from "../sign-in-kinds.json" with { type: "json" };
 
 /**
@@ -30,10 +31,16 @@ import served from "../sign-in-kinds.json" with { type: "json" };
  * required, which only an administrator whose session began through a
  * provider that is on may turn on; turning one off or deleting it is
  * refused when it would leave no administrator who can sign in
- * (`strandsAdministrators`); its issuer and client ID do not change while
- * anyone signs in through it; a trial completes once, for the
- * administrator who began it. Only administrators get answers. The kinds
- * and their forms are the server's own (`sign-in-kinds.json`, written by
+ * (`strandsAdministrators`); what says whose its subjects are does not
+ * change while anyone signs in through it; a stored secret is asked for
+ * again where the settings that say where it goes change, saving and
+ * checking alike; the password of an account Novi has at a provider is one
+ * the provider could check, unless the settings say it has no account; a
+ * kind this server cannot use (`cannotUse`) is not turned on; a trial
+ * completes once, for the administrator who began it, and one that sends
+ * the browser nowhere is answered where it is asked, never for a password
+ * that is missing. Only administrators get answers. The kinds and their
+ * forms are the server's own (`sign-in-kinds.json`, written by
  * `pnpm fixtures`).
  */
 
@@ -75,8 +82,32 @@ export interface StoredProvider {
   strandsAdministrators: { turnOff: boolean; delete: boolean };
 }
 
-/** The settings whose change re-identifies a provider's people (the kind's `identifies`). */
-const IDENTIFYING = ["issuer", "clientId"];
+/** What is saved of a provider that its new settings are judged against. */
+type Stored = Pick<StoredProvider, "type" | "settings" | "secrets">;
+
+/** The settings whose change re-identifies a provider's people, by kind (its `identifies`). */
+const IDENTIFYING: Record<string, readonly string[]> = {
+  oidc: ["issuer", "clientId"],
+  ldap: ["idAttribute"],
+  proxy: ["userHeader"],
+};
+
+/** The settings that say where a kind's secrets go, by kind (its `resetOn`). */
+const RESETTING: Record<string, readonly string[]> = {
+  oidc: ["issuer"],
+  ldap: ["host", "port", "security", "caCertificate"],
+};
+
+/** The password of Novi's own account at a provider, by kind, and the setting that says there is none. */
+const ACCOUNTS: Record<
+  string,
+  { password: string; without: readonly [string, FormValue[string]] }
+> = {
+  ldap: { password: "bindPassword", without: ["bindAs", "anonymous"] },
+};
+
+const changedAmong = (keys: readonly string[], from: FormValue, to: FormValue) =>
+  keys.filter((key) => JSON.stringify(from[key] ?? null) !== JSON.stringify(to[key] ?? null));
 
 /** What a contract found wrong with a body. */
 interface Issues {
@@ -115,6 +146,11 @@ export class FakeSignInNovi {
     failure: "cancelled",
     problem: null,
   });
+  /** What trying one that sends the browser nowhere shows, for the name and password typed. */
+  tryHere: (typed: { name?: string | undefined; password?: string | undefined }) => TrialAnswer =
+    () => ({ status: "failed", failure: "refused", problem: null });
+  /** Why this server cannot use a kind, by its type, in the server's words. */
+  cannotUse = new Map<string, string>();
   /** Trials begun, by the state the provider sends back: whose, and whether completed. */
   trials = new Map<string, { providerId: string; by: string; done: boolean }>();
   readonly wire = new Wire((call) => this.answer(call));
@@ -193,10 +229,24 @@ export class FakeSignInNovi {
       signIn: {
         canChangePassword: !this.required,
         password: !this.required,
-        providers: through ? [{ id: through.id, name: through.name }] : [],
-        sessionProvider: through ? { id: through.id, name: through.name } : null,
+        providers: through ? [this.own(through)] : [],
+        sessionProvider: through ? this.own(through) : null,
       },
     };
+  }
+
+  private own(provider: StoredProvider) {
+    const shape = this.kindOf(provider.type)?.shape ?? null;
+    return { id: provider.id, name: provider.name, shape };
+  }
+
+  /** A trial of settings that are not the saved ones any more is refused, as the server refuses it. */
+  private changedSinceRead({ name }: StoredProvider): Answer {
+    return refuse(
+      409,
+      "conflict",
+      `Someone changed ${name} since you opened it. Reload the page to see how it is now, then try it.`,
+    );
   }
 
   private nextSlug(type: string): string {
@@ -210,8 +260,14 @@ export class FakeSignInNovi {
   private kinds(): SignInProviderKind[] {
     return KINDS.map((kind) => {
       const slug = this.nextSlug(kind.type);
-      return { ...kind, slug, callbackUrl: `${SITE}/auth/${slug}/callback` };
+      return { ...kind, slug, callbackUrl: this.callbackUrl(kind.type, slug) };
     });
+  }
+
+  /** Where a kind that sends the browser away has it come back to; null for one that does not. */
+  private callbackUrl(type: string, slug: string): string | null {
+    const shape = this.kindOf(type)?.shape ?? "redirect";
+    return shape === "redirect" ? `${SITE}/auth/${slug}/callback` : null;
   }
 
   private kindOf(type: string) {
@@ -243,7 +299,7 @@ export class FakeSignInNovi {
       ...this.summary(provider),
       typeAvailable: this.kindOf(provider.type) !== undefined,
       slug: provider.slug,
-      callbackUrl: `${SITE}/auth/${provider.slug}/callback`,
+      callbackUrl: this.callbackUrl(provider.type, provider.slug),
       settings: provider.settings,
       secrets: Object.fromEntries(
         Object.entries(provider.secrets).map(([key, set]) => [key, { set }]),
@@ -261,16 +317,23 @@ export class FakeSignInNovi {
     };
   }
 
+  /** The providers people can sign in through: on, and of a kind this server can use. */
+  private waysIn(): StoredProvider[] {
+    return [...this.providers.values()].filter(
+      (provider) => provider.enabled && !this.cannotUse.has(provider.type),
+    );
+  }
+
   private settingsAnswer() {
-    const enabled = [...this.providers.values()].filter((provider) => provider.enabled);
+    const ways = this.waysIn();
     return {
       required: this.required,
       revision: this.settingsRevision,
       cannotRequire: this.required
         ? null
-        : enabled.length === 0
+        : ways.length === 0
           ? ("no-provider" as const)
-          : enabled.some((provider) => provider.id === this.sessionThrough)
+          : ways.some((provider) => provider.id === this.sessionThrough)
             ? null
             : ("not-through-provider" as const),
       stranded: { people: this.stranded.slice(0, 20), total: this.stranded.length },
@@ -285,6 +348,8 @@ export class FakeSignInNovi {
       });
     }
     const secrets = this.secretKeys(provider.type);
+    const refused = this.secretsRefused(provider, settings);
+    if (refused) return refused;
     const kept: Record<string, FormValue[string]> = {};
     for (const [key, value] of Object.entries(settings)) {
       if (secrets.includes(key)) {
@@ -294,13 +359,62 @@ export class FakeSignInNovi {
         kept[key] = value;
       }
     }
+    provider.secrets = this.secretsKept(provider, settings);
     provider.settings = kept;
     return null;
   }
 
+  /** Whether settings say that Novi has no account at the provider. */
+  private withoutAccount(type: string, settings: FormValue): boolean {
+    const account = ACCOUNTS[type];
+    return account !== undefined && settings[account.without[0]] === account.without[1];
+  }
+
+  /** The stored secrets that stand beside settings: an account's password goes with the account. */
+  private secretsKept({ type, secrets }: Stored, settings: FormValue) {
+    const account = ACCOUNTS[type];
+    return account && this.withoutAccount(type, settings)
+      ? { ...secrets, [account.password]: false }
+      : secrets;
+  }
+
+  /** Why settings are refused for a secret, saving and checking alike, over what is stored. */
+  private secretsRefused(stored: Stored, settings: FormValue): Answer | null {
+    return this.accountRefused(stored, settings) ?? this.moved(stored, settings);
+  }
+
+  /** The refusal of an account whose password, given or stored, no provider could check. */
+  private accountRefused({ type, secrets }: Stored, settings: FormValue): Answer | null {
+    const account = ACCOUNTS[type];
+    if (!account || this.withoutAccount(type, settings)) return null;
+    const given = settings[account.password];
+    const usable =
+      given === undefined
+        ? secrets[account.password] === true
+        : typeof given === "string" && canSendPassword(given);
+    if (usable) return null;
+    return refuse(
+      400,
+      "invalid-request",
+      "Enter the account's password. One that is blank, or shows nothing, a directory takes for no one. To find people without an account, choose No one (anonymous).",
+      { field: account.password },
+    );
+  }
+
+  /** The refusal of settings that would take a stored secret somewhere it was not entered for. */
+  private moved(stored: Stored, settings: FormValue): Answer | null {
+    const secrets = this.secretsKept(stored, settings);
+    const left = this.secretKeys(stored.type).find(
+      (key) => secrets[key] && settings[key] === undefined,
+    );
+    const changed = changedAmong(RESETTING[stored.type] ?? [], stored.settings, settings);
+    if (left === undefined || changed.length === 0) return null;
+    return refuse(400, "invalid-request", `Enter the ${left} again.`, { field: left });
+  }
+
   private lastOnWhileRequired(provider: StoredProvider): boolean {
-    const on = [...this.providers.values()].filter((each) => each.enabled);
-    return this.required && provider.enabled && on.length === 1;
+    const ways = this.waysIn();
+    return this.required && ways.length === 1 && ways[0] === provider;
   }
 
   /** Why turning `provider` off, or deleting it, is refused now, as the server says. */
@@ -316,7 +430,7 @@ export class FakeSignInNovi {
       return refuse(
         409,
         "conflict",
-        "Single sign-on is required, and this is the only provider that is on. Stop requiring it first.",
+        `Single sign-on is required and this is the only provider people can sign in through, so it cannot be ${action === "delete" ? "deleted" : "turned off"}. Stop requiring single sign-on first.`,
       );
     }
     if (why === "last-administrator") {
@@ -360,7 +474,16 @@ export class FakeSignInNovi {
     if (route === "POST /api/v1/sign-in-providers/check") {
       const parsed = signInProviderRoutes.check.body?.safeParse(body);
       if (!parsed?.success) return invalid(parsed?.error ?? missing());
-      return ok(this.check(parsed.data.settings));
+      const { type, saved, settings } = parsed.data;
+      const from = saved ? this.providers.get(saved.id) : undefined;
+      if (saved && !from) return refuse(404, "not-found", "There is no such sign-in provider.");
+      if (from && from.revision !== saved?.revision) {
+        return refuse(409, "conflict", `Someone changed ${from.name} while you were editing.`);
+      }
+      // One not saved yet has nothing stored.
+      const refused = this.secretsRefused(from ?? { type, settings: {}, secrets: {} }, settings);
+      if (refused) return ok({ ok: false, problem: messageOf(refused) });
+      return ok(this.check(settings));
     }
     if (route === "POST /api/v1/sign-in-providers") return this.create(body);
     if (route === "GET /api/v1/sign-in-settings") return ok(this.settingsAnswer());
@@ -389,7 +512,28 @@ export class FakeSignInNovi {
         this.providers.delete(provider.id);
         return ok({ ok: true });
       }
+      if (method === "POST" && rest === "/trial/here") {
+        const parsed = signInProviderRoutes.tryHere.body?.safeParse(body);
+        if (!parsed?.success) return invalid(parsed?.error ?? missing());
+        if (parsed.data.revision !== provider.revision) return this.changedSinceRead(provider);
+        const shape = this.kindOf(provider.type)?.shape;
+        if (shape === "redirect") {
+          return refuse(501, "unsupported", "This provider is tried by signing in at it.");
+        }
+        const cannot = this.cannotUse.get(provider.type);
+        if (cannot) return refuse(409, "conflict", cannot);
+        if (shape === "credentials" && !canSendPassword(parsed.data.password ?? "")) {
+          return refuse(400, "invalid-request", "Enter your password.");
+        }
+        return ok(this.tryHere(parsed.data));
+      }
       if (method === "POST" && rest === "/trial") {
+        if (this.kindOf(provider.type)?.shape !== "redirect") {
+          return refuse(404, "not-found", "This way of signing in is not available.");
+        }
+        const parsed = signInProviderRoutes.startTrial.body?.safeParse(body);
+        if (!parsed?.success) return invalid(parsed?.error ?? missing());
+        if (parsed.data.revision !== provider.revision) return this.changedSinceRead(provider);
         const state = `t${this.trials.size + 1}`;
         this.trials.set(state, { providerId: provider.id, by: ADMIN_ID, done: false });
         return ok({ redirectUrl: `https://login.example.com/authorize?state=${state}` });
@@ -463,13 +607,8 @@ export class FakeSignInNovi {
     // Checked first, then done whole, as one transaction is.
     const next = structuredClone(provider);
     if (input.settings !== undefined) {
-      const refused = this.takeSettings(next, input.settings);
-      if (refused) return refused;
-      const changed = IDENTIFYING.filter(
-        (key) =>
-          JSON.stringify(next.settings[key] ?? null) !==
-          JSON.stringify(provider.settings[key] ?? null),
-      );
+      const identifying = IDENTIFYING[provider.type] ?? [];
+      const changed = changedAmong(identifying, provider.settings, input.settings);
       if (changed.length > 0 && provider.people > 0) {
         return refuse(
           409,
@@ -478,6 +617,8 @@ export class FakeSignInNovi {
           { field: changed[0] ?? "settings" },
         );
       }
+      const refused = this.takeSettings(next, input.settings);
+      if (refused) return refused;
     }
     if (input.sessionHours !== undefined) next.sessionHours = input.sessionHours;
     if (input.name !== undefined) next.name = input.name;
@@ -498,6 +639,8 @@ export class FakeSignInNovi {
       // Its sessions end with it.
       provider.impact = { ...provider.impact, signedOut: 0, endsYourSession: false };
     }
+    const cannot = parsed.data.enabled ? this.cannotUse.get(provider.type) : undefined;
+    if (cannot) return refuse(409, "conflict", cannot);
     provider.enabled = parsed.data.enabled;
     return ok(this.detail(provider));
   }
@@ -514,7 +657,7 @@ export class FakeSignInNovi {
         return refuse(
           409,
           "conflict",
-          "Enable a sign-in provider before requiring single sign-on.",
+          "Turn on a provider people can sign in through before requiring single sign-on.",
         );
       }
       if (why === "not-through-provider") {

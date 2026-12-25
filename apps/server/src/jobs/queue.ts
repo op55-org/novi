@@ -3,7 +3,8 @@ import { hostname } from "node:os";
 import { type Json, NoviError, newId } from "@novi/core";
 import { and, asc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
 import { inTexts } from "../db/arrays.ts";
-import type { Database, Executor } from "../db/database.ts";
+import type { Database, Executor, Readiness } from "../db/database.ts";
+import { isUnreachable } from "../db/errors.ts";
 import { jobs } from "../db/schema.ts";
 import type { Clock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
@@ -98,6 +99,12 @@ export interface JobQueue {
     executor: Executor,
     dedupeKey: string,
   ): Promise<{ id: string; status: "queued" | "running" } | null>;
+  /**
+   * Frees a job's key before the job ends, in the transaction where its run
+   * records that its work is over: the same key may be queued again as soon
+   * as that is committed, and not only once the queue has marked the job done.
+   */
+  release(executor: Executor, id: string): Promise<void>;
   /** Says what runs jobs of a kind, and how long a run may take. */
   register(kind: string, handler: JobHandler, options?: RegisterOptions): void;
   /** Adds work the runner does every `everyMs` (typically enqueueing jobs). */
@@ -130,9 +137,7 @@ export interface JobQueueOptions {
    * not (a newer release has upgraded it: `needs`), nothing is scheduled or
    * claimed, and a run under way stops at its next renewal.
    */
-  ready?: () => Promise<
-    { ok: true } | { ok: false; reason: string; needs?: { release: string | null } }
-  >;
+  ready?: () => Promise<Readiness>;
   /** The lease, its renewal, and the grace after a deadline, in milliseconds; tests shorten them. */
   leaseMs?: number;
   renewMs?: number;
@@ -174,7 +179,8 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<unknown> = Promise.resolve();
   let stopped = false;
-  let paused = false;
+  /** What pauses the work, once it has been said: a database that does not answer, or its schema. */
+  let paused: "database" | "schema" | null = null;
   /** Aborts the run in hand when the server stops. */
   let stopping = new AbortController();
 
@@ -429,6 +435,14 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     return true;
   }
 
+  /** Says why looking for work, or writing how a job ended, failed. The next poll looks again. */
+  function runnerFailed(error: unknown) {
+    // A moment without the database is no fault of the runner's: all that asks something of it meets one.
+    if (isUnreachable(error))
+      logger.warn("The job runner could not reach the database.", { error });
+    else logger.error("The job runner failed.", { error });
+  }
+
   async function drain(kind: string | null) {
     let count = 0;
     while (!stopped && (await runNext(kind))) count++;
@@ -439,12 +453,17 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     if (deps.ready) {
       const schema = await deps.ready();
       if (!schema.ok) {
-        if (!paused) logger.error("Background work is paused.", { reason: schema.reason });
-        paused = true;
+        const by = schema.unreachable ? "database" : "schema";
+        if (paused !== by) {
+          const { reason } = schema;
+          if (by === "database") logger.warn("Background work is paused.", { reason });
+          else logger.error("Background work is paused.", { reason });
+        }
+        paused = by;
         return 0;
       }
-      if (paused) logger.info("Background work resumes.");
-      paused = false;
+      if (paused !== null) logger.info("Background work resumes.");
+      paused = null;
     }
     const now = clock.now().getTime();
     for (const schedule of schedules) {
@@ -470,8 +489,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
         });
         active.add(task);
         launched.push(task);
-        if (!wait)
-          void task.catch((error: unknown) => logger.error("The job runner failed.", { error }));
+        if (!wait) void task.catch(runnerFailed);
       }
     }
     return wait ? (await Promise.all(launched)).reduce((a, b) => a + b, 0) : 0;
@@ -492,6 +510,9 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       if (!row || (row.status !== "queued" && row.status !== "running")) return null;
       return { id: row.id, status: row.status };
     },
+    async release(executor, id) {
+      await executor.update(jobs).set({ dedupeKey: null }).where(eq(jobs.id, id));
+    },
     register(kind, handler, options = {}) {
       if (handlers.has(kind)) throw new Error(`Jobs of kind "${kind}" already have a handler.`);
       if (options.concurrency !== undefined) {
@@ -511,7 +532,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       if (stopping.signal.aborted) stopping = new AbortController();
       const tick = () => {
         running = runDue(false)
-          .catch((error: unknown) => logger.error("The job runner failed.", { error }))
+          .catch(runnerFailed)
           .finally(() => {
             if (!stopped) timer = setTimeout(tick, pollMs);
           });

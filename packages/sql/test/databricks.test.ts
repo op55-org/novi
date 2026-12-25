@@ -152,6 +152,28 @@ describe("Databricks statements", () => {
     }
   });
 
+  it("count a time past the calendar a result shows as missing, at either end", () => {
+    const present = (table: string, column: string, info: Partial<ColumnInfo> = {}) =>
+      whereOf(table, call("not-null", [col(column)]), withColumn(table, column, info));
+    const instant = present("orders", "created_at");
+    expect(instant.where).toContain(
+      "(t0.`created_at` >= TIMESTAMP_MICROS(-8640000000000000000) AND t0.`created_at` < TIMESTAMP_MICROS(8640000000000001000))",
+    );
+    expect(instant.params).toEqual([]);
+    // On the clock of the source, and of the report: the last each of them can show.
+    const local = present("events", "at_local");
+    expect(local.where).toContain("(t0.`at_local` >= :p1 AND t0.`at_local` < :p2)");
+    expect(local.kinds).toEqual(["local", "local"]);
+    expect(local.params).toEqual(["-271821-04-21 04:56:02.000", "+275760-09-12 00:00:00.001"]);
+    const date = present("events", "at_local", { baseType: "date", temporalStorage: "date" });
+    expect(date.where).toContain("(t0.`at_local` >= :p1 AND t0.`at_local` <= :p2)");
+    expect(date.kinds).toEqual(["date", "date"]);
+    expect(date.params).toEqual(["-271821-04-22", "+275760-09-12"]);
+    // An open range asks it beside its bound, one of days people write does not (above).
+    const open = whereOf("orders", call(">=", [col("created_at"), lit("2026-01-15", "date")]));
+    expect(open.where).toMatch(/`created_at` >= :p1.* AND .*TIMESTAMP_MICROS\(-864/);
+  });
+
   it("ask nothing of the session's zone or its ANSI mode", () => {
     const text = (fn: string, args: Expr[], options?: Record<string, unknown>) =>
       call(fn, args, options as never);

@@ -122,6 +122,8 @@ export const DATABRICKS: EngineDescriptor = {
   schema: `${CATALOG}.${SCHEMA}`,
   instances: [{ name: "databricks", open }],
   keys: {
+    blankCalendar: ["+290000-01-01", "+290000-01-01 00:00:00", "+290000-01-01 00:00:00Z"],
+    blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
     catalog: (engine, table) =>
       engine.raw(
         "SELECT column_name, UPPER(full_data_type) FROM system.information_schema.columns WHERE CONCAT(table_catalog, '.', table_schema) = :p1 AND table_name = :p2",

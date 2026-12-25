@@ -27,6 +27,7 @@ import {
   listsTargets,
   type ParameterWiring,
   parameterFilter,
+  parameterValue,
 } from "@novi/query";
 import { and, eq, isNull } from "drizzle-orm";
 import { dataAllows } from "../access/checker.ts";
@@ -471,7 +472,7 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
         parameterFilter(
           other.parameter,
           other.target.column,
-          applied[other.parameter.id] ?? other.parameter.default,
+          parameterValue(other.parameter, applied),
         ) === null,
     );
   const source = query.source;

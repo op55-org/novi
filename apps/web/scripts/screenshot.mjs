@@ -46,7 +46,9 @@
 //            shot= steps is not shot again at its end),
 //          goto=<path> (opens another page of the app),
 //          fill=<selector>::<text> (replaces what a field holds; \n is a new line),
-//          targets=<minimum pixels>::<containers> (check visible controls),
+//          targets=<minimum pixels>::<containers> (check visible controls; the
+//            minimum `design` is docs/design.md's: 44 on a touch screen, 24 elsewhere),
+//          fits (fails when the page is wider than its window),
 //          eval=<javascript> (runs in the page, awaited),
 //          hold=<selector>::<ms> (press and release by touch or mouse),
 //          drag-start=<selector> (scrolls it into view, presses the mouse in it,
@@ -421,6 +423,8 @@ async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
     else if (name === "element") element = value;
     else if (name === "targets") {
       const [minimum, selector] = pair(value, name);
+      const touch = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+      const least = minimum === "design" ? (touch ? 44 : 24) : Number(minimum);
       await page.locator(selector).evaluateAll((roots, pixels) => {
         let count = 0;
         for (const root of roots) {
@@ -436,7 +440,10 @@ async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
           }
         }
         if (!count) throw new Error("No visible controls to measure.");
-      }, Number(minimum));
+      }, least);
+    } else if (name === "fits") {
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (over > 0) throw new Error(`The page is ${over}px wider than its window.`);
     } else if (name === "eval") await page.evaluate(value);
     else if (name === "hold") {
       const [selector, ms] = pair(value, name);

@@ -151,7 +151,9 @@ export function DataList({
           label: question.name,
           description: question.columnsKnown
             ? (question.description ?? undefined)
-            : t("Written in SQL and not run since it changed. Run it first."),
+            : question.native
+              ? t("Written in SQL and not run since it changed. Run it first.")
+              : t("Its column names are used up. Save it as a new question first."),
           group: savedGroup(source),
           icon: <ChartColumnBig aria-hidden />,
         },

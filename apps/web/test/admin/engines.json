@@ -87,7 +87,12 @@
     },
     "keyTypes": [
       { "baseType": "float", "pattern": "double precision|float8", "group": "double" },
-      { "baseType": "integer", "pattern": "smallint|integer|bigint|int[248]", "group": "number" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "smallint|integer|bigint|int[248]",
+        "group": "number"
+      },
       {
         "baseType": "decimal",
         "pattern": "(?:numeric|decimal)(?:\\(\\d+,\\s*-?\\d+\\))?",
@@ -95,11 +100,13 @@
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": true,
         "pattern": "text|(?:character varying|varchar)(?:\\(\\d+\\))?",
         "group": "text",
-        "text": true
+        "text": true,
+        "losesKeyOnGrouping": "collation"
       },
-      { "baseType": "string", "pattern": "uuid", "group": "uuid" },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "uuid", "group": "uuid" },
       { "baseType": "binary", "pattern": "bytea", "group": "bytes" },
       {
         "baseType": "time",
@@ -116,8 +123,13 @@
         "pattern": "timestamptz|timestamp(?:\\(\\d\\))? with time zone",
         "group": "instant"
       },
-      { "baseType": "date", "pattern": "date", "group": "day" },
-      { "baseType": "boolean", "pattern": "bool|boolean", "group": "flag" }
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "date", "group": "day" },
+      {
+        "baseType": "boolean",
+        "keepsKeyOnTransfer": true,
+        "pattern": "bool|boolean",
+        "group": "flag"
+      }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
@@ -209,11 +221,13 @@
     "keyTypes": [
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?",
         "group": "signed"
       },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))? unsigned",
         "group": "unsigned"
       },
@@ -225,18 +239,26 @@
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text) character set utf8mb4 collate \\w+",
         "group": "text",
         "text": true
       },
       {
         "baseType": "boolean",
+        "keepsKeyOnTransfer": "flag",
         "pattern": "tinyint\\(1\\)",
         "group": "same",
         "identical": true,
         "losesKeyOnGrouping": true
       },
-      { "baseType": "boolean", "pattern": "bit\\(1\\)", "group": "same", "identical": true },
+      {
+        "baseType": "boolean",
+        "keepsKeyOnTransfer": true,
+        "pattern": "bit\\(1\\)",
+        "group": "same",
+        "identical": true
+      },
       { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
@@ -329,6 +351,7 @@
     "keyTypes": [
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?(?: unsigned)?",
         "group": "number"
       },
@@ -339,11 +362,12 @@
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text)(?: character set \\w+ collate \\w+)?",
         "group": "text",
         "text": true
       },
-      { "baseType": "date", "pattern": "date", "group": "day" },
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "date", "group": "day" },
       {
         "baseType": "datetime",
         "pattern": "(?:timestamp|datetime)(?:\\(\\d\\))?",
@@ -353,12 +377,19 @@
       { "baseType": "time", "pattern": "time(?:\\(\\d\\))?", "group": "time" },
       {
         "baseType": "boolean",
+        "keepsKeyOnTransfer": "flag",
         "pattern": "tinyint\\(1\\)",
         "group": "same",
         "identical": true,
         "losesKeyOnGrouping": true
       },
-      { "baseType": "boolean", "pattern": "bit\\(1\\)", "group": "same", "identical": true },
+      {
+        "baseType": "boolean",
+        "keepsKeyOnTransfer": true,
+        "pattern": "bit\\(1\\)",
+        "group": "same",
+        "identical": true
+      },
       { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
@@ -406,15 +437,53 @@
     },
     "keyTypes": [
       { "baseType": "float", "pattern": "REAL|DOUBLE|DOUBLE PRECISION|FLOAT", "group": "double" },
-      { "baseType": "integer", "pattern": ".*INT.*", "group": "whole" },
-      { "baseType": "string", "pattern": ".*(?:CHAR|TEXT|CLOB).*", "group": "text", "text": true },
-      { "baseType": "boolean", "pattern": "BOOLEAN|BOOL|INTEGER", "group": "flag" },
-      { "baseType": "date", "pattern": "TEXT", "group": "day" },
-      { "baseType": "date", "pattern": "DATE", "group": "day", "losesKeyOnGrouping": true },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": "whole-numbers",
+        "timeChecks": { "epoch-ms": "epoch-ms", "epoch-seconds": "epoch-seconds" },
+        "pattern": ".*INT.*",
+        "group": "whole"
+      },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": "text",
+        "timeChecks": { "iso-text": "iso-instant" },
+        "pattern": ".*(?:CHAR|TEXT|CLOB).*",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": "collation"
+      },
+      {
+        "baseType": "boolean",
+        "keepsKeyOnTransfer": "flag",
+        "pattern": "BOOLEAN|BOOL|INTEGER",
+        "group": "flag",
+        "losesKeyOnGrouping": true
+      },
+      {
+        "baseType": "date",
+        "keepsKeyOnTransfer": "calendar-day",
+        "pattern": "TEXT",
+        "group": "day",
+        "losesKeyOnGrouping": true
+      },
+      {
+        "baseType": "date",
+        "keepsKeyOnTransfer": "calendar-day",
+        "pattern": "DATE",
+        "timeChecks": { "epoch-ms": "epoch-ms", "epoch-seconds": "epoch-seconds" },
+        "group": "day",
+        "losesKeyOnGrouping": true
+      },
       {
         "baseType": "datetime",
         "pattern": "DATETIME|TIMESTAMP",
         "group": "datetime",
+        "timeChecks": {
+          "epoch-ms": "epoch-ms",
+          "epoch-seconds": "epoch-seconds",
+          "iso-text": "iso-instant"
+        },
         "losesKeyOnGrouping": true
       }
     ],
@@ -501,18 +570,31 @@
       { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
         "group": "whole"
       },
-      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "UHUGEINT",
+        "group": "unsigned128"
+      },
       {
         "baseType": "decimal",
         "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
-      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": true,
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": "collation"
+      },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
@@ -526,8 +608,8 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "date", "pattern": "DATE", "group": "day" },
-      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
@@ -632,16 +714,19 @@
       },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(Int(?:8|16|32|64|128))\\){0,2}",
         "group": "signed"
       },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(UInt(?:8|16|32|64|128))\\){0,2}",
         "group": "unsigned"
       },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(U?Int256)\\){0,2}",
         "group": "same",
         "identical": true
@@ -654,22 +739,26 @@
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": "utf8",
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(String)\\){0,2}",
         "group": "text",
         "text": true
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(UUID)\\){0,2}",
         "group": "uuid"
       },
       {
         "baseType": "date",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(Date(?:32)?)\\){0,2}",
         "group": "day"
       },
       {
         "baseType": "boolean",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(Bool)\\){0,2}",
         "group": "flag"
       },
@@ -774,15 +863,25 @@
       "resumesListing": true
     },
     "keyTypes": [
-      { "baseType": "integer", "pattern": "smallint|integer|bigint|int[248]", "group": "whole" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "smallint|integer|bigint|int[248]",
+        "group": "whole"
+      },
       {
         "baseType": "decimal",
         "pattern": "(?:numeric|decimal)\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
       },
-      { "baseType": "boolean", "pattern": "boolean|bool", "group": "flag" },
-      { "baseType": "date", "pattern": "date", "group": "day" },
+      {
+        "baseType": "boolean",
+        "keepsKeyOnTransfer": true,
+        "pattern": "boolean|bool",
+        "group": "flag"
+      },
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "date", "group": "day" },
       {
         "baseType": "datetime",
         "pattern": "timestamp|timestamp without time zone",
@@ -1012,14 +1111,21 @@
       "resumesListing": true
     },
     "keyTypes": [
-      { "baseType": "integer", "pattern": "U?Int64", "group": "same", "identical": true },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "U?Int64",
+        "group": "same",
+        "identical": true
+      },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": true,
         "pattern": "Utf8|Dictionary\\(Int32, Utf8\\)",
         "group": "text",
         "text": true
       },
-      { "baseType": "boolean", "pattern": "Boolean", "group": "flag" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "Boolean", "group": "flag" },
       { "baseType": "date", "pattern": "Utf8", "group": "day" },
       {
         "baseType": "datetime",
@@ -1169,18 +1275,31 @@
       { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
         "group": "whole"
       },
-      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "UHUGEINT",
+        "group": "unsigned128"
+      },
       {
         "baseType": "decimal",
         "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
-      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": true,
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": "collation"
+      },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
@@ -1194,8 +1313,8 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "date", "pattern": "DATE", "group": "day" },
-      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
@@ -1325,18 +1444,31 @@
       { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
         "group": "whole"
       },
-      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "UHUGEINT",
+        "group": "unsigned128"
+      },
       {
         "baseType": "decimal",
         "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
-      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": true,
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": "collation"
+      },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
@@ -1350,8 +1482,8 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "date", "pattern": "DATE", "group": "day" },
-      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
@@ -1376,18 +1508,31 @@
       { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
         "group": "whole"
       },
-      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "UHUGEINT",
+        "group": "unsigned128"
+      },
       {
         "baseType": "decimal",
         "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
-      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": true,
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": "collation"
+      },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
@@ -1401,8 +1546,8 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "date", "pattern": "DATE", "group": "day" },
-      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 1440, "minIntervalMinutes": 1, "managedFiles": true }

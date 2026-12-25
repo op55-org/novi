@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
@@ -6,6 +6,7 @@ import { Dialog } from "../../src/ui/Dialog.tsx";
 import { FloatingContainer } from "../../src/ui/floating.tsx";
 import { Menu } from "../../src/ui/Menu.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../../src/ui/Popover.tsx";
+import { Select } from "../../src/ui/Select.tsx";
 import { TooltipProvider } from "../../src/ui/Tooltip.tsx";
 
 /** A page part that provides itself as the container, with a popover, a menu, and a dialog in it. */
@@ -102,5 +103,53 @@ describe("floating parts", () => {
       { options: least, open: false },
       { options: least, open: false },
     ]);
+  });
+});
+
+/** A condition and the value it needs, as a filter asks for them. */
+function Condition() {
+  const [condition, setCondition] = useState("between");
+  return (
+    <>
+      <Select
+        aria-label="Condition"
+        value={condition}
+        onValueChange={setCondition}
+        options={[
+          { value: "between", label: "is between" },
+          { value: "over", label: "is more than" },
+        ]}
+      />
+      <input aria-label="Value" />
+    </>
+  );
+}
+
+describe("a select's list, once an option is chosen", () => {
+  /** Chooses "is more than", and returns at once: before the list gives focus back. */
+  async function choose() {
+    render(<Condition />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Condition" }));
+    const option = await screen.findByRole("option", { name: "is more than" });
+    option.focus();
+    fireEvent.keyDown(option, { key: "Enter" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+  }
+
+  it("gives focus back to its button", async () => {
+    await choose();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Condition" })),
+    );
+  });
+
+  it("leaves focus where a key moved it before then", async () => {
+    await choose();
+    const value = screen.getByRole("textbox", { name: "Value" });
+    value.focus();
+    // Asked for after the list asked for its own turn, so it comes after it.
+    await new Promise((next) => setTimeout(next, 0));
+    expect(document.activeElement).toBe(value);
   });
 });

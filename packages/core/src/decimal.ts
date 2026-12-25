@@ -1,3 +1,5 @@
+import { withoutEndZeroes } from "./parameter-input.ts";
+
 /** A number as databases and JavaScript write one, with or without an exponent. */
 const DECIMAL = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i;
 
@@ -15,7 +17,7 @@ export function plainDecimal(text: string): string | undefined {
   const padded = at <= 0 ? `${"0".repeat(1 - at)}${all}` : all.padEnd(at, "0");
   const cut = Math.max(at, 1);
   const head = padded.slice(0, cut).replace(/^0+(?=\d)/, "") || "0";
-  const tail = padded.slice(cut).replace(/0+$/, "");
+  const tail = withoutEndZeroes(padded.slice(cut));
   const body = tail === "" ? head : `${head}.${tail}`;
   return sign === "-" && /[1-9]/.test(body) ? `-${body}` : body;
 }

@@ -34,7 +34,7 @@ export async function copyInputs(services: Services, source: string) {
       continue;
     let group = files.find((f) => f.name === row.physical);
     if (!group) {
-      group = { name: row.physical, inputs: [] };
+      group = { name: row.physical, inputs: [], columnOrder: row.plan.columnOrder };
       files.push(group);
     }
     if (!row.plan.reading)
