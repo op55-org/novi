@@ -3,8 +3,7 @@ import { fileURLToPath } from "node:url";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createConnectContext } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
-import { BUILTIN_FUNCTIONS, type FunctionRegistry } from "@novi/query";
-import { builtinVisualizations } from "@novi/viz";
+import { BUILTIN_FUNCTIONS, createFunctionRegistry, type FunctionRegistry } from "@novi/query";
 import { sql } from "drizzle-orm";
 import { builtinTools } from "./agents/builtin.ts";
 import { type AnyTool, createToolRegistry } from "./agents/registry.ts";
@@ -40,7 +39,7 @@ import {
   saysEnough,
   startStep,
 } from "./starting.ts";
-import { listedVisualizations } from "./subscriptions/visualizations.ts";
+import { loadVisualizations } from "./subscriptions/visualizations.ts";
 
 /**
  * Starting the server: the commands of `main.ts`, for any set of engines,
@@ -99,10 +98,11 @@ function registriesOf(
 > {
   const { engines, functions, visualizations, tools, channels, signInProviders } = options;
   const rules: ChannelRules = { allowedHosts: config.allowedHosts };
-  if (functions) offered(PARTS.function, functions.list(), BUILTIN_FUNCTIONS);
   return {
     engines: offered(PARTS.engine, engines, builtinEngines()),
-    functions,
+    functions:
+      functions &&
+      createFunctionRegistry(offered(PARTS.function, functions.list(), BUILTIN_FUNCTIONS)),
     visualizations,
     tools: tools && createToolRegistry(offered(PARTS.tool, tools, builtinTools())),
     channels:
@@ -219,15 +219,14 @@ async function runServer(config: Config, logger: Logger, options: StartOptions):
   const { visualizations } = options;
   if (visualizations !== undefined) {
     // The drawing thread loads it for the first report: what is wrong with it is said now.
-    const listed = await startStep(
+    await startStep(
       {
         doing: `loading the visualizations of ${visualizations.href}`,
         cause: ownWords,
         left: "Nothing was changed.",
       },
-      () => listedVisualizations(visualizations),
+      () => loadVisualizations(visualizations),
     );
-    offered(PARTS.visualization, listed, builtinVisualizations());
   }
   const runtime = await openRuntime(config, logger);
   logger.info(`Novi is starting. ${runtime.description}`, { mode: config.mode });

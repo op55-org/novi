@@ -13,6 +13,7 @@ import { builtinEngines } from "../src/engines.ts";
 import { builtinSignInProviders } from "../src/identity/builtin.ts";
 import { offered, PARTS, type PartKind } from "../src/offered.ts";
 import { StartError } from "../src/starting.ts";
+import { loadVisualizations } from "../src/subscriptions/visualizations.ts";
 import { pager } from "./support/own-build/channel.ts";
 import { dotPlot } from "./support/own-build/dot-plot.ts";
 import { myDialect, myDriver } from "./support/own-build/engine.ts";
@@ -29,7 +30,7 @@ const RULES = { allowedHosts: [] };
 
 interface Case<T extends object> {
   kind: PartKind<T>;
-  /** Novi's own, made anew, as each call of Novi's lists does. */
+  /** Novi's own, as a build and the server each ask for them. */
   own: () => readonly T[];
   added: T;
   /** `added` with the key or the name of another. */
@@ -39,11 +40,11 @@ interface Case<T extends object> {
 
 /** A kind's cases, whatever its parts are. */
 const checks = <T extends object>({ kind, own, added, keyed, named }: Case<T>) => {
-  const [novis] = own();
+  const [novis, second] = own();
   if (novis === undefined) throw new Error(`Novi has no ${kind.one} of its own.`);
-  const said = (given: readonly T[]) => {
+  const said = (given: readonly T[], from = own()) => {
     try {
-      offered(kind, given, own());
+      offered(kind, given, from);
     } catch (error) {
       expect(error).toBeInstanceOf(StartError);
       return (error as StartError).message;
@@ -52,6 +53,8 @@ const checks = <T extends object>({ kind, own, added, keyed, named }: Case<T>) =
   };
   const called = kind.name.of(added);
   const id = kind.key.of(added);
+  // As one of Novi's own reads once a build has written another's name on it.
+  const changed = second && [novis, named(second, kind.name.of(novis))];
   return {
     keeps: () => offered(kind, [...own(), ...own(), added, added], own()),
     all: [...own(), added],
@@ -66,6 +69,23 @@ const checks = <T extends object>({ kind, own, added, keyed, named }: Case<T>) =
       ],
       // Novi's own need not be in the list for its name to be Novi's.
       [said([keyed(added, kind.key.of(novis))]), "which Novi's own"],
+      // One of Novi's own given again under another name, and copies of them all, are not Novi's.
+      [
+        said([...own(), named(novis, "Changed")]),
+        `the ${kind.one} “Changed” this build adds has the ${kind.key.label} “${kind.key.of(novis)}”, which Novi's own “${kind.name.of(novis)}” has.`,
+      ],
+      [
+        said([...own(), ...own().map((part) => ({ ...part }))]),
+        `the ${kind.one} “${kind.name.of(novis)}” this build adds has the ${kind.key.label} “${kind.key.of(novis)}”, which Novi's own “${kind.name.of(novis)}” has.`,
+      ],
+      ...(changed && second
+        ? ([
+            [
+              said(changed, changed),
+              `this build changed one of Novi's own ${kind.many}: “${kind.key.of(novis)}” and “${kind.key.of(second)}” both have the ${kind.name.label} “${kind.name.of(novis)}”.`,
+            ],
+          ] as const)
+        : []),
       // Two of the build's.
       [
         said([...own(), added, named(added, "Another")]),
@@ -134,6 +154,33 @@ describe.each(Object.entries(KINDS))("a build's list with a %s of its own", (_ki
       expect(said).toContain(words);
       expect(said).toMatch(/^Novi could not start: .* Nothing was changed\.$/);
     }
+  });
+});
+
+describe("the visualizations a build's module lists", () => {
+  const listing = (...lines: string[]) =>
+    new URL(`data:text/javascript,${encodeURIComponent(lines.join("\n"))}`);
+  const chart = (id: string, name: string) =>
+    `{ id: "${id}", name: "${name}", load: async () => ({}) }`;
+
+  it("are held to one check, whether a start reads them or the thread that draws", async () => {
+    await expect(
+      loadVisualizations(listing(`export default [${chart("bar", "Our bars")}];`)),
+    ).rejects.toThrow(
+      "the visualization “Our bars” this build adds has the id “bar”, which Novi's own “Bar” has.",
+    );
+    await expect(
+      loadVisualizations(listing(`export default [${chart("ours", "bar")}];`)),
+    ).rejects.toThrow("has the name “bar”, which Novi's own “bar” has.");
+    await expect(
+      loadVisualizations(listing(`export default [${chart("a", "Dots")}, ${chart("b", "dots")}];`)),
+    ).rejects.toThrow(
+      "this build adds two visualizations with the name “dots”: “a” and “b”. Give one of them another.",
+    );
+    // The id that stands for a choice of Novi's.
+    await expect(
+      loadVisualizations(listing(`export default [${chart("auto", "Ours")}];`)),
+    ).rejects.toThrow('The id "auto" means "choose for me" and cannot name a visualization.');
   });
 });
 

@@ -1,4 +1,3 @@
-import { isNovisOwn } from "@novi/core";
 import type { FunctionDef } from "@novi/query";
 import type { VisualizationDefinition } from "@novi/viz";
 import type { AnyTool } from "./agents/registry.ts";
@@ -75,40 +74,50 @@ const asRead = (name: string) => name.trim().toLowerCase();
 
 /**
  * What a server offers of one kind, from the list a build starts it with:
- * each part once, however often it is given. Refuses a part of the build's
- * that has the key or the name of one of Novi's own (`own`), whether or not
- * the list holds that one, and two parts with one key or one name: what is
- * saved for one would be read by the other, and people could not choose.
+ * each part once, however often that object is given. Refuses two parts
+ * with one key or one name, `own`, Novi's list, included whether or not the
+ * build gives it: what is saved for one would be read by the other, and
+ * people could not choose. A part is Novi's own when it is one of the
+ * objects in `own`, which Novi's lists hand out each time they are asked.
  */
 export function offered<T extends object>(
   kind: PartKind<T>,
   given: readonly T[],
   own: readonly T[],
 ): T[] {
-  const added = [...new Set(given)].filter((part) => !isNovisOwn(part));
+  const novis = new Set(own);
+  const parts = new Set(given);
   for (const [told, by] of [
     [kind.key, kind.name],
     [kind.name, kind.key],
   ] as const) {
-    const taken = new Map(own.map((part) => [asRead(told.of(part)), { part, novis: true }]));
-    for (const part of added) {
-      const key = asRead(told.of(part));
-      const other = taken.get(key);
-      if (other !== undefined) {
-        // Each is called by what it does not share with the other.
-        throw new StartError(
-          other.novis
-            ? `Novi could not start: the ${kind.one} “${by.of(part)}” this build adds has the ${told.label} “${told.of(part)}”, which Novi's own “${by.of(other.part)}” has. Give it another. Nothing was changed.`
-            : `Novi could not start: this build adds two ${kind.many} with the ${told.label} “${told.of(part)}”: “${by.of(other.part)}” and “${by.of(part)}”. Give one of them another. Nothing was changed.`,
-        );
-      }
-      taken.set(key, { part, novis: false });
+    const taken = new Map<string, T>();
+    for (const part of new Set([...own, ...given])) {
+      const name = asRead(told.of(part));
+      const other = taken.get(name);
+      if (other !== undefined) throw clash(kind, told, by, novis, other, part);
+      taken.set(name, part);
     }
   }
-  // One given twice is the same one, and Novi's lists make their parts anew at each call.
-  const parts = new Map<string, T>();
-  for (const part of given) {
-    if (!parts.has(kind.key.of(part))) parts.set(kind.key.of(part), part);
-  }
-  return [...parts.values()];
+  return [...parts];
+}
+
+/** Two parts told alike by `told`, each called by what it does not share with the other (`by`). */
+function clash<T extends object>(
+  kind: PartKind<T>,
+  told: Told<T>,
+  by: Told<T>,
+  novis: ReadonlySet<T>,
+  first: T,
+  second: T,
+): StartError {
+  const name = `the ${told.label} “${told.of(second)}”`;
+  const [one, other] = [`“${by.of(first)}”`, `“${by.of(second)}”`];
+  // Novi's own come first, so where one of the two is Novi's, it is the first.
+  const why = novis.has(second)
+    ? `this build changed one of Novi's own ${kind.many}: ${one} and ${other} both have ${name}. Leave Novi's own as they are.`
+    : novis.has(first)
+      ? `the ${kind.one} ${other} this build adds has ${name}, which Novi's own ${one} has. Give it another.`
+      : `this build adds two ${kind.many} with ${name}: ${one} and ${other}. Give one of them another.`;
+  return new StartError(`Novi could not start: ${why} Nothing was changed.`);
 }

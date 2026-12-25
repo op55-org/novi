@@ -1,4 +1,3 @@
-import { novisOwn } from "@novi/core";
 import type { AnyTool } from "./registry.ts";
 import { checkQuery } from "./tools/check-query.ts";
 import { describeTable } from "./tools/describe-table.ts";
@@ -16,11 +15,11 @@ import { runQuery } from "./tools/run-query.ts";
 
 /**
  * Novi's own tools, in the order clients list them: finding and reading
- * first, then queries, then drafts and publishing. A build adds its own by
- * giving `startNovi` these and more.
+ * first, then queries, then drafts and publishing; the same ones each time.
+ * A build adds its own by giving `startNovi` these and more.
  */
 export function builtinTools(): AnyTool[] {
-  return novisOwn([
+  return [
     findContent,
     readQuestion,
     readDashboard,
@@ -34,5 +33,5 @@ export function builtinTools(): AnyTool[] {
     draftQuestion,
     draftDashboard,
     publishDraft,
-  ]);
+  ];
 }

@@ -1,8 +1,10 @@
 import {
+  builtinVisualizations,
   createVisualizationRegistry,
   type VisualizationDefinition,
   type VisualizationRegistry,
 } from "@novi/viz";
+import { offered, PARTS } from "../offered.ts";
 
 /**
  * The visualizations a server draws in reports. Charts are drawn in a
@@ -17,7 +19,7 @@ import {
 export const BUILTIN_VISUALIZATIONS = new URL("./builtin-visualizations.ts", import.meta.url);
 
 /** The visualizations `module` lists. Throws an `Error` saying what is wrong with it. */
-export async function listedVisualizations(module: URL): Promise<VisualizationDefinition[]> {
+async function listedVisualizations(module: URL): Promise<VisualizationDefinition[]> {
   const { default: listed }: { default?: unknown } = await import(module.href);
   if (!Array.isArray(listed) || !listed.every(isDefinition)) {
     throw new Error("its default export is not a list of visualizations");
@@ -25,14 +27,22 @@ export async function listedVisualizations(module: URL): Promise<VisualizationDe
   return listed;
 }
 
-/** A registry of the visualizations `module` lists. */
+/**
+ * A registry of the visualizations `module` lists, held to what every
+ * list of parts is (`offered`): the drawing thread draws with it, and a
+ * start makes it first, so what would stop the one stops the other.
+ */
 export const loadVisualizations = async (module: URL): Promise<VisualizationRegistry> =>
-  createVisualizationRegistry(await listedVisualizations(module));
+  createVisualizationRegistry(
+    offered(PARTS.visualization, await listedVisualizations(module), builtinVisualizations()),
+  );
 
 const isDefinition = (value: unknown): value is VisualizationDefinition =>
   typeof value === "object" &&
   value !== null &&
   "id" in value &&
   typeof value.id === "string" &&
+  "name" in value &&
+  typeof value.name === "string" &&
   "load" in value &&
   typeof value.load === "function";

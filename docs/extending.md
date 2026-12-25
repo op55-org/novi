@@ -70,7 +70,9 @@ variables Novi's own entry point does ([Running Novi](running.md)).
 - **A list is the whole of its kind**, in the order people see it, so a
   build spreads Novi's first.
 - **A name is one part's.** A part whose id, type, or name is one of
-  Novi's own, or is given twice, stops the start, in words that say which.
+  Novi's own, or another's, stops the start, in words that name both.
+  Novi's own are the objects its lists hand out, the same ones each time:
+  a copy of one, or one changed, is a part of the build's.
 - **Taking a new release of Novi is building again on it.** A release may
   add a part with an id or a name one of the build's has, shown names
   included. Novi then does not start, says which part of the build has

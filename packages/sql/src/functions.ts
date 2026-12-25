@@ -1,4 +1,3 @@
-import { novisOwn } from "@novi/core";
 import {
   BUILTIN_FUNCTIONS,
   createFunctionRegistry,
@@ -61,8 +60,7 @@ export function registerFunction(registry: FunctionRegistry, fn: SqlFunction): v
  * `supportedFunctions`.
  */
 export function createFunctions(extensions: readonly SqlFunction[] = []): FunctionRegistry {
-  const own = novisOwn(BUILTIN_FUNCTIONS.map((definition) => written({ definition })));
-  const registry = createFunctionRegistry(own);
+  const registry = createFunctionRegistry(BUILTIN_FUNCTIONS);
   for (const extension of new Set(extensions)) registerFunction(registry, extension);
   return registry;
 }

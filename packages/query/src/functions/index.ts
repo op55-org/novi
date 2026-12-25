@@ -1,4 +1,3 @@
-import { novisOwn } from "@novi/core";
 import { AGGREGATE_FUNCTIONS } from "./aggregate.ts";
 import { COMPARISON_FUNCTIONS, LOGIC_FUNCTIONS } from "./comparison.ts";
 import { createFunctionRegistry, type FunctionDef, type FunctionRegistry } from "./registry.ts";
@@ -6,7 +5,7 @@ import { CAST_FUNCTIONS, CONDITIONAL_FUNCTIONS, MATH_FUNCTIONS, TEXT_FUNCTIONS }
 import { BINNING_FUNCTIONS, TIME_FUNCTIONS } from "./time.ts";
 
 /** Every function Novi defines, in the order the builder lists them. */
-export const BUILTIN_FUNCTIONS: readonly FunctionDef[] = novisOwn([
+export const BUILTIN_FUNCTIONS: readonly FunctionDef[] = [
   ...COMPARISON_FUNCTIONS,
   ...LOGIC_FUNCTIONS,
   ...TEXT_FUNCTIONS,
@@ -16,7 +15,7 @@ export const BUILTIN_FUNCTIONS: readonly FunctionDef[] = novisOwn([
   ...BINNING_FUNCTIONS,
   ...AGGREGATE_FUNCTIONS,
   ...CAST_FUNCTIONS,
-]);
+];
 
 let builtin: FunctionRegistry | undefined;
 

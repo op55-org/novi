@@ -1,12 +1,11 @@
-import { novisOwn } from "@novi/core";
 import { createOidcProvider } from "./oidc/provider.ts";
 import { passwordProvider, type SignInProvider } from "./providers.ts";
 
+const BUILTIN: readonly SignInProvider[] = [passwordProvider, createOidcProvider()];
+
 /**
  * The sign-in providers every server has: passwords, and the kinds of
- * provider that redirect. A kind is added by its own folder and one entry
- * here; nothing else names it.
+ * provider that redirect; the same ones each time. A kind is added by its
+ * own folder and one entry above; nothing else names it.
  */
-export function builtinSignInProviders(): SignInProvider[] {
-  return novisOwn([passwordProvider, createOidcProvider()]);
-}
+export const builtinSignInProviders = (): SignInProvider[] => [...BUILTIN];

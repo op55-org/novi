@@ -71,10 +71,11 @@ export function createVisualizationRegistry(
           'The id "auto" means "choose for me" and cannot name a visualization.',
         );
       }
-      if (byId.has(definition.id)) {
+      const other = byId.get(definition.id);
+      if (other !== undefined) {
         throw new NoviError(
           "conflict",
-          `A visualization with the id "${definition.id}" is already registered.`,
+          `A visualization with the id "${definition.id}" is already registered: “${other.name}”. Give “${definition.name}” another.`,
         );
       }
       byId.set(definition.id, definition);

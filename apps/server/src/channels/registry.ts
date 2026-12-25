@@ -1,4 +1,4 @@
-import { type FormSpec, type FormValue, novisOwn } from "@novi/core";
+import type { FormSpec, FormValue } from "@novi/core";
 import type { Report } from "../subscriptions/message.ts";
 import { email } from "./email.ts";
 /** Only identity-backed facts are available to choose a destination. */
@@ -35,9 +35,14 @@ export interface ChannelRules {
   /** The hosts Novi may reach (`NOVI_ALLOWED_HOSTS`), for `createConnectContext`. */
   allowedHosts: readonly string[];
 }
-/** The channels Novi ships. This is the one list a channel joins. */
+/** The channels made for each server's rules. */
+const made = new WeakMap<ChannelRules, readonly Channel[]>();
+
+/** The channels Novi ships, the same ones each time for the same `rules`. This is the one list a channel joins. */
 export function builtinChannels(rules: ChannelRules): Channel[] {
-  return novisOwn([email({ allowedHosts: rules.allowedHosts })]);
+  const channels = made.get(rules) ?? [email({ allowedHosts: rules.allowedHosts })];
+  made.set(rules, channels);
+  return [...channels];
 }
 /** Channels offered on this installation, by id. */
 export type ChannelRegistry = ReadonlyMap<string, Channel>;

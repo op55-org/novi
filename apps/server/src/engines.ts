@@ -16,7 +16,7 @@ import {
   syncedDriver,
   uploadedFiles,
 } from "@novi/connectors";
-import { type NativeSyntax, novisOwn, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
+import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
   clickhouse,
   type Dialect,
@@ -245,20 +245,21 @@ export function builtinSyncedKinds(): SyncedKind[] {
  * sources last. This is the one list an engine joins: adding one is its
  * driver folder, its dialect file, and a line here.
  */
-export function builtinEngines(): EngineDefinition[] {
-  return novisOwn([
-    { driver: postgresDriver(), dialect: postgres },
-    { driver: mysqlDriver(), dialect: mysql },
-    { driver: mariadbDriver(), dialect: mariadb },
-    { driver: sqliteDriver(), dialect: sqlite },
-    { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
-    { driver: clickhouseDriver(), dialect: clickhouse },
-    { driver: redshiftDriver(), dialect: redshift },
-    {
-      driver: influxdbDriver(),
-      dialect: influxdb,
-      languages: [sqlLanguage(influxdb), influxql],
-    },
-    ...builtinSyncedKinds().map(syncedEngine),
-  ]);
-}
+const BUILTIN: readonly EngineDefinition[] = [
+  { driver: postgresDriver(), dialect: postgres },
+  { driver: mysqlDriver(), dialect: mysql },
+  { driver: mariadbDriver(), dialect: mariadb },
+  { driver: sqliteDriver(), dialect: sqlite },
+  { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
+  { driver: clickhouseDriver(), dialect: clickhouse },
+  { driver: redshiftDriver(), dialect: redshift },
+  {
+    driver: influxdbDriver(),
+    dialect: influxdb,
+    languages: [sqlLanguage(influxdb), influxql],
+  },
+  ...builtinSyncedKinds().map(syncedEngine),
+];
+
+/** Novi's engines, for a registry to hold: the same ones each time. */
+export const builtinEngines = (): EngineDefinition[] => [...BUILTIN];

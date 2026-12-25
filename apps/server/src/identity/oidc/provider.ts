@@ -175,7 +175,7 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
   const timeoutMs = options.timeoutMs ?? 10_000;
   const maxBytes = options.maxBytes ?? 1024 * 1024;
   const discoveryTtlMs = options.discoveryTtlMs ?? 5 * 60_000;
-  /** What each provider's issuer published, at its revision; per server. */
+  /** What each provider's issuer published, at its revision. */
   const discovered = new Map<string, Discovered>();
 
   const outboundFor = (services: Services): Outbound =>
