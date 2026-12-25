@@ -1,3 +1,5 @@
+import type { BaseType } from "@novi/core";
+
 /**
  * Diagnostics: what is wrong with a query, and where.
  *
@@ -66,6 +68,8 @@ export interface Diagnostic {
   severity: "error" | "warning";
   /** The saved source of a missing column, for an actionable refusal after access is decided. */
   missingColumn?: { questionId: string; name: string };
+  /** For an unsupported function that is computed of other types: the type it is not computed of. */
+  withheldType?: BaseType;
 }
 
 /** A step of a path into a query document: a property name or an array index. */

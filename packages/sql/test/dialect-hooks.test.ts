@@ -1,13 +1,23 @@
-import { call, col, custom, metadataFrom, type QueryColumn, type Stage } from "@novi/core";
-import { resolve } from "@novi/query";
+import {
+  call,
+  col,
+  custom,
+  type Expr,
+  lit,
+  metadataFrom,
+  type QueryColumn,
+  type Stage,
+} from "@novi/core";
+import { builtinFunctions, resolve } from "@novi/query";
 import { describe, expect, it } from "vitest";
-import { compile, type Dialect, join, sql, sqlite } from "../src/index.ts";
+import { compile, type Dialect, dialectSupport, join, sql, sqlite } from "../src/index.ts";
 import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
 
 /**
  * What a dialect may write another way than the compiler does by default,
  * each on SQLite's dialect with that one thing changed: an engine without
- * the `%` operator, and one whose `WITH` takes no column list.
+ * the `%` operator, one whose `WITH` takes no column list, and one that
+ * computes a function of some types only.
  */
 
 const options = { reportTimeZone: "UTC", weekStart: 1 as const };
@@ -101,5 +111,47 @@ describe("a dialect whose WITH takes no column list", () => {
     const text = read(["a", "f1_"], "field0");
     expect(text).not.toContain("UNION ALL");
     expect(text).toContain(`d0.${sqlite.quoteIdentifier("a")} AS c0`);
+  });
+});
+
+describe("a function a dialect withholds from some types", () => {
+  const limited: Dialect = { ...sqlite, withheld: { variance: ["float"], sum: ["float"] } };
+  const variance = (of: Expr): Stage => ({
+    aggregations: [{ name: "v", expr: call("variance", [of]) }],
+  });
+  const whole = variance(col("quantity"));
+  const half = variance(call("sqrt", [col("quantity")]));
+
+  it("is no function it has of those types", () => {
+    const support = dialectSupport(limited, builtinFunctions());
+    expect(support.has("variance")).toBe(true);
+    expect(support.has("variance", "integer")).toBe(true);
+    expect(support.has("variance", "float")).toBe(false);
+    expect(support.has("avg", "float")).toBe(true);
+    expect(support.has("median")).toBe(dialectSupport(sqlite, builtinFunctions()).has("median"));
+  });
+
+  it("is not written of them, though the question was resolved without knowing", () => {
+    expect(orders(limited, whole)).toBe(orders(sqlite, whole));
+    expect(orders(sqlite, half)).not.toBe("");
+    expect(() => orders(limited, half)).toThrow(
+      "SQLite cannot compute Variance of floating-point numbers.",
+    );
+  });
+
+  it("is not written inside another function's expansion either", () => {
+    const sumIf: Stage = {
+      aggregations: [
+        {
+          name: "v",
+          expr: call("sum-if", [
+            call("sqrt", [col("quantity")]),
+            call(">", [col("quantity"), lit(1)]),
+          ]),
+        },
+      ],
+    };
+    expect(orders(sqlite, sumIf)).toContain("CASE WHEN");
+    expect(() => orders(limited, sumIf)).toThrow(/cannot compute Sum of floating-point numbers/);
   });
 });

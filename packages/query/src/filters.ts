@@ -119,7 +119,7 @@ export function buildFilter(
   const functions = options.functions ?? builtinFunctions();
   const def = functions.get(operator);
   if (!def?.operator) return { error: "Choose how to compare the column." };
-  if (options.supports && !options.supports.has(def.name)) {
+  if (options.supports && !options.supports.has(def.name, column.baseType)) {
     return { error: `This data source cannot filter with ${def.displayName}.` };
   }
   const ref = column.ref;

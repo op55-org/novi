@@ -1336,7 +1336,10 @@ parameter casts (an `exact` number is bound as text and cast to an exact
 type); each registry function it supports (and a `supports` list the
 builder reads: a data source's description carries it as `functions`, and
 the builder offers and accepts only those, while a question that uses
-another says which function the data source cannot run); the joins it
+another says which function the data source cannot run), less the types it
+cannot compute one of by the shared rules (`withheld`, carried as
+`functionsWithheld`: such a function is offered for the columns of other
+types, and refused of an expression of those); the joins it
 can make (`joinStrategies`, carried the same way: MySQL and MariaDB have
 no full join, so the builder does not offer "Every row of both"); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and

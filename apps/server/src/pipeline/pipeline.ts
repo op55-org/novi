@@ -1,5 +1,6 @@
-import { builtinFunctions, type FunctionRegistry } from "@novi/query";
-import { type Dialect, supportedFunctions } from "@novi/sql";
+import type { BaseType } from "@novi/core";
+import { builtinFunctions, type FunctionRegistry, type FunctionSupport } from "@novi/query";
+import { type Dialect, dialectSupport } from "@novi/sql";
 import type { Database } from "../db/database.ts";
 import type { Signals } from "../db/signals.ts";
 import type { Membership } from "../jobs/servers.ts";
@@ -64,6 +65,26 @@ export interface PipelineHooks {
   run<P extends HookPoint>(point: P, view: HookViews[P]): Promise<unknown[]>;
 }
 
+/** The functions a dialect can run, as a data source's description says them. */
+export function functionsOf(
+  pipeline: Pick<Pipeline, "functions" | "supported">,
+  dialect: Dialect,
+): { functions: string[]; functionsWithheld?: Record<string, BaseType[]> } {
+  const support = pipeline.supported(dialect);
+  const names = pipeline.functions
+    .list()
+    .map((def) => def.name)
+    .filter((name) => support.has(name))
+    .sort();
+  const withheld = Object.entries(dialect.withheld ?? {})
+    .filter(([name]) => support.has(name))
+    .map(([name, types]) => [name, [...types]] as const);
+  return {
+    functions: names,
+    ...(withheld.length > 0 ? { functionsWithheld: Object.fromEntries(withheld) } : {}),
+  };
+}
+
 export interface Pipeline {
   limits: RunLimits;
   /** Each person's turns to prepare runs, before they take a place (`turns.ts`). */
@@ -90,8 +111,8 @@ export interface Pipeline {
   hooks: PipelineHooks;
   /** The functions queries may call. */
   functions: FunctionRegistry;
-  /** The functions a dialect can run, worked out once per dialect. */
-  supported(dialect: Dialect): ReadonlySet<string>;
+  /** The functions a dialect can run, and of which types, worked out once per dialect. */
+  supported(dialect: Dialect): FunctionSupport;
   /**
    * Cancels everything this server runs, at once: runs (and their waits for
    * a place, for memory, or for another server's statement), downloads,
@@ -135,7 +156,7 @@ export function createPipeline(
   const resolved = resolveRunLimits(limits);
   const functions = builtinFunctions();
   const hooks = new Map<HookPoint, AnyHook[]>();
-  const supports = new Map<string, ReadonlySet<string>>();
+  const supports = new Map<string, FunctionSupport>();
   const lifetime = new AbortController();
   let places: Places;
   let claims: Claims | null = null;
@@ -192,12 +213,12 @@ export function createPipeline(
       },
     },
     supported(dialect) {
-      let set = supports.get(dialect.id);
-      if (!set) {
-        set = supportedFunctions(dialect, functions);
-        supports.set(dialect.id, set);
+      let support = supports.get(dialect.id);
+      if (!support) {
+        support = dialectSupport(dialect, functions);
+        supports.set(dialect.id, support);
       }
-      return set;
+      return support;
     },
     cancel,
     async stop(step) {

@@ -3,7 +3,7 @@ import type { Diagnostic } from "./diagnostics.ts";
 import type { FunctionDef, FunctionRegistry, ParamType } from "./functions/registry.ts";
 import { arity, paramAt } from "./functions/registry.ts";
 import type { ResolvedExpr } from "./resolved.ts";
-import { familyOf } from "./types.ts";
+import { familyOf, valuesOfType } from "./types.ts";
 
 /**
  * The query library's diagnostics of a formula, said to the person writing
@@ -82,7 +82,11 @@ export function formulaWords(diagnostic: Diagnostic, said: FormulaSaid): string 
       break;
     case "unsupported-function":
       if (node?.kind === "call") {
-        return `This data source's database cannot work out ${fnWords(node.fn, said)}: write the formula without it.`;
+        const of =
+          diagnostic.withheldType === undefined
+            ? ""
+            : ` of ${valuesOfType(diagnostic.withheldType)}`;
+        return `This data source's database cannot work out ${fnWords(node.fn, said)}${of}: write the formula without it.`;
       }
       break;
     case "invalid-option": {

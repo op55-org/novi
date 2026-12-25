@@ -417,6 +417,12 @@ export interface Differences {
    */
   lacks?: Readonly<Record<string, string>> | undefined;
   /**
+   * The types the engine is expected not to compute a function of, though
+   * it has the function: by the registry's function, the types of its first
+   * argument and why. `Dialect.withheld` must name exactly these.
+   */
+  withholds?: Readonly<Record<string, { types: readonly BaseType[]; why: string }>> | undefined;
+  /**
    * Why the engine's tables have no key its driver reports, where they
    * have none: a sort key, which it does not enforce, stands in.
    */

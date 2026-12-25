@@ -11,12 +11,15 @@ import type {
   TextDeparture,
   TimeUnit,
 } from "@novi/core";
-import type {
-  ExpansionBuilder,
-  FunctionRegistry,
-  JoinColumn,
-  ResolvedCall,
-  ResolvedExpr,
+import {
+  type ExpansionBuilder,
+  type FunctionRegistry,
+  type FunctionSupport,
+  functionSupport,
+  type JoinColumn,
+  type ResolvedCall,
+  type ResolvedExpr,
+  type WithheldFunctions,
 } from "@novi/query";
 import { writerFor } from "./functions.ts";
 import { type ParamKind, type RenderedSql, type RenderTarget, type Sql, sql } from "./sql.ts";
@@ -597,6 +600,13 @@ export interface Dialect extends RenderTarget {
   departures: ReadonlySet<TextDeparture>;
   /** The registry functions it writes itself; others are written through their expansions, or unsupported. */
   functions: Readonly<Record<string, FunctionWriter>>;
+  /**
+   * The types the engine cannot compute a function of, or not by the rules
+   * every engine shares, by the function's name: the types of its first
+   * argument. Such a call is offered nowhere, and refused where a question
+   * holds one. Absent where every function is computed of all it takes.
+   */
+  withheld?: WithheldFunctions | undefined;
   time: TimeDialect;
   /**
    * Aggregates the engine cannot compute together in one step of a
@@ -889,8 +899,7 @@ export interface NativeTimeType {
 /**
  * The registry functions a dialect can run: those it writes itself or was
  * given a writer for (`registerFunction`), and those whose expansion uses
- * only functions it can run. This is the `supports` list the builder reads
- * (pass it to `resolve` and the listings of `@novi/query`).
+ * only functions it can run. `dialectSupport` says of which types, too.
  */
 export function supportedFunctions(dialect: Dialect, functions: FunctionRegistry): Set<string> {
   const known = new Map<string, boolean>();
@@ -915,6 +924,15 @@ export function supportedFunctions(dialect: Dialect, functions: FunctionRegistry
       .filter(supported),
   );
 }
+
+/**
+ * What a dialect can compute: its functions (`supportedFunctions`), each of
+ * every type but those it withholds (`Dialect.withheld`). This is the
+ * `supports` the builder reads (pass it to `resolve` and the listings of
+ * `@novi/query`).
+ */
+export const dialectSupport = (dialect: Dialect, functions: FunctionRegistry): FunctionSupport =>
+  functionSupport(supportedFunctions(dialect, functions), dialect.withheld);
 
 /** The remainder of whole or exact numbers, as `dialect` writes it (`Dialect.remainder`). */
 export const remainderOf = (dialect: Dialect, dividend: Sql, divisor: Sql): Sql =>

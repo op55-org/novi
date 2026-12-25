@@ -5,11 +5,13 @@ import {
   expandCall,
   expansionBuilder,
   type FunctionRegistry,
+  isWithheld,
   type JoinColumn,
   keyMatch,
   type ResolvedCall,
   type ResolvedExpr,
   type ScopeColumn,
+  valuesOfType,
 } from "@novi/query";
 import type { CallContext, Compiled, Dialect, TimeOps, TimeSettings } from "../dialect.ts";
 import { writerFor } from "../functions.ts";
@@ -323,6 +325,15 @@ export class ExprCompiler {
       };
     }
     const { dialect } = this.statement;
+    // Refused here too, for a question resolved without what its engine can compute.
+    if (isWithheld(dialect.withheld, call.fn.name, a?.type)) {
+      this.statement.report(
+        call.path,
+        "unsupported-function",
+        `${dialect.displayName} cannot compute ${call.fn.displayName} of ${valuesOfType(a?.type ?? "unknown")}.`,
+      );
+      return { sql: raw("NULL"), type: call.type };
+    }
     const formula = dialect.expansions?.[call.fn.name]?.(
       call,
       expansionBuilder(this.statement.functions, call.path),

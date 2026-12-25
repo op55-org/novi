@@ -54,7 +54,15 @@ import type {
   StageOutput,
   ViaJoin,
 } from "./resolved.ts";
-import { commonType, familyOf, literalProblem, literalType, ordered } from "./types.ts";
+import type { FunctionSupport } from "./support.ts";
+import {
+  commonType,
+  familyOf,
+  literalProblem,
+  literalType,
+  ordered,
+  valuesOfType,
+} from "./types.ts";
 
 export interface ResolveOptions {
   /** The source dialect’s stored types when supplied separately from its tables. */
@@ -63,10 +71,11 @@ export interface ResolveOptions {
   functions?: FunctionRegistry | undefined;
   /**
    * The functions the data source's dialect can run (as the server lists
-   * them for a data source). A call of any other is a diagnostic. Every
-   * function is assumed to run when absent.
+   * them for a data source). A call of any other is a diagnostic, and so
+   * is one of a type it is not computed of. Every function is assumed to
+   * run when absent.
    */
-  supports?: ReadonlySet<string> | undefined;
+  supports?: FunctionSupport | undefined;
   /**
    * The functions the engine that combines data sources can run, for a
    * question that reads more than one: what runs in the combining step
@@ -74,7 +83,7 @@ export interface ResolveOptions {
    * first join of another data source on. Absent, `supports` is checked
    * throughout.
    */
-  combines?: ReadonlySet<string> | undefined;
+  combines?: FunctionSupport | undefined;
   /**
    * Whether to offer and accept only what the person may build on: scopes
    * leave out the columns of tables whose metadata says they are not
@@ -150,18 +159,18 @@ class Resolver {
   readonly refusedTargets = new Set<RelationInfo>();
   readonly metadata: MetadataProvider;
   readonly functions: FunctionRegistry;
-  readonly supports: ReadonlySet<string> | undefined;
-  readonly combines: ReadonlySet<string> | undefined;
+  readonly supports: FunctionSupport | undefined;
+  readonly combines: FunctionSupport | undefined;
   /** The functions calls are checked against where the resolver is: `supports`, or `combines` in the combined part. */
-  checking: ReadonlySet<string> | undefined;
+  checking: FunctionSupport | undefined;
   /** The query's own data source; empty for an expression resolved alone. */
   own = "";
 
   constructor(
     metadata: MetadataProvider,
     functions: FunctionRegistry,
-    supports: ReadonlySet<string> | undefined,
-    combines?: ReadonlySet<string> | undefined,
+    supports: FunctionSupport | undefined,
+    combines?: FunctionSupport | undefined,
   ) {
     this.metadata = metadata;
     this.functions = functions;
@@ -899,14 +908,20 @@ class Resolver {
     } else if (isAggregate && aggregates === "inside") {
       this.report(path, "aggregate-not-allowed", "A summary cannot contain another summary.");
     }
-    if (this.checking && !this.checking.has(fn.name)) {
-      this.report(
-        path,
-        "unsupported-function",
-        this.checking === this.combines && this.combines !== this.supports
-          ? `${fn.displayName} cannot be computed where data sources are combined.`
-          : `This data source cannot compute ${fn.displayName}.`,
-      );
+    const type = args[0]?.type;
+    if (this.checking && !this.checking.has(fn.name, type)) {
+      const withheld = type !== undefined && this.checking.has(fn.name);
+      const what = withheld ? `${fn.displayName} of ${valuesOfType(type)}` : fn.displayName;
+      this.diagnostics.push({
+        path: at,
+        code: "unsupported-function",
+        message:
+          this.checking === this.combines && this.combines !== this.supports
+            ? `${what} cannot be computed where data sources are combined.`
+            : `This data source cannot compute ${what}.`,
+        severity: ERROR,
+        ...(withheld ? { withheldType: type } : {}),
+      });
     }
     const options = this.options(fn, expr.options, path);
     // A join compares two stored columns in their original types. A conversion

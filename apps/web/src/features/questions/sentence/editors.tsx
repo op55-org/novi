@@ -4,6 +4,7 @@ import {
   addBreakout,
   addOrderBy,
   type Diagnostic,
+  type FunctionSupport,
   groupingsFor,
   type MeasureChoice,
   measureExpr,
@@ -109,7 +110,7 @@ const FORMULA = "\u0000formula";
 export function simpleMeasure(
   query: StructuredQuery,
   at: PartRef | undefined,
-  supports: ReadonlySet<string> | undefined,
+  supports: FunctionSupport | undefined,
 ): boolean {
   if (!at) return true;
   const expr = (partAt(query, at) as NamedExpr | undefined)?.expr;

@@ -1124,7 +1124,10 @@ covers. What most often needs care:
   and how to write them as described [below](#stored-column-comparisons).
 - **Functions** (`functions`): each one written with the meaning its
   definition states, including what a missing argument gives. One it
-  cannot write that way is left out.
+  cannot write that way is left out, and one it can write that way for
+  some types only names the others in `withheld`: the listings, `resolve`,
+  the planner, and the compiler all read it there, and no screen has a
+  rule of its own.
 - **Time** (`time`): how each way of storing time reads (`time.read`),
   which of them sort as their times do (`time.ordered`, so filters stay
   ranges of the stored column), truncation and arithmetic in a zone, and
@@ -1660,7 +1663,7 @@ and what was not observed.
 | `textTypes`, `flagTypes` | Types offered as text that are not text, and numbers offered as true or false, each with values; or why it has none. |
 | `times`, `fineInstant`, `fineLocal` | SQL for times made from whole numbers, read, and moved; its types of times finer than milliseconds, or why its times stop there. |
 | `rangeIndex`, `orderedTable`, `statistics`, `plan` | How to make an index and a table kept in order, refresh statistics, and read a statement's plan; or why the test cannot. |
-| `differences` | Where its answers differ from the others' and why: functions it lacks, case mappings, rounding, refused numbers, a range of zones, costs by question. |
+| `differences` | Where its answers differ from the others' and why: functions it lacks or withholds from some types, case mappings, rounding, refused numbers, a range of zones, costs by question. |
 
 The open engine (`Engine`) runs a statement and gives its rows as the
 engine's own client hands them over (`raw(text, params, kinds)`, the

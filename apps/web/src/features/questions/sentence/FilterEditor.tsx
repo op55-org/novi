@@ -7,6 +7,7 @@ import {
   type FilterInput,
   type FilterReading,
   type FilterValue,
+  type FunctionSupport,
   familyOf,
   type OperatorChoice,
   operatorsFor,
@@ -137,7 +138,7 @@ const FEATURED: Record<string, readonly string[]> = {
 /** A column's operators, the featured ones first. */
 function orderedOperators(
   type: BaseType,
-  supports: ReadonlySet<string> | undefined,
+  supports: FunctionSupport | undefined,
 ): OperatorChoice[] {
   const choices = operatorsFor(type, { supports });
   const featured = FEATURED[familyOf(type)] ?? [];

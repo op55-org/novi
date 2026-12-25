@@ -23,6 +23,7 @@ import { isUniqueViolation } from "../db/errors.ts";
 import { dataSources, storedResults, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { type EngineDefinition, engineLanguages } from "../engines.ts";
+import { functionsOf } from "../pipeline/pipeline.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -191,7 +192,7 @@ async function summarize(
     keyTypes: engine?.dialect?.keyTypes ?? [],
     ...(engine?.dialect
       ? {
-          functions: [...services.pipeline.supported(engine.dialect)].sort(),
+          ...functionsOf(services.pipeline, engine.dialect),
           joinStrategies: JOIN_STRATEGIES.filter((strategy) =>
             engine.dialect?.joinStrategies.has(strategy),
           ),

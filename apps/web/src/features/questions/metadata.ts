@@ -13,7 +13,14 @@ import {
   type TableMetadata,
   toRelationInfo,
 } from "@novi/core";
-import { type EditContext, requiredMetadata, type SourceTableRef, tablesToRead } from "@novi/query";
+import {
+  type EditContext,
+  type FunctionSupport,
+  functionSupport,
+  requiredMetadata,
+  type SourceTableRef,
+  tablesToRead,
+} from "@novi/query";
 import { type QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
@@ -47,11 +54,11 @@ export interface QuestionMetadata {
   /** A table of the question's data source. */
   table(ref: { schema: string | null; table: string }): TableMetadata | undefined;
   /**
-   * The functions the data source's engine can run, as its description
-   * says; undefined when it does not say. What the builder offers and
+   * The functions the data source's engine can run, and of which types, as
+   * its description says; undefined when it does not say. What the builder offers and
    * accepts, and what it checks a question against.
    */
-  supports: ReadonlySet<string> | undefined;
+  supports: FunctionSupport | undefined;
   /**
    * Whether the person may build on the query's data: `query` on every
    * table it reads, as the API says. Someone with `view` alone sees saved
@@ -134,7 +141,9 @@ export function questionMetadata(
     datasource,
     tables,
     table,
-    supports: datasource?.functions ? new Set(datasource.functions) : undefined,
+    supports: datasource?.functions
+      ? functionSupport(datasource.functions, datasource.functionsWithheld)
+      : undefined,
     field: (origin) => {
       // A field names its data source only where it is not the question's own.
       const at =

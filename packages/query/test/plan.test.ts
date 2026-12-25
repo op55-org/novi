@@ -1,4 +1,5 @@
 import type {
+  BaseType,
   Expr,
   Join,
   QueryColumn,
@@ -12,6 +13,7 @@ import { call, col, lit, metadataFrom } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   drills,
+  functionSupport,
   isCombined,
   listingQuery,
   outputColumns,
@@ -646,6 +648,16 @@ describe("which filters move", () => {
     const result = combined(plan(w.graph(root), { ...NONE, supports }));
     expect(result.inputs[1]?.query.stages[0]?.filters).toBeUndefined();
     expect(combined(plan(w.graph(root), NONE)).inputs[1]?.query.stages[0]?.filters).toHaveLength(1);
+    // Nor where it runs them, but not of the type here.
+    const moved = (withheld: BaseType) =>
+      combined(
+        plan(w.graph(root), {
+          ...NONE,
+          supports: () => functionSupport([">", "length"], { ">": [withheld] }),
+        }),
+      ).inputs[1]?.query.stages[0]?.filters;
+    expect(moved("integer")).toBeUndefined();
+    expect(moved("float")).toHaveLength(1);
   });
 });
 

@@ -2,6 +2,7 @@ import { describeTableInput, describeTableOutput } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { tableWithFields } from "../../datasources/metadata.ts";
 import { dataSources } from "../../db/schema.ts";
+import { functionsOf } from "../../pipeline/pipeline.ts";
 import { engineTakes } from "../answers.ts";
 import { defineTool } from "../registry.ts";
 
@@ -77,9 +78,9 @@ export const describeTable = defineTool({
         name: driver?.displayName ?? "an engine this server does not have",
         ...engineTakes(engine),
         sql: driver?.capabilities.native ?? false,
-        functions: engine?.dialect
-          ? [...context.services.pipeline.supported(engine.dialect)].sort()
-          : [],
+        ...(engine?.dialect
+          ? functionsOf(context.services.pipeline, engine.dialect)
+          : { functions: [] }),
       },
       note: "",
     };

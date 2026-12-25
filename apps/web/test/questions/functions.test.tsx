@@ -84,6 +84,27 @@ describe("functions the data source's engine cannot run", () => {
     expect(screen.queryByRole("button", { name: /^Measure: Median/ })).toBeNull();
   });
 
+  it("are offered for the columns whose type the engine computes them of", async () => {
+    const api = shop();
+    api.datasource = {
+      ...api.datasource,
+      functions: builtinFunctions()
+        .list()
+        .map((def) => def.name),
+      functionsWithheld: { median: ["decimal"] },
+    };
+    openQuestion(api, withDraft("/question/new", draftOf(ordersQuery())));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a measure" }));
+    const popover = await screen.findByRole("dialog");
+    await user.click(within(popover).getByRole("option", { name: /Median/ }));
+    expect(await within(popover).findByRole("option", { name: /^Customer ID/ })).toBeDefined();
+    expect(within(popover).queryByRole("option", { name: /^Total/ })).toBeNull();
+    await user.click(within(popover).getByRole("button", { name: "Back" }));
+    await user.click(await within(popover).findByRole("option", { name: /^Average/ }));
+    expect(await within(popover).findByRole("option", { name: /^Total/ })).toBeDefined();
+  });
+
   it("are named in a question that uses one, once, where its answer would be", async () => {
     const median: StructuredQuery = {
       ...ordersQuery(),

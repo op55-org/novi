@@ -18,6 +18,7 @@ import type {
   ResolvedStage,
   ScopeColumn,
 } from "./resolved.ts";
+import type { FunctionSupport } from "./support.ts";
 
 /**
  * Planning: how a question runs. A question whose every table and every
@@ -77,8 +78,8 @@ export interface PlanOptions {
   departures(datasourceId: string): ReadonlySet<TextDeparture>;
   /** Where the combining engine does. */
   combining: ReadonlySet<TextDeparture>;
-  /** The functions each data source's engine runs; every one where absent. */
-  supports?: ((datasourceId: string) => ReadonlySet<string> | undefined) | undefined;
+  /** The functions each data source's engine runs, and of which types; every one where absent. */
+  supports?: ((datasourceId: string) => FunctionSupport | undefined) | undefined;
 }
 
 /**
@@ -530,7 +531,9 @@ class Planner {
     let movable = true;
     walk(filter, (expr) => {
       if (expr.kind !== "call") return;
-      if (supports !== undefined && !supports.has(expr.fn.name)) movable = false;
+      if (supports !== undefined && !supports.has(expr.fn.name, expr.args[0]?.type)) {
+        movable = false;
+      }
       for (const departure of dependsOn(expr)) if (departs.has(departure)) movable = false;
     });
     return movable;
