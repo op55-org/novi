@@ -184,7 +184,7 @@ describe("a cut", () => {
       (row) => values[row] ?? 0,
       values,
       { kept, placed: kept },
-      count,
+      { about: count, most: count },
     );
   };
 
@@ -479,6 +479,45 @@ describe("what an axis takes", () => {
       );
     expect(automatic(result(5000))).toBe("table");
     expect(automatic(result(20))).toBe("density");
+  });
+});
+
+describe("bins too many to see each", () => {
+  it("are drawn several to a cell, each whole, and named only where a cell is one of them", async () => {
+    const result = inBins(
+      [COUNT],
+      [
+        [0, 0, 1],
+        [10_000, 1, 9],
+        [5000, 2, 3],
+        [5001, 2, 4],
+      ],
+      { width: 1, origin: 0 },
+    );
+    const { drawing } = await chart(result);
+    expect(said(drawing)).toEqual([
+      "X: 0 – 2,000 | Y: 0 – 1 | Count: 1",
+      "X: 10,000 – 12,000 | Y: 1 – 2 | Count: 9",
+      "X: 4,000 – 6,000 | Y: 2 – 3 | Count: 7",
+    ]);
+    expect(clicked(drawing, result, 0)).toEqual([
+      { column: "x", from: 0, to: 1 },
+      { column: "y", from: 0, to: 1 },
+      { column: "count", value: 1 },
+    ]);
+    expect(clicked(drawing, result, 2)).toEqual([]);
+  });
+
+  it("are in the cell their middle is in, whichever side of an edge a start is rounded to", async () => {
+    const binning = { width: 0.07, origin: 0.03 };
+    const rows = Array.from({ length: 301 }, (_, at) => [at * 0.07 + 0.03, 0.03, 1]);
+    const { drawing } = await chart(inBins([COUNT], rows, binning));
+    const texts = said(drawing);
+    expect(texts).toHaveLength(7);
+    expect(texts.map((text) => text.split(" | ").at(-1))).toEqual([
+      ...Array.from({ length: 6 }, () => "Count: 50"),
+      "Count: 1",
+    ]);
   });
 });
 

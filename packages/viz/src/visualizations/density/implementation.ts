@@ -52,7 +52,7 @@ import { statsOf } from "../../stats.ts";
 import { isAdditiveMeasure } from "../../suitability.ts";
 import { MARK } from "../../table.ts";
 import { wordsOf } from "../../words.ts";
-import { AXIS, axesOf, MOST_ACROSS } from "./axes.ts";
+import { AXIS, axesOf, MOST_ACROSS, MOST_UP } from "./axes.ts";
 import {
   type Cell,
   type Cut,
@@ -273,8 +273,14 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
     }
     const across = settings.cells ?? cellsFor(countKept(kept));
     const cuts = {
-      x: cutOf(x, exactAt(input, x), xs, { kept, placed }, across),
-      y: cutOf(y, exactAt(input, y), ys, { kept, placed }, cellsUp(across)),
+      x: cutOf(x, exactAt(input, x), xs, { kept, placed }, { about: across, most: MOST_ACROSS }),
+      y: cutOf(
+        y,
+        exactAt(input, y),
+        ys,
+        { kept, placed },
+        { about: cellsUp(across), most: MOST_UP },
+      ),
     };
     const drawn =
       settings.shape === "hexagons"
@@ -624,8 +630,9 @@ const digitRules = (value: VizColumn, { places, texts }: Sums): FieldRule[] =>
  *
  * A summary's row is clicked as it is on any chart (undefined: `click.ts`
  * reads it, its measure with it, whose condition says which rows it is
- * of). Several in one cell are of groups no axis shows, and nothing said
- * of the cell's bins alone would leave their other rows out. Rows are
+ * of). Several in one cell are of groups no axis shows, or of several of
+ * the query's bins, and nothing said of the cell's edges alone would leave
+ * their other rows out. Rows are
  * those between the cell's edges, with an amount as theirs are where
  * others lie there without one that could be added.
  */
@@ -636,7 +643,9 @@ function clicked(
   cell: Cell,
 ): ClickedValue[] | undefined {
   const { result, table } = input;
-  if (isSummary(result.columns)) return cell.rows.length === 1 ? undefined : [];
+  if (isSummary(result.columns) || cuts.x.joined || cuts.y.joined) {
+    return cell.rows.length === 1 ? undefined : [];
+  }
   const between = (column: VizColumn, cut: Cut, span: Span): ClickedValue =>
     // A bin the query made is named as any chart names it; one whole number is that number.
     cut.made || isOne(column, cut)

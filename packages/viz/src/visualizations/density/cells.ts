@@ -36,6 +36,8 @@ export interface Cut {
   width: number;
   /** Whether the query made the bins: a row holds the start of its own. */
   made: boolean;
+  /** Whether a cell is several of them, where they are more than can be told apart. */
+  joined: boolean;
   /** The cell each row is in, by its place in the table; none for a row without a place. */
   spans: readonly (Span | undefined)[];
   /** Where the first cell starts and the last one ends; 0 and 1 where there are no rows. */
@@ -70,6 +72,20 @@ export function roundWidth(width: number): number {
   return Number(`${digit}e${power}`);
 }
 
+/** How many cells to cut a number into. */
+export interface Count {
+  /** About how many, where they are cut here. */
+  about: number;
+  /** The most that can be told apart, past which the query's own bins are drawn several to a cell. */
+  most: number;
+}
+
+/** The least of 1, 2, and 5 times a power of ten that is `count` or more. */
+function roundUp(count: number): number {
+  const power = 10 ** Math.floor(Math.log10(count));
+  return power * ([1, 2, 5].find((digit) => power * digit >= count) ?? 10);
+}
+
 /** Which rows of the table are cut: flags by row. */
 export interface Rows {
   /** Those drawn, which the cells reach over. */
@@ -79,8 +95,8 @@ export interface Rows {
 }
 
 /**
- * A column cut into about `count` cells over its rows drawn, or into the
- * bins the query made. `valueAt` gives a row's number as the result holds
+ * A column cut into about so many cells over its rows drawn, or into the
+ * bins the query made, or several of those. `valueAt` gives a row's number as the result holds
  * it: its digits where the column is carried so, else its double. `places`
  * are the doubles the column's values are drawn at.
  */
@@ -89,7 +105,7 @@ export function cutOf(
   valueAt: (row: number) => number | string,
   places: ArrayLike<number>,
   { kept, placed }: Rows,
-  count: number,
+  { about, most: limit }: Count,
 ): Cut {
   const made = column.binning !== undefined;
   const flagged = (flags: Uint8Array) => Array.from(flags.keys()).filter((row) => flags[row]);
@@ -97,16 +113,17 @@ export function cutOf(
   const rows = flagged(placed);
   const [first] = drawn;
   if (first === undefined) {
-    return { width: column.binning?.width ?? 1, made, spans: [], low: 0, high: 1 };
+    return { width: column.binning?.width ?? 1, made, joined: false, spans: [], low: 0, high: 1 };
   }
   // The rows of the least and the greatest value: a column's places are in its values' order.
   const placeOf = (row: number) => places[row] ?? 0;
   const least = drawn.reduce((one, row) => (placeOf(row) < placeOf(one) ? row : one), first);
   const most = drawn.reduce((one, row) => (placeOf(row) > placeOf(one) ? row : one), first);
   const spans: (Span | undefined)[] = Array.from({ length: kept.length }, () => undefined);
-  const ends = (width: number): Cut => ({
+  const ends = (width: number, joined = false): Cut => ({
     width,
     made,
+    joined,
     spans,
     low: spans[least]?.low ?? 0,
     high: spans[most]?.high ?? 1,
@@ -114,6 +131,23 @@ export function cutOf(
   const held = new Map<string, Span>();
   if (column.binning !== undefined) {
     const { binning } = column;
+    const bins = (placeOf(most) - placeOf(least)) / binning.width + 1;
+    if (bins > limit) {
+      const width = binning.width * roundUp(bins / about);
+      // By the middle of its bin, which is in one cell whichever way the bin's edges are rounded.
+      const half = digitsOf(-binning.width / 2) ?? "0";
+      for (const row of rows) {
+        const value = valueAt(row);
+        const middle =
+          typeof value === "string" ? difference(value, half) : value + binning.width / 2;
+        const { from, to } = binOf(middle, { width, origin: binning.origin });
+        const [low, high] = [Number(from), Number(to)];
+        const span = held.get(from) ?? { from, to, closed: false, low, high };
+        held.set(from, span);
+        spans[row] = span;
+      }
+      return ends(width, true);
+    }
     for (const row of rows) {
       const value = valueAt(row);
       const from = digitsOf(value) ?? "";
@@ -132,7 +166,7 @@ export function cutOf(
     return ends(binning.width);
   }
   const greatest = valueAt(most);
-  const width = widthOf(column, digitsOf(valueAt(least)) ?? "0", digitsOf(greatest) ?? "0", count);
+  const width = widthOf(column, digitsOf(valueAt(least)) ?? "0", digitsOf(greatest) ?? "0", about);
   const binning = { width, origin: 0 };
   // Spans by where they start, and by what a row holds or a double's bin is named.
   const known = new Map<number | string, Span>();
