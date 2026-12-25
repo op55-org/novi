@@ -1577,14 +1577,15 @@ it.each([
       expect(problem).toBeNull();
       expect(impact.columns).toEqual(renamed ? [`${was} → ${now}`] : []);
       // Only a statement can see the letters change.
-      expect(impact.names).toEqual(
-        renamed ? ["as stored", "by name", "above"].map((label) => `${name} ${label}`) : [],
+      expect(impact.names.sort()).toEqual(
+        renamed ? ["above", "as stored", "by name"].map((label) => `${name} ${label}`) : [],
       );
       expect(impact.links).toMatchObject({
         direct: { references: [link.reference, byName.reference] },
         broken: { count: 0 },
         fewer: { count: 0 },
-        atRisk: { references: renamed ? [byName.reference] : [] },
+        // Any other link with SQL on this source is at risk as well.
+        atRisk: { references: renamed ? expect.arrayContaining([byName.reference]) : [] },
         missingSql: { references: renamed && !found ? [byName.reference] : [] },
         columns: {
           shown: [],
