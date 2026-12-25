@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Prepares a running Novi for trash.steps: in the trash, a question that is
-// on a dashboard that stays, a question another one is built on, and a
-// collection holding a dashboard and two questions; and someone deactivated
-// who has a dashboard of their own. Prints what the steps need as
+// on a dashboard that stays, a question another one is built on, a dashboard
+// with a long name, and a collection holding a dashboard and three questions,
+// one of them put there before it; and someone deactivated who has a
+// dashboard of their own. Prints what the steps need as
 // `export NAME=value` lines.
 //
 //   NOVI_SCREENSHOT_EMAIL=... NOVI_SCREENSHOT_PASSWORD=... \
@@ -108,10 +109,19 @@ async function main() {
   });
   await trash("questions", needed);
 
+  await trash(
+    "dashboards",
+    await admin("POST", "dashboards", {
+      name: `Weekly orders by region and sales channel ${run}`,
+      collectionId: ROOT,
+    }),
+  );
+
   const old = await admin("POST", "collections", { name: `Old reports ${run}`, parentId: ROOT });
   await question(`Old orders ${run}`, old.id);
   await question(`Older orders ${run}`, old.id);
   await admin("POST", "dashboards", { name: `Old board ${run}`, collectionId: old.id });
+  await trash("questions", await question(`Oldest orders ${run}`, old.id));
   await trash("collections", old);
 
   const person = { name: `Lea Leaving ${run}`, email: `lea.${run}@example.com` };

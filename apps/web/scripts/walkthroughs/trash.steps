@@ -1,13 +1,15 @@
 # Deleting for good, on an installation trash-prepare.mjs prepared: what
-# goes with a question is said before it goes, Escape deletes nothing, and
-# what changed since it was shown is not deleted; a question something is
-# built on stays; a collection goes with everything in it; the trash is set
+# goes with a question is said before it goes, Escape deletes nothing, what
+# changed since the list was read is read again, and what changed since it was
+# shown is not deleted; a question something is built on stays; a collection goes with everything in it; the trash is set
 # to empty itself, and back; someone deactivated is removed and what they
 # made is kept; and Activity says all of it. Each state is shot.
 
 /trash
   expect=role=button[name="Delete Returns ${TRASH_RUN} for good"]
   shot=01-trash
+  # Both actions of every row are in sight, whatever its name and at any width.
+  eval=(() => { const list = document.querySelector(".ui-table-wrap"); if (list.scrollWidth > list.clientWidth) throw new Error(`The list is ${list.scrollWidth} wide in ${list.clientWidth}.`); })()
   click=role=button[name="Delete Returns ${TRASH_RUN} for good"]
   expect=role=alertdialog[name="Delete “Returns ${TRASH_RUN}” for good?"]
   expect=text=1 card on 1 dashboard: Team board ${TRASH_RUN}
@@ -19,7 +21,15 @@
   expect-none=role=alertdialog
   expect-focus=role=button[name="Delete Returns ${TRASH_RUN} for good"]
   eval=(async () => { const read = await fetch("/api/v1/questions/${TRASH_QUESTION}"); if (!read.ok) throw new Error(`After Escape: ${read.status}`); })()
-  # Someone restores it and puts it back while the dialog is open: what was confirmed is not what is there.
+  # Someone restores it and puts it back after the list was read: both are read again before it can be confirmed.
+  eval=(async () => { const id = "${TRASH_QUESTION}"; const send = async (action, revision) => { const answer = await fetch(`/api/v1/questions/${id}/${action}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision }) }); if (!answer.ok) throw new Error(`${action}: ${answer.status}`); return (await answer.json()).revision; }; const { revision } = await (await fetch(`/api/v1/questions/${id}`)).json(); await send("trash", await send("restore", revision)); })()
+  press=Enter
+  expect=text=1 card on 1 dashboard: Team board ${TRASH_RUN}
+  expect=role=alertdialog >> role=button[name="Delete for good"][disabled=false]
+  press=Escape
+  expect-none=role=alertdialog
+  expect-focus=role=button[name="Delete Returns ${TRASH_RUN} for good"]
+  # And while the dialog is open: what was confirmed is not what is there.
   press=Enter
   expect=text=1 card on 1 dashboard: Team board ${TRASH_RUN}
   eval=(async () => { const id = "${TRASH_QUESTION}"; const send = async (action, revision) => { const answer = await fetch(`/api/v1/questions/${id}/${action}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision }) }); if (!answer.ok) throw new Error(`${action}: ${answer.status}`); return (await answer.json()).revision; }; const { revision } = await (await fetch(`/api/v1/questions/${id}`)).json(); await send("trash", await send("restore", revision)); })()
@@ -54,7 +64,7 @@
   expect-focus=role=button[name="Delete All orders ${TRASH_RUN} for good"]
   # A collection goes with everything in it.
   click=role=button[name="Delete Old reports ${TRASH_RUN} for good"]
-  expect=text=1 dashboard and 2 questions in it
+  expect=text=1 dashboard and 3 questions in it
   wait=300
   shot=06-a-collection
   click=role=alertdialog >> role=button[name="Delete for good"]
@@ -107,14 +117,19 @@
   click=role=dialog[name="Collections"] >> role=button[name=/^Our analytics/]
   wait=300
   shot=11-where-their-items-go
+  # While they are being removed the dialog takes no other choice: not by pointer, not by keyboard.
+  delay=**/api/v1/users/*/remove=2500
   click=role=alertdialog >> role=button[name="Remove for good"]
+  expect=role=alertdialog >> role=button[name="Remove for good"][disabled]
+  eval=(() => { const radio = [...document.querySelectorAll('[role="alertdialog"] input[type="radio"]')].find((each) => !each.checked); const label = radio.closest("label"); const { left, top, width, height } = label.getBoundingClientRect(); const hit = document.elementFromPoint(left + width / 2, top + height / 2); if (label.contains(hit)) throw new Error("The other choice takes a press."); const before = document.activeElement; radio.focus(); if (document.activeElement !== before) throw new Error("The other choice takes the focus."); })()
+  shot=12-being-removed
   expect=text=Removed Lea Leaving ${TRASH_RUN} for good
   expect=role=heading[name="People"]
   expect-none=role=link[name="Lea Leaving ${TRASH_RUN}"]
   expect-error=**/api/v1/users/${TRASH_PERSON}
   eval=(async () => { const gone = await fetch("/api/v1/users/${TRASH_PERSON}"); if (gone.status !== 404) throw new Error(`The person: ${gone.status}`); const found = await (await fetch("/api/v1/search?q=Lea%27s%20plans%20${TRASH_RUN}")).json(); if (found.items.length !== 1) throw new Error(`Their dashboard: ${found.items.length}`); })()
   wait=300
-  shot=12-removed
+  shot=13-removed
 
 # Activity says what was deleted, by its name as it was, and names nobody who was removed.
 /admin/activity
@@ -124,4 +139,4 @@
   expect=text=removed a person for good and moved their own items
   expect-none=text=Lea Leaving ${TRASH_RUN}
   wait=300
-  shot=13-activity
+  shot=14-activity

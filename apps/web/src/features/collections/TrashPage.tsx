@@ -73,10 +73,15 @@ export function TrashPage() {
                 header: t("Name"),
                 rowHeader: true,
                 cell: (item) => (
-                  <span className="app-item-link" style={{ fontWeight: 400 }}>
-                    {itemIcon(item.type)}
-                    <span>{item.name}</span>
-                  </span>
+                  <>
+                    <span className="app-item-link app-trash-name">
+                      {itemIcon(item.type)}
+                      <span>{item.name}</span>
+                    </span>
+                    <span className="app-item-description app-trash-when">
+                      {formatRelative(item.archivedAt)}
+                    </span>
+                  </>
                 ),
               },
               {
@@ -89,6 +94,7 @@ export function TrashPage() {
               {
                 key: "moved",
                 header: t("Moved"),
+                hideOnPhone: true,
                 width: "160px",
                 cell: (item) => (
                   <span className="app-item-meta">{formatRelative(item.archivedAt)}</span>

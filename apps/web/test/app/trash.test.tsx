@@ -149,8 +149,11 @@ describe("deleting for good", () => {
     }
     const tab = openTab(api, "/trash");
     const row = await tab.page().findByRole("row", { name: /Weekly totals/ });
-    expect(within(row).getByText("3 days ago")).toBeTruthy();
-    expect(within(tab.page().getByRole("row", { name: /Board/ })).getByText("now")).toBeTruthy();
+    // In its column, and under the name where a phone has no room for one: never both in sight.
+    expect(within(row).getAllByText("3 days ago")).toHaveLength(2);
+    expect(within(row).queryByText("now")).toBeNull();
+    const other = tab.page().getByRole("row", { name: /Board/ });
+    expect(within(other).getAllByText("now")).toHaveLength(2);
   });
 
   it("is offered where the server says it may be, whatever may be restored", async () => {
