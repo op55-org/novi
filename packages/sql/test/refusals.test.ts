@@ -151,7 +151,11 @@ describe("a call refused for want of a number's digits", () => {
     const found = DIALECTS.map((dialect) => [
       dialect.id,
       [
-        ...new Set(TYPES.flatMap((type) => refused(dialect, type).map(({ expr }) => expr.fn))),
+        ...new Set(
+          TYPES.flatMap((type) => refused(dialect, type))
+            .flatMap(({ refusals }) => refusals)
+            .map(({ fn }) => fn),
+        ),
       ].sort(),
     ]);
     expect(Object.fromEntries(found)).toMatchObject({
