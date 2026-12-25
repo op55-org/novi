@@ -5,7 +5,9 @@ import {
   collectionRoutes,
   type Dashboard,
   dashboardRoutes,
+  documentBytes,
   historyRoutes,
+  MAX_DASHBOARD_BYTES,
   newId,
   publicLinkRoutes,
   runRoutes,
@@ -271,30 +273,26 @@ describe("a copy of a dashboard", () => {
       "Orders by region",
       "Orders here",
     ]);
-    // The card of the saved one is there, and tells nothing of its question.
+    // So is the card of the saved question on them, with the title the dashboard gives it.
     const pay = original.questions.find((question) => question.name === "Pay")?.id;
     const without = (dashboard: Dashboard): Dashboard => ({
       ...dashboard,
-      cards: dashboard.cards.filter((card) => card.kind !== "question" || card.questionId !== pay),
+      cards: dashboard.cards.filter(
+        (card) =>
+          card.kind !== "question" || ![pay, ids.salariesQuestion].includes(card.questionId),
+      ),
     });
     expect(copy.cards.map(shape)).toEqual(without(seen).cards.map(shape));
-    const hidden = copy.cards.filter(
-      (card) => card.kind === "question" && !card.question.available,
-    );
-    expect(hidden).toMatchObject([
-      { questionId: ids.salariesQuestion, question: { available: false }, overrides: {} },
-    ]);
     const theirs = await answers(viewer, copy);
     expect(theirs).toEqual(await answers(viewer, without(seen)));
-    expect(theirs).toContainEqual(expect.objectContaining({ code: "forbidden" }));
     expect(theirs.filter(Array.isArray)).toHaveLength(3);
 
-    // Someone who may read salaries sees that card on the copy as they see it on the first.
+    // Someone who may read salaries sees no more on it than the copier.
     const whole = await read(admin, copy.id);
     expect(whole.cards.map(shape)).toEqual(without(original).cards.map(shape));
     expect(await answers(admin, whole)).toEqual(await answers(admin, without(original)));
 
-    // The copy is theirs to change, and the card they may not see is kept through their save.
+    // The copy is theirs to change.
     const saved = await viewer.ok(dashboardRoutes.save, {
       params: { id: copy.id },
       body: { ...documentOf(copy), name: "Mine, renamed" },
@@ -654,6 +652,53 @@ describe("who may copy a dashboard, and where to", () => {
     );
     expect(error.message).toMatch(/^Someone saved this dashboard since you opened it\./);
     expect(await counted()).toEqual(before);
+  });
+
+  it("refuses one too large to be saved, and makes the largest that can be", async () => {
+    const { admin, ids } = world;
+    const source = await admin.ok(dashboardRoutes.create, {
+      body: {
+        name: "Notes",
+        description: null,
+        collectionId: ids.shared,
+        parameters: [],
+        tabs: [],
+        cards: Array.from({ length: 52 }, (_, row) => ({
+          id: newId(),
+          kind: "text" as const,
+          tabId: null,
+          x: 0,
+          y: row * 4,
+          w: 6,
+          h: 4,
+          text: "a".repeat(20_000),
+        })),
+      },
+    });
+    const { questions: _none, ...document } = documentOf(source);
+    // What is left for a description: its characters and quotes, in place of a null.
+    const room = MAX_DASHBOARD_BYTES - documentBytes(document) + 4 - 2;
+    const copying = (length: number) => ({
+      params: { id: source.id },
+      body: {
+        revision: 1,
+        name: "Again",
+        description: "b".repeat(length),
+        collectionId: ids.shared,
+      },
+    });
+    const before = await counted();
+    const refused = await admin.fails(dashboardRoutes.copy, copying(room + 1), "invalid-request");
+    expect(refused.message).toBe(
+      "This copy is too large to save: it takes 1,025 KB, and a dashboard can take up to 1,024 KB. Give it a shorter description.",
+    );
+    expect(await counted()).toEqual(before);
+    const { dashboard: copy } = await admin.ok(dashboardRoutes.copy, copying(room));
+    const again = await admin.ok(dashboardRoutes.save, {
+      params: { id: copy.id },
+      body: documentOf(copy),
+    });
+    expect(again.revision).toBe(2);
   });
 
   it("copies nothing of a dashboard with a question this version cannot read", async () => {

@@ -1,4 +1,11 @@
-import { type CopiedDashboard, NoviError, nameSortKey, newId } from "@novi/core";
+import {
+  type CardInput,
+  type CopiedDashboard,
+  checkCopySize,
+  NoviError,
+  nameSortKey,
+  newId,
+} from "@novi/core";
 import { withQuestions } from "@novi/query";
 import { and, asc, eq } from "drizzle-orm";
 import { requireCopy } from "../access/actions.ts";
@@ -12,16 +19,17 @@ import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import {
+  cardQuestions,
+  cardsInCopy,
   describeDashboard,
   loadDashboard,
-  questionsInCopy,
   requireDestination,
   STALE,
 } from "./dashboards.ts";
 import type { QuestionRow } from "./items.ts";
 import { dashboardFacts } from "./placement.ts";
 import { canSeeQuestion } from "./questions.ts";
-import { writeDashboardRevision, writeQuestionRevision } from "./revisions.ts";
+import { cardInputOf, writeDashboardRevision, writeQuestionRevision } from "./revisions.ts";
 import { newerVersion } from "./unreadable.ts";
 
 /**
@@ -30,21 +38,22 @@ import { newerVersion } from "./unreadable.ts";
  * transaction.
  *
  * **A copy holds what its copier may see.** It goes where they choose, to
- * people the first one may be closed to, so a question that belongs to the
- * dashboard comes along only if they may run it as saved, decided as a run
- * of its card is. Otherwise someone who may open the dashboard and not the
- * data could hand a question to someone who may read the data and not open
- * the dashboard.
+ * people the first one may be closed to, so a card comes along only if they
+ * may see its question, decided as a run of the card is. Otherwise someone
+ * who may open the dashboard and not the data could hand a question to
+ * someone who may read the data and not open the dashboard, or what the
+ * dashboard says of one: its title there, its settings, its wires. So a card
+ * of a question in a collection is held to it as one of the dashboard's own
+ * is; one that comes along shows that same question.
  *
  * **No question of a copy names a question of another dashboard.** One
  * built on a question of a dashboard that is not in the copy is not in it
- * either (`questionsInCopy`), so a copy is built on nothing of the first
- * one, which it could not say, and keeps no question there from being
- * deleted.
+ * either, so a copy is built on nothing of the first one, which it could not
+ * say, and keeps no question there from being deleted.
  *
- * The cards of a question that does not come along are left out. A card of
- * a question in a collection is copied whether or not they may see it: it
- * shows that same question, decided for each person where it is.
+ * `cardsInCopy` decides both, for the copy and for the page that says how
+ * many cards it will leave out. A copy that could not be saved as it is
+ * made, for its size, is refused.
  *
  * What is copied is as stored: nothing is authorized as a query the person
  * composed, and every card is decided when it runs, for whoever runs it,
@@ -164,9 +173,10 @@ interface Copied {
 }
 
 /**
- * What a copy by the person `decide` is for holds of a dashboard: all but
- * the questions that belong to it and that they may not see, or that are
- * built on one not in the copy, and the cards that show one of those.
+ * What a copy by the person `decide` is for holds of a dashboard, decided
+ * on its rows as `tx` sees them (`cardsInCopy`). One of its own questions
+ * that this version cannot read refuses the copy, for whether the person
+ * may see it cannot be told.
  */
 async function copiedBy(
   services: Services,
@@ -184,21 +194,32 @@ async function copiedBy(
     .from(dashboardCards)
     .where(eq(dashboardCards.dashboardId, dashboardId))
     .orderBy(asc(dashboardCards.y), asc(dashboardCards.x), asc(dashboardCards.id));
-  const all = await ownQuestions(tx, dashboardId, [
-    ...new Set(stored.flatMap((card) => (card.questionId === null ? [] : [card.questionId]))),
-  ]);
-  const within = { db: tx, engines: services.engines };
-  const seen: QuestionRow[] = [];
-  for (const question of all) {
-    if (await canSeeQuestion(within, decide, question)) seen.push(question);
-  }
-  const held = await questionsInCopy(tx, seen);
+  const shown = [...new Set(stored.flatMap((card) => card.questionId ?? []))];
+  const all = await ownQuestions(tx, dashboardId, shown);
   const belongs = new Set(all.map((question) => question.id));
-  const cards = stored.filter(
-    ({ questionId }) => questionId === null || !belongs.has(questionId) || held.has(questionId),
+  const within = { db: tx, engines: services.engines };
+  const { seen } = await cardQuestions(
+    within,
+    decide,
+    shown.filter((id) => !belongs.has(id)),
   );
-  const own = seen.filter((question) => held.has(question.id));
+  for (const question of all) {
+    if (await canSeeQuestion(within, decide, question)) seen.set(question.id, question);
+  }
+  const { cards, own } = await cardsInCopy(tx, stored, seen);
   return { tabs, cards, own, leftOut: stored.length - cards.length };
+}
+
+/** A card as the app sends it to be saved: without overrides or wires where it has none. */
+function savedCard(card: CardRow): CardInput {
+  const input = cardInputOf(card);
+  if (input.kind !== "question") return input;
+  const { overrides, wiring, ...rest } = input;
+  return {
+    ...rest,
+    ...(Object.keys(overrides ?? {}).length > 0 ? { overrides } : {}),
+    ...(wiring !== undefined && wiring.length > 0 ? { wiring } : {}),
+  };
 }
 
 /** Writes the copy of `source`, decided and held still by its caller. */
@@ -243,6 +264,14 @@ async function writeCopy(
     parameters: source.parameters,
     ...made,
   };
+  checkCopySize({
+    revision: copy.revision,
+    name: copy.name,
+    description: copy.description,
+    parameters: copy.parameters,
+    tabs: tabs.map(({ id, name }) => ({ id, name })),
+    cards: cards.map(savedCard),
+  });
   await tx.insert(dashboards).values(copy);
   if (tabs.length > 0) {
     await tx.insert(dashboardTabs).values(

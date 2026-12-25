@@ -77,14 +77,35 @@ function checkOwnedQuestions(document: DashboardDocument) {
 /**
  * Refuses a dashboard whose own parts (its cards, tabs, and filters: the
  * questions of its own are held to their own bound) take more than
- * `MAX_DASHBOARD_BYTES` as JSON.
+ * `MAX_DASHBOARD_BYTES` as JSON, in the words `refusal` gives for the size
+ * it takes and the most it may.
  */
-function checkDashboardBytes(own: unknown): void {
+function checkDashboardBytes(
+  own: unknown,
+  refusal = (takes: string, most: string) =>
+    `This dashboard is too large to save: its cards, tabs, and filters take ${takes}, and a dashboard can take up to ${most}. Split it, or remove some cards.`,
+): void {
   const bytes = documentBytes(own);
   if (bytes <= MAX_DASHBOARD_BYTES) return;
-  throw new NoviError(
-    "invalid-request",
-    `This dashboard is too large to save: its cards, tabs, and filters take ${kilobytes(bytes)}, and a dashboard can take up to ${kilobytes(MAX_DASHBOARD_BYTES)}. Split it, or remove some cards.`,
+  throw invalid(refusal(kilobytes(bytes), kilobytes(MAX_DASHBOARD_BYTES)));
+}
+
+/**
+ * Refuses a copy of a dashboard that takes more than a dashboard may be
+ * saved at: whoever has it could not save it, however little they changed.
+ * `copy` is what a save of it as it is made would send, without its own
+ * questions. Its cards are those of a dashboard that was saved, so what
+ * makes it too large is what was chosen for it, and that is asked for.
+ */
+export function checkCopySize(copy: Omit<DashboardDocument, "questions">): void {
+  checkDashboardBytes(
+    copy,
+    (takes, most) =>
+      `This copy is too large to save: it takes ${takes}, and a dashboard can take up to ${most}. ${
+        copy.description
+          ? "Give it a shorter description."
+          : "Take some cards off the dashboard, then copy it."
+      }`,
   );
 }
 

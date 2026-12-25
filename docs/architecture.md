@@ -5336,26 +5336,32 @@ too, for scheduled reports, and titles a chart's items the same way.
   gives it a name, a description and a collection, and is its maker. It
   starts at revision one with a history of its own; no public link,
   subscription or draft comes along. **It holds what its copier may see**:
-  a question that belongs to the dashboard comes along only if they may run
-  it as saved, decided in the copy's transaction as a run of its card is.
-  Without that, someone who may open the dashboard and not the data could
-  hand a question to someone who may read the data and not open the
-  dashboard. **And no question in a copy names a question of another
-  dashboard**: one built, at any depth, on a question of a dashboard that is
-  not in the copy (one its copier may not see, or one in the trash) does not
-  come along either. So a copy is built on nothing of the dashboard it was
-  made from, and keeps no question there from being deleted. The cards of a question
-  that does not come along are left out, with their wires. Row policies keep
-  nothing out: each person's own apply when the copy's cards run. Filters and
-  tabs come along whole, and so does a card of a question in a collection, in
-  whatever state that is: it shows that same question, decided for each
-  person where it is, and a question built on one stays built on it. The
-  answer says how many cards were left out (`leftOut`), and the dashboard as
-  each person reads it says how many a copy of theirs would leave out
-  (`copyLeavesOut`, by the same rule, `questionsInCopy`), so the page says it
+  a card comes along only if they may see its question, decided in the
+  copy's transaction as a run of the card is. One that does not is left out
+  whole, with its title there, its settings and its wires, whether the
+  question belongs to the dashboard or is saved in a collection. Without
+  that, someone who may open the dashboard and not the data could hand a
+  question, or what the dashboard says of one, to someone who may read the
+  data and not open the dashboard. **And no question in a copy names a
+  question of another dashboard**: one built, at any depth, on a question of
+  a dashboard that is not in the copy (one its copier may not see, or one in
+  the trash) does not come along either, nor do its cards. So a copy is
+  built on nothing of the dashboard it was made from, and keeps no question
+  there from being deleted. Row policies keep nothing out: each person's own
+  apply when the copy's cards run. Filters and tabs come along whole. A card
+  of a saved question that comes along shows that same question, in the
+  trash or not, decided for each person where it is, and a question built
+  on one stays built on it. The answer says how many cards were left out
+  (`leftOut`), and the dashboard as each person reads it says how many a
+  copy of theirs would leave out (`copyLeavesOut`), by the same rule
+  (`cardsInCopy` in `content/dashboards.ts`), so the page says it
   before and after; the activity record has the number and names none of
-  them. Every column of the rows a copy is made of is decided in
-  `content/copies.ts`, so one added later is not carried until it is.
+  them. A copy that would take more than a dashboard may be saved at
+  (`checkCopySize` in core, over what a save of it would send) is refused
+  before anything is written, in words that ask for a shorter description:
+  whoever had it could not save it. Every column of the rows a copy is made
+  of is decided in `content/copies.ts`, so one added later is not carried
+  until it is.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
   asks its kind (category or text, number, date range, single date, yes or
   no), names it after the column most of the questions have as their own,
@@ -5974,7 +5980,7 @@ and by the admin screens to explain):
 | --- | --- |
 | See a question or run it as saved | `view` on its collection, and `view` on every table it reads, including through questions it is built on. For a native question, or one built on one: `view` on the whole source, with no row policy. |
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
-| Copy a dashboard | Seeing it, outside the trash, and `edit` on the collection the copy goes in. A question of the dashboard's own that they may not run, or that is built on one not in the copy, is left out, with its cards. |
+| Copy a dashboard | Seeing it, outside the trash, and `edit` on the collection the copy goes in. A card of a question they may not see is left out, and so is one of the dashboard's own questions built on one not in the copy. |
 | Copy a question | What saving a new one needs: `edit` on the collection chosen, and `query` on everything it reads (`native` for SQL). |
 | Turn on public links or change framing sites | An administrator using their own session, even when sharing is off. |
 | Make, review, publish, list, take over or stop public links | An administrator using their own session while sharing is on. Publication also needs the current item outside the trash and the checks under [Public links](#public-links). Stopping needs no access to the item. |

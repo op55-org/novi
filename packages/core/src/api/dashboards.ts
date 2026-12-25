@@ -273,8 +273,8 @@ export type Dashboard = z.infer<typeof dashboardSchema>;
 export const copiedDashboardSchema = z.strictObject({
   dashboard: dashboardSchema,
   /**
-   * How many cards were left out: those of the dashboard's own questions
-   * that the person may not see, or that are built on a question of a
+   * How many cards were left out: those of a question the person may not
+   * see, and those of the dashboard's own that are built on a question of a
    * dashboard that is not in the copy (one they may not see, or in the
    * trash).
    */
@@ -430,7 +430,7 @@ export const dashboardRoutes = {
     body: dashboardStartSchema.extend({ revision: z.number().int().min(1) }),
     response: copiedDashboardSchema,
     summary:
-      "Makes a copy of a dashboard as saved at `revision`, in a collection the person may edit: its layout, tabs, filters with their wiring, and copies of the questions that belong to it. Needs `view` on the dashboard. A question that belongs to it is not copied where the person may not run it, or where it is built on a question of a dashboard that is not in the copy (one they may not run, or in the trash); its cards are left out (`leftOut` says how many). A card of a question in a collection shows that same question, as it does here.",
+      "Makes a copy of a dashboard as saved at `revision`, in a collection the person may edit: its layout, tabs, filters with their wiring, and copies of the questions that belong to it. Needs `view` on the dashboard. A card of a question the person may not see is left out, and so is one of a question that belongs to the dashboard and is built on a question of a dashboard that is not in the copy (one they may not see, or in the trash); `leftOut` says how many. A card of a question in a collection shows that same question, as it does here. A copy too large to save is refused.",
   }),
   restoreVersion: defineRoute({
     method: "POST",

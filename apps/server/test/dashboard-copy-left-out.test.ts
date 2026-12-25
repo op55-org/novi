@@ -135,6 +135,9 @@ beforeAll(async () => {
 });
 afterAll(() => world?.server.stop());
 
+/** What the dashboard says of the saved question on salaries, on the card that shows it. */
+const SAID = "What the board is paid";
+
 /** Makes the dashboard to copy: a text, a question in a collection, and questions of its own. */
 async function boardPack(collectionId: string) {
   const { admin, ids: known } = world;
@@ -155,7 +158,7 @@ async function boardPack(collectionId: string) {
       ],
       cards: [
         { ...box, id: newId(), tabId: tabs.pay, y: 0, kind: "text", text: "Read with care." },
-        // Of a question in a collection: the same one on every copy, whoever makes it.
+        // Of a question in a collection, with a title and a wire that are the dashboard's alone.
         {
           ...box,
           id: newId(),
@@ -163,6 +166,13 @@ async function boardPack(collectionId: string) {
           y: 4,
           kind: "question",
           questionId: known.salariesQuestion,
+          overrides: { title: SAID },
+          wiring: [
+            {
+              parameterId: "amount",
+              target: { type: "column", stage: 0, column: col("amount") },
+            },
+          ],
         },
       ],
     },
@@ -263,8 +273,10 @@ describe("a copy holds what its copier may see", () => {
     const { dashboard: copy, leftOut } = await copyBy(who, seen);
     const rows = await stored(copy.id);
     expect(rows.map((row) => row.name).sort()).toEqual(copied);
-    const carded = state === "as made" ? EVERY.length : EVERY.length - 1;
-    expect(leftOut).toBe(carded - copied.length);
+    // Whoever may not see salaries may not see the saved question on them either.
+    const saved = who === "una" || who === "admin" ? ["Salaries"] : [];
+    const carded = (state === "as made" ? EVERY.length : EVERY.length - 1) + 1;
+    expect(leftOut).toBe(carded - copied.length - saved.length);
     // The page could say so before, and a copy of the copy leaves out nothing.
     expect([seen.copyLeavesOut, copy.copyLeavesOut]).toEqual([leftOut, 0]);
 
@@ -276,13 +288,22 @@ describe("a copy holds what its copier may see", () => {
         : card.question.available
           ? card.question.name
           : "unavailable";
-    expect(whole.cards.map(shows).sort()).toEqual([...copied, "Salaries", "text"].sort());
+    expect(whole.cards.map(shows).sort()).toEqual([...copied, ...saved, "text"].sort());
     expect(whole.tabs.map((tab) => tab.name)).toEqual(["Orders", "People"]);
     expect(whole.parameters).toEqual(first.dashboard.parameters);
     const wires = whole.cards.flatMap((card) => (card.kind === "question" ? card.wiring : []));
-    expect(wires.map((wire) => wire.parameterId).sort()).toEqual(
-      copied.includes("Pay") ? ["amount", "region"] : ["region"],
-    );
+    expect(wires.map((wire) => wire.parameterId).sort()).toEqual([
+      ...(copied.includes("Pay") ? ["amount"] : []),
+      ...saved.map(() => "amount"),
+      "region",
+    ]);
+    // Nor is what the dashboard says of one they may not see, for a reader of the copy who may.
+    const cards = await server.services.db
+      .select()
+      .from(dashboardCards)
+      .where(eq(dashboardCards.dashboardId, copy.id));
+    expect(JSON.stringify(cards).includes(SAID)).toBe(saved.length > 0);
+    expect(JSON.stringify(seen).includes(SAID)).toBe(saved.length > 0);
 
     // Someone who may see the data and not the Board room gets what the copier could show them.
     for (const [name, id] of first.ids) expect(await opens(pat, id), name).toBe(404);
@@ -364,6 +385,28 @@ describe("a copy holds what its copier may see", () => {
       .where(eq(dashboardCards.dashboardId, copy.id));
     const first = new Set(ids.values());
     expect(cards.filter((card) => first.has(card.questionId ?? ""))).toEqual([]);
+  });
+
+  it("holds one of a question in a collection in the trash, which its copier may still see", async () => {
+    const { admin, ids: known } = world;
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: { name: "Orders, once", collectionId: known.shared, query: world.orders() },
+    });
+    const card = { id: newId(), tabId: null, x: 0, y: 0, w: 6, h: 4 };
+    const made = await admin.ok(dashboardRoutes.create, {
+      body: {
+        name: "Orders of old",
+        description: null,
+        collectionId: original.collectionId,
+        parameters: [],
+        tabs: [],
+        cards: [{ ...card, kind: "question", questionId: id }],
+      },
+    });
+    await admin.ok(questionRoutes.trash, { params: { id }, body: { revision: 1 } });
+    const { dashboard: copy, leftOut } = await copyBy("rita", made);
+    expect(leftOut).toBe(0);
+    expect(copy.cards).toMatchObject([{ questionId: id, question: { available: false } }]);
   });
 
   it("leaves out one on a data source its copier may not use, and makes them its maker nowhere", async () => {
@@ -544,7 +587,7 @@ describe("a copy holds what its copier may see", () => {
       },
     });
     const { dashboard: copy, leftOut } = await copyBy("una", una);
-    expect(leftOut).toBe(4);
+    expect(leftOut).toBe(5);
     expect((await stored(copy.id)).map((row) => row.name).sort()).toEqual(orders);
   });
 });
