@@ -110,6 +110,17 @@ function hardResults(): { name: string; result: ResultSet }[] {
       ),
     },
     {
+      name: "two measures a digit apart",
+      result: makeResult(
+        [TEAM, BIG_COLUMN, exact("other", "Other")],
+        [
+          ["A", digits(BIG), digits(BIG + 1n)],
+          ["B", digits(BIG + 1n), digits(BIG + 1n)],
+          ["C", digits(BIG + 3n), digits(BIG + 2n)],
+        ],
+      ),
+    },
+    {
       name: "decimals of thirty digits",
       result: makeResult(
         [

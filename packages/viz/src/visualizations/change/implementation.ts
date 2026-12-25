@@ -1,6 +1,7 @@
 import { NoviError } from "@novi/core";
 import { type ChartConfig, type ColumnInput, category, estimateText, segment } from "herceg";
 import type { FieldRule } from "herceg/fields";
+import { amountWriter } from "../../charts/amounts.ts";
 import {
   axisTitle,
   baseOptions,
@@ -21,8 +22,15 @@ import type {
   VisualizationImplementation,
   VizContext,
 } from "../../contracts.ts";
-import { amountsOf, carriedAsDigits, compareDigits, difference, writeDigits } from "../../exact.ts";
-import { formatOf, labelOf, valueWriter } from "../../fields.ts";
+import {
+  amountsOf,
+  carriedAsDigits,
+  compareDigits,
+  difference,
+  exactColumn,
+  writeDigits,
+} from "../../exact.ts";
+import { formatOf, labelOf, mappingsOf, valueWriter } from "../../fields.ts";
 import { IssueList, rowsMeeting, rowsOf } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -257,10 +265,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
     const lines = drawn.map((move) => besidePlot(nameOf(move.key), context.width));
 
     // How far each went, as the column of the number after writes its values.
-    const write = valueWriter(named.fields, measure, context);
-    const format = formatOf(named.fields, measure.name);
-    const written = (digits: string) =>
-      compared.digits ? writeDigits(digits, format, context.locale) : write.amount(Number(digits));
+    const written = amountWriter(named.fields, measure, context);
     const rows = rowsOf(
       named.table,
       drawn.map((move) => move.rows[0]),
@@ -408,12 +413,17 @@ const PADDING = 8;
 const formatted = (format: ReturnType<typeof valueAxisFormat>) =>
   format === undefined ? {} : { format };
 
-/** A name's arrow: how its number changed, by the digits of the difference, exact. */
+/**
+ * A name's arrow, by the digits of its numbers: which way it points and how
+ * far it goes are read from them, never from where its ends are drawn.
+ */
 interface Move {
   /** The result's row of both numbers, or its rows of the one before and the one after. */
   rows: readonly [number] | readonly [before: number, after: number];
   /** The name's key in the chart's table. */
   key: string;
+  before: string;
+  after: string;
   change: string;
   direction: Direction;
 }
@@ -421,7 +431,7 @@ interface Move {
 /** What is compared: each name's arrow, and what the drawing reads its ends from. */
 interface Compared {
   moves: Map<string, Move>;
-  /** The fields of the ends, and columns of the drawing's own that hold them. */
+  /** The fields of the ends, and the columns that hold where they stand. */
   from: string;
   to: string;
   ends: (moves: readonly Move[]) => Record<string, ColumnInput>;
@@ -432,8 +442,6 @@ interface Compared {
   /** The number after's column, which writes the change; every number along the axis. */
   measure: VizColumn;
   measures: readonly VizColumn[];
-  /** Whether a number is carried as digits, so the change is written from its own. */
-  digits: boolean;
   /** The two ends, named as the arrows point. */
   title: string;
   /** Whether an arrow stands for two rows. */
@@ -446,7 +454,7 @@ type Named = ReturnType<typeof withNames>;
 const moveOf = (rows: Move["rows"], key: string, before: string, after: string): Move => {
   const change = difference(after, before);
   const direction = change === "0" ? "same" : change.startsWith("-") ? "fall" : "rise";
-  return { rows, key, change, direction };
+  return { rows, key, before, after, change, direction };
 };
 
 /** What each row needs to be drawn: a time or a number that names it, as on an axis of them, and its numbers. */
@@ -454,6 +462,34 @@ const needsOf = (input: Input, named: readonly VizColumn[], numbers: readonly Vi
   [...named.filter(({ name }) => input.table.kind(name) !== "category"), ...numbers].map(
     ({ name }) => ({ column: name, need: "value" as const }),
   );
+
+/**
+ * Where the numbers of two columns stand on the one axis they share, by
+ * their digits. Each column by itself keeps its own values apart in their
+ * order (`exactColumn`), and would put 2^53 + 1 of one below 2^53 of the
+ * other, or apart from its equal. `rule` writes a column's numbers there.
+ */
+function onOneAxis(input: Input, columns: readonly VizColumn[], digits: readonly string[]) {
+  const placed = exactColumn([...digits], digits.length);
+  const at = new Map(digits.map((text, index) => [text, placed.values[index] ?? Number.NaN]));
+  const { result, fields, context } = input;
+  const rule = (column: VizColumn): FieldRule[] => {
+    if (!columns.some(carriedAsDigits)) return [];
+    // The column's own digits are written at doubles this axis may give to other numbers.
+    const data = result.data[result.columns.findIndex((each) => each.name === column.name)];
+    const alone = carriedAsDigits(column) ? exactColumn(data, result.rowCount).digits : undefined;
+    const own = mappingsOf(fields, column.name).filter(
+      (one) => !("value" in one && typeof one.value === "number" && alone?.has(one.value)),
+    );
+    const format = formatOf(fields, column.name);
+    const exact = [...placed.digits].map(([value, text]) => ({
+      value,
+      text: writeDigits(text, format, context.locale),
+    }));
+    return [{ match: column.name, mappings: [...own, ...exact] }];
+  };
+  return { at: (text: string) => at.get(text) ?? Number.NaN, rule };
+}
 
 /** Arrows between two numbers of each row. */
 function betweenNumbers(input: Input, issues: IssueList, name: VizColumn, named: Named): Compared {
@@ -471,16 +507,23 @@ function betweenNumbers(input: Input, issues: IssueList, name: VizColumn, named:
     if (moves.has(key)) throw new NoviError("unsupported", ONE_ROW_A_NAME);
     moves.set(key, moveOf([row], key, before(starts[row] ?? 0), after(ends[row] ?? 0)));
   }
+  const axis = onOneAxis(
+    input,
+    [from, to],
+    [...moves.values()].flatMap((move) => [move.before, move.after]),
+  );
   return {
     moves,
     from: from.name,
     to: to.name,
-    ends: () => ({}),
+    ends: (all) => ({
+      [from.name]: Float64Array.from(all, (move) => axis.at(move.before)),
+      [to.name]: Float64Array.from(all, (move) => axis.at(move.after)),
+    }),
     columns: [name.name, from.name, to.name],
-    fields: [],
+    fields: [...axis.rule(from), ...axis.rule(to)],
     measure: to,
     measures: [from, to],
-    digits: carriedAsDigits(from) || carriedAsDigits(to),
     title: wordsOf(input.context)("{before} to {after}", {
       before: labelOf(input.fields, from),
       after: labelOf(input.fields, to),
@@ -569,7 +612,6 @@ function betweenValues(input: Input, issues: IssueList, name: VizColumn, named: 
     ],
     measure: value,
     measures: [value],
-    digits: carriedAsDigits(value),
     title:
       found.length === 0
         ? measured

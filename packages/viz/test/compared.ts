@@ -39,15 +39,11 @@ export function comparedOf(
   const same = (a: readonly string[], b: readonly string[]) =>
     a.every((key, index) => key === b[index]);
   const drawn = [table.numbers(from), table.numbers(to)];
-  // A number carried as digits stands at a double beside its value.
-  const near = (value: number, at: number) => Math.abs(value - at) <= Math.abs(value) * 1e-15;
   const measure = result.columns.find(
     ({ name, role }) =>
       role === "measure" &&
       pairs.every((rows, item) =>
-        rows.every((row, end) =>
-          near(Number(rowValue(result, name, row) ?? Number.NaN), drawn[end]?.[item] ?? Number.NaN),
-        ),
+        rows.every((row, end) => rowValue(result, name, row) === drawn[end]?.[item]),
       ),
   )?.name;
   const groupings = result.columns.filter(({ role }) => role === "dimension");

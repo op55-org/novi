@@ -54,6 +54,8 @@ interface Seen {
   names: string[];
   /** How each name's number changed, as its tooltip writes it. */
   changes: Map<string, string>;
+  /** The pixels from each name's dot to its arrow's tip, less than 0 to the left; 0 for a dot alone. */
+  ways: Map<string, number>;
 }
 
 /** The arrows drawn at a context's size and read back. */
@@ -78,7 +80,19 @@ async function seen(
       match[2] ?? "",
     ]),
   );
-  return { drawing: drawn.drawing, svg, notices: noticeTexts(drawn.notices), names, changes };
+  // On a name's line, its dot, and the tip of its head: the corner that stands alone.
+  const ways = new Map(
+    read.labels.flatMap(({ text, y }): [string, number][] => {
+      const dot = read.glyphs.find((one) => one.symbol === "circle" && Math.abs(one.y - y) < 1);
+      if (dot === undefined) return [];
+      const head = read.polygons.find(({ points }) =>
+        points.some(([, at]) => Math.abs(at - y) < 1),
+      );
+      const tip = head?.points.find(([, at]) => Math.abs(at - y) < 1);
+      return [[text, tip === undefined ? 0 : tip[0] - dot.x]];
+    }),
+  );
+  return { drawing: drawn.drawing, svg, notices: noticeTexts(drawn.notices), names, changes, ways };
 }
 
 describe("whether before and after fits", () => {
@@ -219,19 +233,99 @@ describe("the arrows", () => {
     }
   });
 
-  it("tell two numbers apart that no double does", async () => {
+  describe("between numbers no double tells apart", () => {
     const digits = { baseType: "decimal", encoding: "string" } as const;
-    const large = fixtures.makeResult(
-      [TEAM, number("before", "Before", digits), number("after", "After", digits)],
-      [
-        ["Up", "9007199254740992", "9007199254740993"],
-        ["Same", "9007199254740993", "9007199254740993"],
-      ],
-    );
-    const { changes, drawing } = await seen(large);
-    expect(changes.get("Up")).toMatch(/^\+1(\.0+)?$/);
-    expect(changes.get("Same")).toMatch(/^0(\.0+)?$/);
-    expect(drawing.issues).toEqual([]);
+    const large = (rows: [string, string, string][]) =>
+      fixtures.makeResult(
+        [TEAM, number("before", "Before", digits), number("after", "After", digits)],
+        rows,
+      );
+    const [P, Q, R, S] = [
+      "9007199254740992",
+      "9007199254740993",
+      "9007199254740994",
+      "9007199254740995",
+    ] as const;
+
+    it("point as their digits say, and not as doubles do", async () => {
+      // Every pair of the four numbers: each column holds all four, or only some of them.
+      const pairs = [P, Q, R, S].flatMap((before) => [P, Q, R, S].map((after) => [before, after]));
+      const cases = [
+        pairs,
+        [[P, Q]],
+        [
+          [P, Q],
+          [Q, Q],
+        ],
+        [
+          [Q, R],
+          [Q, S],
+        ],
+        [
+          [S, Q],
+          [P, S],
+          [R, R],
+        ],
+      ];
+      for (const rows of cases) {
+        const names = rows.map((_, index) => String.fromCharCode(65 + index));
+        const result = large(
+          rows.map(([before = "", after = ""], index) => [names[index] ?? "", before, after]),
+        );
+        const { ways, changes } = await seen(result, {}, { width: 640, height: 480 });
+        const expected = rows.map(([before = "", after = ""]) => BigInt(after) - BigInt(before));
+        expect([...ways].map(([name, way]) => [name, Math.sign(way)])).toEqual(
+          names.map((name, index) => [name, Math.sign(Number(expected[index]))]),
+        );
+        expect(names.map((name) => changes.get(name)?.replace(/\.0+$/, ""))).toEqual(
+          expected.map((change) => `${change > 0n ? "+" : ""}${change}`),
+        );
+      }
+    });
+
+    it("say and give the numbers of their row, wherever they stand", async () => {
+      const result = large([
+        ["Up", P, Q],
+        ["Same", Q, Q],
+        ["Down", S, R],
+      ]);
+      const { drawing, svg } = await seen(result);
+      expect(svg).toContain(
+        "Up, Before: 9,007,199,254,740,992, After: 9,007,199,254,740,993, Change: +1<",
+      );
+      expect(svg).toContain(
+        "Same, Before: 9,007,199,254,740,993, After: 9,007,199,254,740,993, Change: 0<",
+      );
+      expect(drawing.issues).toEqual([]);
+      const info = drawing.marks.arrows;
+      if (info === undefined) throw new Error("no arrows");
+      for (const [row, after] of [Q, Q, R].entries()) {
+        const click = itemClick(info.table, { markId: "arrows", row, groups: [] });
+        expect(clickedValues(click, { result, drawing }).at(-1)).toEqual({
+          column: "after",
+          value: after,
+        });
+      }
+    });
+
+    it("keep a number's own mapping", async () => {
+      const result = large([
+        ["Up", "5", Q],
+        ["Down", Q, P],
+      ]);
+      const { svg } = await seen(result, {
+        columns: { before: { display: { mappings: [{ value: 5, text: "Five" }] } } },
+      });
+      expect(svg).toContain("Up, Before: Five, After: 9,007,199,254,740,993");
+      expect(svg).toContain(
+        "Down, Before: 9,007,199,254,740,993, After: 9,007,199,254,740,992, Change: -1<",
+      );
+    });
+
+    it("write how far they go, between two doubles too", async () => {
+      const { changes } = await seen(teams([["Up", -2, Number.MAX_SAFE_INTEGER]]));
+      expect(changes.get("Up")).toBe("+9,007,199,254,740,993");
+    });
   });
 
   it("are named with what the axis goes from and to, but on a small card", async () => {

@@ -51,6 +51,7 @@ import {
   crowdedColumn,
   cutFaults,
   type DataMark,
+  hasColumn,
   keyOf,
   legendFaults,
   type Naming,
@@ -369,7 +370,7 @@ export function drawingFaults(
 ): string[] {
   // Read as a drawing places it: numbers carried as digits at their
   // doubles, and written as their digits (`numbers.ts`).
-  const result = placedResult(given);
+  const result = placedResult(given, drawing.kind === "chart" ? sharedAxes(drawing, given) : []);
   switch (drawing.kind) {
     case "chart":
       return chartFaults(drawing, result, stored, orderOf(resolved), drawn);
@@ -382,6 +383,15 @@ export function drawingFaults(
     case "element":
       return [];
   }
+}
+
+/** The columns each segment mark goes between: two numbers of the result on one axis. */
+function sharedAxes(drawing: Extract<Drawing, { kind: "chart" }>, result: ResultSet): string[][] {
+  return drawing.options.marks.flatMap((mark) => {
+    const spec = specOf(mark);
+    const ends = spec?.type === "segment" ? fieldsOf(spec, "x") : [];
+    return ends.length === 2 && ends.every((name) => hasColumn(result, name)) ? [ends] : [];
+  });
 }
 
 /** The data marks of a chart, each declared; faults for a mark the drawing does not declare. */

@@ -237,22 +237,28 @@ function itemValues(
     if (mark.filled?.[row] || (members && members.length !== 1)) return out;
     // Only tables of actual rows have original positions. A synthetic
     // table (gathered slices, a stack with gaps) owns its dimensions.
-    if (members || hasOriginalRows(mark.table) || resultOf(mark.table) !== undefined) {
-      const at = members?.[0] ?? originalRow(mark.table, row);
+    const at =
+      members || hasOriginalRows(mark.table) || resultOf(mark.table) !== undefined
+        ? (members?.[0] ?? originalRow(mark.table, row))
+        : undefined;
+    if (at !== undefined) {
       result.columns.forEach((column, index) => {
         if (column.role !== "dimension" || seen.has(column.name)) return;
         const data = result.data[index];
         if (data) add(fromValue(column, valueAt(data, at), result.timeZone));
       });
     }
+    // Its number is the result's own: the table's is where it is drawn,
+    // which an axis shared with another column's numbers may have moved.
     const measure = clickedMeasure(target, mark, marks);
     const column = columnNamed(result.columns, measure);
     if (column && measure !== undefined) {
+      const data = result.data[result.columns.indexOf(column)];
       add(
         fromValue(
           column,
-          members
-            ? valueAt(result.data[result.columns.indexOf(column)] ?? [], members[0] ?? 0)
+          at !== undefined && data
+            ? valueAt(data, at)
             : exactly(result, column, fromKey(readField(mark.table, measure, row))),
           result.timeZone,
         ),

@@ -85,7 +85,7 @@ export function sumsNeedDigits(
 }
 
 /** Some rows' values added as doubles, one by one, as Herceg adds them. */
-function addedUp(values: Float64Array, rows: readonly number[]): number {
+function addedUp(values: ArrayLike<number>, rows: readonly number[]): number {
   return rows.reduce((total, row) => {
     const value = values[row] ?? NaN;
     return Number.isFinite(value) ? total + value : total;

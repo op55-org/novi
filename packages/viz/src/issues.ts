@@ -280,7 +280,8 @@ export function keptRows(
  * key among them, less the values none of the rows hold. `added` are
  * columns of the drawing's own beside them, a value for each row (where
  * its bar ends, the line it is drawn on), under names no result's column
- * has.
+ * has, or one in place of a field's (where its numbers stand on an axis
+ * they share with another's).
  */
 export function rowsOf(
   source: HercegTable,

@@ -8,7 +8,7 @@ import { addsUp } from "./adds.ts";
 import { comparedOf } from "./compared.ts";
 import { dayOf } from "./days.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
-import { rowSum, sumTexts } from "./numbers.ts";
+import { apart, rowSum, sumTexts } from "./numbers.ts";
 import { decoded } from "./omissions.ts";
 import {
   type DataMark,
@@ -172,23 +172,12 @@ export function keysInOrder(result: ResultSet, field: string): string[] {
   return keys;
 }
 
-/** How far a row goes from one number to another, to the digits the difference of two doubles holds. */
-function changeOf(result: ResultSet, row: number, from: string, to: string): number | undefined {
-  const [start, end] = [rowValue(result, from, row), rowValue(result, to, row)];
-  if (typeof start !== "number" || typeof end !== "number") return undefined;
-  return Number.isFinite(end - start) ? Number((end - start).toPrecision(12)) : undefined;
-}
-
 /** How far one number goes from the first of two rows to the second. */
-function changeBetween(
+const changeBetween = (
   result: ResultSet,
-  rows: readonly number[],
+  [first = -1, second = -1]: readonly number[],
   measure: string,
-): number | undefined {
-  const [start, end] = rows.map((row) => Number(rowValue(result, measure, row) ?? Number.NaN));
-  if (start === undefined || end === undefined || !Number.isFinite(end - start)) return undefined;
-  return Number((end - start).toPrecision(12));
-}
+): number | undefined => apart(result, [measure, first], [measure, second]);
 
 /** What a category axis is sorted by: a row's value, and whether a category's rows add up. */
 interface SortedBy {
@@ -218,7 +207,7 @@ function sortedBy({ spec, table, info }: DataMark, result: ResultSet): SortedBy 
       );
       return { value: (row) => changes.get(row), adds: false };
     }
-    return { value: (row) => changeOf(result, row, from, to), adds: false };
+    return { value: (row) => apart(result, [from, row], [to, row]), adds: false };
   }
   const measure = valueFields(spec)[0];
   if (measure === undefined) return undefined;
@@ -791,7 +780,7 @@ function segmentTitleFaults(
           naming.value(name, keyOf(rowValue(result, name, rows[0] ?? -1))),
           ...rows.map(
             (row, end) =>
-              `${naming.value(by, compared.ends[end] ?? "")}: ${naming.value(measure, keyOf(rowValue(result, measure, row)))}`,
+              `${naming.value(by, compared.ends[end] ?? "")}: ${naming.written(measure, Number(rowValue(result, measure, row)))}`,
           ),
           `Change: ${change > 0 ? "+" : ""}${naming.written(measure, change)}`,
         ].join(", ");
@@ -803,14 +792,19 @@ function segmentTitleFaults(
     const text = (field: string, row: number, precision: Precision) => {
       if (columnNamed(result.columns, field) === undefined) {
         const own =
-          from === undefined || to === undefined ? undefined : changeOf(result, row, from, to);
+          from === undefined || to === undefined
+            ? undefined
+            : apart(result, [from, row], [to, row]);
         if (own === undefined || to === undefined) return "";
         return `${own > 0 ? "+" : ""}${naming.written(to, own)}`;
       }
       const value = rowValue(result, field, row);
       const none = value === null || (typeof value === "number" && !Number.isFinite(value));
-      const written = naming.value(field, keyOf(value), field === seriesField(spec));
       const column = columnNamed(result.columns, field);
+      const written =
+        !none && column?.encoding === "f64"
+          ? naming.written(field, Number(value))
+          : naming.value(field, keyOf(value), field === seriesField(spec));
       if (column?.encoding !== "epoch-ms") return written;
       // A time with none is written as a cell with none is, unless its column says how.
       if (none) return written === "(empty)" ? "–" : written;

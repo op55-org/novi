@@ -53,7 +53,8 @@ for (const [type, { columns, a, b, more }] of Object.entries(CASES)) {
     const words = titlesOf(render(drawing, result)).filter((title) => title.includes("9,007"));
     expect(words.filter((title) => title.includes(SUM))).not.toEqual([]);
     expect(words.filter((title) => title.includes(NEXT))).not.toEqual([]);
-    for (const title of words) expect(title.match(/9,007[\d,]*/g)?.join(" ")).toMatch(/99[34]$/);
+    for (const title of words)
+      expect(title.match(/9,007(?:,\d{3})*/g)?.join(" ")).toMatch(/99[34]$/);
   });
 }
 
