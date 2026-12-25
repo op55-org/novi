@@ -374,11 +374,16 @@ export function copiedLayout(row: Owner): StoredColumns | null {
   );
 }
 
-/** A published reference can outlive the SQL and even a change to a builder. */
+/** A published reference can outlive the SQL and even a change to a builder.
+ * One made by a review before the question's own first run is of a
+ * generation it has not reached, and so was never retired. */
 export function publishedKeys(live: Owner, columns: QueryColumn[]) {
   const book = history(live.id, live.resultColumns);
   const active = new Set(availableColumns(live).map((c) => c.name));
-  return columns.filter((c) => (book.issued(c.name) ? active.has(c.name) : !book.blocked(c.name)));
+  const ahead = (name: string) => (readKey(name)?.generation ?? 0) > book.generation;
+  return columns.filter((c) =>
+    book.issued(c.name) ? active.has(c.name) || ahead(c.name) : !book.blocked(c.name),
+  );
 }
 
 /** A builder can inherit new columns without an edit. Check before offering

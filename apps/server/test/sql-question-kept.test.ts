@@ -493,13 +493,21 @@ describe("a chart", () => {
 
   it("says nothing of a question that the person may not see", async () => {
     const { admin, analyst } = world.clients;
-    const query = world.native("SELECT 20 AS amount");
+    const first = world.native("SELECT 20 AS amount");
     const { id } = await admin.ok(questionRoutes.create, {
-      body: { name: "Mine", collectionId: (await admin.me()).user.personalCollectionId, query },
+      body: {
+        name: "Mine",
+        collectionId: (await admin.me()).user.personalCollectionId,
+        query: first,
+      },
     });
     await run(id);
     await edit(id, world.native("SELECT 1 AS rid"));
     await run(id);
+    await edit(id, first);
+    await run(id);
+    // A key kept through an edit is of SQL that nobody sends with it.
+    const query = world.native("SELECT 20 AS amount, 4 AS units");
     await edit(id, query);
     const kept = (await run(id)).columns[0]?.name;
     expect(kept).not.toBe("amount");
@@ -511,9 +519,9 @@ describe("a chart", () => {
     );
     await admin.ok(questionRoutes.create, copied);
     // Nor does a draft of it differ from a draft of no question.
-    expect(await draftOver(id, query, analyst)).toEqual(["amount"]);
-    expect(await draftOver(newId(), query, analyst)).toEqual(["amount"]);
-    expect(await draftOver(id, query)).toEqual([kept]);
+    expect(await draftOver(id, query, analyst)).toEqual(["amount", "units"]);
+    expect(await draftOver(newId(), query, analyst)).toEqual(["amount", "units"]);
+    expect(await draftOver(id, query)).toEqual([kept, "units"]);
   });
 
   it("is kept with a question of a dashboard's own, on the draft and once saved", async () => {
