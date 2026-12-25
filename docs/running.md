@@ -2367,9 +2367,9 @@ it.
 | A load balancer with HTTPS, redirecting HTTP | Uses a certificate you already have in ACM. |
 | An ECS cluster and service | Servers in private subnets; a new version that does not become ready is rolled back. |
 | An RDS PostgreSQL instance | Encrypted, backed up for 7 days, protected from deletion, reachable only from the servers. |
-| An EFS file system, at `/shared` on every server | [Uploaded files](#uploaded-files) and the copies of synced sources, so any server answers from them and a new one finds them. A sync makes its next copy [on the server's own disk](#synced-copies-over-a-network) and puts it there finished. Encrypted at rest and on the way, reachable only by the servers' role from their security group, backed up daily by AWS Backup for 35 days, and kept when the stack is deleted. |
+| An EFS file system, at `/shared` on every server | [Uploaded files](#uploaded-files) and the copies of synced sources, so any server answers from them and a new one finds them. A sync makes its next copy [on the server's own disk](#synced-copies-over-a-network) and puts it there finished. Encrypted at rest and on the way, reachable only from the servers' security group by their role, any other role and anything without TLS refused by its policy, backed up daily by AWS Backup for 35 days, and kept when the stack is deleted. |
 | Secrets | The database's password and URL. Novi's secret key is yours, made beforehand, so deleting the stack cannot lose it. |
-| A migration task | Runs `migrate` and exits. |
+| A migration task | Runs `migrate` and exits. Its role may do nothing in AWS, the shared files included. |
 
 It expects a VPC with two public subnets, for the load balancer, and two
 private ones in different zones, for the servers and the database. Given
@@ -2462,10 +2462,10 @@ the allowed hosts (`AllowedHosts`), and the log level (`LogLevel`). Any
    aws ecs update-service --cluster <Cluster> --service <Service> --force-new-deployment
    ```
 
-The template itself sets `NOVI_SITE_URL`, `NOVI_TRUSTED_PROXIES`,
-`NOVI_SYNC_DIR`, `NOVI_SYNC_WORK_DIR`, `NOVI_DATABASE_URL`, and
-`NOVI_SECRET_KEY`. The file cannot change those, nor the allowed hosts and
-the log level while their parameters are given.
+The template itself sets `NOVI_SITE_URL`, `NOVI_HOST`, `NOVI_PORT`,
+`NOVI_TRUSTED_PROXIES`, `NOVI_SYNC_DIR`, `NOVI_SYNC_WORK_DIR`,
+`NOVI_DATABASE_URL`, and `NOVI_SECRET_KEY`. The file cannot change those,
+nor the allowed hosts and the log level while their parameters are given.
 
 **No secrets in the file.** The two of Novi's settings that are secrets,
 the database's address with its password and the secret key, come from

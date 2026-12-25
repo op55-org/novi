@@ -7123,7 +7123,10 @@ startup.
   says it can serve. An unreachable data source does not make Novi unready.
 - **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load
   Balancer with RDS for PostgreSQL, EFS for the sync folder, and secrets in
-  Secrets Manager, with migrations as a task of their own. The sync folder
+  Secrets Manager, with migrations as a task of their own, whose role may
+  do nothing in AWS. The file system's policy lets the servers' role mount
+  it over TLS and refuses every other role and connection in words of its
+  own, so an allow elsewhere in the account opens nothing. The sync folder
   needs a file system: DuckDB opens a copy by its path and reads pages of
   it anywhere, a publish is a rename, and the folder's marker is placed by
   a hard link. No database is written there: working copies are on each

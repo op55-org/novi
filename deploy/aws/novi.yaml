@@ -40,7 +40,8 @@ Parameters:
     Type: List<AWS::EC2::Subnet::Id>
     Description: >-
       At least two subnets in different zones with a route to an internet
-      gateway, for the load balancer.
+      gateway, for the load balancer. It reaches servers only in its own
+      zones, so they are to be those of the first two private subnets.
   PrivateSubnets:
     Type: List<AWS::EC2::Subnet::Id>
     Description: >-
@@ -105,8 +106,8 @@ Parameters:
   DesiredCount:
     Type: Number
     Default: 2
-    MinValue: 1
-    Description: How many servers run.
+    MinValue: 0
+    Description: How many servers run. 0 stops them all.
   ServerSize:
     Type: String
     Default: medium
@@ -303,8 +304,9 @@ Resources:
       BackupPolicy: { Status: ENABLED }
       FileSystemTags:
         - { Key: Name, Value: !Sub "${AWS::StackName} shared files" }
-      # With a policy of its own, only those it names get in: the servers'
-      # role, over TLS.
+      # The servers' role, over TLS, and no one else. The refusals are
+      # written out, since another role in the account may have an allow of
+      # its own, which this policy's silence would let through.
       FileSystemPolicy:
         Version: "2012-10-17"
         Statement:
@@ -314,6 +316,18 @@ Resources:
               - elasticfilesystem:ClientMount
               - elasticfilesystem:ClientWrite
             Condition: { Bool: { "aws:SecureTransport": "true" } }
+          - Effect: Deny
+            Principal: { AWS: "*" }
+            Action:
+              - elasticfilesystem:ClientMount
+              - elasticfilesystem:ClientWrite
+              - elasticfilesystem:ClientRootAccess
+            Condition:
+              StringNotEquals: { "aws:PrincipalArn": !GetAtt TaskRole.Arn }
+          - Effect: Deny
+            Principal: { AWS: "*" }
+            Action: "*"
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
 
   # A server reaches the file system through the one in its own zone.
   SharedFilesMountTargetOne:
@@ -395,9 +409,20 @@ Resources:
                   Resource: !Select [0, !Split ["/", !Ref SettingsFileArn]]
           - !Ref AWS::NoValue
 
-  # What Novi itself may do in AWS: open its shared files, which their policy
+  # What a server may do in AWS: open the shared files, which their policy
   # says, and nothing else.
   TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+
+  # What the migration may do in AWS: nothing. It works on the database alone.
+  MigrateRole:
     Type: AWS::IAM::Role
     Properties:
       AssumeRolePolicyDocument:
@@ -445,6 +470,9 @@ Resources:
             - !Ref AWS::NoValue
           Environment:
             - { Name: NOVI_SITE_URL, Value: !Sub "https://${SiteHost}" }
+            # Where the load balancer looks for it.
+            - { Name: NOVI_HOST, Value: 0.0.0.0 }
+            - { Name: NOVI_PORT, Value: "3000" }
             - { Name: NOVI_TRUSTED_PROXIES, Value: !Ref TrustedProxies }
             - { Name: NOVI_SYNC_DIR, Value: /shared/synced }
             # On the server's own disk: DuckDB advises against writing a
@@ -485,7 +513,7 @@ Resources:
         OperatingSystemFamily: LINUX
         CpuArchitecture: !Ref CpuArchitecture
       ExecutionRoleArn: !GetAtt ExecutionRole.Arn
-      TaskRoleArn: !GetAtt TaskRole.Arn
+      TaskRoleArn: !GetAtt MigrateRole.Arn
       ContainerDefinitions:
         - Name: migrate
           Image: !If [HasMigrateImage, !Ref MigrateImage, !Ref Image]

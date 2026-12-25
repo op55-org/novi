@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { DEFAULT_COPY_LIMIT_GB } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { loadConfig, settingNames, unknownSettings } from "../src/config.ts";
@@ -297,6 +298,103 @@ describe("the AWS template", () => {
     });
   });
 
+  /**
+   * Whether a policy of the file system's lets a role do `action`, as IAM
+   * reads it: refused by any statement that denies it, else allowed by one
+   * that allows it, or by an allow the role has itself. It knows the few
+   * conditions the template uses, and fails on another.
+   */
+  function decided(
+    who: { role: Yaml; allowedItself?: boolean },
+    action: string,
+    secure: boolean,
+  ): "allowed" | "refused" {
+    const applies = (statement: Fields) => {
+      const principal = fields(statement, "Principal").AWS as Yaml;
+      const actions = [statement.Action].flat() as string[];
+      const conditions = Object.entries((statement.Condition ?? {}) as Fields).every(
+        ([test, keys]) =>
+          Object.entries(keys as Fields).every(([key, wanted]) => {
+            if (test === "Bool" && key === "aws:SecureTransport") return wanted === String(secure);
+            if (test === "StringNotEquals" && key === "aws:PrincipalArn")
+              return !isDeepStrictEqual(wanted, who.role);
+            throw new Error(`A condition this test does not know: ${test} ${key}.`);
+          }),
+      );
+      return (
+        (principal === "*" || isDeepStrictEqual(principal, who.role)) &&
+        (actions.includes("*") || actions.includes(action)) &&
+        conditions
+      );
+    };
+    const statements = items(
+      properties("SharedFiles"),
+      "FileSystemPolicy",
+      "Statement",
+    ) as Fields[];
+    const having = (effect: string) =>
+      statements.some((each) => each.Effect === effect && applies(each));
+    if (having("Deny")) return "refused";
+    return having("Allow") || who.allowedItself === true ? "allowed" : "refused";
+  }
+
+  const servers = { role: attribute("TaskRole.Arn") };
+  const migration = { role: attribute("MigrateRole.Arn") };
+  /** A role elsewhere in the account whose own policy allows it every action on every file system. */
+  const outsider = { role: "arn:aws:iam::123456789012:role/reports", allowedItself: true };
+  it.each([
+    ["the servers mount", servers, "ClientMount", true, "allowed"],
+    ["the servers write", servers, "ClientWrite", true, "allowed"],
+    ["the servers mount without TLS", servers, "ClientMount", false, "refused"],
+    ["the servers act as root", servers, "ClientRootAccess", true, "refused"],
+    ["the migration mounts", migration, "ClientMount", true, "refused"],
+    [
+      "the migration, given a policy, mounts",
+      { ...migration, allowedItself: true },
+      "ClientMount",
+      true,
+      "refused",
+    ],
+    ["another role mounts", outsider, "ClientMount", true, "refused"],
+    ["another role writes", outsider, "ClientWrite", true, "refused"],
+    ["another role acts as root", outsider, "ClientRootAccess", true, "refused"],
+    ["another role mounts without TLS", outsider, "ClientMount", false, "refused"],
+  ] as const)(
+    "decides on the shared files, by their policy as it reads: %s",
+    (_, who, action, secure, answer) => {
+      expect(decided(who, `elasticfilesystem:${action}`, secure)).toBe(answer);
+    },
+  );
+
+  it("gives the migration a role of its own, with nothing it may do and no shared files", () => {
+    const migrate = properties("MigrateTaskDefinition");
+    expect(migrate.TaskRoleArn).toEqual(attribute("MigrateRole.Arn"));
+    expect(Object.keys(properties("MigrateRole"))).toEqual(["AssumeRolePolicyDocument"]);
+    expect(migrate).not.toHaveProperty("Volumes");
+    const [only] = items(migrate, "ContainerDefinitions") as Fields[];
+    expect(only).not.toHaveProperty("MountPoints");
+  });
+
+  it("listens where the load balancer looks, which the settings file cannot change", () => {
+    const given = Object.fromEntries(
+      environment.filter(({ always }) => always).map(({ name, value }) => [name, value]),
+    );
+    const { host, port } = loadConfig({
+      NOVI_HOST: String(given.NOVI_HOST),
+      NOVI_PORT: String(given.NOVI_PORT),
+    });
+    expect(host).toBe("0.0.0.0");
+    const [mapping] = items(container as Fields, "PortMappings") as Fields[];
+    expect(Number(mapping?.ContainerPort)).toBe(port);
+    expect(Number(properties("TargetGroup").Port)).toBe(port);
+    const [balanced] = items(properties("Service"), "LoadBalancers") as Fields[];
+    expect(Number(balanced?.ContainerPort)).toBe(port);
+    const from = items(properties("ServiceSecurityGroup"), "SecurityGroupIngress") as Fields[];
+    expect(from.map(({ FromPort, ToPort }) => [Number(FromPort), Number(ToPort)])).toEqual([
+      [port, port],
+    ]);
+  });
+
   it("lets only the service's tasks reach them, over TLS", () => {
     expect(items(properties("SharedFilesSecurityGroup"), "SecurityGroupIngress")).toEqual([
       {
@@ -313,6 +411,22 @@ describe("the AWS template", () => {
         Principal: { AWS: attribute("TaskRole.Arn") },
         Action: ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"],
         Condition: { Bool: { "aws:SecureTransport": "true" } },
+      },
+      {
+        Effect: "Deny",
+        Principal: { AWS: "*" },
+        Action: [
+          "elasticfilesystem:ClientMount",
+          "elasticfilesystem:ClientWrite",
+          "elasticfilesystem:ClientRootAccess",
+        ],
+        Condition: { StringNotEquals: { "aws:PrincipalArn": attribute("TaskRole.Arn") } },
+      },
+      {
+        Effect: "Deny",
+        Principal: { AWS: "*" },
+        Action: "*",
+        Condition: { Bool: { "aws:SecureTransport": "false" } },
       },
     ]);
     expect(task.TaskRoleArn).toEqual(attribute("TaskRole.Arn"));
