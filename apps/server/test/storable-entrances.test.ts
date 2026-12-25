@@ -147,25 +147,60 @@ describe("what an agent sends", () => {
     expect(await response.json()).toMatchObject({ error: { code: -32700 } });
   });
 
-  it("names itself with what can be kept of its name", async () => {
-    const named = async (name: string, version: string) => {
-      server.clock.advance(5_000);
-      const message = initializeMessage();
-      message.params.clientInfo = { name, version };
-      const response = await rawMcp(server, {
-        body: message,
-        headers: { authorization: `Bearer ${token.secret}` },
-      });
-      expect(response.status).toBe(200);
-      const { tokens } = await admin.ok(tokenRoutes.list, {});
-      return tokens.find((each) => each.id === token.id)?.lastClient;
+  /** Sends what a 2025 client does first, naming itself; the endpoint's answer. */
+  const introduced = (clientInfo: Record<string, unknown>) => {
+    server.clock.advance(5_000);
+    const message = initializeMessage();
+    return rawMcp(server, {
+      body: { ...message, params: { ...message.params, clientInfo } },
+      headers: { authorization: `Bearer ${token.secret}` },
+    });
+  };
+  const lastClient = async () => {
+    const { tokens } = await admin.ok(tokenRoutes.list, {});
+    return tokens.find((each) => each.id === token.id)?.lastClient;
+  };
+
+  it("is refused when it names itself with text that cannot be kept, never kept as other text", async () => {
+    expect((await introduced({ name: "Desk agent", version: "1.0" })).status).toBe(200);
+    expect(await lastClient()).toBe("Desk agent 1.0");
+    const told = async (response: Response, at: string) => {
+      expect(response.status, at).toBe(400);
+      const body = (await response.json()) as { error: { code: number; message: string } };
+      expect(body.error.code).toBe(-32600);
+      expect(body.error.message).toContain("holds a character that cannot be saved");
+      expect(body.error.message).toContain(`(${at})`);
+      expect(JSON.stringify(body)).not.toContain(MARK);
     };
-    expect(await named("Desk\0 agent\ud83d", "1\0.0")).toBe("Desk agent 1.0");
-    // Cut at 80 and at 30, each through the middle of an emoji.
-    expect(await named(`${"n".repeat(79)}😀`, `${"1".repeat(29)}😀`)).toBe(
-      `${"n".repeat(79)} ${"1".repeat(29)}`,
-    );
+    for (const bad of [NUL, HALF]) {
+      await told(await introduced({ name: bad, version: "2" }), "params.clientInfo.name");
+      await told(await introduced({ name: "Other", version: bad }), "params.clientInfo.version");
+      // A client of the newest revision says it with every message.
+      const said = "io.modelcontextprotocol/clientInfo";
+      const response = await rawMcp(server, {
+        body: {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/list",
+          params: { _meta: { [said]: { name: bad, version: "2" } } },
+        },
+        headers: {
+          authorization: `Bearer ${token.secret}`,
+          "mcp-protocol-version": "2026-07-28",
+        },
+      });
+      await told(response, `params._meta.${said}.name`);
+    }
+    // The token keeps the name it had, and the log holds none of it.
+    expect(await lastClient()).toBe("Desk agent 1.0");
     expect(failuresOf(server)).toEqual([]);
+    expect(JSON.stringify(server.logs.lines)).not.toContain(MARK);
+  });
+
+  it("is shown by a name cut between characters, when it can be kept", async () => {
+    const [name, version] = [`${"n".repeat(79)}😀`, `${"1".repeat(29)}😀`];
+    expect((await introduced({ name, version })).status).toBe(200);
+    expect(await lastClient()).toBe(`${"n".repeat(79)} ${"1".repeat(29)}`);
   });
 });
 
@@ -217,8 +252,12 @@ describe("what a sign-in provider answers", () => {
     expect(first.attributes).toEqual({});
     const second = await attributesOf("two", { region: "EMEA\0", teams: ["a", "b 😀"] });
     expect(second.attributes).toEqual({ teams: ["a", "b 😀"] });
-    const third = await attributesOf("three", { name: "Ann\0a \ud83dLee" });
-    expect(third.name).toBe("Ann a Lee");
+    // A name that cannot be kept is none, not what is left of it: the account is named by its address.
+    for (const [n, name] of [
+      ["three", "Ann\0a Lee"],
+      ["four", "Anna \ud83dLee"],
+    ] as const)
+      expect((await attributesOf(n, { name })).name).toBe(n);
     expect(failuresOf(world.server)).toEqual([]);
   });
 

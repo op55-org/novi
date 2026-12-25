@@ -13,6 +13,7 @@ import {
   type Json,
   MCP_PROTOCOL_REVISIONS,
   NoviError,
+  textProblems,
 } from "@novi/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
@@ -186,8 +187,11 @@ function sdkLogger(services: Services) {
   return { debug: said("debug"), warn: said("warn") };
 }
 
-/** The client a request's body says it is: `initialize`'s `clientInfo`, or a 2026 request's envelope. */
-function namedClient(body: unknown): string | null {
+/** A 2026 request's envelope, where it says which client sent it. */
+const CLIENT_INFO = "io.modelcontextprotocol/clientInfo";
+
+/** What a request's body says its client is, and where: `initialize`'s `clientInfo`, or its envelope. */
+function saidClient(body: unknown): { at: string[]; name: unknown; version: unknown } | null {
   const message = z
     .object({
       method: z.string().optional(),
@@ -200,13 +204,29 @@ function namedClient(body: unknown): string | null {
     })
     .safeParse(body);
   if (!message.success) return null;
-  const info =
-    message.data.params?.clientInfo ??
-    z
-      .object({ name: z.unknown(), version: z.unknown() })
-      .partial()
-      .safeParse(message.data.params?._meta?.["io.modelcontextprotocol/clientInfo"]).data;
-  return info ? clientName(info.name, info.version) : null;
+  const { clientInfo, _meta } = message.data.params ?? {};
+  if (clientInfo !== undefined) {
+    return { at: ["params", "clientInfo"], name: clientInfo.name, version: clientInfo.version };
+  }
+  const envelope = z
+    .object({ name: z.unknown(), version: z.unknown() })
+    .partial()
+    .safeParse(_meta?.[CLIENT_INFO]).data;
+  if (envelope === undefined) return null;
+  return { at: ["params", "_meta", CLIENT_INFO], name: envelope.name, version: envelope.version };
+}
+
+/**
+ * The refusal of a client whose name or version Novi's database cannot
+ * hold; null for any other. Both are kept with the token, so they are held
+ * to the rule every text that comes in is (`textProblems`), and never kept
+ * as other text; the rest of a message is judged by the tool it calls.
+ */
+function refusedClient(client: { at: string[]; name: unknown; version: unknown }): string | null {
+  const said = { name: client.name, version: client.version };
+  const [problem] = textProblems(said);
+  if (problem === undefined) return null;
+  return `The client's ${String(problem.path[0])} cannot be kept with its token. ${problem.message} (${[...client.at, ...problem.path].join(".")})`;
 }
 
 /** The request a 2025 client's `notifications/cancelled` names, or null for any other message. */
@@ -452,12 +472,16 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
         );
       }
     }
+    // Before anything is done for it, as the router judges a request before its route.
+    const client = saidClient(body);
+    const unkept = client === null ? null : refusedClient(client);
+    if (unkept !== null) return invalidRequest(unkept);
     const closingCancels = CANCELLED_BY_CLOSING.has(c.req.header("mcp-protocol-version") ?? "");
     const cancelled = cancelledRequest(body);
     if (cancelled !== null) {
       for (const stop of running.get(callKey(verified.row.id, cancelled)) ?? []) stop.abort();
     }
-    const named = namedClient(body);
+    const named = client === null ? null : clientName(client.name, client.version);
     await touchAccessToken(services, verified.row, named).catch((error: unknown) =>
       services.logger.warn("Noting a token's use failed.", { error }),
     );

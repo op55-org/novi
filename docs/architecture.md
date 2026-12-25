@@ -291,7 +291,8 @@ it and a new route, field, or tool has it:
 | --- | --- |
 | A route's path, query, and body | The router (`http/router.ts`), before the contract's schemas |
 | An agent's tool | The registry (`agents/registry.ts`), before the tool's schema |
-| A sign-in provider's answer | A subject that cannot be saved is a malformed answer; a claim that cannot is no attribute |
+| An agent's name for itself | The agents' endpoint (`agents/mcp.ts`) refuses the message, before anything is done for it |
+| A sign-in provider's answer | A subject that cannot be saved is a malformed answer; a claim that cannot is no attribute, and a name that cannot is none |
 | A data source's listing | [Sync](#sync) leaves out a table or column whose name cannot be saved, and tells the administrator |
 | A data source's values | A field's [profile](#sync) lists no values when one cannot be saved |
 | A synced source's service | Its names never reach Novi's database: the copy names its tables and columns itself, and the record of how far a sync is says the copy's names. Where a sync goes on from is checked when the service gives it |
