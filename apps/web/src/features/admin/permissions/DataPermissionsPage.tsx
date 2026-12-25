@@ -12,7 +12,6 @@ import {
   metadataRoutes,
   permissionRoutes,
   resolveGroupSourceAccess,
-  resolveSourceAccess,
   type SourceSchema,
   type TableSummary,
   toRelationInfo,
@@ -64,6 +63,7 @@ import {
 import { changeLine, type EffectContext, effectLine, effectOf, grantTarget } from "./effects.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { RowPolicy } from "./RowPolicy.tsx";
+import { shownChoice, sqlLine } from "./sql.ts";
 import { UploadPermissions } from "./UploadPermissions.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
 import {
@@ -72,8 +72,6 @@ import {
   scopeChoices,
   sourceChoices,
   sourceChoiceWords,
-  sqlTakenWords,
-  sqlWords,
 } from "./words.ts";
 
 /** What each group may see and build on a data source, and within it on schemas and tables. */
@@ -421,13 +419,10 @@ function GroupGrants({
   // What the group's grants come to, as the server decides it: an exception or a row policy
   // keeps SQL from a group whose grant on the source gives it.
   const whole = resolveGroupSourceAccess([...grants.values()], group.id, source.id);
-  const sqlTaken = choice === "native" && !whole.native;
+  const shown = shownChoice(choice, whole);
   const all = [...grants.values()];
-  // One that does not write SQL still sees questions written in it, until a table is closed to
-  // it or its rows are limited; not even then while Everyone, whose people they all are, sees
-  // the whole source.
-  const people = resolveSourceAccess(all, new Set([group.id, EVERYONE_GROUP_ID]), source.id);
-  const sqlHidden = (choice === "query" || choice === "view") && people.level === "none";
+  const everyone = effects.groupName(EVERYONE_GROUP_ID);
+  const line = sqlLine(all, { group, source, everyone });
   const exceptions = all
     .filter((grant) => grant.groupId === group.id && grant.scope.kind !== "source")
     .sort((a, b) => scopeOrder(a.scope, schemaOf).localeCompare(scopeOrder(b.scope, schemaOf)));
@@ -460,7 +455,7 @@ function GroupGrants({
                   place: source.name,
                 })}
                 value={choice}
-                shown={sqlTaken ? sourceChoiceWords("query") : undefined}
+                shown={shown === choice ? undefined : sourceChoiceWords(shown)}
                 onValueChange={(value) => setChoice(value as SourceChoice)}
                 options={sourceChoices()}
               />
@@ -487,11 +482,7 @@ function GroupGrants({
           />
         </span>
       </div>
-      {sqlTaken || sqlHidden ? (
-        <p className="perm-group__note">
-          {sqlTaken ? sqlTakenWords(whole) : sqlWords(people, source.name)}
-        </p>
-      ) : null}
+      {line === null ? null : <p className="perm-group__note">{line}</p>}
       {exceptions.length > 0 ? (
         <ul
           className="perm-exceptions"

@@ -1,10 +1,4 @@
-import type {
-  ContentLevel,
-  DataGrant,
-  DataLevel,
-  GroupSourceAccess,
-  SourceAccess,
-} from "@novi/core";
+import type { ContentLevel, DataGrant, DataLevel, SourceAccess } from "@novi/core";
 import { locale, t } from "../../../i18n/index.ts";
 import type { SourceChoice } from "./draft.ts";
 
@@ -41,19 +35,6 @@ export function sqlWords(access: SourceAccess, place: string): string {
   return access.level === "none"
     ? t("Cannot see questions written in SQL on {place}.", { place })
     : t("Can see questions written in SQL on {place}.", { place });
-}
-
-/**
- * What a group chosen to write SQL on a source loses to its own narrower
- * grants, which `whole` is what they come to. Lowered to seeing saved
- * questions, it still sees those written in SQL; only a place it may not
- * see at all, or a row policy, takes those away too.
- */
-export function sqlTakenWords(whole: GroupSourceAccess): string {
-  if (whole.level !== "none") return t("Different access to a table takes away writing SQL.");
-  return whole.loweredBy.some((grant) => grant.level === "none")
-    ? t("Different access to a table takes away writing SQL and seeing questions written in it.")
-    : t("A row policy takes away writing SQL and seeing questions written in it.");
 }
 
 /** The choices for a whole source, most permissive last. */

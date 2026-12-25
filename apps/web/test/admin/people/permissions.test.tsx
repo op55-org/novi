@@ -164,7 +164,8 @@ describe("data permissions", () => {
     },
   );
 
-  it("does not say so of a group while Everyone sees the whole source", async () => {
+  it("says a group keeps the SQL Everyone gives, and its own setting as it is", async () => {
+    const user = userEvent.setup();
     const { api, support, source, customers } = warehouse();
     const held = api.dataGrants.get(source.id);
     if (!held) throw new Error("No grants");
@@ -172,6 +173,7 @@ describe("data permissions", () => {
       datasourceId: source.id,
       scope: { kind: "source" as const },
       level: "query" as const,
+      native: true,
     };
     held.grants = [
       { ...whole, groupId: EVERYONE_GROUP_ID },
@@ -185,8 +187,24 @@ describe("data permissions", () => {
     ];
     openApp("/admin/permissions", api);
     const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
-    within(list).getByRole("combobox", { name: "What Support may do on Customers" });
-    expect(within(list).queryByText(/written in SQL/)).toBeNull();
+    const level = within(list).getByRole("combobox", { name: "What Support may do on Warehouse" });
+    expect(level.textContent).toBe("can build questions");
+    expect(
+      within(list).getByText(
+        "Can still write SQL: Everyone can build questions and write SQL on Warehouse, and everyone in Support is in Everyone.",
+      ),
+    ).toBeTruthy();
+    expect(within(list).queryByText(/takes away/)).toBeNull();
+
+    // Taken from Everyone, it is taken from Support, whose own setting stays.
+    await choose(user, "What Everyone may do on Warehouse", "cannot see anything");
+    expect(
+      within(list).getByText(
+        "Different access to a table takes away writing SQL and seeing questions written in it.",
+      ),
+    ).toBeTruthy();
+    expect(within(list).queryByText(/Can still/)).toBeNull();
+    expect(level.textContent).toBe("can build questions");
   });
 
   it("shows a grant that gives what the wider one gives, marked, and removes it when asked", async () => {
