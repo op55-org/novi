@@ -125,8 +125,8 @@
               {
                 "mark": {
                   "caps": {
-                    "from": { "dot": { "radius": 4.2 } },
-                    "to": { "arrow": { "length": 14, "width": 14 } }
+                    "from": { "dot": { "radius": 3.5999999999999996 } },
+                    "to": { "arrow": { "length": 12, "width": 12 } }
                   },
                   "id": "arrows",
                   "series": "direction",
@@ -135,7 +135,7 @@
                     "fields": ["last_year", "this_year", "change"]
                   },
                   "type": "segment",
-                  "width": 7,
+                  "width": 6,
                   "x": ["last_year", "this_year"],
                   "y": "line"
                 },
@@ -228,7 +228,7 @@
               "format": { "maximumFractionDigits": 1, "notation": "compact" },
               "grid": true,
               "nice": true,
-              "padding": { "px": 7 },
+              "padding": { "px": 6 },
               "title": "Last year to This year"
             },
             "y": {
@@ -375,8 +375,8 @@
               {
                 "mark": {
                   "caps": {
-                    "from": { "dot": { "radius": 4.2 } },
-                    "to": { "arrow": { "length": 14, "width": 14 } }
+                    "from": { "dot": { "radius": 3.5999999999999996 } },
+                    "to": { "arrow": { "length": 12, "width": 12 } }
                   },
                   "id": "arrows",
                   "series": "direction",
@@ -385,7 +385,7 @@
                     "fields": ["last_year", "this_year", "change"]
                   },
                   "type": "segment",
-                  "width": 7,
+                  "width": 6,
                   "x": ["last_year", "this_year"],
                   "y": "line"
                 },
@@ -478,7 +478,7 @@
               "format": { "maximumFractionDigits": 1, "notation": "compact" },
               "grid": true,
               "nice": true,
-              "padding": { "px": 7 },
+              "padding": { "px": 6 },
               "title": "Last year to This year"
             },
             "y": {
@@ -625,8 +625,8 @@
               {
                 "mark": {
                   "caps": {
-                    "from": { "dot": { "radius": 4.2 } },
-                    "to": { "arrow": { "length": 14, "width": 14 } }
+                    "from": { "dot": { "radius": 3.5999999999999996 } },
+                    "to": { "arrow": { "length": 12, "width": 12 } }
                   },
                   "id": "arrows",
                   "series": "direction",
@@ -635,7 +635,7 @@
                     "fields": ["last_year", "this_year", "change"]
                   },
                   "type": "segment",
-                  "width": 7,
+                  "width": 6,
                   "x": ["last_year", "this_year"],
                   "y": "line"
                 },
@@ -728,7 +728,7 @@
               "format": { "maximumFractionDigits": 1, "notation": "compact" },
               "grid": true,
               "nice": true,
-              "padding": { "px": 7 },
+              "padding": { "px": 6 },
               "title": "Last year to This year"
             },
             "y": {
@@ -875,8 +875,8 @@
               {
                 "mark": {
                   "caps": {
-                    "from": { "dot": { "radius": 4.2 } },
-                    "to": { "arrow": { "length": 14, "width": 14 } }
+                    "from": { "dot": { "radius": 3.5999999999999996 } },
+                    "to": { "arrow": { "length": 12, "width": 12 } }
                   },
                   "id": "arrows",
                   "series": "direction",
@@ -885,7 +885,7 @@
                     "fields": ["last_year", "this_year", "change"]
                   },
                   "type": "segment",
-                  "width": 7,
+                  "width": 6,
                   "x": ["last_year", "this_year"],
                   "y": "line"
                 },
@@ -978,7 +978,7 @@
               "format": { "maximumFractionDigits": 1, "notation": "compact" },
               "grid": true,
               "nice": true,
-              "padding": { "px": 7 },
+              "padding": { "px": 6 },
               "title": "Last year to This year"
             },
             "y": {
@@ -1125,8 +1125,8 @@
               {
                 "mark": {
                   "caps": {
-                    "from": { "dot": { "radius": 4.2 } },
-                    "to": { "arrow": { "length": 14, "width": 14 } }
+                    "from": { "dot": { "radius": 3.5999999999999996 } },
+                    "to": { "arrow": { "length": 12, "width": 12 } }
                   },
                   "id": "arrows",
                   "series": "direction",
@@ -1135,7 +1135,7 @@
                     "fields": ["last_year", "this_year", "change"]
                   },
                   "type": "segment",
-                  "width": 7,
+                  "width": 6,
                   "x": ["last_year", "this_year"],
                   "y": "line"
                 },
@@ -1228,7 +1228,7 @@
               "format": { "maximumFractionDigits": 1, "notation": "compact" },
               "grid": true,
               "nice": true,
-              "padding": { "px": 7 },
+              "padding": { "px": 6 },
               "title": "Last year to This year"
             },
             "y": {
@@ -1375,8 +1375,8 @@
               {
                 "mark": {
                   "caps": {
-                    "from": { "dot": { "radius": 4.2 } },
-                    "to": { "arrow": { "length": 14, "width": 14 } }
+                    "from": { "dot": { "radius": 3.5999999999999996 } },
+                    "to": { "arrow": { "length": 12, "width": 12 } }
                   },
                   "id": "arrows",
                   "series": "direction",
@@ -1385,7 +1385,7 @@
                     "fields": ["last_year", "this_year", "change"]
                   },
                   "type": "segment",
-                  "width": 7,
+                  "width": 6,
                   "x": ["last_year", "this_year"],
                   "y": "line"
                 },
@@ -1478,7 +1478,7 @@
               "format": { "maximumFractionDigits": 1, "notation": "compact" },
               "grid": true,
               "nice": true,
-              "padding": { "px": 7 },
+              "padding": { "px": 6 },
               "title": "Last year to This year"
             },
             "y": {

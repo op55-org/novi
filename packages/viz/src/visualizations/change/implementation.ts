@@ -377,9 +377,12 @@ const CHANGE = `${MARK}change`;
 const DIRECTIONS = ["rise", "fall", "same"] as const;
 type Direction = (typeof DIRECTIONS)[number];
 
-/** CSS pixels an arrow's head is long and across, at least and at most. */
+/**
+ * CSS pixels an arrow's head is long and across, at least and at most. Half
+ * of one may be drawn past the plot's edge, and the names stand 8 px from it.
+ */
 const LEAST_HEAD = 9;
-const LARGEST_HEAD = 14;
+const LARGEST_HEAD = 12;
 
 /** CSS pixels a drawing is high at least to name the two ends under its axis. */
 const TITLED_HEIGHT = 220;
