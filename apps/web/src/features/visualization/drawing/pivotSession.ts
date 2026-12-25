@@ -5,6 +5,7 @@ import {
   pivotAggregates,
   ReadingPivotModel,
   type ReadingState,
+  ReadingTooLarge,
   remotePivotModelOptions,
   tableSource,
 } from "@novi/viz";
@@ -61,8 +62,11 @@ export function pivotSession(
   let drew: string | undefined;
   let telling: ReturnType<typeof setTimeout> | undefined;
   const tell = () => {
-    if (model.status.error instanceof PivotHeadingMismatch)
-      latest.current.view?.lost(axes, result.runId);
+    const { error } = model.status;
+    const { view } = latest.current;
+    if (error instanceof PivotHeadingMismatch) view?.lost(axes, result.runId);
+    if (error instanceof ReadingTooLarge)
+      view?.tooLarge(axes, result.runId, error.message, !!model.query.pivot.sort?.length);
     if (telling !== undefined || drew === result.runId) return;
     // The grid asks for its next block after its listeners hear of this one.
     telling = setTimeout(() => {

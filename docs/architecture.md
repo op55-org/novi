@@ -4495,9 +4495,18 @@ asks for Refresh.
 | Every page | The groups end where counted and none lies beyond. In each group the records under the headings are at most its own, and exactly its own where every heading is shown. The page's records, and one for each group not on it, are at most the answer's. Under each heading the page has no more records than the totals counted there. |
 | A page whose statement groups the whole answer | Its counts of groups and records are the opening's. |
 
-The headings and the totals come from two statements, so the first check
-finds a heading that came, went, or was replaced between them. A
-continuation narrowed by the key down carries no counts of the whole
+The headings and the totals come from two statements, and a heading can
+come, go, or be replaced between them. How much of that is found depends
+on what the opening counts.
+
+| The pivot | At the opening | On a page |
+| --- | --- | --- |
+| A totals row, every heading shown | A heading that came, went, or was replaced | |
+| A totals row, headings left out | A shown heading that went or was replaced | Nothing of the headings left out |
+| No totals row, every heading shown | A change in how many headings there are. One replaced by another opens under the old name. | A record of a heading not shown, which ends the reading |
+| No totals row, headings left out | A change to 64 headings or fewer | Nothing: a heading that went stays, its column empty, and a record of a new one counts as one of a heading left out |
+
+A continuation narrowed by the key down carries no counts of the whole
 answer, and is held by the room the others leave.
 
 What the counts leave room for is not found: a measure changed under the
@@ -4510,12 +4519,26 @@ A key the database groups by and does not find again (a `real` of
 PostgreSQL's, sent as its shortest digits) has no records under its
 heading on any reading. So where the reading that retried a loss of
 records loses some in its turn, the page draws the bounded pivot from that
-answer’s first rows and says which field cannot be read exactly. A
+answer’s first rows and says that the others could not be read this time.
+It names no cause, since data that changed twice looks the same. A
 reading that drew what its view asked for is healthy, and clears an
 earlier answer's loss: on a table that keeps changing each loss offers
 Refresh. The card and Expand share one session (`pivotSession`), which
 tells the page's kept view (`KeptView`) what became of each answer's
 reading, once for both.
+
+A pivot's statement holds each value under each heading, and can be
+larger than its engine takes, such as ClickHouse's 128 KiB
+(`maxStatementBytes` and `maxParams` of the dialect). The compiler
+refuses it before it is sent, for a reason of its own (`details.reading`
+is `too-large`), since asking again is refused again. On that reason
+alone (`ReadingTooLarge`) the page draws the bounded pivot from the
+answer's rows, and says their limit and what to choose less of. It asks
+for no window of the next answer either, unless the statement held a sort
+a person chose: the next answer is read on without it. A pivot of more
+values than a view takes (`VIEW_PIVOT_MEASURES`) is bounded before it
+asks. Access refused and a reading that expired never bring back rows the
+page holds.
 
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's
@@ -4708,8 +4731,9 @@ their digits. A sum adds the non-missing values. The named aggregate
 `only` projects the conditional input once, groups its minimum and
 maximum and compares them in their own type: text by its bytes, so texts
 a collation finds equal are several, and yes and no as 1 and 0, since not
-every engine orders them. It returns the common value
-where they agree and a separate flag where they differ. No totals are
+every engine orders them. A step below the cells writes each column of
+yes and no so once, and every heading reads it by name. It returns the
+common value where they agree and a separate flag where they differ. No totals are
 asked when a measure does not add up. A cell sort puts values in the
 chosen order, then several values, then missing, then absent (zero
 records). The place holds the rank and value of each such sort and the

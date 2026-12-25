@@ -4,9 +4,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { sqliteDriver } from "@novi/connectors";
 import {
+  call,
+  col,
   datasourceRoutes,
   type ErrorCode,
   type Json,
+  lit,
   NoviError,
   type RunEvent,
   runRoutes,
@@ -17,9 +20,15 @@ import {
 } from "@novi/core";
 import { sqlite } from "@novi/sql";
 import {
+  builtinVisualizations,
+  createVisualizationRegistry,
+  drawVisualization,
   PivotHeadingMismatch,
+  pivotAggregates,
   ReadingPivotModel,
+  ReadingTooLarge,
   remotePivotClick,
+  remotePivotModelOptions,
   type TableSourceOptions,
   tableSource,
 } from "@novi/viz";
@@ -654,7 +663,7 @@ describe("the headings' window", () => {
     },
   );
 
-  it("is refused in a pivot's words where its statement is longer than the database takes", async () => {
+  it("is refused in a pivot's words, and for a reason of its own, where its statement is longer than the database takes", async () => {
     const path = join(dir, "pivots.sqlite");
     const small = await createTestServer({
       engines: [{ driver: sqliteDriver(), dialect: { ...sqlite, maxStatementBytes: 64 } }],
@@ -666,26 +675,170 @@ describe("the headings' window", () => {
       });
       await small.services.jobs.runDue();
       const query = { ...tableOf("sqlite", "changing"), datasourceId: id };
-      const refusal = async (view: TableView, window: ViewWindow) => {
-        const events = await runEvents(reader, runRoutes.queryWindow, {
+      const refusal = async (client: TestClient, view: TableView, window: ViewWindow) => {
+        const events = await runEvents(client, runRoutes.queryWindow, {
           body: { query, view, window, reading: null },
         });
         const error = events.find((event) => event.type === "error");
-        return error?.type === "error" ? error.error.message : "";
+        if (error?.type !== "error") throw new Error(JSON.stringify(events));
+        return error.error;
       };
       const page = { limit: 64, after: null, skip: 0 };
-      expect(await refusal(view(64), { ...page, part: "across", keys: [] })).toMatch(
-        /^This pivot is too large for the database\. Choose fewer values or filter the column across/,
-      );
-      // A table of the same question is told of its question.
-      expect(
-        await refusal(
-          { version: 1, sort: [{ column: "d", direction: "asc" }] },
-          { ...page, part: "rows", parent: [] },
+      const headings: ViewWindow = { ...page, part: "across", keys: [] };
+      expect(await refusal(reader, view(64), headings)).toMatchObject({
+        code: "invalid-query",
+        message: expect.stringMatching(
+          /^This pivot is too large for the database\. Choose fewer values or filter the column across/,
         ),
-      ).toMatch(/^This question's query is longer than SQLite accepts/);
+        details: { reading: "too-large" },
+      });
+      // Who may not read the data is told that alone, however large the pivot is.
+      const other = await small.addUser(reader, { email: "bo@example.com", name: "Bo" });
+      const denied = await refusal(other, view(64), headings);
+      expect(denied.code).toBe("not-found");
+      expect(denied.details?.reading).toBeUndefined();
+      // A table of the same question is told of its question.
+      const table = await refusal(
+        reader,
+        { version: 1, sort: [{ column: "d", direction: "asc" }] },
+        { ...page, part: "rows", parent: [] },
+      );
+      expect(table.message).toMatch(/^This question's query is longer than SQLite accepts/);
+      expect(table.details?.reading).toBeUndefined();
     } finally {
       await small.stop();
     }
   });
+});
+
+/**
+ * ClickHouse takes a statement of 128 KiB at most, which a pivot's page
+ * nears by what it writes for each cell. The question sums a number under
+ * 64 headings and asks whether each sum is over 0, over 1 and so on.
+ */
+describe.skipIf(!HERE.clickhouse)("a pivot of yes or no under 64 headings on clickhouse", () => {
+  const DOWN = 200;
+  const ACROSS = 64;
+  let wide: TestServer;
+  let reader: TestClient;
+  let datasourceId: string;
+
+  beforeAll(async () => {
+    const store = storeOf("clickhouse");
+    const two = (value: number) => String(value).padStart(2, "0");
+    await store.write(
+      "changing",
+      Array.from({ length: DOWN * ACROSS }, (_, i) => [
+        `d${String(Math.floor(i / ACROSS)).padStart(3, "0")}`,
+        `k${two(i % ACROSS)}`,
+        i % 8,
+      ]),
+    );
+    // With the limit a server has, which cuts the 12,800 rows.
+    wide = await createTestServer({ engines: builtinEngines() });
+    reader = await wide.setupAdmin();
+    const made = await reader.ok(datasourceRoutes.create, {
+      body: {
+        name: "Wide",
+        engine: "clickhouse",
+        settings: store.settings,
+        timeZone: null,
+        access: "none",
+      } as never,
+    });
+    datasourceId = made.id;
+    await wide.services.jobs.runDue();
+  }, 120_000);
+
+  afterAll(async () => {
+    await wide?.stop();
+  });
+
+  /** The question's answer, and the grid's model of its pivot, once it drew or was refused. */
+  async function opened(filters: StructuredQuery["stages"][number]["filters"] = []) {
+    const measures = Array.from({ length: 6 }, (_, i) => `over${i}`);
+    const query: StructuredQuery = {
+      ...tableOf("clickhouse", "changing"),
+      datasourceId,
+      stages: [
+        {
+          filters,
+          breakouts: ["d", "a"].map((name) => ({ name, expr: col(name) })),
+          aggregations: measures.map((name, i) => ({
+            name,
+            expr: call(">", [call("sum", [col("n")]), lit(i)]),
+          })),
+        },
+      ],
+    };
+    const result = await runResult(reader, runRoutes.adHoc, { body: { query } });
+    const { drawing } = await drawVisualization(
+      createVisualizationRegistry(builtinVisualizations()),
+      result,
+      { type: "pivot", settings: { rows: "d", pivot: "a", measures, totals: false } },
+      {
+        timeZone: "UTC",
+        locale: "en-US",
+        width: 1280,
+        height: 820,
+        mode: "interactive",
+        theme: "auto",
+      },
+    );
+    if (drawing.kind !== "pivot") throw new Error("Expected a pivot");
+    const source = tableSource({
+      columns: result.columns,
+      only: pivotAggregates(drawing, result),
+      pivotKeys: ["d", "a"],
+      read: async (ask) =>
+        answered(await runEvents(reader, runRoutes.queryWindow, { body: { query, ...ask } })),
+    });
+    const model = new ReadingPivotModel({
+      ...remotePivotModelOptions(drawing, source),
+      settleDelay: 0,
+    });
+    model.setViewport(1280, 820);
+    await vi.waitFor(
+      () => expect(model.status.error !== null || model.status.total !== null).toBe(true),
+      { timeout: 60_000, interval: 50 },
+    );
+    return { result, drawing, model };
+  }
+
+  it("reads six on past the rows the question returned, each cell its own", async () => {
+    const { result, drawing, model } = await opened();
+    try {
+      expect(result).toMatchObject({ rowCount: 10_000, truncated: true });
+      expect(drawing.reading?.allowed).toBe(true);
+      expect(model.status.error).toBeNull();
+      expect(model.rowCount).toBe(DOWN);
+      // One record a cell, its number the heading's place in turns of eight.
+      const flags = Array.from({ length: ACROSS * 6 }, (_, i) =>
+        (Math.floor(i / 6) % 8) - (i % 6) > 0 ? "Yes" : "No",
+      );
+      for (const row of [0, DOWN - 1])
+        expect(model.columnLayout.map((_, i) => model.textAt(row, i))).toEqual([
+          `d${String(row).padStart(3, "0")}`,
+          ...flags,
+        ]);
+    } finally {
+      model.dispose();
+    }
+  }, 120_000);
+
+  it("says they are too large under a long filter, for a reason the page draws its own rows on", async () => {
+    // As many parts as a step takes. Every row passes, and the question itself is well within
+    // what ClickHouse takes.
+    const other = (value: number) => call("!=", [col("n"), lit(value)]);
+    const { result, model } = await opened(
+      Array.from({ length: 200 }, (_, i) => call("or", [other(100 + i), other(300 + i)])),
+    );
+    try {
+      expect(result.truncated).toBe(true);
+      expect(model.status.error).toBeInstanceOf(ReadingTooLarge);
+      expect(model.status.error?.message).toMatch(/^This pivot is too large for the database\./);
+    } finally {
+      model.dispose();
+    }
+  }, 120_000);
 });

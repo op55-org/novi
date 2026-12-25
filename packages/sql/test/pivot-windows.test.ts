@@ -38,10 +38,19 @@ const column = (name: string, baseType: QueryColumn["baseType"], databaseType: s
   display: null,
   fingerprint: null,
 });
-function example(d: EngineDescriptor, wide = false, table?: string, words = false) {
+function example(
+  d: EngineDescriptor,
+  wide: boolean | "flags" = false,
+  table?: string,
+  words = false,
+) {
   const measures = words
     ? [column("v0", "string", d.types.text), column("v1", "boolean", d.types.boolean)]
-    : Array.from({ length: wide ? 6 : 1 }, (_, i) => column(`v${i}`, "float", d.types.double));
+    : Array.from({ length: wide ? 6 : 1 }, (_, i) =>
+        wide === "flags"
+          ? column(`v${i}`, "boolean", d.types.boolean)
+          : column(`v${i}`, "float", d.types.double),
+      );
   const relation: RelationInfo = {
     schema: schemaOf(d.id),
     name: table ?? (wide ? "wide_pivot" : "pivot_states"),
@@ -136,7 +145,12 @@ forEachDialect((d) => {
     ])
       for (const least of [{ maxStatementBytes: 64 }, { maxParams: -1 }])
         expect(() => statement(window, null, { ...d.dialect, ...least }), window.part).toThrow(
-          /^This pivot.*fewer values.*filter.*headings/i,
+          expect.objectContaining({
+            code: "invalid-query",
+            message: expect.stringMatching(/^This pivot.*fewer values.*filter.*headings/i),
+            // Its reader draws the rows it has instead of asking again.
+            details: expect.objectContaining({ reading: "too-large" }),
+          }),
         );
     for (const part of ["only", "sum"] as const) {
       if (part === "sum") {
@@ -153,6 +167,14 @@ forEachDialect((d) => {
         );
       }
     }
+  });
+  it("fits six yes or no under 64 headings, in the order of one", () => {
+    const { statement, keys } = example(d, "flags");
+    expect(keys).toHaveLength(64);
+    const { request } = statement({ ...page, keys });
+    expect(Buffer.byteLength(request.text)).toBeLessThanOrEqual(
+      d.dialect.maxStatementBytes ?? Infinity,
+    );
   });
   it("orders by eight keys, the most a pivot takes, or names what to reduce", () => {
     const { statement, keys, pivot } = example(d, true);

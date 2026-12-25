@@ -294,21 +294,21 @@ describe("a dashboard card's table the row limit cut", () => {
     const notice = await within(dialog).findByText("These rows are out of date.", {
       selector: ".hg-status-text",
     });
-    // Both views show the one reading, which one heading ended: neither blames the field, however
+    // Both views show the one reading, which one heading ended: neither gives the rest up, however
     // often the grid is heard from afterwards.
     fireEvent.keyDown(grid, { key: "ArrowUp" });
     fireEvent.keyDown(grid, { key: "ArrowUp" });
     await act(() => new Promise<void>((resolve) => setTimeout(resolve)));
     for (const view of [region, dialog]) {
       expect(view.querySelector(".viz-reading")).not.toBeNull();
-      expect(view.textContent).not.toMatch(/cannot be read exactly/);
+      expect(view.textContent).not.toMatch(/The other rows could not be read/);
     }
     changing = true;
     const before = windows.asked.length;
     const refresh = notice.closest(".hg-status")?.querySelector("button");
     if (!refresh) throw new Error("No Refresh.");
     fireEvent.click(refresh);
-    await within(dialog).findByText(/a value of “Status” cannot be read exactly/i, {
+    await within(dialog).findByText(/The other rows could not be read this time\./, {
       selector: ".viz__notice",
     });
     await waitFor(() => {
@@ -318,6 +318,41 @@ describe("a dashboard card's table the row limit cut", () => {
       }
     });
     expect(windows.asked.slice(before).map((a) => a.window.part)).toEqual(["across", "totals"]);
+  });
+
+  it("draws the first rows in the card and its expanded view where a page of the pivot is too large, and in the next answer too", async () => {
+    const { api, windows } = pivotShop();
+    openDashboard(api);
+    const region = await card();
+    await waitFor(() =>
+      expect(windows.asked.filter((a) => a.window.part === "pivot")).toHaveLength(2),
+    );
+    const user = userEvent.setup();
+    const dialog = await expandCard(user);
+    await within(dialog).findByText(/3,000 rows/);
+    // A place in the rows is part of the statement too.
+    windows.cells = 2;
+    const grid = within(dialog).getByRole("grid");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    const large = /^Showing the first 2,000 rows\. This pivot is too large for the database\./;
+    await within(dialog).findByText(large, { selector: ".viz__notice" });
+    await waitFor(() => {
+      for (const view of [region, dialog]) {
+        expect(view.querySelector(".viz-reading")).toBeNull();
+        expect(view.querySelector("[role=gridcell]")?.textContent).toBe("1");
+        expect(view.querySelector(".viz__notice")?.textContent).toMatch(large);
+      }
+    });
+    // The next answer is as large: it is not asked for part by part to be refused again.
+    const [runs, calls] = [api.runs.length, api.windowCalls.length];
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Every order" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.runs.length).toBeGreaterThan(runs));
+    await waitFor(() => expect(region.querySelector(".viz")?.getAttribute("data-busy")).toBeNull());
+    expect(region.querySelector(".viz__notice")?.textContent).toMatch(large);
+    expect(api.windowCalls).toHaveLength(calls);
   });
 
   it("reads on through the card's window route, at the revisions the page read", async () => {

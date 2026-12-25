@@ -47,6 +47,11 @@ export interface WindowsFixtureOptions {
   cut?: number;
   /** How many rows the engine's statistics say the answer holds; null (not known) by default. */
   estimate?: number | null;
+  /**
+   * The most cells of a pivot (headings by values) a statement has room for, as an engine's limit
+   * on its size bounds them; any number by default.
+   */
+  cells?: number;
 }
 
 /** A window asked of the fixture, as it arrived. */
@@ -81,6 +86,7 @@ export class WindowsFixture {
   maxSkip: number;
   cut: number | undefined;
   estimate: number | null;
+  cells: number | undefined;
   #readings = new Map<string, { expired: boolean; startedAt: string; target: string }>();
   #pivots = new Map<string, string>();
   #made = 0;
@@ -92,6 +98,7 @@ export class WindowsFixture {
     this.maxSkip = options.maxSkip ?? 100_000;
     this.cut = options.cut;
     this.estimate = options.estimate ?? null;
+    this.cells = options.cells;
   }
 
   /** Every reading so far ends: windows of them are refused as the server refuses an expired reading. */
@@ -292,6 +299,17 @@ export class WindowsFixture {
     const placeAt = summary || !window.after ? 0 : Number(JSON.parse(window.after)[0]);
     if (!summary && window.after && place(placeAt) !== window.after) throw bad();
     if (!summary && window.skip > this.maxSkip) throw bad();
+    const spread = heading || (summary && !pivot.totals.row) ? 0 : keys.length;
+    if (spread * pivot.aggregates.length > (this.cells ?? Number.POSITIVE_INFINITY)) {
+      const message =
+        "This pivot is too large for the database. Choose fewer values or filter the column across to show fewer headings.";
+      throw new NoviError("invalid-query", message, {
+        details: {
+          diagnostics: [{ path: "", code: "too-large", message, severity: "error" }],
+          reading: "too-large",
+        },
+      });
+    }
     this.asked.push({ ...ask, readingId, placeAt });
     const start = placeAt + (summary ? 0 : window.skip);
     const limit = summary ? 1 : Math.min(window.limit, this.cut ?? window.limit);
@@ -563,7 +581,7 @@ export class WindowsFixture {
   }
 }
 
-/** Missing values last either way; numbers and booleans by value; text by UTF-16 code units. */
+/** Missing values last either way; numbers and booleans by value; text by its code points. */
 function compare(a: Value, b: Value, direction: "asc" | "desc", column?: ResultColumn): number {
   if (a === b) return 0;
   if (a === null) return 1;
@@ -574,8 +592,19 @@ function compare(a: Value, b: Value, direction: "asc" | "desc", column?: ResultC
     if (x !== undefined && y !== undefined)
       return direction === "asc" ? compareDigits(x, y) : compareDigits(y, x);
   }
-  const order = a < b ? -1 : a > b ? 1 : 0;
+  const order =
+    typeof a === "string" && typeof b === "string" ? compareText(a, b) : a < b ? -1 : a > b ? 1 : 0;
   return direction === "asc" ? order : -order;
+}
+
+/**
+ * Text in the order of its code points, which is the order of its UTF-8 an engine sorts by.
+ * `<` compares UTF-16, where a character past U+FFFF is before the last of those under it.
+ */
+function compareText(a: string, b: string): number {
+  let at = 0;
+  while (at < a.length && a[at] === b[at]) at++;
+  return (a.codePointAt(at) ?? -1) - (b.codePointAt(at) ?? -1);
 }
 
 const NUMBER_TYPES: ReadonlySet<string> = new Set(["integer", "float", "decimal"]);
