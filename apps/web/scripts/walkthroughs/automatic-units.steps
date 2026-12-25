@@ -58,7 +58,8 @@
   # A longer period: twelve months and this one, by week. With this month in it, the dashboard's
   # thirty days below are all of its days, whatever day of the month this runs on.
   click=role=button[name=/^Filter: Created at/]
-  click=role=dialog >> role=checkbox[name="Include the current one"]
+  click=role=dialog >> text=Include the current one
+  expect=role=dialog >> role=checkbox[name="Include the current one"][checked=true]
   fill=role=dialog >> role=spinbutton[name="How many"]::12
   press=Enter
   expect=role=button[name="Filter: Created at is in the previous 12 months and this month"]
