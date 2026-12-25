@@ -15,7 +15,7 @@ import {
  * docs/running.md, not on the form.
  */
 
-export const TLS_MODES = ["disable", "require", "verify"] as const;
+const TLS_MODES = ["disable", "require", "verify"] as const;
 export type TlsMode = (typeof TLS_MODES)[number];
 
 /**

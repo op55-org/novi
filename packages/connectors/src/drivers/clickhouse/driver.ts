@@ -70,7 +70,7 @@ import {
   type SqlParam,
   type StopOutcome,
 } from "../../types.ts";
-import { connectionsControl, TLS_CONTROLS, TLS_MODES, type TlsMode } from "../server-settings.ts";
+import { connectionsControl, TLS_CONTROLS, type TlsMode } from "../server-settings.ts";
 import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader } from "./types.ts";
 
 /**
@@ -222,7 +222,7 @@ function readSettings(config: FormValue): Settings {
     database: textSetting(config, "database") ?? "default",
     user: requiredText(config, "user", "Enter the user name Novi signs in with."),
     password: secretSetting(config, "password"),
-    tls: choiceSetting(config, "tls", TLS_MODES, "verify"),
+    tls: choiceSetting(config, "tls", ["verify", "require", "disable"], "verify"),
     ca: textSetting(config, "caCertificate"),
     extra: readExtraSettings(textSetting(config, "settings")),
     size: integerSetting(config, "maxConnections", 5, {

@@ -63,7 +63,7 @@ import {
   type SqlParam,
   type StopOutcome,
 } from "../../types.ts";
-import { connectionsControl, TLS_CONTROLS, TLS_MODES, type TlsMode } from "../server-settings.ts";
+import { connectionsControl, TLS_CONTROLS, type TlsMode } from "../server-settings.ts";
 import {
   exactNumbers,
   influxdbBaseType,
@@ -273,7 +273,7 @@ function readSettings(config: FormValue): Settings {
     port: integerSetting(config, "port", 8181, { min: 1, max: 65_535, label: "The port" }),
     database: requiredText(config, "database", "Enter the database Novi reads."),
     token,
-    tls: choiceSetting(config, "tls", TLS_MODES, "verify"),
+    tls: choiceSetting(config, "tls", ["verify", "require", "disable"], "verify"),
     ca: textSetting(config, "caCertificate"),
     size: integerSetting(config, "maxConnections", 5, {
       min: 1,

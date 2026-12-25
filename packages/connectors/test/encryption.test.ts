@@ -4,17 +4,22 @@ import { tlsMessage } from "../src/errors.ts";
 import {
   clickhouseDriver,
   duckdbDriver,
+  influxdbDriver,
+  mariadbDriver,
   mysqlDriver,
   postgresDriver,
   redshiftDriver,
   sqliteDriver,
 } from "../src/index.ts";
+import { contextFor } from "./support/languages.ts";
 
 /** Every engine that connects over a network starts encrypted and verified. */
 
 const drivers = [
   clickhouseDriver(),
   duckdbDriver(),
+  influxdbDriver(),
+  mariadbDriver(),
   mysqlDriver(),
   postgresDriver(),
   redshiftDriver(),
@@ -30,6 +35,8 @@ describe("a new data source's encryption", () => {
   it("is offered by every engine reached over a network", () => {
     expect(networked.map((driver) => driver.id).sort()).toEqual([
       "clickhouse",
+      "influxdb",
+      "mariadb",
       "mysql",
       "postgres",
       "redshift",
@@ -45,6 +52,29 @@ describe("a new data source's encryption", () => {
       expect(control(driver, "caCertificate")).toMatchObject({ advanced: true });
     },
   );
+
+  it.each([
+    ["clickhouse", "verify, require, disable"],
+    ["influxdb", "verify, require, disable"],
+    ["mariadb", "disable, require, verify"],
+    ["mysql", "disable, require, verify"],
+    ["postgres", "disable, require, verify"],
+    ["redshift", "disable, require, verify"],
+  ])("is refused on %s when it is none of those it offers, which it names", async (id, choices) => {
+    const driver = networked.find((each) => each.id === id);
+    const settings = {
+      host: "db.example.com",
+      database: "shop",
+      user: "novi",
+      password: "s3cret",
+      token: "s3cret",
+      tls: "maybe",
+    };
+    await expect(driver?.connect(settings, contextFor(id))).rejects.toMatchObject({
+      code: "invalid-request",
+      message: `The setting "tls" must be one of: ${choices}.`,
+    });
+  });
 });
 
 describe("a certificate that cannot be verified", () => {
