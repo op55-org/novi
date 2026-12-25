@@ -637,9 +637,9 @@ export async function updateQuestion(
         entityId: id,
         details: { changed: Object.keys(fields), revision: current.revision + 1 },
       });
-      const next = writes && sent !== undefined && lost ? sent : null;
+      const next = writes && lost ? { query: sent, lost } : null;
       const resultColumns = next
-        ? await columnsForSave(tx, services.engines, current, described, next, lost)
+        ? await columnsForSave(tx, services.engines, current, described, next.query, next.lost)
         : current.resultColumns;
       // A restored chart is as it was. Someone who may not see the question is told nothing of
       // its columns, so what they send is stored as sent.
@@ -650,7 +650,7 @@ export async function updateQuestion(
               {
                 id,
                 name: fields.name ?? current.name,
-                query: next ?? current.query,
+                query: next?.query ?? current.query,
                 resultColumns,
               },
               fields.visualization,
@@ -664,10 +664,10 @@ export async function updateQuestion(
         ...(fields.description !== undefined ? { description: fields.description } : {}),
         ...(next
           ? {
-              query: next,
+              query: next.query,
               ...reads,
-              queryType: next.type,
-              datasourceId: next.datasourceId,
+              queryType: next.query.type,
+              datasourceId: next.query.datasourceId,
               resultColumns,
             }
           : {}),
