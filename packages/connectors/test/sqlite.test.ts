@@ -217,7 +217,8 @@ describe("SQLite specifics", () => {
           ),
           limits,
         );
-        return [columns[0]?.databaseType, columns[0]?.baseType, columns[0]?.data[0]];
+        const [column] = columns;
+        return [column?.databaseType, column?.baseType, valueAt(column?.data ?? [], 0)];
       } finally {
         await connection.close();
         rmSync(dir, { recursive: true, force: true });

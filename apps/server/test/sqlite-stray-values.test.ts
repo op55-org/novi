@@ -46,8 +46,9 @@ beforeAll(async () => {
     names: "SELECT code, ref FROM visits",
     ids: "SELECT id AS visit FROM visits",
   })) {
-    written[name] = await save(`Written ${name}`, world.native(text));
-    await run(written[name]);
+    const id = await save(`Written ${name}`, world.native(text));
+    await run(id);
+    written[name] = id;
   }
   shop.exec(`INSERT INTO visits VALUES (2, '', 9.99, 'B2', 'f00d-2');
     INSERT INTO notes VALUES ('all')`);
