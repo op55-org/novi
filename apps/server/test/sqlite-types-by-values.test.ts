@@ -54,12 +54,13 @@ async function sync(id = world.ids.source) {
   await world.clients.admin.ok(datasourceRoutes.sync, { params: { id } });
   await world.server.services.jobs.runDue();
 }
+let connected = 0;
 /** The same file connected again, as an administrator limits it. */
 async function another(limits: { maxConnections?: number; statementLimit?: number }) {
   const { maxConnections = 2, statementLimit } = limits;
   const { id } = await world.clients.admin.ok(datasourceRoutes.create, {
     body: {
-      name: "Another",
+      name: `Another ${++connected}`,
       engine: "sqlite",
       settings: { path: world.samplePath, maxConnections },
       access: "none",

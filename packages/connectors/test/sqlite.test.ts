@@ -202,44 +202,48 @@ describe("SQLite specifics", () => {
   });
 
   it("types a column by its values where its declared type says nothing of them", async () => {
+    const dir = mkdtempSync(join(root, "declared-"));
+    const file = join(dir, "things.sqlite");
+    const writer = new DatabaseSync(file);
+    const connection = await sqliteDriver().connect({ path: file, maxConnections: 1 }, context);
+    let made = 0;
     const values = async (declared: string, value: string) => {
-      const dir = mkdtempSync(join(root, "declared-"));
-      const file = join(dir, "things.sqlite");
-      const writer = new DatabaseSync(file);
-      writer.exec(`CREATE TABLE things (thing ${declared}); INSERT INTO things VALUES (${value})`);
-      writer.close();
-      const connection = await sqliteDriver().connect({ path: file, maxConnections: 1 }, context);
-      try {
-        const { columns } = await collect(
-          await connection.run(
-            { kind: "sql", text: "SELECT thing FROM things", params: [], byHand: true },
-            { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
-          ),
-          limits,
-        );
-        const [column] = columns;
-        return [column?.databaseType, column?.baseType, valueAt(column?.data ?? [], 0)];
-      } finally {
-        await connection.close();
-        rmSync(dir, { recursive: true, force: true });
-      }
+      const table = `things_${made++}`;
+      writer.exec(
+        `CREATE TABLE ${table} (thing ${declared}); INSERT INTO ${table} VALUES (${value})`,
+      );
+      const { columns } = await collect(
+        await connection.run(
+          { kind: "sql", text: `SELECT thing FROM ${table}`, params: [], byHand: true },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+        limits,
+      );
+      const [column] = columns;
+      return [column?.databaseType, column?.baseType, valueAt(column?.data ?? [], 0)];
     };
-    for (const declared of ["UUID", "STRING", "DATETIME2", "POINT", "INTERVAL", "INT4RANGE"]) {
-      expect(await values(declared, "'a-1'"), declared).toEqual(["", "string", "a-1"]);
-      expect(await values(declared, "7"), declared).toEqual(["", "integer", 7]);
-    }
-    for (const [declared, baseType] of [
-      ["INT", "integer"],
-      ["INTEGER(11)", "integer"],
-      ["UNSIGNED BIG INT", "integer"],
-      ["int8", "integer"],
-      ["DECIMAL(12, 2)", "decimal"],
-      ["NUMERIC", "decimal"],
-      ["NUMBER(10)", "decimal"],
-      ["DOUBLE PRECISION", "float"],
-    ] as const) {
-      expect(await values(declared, "7"), declared).toEqual([declared, baseType, 7]);
-      await expect(values(declared, "'a-1'"), declared).rejects.toThrow("not of its type");
+    try {
+      for (const declared of ["UUID", "STRING", "DATETIME2", "POINT", "INTERVAL", "INT4RANGE"]) {
+        expect(await values(declared, "'a-1'"), declared).toEqual(["", "string", "a-1"]);
+        expect(await values(declared, "7"), declared).toEqual(["", "integer", 7]);
+      }
+      for (const [declared, baseType] of [
+        ["INT", "integer"],
+        ["INTEGER(11)", "integer"],
+        ["UNSIGNED BIG INT", "integer"],
+        ["int8", "integer"],
+        ["DECIMAL(12, 2)", "decimal"],
+        ["NUMERIC", "decimal"],
+        ["NUMBER(10)", "decimal"],
+        ["DOUBLE PRECISION", "float"],
+      ] as const) {
+        expect(await values(declared, "7"), declared).toEqual([declared, baseType, 7]);
+        await expect(values(declared, "'a-1'"), declared).rejects.toThrow("not of its type");
+      }
+    } finally {
+      await connection.close();
+      writer.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
