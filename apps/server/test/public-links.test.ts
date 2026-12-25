@@ -1204,7 +1204,7 @@ describe("a published copy", () => {
     });
     await admin.fails(manage.publish, publish(before), "conflict");
     const review = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
-    expect(review.changes.join(" ")).toContain("People");
+    expect(JSON.stringify(review.changes)).toContain("People");
     expect(review.queries).toContainEqual(
       expect.objectContaining({
         id: source.id,

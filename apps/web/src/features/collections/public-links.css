@@ -67,6 +67,13 @@
   list-style: disc;
   padding-inline-start: var(--space-5);
 }
+.sharing__summary .sharing__columns {
+  columns: 160px;
+  column-gap: var(--space-6);
+}
+.sharing__columns > li {
+  break-inside: avoid;
+}
 
 /* The review opens in its own portal. Keep Share mounted for its draft and
    return focus, but show only one address and one set of controls. */

@@ -341,7 +341,10 @@ until an administrator reviews and publishes each one again.
   the dashboard, tab by tab, as a piece of its own (`cardNames`). The page
   marks it beside the words and never writes it into them, so no title can
   pass for it. The same mark follows the card to its query, to the choices
-  it supplies and to the list of cards left out.
+  it supplies and to the list of cards left out. Send each name of a review
+  (a filter's cards, the fields of a list, tables, output columns) as an
+  entry of its own, and show it as an item of a list: a name can hold any
+  mark that could be put between two.
   Show fixed choices or their sources separately. Keep distinct fields by
   source, schema, table, column and role. Quote dotted path segments and
   identify calculated lists by their expression. Name a field as a source

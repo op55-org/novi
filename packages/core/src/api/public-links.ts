@@ -159,6 +159,15 @@ const confirmation = z.strictObject({
  * title can be written to pass for it.
  */
 const reviewedCard = z.strictObject({ text: z.string(), place: z.int().positive().optional() });
+/**
+ * What changed, in words, with the output columns the words are about. Every name of a review is
+ * an entry of its own, here as in `contents` and `tables`, and is shown as one: a name can hold
+ * any mark that could be put between two.
+ */
+const reviewedChange = z.union([
+  z.string(),
+  z.strictObject({ text: z.string(), names: z.array(z.string()) }),
+]);
 const preview = confirmation.extend({
   name: z.string(),
   cards: z.int().nonnegative(),
@@ -184,7 +193,7 @@ const preview = confirmation.extend({
   }),
   tables: z.array(z.string()),
   omitted: z.array(reviewedCard),
-  changes: z.array(z.string()),
+  changes: z.array(reviewedChange),
   link: publicLinkSchema
     .pick({
       id: true,

@@ -294,7 +294,7 @@ export function reviewQueries(
   const left = omitted.map(([id]) => nameOf(id));
   if (before?.version === after.version && before.contentHash === after.contentHash)
     return { changes: [], queries: [], contents, omitted: left };
-  const changes =
+  const changes: PublicPreview["changes"] =
     before?.dashboard && after.dashboard
       ? compareVersions(
           before.dashboard,
@@ -332,23 +332,26 @@ export function reviewQueries(
         const repeated = new Set(
           outputs.filter((name, index) => index > 0 && outputs[index - 1] === name),
         );
-        changes.push(
-          `“${title}” cannot answer because its SQL repeats ${[...repeated].join(", ")}`,
-        );
+        changes.push({
+          text: `“${title}” cannot answer because its SQL repeats`,
+          names: [...repeated],
+        });
       } else if (previous && previous.length !== then.size) {
         changes.push(`“${title}” returns distinct column names`);
       }
       if (!outputs.length) changes.push(`“${title}” cannot show any columns`);
       else if (!previous)
-        changes.push(`Shows ${title} · ${reviewLabels(q.snapshot, outputs).join(", ")}`);
+        changes.push({ text: `Shows ${title}`, names: reviewLabels(q.snapshot, outputs) });
       else if (added.length)
-        changes.push(
-          `Shows ${added.length === 1 ? "a column" : "columns"} added to ${title} · ${reviewLabels(q.snapshot, added).join(", ")}`,
-        );
+        changes.push({
+          text: `Shows ${added.length === 1 ? "a column" : "columns"} added to ${title}`,
+          names: reviewLabels(q.snapshot, added),
+        });
       if (removed.length)
-        changes.push(
-          `Stops showing columns of ${title} · ${reviewLabels(old?.snapshot ?? q.snapshot, removed).join(", ")}`,
-        );
+        changes.push({
+          text: `Stops showing columns of ${title}`,
+          names: reviewLabels(old?.snapshot ?? q.snapshot, removed),
+        });
     }
     const difference = old && compareVersions(old.snapshot, q.snapshot, names);
     for (const word of difference?.changes ?? [])

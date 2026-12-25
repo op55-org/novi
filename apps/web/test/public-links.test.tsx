@@ -30,6 +30,11 @@ const name = "Monthly orders";
 const token = "novi_pub_test";
 const button = (name: string) => screen.getByRole("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
+/** What each item of the list called `name` says. */
+const items = (name: string) =>
+  within(screen.getByRole("list", { name }))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
 const preview = {
   name,
   target,
@@ -116,6 +121,9 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     controls: manage.preview.response.parse(preview).contents.controls,
     cards: [] as PublicPreview["contents"]["cards"],
     omitted: [] as PublicPreview["omitted"],
+    outputs: ["2"],
+    tables: preview.tables,
+    changes: [] as PublicPreview["changes"],
     actor: me().user.id,
     revision: 1,
     seal: preview.seal,
@@ -165,6 +173,9 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       state.controls,
       state.cards,
       state.omitted,
+      state.outputs,
+      state.tables,
+      state.changes,
       link?.id,
       link?.revision,
       values ?? {},
@@ -179,8 +190,15 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       return ok(
         manage.preview.response.parse({
           ...preview,
-          contents: { ...preview.contents, controls: state.controls, cards: state.cards },
+          contents: {
+            ...preview.contents,
+            controls: state.controls,
+            cards: state.cards,
+            questions: preview.contents.questions.map((q) => ({ ...q, outputs: state.outputs })),
+          },
           omitted: state.omitted,
+          tables: state.tables,
+          changes: state.changes,
           reviewValues: values,
           revision: state.revision,
           seal: bound,
@@ -432,7 +450,7 @@ describe("public links in Share", () => {
       const summary = await screen.findByText("What this link shows");
       const contents = summary.closest("details");
       if (!contents) throw Error("Missing contents");
-      const filters = within(contents).getByText(/^Filters/);
+      const filters = within(contents).getByRole("list", { name: "Filters", hidden: true });
       const marks = (part: Element) =>
         Array.from(part.querySelectorAll(".ui-badge"), (mark) => mark.textContent);
       const heads = Array.from(contents.querySelectorAll("strong"));
@@ -453,17 +471,53 @@ describe("public links in Share", () => {
     const first = await review([{ text: "Stock · origin", place: 1 }]);
     const third = await review([{ text: "Stock (card 1) · origin" }]);
     expect(first).toEqual({
-      filters: { words: "Filters Stock · origin Card 1", marks: ["Card 1"] },
+      filters: { words: "Stock · origin Card 1", marks: ["Card 1"] },
       queries: [
         { words: "Stock Card 1", marks: ["Card 1"] },
         { words: "Stock (card 1)", marks: [] },
       ],
       omitted: [["Card 2"]],
     });
-    expect(third.filters).toEqual({ words: "Filters Stock (card 1) · origin", marks: [] });
+    expect(third.filters).toEqual({ words: "Stock (card 1) · origin", marks: [] });
     // A title that spells the mark is still a title.
     const spelled = await review([{ text: "Stock · origin Card 1" }]);
     expect(spelled.filters).toEqual({ words: first.filters.words, marks: [] });
+  });
+  it("lists every name the server sends as an item of its own, whatever marks it holds", async () => {
+    const { state } = await share();
+    const parameter = {
+      id: "area",
+      slug: "area",
+      name: "Area",
+      type: "text" as const,
+      values: { source: "targets" as const },
+    };
+    const review = async (names: string[]) => {
+      const entries = names.map((text) => ({ text }));
+      state.controls = [{ parameter, cards: entries, fields: entries }];
+      state.outputs = names;
+      state.tables = names;
+      fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+      fireEvent.click(await screen.findByText("What this link shows"));
+      const lists = ["Filters", "Choices from", "Reads", `Columns of ${name}`].map(items);
+      click("Cancel");
+      await waitFor(() => expect(screen.queryByText("What this link shows")).toBeNull());
+      return lists;
+    };
+    // One field whose name reads as another card and its field.
+    const one = ["Sales · origin, Returns · destination"];
+    const two = ["Sales · origin", "Returns · destination"];
+    expect(await review(one)).toEqual([one, one, one, one]);
+    expect(await review(two)).toEqual([two, two, two, two]);
+  });
+  it("lists the columns a change is about apart from its words", async () => {
+    const { state } = await share();
+    const names = ["region, n", "n"];
+    state.changes = ["Added 1 card", { text: "Shows columns added to Orders", names }];
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("What this link shows");
+    expect(items("Shows columns added to Orders")).toEqual(names);
+    expect(screen.getByText("Added 1 card", { selector: "li" })).toBeTruthy();
   });
   it("advertises only the settings the comparison offers in the filter bar", async () => {
     const { state } = await share();
@@ -497,7 +551,7 @@ describe("public links in Share", () => {
     const contents = summary.closest("details");
     if (!contents) throw Error("Missing contents");
     expect(contents.textContent).toMatch(
-      /Area · Category or text.*Default · North.*Filters Monthly orders · Region.*Choices from orders.region/,
+      /Area · Category or text.*Default · North.*FiltersMonthly orders · Region.*Choices fromorders.region/,
     );
     expect(contents.textContent).toContain("On its way · Sent");
     const list = within(contents).getByRole("list", { name: "Default for Status" });
@@ -621,7 +675,7 @@ describe("public links in Share", () => {
     const reopen = await screen.findByRole("button", { name: "Review and publish again" });
     expect(screen.queryByText(/again to reopen/)).toBeNull();
     fireEvent.click(reopen);
-    await screen.findByText("Reads Shop · Orders");
+    await screen.findByText("Shop · Orders");
     expect(wire.callsTo("POST", /preview$/)[0]?.body).toMatchObject({
       ...target,
       linkId: example.id,
@@ -636,12 +690,12 @@ describe("public links in Share", () => {
     const { wire } = await share();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Make a link" }));
-    await screen.findByText("Reads Shop · Orders");
+    await screen.findByText("Shop · Orders");
     await user.type(screen.getByLabelText("Label"), "Discard");
     await user.keyboard("{Escape}");
     expect(wire.callsTo("POST", /public-links$/)).toHaveLength(0);
     await user.click(await screen.findByRole("button", { name: "Make a link" }));
-    await screen.findByText("Reads Shop · Orders");
+    await screen.findByText("Shop · Orders");
     const input = screen.getByLabelText("Label");
     expect((input as HTMLInputElement).value).toBe("");
     await user.type(input, "Board pack");
@@ -665,7 +719,7 @@ describe("public links in Share", () => {
   it("checks the actual end control before sending and focuses an unfinished or elapsed day", async () => {
     const { wire } = await share();
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
-    await screen.findByText("Reads Shop · Orders");
+    await screen.findByText("Shop · Orders");
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Guests" } });
     const end = screen.getByLabelText(/Ends at midnight/);
     // A partial entry has no serialized value or change event.
@@ -710,7 +764,7 @@ describe("public links in Share", () => {
     existing.revision++;
     fireEvent.click(publish);
     const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
-    await dialog.findByText("Reads Shop · Orders");
+    await dialog.findByText("Shop · Orders");
     fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
     await waitFor(() =>
       expect(wire.callsTo("POST", /publish$/).map((c) => c.body?.linkRevision)).toEqual([2]),
@@ -865,7 +919,7 @@ describe("public links in Share", () => {
     const { wire } = await share(true, { ...example });
     fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
-    await dialog.findByText("Reads Shop · Orders");
+    await dialog.findByText("Shop · Orders");
     const stopped = await wire.fetch(manage.stop.path.replace(":id", example.id), {
       method: "POST",
       body: JSON.stringify({ linkRevision: 1 }),
@@ -886,7 +940,7 @@ describe("public links in Share", () => {
     const user = userEvent.setup();
     fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
-    await dialog.findByText("Reads Shop · Orders");
+    await dialog.findByText("Shop · Orders");
     existing.revision++;
     const gate = wire.hold("POST", /preview$/);
     fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
@@ -901,7 +955,7 @@ describe("public links in Share", () => {
     const { wire, state } = await share(true, { ...example });
     fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
-    await dialog.findByText("Reads Shop · Orders");
+    await dialog.findByText("Shop · Orders");
     const publish = dialog.getByRole("button", { name: "Publish changes" });
     wire.interrupt("POST", /publish$/, () => refuse(503, "unavailable", "Try again later."));
     fireEvent.click(publish);

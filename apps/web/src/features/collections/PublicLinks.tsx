@@ -14,11 +14,10 @@ import {
 } from "@novi/core";
 import { controlParameter, hasValue, markBlanks } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
-import { tRich } from "../../i18n/rich.tsx";
 import {
   Badge,
   Button,
@@ -651,13 +650,31 @@ function CardName({ card: { text, place } }: { card: ReviewedCard }) {
   );
 }
 
-function CardNames({ cards }: { cards: ReviewedCard[] }) {
-  return cards.map((card, i) => (
-    <Fragment key={i}>
-      {i ? ", " : null}
-      <CardName card={card} />
-    </Fragment>
-  ));
+/** Names of a review, each an item of its own: any mark set between two could be part of one. */
+function Names({ title, names }: { title: string; names: ReviewedCard[] }) {
+  return (
+    <>
+      <p>{title}</p>
+      <ul aria-label={title}>
+        {names.map((name, i) => (
+          <li key={i}>
+            <CardName card={name} />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** The columns a question returns, which can be many, set side by side where there is room. */
+function Columns({ title, names }: { title: string; names: string[] }) {
+  return (
+    <ul className="sharing__columns" aria-label={title}>
+      {names.map((name, i) => (
+        <li key={i}>{name}</li>
+      ))}
+    </ul>
+  );
 }
 
 function Controls({ controls }: { controls: PublicPreview["contents"]["controls"] }) {
@@ -694,11 +711,11 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
         ) : (
           <p>{t("No default")}</p>
         )}
-        <p>
-          {cards.length
-            ? tRich("Filters {cards}", { cards: <CardNames cards={cards} /> })
-            : t("Filters no cards")}
-        </p>
+        {cards.length ? (
+          <Names title={t("Filters")} names={cards} />
+        ) : (
+          <p>{t("Filters no cards")}</p>
+        )}
         {values?.source === "list" ? (
           <>
             <p>{t("Fixed choices")}</p>
@@ -711,12 +728,10 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
               ))}
             </ul>
           </>
+        ) : values?.source === "targets" && fields.length ? (
+          <Names title={t("Choices from")} names={fields} />
         ) : (
-          <p>
-            {values?.source === "targets" && fields.length
-              ? tRich("Choices from {fields}", { fields: <CardNames cards={fields} /> })
-              : t("No list of choices")}
-          </p>
+          <p>{t("No list of choices")}</p>
         )}
       </div>
     );
@@ -739,9 +754,16 @@ function Summary({ preview }: { preview: PublicPreview }) {
       ) : null}
       {preview.changes.length ? (
         <ul>
-          {preview.changes.map((word, i) => (
-            <li key={`${i}-${word}`}>{word}</li>
-          ))}
+          {preview.changes.map((change, i) =>
+            typeof change === "string" ? (
+              <li key={i}>{change}</li>
+            ) : (
+              <li key={i}>
+                {change.text}
+                <Columns title={change.text} names={change.names} />
+              </li>
+            ),
+          )}
         </ul>
       ) : null}
       {preview.queries
@@ -752,7 +774,7 @@ function Summary({ preview }: { preview: PublicPreview }) {
       <details className="history-difference">
         <summary>{t("What this link shows")}</summary>
         {preview.tables.length ? (
-          <p>{t("Reads {tables}", { tables: preview.tables.join(", ") })}</p>
+          <Names title={t("Reads")} names={preview.tables.map((text) => ({ text }))} />
         ) : null}
         <Controls controls={preview.contents.controls} />
         {preview.contents.cards
@@ -773,7 +795,12 @@ function Summary({ preview }: { preview: PublicPreview }) {
                   </strong>
                 </div>
               ))}
-              <p className="sharing__label">{query.outputs.join(", ")}</p>
+              {query.outputs.length ? (
+                <Columns
+                  title={t("Columns of {name}", { name: query.name })}
+                  names={query.outputs}
+                />
+              ) : null}
               <div className={query.native ? "history-sql" : undefined}>{query.text}</div>
             </div>
           );
