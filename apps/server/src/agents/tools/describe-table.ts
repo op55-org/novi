@@ -3,18 +3,19 @@ import { eq } from "drizzle-orm";
 import { tableWithFields } from "../../datasources/metadata.ts";
 import { dataSources } from "../../db/schema.ts";
 import { engineTakes } from "../answers.ts";
-import { defineTool } from "../registry.ts";
+import { defineTool, refuse } from "../registry.ts";
 
 /** One table: its fields with their types and meanings, its keys, and what its engine supports. */
 export const describeTable = defineTool({
   name: "describe_table",
   title: "Describe a table",
   description:
-    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, and what its data source's engine supports: whether questions can be built on it, the functions a query document may call there, and the languages a query may be written in by hand. Use the field names in query documents. Where the person may run queries on it, a query of another data source may join it by naming its data source (see check_query).",
+    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, and what its data source's engine supports: whether questions can be built on it, the functions a query document may call there, and the languages a query may be written in by hand. Use the field names in query documents. Where the person may run queries on it, a query of another data source may join it by naming its data source (see check_query). A table with more fields than one answer holds is described in parts: `part` says which these are, and where the next begins.",
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
   whole: true,
+  askForLess: "Ask for its fields from a later one on with `fieldsFrom`.",
   input: describeTableInput,
   output: describeTableOutput,
   async handler(context, input) {
@@ -56,7 +57,17 @@ export const describeTable = defineTool({
           : null,
       };
     });
-    return {
+    const from = input.fieldsFrom ?? 0;
+    if (from > 0 && from >= fields.length) {
+      throw refuse(
+        "invalid-request",
+        `The table has ${fields.length} fields, counted from 0: \`fieldsFrom\` is past the last. Describe it from its first field again.`,
+      );
+    }
+    const answer = (
+      given: typeof fields,
+      part?: { fieldsFrom: number; fieldCount: number; nextFieldsFrom: number | null },
+    ) => ({
       data: {
         table: {
           id: table.id,
@@ -71,9 +82,10 @@ export const describeTable = defineTool({
           rowsLimited: table.access.rowsLimited,
           partitionKey: table.partitionKey,
           sortKey: table.sortKey,
-          fields,
+          fields: given,
         },
       },
+      ...(part ? { part } : {}),
       engine: {
         name: driver?.displayName ?? "an engine this server does not have",
         ...engineTakes(engine),
@@ -82,7 +94,29 @@ export const describeTable = defineTool({
           ? [...context.services.pipeline.supported(engine.dialect)].sort()
           : [],
       },
-      note: "",
-    };
+      note: part
+        ? `Fields ${part.fieldsFrom + 1} to ${part.fieldsFrom + given.length} of ${part.fieldCount}.${part.nextFieldsFrom === null ? "" : " Pass `part.nextFieldsFrom` as `fieldsFrom` for the next."}`
+        : "",
+    });
+    if (input.fieldsFrom === undefined) {
+      const whole = answer(fields);
+      if (context.room.takenBy(whole) <= context.room.bytes) return whole;
+    }
+    // Each field by what it adds to an answer without any, whose numbers are as long as they get.
+    const fieldCount = fields.length;
+    const longest = { fieldsFrom: fieldCount, fieldCount, nextFieldsFrom: fieldCount };
+    const bare = context.room.takenBy(answer([], longest));
+    let taken = bare;
+    let next = from;
+    for (const field of fields.slice(from)) {
+      taken += context.room.takenBy(answer([field], longest)) - bare + 1;
+      if (next > from && taken > context.room.bytes) break;
+      next++;
+    }
+    return answer(fields.slice(from, next), {
+      fieldsFrom: from,
+      fieldCount,
+      nextFieldsFrom: next < fieldCount ? next : null,
+    });
   },
 });

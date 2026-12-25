@@ -2643,9 +2643,11 @@ What every tool must hold to:
   `publish_draft`'s alone.
 - **Bounded answers**: a list a part at a time with a cursor, rows as
   `runForCall` gives them, saying what was left out. An answer past
-  `ANSWER_BYTES_PER_CALL` is refused. A tool that answers with one whole
-  thing kept in Novi, with no smaller part to ask for, declares
-  `whole: true` and has `WHOLE_BYTES_PER_CALL`.
+  `ANSWER_BYTES_PER_CALL` is refused, ending in the tool's `askForLess`:
+  how to ask it for less, in ways its input has. A tool that answers with
+  one whole thing kept in Novi, with no smaller part to ask for, declares
+  `whole: true` and has `WHOLE_BYTES_PER_CALL`; one that can give a part
+  where the whole does not fit asks `context.room` what an answer takes.
 
 Around every tool the endpoint checks the scope, counts the call, and
 writes the audit event, and the registry holds its fields to their marks

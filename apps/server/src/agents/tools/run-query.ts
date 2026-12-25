@@ -12,6 +12,8 @@ export const runQuery = defineTool({
   scope: "data:read",
   discloses: "rows",
   effects: { readOnly: true, idempotent: true },
+  askForLess:
+    "Ask for fewer rows with a smaller `limit`, or run a `query` that answers with fewer columns.",
   input: runQueryInput,
   output: runQueryOutput,
   handler(context, input) {

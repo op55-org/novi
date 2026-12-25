@@ -41,8 +41,7 @@ export const readVersion = defineTool({
       };
     }
     const board = version.dashboard;
-    const { content, leftOut } = withinCall(dashboardContent(board));
-    return {
+    return withinCall(context, dashboardContent(board), (content, leftOut) => ({
       data: {
         ...made,
         question: null,
@@ -56,6 +55,6 @@ export const readVersion = defineTool({
         },
       },
       note: leftOut && `${leftOut} Read each with read_version, by its id and revision.`,
-    };
+    }));
   },
 });

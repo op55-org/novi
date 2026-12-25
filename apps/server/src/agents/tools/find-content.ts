@@ -11,6 +11,7 @@ export const findContent = defineTool({
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  askForLess: "Ask for fewer with a smaller `limit`.",
   input: findContentInput,
   output: findContentOutput,
   async handler(context, input) {

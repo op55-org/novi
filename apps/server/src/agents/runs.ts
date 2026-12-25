@@ -49,7 +49,7 @@ export async function runForCall<T>(
   if (asksFor < 1) {
     throw refuse(
       "invalid-request",
-      `This needs more than one call may answer with: ${rowsPerCall} rows, and ${ROW_BYTES_PER_CALL / 1024} KB of them. Ask for less in one call: a smaller limit, filters, or a grouping.`,
+      `This needs more than one call may answer with: ${rowsPerCall} rows, and ${ROW_BYTES_PER_CALL / 1024} KB of them. ${context.askForLess}`,
     );
   }
   const runId = newId(context.now);

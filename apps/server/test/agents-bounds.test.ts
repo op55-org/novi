@@ -9,17 +9,23 @@ import {
   holds,
   lit,
   MAX_DASHBOARD_BYTES,
+  NoviError,
   newId,
   type StructuredQuery,
   toolNoteSchema,
 } from "@novi/core";
+import { eq, inArray, like } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ANSWER_BYTES_PER_CALL, ROW_BYTES_PER_CALL } from "../src/agents/answers.ts";
+import {
+  ANSWER_BYTES_PER_CALL,
+  ROW_BYTES_PER_CALL,
+  WHOLE_BYTES_PER_CALL,
+} from "../src/agents/answers.ts";
 import { builtinTools } from "../src/agents/builtin.ts";
-import { createToolRegistry, defineTool } from "../src/agents/registry.ts";
+import { createToolRegistry, defineTool, refuse } from "../src/agents/registry.ts";
 import { type CallAnswer, runForCall } from "../src/agents/runs.ts";
-import { BODY_LIMIT_BYTES } from "../src/http/body.ts";
+import { agentUsage, fields, tables } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { documentOf } from "./support/dashboards.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
@@ -87,12 +93,37 @@ const writeLetters = defineTool({
   effects: { readOnly: true, idempotent: true },
   input: z.strictObject({ kilobytes: z.number() }),
   output: z.strictObject({ data: holds("content", z.string().nullable()), note: toolNoteSchema }),
+  askForLess: "Ask for fewer `kilobytes`.",
   handler: async (_context, { kilobytes }) => ({ data: "a".repeat(kilobytes * 1024), note: "" }),
+});
+
+/** Refuses with as many kilobytes of words as it is asked for: its own, a query's problems, or Novi's. */
+const refuseAtLength = defineTool({
+  name: "refuse_at_length",
+  title: "Refuse at length",
+  description: "Refuses.",
+  scope: "content:read",
+  discloses: "metadata",
+  effects: { readOnly: true, idempotent: true },
+  input: z.strictObject({
+    kilobytes: z.number(),
+    as: z.enum(["reason", "problems", "own"]),
+  }),
+  output: z.strictObject({ note: toolNoteSchema }),
+  async handler(_context, { kilobytes, as }) {
+    const words = "é".repeat(kilobytes * 512);
+    if (as === "own") throw refuse("unavailable", words, { retryAfterSeconds: 7 });
+    throw new NoviError(
+      "unavailable",
+      as === "reason" ? words : "Not valid.",
+      as === "reason" ? {} : { details: { issues: [{ path: "here", message: words }] } },
+    );
+  },
 });
 
 let agent: Client;
 beforeAll(async () => {
-  const tools = createToolRegistry([...builtinTools(), readOrders, writeLetters]);
+  const tools = createToolRegistry([...builtinTools(), readOrders, writeLetters, refuseAtLength]);
   world = await buildSampleWorld({ tools });
   const { admin } = world.clients;
   await turnOnAgents(admin, { results: "rows", rowsPerCall: ROWS_PER_CALL });
@@ -114,6 +145,22 @@ async function answerOf(name: string, args: Record<string, unknown>) {
   return { answer, bytes: Buffer.byteLength(JSON.stringify(answer)) };
 }
 
+/** The bytes of answers the token's day has counted. */
+async function bytesAnswered(): Promise<number> {
+  const [counted] = await world.server.services.db
+    .select({ bytes: agentUsage.bytes })
+    .from(agentUsage)
+    .where(like(agentUsage.key, "token:%"));
+  return counted?.bytes ?? 0;
+}
+
+/** What `describe_table` answers with, as far as it is read here. */
+interface DescribedTable {
+  data: { table: { fields: { name: string; description: string | null }[] } };
+  part?: { fieldsFrom: number; fieldCount: number; nextFieldsFrom: number | null };
+  note: string;
+}
+
 describe("the rows of one call", () => {
   it.each([false, true])("are one allowance for all its reads (at once: %s)", async (atOnce) => {
     const { answer } = await answerOf("read_orders", { limits: [30, null], atOnce, length: 1 });
@@ -133,7 +180,7 @@ describe("the rows of one call", () => {
     expect(given).toHaveLength(1);
     expect(answer.error).toEqual({
       code: "invalid-request",
-      message: `This needs more than one call may answer with: ${ROWS_PER_CALL} rows, and 64 KB of them. Ask for less in one call: a smaller limit, filters, or a grouping.`,
+      message: `This needs more than one call may answer with: ${ROWS_PER_CALL} rows, and 64 KB of them. This tool has no smaller part to ask for.`,
     });
   });
 
@@ -169,11 +216,128 @@ describe("an answer larger than one call may hold", () => {
     const { answer, bytes } = await answerOf("write_letters", { kilobytes: 513 });
     expect(answer.error).toEqual({
       code: "invalid-request",
-      message: expect.stringMatching(
-        /^The answer takes 514 KB, and one call may answer with 512 KB\. Ask for less: /,
-      ),
+      message:
+        "The answer takes 514 KB, and one call may answer with 512 KB. Ask for fewer `kilobytes`.",
     });
     expect(bytes).toBeLessThan(1024);
+  });
+
+  it("is told to ask for less only in ways the tool has", () => {
+    for (const tool of builtinTools()) {
+      const { properties = {} } = createToolRegistry([tool]).jsonSchemas(tool).input as {
+        properties?: object;
+      };
+      const named = [...(tool.askForLess ?? "").matchAll(/`(\w+)`/g)].map(([, name]) => name);
+      expect(Object.keys(properties), tool.name).toEqual(expect.arrayContaining(named));
+      // One that takes a part of what it answers with says so.
+      if ("limit" in properties) expect(named, tool.name).toContain("limit");
+      expect(tool.askForLess === undefined || named.length > 0, tool.name).toBe(true);
+    }
+  });
+
+  it.each(["reason", "problems", "own"] as const)(
+    "is a refusal too, told in fewer words: %s",
+    async (as) => {
+      const fits = await answerOf("refuse_at_length", { kilobytes: 500, as });
+      expect(fits.bytes).toBeGreaterThan(500 * 1024);
+      const before = await bytesAnswered();
+      const { answer, bytes } = await answerOf("refuse_at_length", { kilobytes: 513, as });
+      expect(answer).toEqual({
+        error: {
+          code: "unavailable",
+          message: expect.stringMatching(
+            /^This was refused, and why takes 51\d KB, more than one call may answer with\./,
+          ),
+          ...(as === "own" ? { retryAfterSeconds: 7 } : {}),
+        },
+      });
+      // What was sent is what the day's budgets count.
+      expect(await bytesAnswered()).toBe(before + bytes);
+    },
+  );
+
+  it("is counted as it is sent, answered or refused", async () => {
+    for (const args of [
+      { kilobytes: 3 },
+      { kilobytes: 513 },
+      { kilobytes: "none" },
+      { kilobytes: 1, more: 2 },
+    ]) {
+      const before = await bytesAnswered();
+      const { bytes } = await answerOf("write_letters", args);
+      expect(await bytesAnswered(), JSON.stringify(args)).toBe(before + bytes);
+    }
+  });
+
+  it("is a table's description in parts, which hold every field of it", async () => {
+    const { admin } = world.clients;
+    const { services } = world.server;
+    const [orders] = await services.db.select().from(tables).where(eq(tables.name, "orders"));
+    if (orders === undefined) throw new Error("No orders");
+    const described = async (fieldsFrom?: number) => {
+      const { answer, bytes } = await answerOf("describe_table", {
+        tableId: orders.id,
+        ...(fieldsFrom === undefined ? {} : { fieldsFrom }),
+      });
+      expect(answer.error).toBeUndefined();
+      return { ...(answer as unknown as DescribedTable), bytes };
+    };
+    // One that fits is described whole, and says nothing of parts.
+    const small = await described();
+    expect(small).not.toHaveProperty("part");
+    expect(small.note).toBe("");
+
+    const wide = Array.from({ length: 600 }, (_, index) => ({
+      id: newId(),
+      tableId: orders.id,
+      name: `wide_${index}`,
+      displayName: `Wide ${index}`,
+      description: "a".repeat(9_000),
+      databaseType: "TEXT",
+      baseType: "string" as const,
+      position: 1_000 + index,
+      nullable: true,
+      primaryKey: false,
+      edited: [],
+    }));
+    const fieldCount = small.data.table.fields.length + wide.length;
+    await services.db.insert(fields).values(wide);
+    try {
+      const names: string[] = [];
+      let parts = 0;
+      for (let from: number | null | undefined; from !== null; parts++) {
+        const { data, part, bytes, note } = await described(from);
+        expect(bytes).toBeLessThanOrEqual(WHOLE_BYTES_PER_CALL);
+        expect(part).toMatchObject({ fieldsFrom: names.length, fieldCount });
+        names.push(...data.table.fields.map((field) => field.name));
+        expect(note).toContain(`to ${names.length} of ${fieldCount}.`);
+        for (const field of data.table.fields.filter(({ name }) => name.startsWith("wide_"))) {
+          expect(field.description).toHaveLength(9_000);
+        }
+        from = part?.nextFieldsFrom ?? null;
+      }
+      expect(parts).toBe(2);
+      expect(names).toEqual([
+        ...small.data.table.fields.map((field) => field.name),
+        ...wide.map((field) => field.name),
+      ]);
+      const past = await answerOf("describe_table", { tableId: orders.id, fieldsFrom: 5_000 });
+      expect(past.answer.error?.message).toMatch(/^The table has \d+ fields, counted from 0: /);
+
+      // Where results hold names and structure alone, what is left out takes no room: it is whole.
+      await turnOnAgents(admin, { results: "metadata" });
+      const named = await described();
+      expect(named).not.toHaveProperty("part");
+      expect(named.data.table.fields).toHaveLength(names.length);
+    } finally {
+      await turnOnAgents(admin, { results: "rows" });
+      await services.db.delete(fields).where(
+        inArray(
+          fields.id,
+          wide.map((field) => field.id),
+        ),
+      );
+    }
   });
 
   it("is not a dashboard as large as one may be saved", async () => {
@@ -235,7 +399,9 @@ describe("an answer larger than one call may hold", () => {
     const half = own.length / 2;
     const first = await save(await handbook("Letters"), shown.slice(0, half), own.slice(0, half));
     const board = await save(first, shown, own.slice(half));
-    expect(Buffer.byteLength(JSON.stringify(board.questions))).toBeGreaterThan(BODY_LIMIT_BYTES);
+    expect(Buffer.byteLength(JSON.stringify(board.questions))).toBeGreaterThan(
+      WHOLE_BYTES_PER_CALL,
+    );
 
     /** Every one of its questions by name, in whatever order, and none with its document. */
     const listed = {

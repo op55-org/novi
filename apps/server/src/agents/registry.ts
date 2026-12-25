@@ -60,6 +60,14 @@ export interface ToolContext {
   rowsPerCall: number;
   /** What is left of the rows and their bytes: `runForCall` takes from it what each read gives. */
   allowance: RowAllowance;
+  /**
+   * What the call may answer with, for a tool that gives a part where the
+   * whole does not fit: the most bytes, and what an answer takes as it is
+   * sent, without what results may not hold.
+   */
+  room: { bytes: number; takenBy(answer: unknown): number };
+  /** What a refusal for size says to do: the tool's `askForLess`, or that it has no smaller part. */
+  askForLess: string;
   /** The site's origin, for links. */
   site: string;
   /** One "now" for the call, in epoch milliseconds. */
@@ -94,6 +102,12 @@ export interface ToolDefinition<I extends z.ZodType = z.ZodType, O extends z.Zod
    * `WHOLE_BYTES_PER_CALL` rather than `ANSWER_BYTES_PER_CALL`.
    */
   whole?: true;
+  /**
+   * How to ask it for a smaller answer, as a refusal for size ends, in
+   * Novi's words: ways it has, its inputs named in backticks ("Ask for
+   * fewer with a smaller `limit`."). One that has none leaves it out.
+   */
+  askForLess?: string;
   input: I;
   output: O;
   handler(context: ToolContext, input: z.output<I>): Promise<z.output<O>>;
@@ -278,6 +292,20 @@ export function refusalOf(error: NoviError, results: AgentResultKind): ToolRefus
   };
 }
 
+/** What a refusal for size ends with where the tool has no words of its own for it. */
+const nothingSmaller = (tool: AnyTool): string =>
+  tool.effects.readOnly
+    ? "This tool has no smaller part to ask for."
+    : "What it was called to do is done: do not call it again for the same.";
+
+/** An outcome as the text it is sent as, and the bytes that takes. */
+function asSent(value: unknown): { text: string; bytes: number } {
+  const text = JSON.stringify(value);
+  return { text, bytes: Buffer.byteLength(text, "utf8") };
+}
+
+const kilobytes = (bytes: number) => `${Math.ceil(bytes / 1024)} KB`;
+
 /** What a call needs besides the tool's name and input. */
 export interface CallOptions {
   /** The settings read for this request. */
@@ -290,12 +318,13 @@ export interface CallOptions {
  * Calls one tool for an agent: the call is counted against the budgets; the
  * tool must be one the invocation may call where results may hold what the
  * settings say; its input is parsed; the handler runs with a checker and an
- * allowance of rows for the call; its output is checked against its schema
- * and refused past what one answer may take; what it used is charged;
- * and one audit event records the call (the tool and how it ended, never
- * its input or output), but for a call refused because a budget is spent,
- * which is recorded once in the budget's window. Refusals come back as
- * outcomes, never as throws.
+ * allowance of rows for the call; its output is checked against its schema.
+ * An answer past what one call may answer with is refused, and a refusal
+ * past it is told in fewer words. What the call used, and the bytes it is
+ * answered or refused with, are charged; and one audit event records it
+ * (the tool and how it ended, never its input or output), but for a call
+ * refused because a budget is spent, which is recorded once in the budget's
+ * window. Refusals come back as outcomes, never as throws.
  */
 export async function callTool(
   services: Services,
@@ -315,6 +344,25 @@ export async function callTool(
   const actor: Actor & { subject: UserSubject } = { subject: caller, request: options.request };
   let code: ErrorCode | "ok" = "ok";
   let spentBudget: BudgetSpent | null = null;
+  const room = available && tool.whole ? WHOLE_BYTES_PER_CALL : ANSWER_BYTES_PER_CALL;
+  const usage: Usage = { ...NO_USAGE };
+  /** An error as the outcome, within what one answer may take. */
+  const refused = (error: NoviError): ToolOutcome & { ok: false } => {
+    code = error.code;
+    let refusal = refusalOf(error, results);
+    let sent = asSent(refusal);
+    if (sent.bytes > room) {
+      refusal = {
+        error: {
+          ...refusal.error,
+          message: `This was refused, and why takes ${kilobytes(sent.bytes)}, more than one call may answer with. The code says what kind of refusal it is.`,
+        },
+      };
+      sent = asSent(refusal);
+    }
+    usage.bytes += sent.bytes;
+    return { ok: false, refusal, text: sent.text };
+  };
   try {
     // Every call counts, one refused for its name or its input too: none goes unseen by the budgets.
     const counted = await takeCall(
@@ -328,8 +376,6 @@ export async function callTool(
       if (error instanceof BudgetSpent) spentBudget = error;
       throw refuse(error.code, error.message, error.details);
     });
-    const usage: Usage = { ...NO_USAGE };
-    let answer: { output: Json; text: string };
     try {
       if (!tool || !available) {
         throw refuse(
@@ -346,6 +392,10 @@ export async function callTool(
           })),
         });
       }
+      // What names and structure alone leave out is decided here for every tool, not by any.
+      const shownOf = (output: unknown) =>
+        results === "metadata" ? withheldNote(withhold(tool.output, output)) : output;
+      const askForLess = tool.askForLess ?? nothingSmaller(tool);
       const output = await tool.handler(
         {
           services,
@@ -356,6 +406,8 @@ export async function callTool(
           results,
           rowsPerCall: settings.rowsPerCall,
           allowance: { rows: settings.rowsPerCall, bytes: ROW_BYTES_PER_CALL },
+          room: { bytes: room, takenBy: (answer) => asSent(shownOf(answer)).bytes },
+          askForLess,
           site: services.config.site.origin,
           now: services.clock.now().getTime(),
           async takeStatements(count) {
@@ -376,9 +428,7 @@ export async function callTool(
         },
         parsed.data,
       );
-      // What names and structure alone leave out is decided here for every tool, not by any.
-      const shown = results === "metadata" ? withheldNote(withhold(tool.output, output)) : output;
-      const checked: z.ZodSafeParseResult<unknown> = tool.output.safeParse(shown);
+      const checked: z.ZodSafeParseResult<unknown> = tool.output.safeParse(shownOf(output));
       if (!checked.success) {
         services.logger.error("A tool's answer does not match its contract.", {
           tool: name,
@@ -386,27 +436,24 @@ export async function callTool(
         });
         throw refuse("internal", SAID.internal);
       }
-      const text = JSON.stringify(checked.data);
-      const bytes = Buffer.byteLength(text, "utf8");
-      const room = tool.whole ? WHOLE_BYTES_PER_CALL : ANSWER_BYTES_PER_CALL;
+      const { text, bytes } = asSent(checked.data);
       if (bytes > room) {
         throw refuse(
           "invalid-request",
-          `The answer takes ${Math.ceil(bytes / 1024)} KB, and one call may answer with ${room / 1024} KB. Ask for less: one part of it rather than the whole, a smaller limit, fewer columns, or a summary. A person can open the whole in Novi.`,
+          `The answer takes ${kilobytes(bytes)}, and one call may answer with ${kilobytes(room)}. ${askForLess}`,
         );
       }
       usage.bytes += bytes;
-      answer = { output: checked.data as Json, text };
+      return { ok: true, output: checked.data as Json, text };
+    } catch (caught) {
+      return refused(toNoviError(services, caught, name));
     } finally {
-      // What ran is charged whether or not the call ended well.
+      // What ran, and what is sent, is charged whether or not the call ended well.
       await counted.charge(usage);
     }
-    return { ok: true, ...answer };
   } catch (caught) {
-    const error = toNoviError(services, caught, name);
-    code = error.code;
-    const refusal = refusalOf(error, results);
-    return { ok: false, refusal, text: JSON.stringify(refusal) };
+    // Not counted: the call was refused before it began.
+    return refused(toNoviError(services, caught, name));
   } finally {
     try {
       // Refusals of a spent budget are recorded once in its window, however often the agent calls.

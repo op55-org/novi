@@ -447,7 +447,18 @@ export const listTablesOutput = z.strictObject({
   note: toolNoteSchema,
 });
 
-export const describeTableInput = z.strictObject({ tableId: idSchema });
+export const describeTableInput = z.strictObject({
+  tableId: idSchema,
+  fieldsFrom: z
+    .number()
+    .int()
+    .min(0)
+    .max(1_000_000)
+    .optional()
+    .describe(
+      "For a table described in parts: the `part.nextFieldsFrom` of the part before. Left out, the table's fields from its first.",
+    ),
+});
 
 export const describeTableOutput = z.strictObject({
   data: z
@@ -494,6 +505,18 @@ export const describeTableOutput = z.strictObject({
       }),
     })
     .describe(DATA_FIELD),
+  part: z
+    .strictObject({
+      fieldsFrom: z.number().int().min(0).describe("The first field given, counted from 0."),
+      fieldCount: z.number().int().min(0).describe("How many fields the table has."),
+      nextFieldsFrom: z
+        .number()
+        .int()
+        .nullable()
+        .describe("Pass it back as `fieldsFrom` for the next part; null when there is no more."),
+    })
+    .optional()
+    .describe("Which of the table's fields these are, where one answer does not hold them all."),
   engine: z.strictObject({
     name: holds("name", z.string()),
     ...engineTakesOutput,

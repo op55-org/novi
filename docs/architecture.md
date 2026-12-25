@@ -6252,7 +6252,7 @@ checker decides as for the person, then narrows:
 | `read_history`, `read_version` | `content:read` | metadata | A question or dashboard's changes, a part at a time, or one revision. Change labels contain names. The two query texts or sentences, filter defaults, chart settings and free text are content. Neither tool runs data or publishes changes. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
-| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
+| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages; in parts where the fields are more than one answer holds. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. To keep a drawing, pass it as `visualization`. A measure’s `axis` takes `left`, `right` or `own`. |
@@ -6381,15 +6381,23 @@ nullable).
 What was left out is named in the result's note.
 
 An answer past 512 KB (`ANSWER_BYTES_PER_CALL`) is refused, in words that
-say what to ask for instead. A tool that answers with one whole thing kept
-in Novi, of which there is no smaller part to ask for, declares `whole`
-and has 5 MB (`WHOLE_BYTES_PER_CALL`): what one save may send, with what
-the answer says beside it. So whatever a person can save, an agent with
-their rights can read: a question, a dashboard, a version of either, a
-page of their history, a table's description. A dashboard whose own
-questions take more than one save may send, which only a client that saves
-them a part at a time can make, is answered with its cards and those
-questions' names, and each question is read on its own.
+name only ways that tool has to answer with less (`askForLess`: a smaller
+`limit`), or say that it has none. A tool that answers with one whole
+thing kept in Novi, of which there is no smaller part to ask for, declares
+`whole` and has 5 MB (`WHOLE_BYTES_PER_CALL`): what one save may send, with
+what the answer says beside it. So whatever a person can save, an agent
+with their rights can read: a question, a dashboard, a version of either, a
+page of their history. What may still be larger is read in parts:
+
+| Larger than one answer | How it is read |
+| --- | --- |
+| A dashboard whose own questions take more than one save may send, which only a client that saves them a part at a time can make | With its cards and those questions' names, and each question on its own |
+| A table of very many or much described fields | `describe_table` gives as many as fit, with how many there are and where the next part begins (`part`) |
+
+A tool sizes a part by the answer as it is sent, without what results may
+not hold (`context.room`). A refusal past the same bound is told in fewer
+words, with its code. The bytes sent, answered or refused, are the bytes
+the budgets count.
 
 Once a result has left for an outside client, Novi no longer controls it;
 making a token says so.
