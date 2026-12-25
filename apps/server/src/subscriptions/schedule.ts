@@ -294,7 +294,7 @@ export interface Unsent {
   changed: number;
   /** The application database gave the handoff up for other work each time. */
   busy: number;
-  /** The groups hold more people than one sending reaches. Nobody was counted or read for. */
+  /** The groups hold more people than one sending reaches. From then on nobody is counted or read for. */
   tooMany?: boolean;
   problem?: string;
   late?: boolean;
