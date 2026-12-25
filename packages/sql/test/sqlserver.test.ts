@@ -378,6 +378,20 @@ describe("SQL Server's rules of types", () => {
     expect(brokenRules(`SELECT ${expression} AS c0 FROM [s].[t] AS t0`, [], [], types)).toEqual([]);
   });
 
+  it("let a grouping hold a stored text beside the same text by its characters, and no other", () => {
+    const grouped = (first: string, second: string) =>
+      brokenRules(
+        `SELECT g1.v0 AS c0, g1.v1 AS k0 FROM [s].[t] AS t0 CROSS APPLY (SELECT ${first} AS v0, ${second} AS v1) AS g1 GROUP BY g1.v0, g1.v1`,
+        [],
+        [],
+        types,
+      );
+    expect(grouped(`(t0.[name] COLLATE ${EXACT})`, "t0.[name]")).toEqual([]);
+    const under = ["GROUP of text under Greek_CI_AS"];
+    expect(grouped(`(t0.[other] COLLATE ${EXACT})`, "t0.[name]")).toEqual(under);
+    expect(grouped(`TRIM((t0.[name] COLLATE ${EXACT}))`, "t0.[name]")).toEqual(under);
+  });
+
   /** Formulas over columns of every width of number, and of every type of text, some of each. */
   const COLUMNS: [string, string][] = [
     ["tinyint", "int", "bigint", "money", "smallmoney", "decimal(4,1)", "decimal(9,9)"],

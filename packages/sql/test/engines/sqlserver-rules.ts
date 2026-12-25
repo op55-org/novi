@@ -30,6 +30,8 @@ interface Text {
   collation?: string | undefined;
   /** The collation in whose code page Unicode text was made `varchar`, which loses what it lacks. */
   cutBy?: string | undefined;
+  /** The stored column it is, whatever it is compared under; absent for text made of any. */
+  of?: string | undefined;
 }
 
 /** What is known of an expression's value. */
@@ -169,7 +171,7 @@ class Reader {
       for (const { word, nodes: part } of own) {
         if (word === "SELECT") this.#columns(part, tables, listed);
         else if (["ON", "WHERE", "HAVING"].includes(word)) this.condition(joinWords(part), tables);
-        else if (word === "GROUP" || word === "ORDER") this.#keys(part, tables);
+        else if (word === "GROUP" || word === "ORDER") this.#keys(word, part, tables);
       }
       columns ??= listed;
       start = next < 0 ? clauses.length : next + 1;
@@ -196,7 +198,10 @@ class Reader {
     const table = names[dotted] ?? "";
     scope.set(names[dotted + 1] ?? table, (column) => {
       const type = this.#types(table, column);
-      return type === undefined ? OTHER : typed(type);
+      if (type === undefined) return OTHER;
+      const value = typed(type);
+      const of = `${names[dotted + 1] ?? table}.${column}`;
+      return value.kind === "text" ? { ...value, of } : value;
     });
   }
 
@@ -212,9 +217,16 @@ class Reader {
     }
   }
 
-  #keys(nodes: readonly Node[], scope: Scope): void {
+  #keys(clause: string, nodes: readonly Node[], scope: Scope): void {
     const own = tight(nodes).filter((node) => !isWord(node, "BY", "ASC", "DESC"));
-    for (const key of split(own)) this.told(this.value(key, scope), "GROUP or ORDER");
+    const keys = split(own).map((key) => this.value(key, scope));
+    /** Whether a grouping has the same column by its characters too, whose groups it then has. */
+    const beside = (key: Value): boolean =>
+      clause === "GROUP" &&
+      key.kind === "text" &&
+      key.of !== undefined &&
+      keys.some((other) => other.kind === "text" && isExact(other) && other.of === key.of);
+    for (const key of keys) if (!beside(key)) this.told(key, clause);
   }
 
   /** A condition, whose parts that are equal under a collation must be beside one that is exact. */
@@ -288,7 +300,8 @@ class Reader {
       this.#breaks(`COLLATE ${collation} on what is in ${value.collation}`);
     }
     const cutBy = value.kind === "text" ? value.cutBy : undefined;
-    return { kind: "text", from: "explicit", collation, cutBy };
+    const of = value.kind === "text" ? value.of : undefined;
+    return { kind: "text", from: "explicit", collation, cutBy, of };
   }
 
   /** The value of `a` and `b` in arithmetic, or as values of one choice. */
