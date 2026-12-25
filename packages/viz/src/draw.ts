@@ -15,14 +15,7 @@ import { exactRules } from "./exact.ts";
 import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
 import { IssueList } from "./issues.ts";
 import { savedName } from "./names.ts";
-import {
-  GONE,
-  noticesOf,
-  noticeTexts,
-  SHARED,
-  UNFIT,
-  writeSettingIssues,
-} from "./notices.ts";
+import { GONE, noticesOf, noticeTexts, SHARED, UNFIT, writeSettingIssues } from "./notices.ts";
 import { columnPickers, type SettingsPanel } from "./panel.ts";
 import { ownValue } from "./records.ts";
 import type { VisualizationRegistry } from "./registry.ts";
