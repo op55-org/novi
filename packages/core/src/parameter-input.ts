@@ -44,13 +44,23 @@ export function decimalDigits(value: string | number): string | undefined {
   return `${sign}${significant.slice(0, point)}.${significant.slice(point)}`;
 }
 
+/** A finite double written out whole. Doubling it is exact, so the digits are, at most 767 of them. */
+function exactDecimal(value: number): string {
+  let whole = value;
+  let places = 0;
+  for (; !Number.isInteger(whole); places++) whole *= 2;
+  return `${BigInt(whole) * 5n ** BigInt(places)}e-${places}`;
+}
+
 /**
- * Whether a double is the number `text` writes: it is written back so, as
- * 1.5e-7 is, or it is that number to a hundred digits, as 2⁻³⁸ is.
+ * Whether a double is the number `text` writes: the text is how the double
+ * is written back (1.5e-7), or every digit of what it holds (2⁻³⁸ written
+ * out). Any other text, however close, is another number.
  */
 function isDouble(value: number, text: string): boolean {
+  if (!Number.isFinite(value)) return false;
   const given = readDecimal(text);
-  return [String(value), value.toPrecision(100)].some((written) => {
+  return [String(value), exactDecimal(value)].some((written) => {
     const read = readDecimal(written);
     return (
       read !== undefined &&

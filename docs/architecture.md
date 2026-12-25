@@ -5847,8 +5847,8 @@ too, for scheduled reports, and titles a chart's items the same way.
   | A JSON number | The double it already is. An id past 2^53 must be given as text |
   | Text without an exponent (`1.50`, `9007199254740993`) | Its digits, up to 38. The statement is given a double where the double is written back the same (`0.1`), and otherwise the digits, bound exactly; whole numbers past 2^53 always as digits |
   | A whole number with an exponent (`9.007199254740993e15`) | Its digits (`9007199254740993`), as above |
-  | A fraction with an exponent, or a number past 38 digits (`1.5e-7`, `1e300`, 2⁻³⁸ written out) | The double, where it is that number; else its digits, up to 38 |
-  | What neither 38 digits nor a double is | Refused: by a save where it is a default, and by a run |
+  | Any other with an exponent (`1.5e-7`, `1e300`, 2⁻¹⁵⁰ in its 105 digits) | The double, where the text is how the double is written back or every digit of what it holds (at most 767); else its digits, up to 38 |
+  | Anything else, one a double only comes near included | Refused: by a save where it is a default, and by a run |
 
   The address carries a number as a JSON number under the same rule, and
   as text otherwise.
