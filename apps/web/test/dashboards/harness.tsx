@@ -3,6 +3,7 @@ import {
   type CardInput,
   type CollectionNode,
   call,
+  checkCopySize,
   checkDashboardDocument,
   col,
   type Dashboard,
@@ -202,6 +203,16 @@ export function shownOf(saved: Question): Extract<Card, { kind: "question" }>["q
   };
 }
 
+/** One of the dashboard's own questions as its document has it, from what is stored of it. */
+const ownedOf = (stored: Question): OwnedQuestion => ({
+  id: stored.id,
+  name: stored.name,
+  description: stored.description,
+  query: stored.query,
+  visualization: stored.visualization,
+  revision: stored.revision,
+});
+
 /** One of the dashboard's own questions as the fake stores it: a question with no collection. */
 export function ownedQuestion(owned: OwnedQuestion, revision = owned.revision ?? 1): Question {
   return {
@@ -334,8 +345,6 @@ export class FakeDashboardApi {
   copies = new Map<string, Dashboard>();
   /** One older dashboard, with the cards this person may still read. */
   past: Dashboard | null = null;
-  /** The dashboard's own questions the person may not see, by id: their cards are unavailable. */
-  unseenOwn = new Set<string>();
   /** How many questions are built on each question, by id; none when absent. */
   dependents = new Map<string, number>();
   /**
@@ -1268,15 +1277,15 @@ export class FakeDashboardApi {
   }
 
   /**
-   * The cards a copy leaves out, as the server decides it: those of the
-   * dashboard's own questions the person may not see, or that are built on
-   * a question of a dashboard that is not in the copy.
+   * The cards a copy leaves out, as the server decides it: those of a
+   * question the person may not see (unavailable, with no word why), and
+   * those of the dashboard's own questions that are built on a question of a
+   * dashboard that is not in the copy.
    */
   private notInCopy(board: Dashboard): Card[] {
     const held = new Map(board.questions.map((each) => [each.id, each.query]));
     const missing = (each: string) =>
-      !held.has(each) &&
-      (this.unseenOwn.has(each) || (this.questions.get(each)?.dashboardId ?? null) !== null);
+      !held.has(each) && (this.questions.get(each)?.dashboardId ?? null) !== null;
     let before: number;
     do {
       before = held.size;
@@ -1284,7 +1293,12 @@ export class FakeDashboardApi {
         if (requiredMetadata(query).questions.some(missing)) held.delete(each);
       }
     } while (held.size < before);
-    return board.cards.filter((card) => card.kind === "question" && missing(card.questionId));
+    const own = new Set(board.questions.map((each) => each.id));
+    return board.cards.filter((card) => {
+      if (card.kind !== "question") return false;
+      if (own.has(card.questionId)) return !held.has(card.questionId);
+      return !card.question.available && card.question.message === undefined;
+    });
   }
 
   /** Someone else's save, there before what the person sends. */
@@ -1295,13 +1309,16 @@ export class FakeDashboardApi {
 
   /**
    * A copy of the dashboard as saved, as the server makes it: refused in
-   * its order, all else copied under new ids, its own questions with it and
-   * a card of any other question still showing that one. What the server
-   * would leave out (`notInCopy`) is left out, and counted.
+   * its order, to someone who may not see the dashboard before anything
+   * else, and made of new rows. Its own questions come along under ids of
+   * their own, each card shows the row made for it, and a card of any other
+   * question still shows that one. What the server would leave out
+   * (`notInCopy`) is left out, and counted.
    */
   private copy(body: Record<string, unknown>): Answer {
     const sent = heldTo(dashboardRoutes.copy, body);
     if (sent instanceof NoviError) return answerOf(sent);
+    if (this.refuseDashboard) return this.refuseDashboard;
     this.meanwhile();
     const { board } = this;
     if (sent.revision !== board.revision) return refuse(409, "conflict", STALE);
@@ -1317,34 +1334,54 @@ export class FakeDashboardApi {
     const copyId = id();
     const out = new Set(this.notInCopy(board));
     const cards = board.cards.filter((card) => !out.has(card));
-    const left = new Set([...out].map((card) => card.kind === "question" && card.questionId));
-    const own = board.questions.filter((each) => !left.has(each.id));
-    const renamed = new Map([...board.tabs, ...own].map((each) => [each.id, id()] as const));
-    const now = (old: string) => renamed.get(old) ?? old;
-    const questions = own.map((each) => ({
-      ...each,
-      id: now(each.id),
-      query: withQuestions(each.query, renamed),
-      revision: 1,
-    }));
-    for (const each of questions)
-      this.questions.set(each.id, { ...ownedQuestion(each, 1), dashboardId: copyId });
-    const copied = dashboard({
-      ...board,
-      id: copyId,
+    const shown = new Set(cards.map((card) => card.kind === "question" && card.questionId));
+    const own = board.questions.filter((each) => shown.has(each.id));
+    const tabIds = new Map(board.tabs.map((tab) => [tab.id, id()]));
+    const questionIds = new Map(own.map((each) => [each.id, id()]));
+    const place = this.collections.find((each) => each.id === collectionId);
+    const audience: Dashboard["audience"] = place?.audience ?? { kind: "personal" };
+    const rows = new Map(
+      own.map((each) => {
+        const made = {
+          ...each,
+          id: questionIds.get(each.id) ?? each.id,
+          query: withQuestions(each.query, questionIds),
+          revision: 1,
+        };
+        return [each.id, { ...ownedQuestion(made, 1), dashboardId: copyId, audience }] as const;
+      }),
+    );
+    const document = {
       name: sent.name,
       description: sent.description === undefined ? board.description : sent.description,
+      parameters: board.parameters,
+      tabs: board.tabs.map((tab) => ({ ...tab, id: tabIds.get(tab.id) ?? tab.id })),
+      cards: cards.map((card): Card => {
+        const placed = {
+          id: id(),
+          tabId: card.tabId === null ? null : (tabIds.get(card.tabId) ?? card.tabId),
+        };
+        if (card.kind !== "question") return { ...card, ...placed };
+        const row = rows.get(card.questionId);
+        return row
+          ? { ...card, ...placed, questionId: row.id, question: shownOf(row) }
+          : { ...card, ...placed };
+      }),
+    };
+    try {
+      const { questions: _none, ...layout } = documentOf({ ...document, questions: [] }, 1);
+      checkCopySize(layout);
+    } catch (error) {
+      if (error instanceof NoviError) return answerOf(error);
+      throw error;
+    }
+    for (const row of rows.values()) this.questions.set(row.id, row);
+    const copied = dashboard({
+      ...document,
+      id: copyId,
       collectionId,
-      revision: 1,
-      tabs: board.tabs.map((tab) => ({ ...tab, id: now(tab.id) })),
-      cards: cards.map((card) => ({
-        ...card,
-        id: id(),
-        tabId: card.tabId === null ? null : now(card.tabId),
-        ...(card.kind === "question" ? { questionId: now(card.questionId) } : {}),
-      })),
-      questions,
-      actions: dashboard().actions,
+      audience,
+      questions: [...rows.values()].map(ownedOf),
     });
     this.copies.set(copyId, copied);
     return ok({ dashboard: copied, leftOut: out.size });
@@ -1529,16 +1566,7 @@ export class FakeDashboardApi {
       questions: [...shownIds].flatMap((id) => {
         const stored = this.questions.get(id);
         if (stored?.dashboardId !== DASHBOARD_ID || stored.archived) return [];
-        return [
-          {
-            id: stored.id,
-            name: stored.name,
-            description: stored.description,
-            query: stored.query,
-            visualization: stored.visualization,
-            revision: stored.revision,
-          },
-        ];
+        return [ownedOf(stored)];
       }),
       revision: creatingIn ? 1 : this.board.revision + 1,
     };

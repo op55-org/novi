@@ -218,10 +218,10 @@ describe("Make a copy", () => {
 
   const PAY = "0193b000-0000-7000-8000-0000000f0011";
   const BONUS = "0193b000-0000-7000-8000-0000000f0012";
-  /** A card of a question the person may not see. */
-  const unseen = (y: number, questionId?: string) =>
-    questionCard({ available: false }, { x: 0, y, w: 8, h: 4 }, questionId ? { questionId } : {});
-  /** One they may see, two of the dashboard's own that they may not, and one in a collection. */
+  /** A card of a question the person may not see, the dashboard's own or not: they are not told. */
+  const unseen = (y: number, questionId: string) =>
+    questionCard({ available: false }, { x: 0, y, w: 8, h: 4 }, { questionId });
+  /** One they may see, one in the trash that they may, and two they may not. */
   const withUnseen = () => {
     const { question } = QUESTIONS.orders;
     const seen = questionCard(
@@ -229,9 +229,11 @@ describe("Make a copy", () => {
       { x: 0, y: 0, w: 8, h: 4 },
       { questionId: question.id },
     );
-    return shop({ cards: [seen, unseen(4, PAY), unseen(8, BONUS), unseen(12)] }, (api) => {
-      api.unseenOwn = new Set([PAY, BONUS]);
-    });
+    const trashed = questionCard(
+      { available: false, message: "This question is in the trash." },
+      { x: 0, y: 12, w: 8, h: 4 },
+    );
+    return shop({ cards: [seen, unseen(4, PAY), unseen(8, BONUS), trashed] });
   };
   const will = (count: 1 | 2) =>
     count === 1
@@ -253,7 +255,7 @@ describe("Make a copy", () => {
     await user.click(within(dialog).getByRole("button", { name: "Make a copy" }));
     await screen.findByRole("heading", { level: 1, name: "Shop overview (copy)" });
     expect(await screen.findByText(were(2))).toBeDefined();
-    // The card of a question in a collection is there, and still not theirs to see.
+    // The card of a question in the trash is there, as it was.
     const [copy] = api.copies.values();
     expect(copy?.cards).toMatchObject([
       { question: { available: true } },
@@ -319,7 +321,13 @@ describe("Make a copy", () => {
     const dialog = await dialogOf();
     expect(dialog.getByText(will(2))).toBeDefined();
     // Someone gave them access to one of the two.
-    api.unseenOwn.delete(BONUS);
+    const { question } = QUESTIONS.customers;
+    const cards = api.board.cards.map((card) =>
+      card.kind === "question" && card.questionId === BONUS
+        ? { ...card, question: shownOf(question) }
+        : card,
+    );
+    api.board = { ...api.board, cards };
     await user.click(dialog.getByRole("button", { name: "Make a copy" }));
     expect(await screen.findByText(were(1))).toBeDefined();
   });
