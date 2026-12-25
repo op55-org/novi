@@ -7,6 +7,7 @@ import type { SqlParam, StopOutcome } from "../../types.ts";
 import { AnswerReader, unreadableAnswer } from "./answer.ts";
 import { type Api, bodyOf } from "./api.ts";
 import { refusedUnrun, ServerError, saysCancelled, saysHowItEnded, saysOver } from "./failures.ts";
+import type { Secrets } from "./secrets.ts";
 
 /**
  * One statement at Snowflake: sent to run on its own (`async=true`), so that
@@ -89,9 +90,9 @@ export class Statement {
     this.#deadline = Date.now() + this.#seconds * 1000;
   }
 
-  /** What no answer to it may hold (`Api.mark`). */
-  get mark(): string {
-    return this.#api.mark;
+  /** What no answer to it may give back (`Secrets`). */
+  get secrets(): Secrets {
+    return this.#api.secrets;
   }
 
   /** What Snowflake calls the statement: its query ID. Null until it was submitted. */
@@ -153,7 +154,7 @@ export class Statement {
       this.#deadline = Date.now() + this.#seconds * 1000;
     }
     if (response.statusCode === 200) return response;
-    this.#handle = handleOf((await this.#api.status(response)).statementHandle);
+    this.#handle = this.#handleOf((await this.#api.status(response)).statementHandle);
     return null;
   }
 
@@ -201,6 +202,14 @@ export class Statement {
     throw unreadableAnswer();
   }
 
+  /** A statement's handle, checked before it is written into an address. */
+  #handleOf(handle: string | null): string {
+    if (handle === null || !/^[0-9a-f-]{8,64}$/i.test(handle)) throw unreadableAnswer();
+    // Its digits are chance: a secret of a few is found among them that nobody repeated.
+    this.secrets.check(handle, 8);
+    return handle;
+  }
+
   #path(): string {
     if (this.#handle === null) throw unreadableAnswer();
     return `${STATEMENTS}/${this.#handle}`;
@@ -211,7 +220,7 @@ export class Statement {
    * another, which says nothing of how this one stands.
    */
   called(handle: string): void {
-    this.#handle ??= handleOf(handle);
+    this.#handle ??= this.#handleOf(handle);
     if (handle === this.#handle) return;
     this.#ended = false;
     throw unreadableAnswer();
@@ -318,7 +327,7 @@ export class Statement {
     // Its rows, which only a statement that ended has, or a page of a proxy's. Snowflake writes
     // whose they are, and how the statement ended, after them: none is kept, since no room is
     // counted for them.
-    const reader = new AnswerReader(bodyOf(response), this.mark);
+    const reader = new AnswerReader(bodyOf(response), this.secrets);
     try {
       if ((await reader.head()).rows) await reader.toEnd();
       return reader.handle === this.#handle && reader.code !== null && saysHowItEnded(reader.code);
@@ -328,10 +337,4 @@ export class Statement {
       reader.destroy();
     }
   }
-}
-
-/** A statement's handle, checked before it is written into an address. */
-function handleOf(handle: string | null): string {
-  if (handle === null || !/^[0-9a-f-]{8,64}$/i.test(handle)) throw unreadableAnswer();
-  return handle;
 }

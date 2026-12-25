@@ -42,6 +42,7 @@ import { unreadableAnswer } from "./answer.ts";
 import { Api, closed, hostOf } from "./api.ts";
 import { type CatalogRow, listTables, quotedName } from "./catalog.ts";
 import { Result } from "./result.ts";
+import { Secrets } from "./secrets.ts";
 import { readPrivateKey, Tokens } from "./sign-in.ts";
 import { Statement, type Submission } from "./statement.ts";
 import {
@@ -261,7 +262,7 @@ export function snowflakeDriver(options: SnowflakeOptions = {}): Driver {
               : undefined;
       if (text === undefined) return { choices: [], more: 0 };
       const connection = new SnowflakeConnection(settings, context, options);
-      heldSecret(connection.mark);
+      heldSecret(connection.tokenMark);
       try {
         const needle = search.toLowerCase();
         const asked = { signal, limitMs: CHOICES_LIMIT_MS, anywhere: true } as const;
@@ -269,6 +270,7 @@ export function snowflakeDriver(options: SnowflakeOptions = {}): Driver {
           .map((row) => row.name ?? "")
           .filter((name) => name !== "" && name.toLowerCase().includes(needle))
           .filter((name) => list !== "schemas" || name !== "INFORMATION_SCHEMA");
+        for (const name of names) connection.secrets.check(name);
         return { choices: names.slice(0, limit), more: Math.max(0, names.length - limit) };
       } finally {
         await connection.close();
@@ -316,6 +318,9 @@ class SnowflakeConnection implements Connection {
   readonly #settings: Settings;
   readonly #context: ConnectContext;
   readonly #api: Api;
+  /** What no answer may give back, and what every token starts with, which is one of them. */
+  readonly secrets: Secrets;
+  readonly tokenMark: string;
   /** Statements submitted and not yet over, the ones of Novi's own included. */
   readonly #running = new Set<Statement>();
   readonly #leases = new Set<Lease>();
@@ -338,6 +343,8 @@ class SnowflakeConnection implements Connection {
       { account, user, key: readPrivateKey(settings.privateKey, passphrase) },
       options.now,
     );
+    this.tokenMark = tokens.mark;
+    this.secrets = new Secrets(tokens.mark, settings.privateKey, passphrase);
     const { host, port, plain } = addressOf(settings.host, options.origin);
     this.#slots = new ResourcePool<symbol>(size, {
       create: async () => Symbol("statement"),
@@ -352,15 +359,10 @@ class SnowflakeConnection implements Connection {
         size,
         tokens,
         named: { host, where: `${host}:${port}`, user, role, warehouse },
-        secrets: [settings.privateKey, passphrase],
+        secrets: this.secrets,
       },
       context,
     );
-  }
-
-  /** What no name offered from this connection may hold (`Api.mark`). */
-  get mark(): string {
-    return this.#api.mark;
   }
 
   /** Maps a failure to a `NoviError`; what failed as this was closed says that. */
@@ -495,7 +497,8 @@ class SnowflakeConnection implements Connection {
     check("role", role, "this user");
     check("warehouse", warehouse, who);
     check("database", database, who);
-    // Shown to people: only where it reads as a version (`10.15.100`).
+    // Shown to people: only where it reads as a version (`10.15.100`), as a passphrase may too.
+    this.secrets.check(row?.version ?? "");
     const version = /^\d{1,5}(?:\.\d{1,8}){1,3}$/.exec(row?.version ?? "")?.[0];
     return version === undefined ? "Snowflake" : `Snowflake ${version}`;
   }
@@ -509,6 +512,7 @@ class SnowflakeConnection implements Connection {
     return listTables(
       (text, params, columns) => this.rows(text, params, columns, { signal: options.signal }),
       this.#settings.database ?? "",
+      (text) => this.secrets.check(text),
       options,
     );
   }

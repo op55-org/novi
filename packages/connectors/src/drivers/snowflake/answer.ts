@@ -5,6 +5,7 @@ import { READ_SLACK } from "../../batch-bytes.ts";
 import { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { ReadPast } from "../../read-past.ts";
 import type { RunRoom } from "../../room.ts";
+import type { Secrets } from "./secrets.ts";
 import type { ApiColumn } from "./types.ts";
 
 /**
@@ -63,13 +64,6 @@ export class UnreadableRow extends NoviError {
   }
 }
 
-/** An answer that repeats what Novi signed in with: no data of anyone's, and not shown. */
-const repeatsToken = (): NoviError =>
-  new NoviError(
-    "query-failed",
-    "The answer from Snowflake's address repeats the token Novi signed in with, so Novi does not show it. Check whether a proxy is in between.",
-  );
-
 /** An answer that stopped before its end. */
 export const endedEarly = (): NoviError =>
   new NoviError(
@@ -99,9 +93,10 @@ function partitionsOf(info: unknown, rowCount: number): number[] {
 
 /**
  * The description of a result, checked: the counts its rows are held to
- * have to be there. What the API leaves out of a column is null.
+ * have to be there, and what a column is called and typed holds none of
+ * `secrets`. What the API leaves out of a column is null.
  */
-function readDescription(value: unknown): Description {
+function readDescription(value: unknown, secrets: Secrets): Description {
   if (!isObject(value) || !Array.isArray(value.rowType)) throw unreadableAnswer();
   const columns = value.rowType.map((column: unknown): ApiColumn => {
     if (
@@ -113,6 +108,8 @@ function readDescription(value: unknown): Description {
     ) {
       throw unreadableAnswer();
     }
+    secrets.check(column.name);
+    secrets.check(column.type);
     return {
       name: column.name,
       type: column.type,
@@ -139,8 +136,7 @@ function readDescription(value: unknown): Description {
 export class AnswerReader {
   readonly #stream: Readable;
   readonly #room: RunRoom | null;
-  /** What no value may hold: the start of every token of the connection (`Tokens.mark`). */
-  readonly #mark: string;
+  readonly #secrets: Secrets;
   readonly #iterator: AsyncIterator<Buffer>;
   /** The piece being scanned, and where its unread part starts. */
   #piece: Buffer | null = null;
@@ -154,9 +150,9 @@ export class AnswerReader {
   /** The names the answer has given so far: each is given once. */
   readonly #names = new Set<string>();
 
-  constructor(stream: Readable, mark: string, room?: RunRoom) {
+  constructor(stream: Readable, secrets: Secrets, room?: RunRoom) {
     this.#stream = stream;
-    this.#mark = mark;
+    this.#secrets = secrets;
     this.#room = room ?? null;
     this.#iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
   }
@@ -289,7 +285,7 @@ export class AnswerReader {
           "This query has more columns than Novi reads. Choose fewer.",
         );
       }
-      this.description = readDescription(parse(text));
+      this.description = readDescription(parse(text), this.#secrets);
     } else if (name === "code") this.code = textOf(await this.#parsed());
     else if (name === "statementHandle") this.handle = textOf(await this.#parsed());
     else await this.#pass();
@@ -417,10 +413,6 @@ export class AnswerReader {
           this.#offset = end;
           const whole = this.#pieces.length === 0 ? part : Buffer.concat([...this.#pieces, part]);
           this.#drop();
-          // Everything of an answer that is kept passes here: names, codes, and rows alike.
-          if (whole.length >= this.#mark.length && whole.includes(this.#mark)) {
-            throw repeatsToken();
-          }
           return whole.toString("utf8");
         }
         this.#piece = null;

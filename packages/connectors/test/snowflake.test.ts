@@ -15,6 +15,7 @@ import { READ_SLACK } from "../src/batch-bytes.ts";
 import { AnswerReader } from "../src/drivers/snowflake/answer.ts";
 import { clusteredBy, SHOWN_ROWS } from "../src/drivers/snowflake/catalog.ts";
 import type { SnowflakeOptions } from "../src/drivers/snowflake/driver.ts";
+import { Secrets } from "../src/drivers/snowflake/secrets.ts";
 import { readPrivateKey, Tokens } from "../src/drivers/snowflake/sign-in.ts";
 import {
   type ApiColumn,
@@ -440,14 +441,14 @@ describe("an answer of the SQL API", () => {
     message: "done",
     stats: { numRows: [1, { a: "]" }] },
   });
-  const MARK = "the start of every token";
+  const NO_SECRETS = new Secrets("the start of every token", "", undefined);
   const reader = (text: string, size: number, room?: RecordingRoom) => {
     const bytes = Buffer.from(text);
     const pieces = Array.from({ length: Math.ceil(bytes.length / size) }, (_, index) =>
       bytes.subarray(index * size, (index + 1) * size),
     );
     room?.first();
-    return new AnswerReader(Readable.from(pieces, { objectMode: true }), MARK, room);
+    return new AnswerReader(Readable.from(pieces, { objectMode: true }), NO_SECRETS, room);
   };
   const rowsIn = async (from: AnswerReader) => {
     const rows: unknown[] = [];
@@ -1620,7 +1621,11 @@ describe("a token that comes back", () => {
     const read = async (text: string) => {
       const handle = await run(connection, text);
       const { columns, engineId } = handle;
-      return { columns, engineId, rows: await rowsOf(handle) };
+      // Rows are data, whatever is in them; all that is said of them is not.
+      const rows = (await rowsOf(handle)).map((row) =>
+        row.map((cell) => (String(cell).length > 100 ? "a cell" : cell)),
+      );
+      return { columns, engineId, rows };
     };
     const stops: Promise<StopOutcome>[] = [];
     return Promise.all([
@@ -1652,22 +1657,27 @@ describe("a token that comes back", () => {
     ]);
   };
 
-  it("in any field of any answer reaches no error, no name, no row, and no reason", async () => {
+  it("in any field of any answer but a row's reaches no error, no name, and no reason", async () => {
     let most = 0;
-    const holding = async (at: number) => {
+    const holding = async (at: number, escaped = false) => {
       const rewrite = (text: string, arrived: Arrived) => {
         const seen = { texts: 0 };
         const written = replaced(JSON.parse(text), at, tokenOf(arrived), seen);
         most = Math.max(most, seen.texts);
-        return JSON.stringify(written);
+        const given = JSON.stringify(written);
+        // Written with an escape, as JSON allows, it is not in the answer's bytes.
+        return escaped
+          ? given.replaceAll(tokenOf(arrived), `\\u0065${tokenOf(arrived).slice(1)}`)
+          : given;
       };
       // The session apart: a run whose session is refused would show nothing of the rest.
       const service = await standIn({ script, rewrite });
-      const given = await everything(service, await standIn({ ...SEEN, rewrite }));
+      const said = await everything(service, await standIn({ ...SEEN, rewrite }));
       const token = tokenOf(service.requests[0] as Arrived);
       expect(token.length).toBeGreaterThan(400);
-      for (const each of given) expect(each, `text ${at}`).not.toContain(token.slice(0, 200));
-      return given;
+      expect(token.startsWith("e")).toBe(true);
+      for (const each of said) expect(each, `text ${at}`).not.toContain(token.slice(0, 200));
+      return said;
     };
     // None is replaced: everything is given, so the other rounds have something to hide it in.
     const plain = await holding(Number.POSITIVE_INFINITY);
@@ -1677,7 +1687,9 @@ describe("a token that comes back", () => {
     expect(plain[4]).toContain("What it is");
     expect(plain[5]).toContain("SALES");
     expect(most).toBeGreaterThan(10);
-    await Promise.all(Array.from({ length: most }, (_, at) => holding(at)));
+    for (const escaped of [false, true]) {
+      await Promise.all(Array.from({ length: most }, (_, at) => holding(at, escaped)));
+    }
   }, 60_000);
 
   it("in a refusal that took longer than the token was good for is not shown", async () => {
@@ -2346,36 +2358,73 @@ describe("listing Snowflake's tables", () => {
     expect(await outcomeOf(await connect(started))).toEqual({ given: [], code: "query-failed" });
   });
 
-  it("repeats no secret of the form, whichever name, message, or code holds one", async () => {
-    const passphrase = "open sesame, and quickly";
-    const locked = createPrivateKey(KEYS.privateKey).export({
+  /** A private key locked with `passphrase`, as the form has it, and what no answer may give back of the two. */
+  const lockedWith = (passphrase: string) => {
+    const privateKey = createPrivateKey(KEYS.privateKey).export({
       type: "pkcs8",
       format: "pem",
       cipher: "aes-256-cbc",
       passphrase,
     }) as string;
-    const settings = { privateKey: locked, passphrase };
-    const secrets = [passphrase, locked, locked.split("\n")[1] ?? locked];
-    const holding = (value: unknown) => {
-      const text = JSON.stringify(value);
-      return secrets.filter((secret) => text.includes(JSON.stringify(secret).slice(1, -1)));
-    };
-    // A table named so, whose columns are not given: its name is its name, and nothing else repeats it.
-    const echoed: FixtureCatalog = {
+    const secrets = [passphrase, privateKey, privateKey.split("\n")[3] ?? privateKey];
+    return { settings: { privateKey, passphrase }, secrets };
+  };
+  /** The ones of `secrets` that `value` holds, wherever they stand in it. */
+  const holding = (value: unknown, secrets: readonly string[]) => {
+    const text = JSON.stringify(value);
+    return secrets.filter((secret) => text.includes(JSON.stringify(secret).slice(1, -1)));
+  };
+  const said = (error: NoviError) => [error.toBody(), error.message, error.stack];
+  const REPEATS = expect.stringMatching(/repeats a secret of this data source/);
+
+  it("gives none of its tables where a name, a type, or a comment holds a secret of the form", async () => {
+    const { settings, secrets } = lockedWith("81.36.279");
+    const odd = (more: Partial<FixtureTable>): FixtureCatalog => ({
       ...SALES,
-      tables: [table("SALES", passphrase, { columns: [] }), table("SALES", "ORDERS")],
-    };
+      tables: [table("SALES", "ORDERS", more)],
+    });
+    const column = { name: "ID", type: "NUMBER", precision: 38, scale: 0 };
+    for (const secret of secrets) {
+      const within = `a ${secret} b`;
+      const cases: [string, FixtureCatalog][] = [
+        ["a schema", { ...SALES, schemas: [within], tables: [] }],
+        ["a table", { ...SALES, tables: [table("SALES", within)] }],
+        // Which a sync that goes on later would go on from.
+        ["a table that cannot be read", { ...SALES, tables: [table("SALES", within, { columns: [] })] }],
+        ["a table's comment", odd({ comment: within })],
+        ["a table's clustering", odd({ clustering: `LINEAR("${within}")` })],
+        ["a column", odd({ columns: [{ ...column, name: within }] })],
+        ["a column's type", odd({ columns: [{ name: "ID", type: within }] })],
+        ["a column's comment", odd({ columns: [{ ...column, comment: within }] })],
+        [
+          "a table a key goes to",
+          odd({ foreignKeys: [{ columns: ["ID"], schema: "SALES", table: within, to: ["ID"] }] }),
+        ],
+      ];
+      for (const [what, catalog] of cases) {
+        const connection = await connect(await service({}, catalog), settings);
+        const given: IntrospectedTable[] = [];
+        const error = await failure(
+          (async () => {
+            for await (const page of connection.introspect()) given.push(...page);
+          })(),
+        );
+        expect({ what, given, message: error.message }).toEqual({ what, given: [], message: REPEATS });
+        expect(holding(said(error), secrets), what).toEqual([]);
+      }
+    }
+    // Digits a count is written with are no secret, though the passphrase's are the same.
+    const counted = lockedWith("2345");
     const [page] = await listed(
-      await connect(
-        await service({ script: (submitted) => catalogAnswer(echoed, submitted) }),
-        settings,
-      ),
+      await connect(await service({}, odd({ rows: 123_456 })), counted.settings),
     );
-    const named = page?.find(({ name }) => name === passphrase);
-    expect(named?.unread).toMatch(/gave no columns/);
-    expect(holding(page?.map((each) => ({ ...each, name: "" })))).toEqual([]);
-    // Said in what fails: a message, the head of a long one, a code, a state.
-    for (const secret of [passphrase, locked]) {
+    expect(page?.[0]?.rowEstimate).toBe(123_456);
+  });
+
+  it("repeats no secret of the form in what fails, whichever message or code holds one", async () => {
+    const { settings, secrets } = lockedWith("open sesame, and quickly");
+    // A message, the head of a long one, a code, a state.
+    for (const secret of secrets) {
       for (const refusal of [
         { code: "000904", sqlState: "42000", message: `invalid identifier '${secret}'` },
         { code: "000904", sqlState: "42000", message: `${secret} `.repeat(400) },
@@ -2384,11 +2433,56 @@ describe("listing Snowflake's tables", () => {
         const started = await standIn({ script: () => ({ refusal }) });
         const connection = await connect(started, settings);
         for (const error of [await runFailure(connection), await failure(firstPage(connection))]) {
-          expect(holding([error.toBody(), error.message, error.stack])).toEqual([]);
+          expect(holding(said(error), secrets)).toEqual([]);
           expect(JSON.stringify(error.toBody()).length).toBeLessThan(20_000);
         }
       }
     }
+  });
+
+  it("shows no secret of the form as the name of a column, a version, or a choice; a row is data", async () => {
+    // A passphrase that reads as a version does.
+    const { settings, secrets } = lockedWith("81.36.279");
+    for (const secret of secrets) {
+      const started = await standIn({
+        script: ({ statement }) => {
+          const named = statement === "SELECT 1" || statement === "SELECT 2";
+          const column = { name: statement === "SELECT 1" ? secret : "name", type: "TEXT" };
+          return named || statement.startsWith("SHOW")
+            ? { columns: [column], rows: [[secret]] }
+            : undefined;
+        },
+      });
+      const connection = await connect(started, settings);
+      const choices = async () =>
+        snowflakeDriver({ origin: started.origin }).listChoices?.(
+          { ...SETTINGS, ...settings },
+          context(),
+          {
+            list: "schemas",
+            search: "",
+            limit: 10,
+            signal: new AbortController().signal,
+            heldSecret: () => undefined,
+          },
+        );
+      const versioned = await standIn({ ...SEEN, rewrite: (text) => text.replace("9.40.1", JSON.stringify(secret).slice(1, -1)) });
+      for (const work of [
+        () => run(connection, "SELECT 1"),
+        choices,
+        async () => (await connect(versioned, settings)).test(),
+      ]) {
+        const error = await failure(work());
+        expect(error.message).toEqual(REPEATS);
+        expect(holding(said(error), secrets)).toEqual([]);
+      }
+      // What a person asks for is theirs to read.
+      expect(await rowsOf(await run(connection, "SELECT 2"))).toEqual([[secret]]);
+    }
+    // Any other version is shown.
+    expect(await (await connect(await standIn(), settings)).test()).toEqual({
+      version: "Snowflake 9.40.1",
+    });
   });
 
   it("offers a key of one column as a link, and none of a key of several", async () => {

@@ -72,6 +72,37 @@ const SCHEMA_NAMES = namesOf(SCHEMAS);
 const TABLE_NAMES = namesOf(TABLES);
 const COLUMN_NAMES = namesOf(COLUMNS);
 
+/** The columns read of `SHOW IMPORTED KEYS`; a row without one of them is no link. */
+const LINK_NAMES = [
+  "fk_name",
+  "fk_table_name",
+  "fk_column_name",
+  "pk_database_name",
+  "pk_schema_name",
+  "pk_table_name",
+  "pk_column_name",
+];
+/** The columns that hold counts: digits, in which a secret of digits is found by chance. */
+const COUNTS = new Set(["rows", "characters", "precision", "scale", "fraction"]);
+
+/**
+ * `ask`, with every text read of an answer given to `check` first: names,
+ * comments, and types are stored and shown, and asked about again.
+ */
+const checked =
+  (ask: Ask, check: (text: string) => void): Ask =>
+  async (text, params, columns) => {
+    const rows = await ask(text, params, columns);
+    const read = columns.length > 0 ? columns : LINK_NAMES;
+    for (const row of rows) {
+      for (const name of read) {
+        const cell = row[name];
+        if (cell && !(COUNTS.has(name) && /^\d+$/.test(cell))) check(cell);
+      }
+    }
+    return rows;
+  };
+
 /** The refusal of a listing Snowflake did not give as it documents: none of it is used. */
 const notWhole = (): Error =>
   unavailable(
@@ -171,12 +202,17 @@ function faultOf(columns: readonly CatalogRow[] | null | undefined): string | un
   return undefined;
 }
 
-/** The tables of `database`, a page of a schema at a time, in order of schema and then name. */
+/**
+ * The tables of `database`, a page of a schema at a time, in order of schema
+ * and then name. `check` refuses a text that may not be stored.
+ */
 export async function* listTables(
-  ask: Ask,
+  catalog: Ask,
   database: string,
+  check: (text: string) => void,
   options: Pick<IntrospectOptions, "schemas" | "after">,
 ): AsyncIterable<IntrospectedTable[]> {
+  const ask = checked(catalog, check);
   const { after } = options;
   const wanted = options.schemas === undefined ? null : new Set(options.schemas);
   const schemas = (await ask(SCHEMAS, [after?.schema ?? ""], SCHEMA_NAMES))

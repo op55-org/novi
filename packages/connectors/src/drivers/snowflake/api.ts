@@ -18,6 +18,7 @@ import {
   type Status,
   serverFailure,
 } from "./failures.ts";
+import type { Secrets } from "./secrets.ts";
 import type { Tokens } from "./sign-in.ts";
 
 /**
@@ -53,7 +54,7 @@ export interface ApiOptions {
   size: number;
   tokens: Tokens;
   named: Omit<Named, "secrets">;
-  secrets: readonly (string | undefined)[];
+  secrets: Secrets;
 }
 
 export interface Sent {
@@ -107,12 +108,12 @@ export class Api {
 
   #about(): Named {
     const { named, secrets } = this.#options;
-    return { ...named, secrets };
+    return { ...named, secrets: secrets.texts };
   }
 
-  /** What every token requests carry starts with, which no answer read for its data may hold (`AnswerReader`). */
-  get mark(): string {
-    return this.#options.tokens.mark;
+  /** What no answer may give back. */
+  get secrets(): Secrets {
+    return this.#options.secrets;
   }
 
   /** Reads a small answer of the API, without any token it repeats. */

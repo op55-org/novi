@@ -1027,6 +1027,10 @@ ALTER USER NOVI ADD KEY PAIR NOVI_KEY PUBLIC_KEY = 'MIIBIjANBgkqh...';
   each request carries a token signed with it, made anew every half
   minute. Snowflake refuses a token more than a minute from its own time,
   so keep the server's clock right.
+- Give the key a passphrase nothing in Snowflake is named by. An answer
+  that calls a table, a column, or the version by it, by the key, or by a
+  token is refused, and the sync or question with it. A value in a row is
+  data, and is shown.
 - To change the key, add the new one to the user, paste it into the form,
   then remove the old one.
 - The user must not have `QUOTED_IDENTIFIERS_IGNORE_CASE` on: `"id"` and
