@@ -26,7 +26,7 @@
 // | rerun           | A statement asked three times by a person whose share is held by two results read slowly, then once by another person: it runs at most twice at the source, the person's three are refused together for their share, and the other is answered. |
 // | learned         | A statement that cannot grow on server 0, whose memory other people's results hold: its run is refused and the claim it gives up keeps what it learned. Asked again there, it holds the claim while it waits for its whole limit, and server 1's same statement waits on it. Server 0 is killed (SIGKILL): server 1 takes the lapsed claim over, which still says what was learned, starts with its whole limit, and answers; the statement ran twice at the source in all. |
 // | synced          | A synced source on two servers sharing a folder of copies: the server syncing it is suspended (SIGSTOP) just before publishing, the other takes the sync over when its lease runs out, and the first, resumed, publishes nothing and leaves the published copy as it was; questions on both servers are answered. Then the server syncing it is suspended after publishing, before reading the copy's tables: resumed after the other took the sync over, it writes nothing of the source's state. About six minutes: a job's lease is two. |
-// | own-disks       | A synced source on two servers, each making its copies on a disk of its own. A pass is stopped half way and the server that has its copy suspended (SIGSTOP), for 7 s and then for 15 s, past its lease as a member, while the sync is asked for again: the other, which looks for jobs meanwhile, leaves it, and the first, resumed, goes on with it. Then the server putting a finished copy in the shared folder is suspended there for 15 s, and publishes it once resumed; and then killed there (SIGKILL), and the other makes the copy again. Every generation is published once, both servers count every work item once, and once old, nothing is left of the copy cut short on either disk or in the shared folder. About five minutes. |
+// | own-disks       | A synced source on two servers, each making its copies on a disk of its own. A pass is stopped half way and the server that has its copy suspended (SIGSTOP), for 7 s and then for 15 s, past its lease as a member, while the sync is asked for again: the other, seen to look for jobs meanwhile (it is given syncs asked for later), leaves it, and the first, resumed, goes on with it. Then the server putting a finished copy in the shared folder is suspended with half a piece of it written: for 15 s, and publishes it once resumed; past its job's lease, and the other is given the job and makes the copy again while the first, resumed, publishes nothing; and then killed there (SIGKILL), and the other makes the copy again. Every generation is published once and every job publishes one at most, both servers have the service's work items exactly, and once old, nothing is left of a copy cut short on either disk or in the shared folder. About eight minutes. |
 //
 // PostgreSQL is the server NOVI_TEST_POSTGRES_URL names (an administrator
 // who may create databases), else one started from the programs
@@ -44,13 +44,14 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { loadavg } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { COLLECTION_TREE_LOCK } from "../apps/server/src/db/transactions.ts";
 import { smtpServer } from "../apps/server/test/support/smtp.ts";
@@ -1808,7 +1809,13 @@ async function synced(url, keep) {
  * only processes show: a server suspended between two passes of a round, or
  * while it puts a finished copy in the shared folder
  * (`several-servers/hold-transfer.mjs`), is still the one that has the
- * copy, though it lapsed as a member meanwhile; one killed there is not.
+ * copy, though it lapsed as a member meanwhile; one suspended there past
+ * its job's lease, or killed, is not, and the first of these wakes while
+ * the other server makes the copy again, and publishes nothing.
+ *
+ * A second data source's syncs show that the other server looked for jobs:
+ * it is given a sync asked for later than the one it leaves alone, and
+ * jobs are given in the order they were asked for.
  */
 async function ownDisks(url, keep) {
   const { organization, standIn } = await startBoards();
@@ -1831,9 +1838,23 @@ async function ownDisks(url, keep) {
   const check = (holds, said) => {
     if (!holds) failures.push(said);
   };
+  const filesIn = (folder) =>
+    existsSync(folder)
+      ? readdirSync(folder, { recursive: true, withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => join(entry.parentPath, entry.name))
+      : [];
   try {
     await start(0);
     await on.setUpAdmin();
+    const plain = await on.addSource({
+      name: "Tables",
+      engine: "postgres",
+      settings: on.sourceSettings(),
+      profiling: false,
+      access: "query",
+    });
+    // Added last: the source `on.run` asks.
     const id = await on.addSource(boardsSource(standIn));
     const copy = async () =>
       (
@@ -1852,53 +1873,92 @@ async function ownDisks(url, keep) {
         ms,
         `Generation ${generation} was not published.`,
       );
-    const post = async (index, path) => {
-      const answer = await on.request(index, "POST", `/api/v1/datasources/${id}/${path}`);
+    const post = async (index, path, source = id) => {
+      const answer = await on.request(index, "POST", `/api/v1/datasources/${source}/${path}`);
       if (answer.status !== 200) throw new Error(`${path} answered ${answer.status}.`);
+      return answer.json();
     };
+    const job = async (jobId) =>
+      (
+        await on.db.query("select status, attempts, locked_by from jobs where id = $1::uuid", [
+          jobId,
+        ])
+      ).rows[0] ?? null;
     let added = 0;
-    const addItem = () => {
+    /** An item more in the service, and one it had changed. */
+    const changeItems = () => {
       organization.advance(60 * 60_000);
       organization.add(0, `Added ${++added}`);
+      organization.change(added, { title: `Changed ${added}` });
       organization.advance(60 * 60_000);
     };
-    /** Rows, distinct rows, and those added since, as a server's copy has them. */
-    const counted = async (index) => {
+    /** Every work item as the service has it now, in the order of their ids, as one digest. */
+    const servedItems = () =>
+      createHash("md5")
+        .update(
+          [...organization.items.values()]
+            .sort((a, b) => a.id - b.id)
+            .map((item) => {
+              const last = item.revisions.at(-1);
+              return `${item.id}/${last.title}/${last.changed}`;
+            })
+            .join("|"),
+        )
+        .digest("hex");
+    /** The same of a server's copy. */
+    const copiedItems = async (index) => {
       const answer = await on.run(
         index,
-        "SELECT concat_ws('/', count(*), count(DISTINCT id), count(*) FILTER (WHERE title LIKE 'Added %')) AS n FROM work_items",
+        "SELECT md5(string_agg(concat_ws('/', id, title, epoch_ms(changed_date)), '|' ORDER BY id)) AS items FROM work_items",
       );
       return answer.error === null ? answer.value : describeError(answer.error);
     };
     const whole = async (after) => {
-      const { size } = organization.items;
-      const expected = `${size}/${size}/${added}`;
+      const served = servedItems();
       for (const index of [0, 1]) {
-        const got = await counted(index);
-        check(got === expected, `${after}, server ${index} counted ${got}, not ${expected}`);
-      }
-    };
-    /** How often each generation was published, by every process there was. */
-    const publications = () => {
-      const by = new Map();
-      for (const name of readdirSync(on.dir).filter((each) => each.endsWith(".log"))) {
-        for (const line of readFileSync(join(on.dir, name), "utf8").split("\n")) {
-          if (!line.includes("Published a synced source's copy.")) continue;
-          const { generation } = JSON.parse(line);
-          by.set(generation, [...(by.get(generation) ?? []), name]);
-        }
-      }
-      return by;
-    };
-    const publishedBy = (index, generation) =>
-      on
-        .logOf(index)
-        .split("\n")
-        .some(
-          (line) =>
-            line.includes("Published a synced source's copy.") &&
-            JSON.parse(line).generation === generation,
+        const copied = await copiedItems(index);
+        check(
+          copied === served,
+          `${after}, server ${index} had other work items than the service's ${organization.items.size}: ${copied}, not ${served}`,
         );
+      }
+    };
+    /** Every publication logged by every process there was: its generation, its job, and the log. */
+    const publications = () =>
+      readdirSync(on.dir)
+        .filter((name) => name.endsWith(".log"))
+        .flatMap((log) =>
+          readFileSync(join(on.dir, log), "utf8")
+            .split("\n")
+            .filter((line) => line.includes("Published a synced source's copy."))
+            .map((line) => {
+              const { generation, jobId } = JSON.parse(line);
+              return { generation, jobId, log };
+            }),
+        );
+    /** Whether server `index`, as it runs now, published `generation` for the job `jobId`. */
+    const publishedBy = (index, generation, jobId) =>
+      publications().some(
+        (each) =>
+          each.generation === generation &&
+          each.jobId === jobId &&
+          join(on.dir, each.log) === on.servers[index].log,
+      );
+    /**
+     * Has server `index` run a sync of the second data source, asked for now
+     * while the other server is suspended: it looked for jobs, and was given
+     * this one past `left`, which was asked for earlier.
+     */
+    const looksForJobs = async (index, left) => {
+      const { jobId } = await post(index, "sync", plain);
+      await until(
+        async () => (await job(jobId))?.status === "done",
+        60_000,
+        `Server ${index} ran no sync asked for after the one it leaves alone.`,
+      );
+      const { status, attempts } = await job(left);
+      return status === "queued" && attempts === 0;
+    };
 
     await published(1, 120_000);
     await start(1);
@@ -1907,10 +1967,10 @@ async function ownDisks(url, keep) {
 
     // A round's next pass is the server's that has its copy, though it does not look for it yet.
     for (const pausedMs of [7_000, 15_000]) {
-      addItem();
+      changeItems();
       standIn.options.delayMs = 400;
       const sent = standIn.requests.length;
-      await post(0, "sync");
+      const { jobId: stopped } = await post(0, "sync");
       await until(
         async () => (await copy()).working !== null && standIn.requests.length >= sent + 3,
         60_000,
@@ -1925,16 +1985,26 @@ async function ownDisks(url, keep) {
         60_000,
         "The stopped pass kept no copy to go on with.",
       );
+      // Its job's end is written after: until then a sync asked for is the one that ends.
+      await until(
+        async () => (await job(stopped)).status !== "running",
+        60_000,
+        "The stopped pass's job never ended.",
+      );
       standIn.options.delayMs = 0;
       const holder = on.servers.findIndex(({ pid }) => left.working.server.includes(`:${pid}:`));
       const other = 1 - holder;
       await on.signal(holder, "SIGSTOP");
-      await post(other, "sync");
-      // Longer than the other goes without looking for jobs.
+      const { jobId } = await post(other, "sync");
+      const leftAtOnce = await looksForJobs(other, jobId);
       await sleep(pausedMs);
-      const [members, meanwhile] = [await on.current(), await copy()];
+      const members = await on.current();
+      const leftAfter = await looksForJobs(other, jobId);
+      const meanwhile = await copy();
       check(
-        meanwhile.generation === generation &&
+        leftAtOnce &&
+          leftAfter &&
+          meanwhile.generation === generation &&
           meanwhile.claim === null &&
           meanwhile.working?.file === left.working.file,
         `Server ${other} took the round of server ${holder}, suspended for ${pausedMs / 1000} s`,
@@ -1943,21 +2013,25 @@ async function ownDisks(url, keep) {
       generation++;
       const row = await published(generation, 120_000);
       check(
-        publishedBy(holder, generation) && row.last_run.note === undefined,
+        publishedBy(holder, generation, jobId) && row.last_run.note === undefined,
         `Generation ${generation} was not gone on with on server ${holder}: ${JSON.stringify(row.last_run)}`,
       );
       await whole(`After generation ${generation}`);
       lines.push(
-        `server ${holder} had half a copy and was suspended for ${pausedMs / 1000} s (${members} of 2 servers up as it woke, load ${load()}); generation ${generation} was published by server ${publishedBy(holder, generation) ? holder : other}${row.last_run.note ? `, which said: ${row.last_run.note}` : ", going on with it"}`,
+        `server ${holder} had half a copy and was suspended for ${pausedMs / 1000} s (${members} of 2 servers up as it woke, load ${load()}), while server ${other} ran two syncs asked for later and ${leftAtOnce && leftAfter ? "left this one" : "TOOK this one"}; generation ${generation} was published by server ${publishedBy(holder, generation, jobId) ? holder : other}${row.last_run.note ? `, which said: ${row.last_run.note}` : ", going on with it"}`,
       );
     }
 
-    /** Starts a sync and waits for the server that puts its copy in the shared folder: which, and the file. */
+    /**
+     * Starts a sync and waits for the server that puts its copy in the
+     * shared folder, half way: which server, the sync's job, the file, and
+     * how much of it is there.
+     */
     const transfer = async () => {
-      addItem();
+      changeItems();
       writeFileSync(holding, "");
-      await post(0, "sync");
-      return until(
+      const { jobId } = await post(0, "sync");
+      const found = await until(
         () => {
           for (const [index, { pid }] of on.servers.entries()) {
             const held = join(hold, `held-transfer-${pid}`);
@@ -1968,55 +2042,113 @@ async function ownDisks(url, keep) {
         120_000,
         "No server came to put its copy in the shared folder.",
       );
+      const made = filesIn(disk(found.index)).find(
+        (path) => basename(path) === basename(found.file),
+      );
+      const [there, all] = [found.file, made].map((path) =>
+        path !== undefined && existsSync(path) ? statSync(path).size : 0,
+      );
+      check(there > 0 && there < all, `A copy held half way had ${there} of its ${all} bytes`);
+      return { ...found, jobId, there, all };
+    };
+    /** Ends the hold; the server suspended or killed in it does not see it go. */
+    const letTransfersGo = (held) => {
+      rmSync(holding);
+      rmSync(held);
     };
 
     // Suspended there past its lease as a member, not past its job's: it publishes once it wakes.
     const paused = await transfer();
     await on.signal(paused.index, "SIGSTOP");
-    rmSync(holding);
-    rmSync(paused.held);
+    letTransfersGo(paused.held);
     await sleep(15_000);
     check((await copy()).generation === generation, "A copy was published by no one's hand");
     await on.signal(paused.index, "SIGCONT");
     generation++;
     await published(generation, 120_000);
     check(
-      publishedBy(paused.index, generation),
+      publishedBy(paused.index, generation, paused.jobId),
       `Generation ${generation} was not published by server ${paused.index}, which had it`,
     );
     await whole(`After generation ${generation}`);
     lines.push(
-      `server ${paused.index} was suspended for 15 s as it put a copy in the shared folder; generation ${generation} was published by server ${publishedBy(paused.index, generation) ? paused.index : 1 - paused.index}`,
+      `server ${paused.index} was suspended for 15 s with ${paused.there} of a copy's ${paused.all} bytes in the shared folder; generation ${generation} was published by server ${publishedBy(paused.index, generation, paused.jobId) ? paused.index : 1 - paused.index}`,
+    );
+
+    // Suspended there past its job's lease: the other server is given the job and makes the copy
+    // again, slowly, and the first wakes meanwhile.
+    const late = await transfer();
+    const taker = 1 - late.index;
+    await on.signal(late.index, "SIGSTOP");
+    const lateAt = Date.now();
+    letTransfersGo(late.held);
+    standIn.options.delayMs = 500;
+    await until(
+      async () => {
+        const row = await job(late.jobId);
+        return row.status === "running" && row.locked_by.includes(`:${on.servers[taker].pid}:`);
+      },
+      240_000,
+      `Server ${taker} never took the sync over.`,
+    );
+    const tookOverAfter = Math.round((Date.now() - lateAt) / 1000);
+    const sentBefore = standIn.requests.length;
+    await until(
+      () => standIn.requests.length >= sentBefore + 3,
+      60_000,
+      `Server ${taker} read nothing.`,
+    );
+    const whileItReads = await copy();
+    await on.signal(late.index, "SIGCONT");
+    const saidLost = await until(
+      () => on.logOf(late.index).includes("another sync took it over"),
+      60_000,
+      "",
+    ).catch(() => false);
+    const [asItWoke, stillRuns] = [await copy(), await job(late.jobId)];
+    check(
+      saidLost &&
+        stillRuns.status === "running" &&
+        asItWoke.generation === generation &&
+        asItWoke.claim === whileItReads.claim,
+      `Server ${late.index}, awake while server ${taker} read: ${saidLost ? "said" : "DID NOT SAY"} that its sync was taken over, the job ${stillRuns.status}, generation ${asItWoke.generation}, the claim ${asItWoke.claim === whileItReads.claim ? "as it was" : "changed"}`,
+    );
+    standIn.options.delayMs = 0;
+    generation++;
+    const taken = await published(generation, 180_000);
+    check(
+      publishedBy(taker, generation, late.jobId) && typeof taken.last_run.note === "string",
+      `Generation ${generation} was not begun again by server ${taker}: ${JSON.stringify(taken.last_run)}`,
+    );
+    await whole(`After generation ${generation}`);
+    lines.push(
+      `server ${late.index} was suspended with ${late.there} of a copy's ${late.all} bytes in the shared folder; server ${taker} was given its job after ${tookOverAfter} s (load ${load()}); server ${late.index}, awake while server ${taker} read, published nothing; generation ${generation} was published by server ${taker} for the same job, which said: ${taken.last_run.note}`,
     );
 
     // Killed there: the other begins the copy again once the job's lease has run out.
     const killed = await transfer();
     await on.signal(killed.index, "SIGKILL");
     const killedAt = Date.now();
-    rmSync(holding);
-    rmSync(killed.held);
+    letTransfersGo(killed.held);
     check(existsSync(killed.file), "The killed server left no copy cut short");
     generation++;
     const again = await published(generation, 300_000);
     check(
-      publishedBy(1 - killed.index, generation) && typeof again.last_run.note === "string",
+      publishedBy(1 - killed.index, generation, killed.jobId) &&
+        typeof again.last_run.note === "string",
       `Generation ${generation} was not begun again by server ${1 - killed.index}: ${JSON.stringify(again.last_run)}`,
     );
     lines.push(
-      `server ${killed.index} was killed as it put a copy in the shared folder; generation ${generation} was published by server ${1 - killed.index} ${Math.round((Date.now() - killedAt) / 1000)} s later, which said: ${again.last_run.note}`,
+      `server ${killed.index} was killed with ${killed.there} of a copy's ${killed.all} bytes in the shared folder; generation ${generation} was published by server ${1 - killed.index} ${Math.round((Date.now() - killedAt) / 1000)} s later, which said: ${again.last_run.note}`,
     );
 
-    // Everything is made old, and a server on the killed one's disk tidies as it starts.
+    // Everything is made old, and each server tidies the shared folder and its own disk as it starts.
+    await on.signal(1 - killed.index, "SIGTERM");
     const shared = join(on.dir, "data", "synced", id);
-    const filesIn = (folder) =>
-      existsSync(folder)
-        ? readdirSync(folder, { recursive: true, withFileTypes: true })
-            .filter((entry) => entry.isFile())
-            .map((entry) => join(entry.parentPath, entry.name))
-        : [];
     const old = new Date(Date.now() - 3 * 60 * 60_000);
     for (const path of [shared, disk(0), disk(1)].flatMap(filesIn)) utimesSync(path, old, old);
-    await start(killed.index);
+    await start(0);
+    await start(1);
     await whole(`After generation ${generation}`);
     const { file, superseded } = await copy();
     const named = new Set(
@@ -2033,12 +2165,15 @@ async function ownDisks(url, keep) {
     await until(() => strays().length === 0, 60_000, "").catch(() => undefined);
     check(strays().length === 0, `Left behind: ${strays().join(", ")}`);
     const all = publications();
-    check(
-      all.size === generation && [...all.values()].every((names) => names.length === 1),
-      `Published: ${JSON.stringify([...all])}`,
-    );
+    const [generations, jobs] = [
+      new Set(all.map((each) => each.generation)),
+      new Set(all.map((each) => each.jobId)),
+    ];
+    const onceEach =
+      all.length === generation && generations.size === generation && jobs.size === generation;
+    check(onceEach, `Published: ${JSON.stringify(all)}`);
     lines.push(
-      `${all.size} generations, each published ${[...all.values()].every((names) => names.length === 1) ? "once" : `as ${JSON.stringify([...all])}`}; ${await counted(0)} work items, distinct, and added meanwhile on server 0, ${await counted(1)} on server 1 (the service has ${organization.items.size}, ${added} added); ${strays().length} files left that nothing names`,
+      `${generations.size} generations by ${jobs.size} jobs, ${onceEach ? "each published once, one a job" : `published as ${JSON.stringify(all)}`}; the service's ${organization.items.size} work items on server 0 (${await copiedItems(0)}) and server 1 (${await copiedItems(1)}), as the service has them (${servedItems()}); ${strays().length} files left that nothing names`,
     );
     return { ok: failures.length === 0, lines: [...lines, ...failures.map((each) => `  ${each}`)] };
   } finally {

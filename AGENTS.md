@@ -184,7 +184,8 @@ These hold on every screen; each was a real defect found in review.
   taken over from a server suspended just before publishing, and from one
   suspended after publishing, before reading the copy's tables, copies
   made on each server's own disk while one is suspended between passes and
-  suspended or killed as it puts a finished one in the shared folder, and a
+  suspended, within its job's lease and past it, or killed as it puts a
+  finished one in the shared folder, and a
   question over two data sources whose server is stopped while an input
   runs (another takes it over) and while it combines, a server with a
   1 GB heap answering sixteen wide results at once, a statement sent

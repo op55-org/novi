@@ -1121,6 +1121,7 @@ async function syncHeld(
   await services.connections.invalidate(datasourceId);
   services.logger.info("Published a synced source's copy.", {
     datasourceId,
+    jobId: options.jobId,
     generation,
     rowCount: end.rows,
     requests: ours.requests + requests,

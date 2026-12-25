@@ -2168,7 +2168,8 @@ asks its questions there.
   that read the last of the service in the second half of its time leaves
   finishing to the next. Each server tidies its own folder by the rules
   below. `pnpm several-servers` (`own-disks`) suspends a server between two
-  passes, and suspends and kills one as it copies a finished file over.
+  passes, and as it copies a finished file over, for less and for more than
+  its job's lease, and kills one there.
 - **The run that has the job decides.** A job whose lease ran out is given
   to another run, which takes the copy's claim a moment later; the run
   before notices only at its next renewal. So a sync that takes the claim,
