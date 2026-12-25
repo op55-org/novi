@@ -59,6 +59,17 @@ the screen they belong to.
 
 - A new question starts from its data: pick a table to see its rows. Tables
   used recently are listed first.
+- A very large table opens on its recent rows: "where Created at is in the
+  previous 30 days and today". It is an ordinary filter. Click it to choose
+  another period, or remove it to ask about every date, which can take a
+  while.
+- When nothing is that recent, the answer says so ("No rows from the
+  previous 30 days and today") and **Show all dates** removes the filter.
+- The period moves with the calendar: a question saved with it always reads
+  the latest days. Questions already saved and cards on dashboards are never
+  given one.
+- When Novi cannot read how a table opens, it says so and offers **Retry**.
+  It does not read the whole table instead.
 - Saved questions can be found, shared, and added to dashboards.
 - **View the SQL** shows the statement a question sends to its data source.
   Values are sent apart from the text, as parameters, never written into it.
@@ -218,6 +229,19 @@ fields mean, and tidy away what nobody needs. Sync never overwrites what an
 administrator changes: a changed value is marked *Edited*, and *Put back*
 returns it to what sync found. Every change can be undone from the message
 that confirms it.
+
+**Main time.** The date that says when a row of a table is from: when an
+order was placed, when an event happened. A
+[large table](#settings) opens on a recent period of it.
+
+| Choice | Means |
+| --- | --- |
+| From the database | The date the database keeps the table by, where it says so. It follows the database at each sync. Where the database names none, the control reads *None*: choose a field yourself. |
+| None | The table always opens whole, whatever a later sync finds. |
+| A field | That date or date and time, whatever a later sync finds. Prefer one the database partitions, sorts or indexes the table by: recent rows are then quick to find. |
+
+A hidden field is not used as a main time, and a hidden table never opens
+on a period.
 
 **Hiding does not restrict access.** Hiding tidies what people see; it does
 not protect data. Hidden tables are left out of Browse data and the
@@ -523,6 +547,18 @@ sampled yet is sampled after the next sync, if sampling is on.
   kept, 90 days unless changed; **Keep everything** keeps them all.
 - **Audit trail kept (days)**: how far back Activity goes, at least 30
   days and 730 unless changed; **Keep everything** keeps all of it.
+- **Rows of a large table**: from how many rows a table with a
+  [main time](#data-model) opens on a recent period, 10 million unless
+  changed; or no table is large. Novi goes by the database's own estimate
+  and never counts. A table whose database gives none opens whole. Only
+  administrators can read this number.
+- **A large table opens on the previous** 30 days and today, unless
+  changed: up to 10,000 days, 5,200 weeks, 1,200 months, 400 quarters or
+  100 years.
+- People who may see only some of a table's rows get the recent period too
+  if they may build questions on it. They are not told how many rows it
+  has, but can tell that it is large. Choose **None** as its main time to
+  keep that from them.
 - If someone else changed the settings since the page was opened, saving
   is refused and asks, as a person's page does.
 
