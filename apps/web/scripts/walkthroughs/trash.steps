@@ -120,7 +120,7 @@
   # While they are being removed the dialog takes no other choice: not by pointer, not by keyboard.
   delay=**/api/v1/users/*/remove=2500
   click=role=alertdialog >> role=button[name="Remove for good"]
-  expect=role=alertdialog >> role=button[name="Remove for good"][disabled]
+  expect=css=[role="alertdialog"] button[aria-busy="true"]
   eval=(() => { const radio = [...document.querySelectorAll('[role="alertdialog"] input[type="radio"]')].find((each) => !each.checked); const label = radio.closest("label"); const { left, top, width, height } = label.getBoundingClientRect(); const hit = document.elementFromPoint(left + width / 2, top + height / 2); if (label.contains(hit)) throw new Error("The other choice takes a press."); const before = document.activeElement; radio.focus(); if (document.activeElement !== before) throw new Error("The other choice takes the focus."); })()
   shot=12-being-removed
   expect=text=Removed Lea Leaving ${TRASH_RUN} for good

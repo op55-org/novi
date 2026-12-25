@@ -135,7 +135,10 @@ const TABLES: Readonly<Record<string, Declared>> = {
   memberships: readable(nothing("origin")),
   provided_attributes: readable(nothing("name")),
   public_links: hiding(
-    { digest: "the random part of its address" },
+    {
+      digest: "the random part of its address",
+      copy: "in it, what it shows and each one's columns",
+    },
     {
       ...nothing("digest label publication_id ends last_used"),
       maker_id: OF_A_PERSON,

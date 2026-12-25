@@ -13,6 +13,8 @@
 
 const ROOT = "00000000-0000-7000-8000-000000000010";
 const PASSWORD = "walkthrough-leaving";
+/** How long the sample data's tables may take to be read, in milliseconds. */
+const SAMPLE_MS = 30_000;
 
 function parseArgs(argv) {
   const options = { base: null };
@@ -59,8 +61,15 @@ async function main() {
   await admin("POST", "auth/sign-in", { email, password });
   const run = crypto.randomUUID().slice(0, 6);
 
-  const sources = (await admin("GET", "datasources")).datasources;
-  const sample = sources.find((source) => source.name === "Sample data");
+  // On a new installation its tables are still being read.
+  const until = Date.now() + SAMPLE_MS;
+  const readSample = async () =>
+    (await admin("GET", "datasources")).datasources.find((source) => source.name === "Sample data");
+  let sample = await readSample();
+  while (sample && sample.sync.status !== "ok" && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    sample = await readSample();
+  }
   if (!sample) throw new Error("There is no sample data: start on a new data directory.");
   const orders = {
     type: "structured",
