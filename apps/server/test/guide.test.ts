@@ -6,6 +6,7 @@ import {
   collectionRoutes,
   type DataGrant,
   dashboardRoutes,
+  datasourceRoutes,
   type Expr,
   lit,
   newId,
@@ -257,11 +258,19 @@ describe("admin/permissions.md, Data", () => {
         return file.status === 200;
       },
       filter: async () => {
-        const listed = await regional.ok(runRoutes.parameterValues, {
+        const listed = await regional.call(runRoutes.parameterValues, {
           params: { id: filtered, parameterId: "channel" },
           body: {},
         });
-        return listed.values.length > 0;
+        if (listed.status !== 200) return false;
+        const all = resultRows(
+          await runResult(admin, runRoutes.adHoc, { body: { query: countBy("orders", "channel") } }),
+        );
+        const values = (listed.body as { values: { value: unknown }[] }).values;
+        expect(values.map(({ value }) => value).sort()).toEqual(
+          all.map(({ channel }) => channel).sort(),
+        );
+        return true;
       },
       own: () => adHoc(countBy("orders", "channel")),
       values: async () => {
@@ -452,7 +461,10 @@ describe("admin/settings.md, which zone a question is counted in", () => {
       return (await runResult(admin, runRoutes.adHoc, { body: { query } })).timeZone;
     };
     expect(await zoneOf()).toBe("Europe/Vienna");
-    await changeSource(admin, world.ids.source, { timeZone: "America/New_York" });
+    const { settingsVersion } = await admin.ok(datasourceRoutes.get, {
+      params: { id: world.ids.source },
+    });
+    await changeSource(admin, world.ids.source, { settingsVersion, timeZone: "America/New_York" });
     expect(await zoneOf()).toBe("America/New_York");
     expect(await zoneOf("Asia/Tokyo")).toBe("Asia/Tokyo");
   });
