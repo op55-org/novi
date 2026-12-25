@@ -265,41 +265,49 @@ describe("PostgreSQL mode", () => {
       maxBytes: 64 * 1024 * 1024,
       codecBytes: 64 * 1024 * 1024,
     });
-    const result = {
-      collected: {
-        columns: [
-          {
-            name: "n",
-            databaseType: "float8",
-            baseType: "float" as const,
-            encoding: "f64" as const,
-            data: [1.5, Number.NaN, null],
-          },
-        ],
-        rowCount: 3,
-        truncated: false,
-        bytes: 16,
-      },
-      durationMs: 3,
-      computedAt: novi.services.clock.now().getTime(),
-    } as CachedResult;
+    const holding = (data: (number | null)[]) =>
+      ({
+        collected: {
+          columns: [
+            {
+              name: "n",
+              databaseType: "float8",
+              baseType: "float" as const,
+              encoding: "f64" as const,
+              data,
+            },
+          ],
+          rowCount: data.length,
+          truncated: false,
+          bytes: 16,
+        },
+        durationMs: 3,
+        computedAt: novi.services.clock.now().getTime(),
+      }) as CachedResult;
+    const result = holding([1.5, -0.25, null]);
     const [versions] = rowsOf(
       await database.db.execute(
         sql`select settings_version, metadata_generation from data_sources where id = ${source.id}`,
       ),
     );
-    const written = await reader.write("a key", result, {
+    const meta = {
       datasourceId: source.id,
       settingsVersion: Number(versions?.settings_version),
       metadataGeneration: Number(versions?.metadata_generation),
       expiresAt: novi.services.clock.now().getTime() + 60_000,
       spread: 1,
-      kind: "cache",
-    });
+      kind: "cache" as const,
+    };
+    const written = await reader.write("a key", result, meta);
     expect(written).not.toBeNull();
     const found = await reader.find("a key", novi.services.clock.now().getTime());
     expect(found?.id).toBe(written?.id);
     expect(await reader.read(found as StoredEntry)).toEqual(result);
+    // One that holds a number no result may is a miss, and is not kept for the next reader.
+    await reader.write("another key", holding([1.5, Number.NaN, null]), meta);
+    const refused = await reader.find("another key", novi.services.clock.now().getTime());
+    expect(await reader.read(refused as StoredEntry)).toBeNull();
+    expect(await reader.find("another key", novi.services.clock.now().getTime())).toBeNull();
     // Nothing stored tells the statement or its values.
     const stored = rowsOf(await database.db.execute(sql`select key from stored_results`));
     expect(JSON.stringify(stored)).not.toContain("kept");
