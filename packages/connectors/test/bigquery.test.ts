@@ -33,6 +33,7 @@ import {
   type Answer,
   BigqueryStandIn,
   type Instead,
+  type Json,
   type JsonObject,
   refusalBody,
   type Seen,
@@ -2915,8 +2916,8 @@ describe("listing tables", () => {
     };
     const connection = await connect();
     const isTable = (seen: Seen) => seen.path.endsWith("/tables/t2");
-    const [good] = id as unknown as JsonObject[];
-    const fields = (...given: JsonObject[string][]) => ({ schema: { fields: given } });
+    const good: JsonObject = { name: "id", type: "INTEGER" };
+    const fields = (...given: Json[]): JsonObject => ({ schema: { fields: given } });
     const reads = "BigQuery describes this table in a way Novi cannot read.";
     const wrong: [string, JsonObject | Instead, string][] = [
       ["a field with no name", fields(good, { type: "STRING" }), reads],
