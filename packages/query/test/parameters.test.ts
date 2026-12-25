@@ -4,6 +4,7 @@ import type {
   ParameterValue,
   ParameterValues,
   StructuredQuery,
+  TemplateTag,
 } from "@novi/core";
 import { call, col, custom, lit, PARAMETER_COMPARISONS, PARAMETER_OPERATORS } from "@novi/core";
 import { describe, expect, it } from "vitest";
@@ -19,6 +20,7 @@ import {
   resolve,
   resolveRelativeTimes,
   reviewValuesError,
+  tagMismatch,
   valueWords,
   visitorMayAsk,
 } from "../src/index.ts";
@@ -527,6 +529,84 @@ describe("applyParameters", () => {
     expect(
       applyParameters(query, [{ parameter: matching, target }], { p1: "Paid" }).tagValues,
     ).toEqual({ status: "Paid" });
+  });
+
+  describe("a filter's values and what a SQL variable takes", () => {
+    const tag = (extra: Partial<TemplateTag>): TemplateTag => ({
+      name: "status",
+      kind: "field-filter",
+      type: "text",
+      field: { schema: "public", table: "orders", column: "status" },
+      ...extra,
+    });
+    it.each<[string, Partial<Parameter>, Partial<TemplateTag>, ReturnType<typeof tagMismatch>]>([
+      ["one of each", { type: "text" }, {}, null],
+      ["another type", { type: "number" }, {}, "type"],
+      ["another comparison", { type: "text", operator: "not-equals" }, {}, "comparison"],
+      [
+        "several patterns for one",
+        { type: "text", operator: "contains", multiple: true },
+        { operator: "contains" },
+        "count",
+      ],
+      [
+        "one for several",
+        { type: "text", operator: "contains" },
+        { operator: "contains", multiple: true },
+        null,
+      ],
+      [
+        "several under a comparison of one, which says nothing",
+        { type: "number", operator: "greater-than", multiple: true },
+        { type: "number", operator: "greater-than" },
+        null,
+      ],
+      [
+        "both ends",
+        { type: "number", operator: "between" },
+        { type: "number", operator: "between" },
+        null,
+      ],
+      [
+        "both ends for one value",
+        { type: "number", operator: "between" },
+        { type: "number", kind: "value" },
+        "count",
+      ],
+      [
+        "any comparison for a value",
+        { type: "text", operator: "contains" },
+        { kind: "value" },
+        null,
+      ],
+      ["several values for one", { type: "text", multiple: true }, { kind: "value" }, "count"],
+      [
+        "several values for several",
+        { type: "text", multiple: true },
+        { kind: "value", multiple: true },
+        null,
+      ],
+      [
+        "a period under either name",
+        { type: "date-range", operator: "equals" },
+        { type: "date-range", operator: "between" },
+        null,
+      ],
+    ])("%s", (_name, filter, variable, mismatch) => {
+      expect(tagMismatch(parameter({ type: "text", ...filter }), tag(variable))).toBe(mismatch);
+    });
+
+    it("gives a variable that takes one a single value of a filter that takes several", () => {
+      const filter = parameter({ type: "text", operator: "contains", multiple: true });
+      const query = { ...native, tags: [tag({ operator: "contains" })] };
+      const target = { type: "tag" as const, name: "status" };
+      const apply = (value: string[]) =>
+        applyParameters(query, [{ parameter: filter, target }], { p1: value });
+      expect(apply(["pai"])).toMatchObject({ diagnostics: [], tagValues: { status: ["pai"] } });
+      expect(apply(["pai", "pend"]).diagnostics.map((d) => d.message)).toEqual([
+        expect.stringMatching(/takes one value of the filter “Filter”/),
+      ]);
+    });
   });
 
   it("refuses wiring to a target the query does not have", () => {

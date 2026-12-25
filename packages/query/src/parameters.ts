@@ -109,13 +109,45 @@ export interface ParameterWiring {
   target: ParameterTarget;
 }
 
-/** SQL value tags only receive a value. A field filter also supplies the comparison. */
-export function tagFits(parameter: ParameterKind, tag: TemplateTag): boolean {
-  if (parameter.type !== tag.type) return false;
-  if (tag.kind !== "field-filter") return true;
-  const comparison = (p: ParameterKind) =>
-    p.type === "date-range" && p.operator === "equals" ? "between" : parameterOperator(p);
-  return comparison(parameter) === comparison(tag);
+/** What a SQL variable takes: one that is a value has no comparison, and takes as many as it says. */
+const tagKind = ({ kind, type, operator, multiple }: TemplateTag): ParameterKind =>
+  kind === "field-filter" ? { type, operator, multiple } : { type, multiple };
+
+/**
+ * How a filter and a SQL variable disagree; null when the filter can be
+ * wired to it. A variable takes values of its type alone. A field filter
+ * compares by itself, so the comparison is one both make (a period's two
+ * names are one). Neither takes more values than it says, and a filter that
+ * may ask for more does not fit.
+ */
+export function tagMismatch(
+  parameter: ParameterKind,
+  tag: TemplateTag,
+): "type" | "comparison" | "count" | null {
+  if (parameter.type !== tag.type) return "type";
+  if (tag.kind === "field-filter" && parameter.type !== "date-range") {
+    if (parameterOperator(parameter) !== parameterOperator(tag)) return "comparison";
+  }
+  return parameterLimit(parameter) > parameterLimit(tagKind(tag)) ? "count" : null;
+}
+
+/**
+ * Why a run cannot give a SQL variable a filter's value, for whoever reads
+ * the card; null when it can. Without a value nothing is compared. A filter
+ * that may ask for several, wired before to a variable that takes one,
+ * still gives it one.
+ */
+function valueRefusal(parameter: Parameter, tag: TemplateTag, value: ParameterValue) {
+  const mismatch = hasValue(value) ? tagMismatch(parameter, tag) : null;
+  if (mismatch === null) return null;
+  const mend = "or ask the dashboard's owner to mend it.";
+  if (mismatch !== "count") {
+    return `The filter “${parameter.name}” does not fit this card, so the card did not run. Clear the filter to see the card, ${mend}`;
+  }
+  const given = Array.isArray(value) ? value.filter((item) => hasValue(item)).length : 1;
+  return given <= parameterLimit(tagKind(tag))
+    ? null
+    : `This card takes one value of the filter “${parameter.name}”, so it did not run. Choose one to see the card, ${mend}`;
 }
 
 /**
@@ -182,8 +214,9 @@ export interface AppliedParameters {
  * A required parameter left without a value, and a wiring to a step,
  * column kind, or tag the query does not have, are diagnostics: a filter
  * that was asked for is never dropped silently. So is a value for a SQL
- * variable that compares otherwise (`tagFits`): the SQL's own comparison
- * never answers under the filter's name.
+ * variable that compares otherwise, or more of them than it takes
+ * (`tagMismatch`): the SQL's own comparison never answers under the
+ * filter's name.
  */
 export function applyParameters(
   query: Query,
@@ -227,14 +260,9 @@ export function applyParameters(
         );
         continue;
       }
-      // Without a value nothing is compared, so only a value meets a comparison that is not its own.
-      if (hasValue(value) && !tagFits(parameter, tag)) {
-        diagnostics.push(
-          problem(
-            path,
-            `The filter “${parameter.name}” does not fit this card, so the card did not run. Clear the filter to see the card, or ask the dashboard's owner to mend it.`,
-          ),
-        );
+      const refused = valueRefusal(parameter, tag, value);
+      if (refused !== null) {
+        diagnostics.push(problem(path, refused));
         continue;
       }
       if (given || parameter.default !== undefined) tagValues[target.name] = value;

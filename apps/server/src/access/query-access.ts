@@ -13,7 +13,7 @@ import {
   filterTargets,
   outputColumns,
   parameterFits,
-  tagFits,
+  tagMismatch,
   withFilterTargets,
 } from "@novi/query";
 import type { Executor } from "../db/database.ts";
@@ -155,13 +155,18 @@ export async function authorizeWire(
       query.type === "native" ? query.tags.find((t) => t.name === target.name) : undefined;
     if (!tag)
       throw refuse(`${named} is wired to {{${target.name}}}, which the card's SQL does not have.`);
-    if (tag.type !== parameter.type) {
-      throw refuse(
-        `${named} takes ${TAKES[parameter.type]}, and {{${tag.name}}} takes ${TAKES[tag.type]}.`,
-      );
+    switch (tagMismatch(parameter, tag)) {
+      case "type":
+        throw refuse(
+          `${named} takes ${TAKES[parameter.type]}, and {{${tag.name}}} takes ${TAKES[tag.type]}.`,
+        );
+      case "comparison":
+        throw refuse(`Choose the same comparison for ${named} and {{${tag.name}}}.`);
+      case "count":
+        throw refuse(
+          `${named} can ask for more than one value, and {{${tag.name}}} takes one. Let the filter take one, or {{${tag.name}}} several.`,
+        );
     }
-    if (!tagFits(parameter, tag))
-      throw refuse(`Choose the same comparison for ${named} and {{${tag.name}}}.`);
     return authorizeWired(services, checker, query, parameter);
   }
   const stage = query.type === "structured" ? query.stages[target.stage] : undefined;

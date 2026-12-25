@@ -15,7 +15,7 @@ import {
   sameColumnAcross,
   sameExpr,
   sameField,
-  tagFits,
+  tagMismatch,
 } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
@@ -57,7 +57,7 @@ export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {
 /**
  * The targets a filter can be wired to on a card's question: the
  * columns `filterTargets` offers for a structured question (by step), or
- * the SQL variables it fits (`tagFits`) for one written in SQL. A field filter
+ * the SQL variables it fits (`tagMismatch`) for one written in SQL. A field filter
  * names its field, so a filter on that field wires to it as it does to
  * the field's column on a built question.
  */
@@ -69,7 +69,7 @@ export function targetsFor(
   const query = question.query;
   if (query.type === "native") {
     return query.tags
-      .filter((tag) => tagFits(parameter, tag))
+      .filter((tag) => tagMismatch(parameter, tag) === null)
       .map((tag): TargetChoice => {
         const field = tag.kind === "field-filter" ? tag.field : undefined;
         return {
