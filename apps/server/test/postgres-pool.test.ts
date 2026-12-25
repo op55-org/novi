@@ -18,6 +18,8 @@ let socket: PGLiteSocketServer;
 let relay: Server;
 let database: DatabaseHandle;
 const held = new Set<Socket>();
+/** A statement the database goes away at: its connection is cut as the statement arrives. */
+let cutAt: string | null = null;
 const logger = memoryLogger();
 
 beforeAll(async () => {
@@ -28,7 +30,11 @@ beforeAll(async () => {
   relay = createServer((client) => {
     const upstream = connect(Number(port), host);
     held.add(client);
-    client.pipe(upstream);
+    client.on("data", (bytes) => {
+      if (cutAt !== null && bytes.includes(cutAt)) client.resetAndDestroy();
+      else upstream.write(bytes);
+    });
+    client.on("end", () => upstream.end());
     upstream.pipe(client);
     client.on("error", () => {});
     upstream.on("error", () => {});
@@ -67,5 +73,20 @@ describe("the pool of connections to the application database", () => {
     // What the line says of the error is its code, never its text.
     expect(JSON.stringify(logger.lines)).not.toContain("stack");
     expect(rowsOf(await database.db.execute(sql`select 2 as two`))).toEqual([{ two: 2 }]);
+  });
+
+  it("has the place back of a connection lost as a transaction begins on it", async () => {
+    let worked = false;
+    cutAt = "begin";
+    const lost = await database.db
+      .transaction(async () => {
+        worked = true;
+      })
+      .catch((error: unknown) => error);
+    cutAt = null;
+    expect({ failed: lost instanceof Error, worked }).toEqual({ failed: true, worked: false });
+    // The pool holds one connection: a place never given back would leave this waiting for it,
+    // and the pool's end after it.
+    expect(rowsOf(await database.db.execute(sql`select 3 as three`))).toEqual([{ three: 3 }]);
   });
 });
