@@ -86,6 +86,23 @@ describe("a sync the server will continue", () => {
   }, 10_000);
 });
 
+describe("a sync that finished", () => {
+  it("says of which tables it could not read the values, after how many it has", async () => {
+    const api = new FakeNovi();
+    const untyped =
+      "Novi could not read the values of some columns of “visits”, which tell their types. Those columns keep the type they had, or the one the database declares.";
+    const source = savedSource(engine("postgres"), {
+      tableCount: 12,
+      sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: untyped, progress: null },
+    });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    expect(await screen.findByText(/^Synced/)).toBeTruthy();
+    expect(screen.getByText(`12 tables. ${untyped}`)).toBeTruthy();
+    expect(screen.queryByText(/failed|did not finish/)).toBeNull();
+  });
+});
+
 describe("the schemas a source syncs", () => {
   it("are all of them unless some are chosen, under Advanced options, and say so where tables are counted", async () => {
     const user = userEvent.setup();
