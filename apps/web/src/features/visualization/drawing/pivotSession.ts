@@ -65,8 +65,7 @@ export function pivotSession(
     const { error } = model.status;
     const { view } = latest.current;
     if (error instanceof PivotHeadingMismatch) view?.lost(axes, result.runId);
-    if (error instanceof ReadingTooLarge)
-      view?.tooLarge(axes, result.runId, error.message, !!model.query.pivot.sort?.length);
+    if (error instanceof ReadingTooLarge) view?.tooLarge(axes, result.runId, error.message);
     if (telling !== undefined || drew === result.runId) return;
     // The grid asks for its next block after its listeners hear of this one.
     telling = setTimeout(() => {

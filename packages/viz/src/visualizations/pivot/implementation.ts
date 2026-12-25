@@ -2,9 +2,14 @@ import { NoviError, type ResultSet, VIEW_PIVOT_MEASURES, viewSorts } from "@novi
 import { displayOf } from "herceg/fields";
 import { requireColumn } from "../../charts/common.ts";
 import { columnNamed, isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
-import type { PivotDrawing, VisualizationImplementation } from "../../contracts.ts";
+import type {
+  BuildInput,
+  GridDrawing,
+  PivotDrawing,
+  VisualizationImplementation,
+} from "../../contracts.ts";
 import { fieldKind, missingText } from "../../fields.ts";
-import { columnWidth } from "../../grid.ts";
+import { columnWidth, pivotTooWide } from "../../grid.ts";
 import { IssueList } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -16,6 +21,7 @@ import {
 import { statsOf } from "../../stats.ts";
 import { EMPTY, type HercegTable, isEmptyKey } from "../../table.ts";
 import { wordsOf } from "../../words.ts";
+import { implementation as plainTable } from "../table/implementation.ts";
 
 /**
  * The pivot table: one grouping down, another across, and measures in the
@@ -142,8 +148,20 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
       apart.push({ column: name, several: say("Several values") });
       issues.add("shared", name, rowsHoldingSeveral(table, rows.name, pivot.name, name));
     }
+    const measures = settings.measures.map((name) => {
+      const column = columnNamed(result.columns, name);
+      return {
+        column: name,
+        title: columnTitle(result.columns, settings.columns, name),
+        ...(column !== undefined ? { width: columnWidth(column) } : {}),
+      };
+    });
+    const { totals } = settings;
     return {
       kind: "pivot",
+      ...(pivotTooWide({ pivot: pivot.name, measures, totals }, table)
+        ? { held: heldRows(input) }
+        : {}),
       ...(result.truncated
         ? {
             reading: {
@@ -161,17 +179,10 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
         : {}),
       rows: rows.name,
       pivot: pivot.name,
-      measures: settings.measures.map((name) => {
-        const column = columnNamed(result.columns, name);
-        return {
-          column: name,
-          title: columnTitle(result.columns, settings.columns, name),
-          ...(column !== undefined ? { width: columnWidth(column) } : {}),
-        };
-      }),
+      measures,
       rowsWidth: columnWidth(rows),
       ...(apart.length > 0 ? { apart } : {}),
-      totals: settings.totals,
+      totals,
       fields: named,
       timeZone: result.timeZone,
       locale: context.locale,
@@ -180,6 +191,33 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
     };
   },
 };
+
+/**
+ * The rows of an answer too wide for a pivot, as a plain table of every
+ * column under the titles and formats set for it. It does not read on:
+ * the pivot does, where it can.
+ */
+function heldRows(input: BuildInput<PivotSettings>): GridDrawing {
+  const { result, settings, context } = input;
+  const { reading: _reading, ...table } = plainTable.build({
+    ...input,
+    settings: {
+      ...settings,
+      order: result.columns.map((column) => column.name),
+      hidden: [],
+      widths: {},
+      bars: [],
+      totals: false,
+      groupBy: [],
+    },
+  }) as GridDrawing;
+  const source =
+    settings.measures.length > 1
+      ? "Too many columns for a pivot, so its rows are shown as a table. Choose fewer values or filter “{column}”."
+      : "Too many columns for a pivot, so its rows are shown as a table. Filter “{column}”.";
+  const column = columnTitle(result.columns, settings.columns, settings.pivot ?? "");
+  return { ...table, instead: { source, text: wordsOf(context)(source, { column }) } };
+}
 
 /**
  * A pivot orders its own groups. Limits on the answer itself still apply,
