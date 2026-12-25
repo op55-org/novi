@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 import {
   type Connection,
+  createConnectContext,
   type Driver,
   type IntrospectedTable,
   queryFailed,
@@ -24,6 +25,7 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { connectDriver } from "../src/datasources/driver-words.ts";
 import { agentUsage, fields, jobs, queryExecutions, rateLimits, tables } from "../src/db/schema.ts";
 import {
   builtinEngines,
@@ -209,7 +211,7 @@ const speakingKind = ({ id, displayName, limits }: SyncedKind): SyncedKind => ({
     return {
       async test() {
         speaks("test");
-        return { version: `1.0 (${words})` };
+        return { version: `1.0 (${SESSION})` };
       },
       async tables() {
         speaks("list");
@@ -449,6 +451,23 @@ describe("a driver that quotes its source's secrets", () => {
       expect(Object.values(told)).not.toContain(PASSWORD);
       expect(told.code).toBe("code" in error ? "EPROTO" : undefined);
     }
+  });
+
+  it("tells a person who waits, and names a statement, without them", async () => {
+    const [engine] = databases;
+    if (engine === undefined) throw new Error("No engine is listed.");
+    const waits: (string | undefined)[] = [];
+    const connection = await connectDriver(speaking(engine), settings("h"), {
+      ...createConnectContext(),
+      waitingForEngine: (_run, message) => waits.push(message),
+    });
+    const { engineId } = await connection.run(
+      { kind: "sql", text: "select 1", params: [] },
+      { runId: "run", signal: new AbortController().signal, timeoutMs: 1_000 },
+    );
+    expect(waits).toEqual([expect.stringMatching(/^Waiting: no entry for \[hidden\], /)]);
+    expect(engineId).toMatch(/^no entry for \[hidden\], /);
+    holdsNone([waits, engineId], "what a wait and a statement's name say");
   });
 
   it("is every kind of source that has a secret", () => {
