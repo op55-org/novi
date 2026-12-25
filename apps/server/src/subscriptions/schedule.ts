@@ -317,10 +317,15 @@ export interface Unsent {
   problem?: string;
   late?: boolean;
   timeout?: boolean;
+  /** Its server was lost for good. Only the receipts say how far it had come. */
+  abandoned?: boolean;
 }
 
 /** The reasons that are counted by reader. */
-export type UnsentCount = Exclude<keyof Unsent, "tooMany" | "problem" | "late" | "timeout">;
+export type UnsentCount = Exclude<
+  keyof Unsent,
+  "tooMany" | "problem" | "late" | "timeout" | "abandoned"
+>;
 
 /** A sending with nobody left out yet. */
 export const nothingUnsent = (): Unsent => ({
@@ -385,9 +390,11 @@ export async function finishSending(
   const counted = receipts.length + denied + stopped + unconfirmed + unread + changed + busy;
   const total = Math.max(sending.recipients, counted);
   const left = total - counted;
-  const { late, timeout } = unsent;
+  const { late, timeout, abandoned } = unsent;
+  // Sending again repeats every copy that went, and may repeat one nobody could confirm.
+  const repeats = delivered + unknown > 0;
   // It ended before the readers were counted, which is not that there were none.
-  const uncounted = !total && (ending !== "finished" || !!problem || !!timeout);
+  const uncounted = !total && (ending !== "finished" || !!problem || !!timeout || !!abandoned);
   const empty = stopped + unconfirmed === total && !problem && !tooMany && !late && !uncounted;
   const whole = total > 0 && delivered === total;
   const summarize = () => {
@@ -414,14 +421,13 @@ export async function finishSending(
       : busy
         ? "Novi was too busy to prepare every copy."
         : null,
-    // Sending again repeats every copy that went.
     changed || busy
-      ? delivered || unknown
+      ? repeats
         ? "The next report goes at its usual time."
         : "Choose Send now to try again."
       : null,
     unknown ? "A message may have arrived without confirmation." : null,
-    !delivered && (refused || problem)
+    !delivered && (refused || problem || (abandoned && !unknown))
       ? "Delivery failed. Ask an administrator to check delivery."
       : null,
     limit,
@@ -446,6 +452,12 @@ export async function finishSending(
         : `${left} could not be sent in time.`
       : null,
     problem,
+    // With nobody left there is nothing to add to the counts.
+    abandoned && !repeats
+      ? "Sending stopped before it finished. Try again."
+      : abandoned && left && !tooMany
+        ? `Sending stopped before it finished. ${left} not sent.`
+        : null,
     ending === "changed" ? "Changed while sending." : ending === "stopped" ? "Stopped." : null,
   ]);
   const actor = { subject: { type: "user" as const, userId: requestedBy }, request: null };
@@ -479,7 +491,7 @@ export async function finishSending(
   if (!row) return;
   const now = services.clock.now();
   await advance(services, db, row, now);
-  const fault = failed || unknown || problem || timeout || tooMany;
+  const fault = failed || unknown || problem || timeout || tooMany || abandoned;
   // A sending that ended early, or met only changes and contention, says nothing of the next one.
   const failures =
     ending !== "finished" || late || (!delivered && !fault && (changed || busy))
@@ -528,10 +540,7 @@ export async function dueSubscriptions(services: Services) {
     .where(or(isNull(jobs.id), eq(jobs.status, "failed"), eq(jobs.status, "done")));
   for (const { id } of abandoned)
     await transaction(db, (tx) =>
-      finishSending(services, tx, id, {
-        ...nothingUnsent(),
-        problem: "Sending stopped before it finished. Try again.",
-      }),
+      finishSending(services, tx, id, { ...nothingUnsent(), abandoned: true }),
     );
   const rows = await db
     .select({ id: subscriptions.id })

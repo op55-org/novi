@@ -6187,6 +6187,8 @@ A sending has its own row for the original requester, item, due time and first
 start. At completion the worker consumes that row and records Activity
 in one transaction, settling any crossed due time under the schedule
 lock. The sweep also settles abandoned sendings after the final attempt.
+Only their receipts say how far they came, and trying again is advised only
+when no copy went or may have gone.
 Receipts survive schedule deletion, which invalidates their stop links.
 
 Novi derives the unsubscribe secret from the delivery id and the
