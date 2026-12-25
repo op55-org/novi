@@ -43,10 +43,14 @@ export function previousColumns(stored: StoredColumns): QueryColumn[] {
   return stored.version === 1 ? [] : stored.columns;
 }
 
+/** Whether the columns are those of a query before this one, waiting for a run to tell which survived. */
+export function awaitsRun(stored: StoredColumns): boolean {
+  return !Array.isArray(stored) && (stored.version === 1 || stored.pending);
+}
+
 /** Raw layout of the current revision. Readers use availableColumns to enforce reservations. */
 export function currentLayout(stored: StoredColumns): QueryColumn[] {
-  if (!Array.isArray(stored) && stored.version !== 1 && stored.pending) return [];
-  return previousColumns(stored);
+  return awaitsRun(stored) ? [] : previousColumns(stored);
 }
 
 /** Read both forms of saved digests, including on questions awaiting a first run after an edit. */
@@ -65,7 +69,7 @@ export function reservations(stored: StoredColumns): Reservations {
  */
 export function plainForm(stored: StoredColumns) {
   const { generation, retiredNames } = reservations(stored);
-  const pending = !Array.isArray(stored) && (stored.version === 1 || stored.pending);
+  const pending = awaitsRun(stored);
   const [first, ...rest] = previousColumns(stored);
   const columns: QueryColumn[] = [];
   if (first) {

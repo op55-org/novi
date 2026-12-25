@@ -1067,8 +1067,10 @@ or its position matters and the layout or SQL changes. A name that
 comes back gets a fresh key even if the same output survived. A SQL
 edit hides the columns until the next run, keeping candidates for
 single names privately. On a move or restore across sources, the
-issuing dialect determines which old outputs relied on position.
-Uncertain positions end with the move. The question carries
+issuing dialect determines which old outputs relied on position. The
+names that wait for the run were single by its rules, and stay so
+whatever the next dialect folds together, which is asked of the new
+layout alone. Uncertain positions end with the move. The question carries
 its reservations across edits, restores and changes between SQL and
 the builder. Builders must give a conflicting output another name.
 Public copies respect the live question's reservations too. Removing

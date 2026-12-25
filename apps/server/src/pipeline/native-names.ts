@@ -11,6 +11,7 @@ import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import type { Executor } from "../db/database.ts";
 import {
+  awaitsRun,
   currentLayout,
   previousColumns,
   RESERVATION_LIMIT,
@@ -145,12 +146,25 @@ function history(id: string, stored: StoredColumns) {
 
 const label = (c: QueryColumn) => c.reportedName ?? c.displayName;
 
-function positional(column: QueryColumn, labels: Map<string, number>) {
-  const real = label(column);
-  return (
-    blankColumn(real) ||
-    labels.get(real) !== 1 ||
-    (column.name !== real && !generatedName(column.name))
+/** The outputs whose names stood for a place, not for the only output of
+ * that name, by the identifier rules of the engine that issued them. That
+ * is decided once, by the edit that leaves the layout: names that wait for
+ * a run after it were single, and another engine's rules must not count
+ * them again. */
+function positions(stored: StoredColumns, key?: (name: string) => string): Set<QueryColumn> {
+  if (awaitsRun(stored)) return new Set();
+  const columns = previousColumns(stored);
+  const labels = counts(columns.map(label), key);
+  return new Set(
+    columns.filter((column, index) => {
+      const real = label(column);
+      return (
+        legacyFallback(column, index) ||
+        blankColumn(real) ||
+        labels.get(real) !== 1 ||
+        (column.name !== real && !generatedName(column.name))
+      );
+    }),
   );
 }
 
@@ -193,7 +207,7 @@ export function nativeNames(
   const previous = previousColumns(stored);
   const before = previous.map(label);
   const same = currentLayout(stored).length > 0 && sameLayout(before, names);
-  const prior = counts(before, dialect?.nativeColumns.key);
+  const placed = positions(stored, dialect?.nativeColumns.key);
   const current = counts(names, dialect?.nativeColumns.key);
   const changed = dialect && changedQualifications(before, names, dialect);
   const keep = new Map<string, string>();
@@ -203,7 +217,7 @@ export function nativeNames(
     if (
       legacyFallback(c, i) ||
       changed?.has(real) ||
-      (positional(c, prior) ? !same : current.get(real) !== 1)
+      (placed.has(c) ? !same : current.get(real) !== 1)
     ) {
       book.retire(c.name);
     } else if (!same) keep.set(real, c.name);
@@ -321,13 +335,14 @@ export function columnsAfterEdit(
   const stored = current.resultColumns;
   const book = history(current.id, stored);
   const previous = previousColumns(stored);
-  const prior = counts(previous.map(label), previousKey ?? undefined);
+  const placed = positions(stored, previousKey ?? undefined);
+  // Without the issuing engine's rules nothing that waits for no run yet is known to be single.
+  const unknown = previousKey === null && !awaitsRun(stored);
   const retained = described && new Set(described.map((c) => c.name));
   const pending: QueryColumn[] = [];
-  for (const [i, c] of previous.entries()) {
+  for (const c of previous) {
     if (
-      (current.query.type === "native" &&
-        (previousKey === null || positional(c, prior) || legacyFallback(c, i))) ||
+      (current.query.type === "native" && (unknown || placed.has(c))) ||
       (retained && !retained.has(c.name))
     ) {
       book.retire(c.name, next === "run" ? null : selectedField(current.query, c));
