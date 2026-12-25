@@ -71,19 +71,22 @@ function DialogInput({
   className: string;
   children: ReactNode;
 }) {
+  const waiting = useRef<HTMLElement | null>(null);
+  // Given back here and not on cleaning up, after which React puts the focus where it was before.
   useLayoutEffect(() => {
     const element = area.current;
-    if (!held || !element) return;
+    if (!element) return;
     const dialog = element.closest<HTMLElement>(".ui-dialog");
     const focused = document.activeElement;
-    const waiting = focused instanceof HTMLElement && element.contains(focused) ? focused : null;
-    // Before it is inert: the browser would drop the focus, and with it the keyboard's place.
-    if (waiting) dialog?.focus({ preventScroll: true });
-    element.toggleAttribute("inert", true);
-    return () => {
-      element.removeAttribute("inert");
-      if (waiting && document.activeElement === dialog) waiting.focus({ preventScroll: true });
-    };
+    if (held && focused instanceof HTMLElement && element.contains(focused)) {
+      waiting.current = focused;
+      // Before it is inert: the browser would drop the focus, and with it the keyboard's place.
+      dialog?.focus({ preventScroll: true });
+    }
+    element.toggleAttribute("inert", held);
+    if (held) return;
+    if (focused === dialog) waiting.current?.focus({ preventScroll: true });
+    waiting.current = null;
   }, [area, held]);
   return (
     <div className={className} ref={area}>
