@@ -9,7 +9,7 @@ import {
   type VizColumn,
 } from "./columns.ts";
 import type { Suitability } from "./contracts.ts";
-import { type ResultStats, statsOf } from "./stats.ts";
+import { DISTINCT_CAP, type ResultStats, statsOf } from "./stats.ts";
 
 /**
  * What visualizations' fits are written with: a result's shape, and the
@@ -99,9 +99,8 @@ export function nestedNames(
 
 /** The reason given where a result has no number to measure. */
 export const NEEDS_NUMBER = "Needs a number to measure.";
-/** The reason given where a result has no grouping to draw a number along. */
-export const NEEDS_GROUPING =
-  "Needs a grouping, such as a date or a category, and a number to measure.";
+/** The reason given where a result has a number and no grouping to draw it along. */
+export const NEEDS_GROUPING = "Needs a grouping, such as a date or a category.";
 
 /**
  * The reason given where a visualization adds a measure up (a part of a
@@ -205,6 +204,14 @@ export const ONE_ROW_PER_PLACE =
   "Needs one row for each value along the axis: summarize the rows by it first.";
 
 /**
+ * The reason given where a result has one row for each of its `values`
+ * ("steps", "periods") and more of them than are counted, which
+ * `onePerPlace` takes as rows that may share a place.
+ */
+export const atMostCounted = (values: string): string =>
+  `Needs ${DISTINCT_CAP.toLocaleString("en-US")} ${values} at most.`;
+
+/**
  * Why a chart along `x` would draw rows over each other (bars covering
  * bars, a line doubling back), or undefined where it would not: each row
  * has a place of its own along `x`, or each has one along `x` and one
@@ -223,6 +230,7 @@ export function covering(
   if (stats.uniqueGroups === false) return ONE_ROW_PER_PLACE;
   if (shape.dimensions.length > 2) return TWO_GROUPINGS;
   const other = shape.dimensions.find((column) => column !== x);
+  if (other === undefined && stats.uniqueGroups) return atMostCounted("values along the axis");
   if (!split || other === undefined) return ONE_ROW_PER_PLACE;
   if (isTemporal(other)) return SPLIT_BY_NAMES;
   return undefined;
