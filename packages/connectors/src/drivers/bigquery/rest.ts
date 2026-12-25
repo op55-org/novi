@@ -136,15 +136,30 @@ class NeverSent extends Error {
 /** Failures of the way there that pass, after which a request that is safe to repeat is sent again. */
 const PASSING = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "EAI_AGAIN", "ECONNREFUSED"]);
 
-/** A request whose answer never began: which host it was for, and the failure's code. */
+/** A request whose answer never began: which host it was for, the failure's code, and what the system was doing. */
 class Unreached extends Error {
   readonly where: string;
   readonly code: string | undefined;
+  readonly syscall: string | undefined;
   constructor(where: string, error: unknown) {
     super(messageOf(error));
     this.where = where;
     const code = errorField(error, "code");
     this.code = code === undefined ? undefined : String(code);
+    this.syscall = String(errorField(error, "syscall") ?? "") || undefined;
+  }
+}
+
+/**
+ * An answer that sends Novi to another address (`where` gave it). Google does
+ * not, so it is somebody between who answered, and nothing says whether
+ * BigQuery had the request.
+ */
+class SentElsewhere extends UnreadableAnswer {
+  readonly where: string;
+  constructor(where: string) {
+    super("The answer is of another address.");
+    this.where = where;
   }
 }
 
@@ -349,15 +364,14 @@ export class Rest {
     if (status === 200) return response;
     if (status >= 300 && status < 400) {
       response.destroy();
-      throw unavailable(
-        `${asked.host} answered by sending Novi to another address, which Google does not do and Novi does not follow. Check that this server reaches Google itself and not a proxy's page.`,
-      );
+      throw new SentElsewhere(asked.host);
     }
     const head = await readMessage(whileItComes(response));
     const refused = readRefusal(head.text());
     const after = retryAfterSeconds(response.headers["retry-after"], Date.now());
     const message = redact(refused.message, [asked.secret], head.bytes > MESSAGE_BYTES);
     throw new ServiceError(status, refused.reason, message, {
+      own: refused.own,
       bytes: head.bytes,
       retryAfterMs: after === null ? undefined : after * 1000,
     });
@@ -368,6 +382,11 @@ export class Rest {
     const error = failure instanceof NeverSent ? failure.why : failure;
     if (error instanceof NoviError) return error;
     if (this.#closed) return closedError();
+    if (error instanceof SentElsewhere) {
+      return unavailable(
+        `${error.where} answered by sending Novi to another address, which Google does not do and Novi does not follow. Check that this server reaches Google itself and not a proxy's page.`,
+      );
+    }
     if (error instanceof UnreadableAnswer) {
       return new NoviError(
         "datasource-unavailable",
@@ -405,20 +424,31 @@ export class Rest {
 /** The error of a request that got no answer in its time. */
 const noAnswer = (): Error => Object.assign(new Error("No answer."), { code: "ETIMEDOUT" });
 
+/** Whether a request was refused, and not one that BigQuery failed at or gave up, which it may have begun. */
+export const isRefusal = (error: ServiceError): boolean =>
+  error.status >= 400 && error.status < 499 && error.status !== 408;
+
 /**
  * Whether a request that failed surely started nothing at BigQuery: it was
- * never sent, or was refused for what it asks. One whose answer was lost,
- * that failed within BigQuery, or that came while it was busy may have.
+ * never sent, or BigQuery itself says that it refused it. One whose answer
+ * was lost, that somebody else answered, or that failed within BigQuery may
+ * have, and so has one refused for a job's own failure (`jobInternalError`),
+ * which the reference gives one that was made.
  */
 export function startedNothing(error: unknown): boolean {
   if (error instanceof ServiceError) {
-    return error.status >= 400 && error.status < 499 && error.status !== 408 && !isBusy(error);
+    return error.own && isRefusal(error) && !error.reason.startsWith("job");
   }
   if (error instanceof NoviError || error instanceof NeverSent) return true;
-  return NEVER_SENT.has(String(errorField(error, "code"))) || tlsMessage(error) !== undefined;
+  if (tlsMessage(error) !== undefined) return true;
+  // The same failures end a connection that carried the request.
+  const during = errorField(error, "syscall");
+  return (
+    NEVER_SENT.has(String(errorField(error, "code"))) && during !== "read" && during !== "write"
+  );
 }
 
-/** Failures before a connection was made. */
+/** Failures to make a connection. */
 const NEVER_SENT = new Set([
   "ECONNREFUSED",
   "ENOTFOUND",

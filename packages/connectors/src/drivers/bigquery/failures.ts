@@ -72,6 +72,8 @@ export class ServiceError extends Error {
   readonly status: number;
   /** The reason BigQuery names (`accessDenied`); empty for none, and for one the reference does not list. */
   readonly reason: string;
+  /** Whether it is in the form BigQuery refuses in: a page of anybody's between says nothing of what it did. */
+  readonly own: boolean;
   /** Bytes of the whole answer, where the message is only its head. */
   readonly bytes: number | undefined;
   /** How long BigQuery asks to be left alone, in milliseconds, where it says. */
@@ -80,10 +82,11 @@ export class ServiceError extends Error {
     status: number,
     reason: string,
     message: string,
-    more: { bytes?: number | undefined; retryAfterMs?: number | undefined } = {},
+    more: { own: boolean; bytes?: number | undefined; retryAfterMs?: number | undefined },
   ) {
     super(message);
     this.status = status;
+    this.own = more.own;
     this.reason = REASONS.has(reason) ? reason : "";
     this.bytes = more.bytes;
     this.retryAfterMs = more.retryAfterMs;
@@ -91,31 +94,35 @@ export class ServiceError extends Error {
 }
 
 /**
- * A refusal's body: `{"error": {"message", "errors": [{"reason"}]}}`. Of one
- * cut short, the message as far as it goes; of one that is not JSON, its text.
+ * A refusal's body: `{"error": {"message", "errors": [{"reason"}]}}`, which
+ * is BigQuery's `own`. Of one cut short, the message as far as it goes; of
+ * one that is not JSON, its text.
  */
-export function readRefusal(text: string): { reason: string; message: string } {
+export function readRefusal(text: string): { reason: string; message: string; own: boolean } {
+  // Its head says whose it is, of one cut short too.
+  const own = /^\s*\{\s*"error"\s*:\s*\{/.test(text);
   try {
     const error = objectOf(objectOf(JSON.parse(text)).error);
     const reason = textOf(objectOf(listOf(error.errors)[0]).reason) ?? "";
     const message = textOf(error.message);
-    if (message !== undefined) return { reason, message };
+    if (message !== undefined) return { reason, message, own };
   } catch {
     // Not JSON, or not all of it.
   }
   const reason = /"reason":\s*"(\w+)"/.exec(text)?.[1] ?? "";
   const begun = /"message":\s*("(?:[^"\\]|\\.)*)/.exec(text)?.[1];
   try {
-    if (begun !== undefined) return { reason, message: String(JSON.parse(`${begun}"`)) };
+    if (begun !== undefined) return { reason, message: String(JSON.parse(`${begun}"`)), own };
   } catch {
     // Cut within a character written by its number.
   }
-  return { reason, message: text };
+  return { reason, message: text, own };
 }
 
 /** Whether BigQuery was asked for too much at once, or was not ready, so that the same request may go better later. */
-export const isBusy = (error: ServiceError): boolean =>
-  error.status === 429 || error.status === 503 || error.reason === "rateLimitExceeded";
+export const isBusy = (error: unknown): boolean =>
+  error instanceof ServiceError &&
+  (error.status === 429 || error.status === 503 || error.reason === "rateLimitExceeded");
 
 /** What the words of a refusal name. */
 export interface FailureContext {

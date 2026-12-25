@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { RunRoom } from "../../room.ts";
 import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { RunOptions, StopOutcome } from "../../types.ts";
-import { ServiceError } from "./failures.ts";
+import { isBusy, ServiceError } from "./failures.ts";
 import {
   answerOf,
   countOf,
@@ -14,6 +14,7 @@ import {
   UnreadableAnswer,
 } from "./json.ts";
 import {
+  isRefusal,
   type Lane,
   mayPass,
   pathOf,
@@ -98,7 +99,7 @@ export interface Opened {
 }
 
 const NOT_THERE =
-  "The answer to the request that started the statement was lost, and BigQuery knew of no statement by its name until the time limit it was given had passed.";
+  "BigQuery did not say whether it took the request to start the statement, and knew of no statement by its name until the time limit it was given had passed.";
 const STILL_RUNNING =
   "BigQuery took the request to stop the statement, and had not stopped it by the time limit it was given.";
 const STOP_REFUSED =
@@ -187,19 +188,18 @@ export class JobRun {
           this.#locate(error.message);
           return;
         }
-        if (startedNothing(error)) {
-          // One asked for before this may be there all the same.
-          if (this.#state === "nothing") this.#state = "ended";
-          throw error;
-        }
-        if (this.#state === "nothing") this.#state = "perhaps";
-        if (error instanceof UnreadableAnswer || this.signal.aborted) throw error;
-        if (tried < TRIES) await pause(waitAfter(error, tried), this.signal);
-        const found = this.signal.aborted ? "unknown" : await this.#find();
-        if (found === "there") return;
-        // It answered, and then said there is no such job: nothing of the request is still on its way.
-        if (found === "none" && error instanceof ServiceError) this.#state = "nothing";
-        if (tried >= TRIES || this.signal.aborted) {
+        const refused = startedNothing(error);
+        if (!refused && this.#state === "nothing") this.#state = "perhaps";
+        const mayGoBetter =
+          error instanceof ServiceError
+            ? isBusy(error) || !isRefusal(error)
+            : !refused && !(error instanceof UnreadableAnswer);
+        if (mayGoBetter && tried < TRIES) await pause(waitAfter(error, tried), this.signal);
+        const stopped = this.signal.aborted;
+        if (mayGoBetter && !stopped && this.#state !== "nothing" && (await this.#find())) return;
+        if (!mayGoBetter || stopped || tried >= TRIES) {
+          // Refused each time it was asked for, the job never was; one asked for in a request
+          // whose answer was lost may come to be long after BigQuery says it knows of none.
           if (this.#state === "nothing") this.#state = "ended";
           throw error;
         }
@@ -207,13 +207,13 @@ export class JobRun {
     }
   }
 
-  /** Whether BigQuery has the job: it cannot say so of one it chose the place for, which it must be asked in. */
-  async #find(): Promise<"there" | "none" | "unknown"> {
+  /** Whether BigQuery says that it has the job; that it has none yet says nothing of what is to come. */
+  async #find(): Promise<boolean> {
     try {
       await this.#isDone("control");
-      return "there";
-    } catch (error) {
-      return isNotFound(error) && this.location !== undefined ? "none" : "unknown";
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -425,7 +425,7 @@ export class JobRun {
         });
         break;
       } catch (error) {
-        // Where the answer to the request for it was lost, it may still come to be.
+        // One whose request got no answer may still come to be, and is then to be stopped.
         if (!isNotFound(error)) throw error;
         if (Date.now() >= this.#deadline) return unconfirmed(NOT_THERE);
         await pause(wait);

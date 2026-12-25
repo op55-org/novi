@@ -495,7 +495,7 @@ database says the statement has ended.
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
-| BigQuery | `jobs.cancel` with the job's name, then the job until it says it is done, on connections kept for stopping, besides "Connections at most". |
+| BigQuery | `jobs.cancel` with the job's name, then the job until it says it is done, on connections kept for stopping, besides "Connections at most". Where the answer to the request that started it was lost, BigQuery may start it later all the same: Novi goes on asking to stop it until it is there and done, or until the question's own time limit has passed. |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
 | DuckDB | Interrupts the connection. If the stop is still unconfirmed after two seconds, ends the host and every statement in it. |
@@ -1119,7 +1119,8 @@ errors each refusal names. Only a run on an account shows:
 - the words of errors Novi reads: a required partition filter, a number past
   its range, and a place in the statement;
 - what a job that failed says it read;
-- how long a cancelled job takes to be done;
+- how long a cancelled job takes to be done, and how long after a request
+  whose answer was lost its job may still come to be;
 - whether the planner reads only the partitions a filter names when the filter
   is a bound parameter, through the subqueries of custom columns, and when the
   table is within a row policy's select;

@@ -3,9 +3,9 @@ import { type NoviError, type ParamKind, valueAt } from "@novi/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readServiceAccount, Tokens } from "../src/drivers/bigquery/auth.ts";
 import { Catalog } from "../src/drivers/bigquery/catalog.ts";
-import { placeIn, readableBytes } from "../src/drivers/bigquery/failures.ts";
+import { placeIn, readableBytes, ServiceError } from "../src/drivers/bigquery/failures.ts";
 import { UnreadableAnswer } from "../src/drivers/bigquery/json.ts";
-import { Rest } from "../src/drivers/bigquery/rest.ts";
+import { Rest, startedNothing } from "../src/drivers/bigquery/rest.ts";
 import { PageReader } from "../src/drivers/bigquery/rows.ts";
 import { PageTokens } from "../src/drivers/bigquery/tokens.ts";
 import {
@@ -1713,6 +1713,159 @@ describe("stopping a statement", () => {
     expect(outcome).toMatchObject({ confirmed: false });
     expect(JSON.stringify(outcome)).toMatch(/refused the request to stop the statement/);
     expect(JSON.stringify(outcome)).not.toMatch(/really|accessDenied/);
+  });
+
+  it("is not confirmed by another job's end, nor by an answer that says none", async () => {
+    const wrong: ((body: JsonObject) => void)[] = [
+      (body) => {
+        body.jobReference = { ...(body.jobReference as JsonObject), jobId: "another" };
+        body.status = { state: "DONE" };
+      },
+      (body) => {
+        body.status = { state: "FINISHED" };
+      },
+      (body) => {
+        body.status = { state: "DONE", errorResult: "stopped" };
+      },
+      (body) => {
+        body.error = "stopped";
+      },
+      (body) => delete body.status,
+    ];
+    await Promise.all(
+      wrong.map(async (change, index) => {
+        const connection = await connect({ location: "EU" });
+        const text = `SELECT slow ${index}`;
+        service.answers(text, { runsFor: Number.POSITIVE_INFINITY, bytesProcessed: 9 });
+        const own = () => jobIn(started().find((seen) => seen.body.includes(text)));
+        const asBefore = service.alters((body, seen) => {
+          if (isStatus(seen) && seen.path.endsWith(`/${own().jobReference?.jobId}`)) change(body);
+        });
+        const reads: RunRead[] = [];
+        const stopped = stops();
+        const at = Date.now();
+        await failure(
+          read(connection, text, {
+            timeoutMs: 300,
+            reportRead: (one) => reads.push(one),
+            ...stopped,
+          }),
+        );
+        const [outcome] = await Promise.all(stopped.sent);
+        expect({ index, outcome }).toMatchObject({ index, outcome: { confirmed: false } });
+        // Kept for as long as the job may run.
+        expect(Date.now() - at).toBeGreaterThanOrEqual(2200);
+        expect(reads).toEqual([]);
+        asBefore();
+      }),
+    );
+  });
+
+  it("is confirmed only once a job that came to be late, after it was asked for, has ended", async () => {
+    const refusal = JSON.stringify(refusalBody(503, "backendError", "Not just now."));
+    const late: [string, Instead, number][] = [
+      ["its answer lost", { close: true, accepts: 1500 }, 1],
+      ["refused within", { status: 503, body: refusal, accepts: 1500 }, 1],
+      ["answered by another", { status: 403, body: "<html>No.</html>", accepts: 1500 }, 1],
+      ["answered with nothing", { body: "{}", accepts: 1500 }, 1],
+      ["sent elsewhere", { status: 307, headers: { location: "/" }, accepts: 1500 }, 1],
+      // Each time it is asked for, until the run gives up: nothing says that it will not come.
+      ["refused within, each time", { status: 503, body: refusal, accepts: 6000 }, 4],
+    ];
+    service.cancelTakes = 300;
+    await Promise.all(
+      late.map(async ([name, instead, times], index) => {
+        const connection = await connect({ location: "US" });
+        const text = `SELECT late ${index}`;
+        service.answers(text, { runsFor: Number.POSITIVE_INFINITY });
+        const starts = () => started().filter((seen) => seen.body.includes(text));
+        service.next((seen) => isStart(seen) && seen.body.includes(text), instead, times);
+        const controller = new AbortController();
+        const stopped = stops();
+        const work = failure(read(connection, text, { signal: controller.signal, ...stopped }));
+        await eventually(() => starts().length === times, 10_000);
+        if (times === 1) controller.abort();
+        await work;
+        const job = jobIn(starts()[0]).jobReference?.jobId ?? "";
+        expect(new Set(starts().map((seen) => jobIn(seen).jobReference?.jobId)).size).toBe(1);
+        expect({ name, stops: stopped.sent.length }).toEqual({ name, stops: 1 });
+        let settled = false;
+        stopped.sent[0]?.then(() => {
+          settled = true;
+        });
+        // Asked to stop, and told that there is no such job, which says nothing.
+        const cancels = () => service.seen.filter((seen) => seen.path.endsWith(`/${job}/cancel`));
+        await eventually(() => service.jobs.includes(job), 10_000);
+        expect({ name, early: cancels().length > 0, settled }).toEqual({
+          name,
+          early: true,
+          settled: false,
+        });
+        expect({ name, outcomes: await Promise.all(stopped.sent) }).toEqual({
+          name,
+          outcomes: [{ confirmed: true }],
+        });
+        expect(service.runs(job)).toBe(false);
+        expect(service.jobs.filter((each) => each === job)).toHaveLength(1);
+      }),
+    );
+  }, 40_000);
+
+  it("is not asked for where BigQuery refused the statement each time", async () => {
+    const connection = await connect({ location: "US" });
+    for (const [status, reason, times] of [
+      [429, "rateLimitExceeded", 4],
+      [403, "quotaExceeded", 1],
+      [400, "invalidQuery", 1],
+    ] as const) {
+      service.seen.length = 0;
+      service.next(
+        isStart,
+        { status, body: JSON.stringify(refusalBody(status, reason, "No.")) },
+        times,
+      );
+      const stopped = stops();
+      await failure(read(connection, "SELECT 1 AS one", stopped));
+      expect({ reason, starts: started().length }).toEqual({ reason, starts: times });
+      expect(await Promise.all(stopped.sent)).toEqual([]);
+      expect(service.seen.filter((seen) => isCancel(seen) || isStatus(seen))).toEqual([]);
+    }
+  }, 20_000);
+
+  it("is asked for unless a failure says that nothing was started", () => {
+    const failed = (code: string, syscall?: string) =>
+      Object.assign(new Error("Failed."), { code, ...(syscall === undefined ? {} : { syscall }) });
+    const refused = (status: number, reason: string, own = true) =>
+      new ServiceError(status, reason, "No.", { own });
+    const nothing: unknown[] = [
+      failed("ECONNREFUSED", "connect"),
+      failed("ENOTFOUND", "getaddrinfo"),
+      failed("EHOSTUNREACH"),
+      failed("CERT_HAS_EXPIRED"),
+      refused(400, "invalidQuery"),
+      refused(403, "rateLimitExceeded"),
+      refused(404, "notFound"),
+      refused(429, ""),
+    ];
+    const perhaps: unknown[] = [
+      // A connection that carried the request ends by the same names as one that was never made.
+      failed("EHOSTUNREACH", "read"),
+      failed("ENETUNREACH", "write"),
+      failed("ECONNRESET", "read"),
+      failed("ETIMEDOUT"),
+      new Error("Something else."),
+      new UnreadableAnswer("The answer is not JSON."),
+      refused(408, ""),
+      refused(499, "stopped"),
+      refused(500, "internalError"),
+      refused(503, "backendError"),
+      // A job's own failure is of one that was made, and a page of anybody else's says nothing.
+      refused(400, "jobInternalError"),
+      refused(400, "invalidQuery", false),
+      refused(403, "", false),
+    ];
+    expect(nothing.map(startedNothing)).toEqual(nothing.map(() => true));
+    expect(perhaps.map(startedNothing)).toEqual(perhaps.map(() => false));
   });
 
   it("is by the name Novi gave the job, whatever an answer calls it", async () => {
