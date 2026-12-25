@@ -1,5 +1,5 @@
 import type { Json, ResultColumn } from "@novi/core";
-import { family } from "@novi/viz";
+import { family, ownValue } from "@novi/viz";
 import { Plus, X } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -58,7 +58,7 @@ function timeExample(pattern: string): string {
     "%Y-%m-%d %H:%M:%S": "2026-01-05 14:30:00",
     "%H:%M": "14:30",
   };
-  return examples[pattern] ?? pattern;
+  return ownValue(examples, pattern) ?? pattern;
 }
 
 const isObject = (value: Json | undefined): value is { [key: string]: Json } =>
@@ -143,7 +143,7 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
       {() => (
         <div className="viz-format">
           {kind === "number" ? (
-            <NumberFormat display={display} update={update} />
+            <NumberFormat display={display} update={update} hold={context.hold} />
           ) : kind === "temporal" ? (
             <TimeFormat display={display} update={update} />
           ) : null}
@@ -160,7 +160,9 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
               />
             )}
           </FormatField>
-          {kind === "number" ? <Thresholds display={display} update={update} /> : null}
+          {kind === "number" ? (
+            <Thresholds display={display} update={update} hold={context.hold} />
+          ) : null}
         </div>
       )}
     </SettingRow>
@@ -169,7 +171,13 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
 
 type Update = (patch: { [key: string]: Json | undefined }) => void;
 
-function NumberFormat({ display, update }: { display: Display; update: Update }) {
+interface NumbersProps {
+  display: Display;
+  update: Update;
+  hold: PanelContext["hold"];
+}
+
+function NumberFormat({ display, update, hold }: NumbersProps) {
   const format = display.format;
   const style = numberStyle(format);
   const options = isObject(format) ? format : {};
@@ -220,6 +228,7 @@ function NumberFormat({ display, update }: { display: Display; update: Update })
               min={0}
               max={10}
               value={decimals}
+              hold={hold}
               placeholder={t("Automatic")}
               onValueChange={(value) =>
                 set(
@@ -324,7 +333,7 @@ interface Step {
 }
 
 /** Colors by value: a base color, and from each value up, another. */
-function Thresholds({ display, update }: { display: Display; update: Update }) {
+function Thresholds({ display, update, hold }: NumbersProps) {
   const thresholds = isObject(display.thresholds) ? display.thresholds : null;
   const base = typeof thresholds?.base === "string" ? thresholds.base : null;
   const steps: Step[] = Array.isArray(thresholds?.steps)
@@ -366,6 +375,7 @@ function Thresholds({ display, update }: { display: Display; update: Update }) {
             size="compact"
             aria-label={t("Step {number} starts at", { number: index + 1 })}
             value={step.value}
+            hold={hold}
             onValueChange={(value) =>
               write(
                 base,

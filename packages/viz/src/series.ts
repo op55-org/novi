@@ -2,6 +2,7 @@ import { SERIES_SETTINGS_KEY } from "@novi/core";
 import type { StoredSettings, VisualizationImplementation } from "./contracts.ts";
 import { pairKey, pairOf } from "./pairs.ts";
 import { columnPickers } from "./panel.ts";
+import { recordByName } from "./records.ts";
 import { chartKey, keyText, MARK } from "./table.ts";
 
 /** A generated series has no data value. A tagged tuple separates it from
@@ -86,7 +87,7 @@ export function withValueSeries(
         return implementation.build(input);
       const stored = settings[SERIES_SETTINGS_KEY];
       if (!stored || typeof stored !== "object") return implementation.build(input);
-      const seriesSettings = Object.fromEntries(
+      const seriesSettings = recordByName(
         Object.entries(stored).map(([key, entry]) => [translate(key, drawingValue), entry]),
       );
       const drawing = implementation.build({ ...input, settings: { ...settings, seriesSettings } });

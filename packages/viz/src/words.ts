@@ -1,3 +1,5 @@
+import { ownValue } from "./records.ts";
+
 /**
  * The words a drawing writes itself: the empty group's name, the slice
  * that gathers small ones, and what a drawing says of rows it leaves out.
@@ -141,7 +143,7 @@ export function english(locale = "en-US"): Translate {
   const plurals = new Intl.PluralRules("en-US");
   const numbers = new Intl.NumberFormat(locale);
   return (source, values) => {
-    const forms = VIZ_MESSAGES[source];
+    const forms = ownValue(VIZ_MESSAGES, source);
     const count = values?.count;
     const text =
       forms === undefined

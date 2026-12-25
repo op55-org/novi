@@ -18,6 +18,7 @@ import {
 import { colorScale, emptyColor } from "../../colors.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
+import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -138,8 +139,8 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     const keys = [
       ...new Set([...categoryValues(rows, source.name), ...categoryValues(rows, target.name)]),
     ];
-    const overrides: Record<string, string> = {};
-    const titles: Record<string, string> = {};
+    const overrides = recordByName<string>();
+    const titles = recordByName<string>();
     for (const key of keys) {
       const own = settings.seriesSettings[key];
       if (own?.color) overrides[key] = own.color;

@@ -31,6 +31,7 @@ export {
   VisualizationSettings,
   type VisualizationSettingsProps,
 } from "./settings/VisualizationSettings.tsx";
+export { SignedInProvider } from "./signedIn.tsx";
 export {
   isChanged,
   removeAt,

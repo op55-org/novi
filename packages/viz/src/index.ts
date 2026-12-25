@@ -63,6 +63,7 @@ export type {
   DrawingElement,
   DrawingIssue,
   DrawingIssueReason,
+  DrawnLine,
   ElementClickReport,
   ElementDrawing,
   ElementInput,
@@ -142,7 +143,8 @@ export {
   type Needed,
   rowsMeeting,
 } from "./issues.ts";
-export { noticesOf, noticeTexts } from "./notices.ts";
+export { measureNames } from "./names.ts";
+export { linesText, noticesOf, noticeTexts } from "./notices.ts";
 export { omissionNotices } from "./omissions.ts";
 export { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "./pairs.ts";
 export type {
@@ -184,6 +186,7 @@ export {
   type Picture,
   type PictureOptions,
 } from "./picture.ts";
+export { ownValue, recordByName } from "./records.ts";
 export {
   createVisualizationRegistry,
   type RankedVisualization,

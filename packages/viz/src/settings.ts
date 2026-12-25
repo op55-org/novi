@@ -6,9 +6,10 @@ import {
   seriesAxisSchema,
 } from "@novi/core";
 import { isColor } from "./colors.ts";
-import { columnNamed, type VizColumn } from "./columns.ts";
+import { columnNamed, isMeasure, type VizColumn } from "./columns.ts";
 import type { SettingIssue, StoredSettings } from "./contracts.ts";
 import type { ColumnSettings } from "./fields.ts";
+import { measureNames, savedName } from "./names.ts";
 import {
   apartKeys,
   type PanelControl,
@@ -16,6 +17,15 @@ import {
   type SettingsPanel,
   storedColumns,
 } from "./panel.ts";
+import { ownValue, recordByName } from "./records.ts";
+
+/** What is said where a column a picker lacks was chosen among those it holds (`SettingsReader.member`). */
+export interface MemberMoved {
+  /** In English, with the column chosen as `{column}` and the one read in its place as `{instead}`. */
+  message: string;
+  /** What the chart calls a column of the result, before those of one name are told apart. */
+  title: (column: string) => string;
+}
 
 /**
  * Reading stored settings. Settings are stored sparse: only what a person
@@ -165,16 +175,38 @@ export class SettingsReader {
    * (`MemberControl`): the stored one while the picker holds it, else the
    * first, or null where it holds none. A stored name it no longer holds
    * is said where `used`, since what was set for that column is then read
-   * for another; where nothing reads the setting it is passed over.
+   * for another; where nothing reads the setting it is passed over. `says`
+   * is what is said, naming both columns.
    */
-  member(key: string, names: readonly string[], used: boolean): string | null {
+  member(key: string, names: readonly string[], used: boolean, says?: MemberMoved): string | null {
     const value = this.stored[key];
     const first = names[0] ?? null;
     if (value === undefined || value === null) return first;
     if (typeof value !== "string") return this.wrong(key, first);
     if (names.includes(value)) return value;
-    if (used) this.unfit(key, value);
+    if (used && first !== null && says !== undefined) {
+      const { column, instead } = this.apartNames(names, value, first, says.title);
+      this.issues.push({ key, column: value, message: says.message, values: { column, instead } });
+    } else if (used) this.unfit(key, value);
     return first;
+  }
+
+  /**
+   * What a column a picker lacks and the one read in its place are called:
+   * the names the chart gives what the picker holds, in its order, and after
+   * them the result's other measures, so no two are one name.
+   */
+  private apartNames(
+    held: readonly string[],
+    column: string,
+    instead: string,
+    title: (column: string) => string,
+  ): { column: string; instead: string } {
+    const others = this.columns.filter(isMeasure).map(({ name }) => name);
+    const names = measureNames([...new Set([...held, ...others, column])], (name) =>
+      columnNamed(this.columns, name) === undefined ? (savedName(this, name) ?? name) : title(name),
+    );
+    return { column: names.get(column) ?? column, instead: names.get(instead) ?? instead };
   }
 
   /**
@@ -284,7 +316,7 @@ export class SettingsReader {
     read: (entry: Readonly<Record<string, Json>>, name: string) => T,
   ): Record<string, T> {
     const value = this.stored[key];
-    const out: Record<string, T> = {};
+    const out = recordByName<T>();
     if (value === undefined || value === null) return out;
     if (typeof value !== "object" || Array.isArray(value)) {
       this.wrong(key, null);
@@ -318,7 +350,7 @@ export class SettingsReader {
       }
       return settings;
     });
-    const kept: Record<string, ColumnSettings> = {};
+    const kept = recordByName<ColumnSettings>();
     for (const [name, settings] of Object.entries(all)) {
       if (columnNamed(this.columns, name) === undefined) this.gone(key, name, "dropped");
       else kept[name] = settings;
@@ -371,7 +403,7 @@ export function columnTitle(
   name: string | null,
 ): string {
   if (name === null) return "";
-  const title = settings[name]?.title;
+  const title = ownValue(settings, name)?.title;
   if (title !== undefined && title.trim() !== "") return title;
   return columnNamed(columns, name)?.displayName ?? name;
 }
@@ -441,18 +473,25 @@ export interface GoalSettings {
 }
 
 /**
- * A chart's goal. `apart` are its measures where they can read on
- * different axes, in the chart's order, and none where they cannot: the
- * goal is then for no one of them.
+ * A chart's goal. `measures` are the chart's, in its order, `title` is
+ * what it calls one of the result's, and `apart` says whether they can read
+ * on different axes; where they cannot, the goal is for no one of them. A
+ * goal set for a measure the chart does not draw is said to be drawn for
+ * another, on every chart: it stays set for that measure, and is drawn for
+ * it again once the chart draws it.
  */
-export function readGoal(reader: SettingsReader, apart: readonly string[] = []): GoalSettings {
+export function readGoal(
+  reader: SettingsReader,
+  measures: readonly string[],
+  title: (measure: string) => string,
+  apart = false,
+): GoalSettings {
   const goal = reader.number("goal", null);
-  return {
-    goal,
-    goalLabel: reader.text("goalLabel", "Goal"),
-    // With one measure the goal is its own, whatever is stored.
-    goalFor: reader.member("goalFor", apart, goal !== null && apart.length > 1),
-  };
+  const goalFor = reader.member("goalFor", measures, goal !== null, {
+    message: "The goal was set for {column}; it is drawn for {instead}.",
+    title,
+  });
+  return { goal, goalLabel: reader.text("goalLabel", "Goal"), goalFor: apart ? goalFor : null };
 }
 
 // Shared panel sections.

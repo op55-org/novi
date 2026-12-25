@@ -29,6 +29,7 @@ import {
   useVisualizationRegistry,
   VisualizationRegistryProvider,
 } from "../visualization/registry.tsx";
+import { SignedInProvider } from "../visualization/signedIn.tsx";
 import { Visualization } from "../visualization/Visualization.tsx";
 
 type Question = Extract<PublicPage["cards"][number], { kind: "question" }>;
@@ -88,17 +89,19 @@ export function PublicView({ token }: { token: string }) {
   );
   return (
     <QueryClientProvider client={client}>
-      <VisualizationRegistryProvider registry={registry}>
-        <TooltipProvider>
-          {closed ? (
-            <main className="public-state">
-              <p>{CLOSED_LINK}</p>
-            </main>
-          ) : (
-            <Page api={api} reading={reading.number} blocked={reading.blocked} reload={reload} />
-          )}
-        </TooltipProvider>
-      </VisualizationRegistryProvider>
+      <SignedInProvider signedIn={false}>
+        <VisualizationRegistryProvider registry={registry}>
+          <TooltipProvider>
+            {closed ? (
+              <main className="public-state">
+                <p>{CLOSED_LINK}</p>
+              </main>
+            ) : (
+              <Page api={api} reading={reading.number} blocked={reading.blocked} reload={reload} />
+            )}
+          </TooltipProvider>
+        </VisualizationRegistryProvider>
+      </SignedInProvider>
     </QueryClientProvider>
   );
 }
@@ -323,7 +326,6 @@ function Answer({
           </div>
         ) : (
           <Visualization
-            visitor
             {...card.visualization}
             label={card.title}
             run={query.data ? { status: "done", result: query.data } : { status: "waiting" }}
