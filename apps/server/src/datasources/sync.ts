@@ -1,5 +1,12 @@
 import type { IntrospectedColumn, IntrospectedTable } from "@novi/connectors";
-import { type FieldEdit, isNoviError, newId, type SyncProgress, type TableEdit } from "@novi/core";
+import {
+  type FieldEdit,
+  isNoviError,
+  NoviError,
+  newId,
+  type SyncProgress,
+  type TableEdit,
+} from "@novi/core";
 import { and, eq, or, sql } from "drizzle-orm";
 import { inIds, inTexts, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -8,6 +15,7 @@ import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
 import { finishPublishedFiles } from "../uploads/copy.ts";
+import { wordsOf } from "./connections.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
@@ -36,8 +44,10 @@ import { humanize, inferSemanticType } from "./naming.ts";
  * - **A table the driver found and could not read is neither gone nor
  *   changed** (`IntrospectedTable.unread`): what is recorded of it stays,
  *   however many syncs in a row cannot read it, but for the mark that says
- *   so (`tables.found`); one never recorded is not added. The round goes on
- *   and ends as any other, naming such tables in the source's outcome.
+ *   so (`tables.found`); one never recorded is not added, and one marked
+ *   gone stays so. The round goes on and ends as any other, naming such
+ *   tables in the source's outcome. A round that could read none of the
+ *   tables it found has failed: that is the source's fault, not its tables'.
  * - **A round reads one database, once.** It belongs to the connection and
  *   the schemas it began with, and it is over when it finishes, when either
  *   of those changes, or when the source is deleted; each of these raises
@@ -114,6 +124,13 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const storable = (text: string): string =>
   Buffer.from(text.replaceAll("\0", ""), "utf8").toString("utf8");
 
+/** The start of `text` in one line. */
+function startOf(text: string): string {
+  const characters = [...text.replace(/\s+/g, " ").trim()];
+  if (characters.length <= UNREAD_CHARACTERS) return characters.join("");
+  return `${characters.slice(0, UNREAD_CHARACTERS).join("")}…`;
+}
+
 /** Whether a table's round is other than `round` (it was not read in this round). */
 const notReadIn = (round: number) =>
   or(sql`${tables.seenRound} is null`, sql`${tables.seenRound} <> ${round}`);
@@ -121,7 +138,8 @@ const notReadIn = (round: number) =>
 /**
  * Records one page of a listing: upserts its tables and their columns,
  * marking each read in `round`, and skips the tables the round already
- * read. A table the driver could not read is only marked so. Run in the
+ * read. A table the driver could not read is only marked so, with why and
+ * its names as `said` lets them be told. Run in the
  * page's transaction after `holdRound`: the source's row, which every change
  * to its tables and fields holds first (`holdSource`), keeps what it reads
  * here as it is until it commits.
@@ -133,6 +151,7 @@ async function applyPage(
   round: number,
   page: readonly IntrospectedTable[],
   literalNames: boolean,
+  said: (text: string) => string,
 ): Promise<PageResult> {
   if (page.length === 0) return { read: 0, marked: 0, unread: [], changed: false };
   const names = [...new Set(page.map((table) => table.name))];
@@ -152,8 +171,12 @@ async function applyPage(
     // Read in this round. One that could not be is taken if this pass's listing can read it.
     if (seen && prior.found.unread === undefined) continue;
     if (table.unread !== undefined) {
-      const reason = storable(table.unread);
-      unread.push({ schema: table.schema, name: table.name, reason });
+      const reason = storable(said(table.unread));
+      unread.push({
+        schema: table.schema === null ? null : startOf(storable(said(table.schema))),
+        name: startOf(storable(said(table.name))),
+        reason: startOf(reason),
+      });
       if (prior !== undefined && !seen) {
         marked += 1;
         await tx
@@ -270,24 +293,20 @@ interface PageResult {
 /** `before` with the unreadable tables of another page. */
 function withUnread(before: Unread | undefined, page: PageResult["unread"]): Unread | undefined {
   if (page.length === 0) return before;
-  const named = before?.named ?? [];
-  const more = page.slice(0, UNREAD_NAMED - named.length).map(({ reason, ...table }) => {
-    const said = [...reason.replace(/\s+/g, " ").trim()];
-    const cut = said.length > UNREAD_CHARACTERS;
-    return {
-      ...table,
-      reason: cut ? `${said.slice(0, UNREAD_CHARACTERS).join("")}…` : said.join(""),
-    };
-  });
-  return { tables: (before?.tables ?? 0) + page.length, named: [...named, ...more] };
+  const named = [...(before?.named ?? []), ...page].slice(0, UNREAD_NAMED);
+  return { tables: (before?.tables ?? 0) + page.length, named };
 }
 
-/** What an administrator reads about a sync that finished and could not read some tables. */
-function unreadMessage({ tables: count, named }: Unread): string {
-  const kept =
-    count === 1
-      ? "1 table could not be read. What Novi had of it is kept as it was, and the next sync tries it again."
-      : `${count.toLocaleString("en-US")} tables could not be read. What Novi had of them is kept as it was, and the next sync tries them again.`;
+/** What an administrator reads about a sync that could not read some tables, or `none` of those it found. */
+function unreadMessage({ tables: count, named }: Unread, none = false): string {
+  const many = `${count.toLocaleString("en-US")} tables`;
+  const found = none
+    ? count === 1
+      ? "The one table found could not be read."
+      : `None of the ${many} found could be read.`
+    : `${count === 1 ? "1 table" : many} could not be read.`;
+  const them = count === 1 ? "it" : "them";
+  const kept = `${found} What Novi had of ${them} is kept as it was, and the next sync tries ${them} again.`;
   const each = named.map(
     ({ schema, name, reason }) => `"${schema === null ? "" : `${schema}.`}${name}": ${reason}`,
   );
@@ -538,6 +557,7 @@ export async function syncDatasource(
         round: dataSources.syncRound,
         engine: dataSources.engine,
         schemas: dataSources.schemas,
+        secrets: dataSources.secrets,
         progress: dataSources.syncProgress,
         startedAt: dataSources.syncStartedAt,
       });
@@ -599,6 +619,7 @@ export async function syncDatasource(
   try {
     if (tooOld) throw new RoundTooOld();
     pool = await services.connections.lease(datasourceId);
+    const said = wordsOf(services.secrets, { id: datasourceId, secrets: source.secrets });
     const listing = pool.connection.introspect({
       ...(chosen !== null ? { schemas: chosen } : {}),
       ...(resumesAt === null ? {} : { after: resumesAt }),
@@ -637,6 +658,7 @@ export async function syncDatasource(
           round,
           page,
           services.syncedKinds.get(source.engine)?.managedFiles === true,
+          said,
         );
         let changed = result.changed;
         for (const schema of finished) {
@@ -683,9 +705,17 @@ export async function syncDatasource(
   }
 
   if (ended) return roundEnded();
+  /** What the source's state says where the round found tables and could read none. */
+  let noneRead: string | null = null;
+  if (stoppedBy === null && read === 0 && unread !== undefined) {
+    stoppedBy = "error";
+    noneRead = unreadMessage(unread, true);
+    // Why holds the engine's words, which are for the state and not for the log.
+    failure = new NoviError("datasource-unavailable", "None of the tables found could be read.");
+  }
   const now = services.clock.now();
   if (stoppedBy === null) {
-    // The listing ended: every table of the chosen schemas was read.
+    // The listing ended: every table of the chosen schemas was read, or could not be.
     const finished = await transaction(services.db, async (tx) => {
       if (!(await holds(tx)) || !(await holdRound(tx, datasourceId, round))) return false;
       if (await retireUnread(tx, now, datasourceId, round)) {
@@ -737,10 +767,10 @@ export async function syncDatasource(
       return recorded.length > 0;
     });
   if (read === 0 && failure !== null) {
-    // Nothing of this round was read: the source could not be listed at all.
+    // Nothing of this round was read: the source could not be listed, or no table of it read.
     const recorded = await end({
       syncStatus: "failed",
-      lastSyncError: failureWords(failure),
+      lastSyncError: noneRead ?? failureWords(failure),
       syncProgress: null,
     });
     if (!recorded) return roundEnded();

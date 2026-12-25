@@ -1942,7 +1942,12 @@ After a source is added, and on a schedule, Novi:
      ends `ok`; an administrator sees on the data source's page how many
      tables could not be read, the first ten by name and why, and in the
      data model each of them marked "Not read". Only a listing that does
-     not name the table marks it inactive.
+     not name the table marks it inactive, and one that is inactive comes
+     back only when it is read. A sync that finds tables and can read none
+     of them is `failed`: that is the source's fault, not its tables'.
+   - What a source names and says is kept in a sync's state without the
+     source's saved secrets, and bounded (`wordsOf`), since a service may
+     echo a key as a table's name.
    - Drivers list each schema's tables together, so once a listing moves
      past a schema, that schema was read in full. Only tables missing from
      a schema read in full are marked inactive; when the listing ends, so
