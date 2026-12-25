@@ -1,7 +1,7 @@
 import { DatabaseSync, type StatementColumnMetadata } from "node:sqlite";
 import { NoviError, SQL_LANGUAGE, SQLITE_FUNCTIONS } from "@novi/core/engine";
 import { ByteMeter, isOversize } from "../../batch-bytes.ts";
-import { errorField, notReadOnly, queryFailed, unavailable } from "../../errors.ts";
+import { errorField, notReadOnly, queryFailed, strayValue, unavailable } from "../../errors.ts";
 import { serveDriver } from "../../host/serve.ts";
 import { BatchStream, COMPLETE, RunControl, stoppedError } from "../../run-control.ts";
 import type {
@@ -370,11 +370,9 @@ function checkNumbers(columns: RunColumn[], rows: DriverValue[][]) {
     const expected = type === "decimal" ? "float" : type;
     for (let i = 0; i < end; i++) {
       const value = rows[i]?.[index] ?? null;
-      if (SQLITE_FUNCTIONS.mismatch(value, expected) !== null)
-        throw new NoviError(
-          "invalid-query",
-          `“${column.name}” contains a value that does not fit its numeric type. Check the values or convert the column to text in the SQL question.`,
-        );
+      const found = SQLITE_FUNCTIONS.mismatch(value, expected);
+      if (found !== null)
+        throw strayValue({ column: index, label: column.name, declared: type, found });
     }
   }
 }

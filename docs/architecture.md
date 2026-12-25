@@ -1213,7 +1213,8 @@ even unused duplicates can prevent the engine from reading the rows.
   the outer query uses before the engine can coerce it. Missing values
   pass. Whole numbers can stand for floating-point numbers, and a
   decimal column may store whole or floating-point numbers. The driver
-  checks declared numeric columns in every batch. A whole number stored
+  checks declared numeric columns in every batch
+  ([the rule](running.md#sqlite)). A whole number stored
   as a real passes to a whole-number sum as an integer, keeping the sum
   exact through 64 bits or refusing overflow. A real
   outside the safe integer range cannot stand for a whole number,

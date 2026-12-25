@@ -152,6 +152,41 @@ describe("SQLite specifics", () => {
     }
   });
 
+  it("tells a stray value's column by its place, and leaves the words to whoever knows what ran", async () => {
+    const dir = mkdtempSync(join(root, "stray-"));
+    const file = join(dir, "visits.sqlite");
+    const writer = new DatabaseSync(file);
+    writer.exec("CREATE TABLE visits (id INTEGER, due INTEGER); INSERT INTO visits VALUES (1, 5)");
+    const connection = await sqliteDriver().connect({ path: file, maxConnections: 1 }, context);
+    const read = async () =>
+      collect(
+        await connection.run(
+          { kind: "sql", text: "SELECT id AS c0, due AS c1 FROM visits", params: [] },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+        limits,
+      );
+    try {
+      expect((await read()).rowCount).toBe(1);
+      for (const [value, found] of [
+        ["'7 units'", "string"],
+        ["x'07'", "binary"],
+        ["9.99", "float"],
+      ]) {
+        writer.exec(`UPDATE visits SET due = ${value}`);
+        await expect(read(), value).rejects.toMatchObject({
+          code: "invalid-query",
+          message: "Column 2 of the answer holds a value that is not of its type.",
+          details: { strayValue: { column: 1, label: "c1", declared: "integer", found } },
+        });
+      }
+    } finally {
+      await connection.close();
+      writer.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("types expressions from their values", async () => {
     const result = await run(
       "SELECT count(*) AS n, avg(total) AS mean, 'x' || 1 AS text, NULL AS missing FROM orders",

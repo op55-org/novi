@@ -554,6 +554,25 @@ text. A NOCASE or RTRIM index cannot serve that comparison. Integer and
 real values match only when numerically equal. Text and numbers are
 distinct.
 
+SQLite lets a column hold values of another kind than its declared type:
+text in an `INTEGER` column stays text. What Novi does with such a value
+depends on the declared type:
+
+| Declared type | A value of another kind |
+| --- | --- |
+| A number | Refuses the run that returns the column, on screen or as a file, and names the column. A whole number fits every number type. A fraction does not fit a whole-number column, nor does a number stored as a floating-point value past 2^53. |
+| A flag, a date or a time | Reads as missing. |
+
+A number is refused because the ways to read it would not agree. For
+`'7 units'` the rows would show a missing value and a file the text,
+while SQLite's own `sum` adds 7.
+
+A question that computes from a column of a SQL question (a sum, a
+comparison, a bin) is refused the same way. One that computes from a
+column of a table or a view returns only its result, which SQLite works
+out by its own rules and Novi does not check: `'7 units'` adds 7 to a
+sum, and `''` counts as 0 in an average.
+
 ### DuckDB
 
 A DuckDB database file, data files, or both. Novi opens everything

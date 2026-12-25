@@ -16,6 +16,7 @@ import {
   type RunOptions,
   type RunRead,
   type RunRoom,
+  type StrayValue,
   stoppedError,
 } from "@novi/connectors";
 import {
@@ -86,6 +87,7 @@ import {
   viewEngine,
 } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
@@ -183,7 +185,7 @@ import {
 import { type Attempt, readied, withRoom } from "./room.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
-import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
+import { graphErrors, graphTable, resolveSources, type SourceGraph } from "./sources.ts";
 import type { Turn } from "./turns.ts";
 import { inOwnWords } from "./words.ts";
 
@@ -2614,6 +2616,39 @@ function mixedRefusal(
   );
 }
 
+const strayValueSchema = z.object({
+  column: z.number().int().nonnegative(),
+  label: z.string(),
+  declared: baseTypeSchema,
+  found: baseTypeSchema,
+}) satisfies z.ZodType<StrayValue>;
+
+/**
+ * An answer refused for a value that is not of its column's type, in words
+ * for what ran. SQL can convert the column, under the label its author
+ * gave it. A table's or a view's values are for whoever keeps the data.
+ */
+function strayRefusal(context: RunContext, stray: StrayValue): NoviError {
+  const { column: index, label, declared, found } = stray;
+  const holds = `holds ${kindWords[found]} where its type is ${kindWords[declared]}`;
+  const { statement, question, graph } = context;
+  if (!statement?.columns) {
+    const name = question && `“${question.name}”`;
+    return new NoviError(
+      "invalid-query",
+      `${name ? `In ${name}, ` : ""}“${nativeName(label, index)}” ${holds}. In the SQL, convert it to text to show the values as they are stored, or to a number, then run it again.`,
+      question ? { details: { questionId: question.id } } : undefined,
+    );
+  }
+  const column = statement.columns[index];
+  const datasourceId = column?.field?.datasourceId ?? need(context.datasource, "load").id;
+  const table = column?.field && graph && graphTable(graph, { ...column.field, datasourceId });
+  return new NoviError(
+    "invalid-query",
+    `${column ? `“${column.displayName}”` : "A column"}${table ? ` in “${table.displayName}”` : ""} ${holds}. Ask whoever keeps this data to correct the values, or leave the column out.`,
+  );
+}
+
 /** No answer can be shared, combined or sent until its cursor has closed and this check has passed. */
 interface CheckedHandle extends RunHandle {
   verify?: () => Promise<void>;
@@ -2704,8 +2739,10 @@ async function runStatement(
   }
 }
 
-/** An expression with no declared type can reveal a change only as the engine reads a value. */
+/** A value of another kind than its column's is found only as the engine reads it. */
 function dynamicColumnError(context: RunContext, error: NoviError): NoviError {
+  const stray = strayValueSchema.safeParse(error.details?.strayValue);
+  if (stray.success) return strayRefusal(context, stray.data);
   const source = error.details?.nativeSource;
   const index = error.details?.nativeColumn;
   if (typeof source !== "number" || typeof index !== "number") return error;

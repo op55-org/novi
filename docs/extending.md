@@ -804,7 +804,7 @@ outside the repository needs no import by source path:
 | Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
-| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
+| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `strayValue`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
 | Limits | `DEFAULT_STATEMENT_LIMIT` |
 
 A dialect is built from `@novi/sql`'s entry point, and the server for a
@@ -1068,6 +1068,13 @@ the engine's words. Each driver names its engine's codes: PostgreSQL's
 and Redshift's class 53 (but too many connections), ClickHouse's 241 and
 243, the MySQL family's 1021, 1037, 1038, 1041, and 1114, DuckDB's and
 InfluxDB's messages.
+
+An engine that lets a column hold values of another kind than its
+declared type can refuse an answer over one with `strayValue`. The driver
+gives the column's place, its label and the two kinds, and no advice: a
+statement Novi compiled has names of Novi's own. The server names the
+column as the person knows it, and says to convert it in the SQL they
+wrote or whom to ask about a table.
 
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words
