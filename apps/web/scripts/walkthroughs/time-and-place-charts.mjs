@@ -430,8 +430,9 @@ async function tap(page, figure) {
 }
 
 /**
- * How far a finger drawn 120 pixels over a chart moves the page, up or, at
- * the page's end, down: nothing where the chart keeps the finger to itself.
+ * How far a finger drawn 120 pixels over a chart moves the page: up, or
+ * down where the page ends under the chart. Nothing either way where the
+ * chart keeps the finger to itself.
  */
 async function swipe(page, figure) {
   const session = await page.context().newCDPSession(page);
@@ -448,8 +449,8 @@ async function swipe(page, figure) {
       yDistance,
       gestureSourceType: "touch",
     });
-    moved = Math.abs(((await figure.boundingBox())?.y ?? box.y) - box.y);
-    if (moved > 0) break;
+    moved = Math.max(moved, Math.abs(((await figure.boundingBox())?.y ?? box.y) - box.y));
+    if (moved > 60) break;
   }
   await session.detach();
   return moved;
