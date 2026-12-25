@@ -797,7 +797,7 @@ outside the repository needs no import by source path:
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
 | Addresses a service gives | `prepareOutbound`, `openOutbound` (an answer read as it arrives), `sendOutbound` (one held whole), `STORAGE_CALLER`, `OutboundError`, `trustedBeside` (an authority trusted beside those Node and its operator already trust) |
-| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `certificatesSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
+| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `certificatesSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `numberOverflow`, `resourcesExhausted`, `isExhausted`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
 | Limits | `DEFAULT_STATEMENT_LIMIT` |
 
 A dialect is built from `@novi/sql`'s entry point, and the server for a

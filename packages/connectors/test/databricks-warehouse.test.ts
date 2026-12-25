@@ -27,7 +27,8 @@ afterAll(() => standin.stop());
 const address = (catalog = "main", protocol = "https") =>
   `${protocol}://token:${TOKEN}@${WORKSPACE}:${standin.port}/${WAREHOUSE}?catalog=${encodeURIComponent(catalog)}`;
 const lookup: LookupFunction = (_, options, done) => {
-  if (options.all) (done as (...found: unknown[]) => void)(null, [{ address: "127.0.0.1", family: 4 }]);
+  if (options.all)
+    (done as (...found: unknown[]) => void)(null, [{ address: "127.0.0.1", family: 4 }]);
   else done(null, "127.0.0.1", 4);
 };
 const open = (catalog?: string, options: TestSchemaOptions = {}) =>
@@ -49,7 +50,9 @@ it("drops nothing where the schema was not made", async () => {
   standin.answer = () => ({
     fails: { code: "BAD_REQUEST", message: "[SCHEMA_ALREADY_EXISTS]", sqlState: "42P06" },
   });
-  await expect(open("main", { schema: "sales" })).rejects.toThrow(/was not made.*nothing was dropped/);
+  await expect(open("main", { schema: "sales" })).rejects.toThrow(
+    /was not made.*nothing was dropped/,
+  );
   expect(sent()).toHaveLength(1);
   expect(sent()[0]).toMatch(/^CREATE SCHEMA `main`\.`sales`/);
 });
@@ -77,7 +80,11 @@ it("quotes every part of a name", async () => {
     const schema = await open(catalog);
     await schema.drop();
     expect(schema.quoted.startsWith(`${quoted}.\`novi_test_`)).toBe(true);
-    expect(sent().splice(0).every((text) => text.includes(schema.quoted))).toBe(true);
+    expect(
+      sent()
+        .splice(0)
+        .every((text) => text.includes(schema.quoted)),
+    ).toBe(true);
     standin.reset();
     standin.answer = () => ({ columns: [], rows: [] });
   }

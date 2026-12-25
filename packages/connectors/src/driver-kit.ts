@@ -54,6 +54,7 @@ export {
   multipleStatements,
   networkMessage,
   notReadOnly,
+  numberOverflow,
   queryFailed,
   redact,
   resourcesExhausted,

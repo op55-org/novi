@@ -26,7 +26,7 @@ const BASIC = Buffer.from(`${CLIENT}:${SECRET}`).toString("base64").replace(/=+$
 
 /** What the workspace answers a sign-in and a statement's state with. */
 let signIn: { status: number; body: object };
-let statement: (text: string) => object;
+let statement: () => object;
 const SIGNED_IN = { status: 200, body: { access_token: TOKEN, expires_in: 3600 } };
 
 let workspace: https.Server;
@@ -44,12 +44,13 @@ beforeAll(async () => {
       stdio: "ignore",
     });
     certificate = readFileSync(certFile, "utf8");
-    const texts: string[] = [];
+    let started = 0;
     workspace = https.createServer(
       { key: readFileSync(keyFile), cert: certificate },
       async (request, response) => {
-        const pieces: Buffer[] = [];
-        for await (const piece of request) pieces.push(piece as Buffer);
+        for await (const _ of request) {
+          // Read to its end, so that the connection may be used again.
+        }
         const answer = (status: number, body: object) =>
           response
             .writeHead(status, { "Content-Type": "application/json" })
@@ -59,12 +60,12 @@ beforeAll(async () => {
           return;
         }
         if (request.method === "POST" && request.url === "/api/2.0/sql/statements") {
-          texts.push(JSON.parse(Buffer.concat(pieces).toString("utf8")).statement);
-          answer(200, { statement_id: `01ef-${texts.length - 1}`, status: { state: "PENDING" } });
+          started += 1;
+          answer(200, { statement_id: `01ef-${started}`, status: { state: "PENDING" } });
           return;
         }
-        const id = /01ef-(\d+)$/.exec(request.url ?? "")?.[1];
-        answer(200, id === undefined ? {} : { statement_id: `01ef-${id}`, ...statement(texts[Number(id)] ?? "") });
+        const id = /01ef-\d+$/.exec(request.url ?? "")?.[0];
+        answer(200, id === undefined ? {} : { statement_id: id, ...statement() });
       },
     );
   } finally {
@@ -140,12 +141,11 @@ it("shows neither a person nor the log what the workspace repeats of a credentia
   // Someone who may write SQL sees the database's own words, without it.
   expect(failed.details).toMatchObject({ databaseMessage: "Bad [hidden] [hidden]" });
   said.push(failed);
-  // A cell that holds it where a time zone would be.
-  statement = (text) =>
-    text.includes("current_timezone")
-      ? cell("STRING", TOKEN)
-      : cell("TIMESTAMP", "2026-03-08 07:30:00");
-  said.push(await ask("SELECT now() AS at"));
+  // A cell that is no time for it, and one that says a time without its offset.
+  for (const value of [TOKEN, "2026-03-08 07:30:00"]) {
+    statement = () => cell("TIMESTAMP", value);
+    said.push(await ask("SELECT now() AS at"));
+  }
   // An answer to the sign-in that quotes its header. A statement refused as unauthorized signs in again.
   const echo = `Authorization: Basic ${BASIC}`;
   signIn = { status: 401, body: { error: "invalid_client", error_description: echo } };

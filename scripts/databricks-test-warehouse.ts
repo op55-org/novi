@@ -125,7 +125,9 @@ export async function openTestSchema(
   const run = client(warehouse, options);
   const quoted = `${quoteName(warehouse.catalog)}.${quoteName(schema)}`;
   try {
-    await run(`CREATE SCHEMA ${quoted} COMMENT 'Made by a run of the tests of Novi, which drops it'`);
+    await run(
+      `CREATE SCHEMA ${quoted} COMMENT 'Made by a run of the tests of Novi, which drops it'`,
+    );
   } catch (error) {
     // Not this run's to drop: it may have been there. Only a lost answer leaves one of its own.
     throw new Error(
