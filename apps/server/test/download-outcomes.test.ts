@@ -7,8 +7,10 @@ import {
   runRoutes,
   visitorRoutes,
 } from "@novi/core";
+import { inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { downloadOutcome } from "../src/access/downloads.ts";
+import { queryExecutions } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import type { RunLimits } from "../src/pipeline/limits.ts";
 import { startCluster } from "./support/cluster.ts";
@@ -152,6 +154,42 @@ describe("a download's outcome", () => {
     } finally {
       lease.release();
     }
+  });
+
+  it("is no failure where a limit cut it: neither its record nor what extensions see says one", async () => {
+    const seen = new Map<string, string | null>();
+    let watching = true;
+    world.server.services.pipeline.hooks.add("afterRecord", (view) => {
+      if (watching) seen.set(view.runId, view.errorCode);
+      return undefined;
+    });
+    const sql = "SELECT id FROM orders ORDER BY id";
+    try {
+      await under({ downloadMaxRows: 1 }, () => downloaded(sql));
+      await under({ downloadMaxBytes: 200 }, () => downloaded(sql));
+      await under({ downloadMaxRowBytes: 100 }, () =>
+        downloaded("SELECT printf('%0101d', 1) AS a"),
+      );
+      await downloaded("SELECT 1 AS a");
+    } finally {
+      watching = false;
+    }
+    const recorded = await world.server.services.db
+      .select({
+        id: queryExecutions.id,
+        error: queryExecutions.errorCode,
+        cut: queryExecutions.cut,
+      })
+      .from(queryExecutions)
+      .where(inArray(queryExecutions.id, [...seen.keys()]));
+    const inOrder = [...seen.keys()].map((id) => recorded.find((run) => run.id === id));
+    expect(inOrder).toMatchObject([
+      { error: null, cut: "rows" },
+      { error: null, cut: "bytes" },
+      { error: null, cut: "value" },
+      { error: null, cut: null },
+    ]);
+    expect([...seen.values()]).toEqual([null, null, null, null]);
   });
 
   it("of a question built on SQL, whose rows wait for its columns to be checked, is told too", async () => {

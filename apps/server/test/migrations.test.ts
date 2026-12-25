@@ -1104,3 +1104,42 @@ describe("a synced copy made by the release before syncs owned their copies", ()
     },
   );
 });
+
+describe("downloads recorded before what cut them was kept", () => {
+  const tag = "0052_download_cut";
+  const whole = "0193a000-0000-7000-8000-000000000201";
+  const failed = "0193a000-0000-7000-8000-000000000202";
+
+  /** Records two downloads as the release before did, upgrades, and checks neither reads as cut. */
+  async function upgradesKeepingRuns(query: Query, upgrade: () => Promise<void>) {
+    await query(
+      `INSERT INTO query_executions (id, started_at, context, row_count, error_code)
+       VALUES ($1, now(), 'download', 1000000, NULL), ($2, now(), 'download', 7, 'query-timeout')`,
+      [whole, failed],
+    );
+    await upgrade();
+    const rows = await query(
+      "SELECT id, row_count, error_code, cut FROM query_executions ORDER BY id",
+    );
+    expect(rows.rows).toEqual([
+      { id: whole, row_count: 1_000_000, error_code: null, cut: null },
+      { id: failed, row_count: 7, error_code: "query-timeout", cut: null },
+    ]);
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore(tag);
+    const database = embeddedDatabase(client);
+    await upgradesKeepingRuns(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await upgradesKeepingRuns(query, () => database.migrate());
+  });
+});

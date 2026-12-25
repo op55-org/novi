@@ -95,13 +95,7 @@ import {
   type StoredColumns,
   withReservations,
 } from "../db/result-columns.ts";
-import {
-  CUT_CODES,
-  dataSources,
-  queryExecutionInputs,
-  queryExecutions,
-  questions,
-} from "../db/schema.ts";
+import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject, UserSubject } from "../identity/subject.ts";
@@ -2927,9 +2921,9 @@ function nativeColumns(collected: Collected, context: RunContext): ResultColumn[
 /**
  * Writes the run's `query_executions` row: who, what kind of run, the
  * question and dashboard, how long, how many rows, from the cache or not,
- * and the error code, or what cut a download's file. Never parameters,
- * and never the statement: only a digest of its text, which holds
- * placeholders rather than values. Then remembers a saved native
+ * the error code, and what cut a download's file, which is no error. Never
+ * parameters, and never the statement: only a digest of its text, which
+ * holds placeholders rather than values. Then remembers a saved native
  * question's columns from a good run.
  *
  * A question over several data sources is one run, of its own source,
@@ -2957,7 +2951,8 @@ async function record(context: RunContext): Promise<void> {
       durationMs: Math.round(performance.now() - context.began),
       rowCount: context.result?.rowCount ?? context.downloaded,
       cacheHit: context.cacheHit,
-      errorCode: context.error?.code ?? (context.cut === null ? null : CUT_CODES[context.cut]),
+      errorCode: context.error?.code ?? null,
+      cut: context.cut,
       readingId: context.reading?.id ?? null,
       publicLinkId: context.env.scope.checker.link?.id,
       publicationId: context.env.scope.checker.link?.publicationId,

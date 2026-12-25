@@ -122,7 +122,7 @@ The application database holds:
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | [History](#history) holds a snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
 | Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
-| Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. Kept for the days an administrator sets (90 unless changed; or all of them). It is read back by the run that wrote it (an agent's `run_query`, for what was read and billed) and by whoever downloaded a file, for how that ended ([Running a query](#running-a-query), Downloads): nothing on a page lists runs, and agents' budgets are counted apart (`agent_usage`), so a shorter time removes only what an operator could query in the database. |
+| Query execution | One row per run: who, what, duration, row count, cache hit, error code, what cut a download's file (`cut`), and the rows and bytes the engine read (and billed) where it says. Kept for the days an administrator sets (90 unless changed; or all of them). It is read back by the run that wrote it (an agent's `run_query`, for what was read and billed) and by whoever downloaded a file, for how that ended ([Running a query](#running-a-query), Downloads): nothing on a page lists runs, and agents' budgets are counted apart (`agent_usage`), so a shorter time removes only what an operator could query in the database. |
 | Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
 
 - Runs' records and audit events older than their settings keep are
@@ -2574,9 +2574,10 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
    keep the result if caching is on.
 8. **Normalize** to a result set, described by `describe()`.
 9. **Record** one `query_executions` row: who, what, how long, how many
-   rows, whether the cache answered, the error code (or for a download
-   whose file a limit cut, `cut-rows`, `cut-bytes`, or `cut-value`), and
-   what the engine says the statement read (rows, bytes, bytes billed, and whether those
+   rows, whether the cache answered, the error code, for a download the
+   limit that cut its file (`cut`: `rows`, `bytes`, or `value`; no error,
+   so whatever looks for failed runs passes it by), and what the engine
+   says the statement read (rows, bytes, bytes billed, and whether those
    are its totals; nothing for a run the cache or another run answered),
    whether the run succeeded, failed, or was cancelled. It holds a hash of the
    statement's text, never parameter values, SQL with values in it, or

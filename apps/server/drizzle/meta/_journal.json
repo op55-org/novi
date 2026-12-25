@@ -295,6 +295,13 @@
       "when": 1797358715032,
       "tag": "0041_subscriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798175303998,
+      "tag": "0052_download_cut",
+      "breakpoints": true
     }
   ]
 }

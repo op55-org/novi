@@ -1166,17 +1166,6 @@ export const publicLinks = pgTable(
   (t) => [index("public_links_target_idx").on(t.kind, t.targetId)],
 );
 
-/**
- * What `query_executions.error_code` holds for a download whose file a
- * limit cut, by the limit: the run did not fail, and its file is short of
- * its answer. `access/downloads.ts` reads it back.
- */
-export const CUT_CODES = {
-  rows: "cut-rows",
-  bytes: "cut-bytes",
-  value: "cut-value",
-} as const satisfies Record<DownloadCut, string>;
-
 /** One row per query run: who, what, how long, how many rows, from the cache or not. */
 export const queryExecutions = pgTable(
   "query_executions",
@@ -1196,8 +1185,14 @@ export const queryExecutions = pgTable(
     durationMs: integer("duration_ms"),
     rowCount: integer("row_count"),
     cacheHit: boolean("cache_hit").notNull().default(false),
-    /** The code the run failed with, or for a download's file cut short, what cut it (`CUT_CODES`). */
+    /** The code the run failed with; null for one that did not, a download that a limit cut included. */
     errorCode: text("error_code"),
+    /**
+     * For a download whose file ended before its answer's last row, the
+     * limit that ended it. Null for every other run, and for a download
+     * recorded before Novi kept this.
+     */
+    cut: text("cut").$type<DownloadCut>(),
     /**
      * For a window of a table's reading: the reading's id, the same for each
      * of its windows. Nothing reads by it yet, so it has no index: building
