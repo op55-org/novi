@@ -7,6 +7,7 @@ import { type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useR
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
+import { movedOn } from "./returnFocus.ts";
 import { styleNonce } from "./styleNonce.ts";
 
 export interface SelectOption {
@@ -151,6 +152,11 @@ export function Select({
                 ? click.pointerId
                 : [...released.current].find(([, item]) => item === optionAt(click.target))?.[0];
             if (id !== undefined && released.current.delete(id)) event.stopPropagation();
+          }}
+          // Focus is given back a moment after the list closes: a key pressed by then may have
+          // moved it on, to the field after the select.
+          onCloseAutoFocus={(event) => {
+            if (movedOn()) event.preventDefault();
           }}
           position="popper"
           sideOffset={4}
