@@ -37,7 +37,8 @@ export function namedColumns(choices: FileChoices, reading: FileReading) {
 
 /** How sync will describe the new copy. A field returning by name
  * recovers its administrator's edits even when it is inactive today.
- * Each column is under the name of its field, which questions use. */
+ * Each column is under the name of its field, which questions use,
+ * with the spelling the copy will have. */
 export async function uploadRelation(
   db: Executor,
   id: string,
@@ -58,6 +59,7 @@ export async function uploadRelation(
         return {
           ...info,
           name: saved?.name ?? c.name,
+          ...(saved && saved.name !== c.name ? { storedAs: c.name } : {}),
           displayName: saved?.edited.includes("displayName") ? saved.displayName : c.name,
           primaryKey: false,
           temporalStorage:

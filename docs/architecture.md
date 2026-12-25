@@ -2556,8 +2556,13 @@ rows keeps the schema.
   change (`qty → QTY`) and the store renames the column where it stands. Its
   field stays the same (`uploadedFields`), so builder questions, filters,
   row policies, saved settings and links go on under the name they use and
-  show the new letters. SQL sees the new letters, and an output it takes
-  its name from may no longer match an approved one.
+  show the new letters. The field keeps the copy's spelling beside that name
+  (`storedAs`), and every statement Novi writes uses it (`storedName`), as do
+  the SQL editor's suggestions. People's own SQL sees the new letters, and an
+  output it takes its name from may no longer match an approved one. DuckDB
+  finds a column under any case of A to Z, but `coût` finds no `COÛT`
+  (`nameInCopySql`): the preview counts links whose SQL spells such a name
+  among those that mention a removed one.
 - Novi resolves the saved question graph against each in a private scope
   of the query pipeline. A use that resolves now and fails on the proposed
   schema is named. This includes collisions with added columns, joined

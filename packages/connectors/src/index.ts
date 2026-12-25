@@ -80,7 +80,7 @@ export { createServiceFetch, retryAfterSeconds, type ServiceFetchOptions } from 
 export { type AzureDevOpsOptions, azureDevOpsBoards } from "./synced/kinds/azure-devops/index.ts";
 export { amazonDynamoDb, type DynamoDbOptions } from "./synced/kinds/dynamodb/index.ts";
 export { uploadedColumn, uploadedFiles } from "./synced/kinds/files/index.ts";
-export { allowedName, copyNames, NAME_MAX } from "./synced/names.ts";
+export { allowedName, copyNames, NAME_MAX, nameInCopySql } from "./synced/names.ts";
 export { createSyncedKindRegistry, type SyncedKindRegistry } from "./synced/registry.ts";
 export { checkScope, roundSettings } from "./synced/scope.ts";
 export {

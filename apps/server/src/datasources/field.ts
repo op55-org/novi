@@ -8,6 +8,7 @@ export function describeField(row: typeof fields.$inferSelect): Field {
   return {
     id: row.id,
     name: row.name,
+    ...(row.found.storedAs === undefined ? {} : { storedAs: row.found.storedAs }),
     displayName: row.displayName,
     description: row.description,
     databaseType: row.databaseType,
@@ -31,7 +32,8 @@ export function describeField(row: typeof fields.$inferSelect): Field {
  * The field each column of an uploaded file is, among those stored for its table. In the copy a
  * name is one whatever the case of its letters, so a file that heads `qty` as `QTY` brings the
  * same column: what is saved about the field, and every question, filter, row policy and link
- * naming it, goes on. A field in use comes before one that left the table.
+ * naming it, goes on. The field keeps its name, and its `storedAs` is the copy's spelling. A
+ * field in use comes before one that left the table.
  */
 export function uploadedFields<T extends { name: string; active: boolean }>(rows: readonly T[]) {
   const exact = new Map(rows.map((row) => [row.name, row]));

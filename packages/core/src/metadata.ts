@@ -117,10 +117,21 @@ export type Fingerprint = z.infer<typeof fingerprintSchema>;
  * at the named schema revision. Only the source interprets that revision. */
 export const exactGroupingSchema = z.union([z.literal(true), z.string().min(1)]);
 
+/**
+ * How the database spells a column's name, where that is not the field's own. Replacing an
+ * uploaded file can change the case of a heading's letters: the field keeps its name, and a
+ * statement needs the letters the database has (`storedName`).
+ */
+const storedAsSchema = z.string().optional();
+
 export const fieldSchema = z.object({
   id: idSchema,
-  /** The column's name in the database, exactly as it reports it. */
+  /**
+   * The column's name, exactly as the database reported it when the field was first read.
+   * What is saved (questions, filters, row policies, links) names the field by it.
+   */
   name: z.string(),
+  storedAs: storedAsSchema,
   displayName: z.string(),
   description: z.string().nullable(),
   /** The type as the database names it (`timestamp with time zone`, `varchar(255)`). */
@@ -256,7 +267,9 @@ export type KeyTypes = z.infer<typeof keyTypesSchema>;
 
 /** What `@novi/query` and `@novi/sql` need to know of one column of a table. */
 export const columnInfoSchema = z.object({
+  /** The field's name (`Field.name`), by which a query names the column. */
   name: z.string(),
+  storedAs: storedAsSchema,
   displayName: z.string(),
   baseType: baseTypeSchema,
   /**
@@ -280,6 +293,10 @@ export const columnInfoSchema = z.object({
   fingerprint: fingerprintSchema.nullable(),
 });
 export type ColumnInfo = z.infer<typeof columnInfoSchema>;
+
+/** The name a statement calls a column by: the database's own spelling of it. */
+export const storedName = ({ name, storedAs }: Pick<ColumnInfo, "name" | "storedAs">): string =>
+  storedAs ?? name;
 
 /** What they need to know of one table. */
 export const relationInfoSchema = z.object({

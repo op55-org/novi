@@ -1,4 +1,5 @@
-import { linkReference, type RelationInfo, type UploadImpact } from "@novi/core";
+import { nameInCopySql } from "@novi/connectors";
+import { linkReference, type RelationInfo, storedName, type UploadImpact } from "@novi/core";
 import { type InputField, listsTargets } from "@novi/query";
 import { and, gt, isNull, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
@@ -71,6 +72,11 @@ export async function uploadLinks(
   const next = new Set((proposed === undefined ? current : proposed)?.columns.map((c) => c.name));
   const added = [...next].filter((name) => !prior.has(name));
   const lost = [...prior].filter((name) => !next.has(name));
+  // A statement names a column as the copy spells it, which can change under a field that stays.
+  const spelled = new Set(
+    (proposed === undefined ? current : proposed)?.columns.map((c) => nameInCopySql(storedName(c))),
+  );
+  const lostToSql = current.columns.filter((c) => !spelled.has(nameInCopySql(storedName(c))));
   const shown = new Set<string>(),
     choices = new Set<string>(),
     used = new Set<string>(),
@@ -106,7 +112,7 @@ export async function uploadLinks(
       const input = names(query);
       bound ||= input.kind === "field";
       direct ||= input.kind !== "possible";
-      missingName ||= lost.some(input.names);
+      missingName ||= lostToSql.some((column) => input.names(storedName(column)));
       for (const name of copy.outputs[id] ?? []) sqlNames.add(name);
     }
     add(direct ? summary.direct : summary.uncertain);
@@ -120,7 +126,7 @@ export async function uploadLinks(
     // SQL can return a field under an unrelated alias or name its table dynamically.
     if (hasSql) {
       for (const name of candidates) possible.add(name);
-      for (const name of lost) possibleGone.add(name);
+      for (const { name } of lostToSql) possibleGone.add(name);
     }
     const missing = new Set<string>();
     const mappings = new Map<string, NonNullable<Summary["exposures"]>[number]>();
@@ -224,7 +230,9 @@ export async function uploadLinks(
       (name) => !shown.has(name) && !choices.has(name) && !used.has(name) && !possible.has(name),
     ),
     gone: lost.filter((name) => gone.has(name)),
-    possibleGone: lost.filter((name) => !gone.has(name) && possibleGone.has(name)),
+    possibleGone: lostToSql
+      .filter(({ name }) => !gone.has(name) && possibleGone.has(name))
+      .map(storedName),
   };
   return { summary: { ...summary, columns, losses, exposures }, identities };
 }

@@ -1094,7 +1094,8 @@ a file. Approval follows the name. Reordering the file alone keeps the
 table's column order, including for SQL that reads columns by position.
 Changing only the case of a heading, `qty` to `QTY`, renames the column.
 Builder questions and their links go on. Check SQL that names its outputs
-by the column.
+by the column. SQL must spell an accented name as the file now does: `coût`
+does not find `COÛT`.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches

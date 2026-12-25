@@ -82,9 +82,11 @@ export type FoundTable = z.infer<typeof foundTableSchema>;
 
 /**
  * For a field, its comment, time storage, proof of exact grouping,
- * and the declared key with whether the database checks it.
+ * the declared key with whether the database checks it, and the
+ * database's spelling of its name where that is not the field's.
  */
 export const foundFieldSchema = z.strictObject({
+  storedAs: z.string().optional(),
   exactGrouping: exactGroupingSchema.optional(),
   description: z.string().nullable().optional(),
   temporalStorage: temporalStorageSchema.nullable().optional(),

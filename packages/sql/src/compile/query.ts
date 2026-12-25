@@ -10,7 +10,7 @@ import type {
   TableSource,
   TemplateTag,
 } from "@novi/core";
-import { isTemporal, NoviError, SQL_LANGUAGE } from "@novi/core";
+import { isTemporal, NoviError, SQL_LANGUAGE, storedName } from "@novi/core";
 import {
   hasErrors,
   type ResolvedExpr,
@@ -817,7 +817,7 @@ export class QueryCompiler {
   /** A table's column, read as it stores times. */
   private tableColumn(alias: string, column: ScopeColumn): Compiled {
     if (column.read.type !== "table") return { sql: raw("NULL"), type: column.baseType };
-    return this.storedColumn(sql`${raw(alias)}.${ident(column.read.info.name)}`, column);
+    return this.storedColumn(sql`${raw(alias)}.${ident(storedName(column.read.info))}`, column);
   }
 
   private stage(
@@ -966,7 +966,7 @@ export class QueryCompiler {
       const item = this.table(via.table, via.relation, `stages[${stage.index}]`);
       items.set(`via:${via.path.join("\u0000")}`, item);
       const key = read(via.key);
-      const target = sql`${raw(item.alias)}.${ident(via.target.name)}`;
+      const target = sql`${raw(item.alias)}.${ident(storedName(via.target))}`;
       const on = this.statement.match(
         via.field,
         via.target,

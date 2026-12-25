@@ -9,7 +9,7 @@ import type {
   TemplateTag,
   WeekStart,
 } from "@novi/core";
-import { col, isDateOnly, NoviError, parseTime } from "@novi/core";
+import { col, isDateOnly, NoviError, parseTime, storedName } from "@novi/core";
 import {
   builtinFunctions,
   type Diagnostic,
@@ -386,9 +386,7 @@ function fieldFilter(
   for (const diagnostic of resolved.diagnostics)
     problems.push(tagProblem(tag.name, diagnostic.message));
   const statement = new Statement(dialect, settings, functions);
-  const reference = field.alias
-    ? sql`${ident(field.alias)}.${ident(field.column)}`
-    : sql`${ident(field.table)}.${ident(field.column)}`;
+  const reference = sql`${ident(field.alias ?? field.table)}.${ident(storedName(info))}`;
   const compiler = new ExprCompiler(statement, {
     column: (column) => {
       const storage = info.temporalStorage;

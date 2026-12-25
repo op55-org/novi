@@ -265,13 +265,14 @@ function applyColumns(
       primaryKey: column.primaryKey || column.declaredPrimaryKey,
       foreignKey: reference !== undefined,
     });
+    const prior = held(column.name);
     const found = {
+      ...(prior && prior.name !== column.name ? { storedAs: column.name } : {}),
       ...(column.exactGrouping ? { exactGrouping: column.exactGrouping } : {}),
       description: column.description,
       temporalStorage: column.temporalStorage,
       foreignKey: reference ? { ...reference.references, enforced: reference.enforced } : null,
     };
-    const prior = held(column.name);
     if (!prior) {
       changed = true;
       inserts.push(newField(now, tableId, column, inferred, foreignKey, found));
@@ -316,6 +317,7 @@ function applyColumns(
     ]);
     if (
       prior.found.exactGrouping !== found.exactGrouping ||
+      prior.found.storedAs !== found.storedAs ||
       differs.some(([key]) => shape.has(key))
     )
       changed = true;

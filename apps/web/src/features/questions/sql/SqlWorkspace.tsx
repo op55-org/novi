@@ -8,6 +8,7 @@ import {
   type ParameterValue,
   type ParameterValues,
   type Visualization as StoredVisualization,
+  storedName,
   type TemplateTag,
 } from "@novi/core";
 import { textPlace } from "@novi/query";
@@ -388,7 +389,7 @@ export function SqlWorkspace({
         if (phone) setReference(false);
       }}
       onField={(_table, field) => {
-        if (syntax) editor.current?.insert(nameInSql(field.name, syntax));
+        if (syntax) editor.current?.insert(nameInSql(storedName(field), syntax));
         if (phone) setReference(false);
       }}
     />
