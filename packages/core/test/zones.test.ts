@@ -198,10 +198,6 @@ describe("clock buckets in every zone the database has", () => {
     // What the walk met: buckets that come twice, and buckets whose first reading the clock skips.
     let split = 0;
     let skippedFirst = 0;
-    // Most changes are many zones' (Europe's since 1996 are some 40 zones'), and what a bucket
-    // is follows from the clock around its moments and its two edges: the same bucket under
-    // the same clock is asked about once.
-    const asked = new Set<string>();
     for (const zone of ZONES) {
       const found = changesOf(zone);
       changes += found.length;
@@ -240,14 +236,6 @@ describe("clock buckets in every zone the database has", () => {
           if (seen.split) split += 1;
           if (seen.first === undefined) continue;
           if (seen.first + offset(seen.first, zone) !== reading) skippedFirst += 1;
-          const next = label(reading + STEP[unit], unit, weekStart);
-          const moments = [seen.first, next, ...seen.instants];
-          const clock = found.filter((change) =>
-            moments.some((at) => Math.abs(change.at - at) <= 3 * DAY),
-          );
-          const question = JSON.stringify([unit, weekStart, reading, seen, clock]);
-          if (asked.has(question)) continue;
-          asked.add(question);
           for (const at of seen.instants) {
             const start = startOf(at, unit, zone, weekStart);
             if (start !== seen.first) {
