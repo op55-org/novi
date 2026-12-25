@@ -1610,7 +1610,8 @@ written in, registered with the server as one entry
   watch packets the same way (`packet-gate.ts`), and count a row exactly
   once their library has parsed it. ClickHouse's and InfluxDB's read the response's lines
   on only with room for another piece, and Snowflake's the rows of its
-  JSON. SQLite and DuckDB read in their
+  JSON, each answer held to the statement it names, its code, and the rows
+  it announced (`drivers/snowflake/result.ts`). SQLite and DuckDB read in their
   [engine hosts](#engine-hosts), outside the server's memory: with each
   batch it asks for, the server says what room the run has left, the host
   hands over the rows that fit and keeps the rest, and the server counts
@@ -1634,8 +1635,10 @@ written in, registered with the server as one entry
   ends with signal 11). DuckDB interrupts the query in its own process.
   InfluxDB closes the run's request, which it notices and stops the
   statement on, but cannot say that it did. Snowflake is asked to cancel
-  the statement by its handle, and, where it refuses, how the statement
-  stands: it refuses to cancel one that has ended.
+  the statement by its handle, and, where it does not say that it did, how
+  the statement stands: it refuses to cancel one that has ended. Only an
+  answer of its API that names this statement as cancelled, failed, or
+  done confirms the stop; "not found", or a page of a proxy's, does not.
   A stop not confirmed within 5 seconds, or whose connection was cut,
   keeps the places until the engine's own time limit for the statement
   has passed; where the engine has none (InfluxDB), until the run's own

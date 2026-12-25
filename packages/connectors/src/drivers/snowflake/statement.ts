@@ -3,9 +3,9 @@ import type http from "node:http";
 import { setTimeout as pause } from "node:timers/promises";
 import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { SqlParam, StopOutcome } from "../../types.ts";
-import { unreadableAnswer } from "./answer.ts";
-import type { Api } from "./api.ts";
-import { ServerError } from "./failures.ts";
+import { AnswerReader, unreadableAnswer } from "./answer.ts";
+import { type Api, bodyOf } from "./api.ts";
+import { refusedUnrun, ServerError, saysCancelled, saysOver } from "./failures.ts";
 
 /**
  * One statement at Snowflake: sent to run on its own (`async=true`), so that
@@ -62,6 +62,8 @@ const plain = (value: number): string =>
 export class Statement {
   readonly #api: Api;
   readonly #submission: Submission;
+  /** The time limit as the statement is sent with it: whole seconds, rounded up. */
+  readonly #seconds: number;
   /**
    * When Snowflake has ended the statement whatever happens to Novi (epoch
    * milliseconds): its time limit counts from when it took the statement.
@@ -71,6 +73,7 @@ export class Statement {
   readonly #reading = new AbortController();
   /** The request that submitted it; its answer where the statement had already ended. */
   #submitted: Promise<http.IncomingMessage | null> | null = null;
+  /** Whether nothing of it runs, by Snowflake's own word for this statement. */
   #ended = false;
   #handle: string | null = null;
   /** Whether Snowflake said that nothing of the statement runs, once a stop was asked for. */
@@ -80,7 +83,8 @@ export class Statement {
   constructor(api: Api, submission: Submission) {
     this.#api = api;
     this.#submission = submission;
-    this.#deadline = Date.now() + submission.limitMs;
+    this.#seconds = Math.min(MOST_SECONDS, Math.max(1, Math.ceil(submission.limitMs / 1000)));
+    this.#deadline = Date.now() + this.#seconds * 1000;
   }
 
   /** What no answer to it may hold (`Api.mark`). */
@@ -107,8 +111,9 @@ export class Statement {
   /**
    * Submits the statement under an ID of its own, which Snowflake knows it
    * by when it is sent again (`retry=true`): it runs once however often its
-   * request is lost. A stop does not end this request: only its answer says
-   * what to stop.
+   * request is lost. A stop does not end this request, since only its
+   * answer says what to stop; but one that was refused is not sent again
+   * then, since nothing of it runs.
    */
   async #submit(): Promise<http.IncomingMessage | null> {
     const { text, params, database, warehouse, role, parameters, limitMs } = this.#submission;
@@ -121,7 +126,7 @@ export class Statement {
         again: `${path}&retry=true`,
         body: {
           statement: text,
-          timeout: Math.min(MOST_SECONDS, Math.max(1, Math.ceil(limitMs / 1000))),
+          timeout: this.#seconds,
           ...(database === undefined ? {} : { database }),
           ...(warehouse === undefined ? {} : { warehouse }),
           ...(role === undefined ? {} : { role }),
@@ -135,18 +140,16 @@ export class Statement {
           parameters,
         },
         signal: AbortSignal.timeout(Math.max(1000, limitMs)),
+        stopped: this.#reading.signal,
       });
     } catch (error) {
-      // Refused: nothing runs. Lost, or failed inside Snowflake: it may.
-      this.#ended = error instanceof ServerError && ![500, 502, 504].includes(error.answer.status);
+      // Refused: nothing runs. Lost, or failed on the way: it may.
+      this.#ended = error instanceof ServerError && refusedUnrun(error.answer);
       throw error;
     } finally {
-      this.#deadline = Date.now() + limitMs;
+      this.#deadline = Date.now() + this.#seconds * 1000;
     }
-    if (response.statusCode === 200) {
-      this.#ended = true;
-      return response;
-    }
+    if (response.statusCode === 200) return response;
     this.#handle = handleOf((await this.#api.status(response)).statementHandle);
     return null;
   }
@@ -167,14 +170,12 @@ export class Statement {
           running: true,
         });
       } catch (error) {
-        if (hasEnded(error)) this.#ended = true;
+        if (error instanceof ServerError && saysOver(error.answer, this.#handle)) this.over();
         throw error;
       }
-      if (response.statusCode === 200) {
-        this.#ended = true;
-        return response;
-      }
-      await this.#api.status(response);
+      if (response.statusCode === 200) return response;
+      const { statementHandle } = await this.#api.status(response);
+      if (statementHandle !== null) this.called(statementHandle);
     }
   }
 
@@ -195,15 +196,26 @@ export class Statement {
     return `${STATEMENTS}/${this.#handle}`;
   }
 
-  /** Told what the answer calls the statement, where it had ended as it was submitted. */
+  /**
+   * Told what an answer calls the statement it is of. Refuses the answer of
+   * another, which says nothing of how this one stands.
+   */
   called(handle: string): void {
     this.#handle ??= handleOf(handle);
+    if (handle === this.#handle) return;
+    this.#ended = false;
+    throw unreadableAnswer();
+  }
+
+  /** Told that Snowflake said the statement is over. */
+  over(): void {
+    this.#ended = true;
   }
 
   /**
    * Stops the statement, once, and says whether Snowflake confirmed that
-   * nothing of it runs; where it did not, once the statement's own time
-   * limit has passed.
+   * nothing of it runs, in an answer of its own about this statement; where
+   * it did not, once the statement's own time limit has passed.
    */
   stop(): Promise<StopOutcome> {
     this.#asked ??= this.#ask();
@@ -231,9 +243,9 @@ export class Statement {
   }
 
   /**
-   * Asks Snowflake to stop the statement; true once it says it did, or that
-   * the statement has ended: it refuses to stop one that has, and one it
-   * does not find, alike, so its status is then asked for.
+   * Asks Snowflake to stop the statement; true once it says it did. It
+   * refuses to stop one that has ended, and one it does not find, alike, so
+   * how the statement stands is asked for after any other answer.
    */
   async #cancel(): Promise<boolean> {
     const signal = AbortSignal.timeout(STOP_MS);
@@ -244,30 +256,44 @@ export class Statement {
         signal,
         stops: true,
       });
-      await this.#api.status(response);
-      return response.statusCode === 200;
+      if (saysCancelled(await this.#api.status(response), this.#handle)) return true;
     } catch (error) {
-      if (!hasEnded(error)) throw error;
+      if (!(error instanceof ServerError)) throw error;
+      if (saysOver(error.answer, this.#handle)) return true;
     }
+    return this.#standsOver(signal);
+  }
+
+  /** Asks how the statement stands, once: true where Snowflake says it is over. */
+  async #standsOver(signal: AbortSignal): Promise<boolean> {
+    let response: http.IncomingMessage;
     try {
-      const response = await this.#api.send({
+      response = await this.#api.send({
         method: "GET",
         path: this.#path(),
         signal,
         stops: true,
         running: true,
       });
-      response.destroy();
-      return response.statusCode === 200;
     } catch (error) {
-      return hasEnded(error);
+      return error instanceof ServerError && saysOver(error.answer, this.#handle);
+    }
+    if (response.statusCode !== 200) {
+      response.destroy();
+      return false;
+    }
+    // Its rows, which only a statement that ended has, or a page of a proxy's.
+    const reader = new AnswerReader(bodyOf(response), this.mark);
+    try {
+      const { description } = await reader.head();
+      return description !== null && (reader.handle ?? this.#handle) === this.#handle;
+    } catch {
+      return false;
+    } finally {
+      reader.destroy();
     }
   }
 }
-
-/** Whether the API said a statement is over: it failed, was cancelled, or is not there. */
-const hasEnded = (error: unknown): boolean =>
-  error instanceof ServerError && error.answer.status === 422;
 
 /** A statement's handle, checked before it is written into an address. */
 function handleOf(handle: string | null): string {

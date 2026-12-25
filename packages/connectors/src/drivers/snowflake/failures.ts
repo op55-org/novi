@@ -178,6 +178,46 @@ const troubleOf = (answer: Status): Trouble | undefined =>
     TROUBLES.find((each) => each.words.test(answer.message.slice(0, 300)))
   )?.trouble;
 
+/** Whether a code is one Novi has words for. */
+export const isTrouble = (code: string): boolean =>
+  TROUBLES.some((each) => each.codes.includes(code));
+
+/**
+ * Whether a request was refused before anything came of it: by the API, or
+ * by a proxy that would not pass it on (400 to 499). A gateway's failure
+ * (500 and up) is no such word, since what it passed on may have arrived;
+ * 503 is one only where the API says it.
+ */
+export const refusedUnrun = ({ status, code }: Status): boolean =>
+  status === 503 ? code !== null : status < 500 && status !== 408;
+
+/** The code for a handle Snowflake does not find, or whose statement it cannot stop. */
+const NOT_FOUND = "000709";
+
+/**
+ * Whether an answer is Snowflake's word that the statement `handle` is
+ * over: of that statement, by its handle, and that it failed, was
+ * cancelled, or ran out of time. That it is not found says nothing of
+ * whether it runs, and neither does a page that is not the API's.
+ */
+export const saysOver = (answer: Status, handle: string | null): boolean =>
+  (answer.status === 422 || answer.status === 408) &&
+  handle !== null &&
+  answer.statementHandle === handle &&
+  answer.code !== null &&
+  answer.code !== NOT_FOUND;
+
+/** Codes of an answer that says a statement was cancelled ("CancelStatus" and its example). */
+const CANCELLED = new Set(["000604", "0"]);
+
+/** Whether the answer to a cancellation is Snowflake's word that it stopped the statement `handle`. */
+export const saysCancelled = (answer: Status, handle: string | null): boolean =>
+  answer.status === 200 &&
+  handle !== null &&
+  answer.statementHandle === handle &&
+  answer.code !== null &&
+  CANCELLED.has(answer.code);
+
 /** A refusal as a `NoviError`; `statement` is what was run, for the place an error names in it. */
 export function serverFailure(answer: Status, about: Named, statement = ""): NoviError {
   const { status } = answer;

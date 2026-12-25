@@ -113,6 +113,8 @@ export interface StandInOptions {
   fault?: (arrived: Arrived) => Fault | undefined | Promise<Fault | undefined>;
   /** Changes an answer's text before it is sent, for answers the API would not give; rows come in pieces. */
   rewrite?: (text: string, arrived: Arrived) => string;
+  /** Sends every row a statement has, past the `rows_per_resultset` it was sent with. */
+  ignoresRowLimit?: boolean;
   /** Milliseconds since the epoch, by the service's clock. */
   now?: () => number;
   port?: number;
@@ -458,7 +460,10 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
     const all = "count" in scripted.rows ? scripted.rows.count : scripted.rows.length;
     const { rows } = scripted;
     const rowAt = (at: number): Cell[] => ("count" in rows ? rows.row(at) : (rows[at] ?? []));
-    const most = Number(held.submitted.parameters.rows_per_resultset ?? 0);
+    const most =
+      options.ignoresRowLimit === true
+        ? 0
+        : Number(held.submitted.parameters.rows_per_resultset ?? 0);
     const count = most > 0 ? Math.min(most, all) : all;
     const each = scripted.partitionRows ?? 10_000;
     const partitions = Math.max(1, Math.ceil(count / each));
@@ -558,7 +563,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
       if (!/application\/json|\*\/\*/.test(arrived.headers.accept ?? "")) {
         throw invalid("The API answers JSON only.");
       }
-      if (arrived.method === "POST" && arrived.headers["content-type"] !== "application/json") {
+      if (arrived.headers["content-type"] !== "application/json") {
         throw new Refused(415, "391902", "Unsupported Content-Type.");
       }
       const [, handle, action] =

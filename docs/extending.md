@@ -1616,8 +1616,9 @@ answers:
 | Which interface can a service speak without a client library? | The SQL API: JSON over HTTPS, one host for statements and rows. It sets only a dozen session parameters | The SQL API; the dialect relies on `timezone` alone |
 | Can a statement be stopped before it answered? | By its handle, which the API gives once a statement is submitted to run on its own | `async=true` always, then asked after with growing waits and no connection held |
 | What if the request that submits it is lost? | A `requestId` sent again with `retry=true` does not run it twice | One id a statement, sent again a few times |
-| Does refusing to cancel mean it still runs? | No: a statement that ended is refused as one that is not there | Its status is asked for, and decides |
-| How is a large result sent? | In partitions of one JSON document each, all but the first compressed | Read by a scanner that keeps one row at a time (`answer.ts`); the rows announced are held to the rows read |
+| Does refusing to cancel mean it still runs? | It does not say: a statement that ended is refused as one that is not there | Its status is asked for, and decides where it names this statement as over; otherwise the place is held until the statement's own time limit |
+| How is a large result sent? | In partitions of one JSON document each, all but the first compressed | Read by a scanner that keeps one row at a time (`answer.ts`), up to the run's own limit of rows |
+| Can an answer of status 200 be wrong? | It names the statement, a code, and the rows of each partition | All three are checked, and nothing may be given twice or follow the end (`result.ts`): a mismatch is a refusal, not a result |
 | What does a name without quotes mean? | The name in capitals | `identifierCase: "upper"`, so completion and `{{table}}` write quotes where a name needs them |
 | Are names compared alike everywhere? | The API's `role`, `warehouse`, and `database` are case-sensitive, where `USE` is not | The form lists them; the connection test says how they are written |
 | Can a setting change what quotes mean? | `QUOTED_IDENTIFIERS_IGNORE_CASE` | Seen in the connection test by a column's own name, and refused |

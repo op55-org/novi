@@ -30,17 +30,15 @@ const isSpace = (byte: number): boolean =>
 /** What an answer says of the whole result. */
 export interface Description {
   columns: ApiColumn[];
-  /** Rows in the whole result; null where the answer does not say. */
-  rowCount: number | null;
-  /** The rows of each partition, in order; the first is in the statement's own answer. */
-  partitions: (number | null)[];
+  /** Rows in the whole result. */
+  rowCount: number;
+  /** The rows of each partition, in order, at least one; the first is in the statement's own answer. */
+  partitions: number[];
 }
 
 /** The parts of an answer that come before its rows. */
 export interface AnswerHead {
   description: Description | null;
-  /** What Snowflake calls the statement, where it says so before the rows. */
-  statementHandle: string | null;
   /** Whether the rows follow; false where the answer has none, or they came before the description. */
   rows: boolean;
 }
@@ -72,7 +70,20 @@ const countOf = (value: unknown): number | null =>
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The description of a result, checked; what the API leaves out is null. */
+/** The rows each partition is said to hold; one answer that names no partition holds them all. */
+function partitionsOf(info: unknown, rowCount: number): number[] {
+  if (info === undefined || info === null) return [rowCount];
+  if (!Array.isArray(info)) throw unreadableAnswer();
+  if (info.length === 0 && rowCount === 0) return [0];
+  const counts = info.map((each: unknown) => (isObject(each) ? countOf(each.rowCount) : null));
+  if (counts.length === 0 || counts.includes(null)) throw unreadableAnswer();
+  return counts as number[];
+}
+
+/**
+ * The description of a result, checked: the counts its rows are held to
+ * have to be there. What the API leaves out of a column is null.
+ */
 function readDescription(value: unknown): Description {
   if (!isObject(value) || !Array.isArray(value.rowType)) throw unreadableAnswer();
   const columns = value.rowType.map((column: unknown): ApiColumn => {
@@ -93,10 +104,11 @@ function readDescription(value: unknown): Description {
       scale: countOf(column.scale),
     };
   });
-  const partitions = Array.isArray(value.partitionInfo)
-    ? value.partitionInfo.map((each: unknown) => (isObject(each) ? countOf(each.rowCount) : null))
-    : [];
-  return { columns, rowCount: countOf(value.numRows), partitions };
+  const rowCount = countOf(value.numRows);
+  if (rowCount === null || (value.format !== undefined && value.format !== "jsonv2")) {
+    throw unreadableAnswer();
+  }
+  return { columns, rowCount, partitions: partitionsOf(value.partitionInfo, rowCount) };
 }
 
 /**
@@ -122,6 +134,8 @@ export class AnswerReader {
   /** Whether a row has been read, so that a comma comes before the next. */
   #between = false;
   #done = false;
+  /** The names the answer has given so far: each is given once. */
+  readonly #names = new Set<string>();
 
   constructor(stream: Readable, mark: string, room?: RunRoom) {
     this.#stream = stream;
@@ -138,8 +152,14 @@ export class AnswerReader {
   /** The API's code for how the statement ended (`090001`), once it was read. */
   code: string | null = null;
 
+  /** What Snowflake calls the statement the answer is of, once it was read. */
+  handle: string | null = null;
+
   /** Bytes of the row `NO_ROOM` was given for, as far as it had arrived. */
   dropped = 0;
+
+  /** Characters of all the rows given so far, as the API writes them. */
+  given = 0;
 
   /**
    * Reads up to the rows. With `described` true the description was read
@@ -148,19 +168,14 @@ export class AnswerReader {
    * for them again.
    */
   async head(described = false): Promise<AnswerHead> {
-    const head: AnswerHead = {
-      description: null,
-      statementHandle: null,
-      rows: false,
-    };
+    const head: AnswerHead = { description: null, rows: false };
     await this.#expect(OPEN_OBJECT);
     if ((await this.#peek()) === CLOSE_OBJECT) {
       await this.#end();
       return head;
     }
     for (;;) {
-      const name = parse(await this.#small());
-      await this.#expect(COLON);
+      const name = await this.#name();
       if (name === "data" && (described || head.description !== null)) {
         if ((await this.#peek()) === OPEN_ARRAY) {
           this.#offset++;
@@ -170,11 +185,7 @@ export class AnswerReader {
         await this.#skip();
       } else if (name === "resultSetMetaData") {
         head.description = readDescription(parse(await this.#small(DESCRIPTION_BYTES)));
-      } else if (name === "statementHandle") {
-        head.statementHandle = textOf(parse(await this.#small()));
-      } else if (name === "code") {
-        this.code = textOf(parse(await this.#small()));
-      } else await this.#skip();
+      } else await this.#member(name);
       const next = await this.#peek();
       this.#offset++;
       if (next === CLOSE_OBJECT) {
@@ -208,6 +219,7 @@ export class AnswerReader {
     const text = await this.#value(limit);
     if (typeof text !== "string") return text;
     this.#between = true;
+    this.given += text.length;
     const row = parse(text);
     if (!Array.isArray(row)) throw unreadableAnswer();
     return row;
@@ -220,17 +232,38 @@ export class AnswerReader {
       this.#offset++;
       if (next === CLOSE_OBJECT) return this.#end();
       if (next !== COMMA) throw unreadableAnswer();
-      const name = parse(await this.#small());
-      await this.#expect(COLON);
-      if (name === "code") this.code = textOf(parse(await this.#small()));
-      else await this.#skip();
+      await this.#member(await this.#name());
     }
   }
 
-  /** Reads to the end of the stream, so its connection can carry another request. */
+  /** The name of the next member. One given twice would leave which of the two is meant unsaid. */
+  async #name(): Promise<string> {
+    const name = parse(await this.#small());
+    if (typeof name !== "string" || this.#names.has(name)) throw unreadableAnswer();
+    this.#names.add(name);
+    await this.#expect(COLON);
+    return name;
+  }
+
+  /** Reads a member that is neither the rows nor what describes them. */
+  async #member(name: string): Promise<void> {
+    if (name === "code") this.code = textOf(parse(await this.#small()));
+    else if (name === "statementHandle") this.handle = textOf(parse(await this.#small()));
+    else await this.#skip();
+  }
+
+  /**
+   * Reads to the end of the stream, so its connection can carry another
+   * request. Only blanks may follow the answer.
+   */
   async #end(): Promise<void> {
-    while (!this.#done) {
+    for (;;) {
+      const piece = this.#piece;
+      for (; piece !== null && this.#offset < piece.length; this.#offset++) {
+        if (!isSpace(piece[this.#offset] as number)) throw unreadableAnswer();
+      }
       this.#piece = null;
+      if (this.#done) return;
       await this.#readOn(false);
     }
   }

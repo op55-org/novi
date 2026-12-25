@@ -42,6 +42,7 @@ import {
 import {
   type Arrived,
   type Cell,
+  type Fault,
   type Scripted,
   type StandIn,
   type StandInOptions,
@@ -418,7 +419,8 @@ describe("an answer of the SQL API", () => {
     for (const size of [1, 2, 3, 7, 64, 100_000]) {
       const answer = reader(ANSWER, size);
       const head = await answer.head();
-      expect(head).toMatchObject({ rows: true, statementHandle: "01b2" });
+      expect(head.rows).toBe(true);
+      expect(answer.handle).toBe("01b2");
       expect(head.description?.columns.map((column) => column.name)).toEqual([
         'a "quoted" name',
         "B",
@@ -430,10 +432,11 @@ describe("an answer of the SQL API", () => {
   });
 
   it("passes over rows that come before what describes them", async () => {
-    const answer = reader('{"data":[["1"],["]"]],"resultSetMetaData":{"rowType":[]}}', 5);
+    const turned = '{"data":[["1"],["]"]],"resultSetMetaData":{"numRows":2,"rowType":[]}}';
+    const answer = reader(turned, 5);
     expect(await answer.head()).toMatchObject({ rows: false, description: { columns: [] } });
     // Described by another answer, the rows are taken where they come.
-    const again = reader('{"data":[["1"],["]"]],"resultSetMetaData":{"rowType":[]}}', 5);
+    const again = reader(turned, 5);
     expect((await again.head(true)).rows).toBe(true);
     expect(await rowsIn(again)).toEqual([["1"], ["]"]]);
   });
@@ -459,8 +462,33 @@ describe("an answer of the SQL API", () => {
     }
   });
 
+  it("that says a thing twice, does not count its rows, or goes on after its end is refused", async () => {
+    const described = '"resultSetMetaData":{"numRows":1,"rowType":[]}';
+    for (const text of [
+      `{${described},"data":[["1"]],"data":[["2"]]}`,
+      `{${described},${described},"data":[["1"]]}`,
+      `{"code":"090001",${described},"data":[["1"]],"code":"000604"}`,
+      `{${described},"data":[["1"]]} and more`,
+      `{${described},"data":[["1"]]}{}`,
+      '{"resultSetMetaData":{"rowType":[]},"data":[["1"]]}',
+      '{"resultSetMetaData":{"numRows":1,"rowType":[],"partitionInfo":[{}]},"data":[["1"]]}',
+      '{"resultSetMetaData":{"numRows":1,"rowType":[],"partitionInfo":[]},"data":[["1"]]}',
+      '{"resultSetMetaData":{"numRows":1,"rowType":[],"format":"arrowv1"},"data":[["1"]]}',
+    ]) {
+      for (const size of [7, 10_000]) {
+        const answer = reader(text, size);
+        const error = await failure(answer.head().then(() => rowsIn(answer)));
+        expect(error.message, text).toMatch(/cannot read/);
+      }
+    }
+    // Blanks may follow.
+    const answer = reader(`{${described},"data":[["1"]]}\r\n `, 7);
+    await answer.head();
+    expect(await rowsIn(answer)).toEqual([["1"]]);
+  });
+
   it("gives no row longer than it was asked for, and reads nothing after it", async () => {
-    const long = `{"resultSetMetaData":{"rowType":[]},"data":[["1"],["${"x".repeat(5000)}"],["3"]]}`;
+    const long = `{"resultSetMetaData":{"numRows":3,"rowType":[]},"data":[["1"],["${"x".repeat(5000)}"],["3"]]}`;
     const answer = reader(long, 100);
     await answer.head();
     expect(await answer.row(1000)).toEqual(["1"]);
@@ -470,7 +498,7 @@ describe("an answer of the SQL API", () => {
 
   it("counts a row in its room as it is kept, and drops one the room cannot take", async () => {
     const width = 3 * READ_SLACK;
-    const text = `{"resultSetMetaData":{"rowType":[]},"data":[["${"x".repeat(width)}"]]}`;
+    const text = `{"resultSetMetaData":{"numRows":1,"rowType":[]},"data":[["${"x".repeat(width)}"]]}`;
     const room = new RecordingRoom(10 * READ_SLACK);
     const answer = reader(text, 16_384, room);
     await answer.head();
@@ -708,6 +736,72 @@ describe("the rows of a statement", () => {
     expect(await read(5001)).toEqual({ rows: 5000, end: { complete: true } });
   });
 
+  it("past the run's own limit are not read, though Snowflake sends them", async () => {
+    // In the answer that holds the limit's last row, and in partitions after it.
+    for (const partitionRows of [10, 2]) {
+      const service = await standIn({
+        script: () => NUMBERS(6, { partitionRows }),
+        ignoresRowLimit: true,
+      });
+      const sent: Promise<StopOutcome>[] = [];
+      const { batches } = await run(await connect(service), "SELECT 1", {
+        maxRows: 2,
+        lingering: (stopped) => sent.push(stopped),
+      });
+      const rows: unknown[][] = [];
+      let last = await batches[Symbol.asyncIterator]().next();
+      for (; !last.done; last = await batches[Symbol.asyncIterator]().next()) {
+        rows.push(...last.value);
+      }
+      expect(rows).toEqual([["0"], ["1"]]);
+      expect(last.value).toEqual({ complete: false, cut: "rows" });
+      expect(service.requests.some((each) => each.query.has("partition"))).toBe(false);
+      expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
+    }
+  });
+
+  it("are a result only where the answer is this statement's, whole, and a success", async () => {
+    const other = "01b71944-0001-b181-0000-0129032279f6";
+    const refused = "query-failed";
+    const cases: [string, string, (text: string, partition: string | null) => string][] = [
+      [
+        "another statement's",
+        refused,
+        (text) => text.replace(/"statementHandle":"[^"]*"/, `"statementHandle":"${other}"`),
+      ],
+      [
+        "another statement's partition",
+        refused,
+        (text, partition) =>
+          partition === null ? text : text.replace(/\}$/, `,"statementHandle":"${other}"}`),
+      ],
+      ["a row more", refused, (text) => text.replace('["1"]', '["1"],["1"]')],
+      [
+        "a row more in a later partition",
+        refused,
+        (text, partition) => (partition === "1" ? text.replace("]}", ',["9"]]}') : text),
+      ],
+      ["fewer in all than its partitions hold", refused, (text) => text.replace('"numRows":4', '"numRows":3')],
+      ["more in all than its partitions hold", refused, (text) => text.replace('"numRows":4', '"numRows":5')],
+      ["cancelled", "query-cancelled", (text) => text.replace('"090001"', '"000604"')],
+      ["out of time", "query-timeout", (text) => text.replace('"090001"', '"000630"')],
+      ["ended otherwise", refused, (text) => text.replace('"090001"', '"012345"')],
+      ["of no code", refused, (text) => text.replace('"code":"090001",', "")],
+      ["of no statement", refused, (text) => text.replace(/"statementHandle":"[^"]*",/, "")],
+      ["followed by more", refused, (text) => `${text} more`],
+    ];
+    for (const [what, code, change] of cases) {
+      const service = await standIn({
+        script: () => NUMBERS(4, { partitionRows: 2 }),
+        // The answers that hold rows alone.
+        rewrite: (text, arrived) =>
+          text.includes('"data":[') ? change(text, arrived.query.get("partition")) : text,
+      });
+      const error = await runFailure(await connect(service));
+      expect({ what, code: error.code }).toEqual({ what, code });
+    }
+  });
+
   it("are no result where some are missing", async () => {
     const short = (text: string, arrived: Arrived) =>
       arrived.query.get("partition") === "1" ? text.replace(',["19"]', "") : text;
@@ -842,6 +936,94 @@ describe("stopping a statement at Snowflake", () => {
     expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
     // It was asked how the statement stands, since a refusal does not say.
     expect(service.requests.at(-1)?.method).toBe("GET");
+  });
+
+  it("does not send a statement again that was refused", async () => {
+    const service = await standIn({
+      script: () => ENDLESS,
+      fault: (arrived) =>
+        isSubmission(arrived)
+          ? { status: 429, body: { code: "390505", message: "Too many requests." } }
+          : undefined,
+    });
+    const { error, sent } = await stopped(await connect(service), () =>
+      until(() => service.requests.length === 1),
+    );
+    expect(error.code).toBe("query-cancelled");
+    // Snowflake's own refusal: nothing of it ran, so there is nothing to stop.
+    expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
+    expect(service.requests).toHaveLength(1);
+  });
+
+  it("sends one again whose answer was lost, to learn what to stop", async () => {
+    let lost = 0;
+    const service = await standIn({
+      script: () => ENDLESS,
+      fault: (arrived) => (isSubmission(arrived) && lost++ === 0 ? "reset" : undefined),
+    });
+    const { sent } = await stopped(await connect(service), () =>
+      until(() => service.requests.length === 1),
+    );
+    expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
+    expect(service.requests.filter(isSubmission)[1]?.query.get("retry")).toBe("true");
+    expect(service.statements.map((each) => each.state)).toEqual(["cancelled"]);
+  });
+
+  it("is confirmed only by Snowflake's own word for the statement, and waited out otherwise", async () => {
+    const page = { status: 200, body: "<html>Signed in</html>" };
+    const other = "01b71944-0001-b181-0000-0129032279f6";
+    const about = (code: string, message: string, statementHandle: string) => ({
+      code,
+      message,
+      sqlState: "57014",
+      statementHandle,
+    });
+    const own = (arrived: Arrived) => arrived.path.split("/")[4] ?? "";
+    const cases: Record<string, (arrived: Arrived) => Fault> = {
+      "a page that is not the API's": () => page,
+      "a statement not found": (arrived) => ({
+        status: 422,
+        body: about("000709", `Statement ${own(arrived)} not found`, own(arrived)),
+      }),
+      "another statement's end": (arrived) => ({
+        status: isCancel(arrived) ? 200 : 422,
+        body: about("000604", "SQL execution canceled", other),
+      }),
+      "words without a code": (arrived) => ({
+        status: isCancel(arrived) ? 200 : 422,
+        body: { message: "successfully canceled", statementHandle: own(arrived) },
+      }),
+    };
+    await Promise.all(
+      Object.entries(cases).map(async ([what, answer]) => {
+        let asked = false;
+        const service = await standIn({
+          script: () => ENDLESS,
+          fault: (arrived) => {
+            asked ||= isCancel(arrived);
+            return asked ? answer(arrived) : undefined;
+          },
+        });
+        const from = Date.now();
+        const { sent } = await stopped(
+          await connect(service),
+          () => until(() => service.statements.length === 1),
+          { timeoutMs: 500 },
+        );
+        expect(await Promise.all(sent), what).toEqual([
+          {
+            confirmed: false,
+            // Novi's own words, whatever Snowflake's were.
+            reason:
+              "Snowflake did not confirm that it stopped this statement. Novi held the run's place until the statement's own time limit had passed.",
+          },
+        ]);
+        // The run's limit and two seconds, in the whole seconds it was sent as.
+        const [held] = service.statements;
+        expect(held?.submitted.timeout).toBe(3);
+        expect(Date.now() - from, what).toBeGreaterThanOrEqual(2950);
+      }),
+    );
   });
 
   it("is not confirmed where Snowflake does not answer, and is waited out", async () => {

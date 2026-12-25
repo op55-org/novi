@@ -12,6 +12,7 @@ import {
   lostOnTheWay,
   type Named,
   readStatus,
+  refusedUnrun,
   requestFailure,
   ServerError,
   type Status,
@@ -66,6 +67,8 @@ export interface Sent {
   stops?: boolean;
   /** Whether 429 is an answer (a statement still runs) and not a refusal. */
   running?: boolean;
+  /** Aborted once what is asked for is no longer wanted: a request that was refused is not sent again then. */
+  stopped?: AbortSignal;
 }
 
 /** The error a request ends with when what it was for is over. */
@@ -156,9 +159,9 @@ export class Api {
           "X-Snowflake-Authorization-Token-Type": "KEYPAIR_JWT",
           Accept: "application/json",
           "User-Agent": "Novi/1.0",
-          ...(method === "GET"
-            ? {}
-            : { "Content-Type": "application/json", "Content-Length": payload?.length ?? 0 }),
+          // Required of every request, one without a body included.
+          "Content-Type": "application/json",
+          ...(method === "GET" ? {} : { "Content-Length": payload?.length ?? 0 }),
         },
       });
       let answer: http.IncomingMessage | undefined;
@@ -190,7 +193,8 @@ export class Api {
    * Sends a request, again after a wait where it was lost on the way or
    * Snowflake was too busy, and resolves with an answer of status 200 or
    * 202. Rejects with a `ServerError` for any other, and with the last
-   * failure once it was sent `ATTEMPTS` times.
+   * failure once it was sent `ATTEMPTS` times, or once it was refused and
+   * is no longer wanted.
    */
   async send(sent: Sent): Promise<http.IncomingMessage> {
     for (let attempt = 1; ; attempt++) {
@@ -213,9 +217,17 @@ export class Api {
           ? PASSING.has(failure.answer.status)
           : lostOnTheWay(failure) && !sent.signal.aborted;
       if (!again || attempt >= ATTEMPTS) throw failure;
+      // One lost on the way may have arrived: it is sent again to learn what became of it.
+      const refused = failure instanceof ServerError && refusedUnrun(failure.answer);
+      const unwanted = refused ? sent.stopped : undefined;
       // Between half the wait and all of it, so that runs refused together do not come back together.
       const wait = FIRST_WAIT_MS * 2 ** (attempt - 1) * (0.5 + Math.random() / 2);
-      await pause(wait, undefined, { signal: sent.signal });
+      const signals = unwanted === undefined ? [sent.signal] : [sent.signal, unwanted];
+      try {
+        await pause(wait, undefined, { signal: AbortSignal.any(signals) });
+      } catch (error) {
+        throw unwanted?.aborted === true ? failure : error;
+      }
     }
   }
 
