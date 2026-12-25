@@ -431,6 +431,33 @@ export function whereWritten(db: Database, sought: readonly string[]): Promise<s
   return columnsWhere(db, (value) => sql`${value} ilike any(${patterns}::text[])`);
 }
 
+/**
+ * Spells these ids in capitals in every document, and in what Activity's
+ * events are about, as one that a request spelled so may have been kept.
+ * What the server writes itself (a column of ids, a job's key) is in the
+ * database's letters always. Answers the columns that held one.
+ */
+export async function inCapitals(db: Database, ids: readonly string[]): Promise<string[]> {
+  const found: string[] = [];
+  for (const { table, column, type } of await columnsOf(db)) {
+    const at = `${table}.${column}`;
+    if (type !== "jsonb" && at !== "audit_events.entity_id") continue;
+    const name = sql.identifier(column);
+    const spelled = ids.reduce(
+      (value, id) => sql`replace(${value}, ${id}, ${id.toUpperCase()})`,
+      sql`${name}::text`,
+    );
+    const rows = rowsOf(
+      await db.execute(sql`
+        update ${sql.identifier(table)} set ${name} = (${spelled})::${sql.raw(type)}
+        where ${name}::text like any(${sql.param(ids.map((id) => `%${id}%`))}::text[])
+        returning 1 as one`),
+    );
+    if (rows.length > 0) found.push(at);
+  }
+  return found;
+}
+
 /** Bytes as `whereWritten` looks for them. */
 export const inHex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
 
@@ -451,7 +478,24 @@ export function whereHidden(db: Database): Promise<string[]> {
  * own catalog, so a table nobody listed is looked in too.
  */
 async function columnsWhere(db: Database, holds: (value: SQL) => SQL): Promise<string[]> {
-  const columns = rowsOf(
+  const found: string[] = [];
+  for (const { table, column, type } of await columnsOf(db)) {
+    const name = sql.identifier(column);
+    const value = type === BINARY ? sql`encode(${name}, 'hex')` : sql`${name}::text`;
+    const [row] = rowsOf(
+      await db.execute(sql`
+        select exists (
+          select 1 from ${sql.identifier(table)} where ${holds(value)}
+        ) as found`),
+    );
+    if (row?.found === true) found.push(`${table}.${column}`);
+  }
+  return found.sort();
+}
+
+/** Every column of the database, from its own catalog. */
+async function columnsOf(db: Database): Promise<{ table: string; column: string; type: string }[]> {
+  const rows = rowsOf(
     await db.execute(sql`
       select c.table_name as "table", c.column_name as "column", c.data_type as "type"
       from information_schema.columns c
@@ -460,17 +504,9 @@ async function columnsWhere(db: Database, holds: (value: SQL) => SQL): Promise<s
       where c.table_schema = 'public' and t.table_type = 'BASE TABLE'
       order by c.table_name, c.ordinal_position`),
   );
-  const found: string[] = [];
-  for (const { table, column, type } of columns) {
-    const name = sql.identifier(String(column));
-    const value = type === BINARY ? sql`encode(${name}, 'hex')` : sql`${name}::text`;
-    const [row] = rowsOf(
-      await db.execute(sql`
-        select exists (
-          select 1 from ${sql.identifier(String(table))} where ${holds(value)}
-        ) as found`),
-    );
-    if (row?.found === true) found.push(`${String(table)}.${String(column)}`);
-  }
-  return found.sort();
+  return rows.map(({ table, column, type }) => ({
+    table: String(table),
+    column: String(column),
+    type: String(type),
+  }));
 }

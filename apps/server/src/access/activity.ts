@@ -75,18 +75,22 @@ interface Row {
   agentTool: string | null;
 }
 
+/** An id an event kept as the request it records spelled it, as the database writes it. */
+const spelled = (id: string | null): string | null =>
+  id !== null && UUID.test(id) ? id.toLowerCase() : id;
+
 /**
  * The person an event is about besides what it was done to: a membership's
  * (`userId`), or a token's owner when someone else revoked it.
  */
 function personOf(row: Row): string | null {
-  return text(row.details, "userId") ?? text(row.details, "owner");
+  return spelled(text(row.details, "userId") ?? text(row.details, "owner"));
 }
 
 /** The sign-in provider an event names: the one it was done through. */
 function providerOf(row: Row): string | null {
   const named = text(row.details, "providerId") ?? text(row.details, "method");
-  return named !== null && UUID.test(named) ? named : null;
+  return named !== null && UUID.test(named) ? spelled(named) : null;
 }
 
 /**
@@ -186,7 +190,7 @@ export async function listActivity(
     decodeCursor(parts, input.cursor, seal),
     limit + 1,
   );
-  const part = read.slice(0, limit).map((entry) => entry.row);
+  const part = read.slice(0, limit).map(({ row }) => ({ ...row, entityId: spelled(row.entityId) }));
 
   // Every id the part names, by the kind of thing it is, each kind read once.
   const wanted = new Map<string, Set<string>>();

@@ -9,4 +9,4 @@ CREATE INDEX "query_executions_question_idx" ON "query_executions" USING btree (
 CREATE INDEX "query_executions_dashboard_idx" ON "query_executions" USING btree ("dashboard_id") WHERE "query_executions"."dashboard_id" is not null;--> statement-breakpoint
 CREATE INDEX "query_executions_link_idx" ON "query_executions" USING btree ("public_link_id") WHERE "query_executions"."public_link_id" is not null;--> statement-breakpoint
 CREATE INDEX "stored_results_question_idx" ON "stored_results" USING btree ("question_id") WHERE "stored_results"."question_id" is not null;--> statement-breakpoint
-CREATE INDEX "subscriptions_item" ON "subscriptions" USING btree (("spec"->'item'->>'id'));
+CREATE INDEX "subscriptions_item" ON "subscriptions" USING btree (lower("spec"->'item'->>'id'));

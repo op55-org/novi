@@ -1,7 +1,12 @@
 import { z } from "zod";
 
-/** Ids of everything the application database holds: UUIDs, version 7 when Novi makes them. */
-export const idSchema = z.uuid();
+/**
+ * Ids of everything the application database holds: UUIDs, version 7 when
+ * Novi makes them. One is read in any letters and comes out as the database
+ * writes it, in small ones: where an id is a text (in a document, in what
+ * was done, as a key), the same id is then the same text.
+ */
+export const idSchema = z.uuid().toLowerCase();
 export type Id = string;
 
 /**

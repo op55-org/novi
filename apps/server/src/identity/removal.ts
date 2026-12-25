@@ -26,7 +26,7 @@ import {
   toldOf,
 } from "../content/deletion.ts";
 import { listedColumns, visibleItems } from "../content/items.ts";
-import { inIds } from "../db/arrays.ts";
+import { inIds, inWrittenIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import {
   accessTokens,
@@ -89,7 +89,7 @@ async function readPerson(executor: Executor, id: string, lock = false): Promise
   const [own] = await executor
     .select({ id: collections.id })
     .from(collections)
-    .where(eq(collections.ownerId, id));
+    .where(eq(collections.ownerId, person.id));
   if (!own) throw new Error("A person has no personal collection.");
   return { ...person, personalCollectionId: own.id };
 }
@@ -257,7 +257,7 @@ async function countedSubscriptions(
   if (ids.length === 0) return { count: 0, named: [] };
   const rows = rowsOf(
     await services.db.execute(sql`
-      select id::text as id, spec->'item'->>'id' as item from subscriptions
+      select id::text as id, lower(spec->'item'->>'id') as item from subscriptions
       where id = any(${sql.param([...ids])}::uuid[]) order by id limit 200`),
   );
   const items = rows.map((row) => String(row.item));
@@ -296,7 +296,7 @@ export function previewRemoval(
       const person = await readPerson(tx, id);
       const refused = decideRemoval(subject, person);
       if (refused) throw refused;
-      const theirs = await readRunningAs(tx, id);
+      const theirs = await readRunningAs(tx, person.id);
       const items = await planItems(tx, person, theirs, services.clock.now());
       const told = await toldOfRemoval(snapshot, checker, theirs, items);
       return {
@@ -319,12 +319,14 @@ export function previewRemoval(
 export async function removePerson(
   services: Services,
   actor: Actor & { subject: UserSubject },
-  id: string,
+  asked: string,
   input: ConfirmedDeletion & { items: RemovedItems },
 ): Promise<void> {
   const { subject } = actor;
   const gone = await transaction(services.db, async (tx) => {
-    const person = await readPerson(tx, id, true);
+    const person = await readPerson(tx, asked, true);
+    // As the database writes it, which is how it is looked for in what is kept as text.
+    const { id } = person;
     const refused = decideRemoval(subject, person);
     if (refused) throw refused;
     if (person.revision !== input.revision) throw changed(person.name);
@@ -371,11 +373,15 @@ export async function removePerson(
       await carryOut(services, tx, actor, emptied, held);
     }
 
+    const named = inWrittenIds(sql`p.id`, [id]);
     await tx.execute(sql`
       update subscriptions
-      set spec = jsonb_set(spec, '{people}', (spec->'people') - ${id}::text),
+      set spec = jsonb_set(spec, '{people}', (
+          select coalesce(jsonb_agg(p.id order by p.at) filter (where not ${named}), '[]'::jsonb)
+          from jsonb_array_elements_text(spec->'people') with ordinality as p(id, at))),
         revision = revision + 1
-      where spec->'people' ? ${id}::text`);
+      where exists (
+        select 1 from jsonb_array_elements_text(spec->'people') as p(id) where ${named})`);
     // Columns that take nobody hold the marker: a table with no uploader is not an uploaded one.
     await tx.update(tables).set({ uploadedBy: marker }).where(eq(tables.uploadedBy, id));
     await tx
@@ -422,23 +428,26 @@ const changed = (name: string): NoviError =>
  * Puts the marker where Activity's events name a person, as who acted, as
  * whom it was done to, and inside their details, and takes out where they
  * came from and what they called their tokens. Events keep everything else.
+ * An event may spell their id as the request it records did.
  */
 async function markEvents(tx: Executor, id: string, marker: string): Promise<void> {
+  const aboutThem = sql`entity_type = 'user' and ${inWrittenIds(sql`entity_id`, [id])}`;
   // About them, by the server: an address someone tried to sign in as them from.
   await tx.execute(sql`
     update audit_events set ip_address = null, details = details - 'address'
-    where entity_type = 'user' and entity_id = ${id} and actor_type = 'system'`);
+    where ${aboutThem} and actor_type = 'system'`);
   await tx.execute(sql`
     update audit_events set details = details - 'name'
     where entity_type = 'access-token'
-      and (actor_id = ${id}::uuid or details->>'owner' = ${id})`);
+      and (actor_id = ${id}::uuid or ${inWrittenIds(sql`details->>'owner'`, [id])})`);
   await tx.execute(sql`
     update audit_events set actor_id = ${marker}::uuid, ip_address = null
     where actor_id = ${id}::uuid`);
   await tx.execute(sql`
     update audit_events set entity_id = ${marker}
-    where entity_type = 'user' and entity_id = ${id}`);
+    where ${aboutThem}`);
   await tx.execute(sql`
-    update audit_events set details = replace(details::text, ${id}, ${marker})::jsonb
-    where details::text like ${`%${id}%`}`);
+    update audit_events
+    set details = regexp_replace(details::text, ${id}, ${marker}, 'gi')::jsonb
+    where details::text ilike ${`%${id}%`}`);
 }

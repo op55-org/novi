@@ -13,6 +13,7 @@ import {
   fingerprintSchema,
   formValueSchema,
   groupMappingSchema,
+  idSchema,
   impactSchema,
   jsonSchema,
   parameterSchema,
@@ -792,7 +793,7 @@ export const QUERY_TYPES = ["structured", "native"] as const;
  */
 export const readTablesSchema = z.array(
   z.strictObject({
-    datasourceId: z.uuid().optional(),
+    datasourceId: idSchema.optional(),
     schema: z.string().nullable(),
     table: z.string(),
   }),
@@ -807,7 +808,7 @@ export const readTablesSchema = z.array(
  */
 export const readsBasisSchema = z.strictObject({
   generation: z.number().int(),
-  questions: z.array(z.strictObject({ id: z.uuid(), revision: z.number().int() })),
+  questions: z.array(z.strictObject({ id: idSchema, revision: z.number().int() })),
   resolved: z.boolean(),
 });
 
@@ -1687,7 +1688,7 @@ export const subscriptions = pgTable(
     index("subscriptions_owner").on(t.ownerId),
     index("subscriptions_people").using("gin", sql`(${t.spec}->'people')`),
     index("subscriptions_groups").using("gin", sql`(${t.spec}->'groups')`),
-    index("subscriptions_item").on(sql`(${t.spec}->'item'->>'id')`),
+    index("subscriptions_item").on(sql`lower(${t.spec}->'item'->>'id')`),
   ],
 );
 

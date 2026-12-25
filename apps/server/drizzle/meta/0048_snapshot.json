@@ -5345,7 +5345,7 @@
           "name": "subscriptions_item",
           "columns": [
             {
-              "expression": "(\"spec\"->'item'->>'id')",
+              "expression": "lower(\"spec\"->'item'->>'id')",
               "asc": true,
               "isExpression": true,
               "nulls": "last"

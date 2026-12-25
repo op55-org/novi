@@ -130,7 +130,10 @@ The application database holds:
   1,000 rows found through the index on their time, each its own
   transaction; a row another server's sweep holds is skipped, not waited
   for (`jobs/retention.ts`).
-- Ids are UUIDv7 made by the server.
+- Ids are UUIDv7 made by the server, in small letters. A request may spell
+  one in any; it is read as the database writes it (core's `idSchema`), so
+  an id kept as text is one text. A deletion compares such a text whatever
+  its letters (`inWrittenIds` in `db/arrays.ts`).
 - Queries, visualization settings, and parameters are JSON columns checked
   by `core`'s schemas. Queries and revision snapshots carry a `version`; a
   version this release does not know is refused. A visualization's

@@ -20,7 +20,7 @@ import {
 import { mayManageLinks, today } from "../access/public-links.ts";
 import { maySubscribe } from "../access/subscriptions.ts";
 import { countedDrafts } from "../agents/drafts.ts";
-import { inIds } from "../db/arrays.ts";
+import { inIds, inWrittenIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import {
   byBytes,
@@ -124,7 +124,6 @@ export interface DeletionPlan {
 }
 
 const uuids = (ids: readonly string[]): SQL => sql`${sql.param([...ids])}::uuid[]`;
-const texts = (ids: readonly string[]): SQL => sql`${sql.param([...ids])}::text[]`;
 
 async function idsOf(executor: Executor, statement: SQL): Promise<string[]> {
   return rowsOf(await executor.execute(statement)).map((row) => String(row.id));
@@ -156,14 +155,17 @@ export async function planDeletion(
             )
             select id::text as id from inside order by id`,
         );
-  const dashboardIds =
-    kind === "dashboard"
-      ? [id]
-      : await idsOf(
-          executor,
-          sql`select id::text as id from dashboards
-            where collection_id = any(${uuids(collectionIds)}) order by id`,
-        );
+  // From here on every id is as the database writes it, however `id` is spelled.
+  const dashboardIds = await idsOf(
+    executor,
+    sql`select id::text as id from dashboards
+      where ${
+        kind === "dashboard"
+          ? sql`id = ${id}::uuid`
+          : sql`collection_id = any(${uuids(collectionIds)})`
+      }
+      order by id`,
+  );
   const inside = rowsOf(
     await executor.execute(sql`
       select id::text as id, dashboard_id is not null and archived_at is not null as off
@@ -217,7 +219,7 @@ export async function planDeletion(
   const subscriptionIds = await idsOf(
     executor,
     sql`select id::text as id from subscriptions
-      where (spec->'item'->>'id') = any(${texts(items)}) order by id ${held}`,
+      where ${inWrittenIds(sql`spec->'item'->>'id'`, items)} order by id ${held}`,
   );
   const links = rowsOf(
     await executor.execute(sql`
@@ -226,7 +228,7 @@ export async function planDeletion(
       from public_links l
       where l.target_id = any(${uuids(items)}) or exists (
         select 1 from jsonb_array_elements(l.copy->'questions') as c(question)
-        where c.question->>'id' = any(${texts(questionIds)}))
+        where ${inWrittenIds(sql`c.question->>'id'`, questionIds)})
       order by l.id ${lock ? sql`for update of l` : sql``}`),
   );
   const linksThat = (test: (row: Record<string, unknown>) => boolean) =>
@@ -594,7 +596,7 @@ export async function carryOut(
   await tx.delete(revisions).where(historyOf(plan));
   await tx.execute(sql`
     delete from jobs where kind = ${HISTORY_JOB} and status <> 'running'
-      and payload->>'entityId' = any(${texts(items)})`);
+      and ${inWrittenIds(sql`payload->>'entityId'`, items)}`);
 
   await leaveTrashPlace(tx, [...items, ...plan.collections]);
 
@@ -681,7 +683,7 @@ async function readTrashed(
       .from(collections)
       .where(inIds(collections.id, [id]));
     if (!thing) throw unseen(kind);
-    return { thing, facts: await collectionFacts(decide, id) };
+    return { thing, facts: await collectionFacts(decide, thing.id) };
   }
   if (kind === "dashboard") {
     const [thing] = await executor
@@ -743,13 +745,13 @@ export function previewDeletion(
       const decide = accessFor(snapshot, checker.subject);
       const { thing, facts } = await readTrashed(tx, decide, kind, id);
       requireAction(facts, "delete");
-      const plan = await planDeletion(tx, kind, id, services.clock.now());
+      const plan = await planDeletion(tx, kind, thing.id, services.clock.now());
       const told = await toldOf(snapshot, decide, kind, plan);
       return {
         ...told,
         ...(await housekeptOf(snapshot, plan)),
         revision: thing.revision,
-        seal: sealOf(services, decide, [kind, id, thing.revision], plan, told),
+        seal: sealOf(services, decide, [kind, thing.id, thing.revision], plan, told),
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
@@ -777,12 +779,13 @@ export async function deleteForGood(
     if (!contentAllows(facts.level, "edit")) requireAction(facts, "delete");
     if (thing.revision !== confirmed.revision) throw changedSince(what);
     requireAction(facts, "delete");
-    const plan = await planDeletion(tx, kind, id, services.clock.now(), true);
+    const plan = await planDeletion(tx, kind, thing.id, services.clock.now(), true);
     if (isHeld(plan)) {
       throw await heldRefusal(within, decide, what, needed, plan);
     }
     const told = await toldOf(within, decide, kind, plan);
-    if (sealOf(services, decide, [kind, id, thing.revision], plan, told) !== confirmed.seal) {
+    const about = [kind, thing.id, thing.revision];
+    if (sealOf(services, decide, about, plan, told) !== confirmed.seal) {
       throw changedSince(what);
     }
     await carryOut(services, tx, actor, plan, { within: thing });
@@ -830,7 +833,7 @@ export async function deleteOutlived(
     if (!there?.archivedAt || there.archivedAt >= outlivedBefore(services, keptDays)) return "kept";
     const { thing, facts } = await readTrashed(tx, decide, kind, id);
     requireAction(facts, "delete");
-    const plan = await planDeletion(tx, kind, id, services.clock.now(), true);
+    const plan = await planDeletion(tx, kind, thing.id, services.clock.now(), true);
     if (isHeld(plan)) return "held";
     await carryOut(services, tx, { subject: system, request: null }, plan, { within: thing });
     gone = plan.questions;

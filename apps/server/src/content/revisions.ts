@@ -12,7 +12,7 @@ import {
 } from "@novi/core";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { unseen } from "../access/checker.ts";
-import { inIds } from "../db/arrays.ts";
+import { inIds, inWrittenIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { writeDepths } from "../db/question-reads.ts";
 import { knownColumns } from "../db/result-columns.ts";
@@ -255,7 +255,7 @@ export async function takeCardsOff(
           jsonb_set(r.snapshot, '{cards}', coalesce((
             select jsonb_agg(c.card order by c.at)
             from jsonb_array_elements(r.snapshot->'cards') with ordinality as c(card, at)
-            where (c.card->>'questionId' = any(${sql.param([...gone])}::text[])) is not true
+            where (${inWrittenIds(sql`c.card->>'questionId'`, gone)}) is not true
           ), '[]'::jsonb)),
           ${userId}::uuid, ${now}::timestamptz, ${userId === null}::boolean
         from unnest(

@@ -5,6 +5,7 @@ import {
   dashboardRoutes,
   draftRoutes,
   EVERYONE_GROUP_ID,
+  idSchema,
   newId,
   permissionRoutes,
   type Query,
@@ -59,6 +60,7 @@ import { runResult } from "./support/sample-world.ts";
 import { changePerson, revisionOf, type TestClient } from "./support/server.ts";
 import {
   contradicted,
+  inCapitals,
   inHex,
   STORED_IDS,
   whereHidden,
@@ -335,11 +337,19 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     },
   };
 
-  it.skipIf(skipped).each(["question", "dashboard", "collection"] as const)(
-    "of a %s: every place that named it is empty, but the records that keep it",
-    async (kind) => {
+  it
+    .skipIf(skipped)
+    .each(
+      (["question", "dashboard", "collection"] as const).flatMap((kind) =>
+        (["as the database writes them", "in capitals"] as const).map((ids) => ({ kind, ids })),
+      ),
+    )(
+    "of a $kind, its ids kept $ids: every place that named it is empty, but the records that keep it",
+    async ({ kind, ids }) => {
       const arranged = await arrangements[kind]();
-      await trash(world.server, world.analyst, kind, arranged.id);
+      // A request may spell an id in either, and what was kept of one that did names the same thing.
+      const asked = ids === "in capitals" ? arranged.id.toUpperCase() : arranged.id;
+      await trash(world.server, world.analyst, kind, asked);
       await db.execute(sql`
         insert into recent_views (user_id, entity_type, entity_id, viewed_at)
         values (${world.ids.viewer}::uuid, ${kind}, ${arranged.id}::uuid, now())
@@ -353,6 +363,19 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       await writeTrashPlace(db, place, world.server.clock.now());
       for (const place of await whereWritten(db, arranged.gone)) filled.add(place);
       for (const place of await whereHidden(db)) hidden.add(place);
+      if (ids === "in capitals") {
+        const uuids = arranged.gone.filter((id) => idSchema.safeParse(id).success);
+        expect(await inCapitals(db, uuids)).toEqual(
+          expect.arrayContaining([
+            "audit_events.entity_id",
+            "jobs.payload",
+            "public_links.copy",
+            "revisions.snapshot",
+            "settings.value",
+            "subscriptions.spec",
+          ]),
+        );
+      }
       const before = arranged.stays
         ? await revisionOf(world.server, "dashboard", arranged.stays)
         : 0;
@@ -360,7 +383,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       const keptBeside = await keptFor([world.ids.ordersQuestion]);
       expect(keptBeside).toBeGreaterThan(0);
 
-      const shown = await deleteForGood(world.analyst, kind, arranged.id);
+      const shown = await deleteForGood(world.analyst, kind, asked);
 
       const kept = Object.entries(STORED_IDS).flatMap(([place, { content }]) =>
         content === "stays" ? [place] : [],
@@ -403,6 +426,13 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       }
       expect(await keptFor(arranged.goneQuestions)).toBe(0);
       expect(await keptFor([world.ids.ordersQuestion])).toBe(keptBeside);
+      // Its first event still says what it was called.
+      const { events } = await world.admin.ok(activityRoutes.list, {
+        query: { kind: `${kind}.create`, limit: 100 },
+      });
+      expect(events.find((event) => event.entity?.id === arranged.id)?.entity?.name).toBe(
+        arranged.name,
+      );
     },
     120_000,
   );

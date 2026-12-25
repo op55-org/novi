@@ -321,7 +321,7 @@ export async function endSubscriptions(
   const ended = rowsOf(
     await db.execute(sql`
       delete from subscriptions where id = any(${sql.param([...ids])}::uuid[])
-      returning id::text as id, spec->'item'->>'kind' as kind, spec->'item'->>'id' as item`),
+      returning id::text as id, spec->'item'->>'kind' as kind, lower(spec->'item'->>'id') as item`),
   );
   await auditAll(
     services,

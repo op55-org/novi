@@ -60,7 +60,13 @@ import {
 } from "./support/deletions.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { changePerson, revisionOf, TestClient } from "./support/server.ts";
-import { contradicted, STORED_IDS, whereHidden, whereWritten } from "./support/stored-ids.ts";
+import {
+  contradicted,
+  inCapitals,
+  STORED_IDS,
+  whereHidden,
+  whereWritten,
+} from "./support/stored-ids.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -133,8 +139,10 @@ describe("who may remove whom", () => {
     expect((await confirmRemoval(world.admin, seller, guess, to)).status).toBe(409);
     // Oneself, who is the last administrator too.
     const me = (await world.admin.me()).user.id;
-    await world.admin.fails(userRoutes.removePreview, { params: { id: me } }, "forbidden");
-    expect((await confirmRemoval(world.admin, me, guess, to)).status).toBe(403);
+    for (const id of [me, me.toUpperCase()]) {
+      await world.admin.fails(userRoutes.removePreview, { params: { id } }, "forbidden");
+      expect((await confirmRemoval(world.admin, id, guess, to)).status).toBe(403);
+    }
     // The last administrator cannot be deactivated, so nobody can come to remove them.
     const readPerson = (id: string) => world.admin.ok(userRoutes.get, { params: { id } });
     const refused = await world.admin.call(userRoutes.update, {
@@ -723,6 +731,41 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
         content === "stays" ? [place] : [],
       );
       expect((await whereWritten(db, items)).filter((place) => !kept.includes(place))).toEqual([]);
+    },
+  );
+
+  it.skipIf(skipped)(
+    "is found in whatever letters their id was kept, and asked for",
+    { timeout: 120_000 },
+    async () => {
+      const gone = await leaver();
+      const now = world.server.clock.now();
+      // A token of theirs that someone else ended, which the event calls by its name.
+      await db.insert(auditEvents).values({
+        id: newId(),
+        at: now,
+        actorType: "user",
+        actorId: (await world.admin.me()).user.id,
+        action: "token.revoke",
+        entityType: "access-token",
+        entityId: newId(),
+        details: { owner: gone.id, name: `${gone.name}'s tablet` },
+      });
+      expect(await inCapitals(db, [gone.id, gone.shared])).toEqual(
+        expect.arrayContaining([
+          "audit_events.details",
+          "audit_events.entity_id",
+          "subscriptions.spec",
+        ]),
+      );
+      const asked = gone.id.toUpperCase();
+      const shown = await preview(world.admin, asked);
+      expect(shown.subscriptions).toEqual({
+        count: 1,
+        named: [{ id: gone.theirs, name: "Left for everyone" }],
+      });
+      expect((await confirmRemoval(world.admin, asked, shown, { do: "delete" })).status).toBe(200);
+      await expectForgotten(gone);
     },
   );
 

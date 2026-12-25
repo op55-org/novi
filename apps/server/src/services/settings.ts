@@ -16,9 +16,10 @@ import {
   timeZoneSchema,
   trashKeptDaysSchema,
 } from "@novi/core";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Config } from "../config.ts";
+import { inWrittenIds } from "../db/arrays.ts";
 import type { Database, Executor } from "../db/database.ts";
 import { settings } from "../db/schema.ts";
 
@@ -254,9 +255,7 @@ export async function writeTrashPlace(
 export async function leaveTrashPlace(tx: Executor, ids: readonly string[]): Promise<void> {
   await tx
     .delete(settings)
-    .where(
-      sql`${settings.key} = ${TRASH_PLACE} and ${settings.value}->>'id' = any(${sql.param([...ids])}::text[])`,
-    );
+    .where(and(eq(settings.key, TRASH_PLACE), inWrittenIds(sql`${settings.value}->>'id'`, ids)));
 }
 
 /** A counter kept in `settings`; 0 when absent. */
