@@ -153,6 +153,7 @@ type Trouble =
   | "timeout"
   | "no-warehouse"
   | "no-credits"
+  | "suspended"
   | "missing"
   | "not-allowed"
   | "several";
@@ -166,6 +167,8 @@ const TROUBLES: readonly { trouble: Trouble; codes: readonly string[]; words: Re
   { trouble: "timeout", codes: ["000630"], words: /reached its (statement|warehouse) timeout/i },
   { trouble: "no-warehouse", codes: ["000606"], words: /\bNo active warehouse selected\b/i },
   { trouble: "no-credits", codes: ["090073"], words: /\bresource monitor\b/i },
+  // Its code is not documented.
+  { trouble: "suspended", codes: [], words: /^Warehouse\b.*\bsuspended\b/i },
   { trouble: "missing", codes: ["002003", "002043"], words: /does not exist or not authorized/i },
   { trouble: "not-allowed", codes: ["003001"], words: /\bInsufficient privileges\b/i },
   { trouble: "several", codes: ["000008"], words: /^Actual statement count \d+ did not match/i },
@@ -260,6 +263,10 @@ export function serverFailure(answer: Status, about: Named, statement = ""): Nov
     case "no-credits":
       return down(
         "The warehouse has used the credits its resource monitor allows. Ask a Snowflake administrator to raise the limit, or wait until its next period.",
+      );
+    case "suspended":
+      return down(
+        `The warehouse${about.warehouse === undefined ? "" : ` ${about.warehouse}`} is suspended and did not start for this query. Ask a Snowflake administrator to resume it, or to set its AUTO_RESUME to TRUE so that it starts when it is needed.`,
       );
     case "missing":
       return failed(

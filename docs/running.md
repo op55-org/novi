@@ -950,11 +950,11 @@ in as a user with a key pair; passwords and OAuth are not supported.
 | Private key (PEM) | | The whole file that holds the key (`rsa_key.p8` below), its `BEGIN` and `END` lines included. An RSA key of 2048 bits or more. |
 | Private key passphrase | | Only for an encrypted key. |
 | Warehouse | | The warehouse questions run on. |
-| Database | | A data source reads one database. |
+| Database | | The database whose tables a data source lists, and where a statement looks for a name that says none. It is not a limit: a question written in SQL may name any other database the role may read ([below](#what-the-role-may-read)). |
 | Role | The user's default role | The role statements run with. It does not keep two data sources apart: give each a user of its own ([below](#one-user-for-each-reach)). |
-| Host, for a private connection (advanced) | The account's own | For AWS PrivateLink, Azure Private Link, Google Cloud Private Service Connect, or an account in China: the host alone, such as `myorg-myaccount.privatelink.snowflakecomputing.com`. Only names under `snowflakecomputing.com` and `snowflakecomputing.cn` are taken, since each request there carries a token that signs in as the user. |
+| Host, for a private connection (advanced) | The account's own | Where Novi connects instead of the account's own host; the account identifier still says whose account it is. Leave it empty unless the account is reached through AWS PrivateLink, Azure Private Link, or Google Cloud Private Service Connect, or is in China: then the host alone, such as `myorg-myaccount.privatelink.snowflakecomputing.com`. Only names under `snowflakecomputing.com` and `snowflakecomputing.cn` are taken, since each request there carries a token that signs in as the user. |
 | CA certificate (PEM) (advanced) | | Only behind a proxy that presents its own certificate. Connections are always encrypted and verified. |
-| Connections at most (advanced) | 8 | How many statements each Novi server runs on Snowflake at once. A warehouse runs eight at once unless its `MAX_CONCURRENCY_LEVEL` says otherwise, and queues the rest. |
+| Connections at most (advanced) | 8 | How many statements each Novi server runs on Snowflake at once. How many a warehouse runs at once depends on their size: its `MAX_CONCURRENCY_LEVEL`, 8 unless set, is what it aims at, small statements count for less, and large ones let fewer run beside them. The rest wait in its queue, within the question's time limit. |
 
 Write the names of the warehouse, the database, and the role as Snowflake
 shows them. A name made without quotes is kept in capitals: `NOVI_WH`,
@@ -993,9 +993,19 @@ GRANT ROLE NOVI_READER TO USER NOVI;
 ALTER USER NOVI ADD KEY PAIR NOVI_KEY PUBLIC_KEY = 'MIIBIjANBgkqh...';
 ```
 
+- <a id="what-the-role-may-read"></a>**The role may read more than what
+  these statements grant**, in this database and in others: every role has
+  what is granted to `PUBLIC` and to the roles granted to it. Look before
+  you connect, and take back what questions should not reach:
+
+  ```sql
+  SHOW GRANTS TO ROLE PUBLIC;
+  SHOW GRANTS TO ROLE NOVI_READER;   -- the roles granted to it too, one by one
+  ```
+
 - `DEFAULT_SECONDARY_ROLES = ()` keeps the user to the one role: with
   `ALL`, Snowflake's default, a statement may also use what the user's
-  other roles may.
+  other roles may, and what is granted to the user directly.
 - <a id="one-user-for-each-reach"></a>**A data source that may read other
   things than another gets a Snowflake user of its own**, not only a role
   of its own. The role bounds what a statement reads from tables. It does
@@ -1039,7 +1049,7 @@ statement reads.
 
 | What | Costs |
 | --- | --- |
-| A question, a dashboard, a refresh | The warehouse runs until it has been idle for `AUTO_SUSPEND` seconds. |
+| A question, a dashboard, a refresh | The warehouse starts where it was suspended, and runs until it has been idle for `AUTO_SUSPEND` seconds. |
 | A sync of the data model | The same: Snowflake answers its `INFORMATION_SCHEMA` only with a warehouse running. Two statements for each hundred tables and one for the schemas. |
 | Profiling | Reads every table it may. Turn it off for the data source to avoid it. |
 | Testing the connection, the check of its session, a table's keys, the names a form offers | No warehouse. |
@@ -1053,9 +1063,16 @@ CREATE RESOURCE MONITOR NOVI_MONITOR WITH CREDIT_QUOTA = 50 FREQUENCY = MONTHLY
 ALTER WAREHOUSE NOVI_WH SET RESOURCE_MONITOR = NOVI_MONITOR;
 ```
 
-Questions then fail saying the warehouse has used its credits. Snowflake
-answers a statement it has just answered from its own result cache,
-without a warehouse, where nothing it reads has changed.
+Questions then fail saying the warehouse has used its credits. One that is
+suspended starts for a question only with `AUTO_RESUME = TRUE`; without it
+questions fail saying that it is suspended.
+
+Snowflake may answer a statement from a result it kept, without a
+warehouse: where the text is the same to the letter, nothing it reads has
+changed, and more besides. It does not promise to, even then
+([Using persisted query results](https://docs.snowflake.com/en/user-guide/querying-persisted-results)),
+so count on the warehouse for every question Novi has no result of its own
+for.
 
 **Times.** `TIMESTAMP_LTZ` and `TIMESTAMP_TZ` columns hold instants; the
 offset a `TIMESTAMP_TZ` keeps is not shown. `TIMESTAMP_NTZ` columns, what
@@ -1098,8 +1115,9 @@ of Novi's that dies cannot cancel what it had running: those statements
 run on, and the warehouse with them, until that limit; their query tag
 finds them in the query history, where an administrator may end them.
 Rows past the question's limit are neither made nor read; the rows a
-result is cut before are not asked for. The time a statement waits for a suspended warehouse to
-start counts against the question's limit.
+result is cut before are not asked for. The time a statement waits for a
+suspended warehouse to start, or in its queue, counts against the
+question's limit.
 
 **Checking Novi against an account.** With a user whose role may create
 schemas in the database (not `NOVI_READER`), and its key in a file without
@@ -1119,8 +1137,9 @@ as long as they do.
 
 Only a run on an account shows:
 
-- how the API writes timestamps: the documentation gives seconds with a
-  fraction in one place and nanoseconds in another, and Novi reads both;
+- whether the API writes times in the form each statement asks for: Novi
+  reads no other, and refuses a result that has one;
+- whether the check of a session needs no warehouse;
 - how many digits of a double the API sends;
 - whether arithmetic on doubles past their range gives an infinity or
   fails;
@@ -1129,8 +1148,8 @@ Only a run on an account shows:
 - whether filters on `TIMESTAMP_TZ` columns skip micro-partitions;
 - the columns of `SHOW IMPORTED KEYS`, which have no page of their own:
   without the ones Novi reads, no foreign keys are listed;
-- the codes of a warehouse that cannot start, and of a role that may not
-  read a table, which Novi also tells by their words;
+- the codes of a warehouse that is suspended or cannot start, and of a role
+  that may not read a table, which Novi also tells by their words;
 - how soon a cancelled statement ends.
 
 ### InfluxDB

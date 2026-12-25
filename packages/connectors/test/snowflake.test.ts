@@ -1178,6 +1178,21 @@ describe("what Snowflake refuses", () => {
       "datasource-unavailable",
       /used the credits its resource monitor allows/,
     ],
+    [
+      "000999",
+      "57P03",
+      "Warehouse 'NOVI_WH' is suspended. Use ALTER WAREHOUSE to resume it.",
+      "datasource-unavailable",
+      /warehouse NOVI_WH is suspended and did not start.*AUTO_RESUME/,
+    ],
+    // Words a statement brought with it say nothing of a warehouse.
+    [
+      "000904",
+      "42000",
+      "SQL compilation error: error line 1 at position 7\ninvalid identifier 'WAREHOUSE_SUSPENDED'",
+      "query-failed",
+      /could not run this query/,
+    ],
     ["000604", "57014", "SQL execution canceled", "query-cancelled", /cancelled in Snowflake/],
     [
       "000630",
