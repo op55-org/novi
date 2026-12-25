@@ -92,5 +92,5 @@ export {
   type Token,
   type TokenKind,
 } from "./sql-lexer.ts";
-export { checkStatement, type GateRules } from "./statement-gate.ts";
+export { checkStatement, checkWholeText, type GateRules } from "./statement-gate.ts";
 export { DEFAULT_STATEMENT_LIMIT } from "./types.ts";

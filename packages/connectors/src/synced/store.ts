@@ -2,7 +2,14 @@ import { createHash } from "node:crypto";
 import { constants, copyFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { DuckDBConnection, DuckDBInstance, DuckDBValue } from "@duckdb/node-api";
-import { DUCKDB_KEY_TYPES, isNoviError, type Json, keyMatch, NoviError } from "@novi/core/engine";
+import {
+  DUCKDB_KEY_TYPES,
+  isNoviError,
+  isStorable,
+  type Json,
+  keyMatch,
+  NoviError,
+} from "@novi/core/engine";
 import { duckdbColumnType } from "../drivers/duckdb/types.ts";
 import { messageOf } from "../errors.ts";
 import { loadFile } from "./delimited.ts";
@@ -504,9 +511,9 @@ function canonicalText(value: unknown): string {
 /**
  * Refuses a place to go on from (a batch's `resume`, a pull's `mark`) that
  * the application database could not keep or that is not JSON: too large,
- * too deep, a character `jsonb` refuses (NUL, half a surrogate pair), a
- * number that is not finite. Checked when a kind hands it over, so the
- * sync fails at once, naming the table, never after it read everything.
+ * too deep, a character it cannot hold (`isStorable`), a number that is
+ * not finite. Checked when a kind hands it over, so the sync fails at once,
+ * naming the table, never after it read everything.
  */
 export function checkPlace(table: string, value: unknown, what: "resume" | "mark"): void {
   const said =
@@ -518,20 +525,6 @@ export function checkPlace(table: string, value: unknown, what: "resume" | "mark
       "datasource-unavailable",
       `The service gave ${said} in a form Novi cannot keep (${why}), so the sync stopped. The copy before is kept.`,
     );
-  const goodText = (text: string) => {
-    for (let index = 0; index < text.length; index++) {
-      const code = text.charCodeAt(index);
-      if (code === 0) return false;
-      if (code >= 0xd800 && code <= 0xdbff) {
-        const low = text.charCodeAt(index + 1);
-        if (!(low >= 0xdc00 && low <= 0xdfff)) return false;
-        index++;
-      } else if (code >= 0xdc00 && code <= 0xdfff) {
-        return false;
-      }
-    }
-    return true;
-  };
   const stack: { value: unknown; depth: number }[] = [{ value, depth: 1 }];
   let seen = 0;
   while (stack.length > 0) {
@@ -544,7 +537,7 @@ export function checkPlace(table: string, value: unknown, what: "resume" | "mark
       continue;
     }
     if (typeof item === "string") {
-      if (!goodText(item)) throw refuse("it holds a character that cannot be stored");
+      if (!isStorable(item)) throw refuse("it holds a character that cannot be stored");
       continue;
     }
     if (Array.isArray(item)) {
@@ -553,7 +546,7 @@ export function checkPlace(table: string, value: unknown, what: "resume" | "mark
     }
     if (typeof item === "object") {
       for (const [key, each] of Object.entries(item as Record<string, unknown>)) {
-        if (!goodText(key)) throw refuse("it holds a character that cannot be stored");
+        if (!isStorable(key)) throw refuse("it holds a character that cannot be stored");
         if (each !== undefined) stack.push({ value: each, depth: depth + 1 });
       }
       continue;
