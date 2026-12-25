@@ -204,13 +204,31 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     return asked.body;
   };
 
-  /** How many connections the server has said were lost, or were ended with `code`. */
-  const lost = (code?: string) =>
+  /** How many idle connections the server has said an administrator ended (`57P01`). */
+  const lostIdle = () =>
     server
       .output()
       .split("\n")
       .filter((line) => line.includes("A connection to the application database was lost"))
-      .filter((line) => code === undefined || line.includes(`"${code}"`)).length;
+      .filter((line) => line.includes('"57P01"')).length;
+
+  /**
+   * Waits until the server has seen the connections of `pids` end. What it says of one is no
+   * sign: where a statement of its own was ended, the pool closes the connection as the
+   * statement fails, and nothing is said of its loss.
+   */
+  const seenEnded = async (pids: unknown[]) => {
+    await waitFor(async () => {
+      await session.query("select pg_stat_clear_snapshot()");
+      const left = await session.query("select 1 from pg_stat_activity where pid = any($1)", [
+        pids,
+      ]);
+      return left.length === 0;
+    }, "the end of the connections");
+    // Saying it is up asks nothing of the database, and is said after what its sockets had to say.
+    const live = await fetch(`${server.origin}${routeUrl(healthRoutes.live.path)}`);
+    expect(live.status).toBe(200);
+  };
 
   it("fails a change whose transaction lost its connection, says try again, and answers the next", async () => {
     await quiet(session);
@@ -286,12 +304,12 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     await answers();
     await session.query("select pg_stat_clear_snapshot()");
     // An administrator's end is said once for each, before that the connection closed.
-    const saidBefore = lost("57P01");
+    const saidBefore = lostIdle();
     const idle = await session.query(
       "select pg_terminate_backend(pid) as ended from pg_stat_activity where datname = current_database() and application_name = 'novi' and state = 'idle'",
     );
     expect(idle.length).toBeGreaterThan(0);
-    await waitFor(() => lost("57P01") >= saidBefore + idle.length, "the idle connections' loss");
+    await waitFor(() => lostIdle() >= saidBefore + idle.length, "the idle connections' loss");
     for (let round = 0; round < 3; round++) await answers();
   });
 
@@ -338,16 +356,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
       "an answer, on a connection to end",
     );
     await endAll();
-    await waitFor(async () => {
-      await session.query("select pg_stat_clear_snapshot()");
-      const left = await session.query("select 1 from pg_stat_activity where pid = any($1)", [
-        pids,
-      ]);
-      return left.length === 0;
-    }, "the end of the last connections");
-    // Saying it is up asks nothing of the database, and is said after what its sockets had to say.
-    const live = await fetch(`${server.origin}${routeUrl(healthRoutes.live.path)}`);
-    expect(live.status).toBe(200);
+    await seenEnded(pids);
     for (let round = 0; round < 3; round++) await answers();
     expect(server.output()).not.toMatch(/Unhandled|triggerUncaughtException/);
     const levels = server
@@ -363,10 +372,10 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     await session.query("select 1 from data_sources where id = $1 for update", [sourceId]);
     const asked = await call("POST", `/api/v1/datasources/${sourceId}/sync`);
     expect(asked.status).toBe(200);
-    const saidBefore = lost();
-    await end(session, await waitingBackend(session, "novi"));
+    const page = await waitingBackend(session, "novi");
+    await end(session, page);
     await session.query("rollback");
-    await waitFor(() => lost() > saidBefore, "the lost connection of the sync");
+    await seenEnded([page]);
     await answers();
   });
 });
