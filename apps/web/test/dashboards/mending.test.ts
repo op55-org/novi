@@ -185,6 +185,20 @@ describe("a first save", () => {
     },
   );
 
+  it("answered while the keyboard is on a button leaves it on that button", async () => {
+    const { api, user } = await start();
+    api.savesGate.close();
+    await user.click(save());
+    await waitFor(() => expect(api.callsTo("POST", /\/dashboards$/)).toHaveLength(1));
+    fireEvent.change(nameField(), { target: { value: "Shop, January" } });
+    const add = () => screen.getByRole("button", { name: "Add" });
+    const before = add();
+    before.focus();
+    api.savesGate.release();
+    await waitFor(() => expect(before.isConnected).toBe(false));
+    expect(document.activeElement).toBe(add());
+  });
+
   it("does not bring back a person who chose to leave while its answer was on the way", async () => {
     const { api, app, user } = await start();
     api.savesGate.close();
