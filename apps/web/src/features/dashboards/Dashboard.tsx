@@ -87,6 +87,7 @@ import {
   Menu,
   type MenuEntry,
   Notice,
+  useShowsStart,
   useToast,
 } from "../../ui/index.ts";
 import { isShared, reaches } from "../collections/audience.ts";
@@ -623,6 +624,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
 
   // -- Editing --
   const nameAtFocus = useRef(draft.name);
+  const nameField = useShowsStart(editing ? draft.name : null);
   const nameErrorId = useId();
   const nameCheck = dashboardStartSchema.shape.name.safeParse(draft.name);
   const nameProblem =
@@ -2209,6 +2211,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
               <header ref={setHeader} className="dash__header">
                 {editing ? (
                   <input
+                    ref={nameField}
                     className="dash__name dash__name--field"
                     aria-label={t("Name")}
                     value={draft.name}

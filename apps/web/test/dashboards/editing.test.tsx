@@ -2,6 +2,7 @@ import type { CardInput, Dashboard } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { scrollFieldsToTheirEnd } from "../scrolled.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import {
   columnTarget,
@@ -117,6 +118,22 @@ describe("editing a dashboard", () => {
       check();
     },
   );
+
+  it("shows the name from its start as editing begins, and as an undo gives it back", async () => {
+    scrollFieldsToTheirEnd();
+    const api = shop();
+    const { user } = await editing(api);
+    const name = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    expect(name.scrollLeft).toBe(0);
+    const before = name.value;
+    await user.clear(name);
+    await user.type(name, "Orders of every kind, by month and region");
+    expect(name.scrollLeft).toBeGreaterThan(0);
+    await user.tab();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(name.value).toBe(before);
+    expect(name.scrollLeft).toBe(0);
+  });
 
   it("moves and resizes a card from the keyboard, says so, undoes it, and saves it", async () => {
     const api = shop();

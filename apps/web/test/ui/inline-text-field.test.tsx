@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { InlineTextField } from "../../src/ui/InlineTextField.tsx";
+import { scrollFieldsToTheirEnd } from "../scrolled.ts";
 
 /** A name saved as "Orders", edited in place, with a button after it to leave to. */
 function Harness({ saves, multiline = false }: { saves: string[]; multiline?: boolean }) {
@@ -44,6 +45,27 @@ describe("InlineTextField", () => {
     expect(document.activeElement).toBe(input);
     await user.tab();
     expect(saves).toEqual(["Sales"]);
+  });
+
+  it("shows its text from the start until someone types in it", () => {
+    scrollFieldsToTheirEnd();
+    const named = (name: string) => (
+      <InlineTextField
+        aria-label="Name"
+        value={name}
+        onChange={() => {}}
+        onSave={() => {}}
+        onDrop={() => {}}
+      />
+    );
+    const { rerender } = render(named("Orders of every kind"));
+    const input = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    expect(input.scrollLeft).toBe(0);
+    rerender(named("Orders of every kind, by month"));
+    expect(input.scrollLeft).toBe(0);
+    act(() => input.focus());
+    rerender(named("Orders of every kind, by month and region"));
+    expect(input.scrollLeft).toBeGreaterThan(0);
   });
 
   it("saves on leaving", async () => {
