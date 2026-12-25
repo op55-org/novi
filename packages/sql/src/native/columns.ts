@@ -253,7 +253,9 @@ export function changedColumn(
     if (now.baseType === undefined) continue;
     const old = column.databaseType ?? "";
     const current = now.databaseType ?? "";
-    if (!current && !old && rules.checkValue) continue;
+    // Nothing is declared now, so the check is of the values, as they are read. A decimal
+    // takes any number, so its declaration said no more than that; a whole number's does.
+    if (!current && rules.checkValue && (!old || column.baseType === "decimal")) continue;
     if (
       now.baseType !== column.baseType ||
       (old !== current && !rules.compatible?.(column.baseType, old, current))

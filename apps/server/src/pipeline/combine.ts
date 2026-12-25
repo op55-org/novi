@@ -379,6 +379,7 @@ export async function compileCombined(context: RunContext): Promise<void> {
         checkedTransfer: input.dialect.nativeColumns.checkedTransfer,
         table: (ref) => source.metadata.get(ref)?.relation,
       }),
+      transferred: true,
       reportTimeZone: input.zones.report,
       sourceTimeZone: input.zones.source,
       weekStart: input.zones.weekStart,

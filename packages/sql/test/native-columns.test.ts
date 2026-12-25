@@ -193,6 +193,20 @@ forEachDialect(({ dialect }) => {
       });
     }
   });
+
+  it("leaves a decimal no longer declared to a dialect that checks each value it reads", () => {
+    const read = reading(built(dialect, "SELECT * FROM activity", original).native);
+    const undeclared = (baseType: QueryColumn["baseType"], databaseType: string) =>
+      changedColumn(
+        { ...read, columns: read.columns.map((c) => ({ ...c, baseType, databaseType })) },
+        original.map((name) => ({ name, baseType: "unknown", databaseType: "" })),
+        dialect,
+      );
+    if (dialect.nativeColumns.checkValue) expect(undeclared("decimal", "EURO")).toBeNull();
+    else expect(undeclared("decimal", "EURO")).toMatchObject({ now: "unknown" });
+    expect(undeclared("integer", "INTEGER")).toMatchObject({ now: "unknown" });
+    expect(undeclared("string", "TEXT")).toMatchObject({ now: "unknown" });
+  });
 });
 
 forEachEngine(({ engines, descriptor, it }) => {

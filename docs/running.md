@@ -554,6 +554,14 @@ text. A NOCASE or RTRIM index cannot serve that comparison. Integer and
 real values match only when numerically equal. Text and numbers are
 distinct.
 
+SQLite keeps a value of another kind than its column's declared type, such
+as text or a fraction in an `INTEGER` column. In a SQL question, and in a
+question built on one, such a value in a number's column refuses the run,
+because the rows, a file and SQLite's own sums can each read it
+differently, and the SQL can convert it. In a question on tables and views
+alone, and for a flag, a date or a time anywhere, a value that cannot be
+read as its column's type is shown as missing, and the result says so.
+
 ### DuckDB
 
 A DuckDB database file, data files, or both. Novi opens everything
@@ -2156,8 +2164,9 @@ until they are replaced.
 2. Drain running requests and stop every server of the older version before starting a migration
    or a server of the new version. This includes upgrades that change
    only a saved document, such as the output names reserved by a question.
-   The column reservation migration rewrites each question's array of
-   columns, including an empty array, so a run still holding the array
+   The column reservation migration rewrites what each question remembers
+   of its columns, including an empty array and the names alone kept for
+   SQL awaiting its first run, so a run still holding the older form
    cannot replace it. Allow room for the updated rows and database log.
    Results kept under different value checking rules are cache misses.
 3. Start the new image in place of the old one. It brings its database up

@@ -281,10 +281,15 @@ export class ExprCompiler {
 
   compile(expr: ResolvedExpr, use: Use = "value"): Compiled {
     switch (expr.kind) {
-      case "column":
-        return this.reader.column(expr.column);
-      case "custom":
-        return this.reader.custom?.(expr.index) ?? this.compile(expr.definition, use);
+      case "column": {
+        const value = this.reader.column(expr.column);
+        return use === "condition" ? this.ofOneKind(value) : value;
+      }
+      case "custom": {
+        const value = this.reader.custom?.(expr.index);
+        if (value === undefined) return this.compile(expr.definition, use);
+        return use === "condition" ? this.ofOneKind(value) : value;
+      }
       case "output":
         return this.reader.output(expr.index);
       case "literal":
@@ -306,6 +311,19 @@ export class ExprCompiler {
         );
         return { sql: raw("NULL"), type: "unknown" };
     }
+  }
+
+  /**
+   * A value something is computed from. Values of no one kind
+   * (`Compiled.mixed`) are read through the dialect's check here, before the
+   * engine can take a text for a number, and refused by it.
+   */
+  ofOneKind(value: Compiled): Compiled {
+    const { mixed, ...rest } = value;
+    const check = this.statement.dialect.nativeColumns.checkValue;
+    if (!mixed || !check) return value;
+    const { source, index } = mixed;
+    return { ...rest, sql: check(value.sql, value.type, source, index, value.databaseType) };
   }
 
   private literal(expr: Extract<ResolvedExpr, { kind: "literal" }>): Compiled {
@@ -338,8 +356,8 @@ export class ExprCompiler {
     const [a, b] = call.args;
     if (call.keyPair && a?.kind === "column" && b?.kind === "column") {
       const [field, key] = call.keyPair;
-      const x = this.reader.column(a.column);
-      const y = this.reader.column(b.column);
+      const x = this.ofOneKind(this.reader.column(a.column));
+      const y = this.ofOneKind(this.reader.column(b.column));
       const left = x.keyValue ?? storedColumn(x);
       const right = y.keyValue ?? storedColumn(y);
       return {
@@ -358,7 +376,8 @@ export class ExprCompiler {
     let compiled: Compiled;
     if (writer) {
       const args = call.args.map((arg, index) => {
-        const value = this.compile(arg, argumentUse(call, index));
+        const read = this.compile(arg, argumentUse(call, index));
+        const value = call.fn.presence ? read : this.ofOneKind(read);
         return readsAsIs(call) ? value : bounded(value, dialect);
       });
       const context: CallContext = {

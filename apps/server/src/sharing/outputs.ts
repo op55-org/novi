@@ -13,15 +13,17 @@ import { reviewValuesError, sameExpr } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { StoredColumns } from "../db/result-columns.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { runQuery } from "../pipeline/run.ts";
+import { type RunSpec, runQuery } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 
 /** One reading of each SQL question, private to a single management request. */
 export type NativeOutputs = Map<string, { query: NativeQuery; columns: QueryColumn[] }>;
 
+type NamedAs = NonNullable<RunSpec["namedAs"]>;
+
 class Observe extends Error {
-  queries = new Map<string, { query: NativeQuery; name: string; keys: StoredColumns }>();
+  queries = new Map<string, { query: NativeQuery; name: string; namedAs: NamedAs }>();
 }
 
 /** Only questions included in the authorized candidate can ask for a reading. */
@@ -37,13 +39,21 @@ export function requestOutputs(
   for (const [
     id,
     {
-      snapshot: { query, name, resultColumns },
+      snapshot: { query, name, resultColumns, visualization },
     },
   ] of questions) {
     const parameters = inputs.get(id) ?? [];
     if (parameters.length) reviewInputs.push({ id, name, parameters });
     if (query.type === "native" && !sameExpr(observed?.get(id)?.query, query))
-      needed.queries.set(id, { query, name, keys: reviewKeys.get(id) ?? resultColumns });
+      needed.queries.set(id, {
+        query,
+        name,
+        namedAs: {
+          id,
+          columns: reviewKeys.get(id) ?? resultColumns,
+          settings: visualization.settings,
+        },
+      });
   }
   const error = reviewValuesError(reviewInputs, values);
   if (error) throw error;
@@ -58,13 +68,13 @@ type Observation =
   | { kind: "failed"; reason: string };
 
 // Never run a data source statement inside a transaction on the application
-// database. A single-row run still uses the ordinary time, memory and turn
-// limits. No result is written back to the saved question.
+// database. The run uses the ordinary time, memory and turn limits. No
+// result is written back to the saved question.
 async function observe(
   services: Services,
   subject: UserSubject,
   query: NativeQuery,
-  reviewKeys: { id: string; columns: StoredColumns },
+  namedAs: NamedAs,
   signal: AbortSignal,
   values: ParameterValues,
 ): Promise<Observation> {
@@ -84,8 +94,8 @@ async function observe(
         origin: "composed",
         source: { type: "query", query },
         values,
-        rowLimit: 1,
-        reviewKeys,
+        describes: true,
+        namedAs,
         fresh: true,
       },
     );
@@ -125,16 +135,9 @@ export async function withOutputs<T>(
   } catch (error) {
     if (!(error instanceof Observe)) throw error;
     const observed: NativeOutputs = new Map();
-    for (const [id, { query, name, keys }] of error.queries) {
+    for (const [id, { query, name, namedAs }] of error.queries) {
       signal.throwIfAborted();
-      const result = await observe(
-        services,
-        subject,
-        query,
-        { id, columns: keys },
-        signal,
-        values?.[id] ?? {},
-      );
+      const result = await observe(services, subject, query, namedAs, signal, values?.[id] ?? {});
       if (result.kind === "interrupted") throw result.error;
       if (result.kind === "failed")
         throw new NoviError(

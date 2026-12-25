@@ -36,7 +36,7 @@ import type { QuestionRow } from "../content/items.ts";
 import { querySentence } from "../content/query-sentence.ts";
 import { authorizeQueryChange } from "../content/questions.ts";
 import { dashboardSnapshot, questionSnapshot } from "../content/revisions.ts";
-import type { StoredColumns } from "../db/result-columns.ts";
+import { plainForm, type StoredColumns } from "../db/result-columns.ts";
 import { queryLanguage } from "../engines.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { availableColumns } from "../pipeline/native-names.ts";
@@ -443,7 +443,7 @@ export async function publication(
     for (const [id, observed] of native) {
       const stored = await scope.stored(id);
       if (stored && sameExpr(stored.row.query, observed.query)) {
-        remembered[id] = digestOf(stored.row.resultColumns);
+        remembered[id] = digestOf(plainForm(stored.row.resultColumns));
         stored.row.resultColumns = observed.columns;
       }
     }

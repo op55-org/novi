@@ -92,6 +92,11 @@ const INPUT_TABLE = /^i[1-9][0-9]{0,3}$/;
 export interface StatementOptions {
   /** Checks of the final outputs used as stored keys in a combined question. */
   transferChecks?: readonly (string | undefined)[] | undefined;
+  /**
+   * Set where the answer is loaded into columns of one kind each, as an input
+   * of a combined question is: an output of no one kind is then refused.
+   */
+  transferred?: true | undefined;
   /** The row policy of a table, with user attributes already replaced by constants. */
   rowPolicy?: ((table: TableRef) => Expr | undefined) | undefined;
   /** Saved questions the query reads, by id. */
@@ -170,7 +175,15 @@ interface SubqueryColumn extends Carried {
  */
 type Carried = Pick<
   Compiled,
-  "type" | "time" | "reading" | "databaseType" | "digits" | "widthUnknown" | "bucket" | "nonFinite"
+  | "type"
+  | "time"
+  | "reading"
+  | "databaseType"
+  | "digits"
+  | "widthUnknown"
+  | "bucket"
+  | "nonFinite"
+  | "mixed"
 >;
 
 /**
@@ -187,6 +200,7 @@ const carried = (value: Carried): Carried => ({
   widthUnknown: value.widthUnknown,
   bucket: value.bucket === undefined ? undefined : { unit: value.bucket.unit },
   nonFinite: value.nonFinite,
+  mixed: value.mixed,
 });
 
 /** Whether a value of `type` is a number whose width a dialect may need to know. */
@@ -588,6 +602,7 @@ export class QueryCompiler {
       nested: true,
     });
     const nativeIndex = this.native.length;
+    const { checkValue } = this.statement.dialect.nativeColumns;
     this.native.push({ id, cte, text, columns, used, prefix: this.statement.prefix });
     // What the driver said of each column travels with it, so the dialect
     // treats it as it treats a table's column of that type.
@@ -603,6 +618,9 @@ export class QueryCompiler {
         databaseType: column.databaseType,
         widthUnknown: exactNumber(column.baseType) && column.databaseType === undefined,
         stored: true,
+        ...(checkValue && column.baseType === "unknown" && !column.databaseType
+          ? { mixed: { source: nativeIndex, index } }
+          : {}),
       })),
     };
   }
@@ -942,7 +960,7 @@ export class QueryCompiler {
       if (!found) return { sql: raw("NULL"), type: column.baseType };
       item.used?.add(column.read.index);
       let reference = sql`${raw(item.alias)}.${raw(found.alias)}`;
-      if (item.nativeIndex !== undefined && dialect.nativeColumns.checkValue)
+      if (item.nativeIndex !== undefined && !found.mixed && dialect.nativeColumns.checkValue)
         reference = dialect.nativeColumns.checkValue(
           reference,
           found.type,
@@ -1137,7 +1155,10 @@ export class QueryCompiler {
     // the statement, the result's reader makes it missing (as it does a
     // hand-written question's), so the last step writes nothing more for it.
     // The inner step's aggregates leave it as they are, for the step around.
-    const values = stage.outputs.map((output) => compiler.compile(output.expr));
+    const values = stage.outputs.map((output) => {
+      const value = compiler.compile(output.expr);
+      return final && this.options.transferred ? compiler.ofOneKind(value) : value;
+    });
     const merged = layered
       ? undefined
       : this.groupedAsStored(stage, values, from, remaining, compiler);

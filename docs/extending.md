@@ -804,7 +804,7 @@ outside the repository needs no import by source path:
 | Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
-| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
+| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `strayValue`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
 | Limits | `DEFAULT_STATEMENT_LIMIT` |
 
 A dialect is built from `@novi/sql`'s entry point, and the server for a
@@ -1069,6 +1069,13 @@ and Redshift's class 53 (but too many connections), ClickHouse's 241 and
 243, the MySQL family's 1021, 1037, 1038, 1041, and 1114, DuckDB's and
 InfluxDB's messages.
 
+An engine that lets a column hold values of another kind than its
+declared type can refuse an answer over one with `strayValue`, where the
+request says that the text is a person's own (`RunRequest.byHand`). The
+driver gives the column's place, its label and the two kinds; the server
+words the refusal with what the person can do in the SQL. In a statement
+Novi compiled, hand the value over as it is.
+
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words
 where a wrong value does harm; settings most people never change are
@@ -1179,8 +1186,8 @@ covers. What most often needs care:
   kinds in an unchanged layout. Keep the question's generation and its
   reservations across edits, restores and changes to a builder. Only
   a direct selection of the same table field can reclaim its reserved
-  name. A copied chart choice is checked against the question, layout
-  and place on the first run. Past
+  name. A chart's columns are checked against the question when it is
+  saved and carried to the keys they have there. Past
   4,096 reserved names every ordinary name is reserved, and SQL can
   still issue keys in a fresh generation. Drivers return the source
   labels exactly, regardless of reserved keys.
@@ -1188,7 +1195,9 @@ covers. What most often needs care:
   of one base type that compute and decode alike. If a type is unknown
   or unenforced, provide `checkValue` to check the value at its first
   use in SQL. It receives the database type too, so it can pass through
-  values that need no check. Bind the expected kind and identify the source and column
+  values that need no check. The compiler calls it for a column of
+  unknown kind only where something is computed from the column, and it
+  must then refuse every value present. Bind the expected kind and identify the source and column
   by compiler indices. Check the engine's own `names` in the compiler
   tests and exercise changed names and kinds in the server's table of
   paths (`sql-columns-engines.test.ts`).

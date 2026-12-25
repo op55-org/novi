@@ -36,9 +36,11 @@ import { isUnreadableDocument } from "../db/documents.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { availableColumns, columnsForSave } from "../pipeline/native-names.ts";
+import { lostNames } from "../pipeline/lost-names.ts";
+import { availableColumns, columnsForSave, settingTexts } from "../pipeline/native-names.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { chartToSave, copiedColumns } from "./chart-choices.ts";
 import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
@@ -328,10 +330,21 @@ export async function createQuestion(
   await requireWritableCollection(checker, collectionId);
   checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
   // A structured question stores the columns `describe()` gives; a native one
-  // none until a run of it stores them (never the client's).
-  const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
+  // those of the question its chart was copied from, or none until a run of it
+  // stores them (never the client's).
+  const { resultColumns: described } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
+  const copied = await copiedColumns(services, checker, input.query, input.visualization);
+  const resultColumns = described ?? copied.resultColumns;
+  const visualization =
+    input.visualization &&
+    (await chartToSave(
+      services,
+      { id, name: input.name, query: input.query, resultColumns },
+      input.visualization,
+      copied.held,
+    ));
   const reads = await questionReads(services.db, input.query, id, services.engines);
   const row = await treeChange(services.db, "shared", async (tx) => {
     await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
@@ -348,8 +361,8 @@ export async function createQuestion(
         queryType: input.query.type,
         query: input.query,
         ...reads,
-        visualization: input.visualization ?? AUTO_VISUALIZATION,
-        resultColumns: resultColumns ?? [],
+        visualization: visualization ?? AUTO_VISUALIZATION,
+        resultColumns,
         revision: 1,
         createdBy: actor.subject.userId,
         updatedBy: actor.subject.userId,
@@ -597,6 +610,7 @@ export async function updateQuestion(
     ? (await authorizeQueryChange(services, checker, sent, id)).resultColumns
     : null;
   const reads = authorized ? await questionReads(services.db, sent, id, services.engines) : null;
+  const lost = authorized ? await lostNames(services, checker, before) : null;
   return changeQuestion(
     services,
     checker,
@@ -610,11 +624,10 @@ export async function updateQuestion(
       const [current] = await tx.select().from(questions).where(eq(questions.id, id));
       if (!current) throw unseen("question");
       const writes = sent !== undefined && !sameJson(sent, current.query);
-      if (writes && !authorized) {
-        throw placed.revision !== before.revision
-          ? new NoviError("conflict", STALE)
-          : new NoviError("forbidden", "You may not change this question's query.");
-      }
+      // What the old query lost was asked of the revision read before, too.
+      if (writes && placed.revision !== before.revision) throw new NoviError("conflict", STALE);
+      if (writes && !lost)
+        throw new NoviError("forbidden", "You may not change this question's query.");
       // Columns are never the client's: those of the query written. A structured question's
       // are described from its query; a native question's belong to one revision of its
       // query, so changing the query clears them until a run of it stores them again.
@@ -624,21 +637,41 @@ export async function updateQuestion(
         entityId: id,
         details: { changed: Object.keys(fields), revision: current.revision + 1 },
       });
+      const next = writes && lost ? { query: sent, lost } : null;
+      const resultColumns = next
+        ? await columnsForSave(tx, services.engines, current, described, next.query, next.lost)
+        : current.resultColumns;
+      // A restored chart is as it was. Someone who may not see the question is told nothing of
+      // its columns, so what they send is stored as sent.
+      const visualization =
+        fields.visualization && seen && !options.restoring
+          ? await chartToSave(
+              services,
+              {
+                id,
+                name: fields.name ?? current.name,
+                query: next?.query ?? current.query,
+                resultColumns,
+              },
+              fields.visualization,
+              settingTexts(current.visualization.settings),
+            )
+          : fields.visualization;
       return {
         ...(fields.name !== undefined
           ? { name: fields.name, sortKey: nameSortKey(fields.name) }
           : {}),
         ...(fields.description !== undefined ? { description: fields.description } : {}),
-        ...(writes && sent !== undefined
+        ...(next
           ? {
-              query: sent,
+              query: next.query,
               ...reads,
-              queryType: sent.type,
-              datasourceId: sent.datasourceId,
-              resultColumns: await columnsForSave(tx, services.engines, current, described, sent),
+              queryType: next.query.type,
+              datasourceId: next.query.datasourceId,
+              resultColumns,
             }
           : {}),
-        ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),
+        ...(visualization !== undefined ? { visualization } : {}),
       };
     },
     options.within,

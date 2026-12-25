@@ -342,8 +342,10 @@ until an administrator reviews and publishes each one again.
   authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
   Review and confirmation each discover SQL names with one fresh
-  single-row run per distinct SQL question through the pipeline, outside
-  the transaction. Before running anything, ask for required variables
+  run per distinct SQL question through the pipeline, outside the
+  transaction. One row is enough where the engine declares its kinds.
+  Where they are read from the values (SQLite) the run is an ordinary
+  one, so the review knows as much of a column as its owner does. Before running anything, ask for required variables
   without defaults, grouped by question. A dashboard must wire them to
   filters. Show the administrator every review value, including each item
   of a multiple selection, and bind them into the seal. Check the exact
@@ -353,7 +355,8 @@ until an administrator reviews and publishes each one again.
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation
   never edits the question or substitutes remembered columns for a failure.
-  Only the fresh result supplies names and kinds. Assign its builder keys
+  Only the fresh result supplies names, and kinds but for what it could
+  not see ([below](#native-queries)). Assign its builder keys
   as on a signed-in rerun, so a review cannot move a saved reference to
   another output.
   A variable shows its name, kind, field and alias when bound, type,
@@ -507,6 +510,8 @@ is offered as the data, or to join, beside the tables: `GET
 the source's questions the person may build on (`query` on every table
 each reads; for one in SQL, SQL on the source), and says of one in SQL
 whose columns are not known until it runs again (`columnsKnown: false`).
+The same holds of a builder's question whose column names are used up,
+by the rule a question built on it is refused by.
 The builder's list of data reads it as every list in parts: each source's
 first part, the next as the list is scrolled to its end, and what is
 typed in its search from the first part again.
@@ -1064,8 +1069,14 @@ or its position matters and the layout or SQL changes. A name that
 comes back gets a fresh key even if the same output survived. A SQL
 edit hides the columns until the next run, keeping candidates for
 single names privately. On a move or restore across sources, the
-issuing dialect determines which old outputs relied on position.
-Uncertain positions end with the move. The question carries
+issuing dialect determines which old outputs relied on position. The
+names that wait for the run were single by its rules, and stay so
+whatever the next dialect folds together, which is asked of the new
+layout alone. Uncertain positions end with the move. An edit of a builder first asks
+what its old query gives now. A name saved with it that a question or
+table below has lost since is reserved, since its readers were shown it
+as missing and a run of theirs changes no other question. An input
+that is not there or not known as a whole loses no name. The question carries
 its reservations across edits, restores and changes between SQL and
 the builder. Builders must give a conflicting output another name.
 Public copies respect the live question's reservations too. Removing
@@ -1088,14 +1099,36 @@ column reference. Beyond 255 UTF-16 units it uses a 128-bit digest
 of the full path and a short display hint. The planner and the
 builder compose the same key.
 
-When a chart is saved from a draft or copied to a new question,
-the first run checks each issued key in its settings against the
-SQL question, including the source, the ordered output names and
-the selected place. A digest keyed by the server binds those parts
-to the issuing question and generation. Only an exact match carries
-the choice across. With a different layout, an unverifiable key or
-conflicting choices, the person must choose again. Edits and restores
-use the question's existing history.
+A chart names its columns as the answer on screen did. A draft of a
+saved question names the question it is of (`draftOf` on
+`POST /api/v1/queries/run`), and its answer has the names a run would
+give once that question is saved with this SQL. A past version of a
+question is shown as such a draft. A save checks every
+column chosen for a part of the chart against the question as the save
+leaves it (`content/chart-choices.ts`), a dashboard card's own chart
+among them, and stores the name the column has there:
+
+| The chosen name | Is stored as |
+| --- | --- |
+| One the question's columns have, known or waiting for a run | Itself |
+| A key made for this SQL, before the SQL has run | The key this question's next run gives the same place |
+| A key made for this SQL and these ordered names, once they are known | The name the output has now |
+| Any other key, a reserved name, or the label of a column under another key | Nothing. The save asks the person to run the question and choose again |
+
+Both halves of a key's digest are keyed by the server. One proves the
+question, the SQL and the place. The other proves the SQL and its
+ordered names, which only an answer can check: where the first run
+returns others, the chart says the column is missing. A key kept
+through edits, or made before keys named their question, proves
+nothing by itself. A new question whose chart holds one starts with
+the layout of a question the person may see that has the key,
+preferring the same SQL. With other SQL it starts with what an edit
+would leave of that layout. It takes none of the reservations.
+
+A name the chart held already, or that a copy of the same SQL brings
+with it, was not chosen now. It is stored as it is, and a lost one
+still reads as missing. A question never answers with a key it
+retired. Restoring a version keeps the chart as it was.
 
 The version 3 `result_columns` document keeps one generation number
 for all keys issued in this question's namespace. A run issuing keys
@@ -1170,8 +1203,10 @@ even unused duplicates can prevent the engine from reading the rows.
   SQL but cannot read two values by the same key in one result row.
 - For every used output the base type and database type must match.
   PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as
-  can SQLite's declared integer spellings. Other differences in a
-  reported database type require a fresh run, even some widenings.
+  can SQLite's declared integer spellings. A decimal that SQLite no
+  longer declares is left to the check of each value, below. Other
+  differences in a reported database type require a fresh run, even some
+  widenings.
   The SQLite driver steps a prepared zero-row read of `sqlite_schema`
   before each statement. This refreshes even a view that reads no table
   and can otherwise keep its cached definition. SQLite expressions
@@ -1179,22 +1214,40 @@ even unused duplicates can prevent the engine from reading the rows.
   declared numeric can hold text. For both, a scalar checks each value
   the outer query uses before the engine can coerce it. Missing values
   pass. Whole numbers can stand for floating-point numbers, and a
-  decimal column may store whole or floating-point numbers. The driver
-  checks declared numeric columns in every batch. A whole number stored
+  decimal column may store whole or floating-point numbers. A SQL
+  question's own statement goes to the driver marked as a person's
+  (`RunRequest.byHand`), and there the driver checks declared numeric
+  columns in every batch; one on tables and views alone is never
+  checked ([the rule](running.md#sqlite)). A whole number stored
   as a real passes to a whole-number sum as an integer, keeping the sum
   exact through 64 bits or refusing overflow. A real
   outside the safe integer range cannot stand for a whole number,
   even when it has no fractional part. Convert mixed values to text in
   SQL to keep them as written.
-- For an undeclared expression, the driver reports no fixed kind.
+- For an undeclared expression, and for a SQLite column whose declared
+  type says nothing of its values (`UUID`, `STRING`, `POINT`), the
+  driver reports no fixed kind.
   The collector infers it from all retained non-null values as they
   arrive, excluding every cell of a row cut by a limit. A fraction
   widens whole numbers to floating point when the numbers fit. Mixed
   kinds, including a fraction alongside a wide integer, travel as text
   of unknown kind. A direct file writes each value by its own kind.
   A builder checks against the kind saved from the SQL question's
-  answer, even when it reads past that answer's limit. A mixed column
-  cannot supply a numeric sum. Convert the values in SQL first.
+  answer, even when it reads past that answer's limit. A sync still
+  lists a table's `UUID` column as the number SQLite's affinity makes of
+  it, so a question on the table alone shows its text as missing.
+- A builder that only selects a column of no one kind, groups by it,
+  sorts by it, or counts where it is present passes each value as it is,
+  text such as `0008` included, on screen and in files. The first use that
+  computes from it (a sum, a comparison, a bin), in that step or a later
+  one, refuses the answer in words. So does loading it for a question over
+  several data sources, whose columns hold one kind each. Convert the
+  values in SQL first.
+- A smaller look never narrows a kind known of the same output of the
+  same SQL. An answer with no value in the column keeps the kind there
+  was. Whole numbers in an answer cut short keep the floating point a
+  fraction gave it before. This holds for a run of the SQL question and
+  for a publication's review alike.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can
@@ -2742,7 +2795,7 @@ reads the catalog and closes the connection when the request ends.
 | --- | --- | --- |
 | `POST /api/v1/questions/:id/run` | A saved question, with parameter values | A stream |
 | `POST /api/v1/dashboards/:id/run` | The listed cards of a dashboard (`cardIds`), with parameter values | A stream |
-| `POST /api/v1/queries/run` | An ad-hoc query | A stream |
+| `POST /api/v1/queries/run` | An ad-hoc query, or a draft of a saved question (`draftOf`) | A stream |
 | `POST /api/v1/queries/sql` | The SQL an ad-hoc query compiles to; needs `native` | JSON |
 | `POST /api/v1/questions/:id/download` | Every row of a saved question, with values for its tags | A file |
 | `POST /api/v1/dashboards/:id/cards/:cardId/download` | Every row of a dashboard card, with the dashboard's filters | A file |

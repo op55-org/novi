@@ -82,6 +82,11 @@ export interface CollectedColumn {
    * engine's infinite date, and a date or time outside the epoch milliseconds a result holds.
    */
   nonFinite?: true;
+  /**
+   * Set where the kind was read from the values (`RunColumn.inferFromValues`):
+   * how many there were, missing ones aside. From none, `baseType` says nothing.
+   */
+  inferredFrom?: number;
 }
 
 /** The columnar parts of a result, ready for a `ResultSet`. */
@@ -260,6 +265,7 @@ class InferredBuilder implements Builder {
   #numbers: (number | null)[] = [];
   #text: TextBuilder | undefined;
   #nonFinite = false;
+  #present = 0;
 
   constructor(head: Head, maxRows: number) {
     this.#head = head;
@@ -272,6 +278,7 @@ class InferredBuilder implements Builder {
       else this.#numbers.push(null);
       return;
     }
+    this.#present++;
     const wide = typeof value === "bigint" && (value > EXACT_LIMIT_BIG || value < -EXACT_LIMIT_BIG);
     const kind = valueKind(value);
     if (this.#kind === null) this.#kind = kind;
@@ -297,7 +304,8 @@ class InferredBuilder implements Builder {
 
   finish(rowCount: number): CollectedColumn {
     this.#head.baseType = this.#kind ?? "unknown";
-    if (this.#text) return this.#text.finish(rowCount);
+    const inferredFrom = this.#present;
+    if (this.#text) return { ...this.#text.finish(rowCount), inferredFrom };
     if (this.#nonFinite) {
       for (const [index, n] of this.#numbers.entries())
         if (!Number.isFinite(n)) this.#numbers[index] = null;
@@ -306,6 +314,7 @@ class InferredBuilder implements Builder {
       ...this.#head,
       encoding: this.#kind ? "f64" : "string",
       data: this.#numbers,
+      inferredFrom,
       ...flags(false, this.#nonFinite),
     };
   }
