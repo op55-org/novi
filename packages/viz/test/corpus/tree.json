@@ -12,7 +12,6 @@
           "kind": "chart",
           "marks": {
             "groups": {
-              "click": "(a function)",
               "dimensions": ["product__category", "product__title"],
               "measures": ["sum_total"],
               "members": [
@@ -379,7 +378,6 @@
           "kind": "chart",
           "marks": {
             "groups": {
-              "click": "(a function)",
               "dimensions": ["product__category", "product__title"],
               "measures": ["sum_total"],
               "members": [
@@ -746,7 +744,6 @@
           "kind": "chart",
           "marks": {
             "groups": {
-              "click": "(a function)",
               "dimensions": ["product__category", "product__title"],
               "measures": ["sum_total"],
               "members": [
@@ -1030,7 +1027,6 @@
           "kind": "chart",
           "marks": {
             "groups": {
-              "click": "(a function)",
               "dimensions": ["product__category", "product__title"],
               "measures": ["sum_total"],
               "members": [
@@ -1397,7 +1393,6 @@
           "kind": "chart",
           "marks": {
             "groups": {
-              "click": "(a function)",
               "dimensions": ["product__category", "product__title"],
               "measures": ["sum_total"],
               "members": [
