@@ -34,6 +34,8 @@ export function showChanged(queryClient: QueryClient, changed: ChangedDashboard)
 
 /** What the person was asked, of the dashboard as the page showed it then. */
 interface Asked {
+  /** The one opening of the one dialog this is: an answer to another changes nothing here. */
+  opening: symbol;
   what: "move" | "copy" | "trash";
   of: PlacedDashboard;
   /** What a copy is offered with. */
@@ -62,25 +64,25 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
   const leaving = useLeaveSignal(dashboard.id);
   const [asked, setAsked] = useState<Asked | null>(null);
 
+  /** What a copy of the dashboard is offered with. */
+  const startOf = (of: PlacedDashboard): StartChoice => ({
+    name: t("{name} (copy)", { name: of.name }),
+    description: of.description,
+    // Beside the one copied, or in the person's own items where they may not add to that.
+    collectionId: of.actions.edit ? of.collectionId : me.user.personalCollectionId,
+  });
   const ask = (what: Asked["what"]) =>
-    setAsked({
-      what,
-      of: dashboard,
-      start: {
-        name: t("{name} (copy)", { name: dashboard.name }),
-        description: dashboard.description,
-        // Beside the one copied, or in the person's own items where they may not add to that.
-        collectionId: dashboard.actions.edit
-          ? dashboard.collectionId
-          : me.user.personalCollectionId,
-      },
-    });
-  const close = () => setAsked(null);
-
+    setAsked({ opening: Symbol(what), what, of: dashboard, start: startOf(dashboard) });
   const readOf = (id: string) => apiQuery(dashboardRoutes.get, { params: { id } });
   const show = (changed: ChangedDashboard) => showChanged(queryClient, changed);
-  /** Sends what was asked; over a save someone else got ahead of, reads the dashboard again. */
-  const send = async <T,>(of: PlacedDashboard, work: () => Promise<T>): Promise<T> => {
+  /**
+   * Sends what one opening of a dialog asked. Over a save someone else got
+   * ahead of, the dashboard is read again, whole, and the dialog asks of
+   * that: what it names is what the next press is sent for. Only the
+   * opening that asked is told: closing it ends its say, so a late answer
+   * never changes what another dialog asks to confirm.
+   */
+  const send = async <T,>({ opening, of }: Asked, work: () => Promise<T>): Promise<T> => {
     try {
       return await work();
     } catch (error) {
@@ -89,11 +91,8 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
           .fetchQuery({ ...readOf(of.id), staleTime: 0 })
           .catch(() => null);
         if (now) {
-          const { revision, collectionId, copyLeavesOut } = now;
           setAsked((current) =>
-            current?.of.id === of.id
-              ? { ...current, of: { ...current.of, revision, collectionId, copyLeavesOut } }
-              : current,
+            current?.opening === opening ? { ...current, of: now, start: startOf(now) } : current,
           );
         }
       }
@@ -117,9 +116,10 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
     }
   };
 
-  const moveToTrash = async (of: PlacedDashboard) => {
+  const moveToTrash = async (asking: Asked) => {
+    const { of } = asking;
     const left = leaving();
-    const trashed = await send(of, () =>
+    const trashed = await send(asking, () =>
       call(dashboardRoutes.trash, { params: { id: of.id }, body: { revision: of.revision } }),
     ).catch((error: unknown) => {
       throw withWhoCanChange(error);
@@ -162,8 +162,10 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
   ];
 
   if (asked === null) return { entries, dialog: null };
-  const { what, of, start } = asked;
-  const onOpenChange = (open: boolean) => (open ? undefined : close());
+  const { opening, what, of, start } = asked;
+  const onOpenChange = (open: boolean) => {
+    if (!open) setAsked((current) => (current?.opening === opening ? null : current));
+  };
   if (what === "move") {
     return {
       entries,
@@ -174,7 +176,7 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
           item={{ ...of, type: "dashboard" }}
           move={async (collectionId) =>
             show(
-              await send(of, () =>
+              await send(asked, () =>
                 call(dashboardRoutes.move, {
                   params: { id: of.id },
                   body: { revision: of.revision, collectionId },
@@ -209,7 +211,7 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
           collectionId={start.collectionId}
           initial={start}
           make={async (choice) => {
-            const { dashboard, leftOut } = await send(of, () =>
+            const { dashboard, leftOut } = await send(asked, () =>
               call(dashboardRoutes.copy, {
                 params: { id: of.id },
                 body: { ...choice, revision: of.revision },
@@ -249,7 +251,7 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
           "People stop seeing the dashboard and the questions saved on it. You can restore it from the trash.",
         )}
         confirmLabel={t("Move to trash")}
-        onConfirm={() => moveToTrash(of)}
+        onConfirm={() => moveToTrash(asked)}
       />
     ),
   };

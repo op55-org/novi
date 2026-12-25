@@ -1,7 +1,7 @@
 import { type Dashboard, dashboardRoutes, dashboardStartSchema, isNoviError } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { call } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
@@ -74,13 +74,31 @@ export function NewDashboardDialog({
   const [collection, setCollection] = useState<string | null>(collectionId);
   const [tried, setTried] = useState(false);
 
+  // What each field was offered with. One offered with something else while the dialog is open (a
+  // copy's, read again) takes that where it is as it was offered; what was typed stays.
+  const offered = useRef<{ name: string; description: string; collection: string | null } | null>(
+    null,
+  );
   useEffect(() => {
-    if (open) {
-      setName(initial?.name ?? "");
-      setDescription(initial?.description ?? "");
-      setCollection(collectionId);
-      setTried(false);
+    const before = offered.current;
+    if (!open) {
+      offered.current = null;
+      return;
     }
+    const next = {
+      name: initial?.name ?? "",
+      description: initial?.description ?? "",
+      collection: collectionId,
+    };
+    offered.current = next;
+    if (before === null) setTried(false);
+    setName((now) => (before === null || now === before.name ? next.name : now));
+    setDescription((now) =>
+      before === null || now === before.description ? next.description : now,
+    );
+    setCollection((now) =>
+      before === null || now === before.collection ? next.collection : now,
+    );
   }, [open, collectionId, initial?.name, initial?.description]);
 
   // Closing ends this opening: an answer that comes later does not close or move anything.

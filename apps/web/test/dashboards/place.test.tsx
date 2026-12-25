@@ -218,6 +218,66 @@ describe("Make a copy", () => {
 
   const PAY = "0193b000-0000-7000-8000-0000000f0011";
   const BONUS = "0193b000-0000-7000-8000-0000000f0012";
+  it("offers what theirs is called and says of itself where nothing else was typed", async () => {
+    const { api, user } = shop();
+    await choose(user, "Make a copy");
+    const dialog = await dialogOf();
+    const field = (name: RegExp) => dialog.getByRole("textbox", { name });
+    await user.type(field(/Description/), " Mine.");
+    api.theirs = { ...api.board, name: "Shop, by Bo", description: "Theirs.", revision: 2 };
+    await user.click(dialog.getByRole("button", { name: "Make a copy" }));
+    expect(await dialog.findByText(STALE)).toBeDefined();
+    await screen.findByRole("dialog", { name: "Copy “Shop, by Bo”" });
+    expect(field(/Name/)).toHaveProperty("value", "Shop, by Bo (copy)");
+    expect(field(/Description/)).toHaveProperty("value", "What the *team* reads. Mine.");
+  });
+
+  it("closed while it was on its way, changes nothing of what is asked next", async () => {
+    const { api, user } = shop();
+    await choose(user, "Make a copy");
+    api.savesGate.close();
+    await user.click((await dialogOf()).getByRole("button", { name: "Make a copy" }));
+    await waitFor(() => expect(sent(api, "copy")).toHaveLength(1));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await choose(user, "Move to trash");
+    const confirm = within(
+      await screen.findByRole("alertdialog", { name: "Move “Shop overview” to the trash?" }),
+    );
+    // Someone renames it. The copy is refused for that, and so is what is confirmed here, which
+    // names it as it was.
+    api.theirs = { ...api.board, name: "Shop, by Bo", revision: 2 };
+    api.savesGate.release();
+    await screen.findByRole("heading", { level: 1, name: "Shop, by Bo", hidden: true });
+    await settle();
+    expect(confirm.getByRole("heading").textContent).toBe("Move “Shop overview” to the trash?");
+    await user.click(confirm.getByRole("button", { name: "Move to trash" }));
+    expect(await confirm.findByText(STALE)).toBeDefined();
+    expect(sent(api, "trash").map((body) => body?.revision)).toEqual([1]);
+    expect(api.board.archived).toBe(false);
+  });
+
+  it("closed while it was on its way, changes nothing of the copy asked next", async () => {
+    const { api, user } = shop();
+    await choose(user, "Make a copy");
+    api.savesGate.close();
+    await user.click((await dialogOf()).getByRole("button", { name: "Make a copy" }));
+    await waitFor(() => expect(sent(api, "copy")).toHaveLength(1));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await choose(user, "Make a copy");
+    const again = await dialogOf();
+    api.theirs = { ...api.board, name: "Shop, by Bo", revision: 2 };
+    api.savesGate.release();
+    await settle();
+    expect(again.getByRole("heading").textContent).toBe("Copy “Shop overview”");
+    expect(again.queryByText(STALE)).toBeNull();
+    expect(again.getByRole("textbox", { name: "Name" })).toHaveProperty(
+      "value",
+      "Shop overview (copy)",
+    );
+  });
+
   /** A card of a question the person may not see, the dashboard's own or not: they are not told. */
   const unseen = (y: number, questionId: string) =>
     questionCard({ available: false }, { x: 0, y, w: 8, h: 4 }, { questionId });
@@ -384,11 +444,16 @@ describe("Move to trash", () => {
   it("trashes nothing over someone else's save, and says so", async () => {
     const { api, app, user } = shop();
     await choose(user, "Move to trash");
-    api.theirs = { ...api.board, revision: 2 };
+    api.theirs = { ...api.board, name: "Shop, by Bo", revision: 2 };
     const dialog = await confirm(user);
     expect(await dialog.findByText(STALE)).toBeDefined();
     expect(api.board.archived).toBe(false);
     expect(app.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+    // What the next press trashes is what the dialog names now.
+    await screen.findByRole("alertdialog", { name: "Move “Shop, by Bo” to the trash?" });
+    await user.click(dialog.getByRole("button", { name: "Move to trash" }));
+    await waitFor(() => expect(api.board.archived).toBe(true));
+    expect(sent(api, "trash").map((body) => body?.revision)).toEqual([1, 2]);
   });
 
   it("leaves someone who went elsewhere where they are", async () => {

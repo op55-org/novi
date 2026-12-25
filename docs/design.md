@@ -320,10 +320,12 @@ A question is shown, and edited, as a sentence of parts:
   them, or they are built on a question that is not copied."), and the
   message that it was made says how many were. A saved question's menu has
   the same **Make a copy** for whoever may build on its data; with unsaved
-  changes, "Save as new" beside them does that. Each is asked of the dashboard as it was when
-  its dialog opened: when someone else saved it since, the dialog says so
-  and keeps what was typed, the page shows theirs, and pressing again is
-  asked of that.
+  changes, "Save as new" beside them does that. Each is asked of the
+  dashboard as it was when its dialog opened: when someone else saved it
+  since, the dialog says so, names the dashboard as it is now and keeps
+  what was typed, the page shows theirs, and pressing again is asked of
+  that. An answer that comes after its dialog closed changes nothing in the
+  next one.
 - **In the trash**, the page says so in one line, with **Restore** for
   whoever may take it out; it is then the page it was.
 - **Expand**, first in a card's menu, shows the answer on screen at the
