@@ -27,7 +27,12 @@ const MIN_RSA_BITS = 2048;
 
 const BLOCK = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
 
-/** Reads PEM blocks, or one certificate's bare base64 as metadata holds it. Throws a `CertificateError`. */
+/**
+ * Reads PEM blocks and nothing beside them, or one certificate's bare
+ * base64 as metadata holds it. A text that holds more than whole
+ * certificates is refused, so none is left out without a word. Throws a
+ * `CertificateError`.
+ */
 export function readCertificates(text: string): Certificate[] {
   if (/PRIVATE KEY/.test(text)) {
     throw new CertificateError(
@@ -35,7 +40,13 @@ export function readCertificates(text: string): Certificate[] {
     );
   }
   const blocks = [...text.matchAll(BLOCK)].map((match) => match[1] ?? "");
-  return certificatesOf(blocks.length > 0 ? blocks : [text]);
+  if (blocks.length === 0) return certificatesOf([text]);
+  if (text.replace(BLOCK, "").trim() !== "") {
+    throw new CertificateError(
+      "This holds more than whole certificates: one may be cut short. Enter each from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----, and nothing else.",
+    );
+  }
+  return certificatesOf(blocks);
 }
 
 /** Certificates from the base64 of each. */

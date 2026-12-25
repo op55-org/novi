@@ -290,6 +290,36 @@ describe("Check", () => {
     }
   });
 
+  it("takes nothing of a certificates field that is not certificates throughout", async () => {
+    const { settings } = world.provider;
+    const whole = world.idp.key.certificate;
+    const lines = other.certificate.split("\n");
+    // Each beside a certificate that reads, as one set up beside the next is.
+    const beside: [name: string, text: string][] = [
+      ["cut short", other.certificate.slice(0, 400)],
+      ["without its first line", lines.slice(1).join("\n")],
+      ["without its lines", other.base64],
+      ["damaged inside", [...lines.slice(0, 3), ...lines.slice(5)].join("\n")],
+      ["words", "The next one follows in March."],
+    ];
+    for (const [name, text] of beside) {
+      for (const certificates of [`${whole}\n${text}`, `${text}\n${whole}`]) {
+        expect(await check(entered({ certificates })), name).toMatch(/certificate/);
+        const { status, body } = await world.admin.call(signInProviderRoutes.update, {
+          params: { id: world.provider.id },
+          body: { revision: world.provider.revision, settings: entered({ certificates }) },
+        });
+        expect([name, status]).toEqual([name, 400]);
+        expect(body).toMatchObject({ error: { details: { field: "certificates" } } });
+      }
+    }
+    const kept = await world.admin.ok(signInProviderRoutes.get, {
+      params: { id: world.provider.id },
+    });
+    expect(kept.settings).toEqual(settings);
+    expect(kept.revision).toBe(world.provider.revision);
+  });
+
   it("says a private key does not belong here, and keeps it nowhere", async () => {
     const pem = other.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
     const { status, body } = await create(

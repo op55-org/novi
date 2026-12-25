@@ -1689,9 +1689,10 @@ provider are both at `localhost`, or both at `127.0.0.1`.)
 
 **A new certificate.** Novi keeps the certificates it read and does not
 look again. When the provider announces a new one, add it beside the old
-one in **Signing certificate** (up to ten), or read the metadata again
-once it names both; take the old one out after the change. If the
-provider changed first, sign-ins stop, and **Try it** says so.
+one in **Signing certificate** (up to ten, each whole, and nothing else in
+the field), or read the metadata again once it names both; take the old
+one out after the change. If the provider changed first, sign-ins stop,
+and **Try it** says so.
 
 **Signing out** of Novi ends Novi's session alone. There is no single
 logout: signing out at the provider leaves Novi's session until **Sign in

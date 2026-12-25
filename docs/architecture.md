@@ -5628,13 +5628,14 @@ to anyone; its assertion consumer service is the callback.
 
 **Setting it up.** An administrator gives the provider's metadata, by
 address or pasted, or its sign-on address, issuer, and signing
-certificates (up to ten, for moving from one to the next). An address is
-read once, when the form is checked or saved, through the outbound module
-(1 MiB, ten seconds, no redirect). What the metadata says is what is
-saved, as if entered, and what the form then shows: Novi reads it again
-only when an administrator asks. A certificate is RSA of 2048 bits or
-more, and is trusted because it is there, whatever its dates; a private
-key is refused.
+certificates (up to ten, for moving from one to the next, and nothing
+beside them: a text that holds a certificate cut short, or anything else,
+is refused whole). An address is read once, when the form is checked or
+saved, through the outbound module (1 MiB, ten seconds, no redirect).
+What the metadata says is what is saved, as if entered, and what the form
+then shows: Novi reads it again only when an administrator asks. A
+certificate is RSA of 2048 bits or more, and is trusted because it is
+there, whatever its dates; a private key is refused.
 
 **The request** is not signed: Novi keeps no key. All it asks is an answer
 at an address the provider has registered already, and an answer is
