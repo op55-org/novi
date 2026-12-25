@@ -50,7 +50,7 @@ export function useSubscriptionEntry(kind: HistoryTarget["kind"], id?: string) {
       data?.ready === false
         ? t("Subscribe · Delivery isn’t set up")
         : failed
-          ? t("Subscribe · Delivery failed")
+          ? t("Subscribe · Needs attention")
           : t("Subscribe"),
   };
 }

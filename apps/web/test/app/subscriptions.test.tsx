@@ -390,6 +390,12 @@ it("shows a sending in progress, then what became of it, in the item's menu too"
   await screen.findByRole("alert");
   await user.keyboard("{Escape}");
   tab.view.unmount();
+  // An edit overtakes a sending, whose end then says nothing of the next one.
+  expect(await send()).toBe(200);
+  row.revision++;
+  api.reports.finish(id, words, { failed: true });
+  expect(row).toMatchObject({ failures: 1, paused: false });
+  row.revision = 1;
   for (let n = 1; n < REPORT_LIMITS.failures; n++) {
     expect(await send()).toBe(200);
     api.reports.finish(id, words, { failed: true });
@@ -398,5 +404,5 @@ it("shows a sending in progress, then what became of it, in the item's menu too"
   expect(await send()).toBe(409);
   openTab(api, `/dashboard/${item.id}`);
   await user.click((await screen.findAllByRole("button", { name: "More" }))[0] as HTMLElement);
-  await screen.findByRole("menuitem", { name: /Subscribe.*Delivery failed/ });
+  await screen.findByRole("menuitem", { name: /Subscribe.*Needs attention/ });
 });
