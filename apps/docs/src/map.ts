@@ -114,6 +114,7 @@ export const GROUPS: PageGroup<PageSource | PartsSource>[] = [
     pages: [
       guide("share/collections", "Collections and the trash"),
       guide("share/with-others", "Share"),
+      guide("share/who-sees-what"),
       guide("share/history", "Earlier versions"),
     ],
   },

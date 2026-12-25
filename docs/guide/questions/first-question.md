@@ -13,17 +13,25 @@ few minutes. With your own data, the steps are the same.
 5. Choose **filter**, then Status, check Completed, and choose
    **Add filter**.
 6. Choose **Save**, give it a name, and choose where it goes. In Our
-   analytics your colleagues can open it. In **My items** only you can.
+   analytics, whoever may see that collection can open it: everyone, unless
+   an administrator narrowed it. In **My items**, you and administrators
+   can. [Who sees what](../share/who-sees-what.md).
 
-To put it on a dashboard, open **More**, choose **Add to dashboard**, then
-**New dashboard**.
+## Put it on a dashboard
+
+1. On the question, open **More** and choose **Add to dashboard**, then
+   **New dashboard**.
+2. Give it a name, choose where it goes, and choose **Create dashboard**.
+   It opens with your question on it, still being edited.
+3. Choose **Save**. Until then the dashboard is there, without the
+   question.
 
 ## If something is not there
 
 | You see | It means |
 | --- | --- |
 | No data to choose | No data source is connected, or none is open to you. An administrator can [add one](../admin/data-sources.md) or [give you access](../admin/permissions.md). |
-| A saved question opens, but you cannot change it | You may see results of this data but not build questions on it. |
+| A saved question opens, but you cannot change it | You may see answers from this data but not build questions on it, or you may see its collection but not change what is in it. |
 | **No rows match** | The filters leave every row out. The page lists them, each with a button that removes it. |
 
 Next: [everything a sentence can hold](build-a-question.md).

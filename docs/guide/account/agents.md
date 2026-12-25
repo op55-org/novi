@@ -5,24 +5,42 @@ token of yours it can find and read what you may see, ask questions, and
 draft questions and dashboards for you to look over. It is there once an
 administrator [turned agents on](../../running.md#turning-them-on).
 
-1. **Account**, then **New token**.
-2. Name it after where it will be used, and check what **It may also** do.
-   [What each choice allows](../../running.md#making-a-token).
-3. Under **Advanced options**, keep it to one data source or one collection
+1. Open **Account** and choose **New token**.
+2. Name it after where it will be used.
+3. Under **It may also**, check what it needs and no more. Reading names
+   and structure is every token's.
+4. Under **Advanced options**, keep it to one data source or one collection
    where that is enough.
-4. **Make token**, and copy it. It is shown once.
-5. Give the agent the token and the **Server address** beside it
+5. Choose **Make token**, and copy it. It is shown once.
+6. Give the agent the token and the **Server address** beside it
    ([for example, Claude Code](../../running.md#connecting-a-client)).
 
 What an agent reads leaves Novi: it goes to the agent and to the model it
-uses. Keep a token as you would a password. **Revoke** stops one at its next
-request.
+uses, and cannot be taken back. Keep a token as you would a password. If it
+is lost, or someone else has seen it, choose **Revoke** and make another.
+Revoking stops it at its next request.
+
+Under each token, "Used … by" names the client as the client names itself.
+[What else stops a token](../../running.md#when-a-token-stops).
 
 ## What it makes
 
-An agent that may save drafts gives you a link. Open it, and you see the
-question or dashboard as unsaved changes. Nothing exists for others until
-you save it.
+Choose this before you make the token: it decides whether anyone sees the
+agent's work before you do.
 
-**Account** lists drafts you have not opened under **Drafts from agents**. A
-draft nobody opens is removed after 30 days.
+| With | The agent | Who sees it |
+| --- | --- | --- |
+| **Save drafts for me to open** | Leaves you a draft, and a link to it. The link opens it as unsaved changes. | You alone, until you save it. Not even administrators. |
+| **Publish its drafts** as well | Also saves a draft as a question or dashboard, without waiting for you. It can make a new one, or replace one it can see there. | Everyone who may see the collection, at once. |
+
+A token that can publish does so in **My items** only, or, when you keep it
+to a collection under **Advanced options**, in that one only. Kept to a
+shared collection, it writes where
+[others see](../share/who-sees-what.md). To undo a change you did not want,
+go back to an [earlier version](../share/history.md).
+
+**Account** lists your drafts under **Drafts from agents**, the newest first,
+until each is saved, discarded, or expired. Opening one leaves it there.
+
+- A draft is removed after 30 days. Opening it gives it 30 more.
+- **Discard** removes one now. Its link then opens nothing.

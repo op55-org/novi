@@ -1,8 +1,9 @@
 # Say who may see what
 
-**Admin**, then **Permissions**. To see an answer, a person needs two
-things: to open the collection it is in, and to see the data it reads.
-Neither gives the other.
+**Admin**, then **Permissions**. Access is given to
+[groups](groups.md), in two places: to data, and to collections. To see an
+answer a person needs both. [Who sees what](../share/who-sees-what.md) has
+the whole picture, public links and email included.
 
 ![Each group's access to a data source, as a sentence, with one table different for one of them](../pictures/permissions.png)
 
@@ -23,6 +24,10 @@ To make a schema or a table different, choose the plus beside the group's
 sentence, then the **Schema or table** and what the group may do there, and
 **Add**. It is then listed under the sentence.
 
+**Changes nothing** beside one means the group's wider access gives the same
+today. Novi keeps it, and it holds its level when the wider access changes.
+Take it away if you do not want that.
+
 ## Limit the rows
 
 A group can see some rows of a table and not the rest.
@@ -32,27 +37,56 @@ A group can see some rows of a table and not the rest.
 3. Choose a **Column** and a **Condition**: **is the person's**, and the name
    of an [attribute](people.md#attributes), or a fixed value, as a filter.
 
-"Region is the person's region" shows each person the rows of their own
-region. Someone without the attribute sees no rows. Someone with several
-values sees the rows of all of them.
+"Country is the person's country" shows each person the rows of their own
+country. With **is not the person's**, they see the rows of every other one.
+Someone without the attribute sees no rows. Someone with several values is
+matched on all of them.
 
-The limit holds everywhere: charts, totals, a filter's list of values,
-downloads, email, and agents. It also takes away writing SQL for that
-group.
+The limit holds wherever the person asks as themselves: charts, totals, a
+filter's list of values, downloads, email, and their agents. Know its edges:
+
+- **It is lifted by any other group of theirs that sees the whole table.**
+  Everyone is one of them.
+- **It is on one table.** Someone who sees only their country's customers
+  still sees every order, if they may see Orders. Limit each table that
+  needs it.
+- **It takes away SQL.** The group can neither write SQL on the data source
+  nor see answers of questions written in SQL, which could read past it.
+- **It does not reach a public link.** That shows every visitor what the
+  administrator who published it sees.
+
+## SQL
+
+SQL cannot be held to some tables or some rows. So one group has to give the
+whole data source, with nothing less anywhere in it:
+
+| To | One of a person's groups needs, on the whole source |
+| --- | --- |
+| Write SQL | **can build questions and write SQL** |
+| See answers of saved questions written in SQL | **can see saved questions**, or more |
+
+Less access to one table, or limited rows, takes both away from that group.
+Where it stops the group writing SQL, a line under its sentence says so. The
+choice itself stays: take the exception away, and the group can write SQL
+again.
 
 ## Files people upload
 
 **Who can upload files**, at the top of the page, turns
-[uploading](../questions/upload-a-file.md) on for a group. The tables they
-make are in a data source of their own, Uploaded files, with access like
-any other: sending a file gives nobody a look at its rows.
+[uploading](../questions/upload-a-file.md) on for a group. **Each switch
+there acts at once.** It does not wait for **Save changes**, and **Discard**
+does not undo it.
+
+The tables people make are in a data source of their own, Uploaded files,
+with access like any other: **Set who can see the rows** leads there.
 
 ## Collections
 
 Under **Collections**, a group **cannot see**, **can see**, or **can edit**
 a collection. **can edit** covers adding, changing, moving, and putting in
 the trash. A collection follows the one it is in until it is given access
-of its own.
+of its own. **My items** takes no access: each person's is open to them and
+to administrators.
 
 ## How it adds up
 
@@ -60,18 +94,31 @@ of its own.
   gives. **cannot see anything** in one takes nothing away from the other.
 - **Rows add up too.** If one of a person's groups sees a whole table, a
   limit in another does nothing for them. The page says so beside the limit.
-- **Everyone counts.** What Everyone may do, all may. Narrow Everyone
-  first, or nothing else has an effect.
+- **Everyone counts.** What Everyone may do, all may. To give one group
+  less than Everyone has, give Everyone less.
 - **The narrower grant wins inside a group.** A table's own access beats its
   data source's.
 
-Changes wait until **Save changes**, which lists them. **Discard** drops
-them.
+## Save, and check
 
-## Check one person
+Changes under **Data** and **Collections** wait until **Save changes**,
+which lists them. The two are saved apart: save one before you go to the
+other. Novi asks before you leave with changes, and leaving drops them.
+
+- **Discard** drops them too, with **Undo** for a moment.
+- If someone else saved first, choose **Keep my changes on top of theirs** or
+  **Discard my changes**.
+
+### Check one person
 
 **One person** shows, for a person and a data source, what they may do with
-each table, whether they see all rows, and which groups that comes from.
-Use it after every change that matters.
+each table, whether they see all rows, and which groups each of these comes
+from. It reads what is saved, not what you are changing. Use it after every
+change that matters.
+
+- It is about data. For collections, open the collection: its page names
+  who can open it.
+- For someone deactivated, it says what their groups give, which they can
+  use once reactivated.
 
 [Worked examples](access-examples.md) go through four common cases.

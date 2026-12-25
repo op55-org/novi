@@ -21,6 +21,10 @@ type, or **Leave these empty**.
 | Codes such as 00420 | Leave them as **Text**, which the preview suggests. As a number, the zeros go. |
 | Times without a zone | They are read in the zone the preview names. |
 
+The new table is [open to whoever](../share/who-sees-what.md) may see
+Uploaded files. Uploading gives you no access to it yourself: if you cannot
+ask questions of it, an administrator can allow it.
+
 ## Change it later
 
 On the page where you upload, **Manage my uploaded tables** lists yours.
@@ -33,6 +37,19 @@ Choose one, then:
 | **Rename table** | Changes its name. Questions on it go on. |
 | **Remove table** | Removes it and its files. Questions using it stop working. |
 
-Before you replace or add, the page lists the questions, dashboards, and
-public links that read the table, and who can see the rows. Column names
-are what questions hold on to: keep them, and nothing breaks.
+**Replacing and adding show the new rows at once.** Everyone who can see the
+table sees them, and so may anyone with a public link that reads it. The
+line beside the button that confirms it says who. Stop there if the file
+holds something they should not see.
+
+Keep each column's name, meaning, and type:
+
+| If | Then |
+| --- | --- |
+| A name goes | Questions, filters, and row limits that use it may stop working. |
+| A type changes | The same. Where a limit on rows no longer fits its column, the people it limits are refused the table. |
+| A name stays and holds something else | A question, or a public link, shows the new values under the old name. |
+
+The page lists what it finds. Some it can only count, because you may not
+see it, and with SQL it can only say what may read the table.
+[Every rule, and public links in detail](../../running.md#uploaded-files).
