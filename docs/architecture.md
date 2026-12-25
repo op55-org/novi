@@ -5670,7 +5670,9 @@ to anyone; its assertion consumer service is the callback.
 address or pasted, or its sign-on address, issuer, and signing
 certificates (up to ten, for moving from one to the next, and nothing
 beside them: a text that holds a certificate cut short, or anything else,
-is refused whole). An address is read once, when the form is checked or
+is refused whole, also where it stands inside one block, whose decoded
+bytes must be exactly the certificate read from them). An address is read
+once, when the form is checked or
 saved, through the outbound module (1 MiB, ten seconds, no redirect).
 What the metadata says is what is saved, as if entered, and what the form
 then shows: Novi reads it again only when an administrator asks. A

@@ -30,8 +30,8 @@ const BLOCK = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
 /**
  * Reads PEM blocks and nothing beside them, or one certificate's bare
  * base64 as metadata holds it. A text that holds more than whole
- * certificates is refused, so none is left out without a word. Throws a
- * `CertificateError`.
+ * certificates is refused, beside the blocks or within one, so none is left
+ * out without a word. Throws a `CertificateError`.
  */
 export function readCertificates(text: string): Certificate[] {
   if (/PRIVATE KEY/.test(text)) {
@@ -49,7 +49,7 @@ export function readCertificates(text: string): Certificate[] {
   return certificatesOf(blocks);
 }
 
-/** Certificates from the base64 of each. */
+/** Certificates from the base64 of each, which holds that one whole and nothing else. */
 export function certificatesOf(encoded: readonly string[]): Certificate[] {
   const found = new Map<string, Certificate>();
   for (const one of encoded) {
@@ -66,13 +66,21 @@ export function certificatesOf(encoded: readonly string[]): Certificate[] {
 
 function certificateOf(encoded: string): Certificate {
   const base64 = encoded.replace(/\s+/g, "");
+  const bytes = Buffer.from(base64, "base64");
   let parsed: X509Certificate;
   try {
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw new Error("Not base64.");
-    parsed = new X509Certificate(Buffer.from(base64, "base64"));
+    // Decoding passes over what is not base64, and over what is left of a character cut short.
+    if (bytes.toString("base64") !== base64) throw new Error("Not base64.");
+    parsed = new X509Certificate(bytes);
   } catch {
     throw new CertificateError(
       "This is not a certificate Novi can read. Enter it as the provider gives it, from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----.",
+    );
+  }
+  // It is read from the front of the bytes and says nothing of what follows it.
+  if (!parsed.raw.equals(bytes)) {
+    throw new CertificateError(
+      "One block here holds more than the one certificate Novi reads in it. Enter each certificate by itself, from its own -----BEGIN CERTIFICATE----- to its own -----END CERTIFICATE-----.",
     );
   }
   const key = parsed.publicKey;
