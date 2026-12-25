@@ -31,16 +31,27 @@ A column of your own:
 | The price before the discount | `[Total] + coalesce([Discount], 0)` |
 | Large and small orders | `case([Total] >= 100, "Large", "Small")` |
 | This or that | `[Status] = "Returned" or [Total] = 0` |
+| A match that minds capitals | `contains([Customer → Name], "Mc", caseSensitive: true)` |
 | Days from signing up to the order | `timeDiff([Customer → Signup date], [Created at], unit: "day")` |
 
 A summary by formula:
 
 | To get | Write |
 | --- | --- |
-| Average order | `sum([Total]) / count()` |
+| Average total of an order, of any status | `sum([Total]) / count()` |
 | Share of orders returned | `share([Status] = "Returned")` |
-| Revenue from the website | `sumIf([Total], [Channel] = "Website")` |
+| Revenue from the website | `sumIf([Total], [Status] = "Completed" and [Channel] = "Website")` |
 | The amount 9 orders in 10 stay under, [where the database can](../reference/engines.md) | `percentile([Total], p: 0.9)` |
 
-A missing value stays missing: `[Total] + [Discount]` is missing where the
-discount is. `coalesce([Discount], 0)` gives 0 instead.
+Revenue is the total of completed orders, as in
+[Your first question](first-question.md). Without the status, the third would
+add up cancelled and returned orders too.
+
+## Missing values
+
+- **In a row, missing makes missing.** `[Total] + [Discount]` is missing where
+  the discount is. `coalesce([Discount], 0)` gives 0 instead.
+- **Over many rows, missing is left out.** `sum([Discount])` adds up the
+  discounts there are, and `avg([Discount])` divides by how many there are,
+  not by how many orders. Of 2, missing, and 4 the average is 3. For the
+  average over all, write `avg(coalesce([Discount], 0))`.

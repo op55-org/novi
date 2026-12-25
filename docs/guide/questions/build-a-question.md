@@ -33,8 +33,8 @@ parts. **add**, at its end, lists them all. On a phone, all are under
 | **Filter on the result** | Keeps the groups that match, after summarizing. | Months where the sum is over 10,000 |
 
 The columns a summary or a filter offers include those of the tables
-your table points to: on Orders, Customer → Country is there without a
-join, because each order names its customer.
+your table points to, where you may see them: on Orders, Customer → Country
+is there without a join, because each order names its customer.
 
 ## Summaries
 
@@ -51,11 +51,15 @@ number.
 
 ## Groupings
 
-- A date or time is grouped by hour, day, week, month, quarter, or
-  year. **Suggested** marks the one that suits the column's span.
+- A time is grouped by hour, day, week, month, quarter, or year. A date, with
+  no time in it, starts at day. **Suggested** marks the one that suits the
+  column's span.
 - A number is grouped into 10, 50, or 100 bins, or **Not binned**, by
   each value.
-- Anything else is grouped by its values.
+- Anything else is grouped by its values, a number that names rows, such as
+  an order's, included.
+
+A database that cannot group by a unit or into bins offers the values only.
 
 With two groupings, a line or bar chart draws a series for each value of
 the second, and a [pivot table](charts.md) puts one down and one across.
@@ -75,7 +79,9 @@ What a filter offers follows the column:
   [column by formula](formulas.md) and filter on it.
 - A relative period moves with the calendar: a question saved with
   **This month** shows the current month whenever it is opened.
-- Text matches ignore case unless you check **Match case**.
+- Contains, starts with, and ends with ignore capitals. To mind them,
+  filter on a [formula](formulas.md#examples) with `caseSensitive: true`.
+  Once a filter does, **Match case** is there to change it.
 
 ## Save it
 

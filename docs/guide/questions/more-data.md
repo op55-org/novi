@@ -2,17 +2,21 @@
 
 Often no join is needed. When a table points to another, as Orders does to
 Customers, the other's columns are offered everywhere under its name:
-Customer → Country. Join when no such link exists, when you need the
-rows of both, or when the other data is a saved question or in another
-data source.
+Customer → Country. That needs a link Novi can use, and access to the other
+table: an administrator can [add a link](../admin/data-model.md#links-between-tables)
+or give access.
+
+Join when no such link exists, when you need the rows of both, or when the
+other data is a saved question or in another data source.
 
 ## Join
 
 1. At the end of the sentence, choose **add**, then **Data from another
    table**.
-2. Choose a table or a saved question. Where one points to the other, it is
-   joined at once.
-3. Otherwise, choose a column of each under **Matched on**. **Another pair
+2. Choose a table or a saved question. Where one points to the other in one
+   way, the columns to match are filled in.
+3. Look at **Matched on**. Where nothing is filled in, or they are linked
+   more than once, choose a column of each. **Another pair
    of columns** adds a pair, when one is not enough to match.
 4. Under **Rows to keep**, choose what happens to rows with no match.
 5. Choose **Add**, with the table's name.

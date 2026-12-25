@@ -72,7 +72,7 @@ describe("the guide's formulas", () => {
   });
 
   it("are all read", () => {
-    expect(formulasAfter("A column of your own:")).toHaveLength(4);
+    expect(formulasAfter("A column of your own:")).toHaveLength(5);
     expect(formulasAfter("A summary by formula:")).toHaveLength(4);
   });
 });

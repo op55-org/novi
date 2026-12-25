@@ -1,7 +1,8 @@
 # Ask your first question
 
-This makes a chart of revenue by month from the sample data, and takes a
-few minutes. With your own data, the steps are the same.
+This makes a chart of revenue by month from the sample data. Revenue here is
+the total of the orders whose Status is Completed: cancelled and returned
+ones do not count. With your own data, the steps are the same.
 
 1. In the sidebar, choose **New**, then **Question**.
 2. Choose Orders. Its rows appear, and above them the question so far,

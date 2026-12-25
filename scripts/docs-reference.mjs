@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import { SETTINGS } from "./docs/settings.mjs";
+import { drawn } from "./docs/shapes.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const from = (path) => import(join(root, path));
@@ -34,55 +35,62 @@ const unique = (values) => [...new Set(values)];
 
 async function charts() {
   const viz = await from("packages/viz/src/index.ts");
+  const fixtures = await from("packages/viz/src/fixtures.ts");
   const registry = viz.createVisualizationRegistry(viz.builtinVisualizations());
-  const examples = await Promise.all(
-    registry.list().map(async (definition) => {
-      const { title, result } = await definition.example();
-      return { title, columns: result.columns, stats: viz.resultStats(result) };
-    }),
-  );
-  // Results too bare for any chart, so that each says the first thing it needs.
-  const text = examples[0].columns.find((column) => column.baseType === "string");
-  if (text === undefined)
-    throw new Error("The table's example has no text column to try charts on.");
-  const bare = { columns: [text], stats: { ...examples[0].stats } };
-
-  const drawnFor = new Map();
-  for (const example of examples) {
-    const id = registry.automatic(example.columns, example.stats);
-    drawnFor.set(id, unique([...(drawnFor.get(id) ?? []), example.title]));
+  const chosenFor = new Map();
+  for (const definition of registry.list()) {
+    const { title, result } = await definition.example();
+    const id = registry.automatic(result.columns, viz.resultStats(result));
+    chosenFor.set(id, unique([...(chosenFor.get(id) ?? []), title]));
   }
-  const needs = (definition) =>
-    unique(
-      [bare, ...examples].flatMap(({ columns, stats }) => {
-        const fit = definition.suitability(columns, stats);
-        return fit.fits ? [] : [fit.reason];
-      }),
+  const row = async (definition) => {
+    const { shapes, needs } = await drawn(definition, {
+      ...fixtures,
+      resultStats: viz.resultStats,
+    });
+    const [first = "Any answer", ...rest] = shapes?.map(({ words }) => words) ?? [];
+    return [
+      `**${definition.name}**`,
+      `${[first, ...rest.map((words) => words.charAt(0).toLowerCase() + words.slice(1))].join("; ")}.`,
+      needs.map(needed).join(" "),
+      (chosenFor.get(definition.id) ?? []).join("; "),
+    ];
+  };
+  const sections = [];
+  for (const group of registry.groups()) {
+    const rows = await Promise.all(
+      registry
+        .list()
+        .filter((definition) => definition.group.id === group.id)
+        .map(row),
     );
-  const sections = registry.groups().map((group) => {
-    const rows = registry
-      .list()
-      .filter((definition) => definition.group.id === group.id)
-      .map((definition) => [
-        `**${definition.name}**`,
-        needs(definition).join(" ") || "Any answer.",
-        (drawnFor.get(definition.id) ?? []).join("; "),
-      ]);
-    return `## ${group.label}\n\n${table(["Chart", "What it needs", "Chosen by itself for"], rows)}`;
-  });
+    sections.push(
+      `## ${group.label}\n\n${table(["Chart", "Draws, at the least", "Also needs", "Chosen by itself for"], rows)}`,
+    );
+  }
   return `# Chart types
 
 ${MARK}
 
-The charts of the picker, in its order. What a chart needs is what the
-picker says beside one that does not fit the answer. While the type is
+The charts of the picker, in its order. **Draws, at the least.** Each answer
+listed is enough by itself. One with more groupings or numbers may fit too:
+the picker says beside a chart why an answer does not. While the type is
 **Automatic**, Novi chooses; the last column has examples of what each
 chart is chosen for. [Choose a chart](../questions/charts.md) says when to
 use which.
 
+- A category is a grouping by names, such as a status or a country.
+- Rows are a table's own, before anything is summarized.
+
 ${sections.join("\n\n")}
 `;
 }
+
+/** What a picker's reason asks for, without "Needs", which its column says. */
+const needed = (reason) => {
+  const words = reason.replace(/^Needs /, "");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 // -- Engines and functions ----------------------------------------------------
 
@@ -92,7 +100,10 @@ async function engineRegistry() {
 }
 
 const CATEGORIES = {
-  aggregate: ["Summaries", "Over many rows. Only in a summary's formula."],
+  aggregate: [
+    "Summaries",
+    "Over many rows. Only in a summary's formula. Missing values are left out: the average of 2, missing, and 4 is 3.",
+  ],
   math: ["Numbers"],
   text: ["Text"],
   time: ["Dates and times"],
@@ -118,6 +129,15 @@ const OPERATORS = {
   and: "a and b",
   or: "a or b",
   not: "not a",
+};
+
+/** When a function's result is missing, by the rule it declares (`FunctionDef.missing`). */
+const MISSING = {
+  any: "A value is",
+  all: "All values are",
+  never: "Never",
+  "no-values": "There are no values",
+  described: "As it says",
 };
 
 /** What an option takes, from its schema. */
@@ -163,6 +183,11 @@ async function functions() {
     const absent = lacking.get(def.name);
     return `${words}${options(def)}${absent ? ` Not on ${listed(absent)}.` : ""}`;
   };
+  const missingWhen = (def) => {
+    const words = MISSING[def.missing];
+    if (words === undefined) throw new Error(`Say when ${def.name} is missing (MISSING).`);
+    return words;
+  };
   const known = unique(BUILTIN_FUNCTIONS.map((def) => def.category));
   const missing = known.filter((category) => !(category in CATEGORIES));
   if (missing.length > 0) {
@@ -174,8 +199,9 @@ async function functions() {
       const rows = BUILTIN_FUNCTIONS.filter((def) => def.category === category).map((def) => [
         `\`${OPERATORS[def.name] ?? signature(def)}\``,
         described(def),
+        missingWhen(def),
       ]);
-      return `## ${title}\n\n${intro ? `${intro}\n\n` : ""}${table(["Write", "Gives"], rows)}`;
+      return `## ${title}\n\n${intro ? `${intro}\n\n` : ""}${table(["Write", "Gives", "Missing when"], rows)}`;
     });
   return `# Functions in formulas
 
@@ -188,8 +214,9 @@ What a formula may use, in a **Column of your own** or a summary by
 - \`?\` after a value means it may be left out, and \`…\` that it repeats.
 - A value followed by a colon is an option, written by name, last:
   \`timeBucket([Created at], unit: "month")\`.
-- Unless a function says otherwise, its result is missing when a value it
-  is given is missing.
+- **Missing when** says when the result is missing. "A value is" means one
+  missing value is enough: \`[Total] + [Discount]\` is missing where the
+  discount is.
 
 ${sections.join("\n\n")}
 `;

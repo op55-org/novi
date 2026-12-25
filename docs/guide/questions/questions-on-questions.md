@@ -20,5 +20,6 @@ A saved question can also be [joined](more-data.md) to a table.
   not run until it is restored. Novi says how many before you move it.
 - **Access is needed to both.** You see the answer only if you may see what
   the first one reads.
-- **SQL questions work too.** Run one first if its SQL changed: its columns
-  are known from its last run.
+- **SQL questions work too.** You need the right to write SQL on their data
+  source, and Novi needs to know their columns.
+  [Move between SQL and the builder](../sql/reuse.md) says how.
