@@ -449,9 +449,10 @@ export const comparedExactly =
       arg.literal === undefined ? null : constantOf(arg),
     );
     const given = constants.filter((each) => each !== null);
-    const nothing = stored.length + given.length < 2;
-    // A number in bins is compared as a range of the number (`compareBinned`).
-    if (nothing || !stored.every(isExact) || stored.some(({ binned }) => binned)) {
+    // Beside a missing value a number is as it is, and one in bins is compared as a range of the
+    // number (`compareBinned`).
+    const alone = stored.length + given.length < 2;
+    if (alone || !stored.every(isExact) || stored.some(({ binned }) => binned !== undefined)) {
       return writer(context);
     }
     const whole = stored.every(({ type }) => type === "integer");
