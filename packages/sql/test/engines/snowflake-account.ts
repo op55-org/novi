@@ -34,13 +34,50 @@ interface Answer {
 const pause = (milliseconds: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
-/** How the API is told what a value is. */
-function binding(value: SqlParam): { type: string; value: string | null } {
+/*
+ * What the driver does with a statement (`packages/connectors`, which this
+ * package may not import), so that what runs here is what Novi would send:
+ * who signs in and where, how values are bound, how times are asked for and
+ * read. The tests of both hold the same cases.
+ */
+
+/** The host that answers for an account, and whom a token is for. */
+export const signInOf = (account: string, user: string): { host: string; subject: string } => ({
+  host: `${account.toLowerCase().replaceAll("_", "-")}.snowflakecomputing.com`,
+  // A locator's region is no part of the account's name.
+  subject: `${account.replace(/\..*$/, "")}.${user}`.toUpperCase(),
+});
+
+/** How the API is told what a value is: a number past the digits of an exact one is a double. */
+export function binding(value: SqlParam): { type: string; value: string | null } {
   if (typeof value === "boolean") return { type: "BOOLEAN", value: String(value) };
   if (typeof value === "number") {
-    return { type: Number.isInteger(value) ? "FIXED" : "REAL", value: String(value) };
+    return { type: Number.isSafeInteger(value) ? "FIXED" : "REAL", value: String(value) };
   }
   return { type: "TEXT", value };
+}
+
+/** How times are asked for with every statement. */
+const TIME_FORMATS = {
+  date_output_format: "UUUU-MM-DD",
+  timestamp_ntz_output_format: "UUUU-MM-DD HH24:MI:SS.FF9",
+  timestamp_ltz_output_format: "UUUU-MM-DD HH24:MI:SS.FF9 TZH:TZM",
+  timestamp_tz_output_format: "UUUU-MM-DD HH24:MI:SS.FF9 TZH:TZM",
+};
+
+/** A value of the API as the suites compare it: an instant in milliseconds, a reading and a day as ISO text. */
+export function readCell(cell: string | null, type: string): unknown {
+  if (cell === null || !/^(?:DATE|TIMESTAMP_)/.test(type)) return cell;
+  const written = /^(\d{4}-\d\d-\d\d)(?: (\d\d:\d\d:\d\d\.\d{3})\d{6}(?: ([+-]\d\d:\d\d))?)?$/;
+  const [, day, clock, offset] = written.exec(cell) ?? [];
+  if (day !== undefined && type === "DATE" && clock === undefined) return day;
+  if (clock !== undefined && type === "TIMESTAMP_NTZ" && offset === undefined) {
+    return `${day}T${clock}`;
+  }
+  if (offset !== undefined && type !== "TIMESTAMP_NTZ" && type !== "DATE") {
+    return Date.parse(`${day}T${clock}${offset}`);
+  }
+  throw new Error(`Snowflake wrote a ${type} in another form than it was asked for: ${cell}`);
 }
 
 /** The account `address` names, its statements run with `parameters`. */
@@ -56,8 +93,7 @@ export function snowflakeAccount(
   const fingerprint = createHash("sha256")
     .update(createPublicKey(key).export({ type: "spki", format: "der" }))
     .digest("base64");
-  const subject =
-    `${account.replaceAll(".", "-")}.${decodeURIComponent(at.username)}`.toUpperCase();
+  const { host, subject } = signInOf(account, decodeURIComponent(at.username));
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const token = () => {
     const now = Math.floor(Date.now() / 1000);
@@ -69,12 +105,11 @@ export function snowflakeAccount(
     })}`;
     return `${body}.${sign("RSA-SHA256", Buffer.from(body), key).toString("base64url")}`;
   };
-  const host = `https://${account.toLowerCase().replaceAll("_", "-")}.snowflakecomputing.com`;
   const send = async (
     path: string,
     body?: unknown,
   ): Promise<{ status: number; answer: Answer }> => {
-    const response = await fetch(`${host}${path}`, {
+    const response = await fetch(`https://${host}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: {
         Authorization: `Bearer ${token()}`,
@@ -100,7 +135,7 @@ export function snowflakeAccount(
         warehouse: named("warehouse"),
         role: named("role"),
         bindings,
-        parameters,
+        parameters: { ...parameters, ...TIME_FORMATS },
       });
       while (status === 202 || status === 429) {
         await pause(200);

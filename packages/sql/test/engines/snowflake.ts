@@ -1,5 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { type SqlParam, snowflake } from "../../src/index.ts";
-import { OWN_SCHEMA, qualified, quote, UUIDS } from "./common.ts";
+import { qualified, quote, UUIDS } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -10,7 +11,7 @@ import {
   type NumberType,
 } from "./descriptor.ts";
 import { DUCKDB } from "./duckdb.ts";
-import { snowflakeAccount } from "./snowflake-account.ts";
+import { readCell, snowflakeAccount } from "./snowflake-account.ts";
 import { onDuckdb, STAND_INS, typeOnDuckdb } from "./snowflake-stand-ins.ts";
 
 /** What tables are made with: a statement, its values, and its rows as the driver hands them over. */
@@ -40,29 +41,13 @@ async function standIn(): Promise<Session> {
   };
 }
 
-/** A value of the API as the driver reads it: times by their seconds since 1970, a day by its count. */
-function read(cell: string | null, type: string): unknown {
-  if (cell === null) return null;
-  switch (type) {
-    case "DATE":
-      return new Date(Number(cell) * 86_400_000).toISOString().slice(0, 10);
-    case "TIMESTAMP_LTZ":
-    case "TIMESTAMP_TZ":
-      return Math.floor(Number((cell.split(" ")[0] as string).slice(0, -6)) * 1000);
-    case "TIMESTAMP_NTZ":
-      return new Date(Math.floor(Number(cell.slice(0, -6)) * 1000)).toISOString().slice(0, 23);
-    default:
-      return cell;
-  }
-}
-
 /** A real account, with every parameter of the dialect, as the driver runs it. */
 function account(address: string): Session {
   const real = snowflakeAccount(address, snowflake.session.settings ?? {});
   return {
     async query(text, params) {
       const { types, rows } = await real.run(text, params);
-      return rows.map((row) => row.map((cell, index) => read(cell, types[index]?.type ?? "")));
+      return rows.map((row) => row.map((cell, index) => readCell(cell, types[index]?.type ?? "")));
     },
     names: async (text, params = []) => (await real.run(text, params)).names,
     type: (name) => name,
@@ -77,6 +62,13 @@ const reported = (type: string): string => type.replace(/ COLLATE '.*$/, "");
 const declared = new Map<string, [string, string][]>();
 
 /**
+ * A schema no one else has, on this machine or another that tests on the
+ * same account. It is made, never replaced: one of its name that is already
+ * there fails the run, and is not dropped.
+ */
+const OWN_SCHEMA = `novi_test_${process.pid}_${randomBytes(4).toString("hex")}`;
+
+/**
  * Snowflake, in a schema of this process's own that is dropped when it
  * closes: an account when `NOVI_TEST_SNOWFLAKE_URL` names one
  * (`snowflake-account.ts`), DuckDB with stand-ins otherwise.
@@ -85,8 +77,6 @@ async function open(): Promise<Engine> {
   const address = process.env.NOVI_TEST_SNOWFLAKE_URL ?? "";
   const session = address === "" ? await standIn() : account(address);
   const schema = quote(OWN_SCHEMA);
-  const clear = () => session.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`, []);
-  await clear();
   await session.query(`CREATE SCHEMA ${schema}`, []);
   return {
     id: "snowflake",
@@ -117,7 +107,7 @@ async function open(): Promise<Engine> {
     names: session.names,
     raw: (text, params) => session.query(text, params),
     async close() {
-      await clear();
+      await session.query(`DROP SCHEMA ${schema} CASCADE`, []);
       await session.close();
     },
   };

@@ -1129,11 +1129,11 @@ pnpm --filter @novi/sql test          # the compiler's suites on the account
 pnpm --filter @novi/connectors test   # the driver's conformance suite
 ```
 
-The compiler's suites work in a schema of their own
-(`novi_test_<process id>`) and the conformance suite in
-`"novi_conformance"`, which it replaces; each is dropped at the end. The
-suites run some thousands of statements: expect the warehouse to run for
-as long as they do.
+Each run makes schemas of its own (`"novi_test_<process id>_<random>"`,
+`"novi_conformance_<process id>_<random>"`) and drops those at the end; it
+replaces and drops no schema that was there. A run that is killed leaves
+its schemas behind. The suites run some thousands of statements: expect the
+warehouse to run for as long as they do.
 
 Only a run on an account shows:
 

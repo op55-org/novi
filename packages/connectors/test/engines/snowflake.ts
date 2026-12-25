@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import type { FormValue, ParamKind } from "@novi/core";
@@ -15,7 +15,7 @@ import type { WorkerData } from "../support/snowflake-worker.ts";
  * Snowflake's part in the drivers' tests: the conformance suite on a
  * stand-in for its SQL API, which runs no SQL but answers what the fixture
  * holds (`support/snowflake-standin.ts`), and on an account
- * `NOVI_TEST_SNOWFLAKE_URL` names, in a schema of this process's own:
+ * `NOVI_TEST_SNOWFLAKE_URL` names, in a schema this run makes and drops:
  *
  * `snowflake://USER@ACCOUNT/DATABASE?warehouse=WAREHOUSE&role=ROLE&key=/path/to/key.p8`
  *
@@ -226,9 +226,8 @@ export function accountSettings(address: string): FormValue {
   };
 }
 
-/** The fixture's statements, in a schema of the process's own. */
+/** The fixture's statements, in a schema that is there. */
 const fixture = (schema: string): string[] => [
-  `CREATE OR REPLACE SCHEMA ${schema}`,
   `CREATE TABLE ${schema}."customers" (
     "id" NUMBER(38, 0) NOT NULL PRIMARY KEY,
     "name" VARCHAR(256) NOT NULL COMMENT 'Full name'
@@ -293,6 +292,7 @@ function administrator(address: string): (text: string) => Promise<void> {
     const statement = new Statement(api, {
       text,
       params: [],
+      kinds: [],
       database,
       warehouse,
       role,
@@ -306,12 +306,25 @@ function administrator(address: string): (text: string) => Promise<void> {
   };
 }
 
-/** The fixture in an account, made and dropped through the role of the address. */
+/**
+ * The fixture in an account, made and dropped through the role of the
+ * address, in a schema no one else has: its name is made for this run, a
+ * schema that already has it is never replaced but fails the run, and only
+ * the one made here is dropped.
+ */
 async function startOnAccount(address: string): Promise<Engine | Lacking> {
   const settings = accountSettings(address);
   const administer = administrator(address);
-  const schema = `"${SCHEMA}"`;
-  for (const statement of fixture(schema)) await administer(statement);
+  const own = `${SCHEMA}_${process.pid}_${randomBytes(4).toString("hex")}`;
+  const schema = `"${own}"`;
+  await administer(`CREATE SCHEMA ${schema}`);
+  const drop = () => administer(`DROP SCHEMA ${schema}`);
+  try {
+    for (const statement of fixture(schema)) await administer(statement);
+  } catch (error) {
+    await drop();
+    throw error;
+  }
   const config = { ...settings, maxConnections: 1 };
   const driver = snowflakeDriver();
   // The suite's names are looked up in the fixture's schema.
@@ -321,6 +334,7 @@ async function startOnAccount(address: string): Promise<Engine | Lacking> {
       .replace('FROM "types_demo"', `FROM ${schema}."types_demo"`);
   return {
     ...COMMON,
+    schema: own,
     driver: {
       ...driver,
       async connect(value, given) {
@@ -369,8 +383,6 @@ async function startOnAccount(address: string): Promise<Engine | Lacking> {
     },
     stopWithinMs: 5000,
     failures: failures(settings),
-    stop: async () => {
-      await administer(`DROP SCHEMA IF EXISTS ${schema}`);
-    },
+    stop: drop,
   };
 }

@@ -601,6 +601,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
           precision: null,
           scale: null,
           nullable: true,
+          collation: null,
           ...column,
         })),
       },

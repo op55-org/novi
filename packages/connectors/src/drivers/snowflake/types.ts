@@ -44,8 +44,9 @@ const sized = (name: string, size: number | string | null): string =>
 /**
  * The type as SQL writes it, which people read and the dialect tells a
  * column's storage by: `NUMBER(12,2)`, `VARCHAR(16)`, `TIMESTAMP_NTZ(9)`. It
- * says nothing of a collation, which neither the catalog nor the API
- * documents a place for; the dialect reads every text column without one.
+ * says nothing of a collation: a result's description has a place for one,
+ * but the catalog does not say which columns have one, so the dialect reads
+ * every text column without.
  */
 function typeName(
   type: string,
