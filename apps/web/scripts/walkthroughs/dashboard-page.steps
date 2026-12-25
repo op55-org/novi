@@ -143,8 +143,9 @@
   click=role=option[name="A list of its own"]
   expect-focus=css=.dash-drawer >> role=combobox[name="Choices"]
   focus=css=.dash-drawer input[type="date"]
-  type=04152026
-  expect-value=css=.dash-drawer__body li:first-child input[type="date"]::2026-04-15
+  # The fourth of April whichever of its parts the browser's language puts first.
+  type=04042026
+  expect-value=css=.dash-drawer__body li:first-child input[type="date"]::2026-04-04
   press=ArrowLeft
   press=Backspace
   click=css=.dash-drawer__title
