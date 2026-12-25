@@ -1,5 +1,5 @@
 import type { ColumnData, ResultColumn, ResultSet } from "@novi/core";
-import { typeFamily } from "@novi/core";
+import { typeFamily, withoutEndZeroes } from "@novi/core";
 import type { FieldRule, ValueMapping } from "herceg/fields";
 
 /**
@@ -45,7 +45,7 @@ export function canonicalDigits(text: string): string | undefined {
   const match = NUMBER_TEXT.exec(text.trim());
   if (match === null) return undefined;
   const whole = (match[2] ?? "").replace(/^0+(?=\d)/, "");
-  const fraction = (match[3] ?? "").replace(/0+$/, "");
+  const fraction = withoutEndZeroes(match[3] ?? "");
   const magnitude = fraction === "" ? whole : `${whole}.${fraction}`;
   return match[1] === "-" && magnitude !== "0" ? `-${magnitude}` : magnitude;
 }
@@ -194,7 +194,7 @@ export function sumDigits(texts: Iterable<string>): string {
   }
   if (!scale) return String(total);
   const digits = (total < 0n ? -total : total).toString().padStart(scale + 1, "0");
-  const fraction = digits.slice(-scale).replace(/0+$/, "");
+  const fraction = withoutEndZeroes(digits.slice(-scale));
   return (total < 0n ? "-" : "") + digits.slice(0, -scale) + (fraction ? "." + fraction : "");
 }
 
