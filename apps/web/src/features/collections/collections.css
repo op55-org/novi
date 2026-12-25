@@ -103,10 +103,17 @@
 @media (max-width: 639px) {
   .app-trash-when {
     display: block;
+    padding-bottom: 6px;
   }
 
   .app-trash-name {
     align-items: flex-start;
+    padding-top: 6px;
+  }
+
+  /* Level with the first line of the name. */
+  .app-trash-name > svg {
+    margin-top: 2px;
   }
 
   .app-trash-name > span {
