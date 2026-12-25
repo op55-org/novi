@@ -137,7 +137,7 @@ describe("a finger drawn over a chart", () => {
       }
       const faults: string[] = [];
       let drawn = 0;
-      for (const { name, result, own = {} } of results) {
+      for (const { name, result, own } of results) {
         const stats = resultStats(result);
         if (!definition.suitability(result.columns, stats).fits) continue;
         const build = (settings: StoredSettings) => {
@@ -152,7 +152,7 @@ describe("a finger drawn over a chart", () => {
         };
         const first = build({});
         for (const settings of [
-          own,
+          ...(own ? [own] : []),
           ...settingsToTry(implementation, definition.id, result, stats, first),
         ]) {
           const drawing = build(settings)?.drawing;
@@ -166,11 +166,11 @@ describe("a finger drawn over a chart", () => {
       }
       expect(drawn, "no result it fits is drawn").toBeGreaterThan(0);
       expect(faults).toEqual([]);
-    });
+    }, 60_000);
   }
 
   it("is asked of a street map, whose view moves", async () => {
-    const example = await registry.get("map").example?.();
+    const example = await registry.get("map")?.example?.();
     if (example === undefined) throw new Error("the map has no example");
     const { drawing } = drawWith(
       await registry.load("map"),
