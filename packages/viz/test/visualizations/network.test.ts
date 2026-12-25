@@ -9,7 +9,7 @@ import {
   type StoredSettings,
 } from "../../src/index.ts";
 import { network } from "../../src/visualizations/network/definition.ts";
-import { MOST_LINKS } from "../../src/visualizations/network/implementation.ts";
+import { MOST_LINKS, MOST_THINGS } from "../../src/visualizations/network/implementation.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { draw, interactiveContext, itemClick, registry } from "../helpers.ts";
 import { reported } from "../omissions.ts";
@@ -29,6 +29,14 @@ describeVisualization(network, {
 });
 
 type Name = string | null;
+
+/** So many links, each of its own two of a few things, and of `amount` rows. */
+const many = <T>(count: number, amount: T): [string, string, T][] =>
+  Array.from({ length: count }, (_, at) => [
+    `From ${at % 12}`,
+    `To ${Math.floor(at / 12)}`,
+    amount,
+  ]);
 
 /** Messages between people. */
 const messages = (rows: readonly (readonly [Name, Name, number | null])[]): ResultSet =>
@@ -169,27 +177,50 @@ describe("a network's links", () => {
   });
 
   it("past the most drawn are the thinnest, their rows counted", async () => {
-    const result = messages(
-      Array.from({ length: MOST_LINKS + 3 }, (_, at) => [`A${at % 40}`, `B${at}`, at + 1]),
-    );
+    const result = messages([
+      ["Ana", "Ben", 1],
+      ["Ana", "Cleo", 2],
+      ["Ana", "Dora", 3],
+      ...many(MOST_LINKS, 4),
+    ]);
     const { drawn, drawing } = await chart(result);
     const { links, things } = items(drawing);
     expect(links).toHaveLength(MOST_LINKS);
     // The three thinnest are the first three rows, whose ends nothing else names.
-    expect(things).not.toContain("B0");
-    expect(things).not.toContain("B2");
-    expect(things).toContain("B3");
+    expect(things).not.toContain("Ana");
+    expect(things).not.toContain("Dora");
+    expect(things).toContain("From 0");
     expect(noticeTexts(drawn.notices)).toEqual([
       `3 rows are not shown: their links are not among the ${MOST_LINKS} widest.`,
     ]);
   });
 
-  it("are ordered by their rows' digits, where doubles add up to the same", async () => {
-    const wide = Array.from({ length: MOST_LINKS - 1 }, (_, at) => [
-      "Ana",
-      `W${at}`,
-      "9007199254741100",
+  it("are no more than there is room for the things of, linked or not", async () => {
+    const apart = messages(
+      Array.from({ length: MOST_LINKS - 1 }, (_, at) => [`A${at}`, `B${at}`, at + 1]),
+    );
+    const pairs = await chart(apart);
+    const { links, things } = items(pairs.drawing);
+    expect(things).toHaveLength(MOST_THINGS);
+    expect(links).toHaveLength(MOST_THINGS / 2);
+    expect(things).toContain(`A${MOST_LINKS - 2}`);
+    const left = MOST_LINKS - 1 - MOST_THINGS / 2;
+    expect(noticeTexts(pairs.drawn.notices)).toEqual([
+      `${left} rows are not shown: their links are not among the ${MOST_THINGS / 2} widest.`,
     ]);
+    // Things with no link come after those with one, in what room is left.
+    const alone = Array.from({ length: 2 * MOST_THINGS }, (_, at) => [`C${at}`, null, 5]);
+    const mixed = await chart(messages([...alone, ["Ana", "Ben", 1]]));
+    expect(items(mixed.drawing).things).toHaveLength(MOST_THINGS);
+    expect(items(mixed.drawing).things).toContain("Ben");
+    expect(noticeTexts(mixed.drawn.notices)).toEqual([
+      `${MOST_THINGS + 2} rows have no To and are not shown, for want of room.`,
+      `${MOST_THINGS - 2} rows have no To: what they name is drawn with no link.`,
+    ]);
+  });
+
+  it("are ordered by their rows' digits, where doubles add up to the same", async () => {
+    const wide = many(MOST_LINKS - 1, "9007199254741100");
     const result = fixtures.makeResult(
       [
         { name: "from", displayName: "From", baseType: "string" },
@@ -297,11 +328,7 @@ describe("a network's things", () => {
       ["Ana", "Ben", 9],
       ["Cleo", "Ben", 9],
       ["Ben", "Ana", 1],
-      ...Array.from({ length: MOST_LINKS }, (_, at): [string, string, number] => [
-        "Eve",
-        `F${at}`,
-        5,
-      ]),
+      ...many(MOST_LINKS, 5),
     ]);
     const cut = await chart(thin);
     expect(items(cut.drawing).links).toHaveLength(MOST_LINKS);

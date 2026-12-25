@@ -71,11 +71,11 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   gathered: "{count} smaller slices are gathered as “{other}”.",
   "small-group":
     "{count} rows are not shown: their {column} is not among the {limit} with the most rows.",
-  folded:
-    "{count} rows are drawn in their group alone: their {column} is not among the {limit} largest.",
+  folded: "{count} rows are of smaller groups, drawn as part of the group around them.",
   "thin-link": "{count} rows are not shown: their links are not among the {limit} widest.",
   loop: "{count} rows link something to itself and are not shown.",
   "no-link": "{count} rows have no {column}: what they name is drawn with no link.",
+  "no-room": "{count} rows have no {column} and are not shown, for want of room.",
   "rounded-shares": "Shares of {column} in the chart are approximate.",
   approximate:
     "Some {column} labels and totals are approximate. From the original values: {examples}.",
@@ -126,7 +126,7 @@ export interface IssueDetail {
    * Values the words name, written: a balance and the sum before it
    * (`unbalanced`) and a goal (`goal-outside`), as their columns write
    * them, and the most a drawing has room for (the `limit` of
-   * `small-group`, `folded`, and `thin-link`).
+   * `small-group` and `thin-link`).
    */
   words?: Readonly<Record<string, string>>;
 }

@@ -13,8 +13,8 @@ import { NONE, resultKey, tableKey } from "./prepared.ts";
  * the groupings it declares, outermost first (`MarkInfo.dimensions`), and
  * is as large as their number or their measure adds up to. The suite works
  * out the groups of every level from the result, and holds the points to
- * them: every group there once, but for innermost ones the drawing says it
- * folds; each on the column of its level, no two in one place, and each
+ * them: every group there once, but for those whose rows the drawing says
+ * it folds into the group around them; each on the column of its level, no two in one place, and each
  * group amid those inside it.
  */
 
@@ -112,23 +112,25 @@ export function branchFaults(mark: Marked, result: ResultSet, folded: number): s
   if (wrong > 0)
     faults.push(`${id} hands Herceg ${wrong} rows the result does not hold (${first})`);
   // Every group is drawn; one group outermost is the whole, and needs none
-  // around it; innermost ones may be folded where the drawing says so.
+  // around it. One may be folded into the drawn group around it, with all
+  // inside it, where the drawing says so of as many rows.
   const outermost = [...groups.keys()].filter((key) => (JSON.parse(key) as string[]).length === 1);
   let hidden = 0;
   const missing = [...groups].filter(([key, rows]) => {
-    if (seen.has(key) || rows.length === 0) return false;
-    const { length } = JSON.parse(key) as string[];
-    if (length === 0) return outermost.length > 1;
-    if (length < info.dimensions.length) return true;
-    hidden += rows.length;
+    const keys = JSON.parse(key) as string[];
+    const around = pathKey(keys.slice(0, -1));
+    const within = keys.length === 0 || seen.has(around);
+    // Drawn, inside one that is or outermost of all.
+    if (seen.has(key)) return !within && keys.length > 1;
+    if (rows.length === 0) return false;
+    if (keys.length === 0) return outermost.length > 1;
+    if (within || keys.length === 1) hidden += rows.length;
     return false;
   });
   if (missing.length > 0)
-    faults.push(`${id} leaves out ${missing.length} groups (${missing[0]?.[0]})`);
+    faults.push(`${id} leaves out the group around ${missing.length} (${missing[0]?.[0]})`);
   if (hidden !== folded) {
-    faults.push(
-      `${id} draws ${hidden} rows in no group of the innermost level; its issues say ${folded}`,
-    );
+    faults.push(`${id} draws ${hidden} rows in no group of their own; its issues say ${folded}`);
   }
   // Placed: a column a level, no two in one place, each amid those inside it.
   const at = new Map(paths.map((keys, row) => [pathKey(keys), row]));

@@ -167,6 +167,32 @@ describe("a tree's groups", () => {
     expect(said(drawing)).toContain("North / Oslo | Rows: 2");
   });
 
+  it("take no more rows than there is room for, whichever level has too many", async () => {
+    // A row is a group with none drawn inside it: here a region of one city, each its own size.
+    const alone = Array.from({ length: 200 }, (_, at) => [`R${at}`, `C${at}`, "S", at + 1]);
+    const wide = await chart(sales(alone), { path: ["region", "city"] });
+    const regions = Array.from({ length: MOST_LEAVES }, (_, at) => `R${199 - at}`).reverse();
+    expect(said(wide.drawing)).toHaveLength(1 + 2 * MOST_LEAVES);
+    expect(said(wide.drawing)).toContain("Total | Sales: 20,100");
+    expect(said(wide.drawing).filter((text) => /^R\d+ \|/.test(text))).toEqual(
+      regions.map((name) => `${name} | Sales: ${Number(name.slice(1)) + 1}`),
+    );
+    expect(noticeTexts(wide.drawn.notices)).toEqual([
+      `${200 - MOST_LEAVES} rows are of smaller groups, drawn as part of the group around them.`,
+    ]);
+  });
+
+  it("keep a small outermost one before a larger one inside another", async () => {
+    const shops = Array.from({ length: 2 * MOST_LEAVES }, (_, at) => ["North", `C${at}`, "S", 100]);
+    const { drawing } = await chart(sales([...shops, ["South", "Rome", "Center", 1]]), {
+      path: ["region", "city"],
+    });
+    const texts = said(drawing);
+    expect(texts).toContain("South | Sales: 1");
+    // North's cities, with South for the last row.
+    expect(texts.filter((text) => text.startsWith("North /"))).toHaveLength(MOST_LEAVES - 1);
+  });
+
   it("past the most drawn are in the group around them alone, which keeps its sum", async () => {
     const count = MOST_LEAVES + 2;
     const result = sales(
@@ -179,7 +205,7 @@ describe("a tree's groups", () => {
     );
     const { drawn, drawing } = await chart(result);
     expect(noticeTexts(drawn.notices)).toEqual([
-      `2 rows are drawn in their group alone: their Shop is not among the ${MOST_LEAVES} largest.`,
+      "2 rows are of smaller groups, drawn as part of the group around them.",
     ]);
     const texts = said(drawing);
     expect(texts).toContain(

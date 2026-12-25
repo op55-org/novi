@@ -64,10 +64,11 @@ export interface TreeSettings extends CommonSettings {
 const LEVELS = { min: 2, max: 4 };
 
 /**
- * The most innermost groups drawn. A page 480 pixels high gives each of 60
- * eight, a point's own; past it they run into one another.
+ * The most rows of groups drawn, a row being a group with none drawn inside
+ * it; the same ones at every size. A small card (160 pixels high) gives
+ * each of 40 four, a point's own; past it they run into one another.
  */
-export const MOST_LEAVES = 60;
+export const MOST_LEAVES = 40;
 
 export const implementation: VisualizationImplementation<TreeSettings> = {
   panel: {
@@ -171,10 +172,8 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
         amount && each ? sumDigits(rows.map((row) => amount(each[row] ?? 0))) : String(rows.length),
       settings.sort,
     );
-    const inner = levels.at(-1)?.name ?? "";
-    issues.add("folded", inner, foldSmallest(root, levels.length, MOST_LEAVES), {
-      words: { limit: String(MOST_LEAVES) },
-    });
+    const outermostCount = root.keys.length === 0 ? root.children.length : 1;
+    issues.add("folded", levels.at(-1)?.name ?? "", foldSmallest(root, MOST_LEAVES));
     const { leaves, columns } = placeBranches(root);
     // No group at all, where no row is drawn.
     const branches = root.rows.length === 0 ? [] : walk(root);
@@ -314,13 +313,13 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
       .sort((a, b) => compareDigits(b.total, a.total))
       .slice(0, MOST_DESCRIBED);
     const groupsSaid = say(
-      outer.length > MOST_DESCRIBED
+      outermostCount > largestOuter.length
         ? "{measure} by {grouping}, the {limit} largest: {groups}."
         : "{measure} by {grouping}: {groups}.",
       {
         measure: amountName,
         grouping: outermost === undefined ? "" : labelOf(fields, outermost),
-        limit: MOST_DESCRIBED,
+        limit: largestOuter.length,
         groups: largestOuter.map((branch) => `${nameOf(branch)} ${written(branch)}`).join(", "),
       },
     );

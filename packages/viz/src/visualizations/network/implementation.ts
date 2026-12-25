@@ -56,11 +56,13 @@ export interface NetworkSettings extends CommonSettings {
 }
 
 /**
- * The most links drawn. On a page (960 by 480 pixels) one of 250 among a
- * hundred things can still be followed from end to end; of 500, they cover
- * one another and the names between them.
+ * The most links and things drawn, the same ones at every size. In a small
+ * card (240 by 160 pixels) one of 100 links among 80 things can still be
+ * followed from end to end; past them the middle is a knot, and on a page
+ * the names between them go.
  */
-export const MOST_LINKS = 250;
+export const MOST_LINKS = 100;
+export const MOST_THINGS = 80;
 
 const LAYOUTS = { links: "force", circle: "circular", layers: "layered" } as const;
 
@@ -300,9 +302,10 @@ interface Found {
  * Reads the rows flagged as drawn as links, and flags off those that are
  * none, or are past the most there is room for, counting each: a row that
  * names neither end; one from a thing to itself, which Herceg does not
- * draw; and the thinnest links past `MOST_LINKS`. A row that names one end
- * alone is no link to an "(empty)" thing, which would tie together what
- * has nothing in common: the thing it names is drawn alone.
+ * draw; and the thinnest links past `MOST_LINKS`, or past the widest whose
+ * ends are `MOST_THINGS`. A row that names one end alone is no link to an
+ * "(empty)" thing, which would tie together what has nothing in common:
+ * the thing it names is drawn alone, while there is room.
  */
 function linksOf(
   input: BuildInput<NetworkSettings>,
@@ -316,7 +319,7 @@ function linksOf(
   const to = endOf(input.table, target, typed);
   const each = value && input.table.numbers(value.name);
   const digits = value && amountsOf(input.result, value.name);
-  const pairs = new Map<string, { total: string; rows: number[] }>();
+  const pairs = new Map<string, { ends: string[]; total: string; rows: number[] }>();
   // Ends in the order rows first hold them, with those of no link among them.
   const order: { key: string; name: string; starts: boolean; row: number; pair?: string }[] = [];
   for (let row = 0; row < kept.length; row++) {
@@ -329,7 +332,6 @@ function linksOf(
         issues.add("missing", source.name, 1);
         continue;
       }
-      issues.add("no-link", a === undefined ? source.name : target.name, 1);
       order.push({ ...only, starts: a !== undefined, row });
       continue;
     }
@@ -343,7 +345,7 @@ function linksOf(
     const ends = [a.key, b.key];
     const pair = JSON.stringify(input.settings.arrows ? ends : ends.sort());
     const held = pairs.get(pair);
-    if (held === undefined) pairs.set(pair, { total: "0", rows: [row] });
+    if (held === undefined) pairs.set(pair, { ends, total: "0", rows: [row] });
     else held.rows.push(row);
     order.push({ ...a, starts: true, row, pair }, { ...b, starts: false, row, pair });
   }
@@ -353,17 +355,22 @@ function linksOf(
         ? sumDigits(pair.rows.map((row) => digits(each[row] ?? 0)))
         : String(pair.rows.length);
   }
-  if (pairs.size > MOST_LINKS) {
-    const thin = [...pairs]
-      .sort(([, one], [, other]) => compareDigits(other.total, one.total))
-      .slice(MOST_LINKS);
-    for (const [key, pair] of thin) {
-      pairs.delete(key);
-      for (const row of pair.rows) kept[row] = 0;
-      issues.add("thin-link", value?.name ?? target.name, pair.rows.length, {
-        words: { limit: String(MOST_LINKS) },
-      });
-    }
+  // The widest there is room for: past the first that does not fit, none thinner is drawn.
+  const widest = [...pairs].sort(([, one], [, other]) => compareDigits(other.total, one.total));
+  const named = new Set<string>();
+  let shown = 0;
+  for (const [, { ends }] of widest) {
+    const more = ends.filter((key) => !named.has(key));
+    if (shown === MOST_LINKS || named.size + more.length > MOST_THINGS) break;
+    for (const key of more) named.add(key);
+    shown++;
+  }
+  for (const [key, pair] of widest.slice(shown)) {
+    pairs.delete(key);
+    for (const row of pair.rows) kept[row] = 0;
+    issues.add("thin-link", value?.name ?? target.name, pair.rows.length, {
+      words: { limit: String(shown) },
+    });
   }
   const things = new Map<
     string,
@@ -371,6 +378,15 @@ function linksOf(
   >();
   for (const { key, name, starts, row, pair } of order) {
     if (pair !== undefined && !pairs.has(pair)) continue;
+    // Things with no link, in what room those with one leave.
+    const room = named.has(key) || named.size < MOST_THINGS;
+    if (room) named.add(key);
+    if (pair === undefined && row >= 0) {
+      const absent = starts ? target.name : source.name;
+      issues.add(room ? "no-link" : "no-room", absent, 1);
+      if (!room) kept[row] = 0;
+    }
+    if (!room) continue;
     let thing = things.get(key);
     if (thing === undefined) {
       thing = { key, name, starts, pairs: new Set(), alone: [] };

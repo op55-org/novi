@@ -542,7 +542,7 @@ export const NOTICES: readonly NoticeCase[] = [
     source: "{count} rows are not shown: their links are not among the {limit} widest.",
     where: "beside",
     type: "network",
-    // Every pair of 24 places, 552 links, of which 250 are drawn.
+    // Every pair of 24 places: 552 links, more than are drawn.
     result: () =>
       fixtures.makeResult(
         [TEAM, REGION, COUNT],
@@ -583,11 +583,21 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
-    source:
-      "{count} rows are drawn in their group alone: their {column} is not among the {limit} largest.",
+    source: "{count} rows have no {column} and are not shown, for want of room.",
+    where: "beside",
+    type: "network",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        Array.from({ length: 200 }, (_, at) => [`P${at}`, null, 1]),
+      ),
+    settings: {},
+  },
+  {
+    source: "{count} rows are of smaller groups, drawn as part of the group around them.",
     where: "beside",
     type: "tree",
-    // Seventy regions in two teams, ten more than there is room for.
+    // Seventy regions in two teams, more than there is room for.
     result: () =>
       fixtures.makeResult(
         [TEAM, REGION, COUNT],

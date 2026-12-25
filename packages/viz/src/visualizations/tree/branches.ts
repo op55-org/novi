@@ -78,22 +78,39 @@ export function branchesOf(
 }
 
 /**
- * Takes the groups of the innermost level past the `most` largest out of
- * the drawing (of those alike, the ones that come first stay), and returns
- * how many rows they hold. The groups around them keep what they add up to.
+ * Leaves in the drawing the largest groups there is room for, and returns
+ * how many rows are of the others, which the groups around them still add
+ * up. `most` is the rows there are, a row being a group with none drawn
+ * inside it. The largest of all are drawn, whichever their level (of those
+ * alike, the ones that come first); but outermost ones come first for half
+ * the rows, since one left out there is not to be found in any other.
  */
-export function foldSmallest(root: Branch, levels: number, most: number): number {
-  const inner = walk(root).filter((branch) => branch.keys.length === levels);
-  if (inner.length <= most) return 0;
-  const small = new Set([...inner].sort((a, b) => compareDigits(b.total, a.total)).slice(most));
-  let rows = 0;
-  for (const branch of small) {
-    rows += branch.rows.length;
-    if (branch.parent) {
-      branch.parent.children = branch.parent.children.filter((child) => child !== branch);
+export function foldSmallest(root: Branch, most: number): number {
+  const largest = (some: readonly Branch[]) =>
+    [...some].sort((a, b) => compareDigits(b.total, a.total));
+  // No group is larger than the one around it, which comes before it here.
+  const first = largest(root.children).slice(0, Math.ceil(most / 2));
+  const drawn = new Set([root]);
+  const around = new Set<Branch>();
+  let rows = 1;
+  for (const branch of [...first, ...largest(walk(root))]) {
+    const { parent } = branch;
+    if (parent === undefined || drawn.has(branch)) continue;
+    // The first group drawn inside another takes the row that one had.
+    if (around.has(parent)) {
+      if (rows === most) break;
+      rows++;
     }
+    around.add(parent);
+    drawn.add(branch);
   }
-  return rows;
+  let folded = 0;
+  for (const branch of drawn) {
+    const inside = branch.children.filter((child) => drawn.has(child));
+    for (const child of branch.children) if (!drawn.has(child)) folded += child.rows.length;
+    branch.children = inside;
+  }
+  return folded;
 }
 
 /** A group and all those inside it, each before its own. */
