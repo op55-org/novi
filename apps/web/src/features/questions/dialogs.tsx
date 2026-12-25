@@ -204,6 +204,7 @@ export function DashboardQuestionDialog({
   open,
   onOpenChange,
   title,
+  note,
   confirm,
   initial,
   onConfirm,
@@ -211,6 +212,8 @@ export function DashboardQuestionDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  /** What confirming does that the person would not expect, under the title. */
+  note?: string | undefined;
   confirm: string;
   initial: { name: string; description: string | null };
   onConfirm: (named: { name: string; description: string | null }) => void;
@@ -235,7 +238,7 @@ export function DashboardQuestionDialog({
     if (named.success) onConfirm(named.data);
   };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={title}>
+    <Dialog open={open} onOpenChange={onOpenChange} title={title} description={note}>
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={errorAt("name")} required>
           <TextField value={name} onChange={(event) => setName(event.target.value)} autoFocus />

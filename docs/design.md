@@ -366,6 +366,8 @@ A question is shown, and edited, as a sentence of parts:
   says that, with **Check again**. It stays the dashboard's through a drill, other data, and SQL,
   so the builder says which one it changes beside "Apply to dashboard"
   (Changes “By status”); the SQL editor has its name as the heading.
+  Applying it names the filters that will stop filtering it, because the
+  variable or column they were wired to is gone or is of another type.
 - **A refused save** is said where it is mended: at the filter's setting
   or the name, and otherwise in a line above the cards that names the card
   or question, says why, and leads there.

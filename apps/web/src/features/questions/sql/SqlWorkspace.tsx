@@ -155,10 +155,16 @@ export function SqlWorkspace({
     if (text !== query.text) setText(query.text);
   }
   const found = useMemo(() => (syntax ? tagsInText(text, syntax) : null), [text, syntax]);
-  const tags = useMemo(
-    () => (found ? followText(query.tags, found.names) : query.tags),
-    [found, query.tags],
-  );
+  // Every variable as the draft last had it, for as long as the question is being changed: one
+  // renamed and named back, or taken out and typed again, is what it was.
+  const settled = useRef(new Map<string, TemplateTag>());
+  for (const tag of query.tags) settled.current.set(tag.name, tag);
+  const tags = useMemo(() => {
+    if (!found || !syntax) return query.tags;
+    // One set as a field filter comes back as a value in a language that takes none.
+    const before = tagsFor([...settled.current.values()], syntax);
+    return followText(query.tags, found.names, new Map(before.map((tag) => [tag.name, tag])));
+  }, [found, syntax, query.tags]);
   const latest = useRef({ query, tags, onQuery });
   latest.current = { query, tags, onQuery };
   const step = useRef({ at: 0, count: 0 });

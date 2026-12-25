@@ -411,6 +411,11 @@ describe("a new SQL query", () => {
     change(view, "{{id}}", "{{order_id}}");
     await waitFor(() => expect(tagLabels()).toEqual(["Order id"]));
     expect(tagHead("Order id").textContent).toContain("Text");
+
+    // Named back, it is what it was set to be.
+    change(view, "{{order_id}}", "{{id}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Order"]));
+    expect(tagHead("Order").textContent).toContain("Number");
   });
 
   it("sends a default as absent, and a value cleared as cleared", async () => {
@@ -833,6 +838,35 @@ describe("a data source whose engine takes more than one language", () => {
     await user.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(api.runs).toHaveLength(2));
     expect(lastRun(api)?.sql?.language).toBe("sql");
+  });
+
+  it("has a field filter typed again in a language that takes none as a value", async () => {
+    const api = shop();
+    api.datasource = {
+      ...datasource,
+      languages: [...(datasource.languages ?? []), patternLanguage],
+    };
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    type(await sqlEditor(), "SELECT v FROM m WHERE host = {{host}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Host"]));
+    await user.click(tagHead("Host"));
+    await user.type(screen.getByRole("textbox", { name: "Label" }), "Server");
+    await user.click(screen.getByRole("radio", { name: "Field filter" }));
+    await waitFor(() => expect(tagHead("Server").textContent).toContain("Field filter"));
+    change(await sqlEditor(), "{{host}}", "'a'");
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Variables" })).toBeNull());
+
+    await user.click(screen.getByRole("combobox", { name: "Language" }));
+    await user.click(await screen.findByRole("option", { name: "InfluxQL" }));
+    change(await sqlEditor("InfluxQL"), "'a'", "{{host}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Server"]));
+    expect(tagHead("Server").textContent).toContain("Text");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.sql?.tags).toEqual([
+      { name: "host", kind: "value", type: "text", displayName: "Server" },
+    ]);
   });
 
   it("starts a new question in the language listed first, and saves its id", async () => {

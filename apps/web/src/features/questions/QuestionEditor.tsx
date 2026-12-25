@@ -54,7 +54,7 @@ import {
   useState,
 } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
-import { useKeptWork, useShownKept, useUnkeptWork } from "../../app/keep.ts";
+import { type KeptWork, useKeptWork, useShownKept, useUnkeptWork } from "../../app/keep.ts";
 import {
   type Conflict,
   type ConflictChange,
@@ -91,9 +91,11 @@ import { PAGE_KEYS } from "../dashboards/filters.ts";
 import {
   keepStashedEditForSignIn,
   keptUnmade,
+  peekStashedEdit,
   returnQuestion,
   stashedEditKey,
 } from "../dashboards/stash.ts";
+import { filtersLost } from "../dashboards/wiring.ts";
 import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { type DownloadSort, downloadRun } from "../runs/index.ts";
@@ -1323,6 +1325,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           open={dialog === "dashboard"}
           onOpenChange={(open) => setDialog(open ? "dashboard" : null)}
           title={owned ? t("Apply to dashboard") : t("Add to dashboard")}
+          note={
+            owned && dialog === "dashboard"
+              ? lostWords(keep, forDashboard, { id: owned.id, query }, metadata)
+              : undefined
+          }
           confirm={owned ? t("Apply") : t("Add")}
           initial={owned ?? { name: suggestedName, description: null }}
           onConfirm={(named) => {
@@ -1498,6 +1505,29 @@ export function UnkeptLine() {
     <p className="question-page__unkept" role="status">
       {t("This browser is not keeping your changes. Save before you close or reload this tab.")}
     </p>
+  );
+}
+
+/**
+ * Applied to its dashboard, a question keeps the filters that still fit it
+ * (`filtersLost`): the others are named, for whoever is about to apply it.
+ */
+function lostWords(
+  keep: KeptWork,
+  dashboardId: string,
+  question: Pick<OwnedQuestion, "id" | "query">,
+  metadata: QuestionMetadata | undefined,
+): string | undefined {
+  const kept = peekStashedEdit(keep, dashboardId);
+  const lost = kept ? filtersLost(kept.draft, question, metadata) : [];
+  if (lost.length === 0) return undefined;
+  return t(
+    "{filters} will stop filtering this question: the variable or column is gone, or is of another type.",
+    {
+      filters: new Intl.ListFormat(locale(), { type: "conjunction" }).format(
+        lost.map(({ name }) => t("“{name}”", { name })),
+      ),
+    },
   );
 }
 

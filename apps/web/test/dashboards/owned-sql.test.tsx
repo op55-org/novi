@@ -1,5 +1,5 @@
 import type { NativeQuery, OwnedQuestion } from "@novi/core";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { returnQuestion } from "../../src/features/dashboards/stash.ts";
@@ -102,6 +102,21 @@ const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
 const save = () => screen.getByRole("button", { name: "Save" });
 const HELD_BACK = "Editing this question needs permission to write SQL on Sample data.";
 
+/** What Apply says of the filters that go. */
+const stops = (filters: string) =>
+  `${filters} will stop filtering this question: the variable or column is gone, or is of another type.`;
+
+/** Opens the question from its card, in the SQL editor. */
+const inSql = async (user: ReturnType<typeof userEvent.setup>) => {
+  await openMenu(user);
+  await user.click(await screen.findByRole("menuitem", { name: "Edit question" }));
+  return sqlEditor();
+};
+const applying = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole("button", { name: "Apply to dashboard" }));
+  return within(await screen.findByRole("dialog", { name: "Apply to dashboard" }));
+};
+
 describe("a question written in SQL on a dashboard", () => {
   it("opens in the SQL editor from its card, comes back to it, and is saved with the dashboard", async () => {
     const api = shop();
@@ -123,6 +138,7 @@ describe("a question written in SQL on a dashboard", () => {
     act(() => change(view, " AND region = {{region}}", ""));
     await user.click(await screen.findByRole("button", { name: "Apply to dashboard" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Apply to dashboard" }));
+    expect(dialog.getByText(stops("“Region”"))).toBeDefined();
     expect((dialog.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
       "Paid orders",
     );
@@ -160,6 +176,52 @@ describe("a question written in SQL on a dashboard", () => {
       },
     ]);
     expect(api.questions.get(OWNED)?.revision).toBe(4);
+  });
+
+  it("has a variable's default and its filter again once its name is back", async () => {
+    const api = shop();
+    const { user } = await editing(api);
+    const view = await inSql(user);
+    const named = (label: string) =>
+      within(screen.getByRole("list", { name: "Variables" })).findByText(label);
+    // Each reaches the draft before the next, as it does when the editor is left between them.
+    const rename = (from: string, to: string) => {
+      act(() => change(view, `{{${from}}}`, `{{${to}}}`));
+      fireEvent.blur(view.contentDOM);
+    };
+    rename("region", "area");
+    expect(await named("Area")).toBeDefined();
+    rename("area", "region");
+    expect(await named("Region")).toBeDefined();
+    const dialog = await applying(user);
+    expect(dialog.queryByText(/will stop filtering/)).toBeNull();
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await user.type(name, " again");
+    await user.click(dialog.getByRole("button", { name: "Apply" }));
+    await screen.findByRole("region", { name: "Paid orders again" });
+    await user.click(save());
+    await screen.findByRole("button", { name: "Edit" });
+    expect(api.saves.at(-1)?.questions).toMatchObject([{ query: { tags: query.tags } }]);
+    expect(api.saves.at(-1)?.cards).toMatchObject([
+      { wiring: [{ parameterId: status.id }, { parameterId: region.id }] },
+    ]);
+  });
+
+  it("says as it is applied which filter a variable of another type takes no more", async () => {
+    const api = shop();
+    const { user } = await editing(api);
+    await inSql(user);
+    const variables = within(screen.getByRole("list", { name: "Variables" }));
+    await user.click(variables.getByRole("button", { name: /^Status/ }));
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "Number" }));
+    const dialog = await applying(user);
+    expect(dialog.getByText(stops("“Status”"))).toBeDefined();
+    await user.click(dialog.getByRole("button", { name: "Apply" }));
+    await screen.findByRole("region", { name: "Paid orders" });
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(api.saves.at(-1)?.cards).toMatchObject([{ wiring: [{ parameterId: region.id }] }]);
   });
 
   it("says in a line why it cannot be opened by someone who may not write SQL on its source", async () => {

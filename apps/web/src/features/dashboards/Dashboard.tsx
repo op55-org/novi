@@ -206,7 +206,6 @@ import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
 import {
   autoWire,
   clickFilters,
-  sameTarget,
   type TargetChoice,
   targetsFor,
   wiringForQuestion,
@@ -1043,10 +1042,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         }
         const fits = (wire: CardWiring) => {
           const parameter = parameters.find((each) => each.id === wire.parameterId);
-          // Without its metadata nothing can be judged here; the save judges every wire.
-          if (!parameter || (owned.query.type === "structured" && !entry.metadata)) return true;
-          return targetsFor(entry.question, entry.metadata, parameter.type).some((target) =>
-            sameTarget(target.target, wire.target),
+          return (
+            !parameter || stillFits(entry.question, entry.metadata, parameter, wire.target)
           );
         };
         dispatch({
