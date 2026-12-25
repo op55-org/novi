@@ -1104,8 +1104,8 @@ saved question names the question it is of (`draftOf` on
 `POST /api/v1/queries/run`), and its answer has the names a run would
 give once that question is saved with this SQL. A save checks every
 column chosen for a part of the chart against the question as the save
-leaves it (`content/chart-choices.ts`) and stores the name the column
-has there:
+leaves it (`content/chart-choices.ts`), a dashboard card's own chart
+among them, and stores the name the column has there:
 
 | The chosen name | Is stored as |
 | --- | --- |

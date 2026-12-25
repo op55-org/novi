@@ -1010,8 +1010,6 @@ interface OwnedChange {
   resultColumns: QueryColumn[] | null;
   /** For a question the save makes: the columns it starts with, and its chart as stored. */
   made: { resultColumns: StoredColumns; visualization: Visualization } | null;
-  /** The chart is one the dashboard had before, stored as it was. */
-  restored: boolean;
   /** For a query that is new or changed: what it reads, for its row (`content/reads.ts`). */
   reads: QuestionReads | null;
   /** The names the stored query no longer gives, which a changed one may not give out again. */
@@ -1087,7 +1085,6 @@ async function ownedChanges(
       stored: row,
       resultColumns: described,
       made: row ? null : await madeWith(services, checker, input, described, restoring),
-      restored: restoring,
       reads,
       lost,
       queryChanged,
@@ -1198,6 +1195,8 @@ interface PreparedSave {
   rows: (typeof dashboardCards.$inferInsert)[];
   owned: OwnedChange[];
   storedCards: CardRow[];
+  /** The document is a version of the dashboard put back: its charts are stored as they were. */
+  restoring: boolean;
   now: Date;
 }
 
@@ -1302,7 +1301,7 @@ async function prepareSave(
     rows.map((card) => card.wiring ?? []),
   );
   await checkWiring(services, checker, filters, rows, visible, storedById, owned);
-  return { rows, owned, storedCards, now };
+  return { rows, owned, storedCards, restoring, now };
 }
 
 /**
@@ -1416,14 +1415,8 @@ export async function saveDashboard(
 ): Promise<Dashboard> {
   const current = await loadDashboard(services.db, checker, id);
   await requireCurrent(checker, current, document.revision, "edit");
-  const { rows, owned, storedCards, now } = await prepareSave(
-    services,
-    checker,
-    id,
-    current,
-    document,
-    options.restoring,
-  );
+  const prepared = await prepareSave(services, checker, id, current, document, options.restoring);
+  const { rows, owned, storedCards, now } = prepared;
 
   const row = await treeChange(services.db, "shared", async (tx) => {
     // Decided again on the dashboard's place as this transaction sees it.
@@ -1447,7 +1440,7 @@ export async function saveDashboard(
       .returning();
     if (!updated) throw new NoviError("conflict", STALE);
 
-    await writeDocument(services, tx, actor, id, document, { rows, owned, storedCards, now });
+    await writeDocument(services, tx, actor, id, document, prepared);
 
     await writeDashboardRevision(services, tx, id, updated.revision, actor.subject.userId);
     await audit(services, tx, actor, {
@@ -1482,9 +1475,10 @@ async function writeDocument(
   document: Pick<DashboardDocument, "cards" | "tabs">,
   prepared: PreparedSave,
 ): Promise<void> {
-  const { rows, owned, storedCards, now } = prepared;
+  const { storedCards, now } = prepared;
   // Its questions first, so the cards that show them can refer to them.
-  await writeOwned(services, tx, actor, id, owned, now);
+  await writeOwned(services, tx, actor, id, prepared);
+  const rows = await withCharts(services, tx, prepared);
 
   const keepCards = document.cards.map((card) => card.id);
   await tx
@@ -1574,6 +1568,54 @@ async function writeDocument(
 }
 
 /**
+ * The save's cards, each chart of a card's own checked against the question
+ * it draws, as the save leaves that one (`chartToSave`). One the dashboard
+ * already had on a card of that question is not chosen now, nor is what the
+ * question's own chart holds.
+ */
+async function withCharts(
+  services: Services,
+  tx: Executor,
+  { rows, storedCards, restoring }: PreparedSave,
+): Promise<PreparedSave["rows"]> {
+  if (restoring) return rows;
+  const had = (questionId: string) =>
+    storedCards.flatMap((card) =>
+      card.questionId === questionId && card.overrides.visualization
+        ? [card.overrides.visualization]
+        : [],
+    );
+  const given = rows.flatMap(({ questionId, overrides }) => {
+    const chart = overrides?.visualization;
+    if (!questionId || !chart) return [];
+    return had(questionId).some((each) => sameJson(each, chart)) ? [] : [questionId];
+  });
+  if (given.length === 0) return rows;
+  const drawn = await tx
+    .select()
+    .from(questions)
+    .where(inIds(questions.id, [...new Set(given)]));
+  const byId = new Map(drawn.map((question) => [question.id, question]));
+  const checked: PreparedSave["rows"] = [];
+  for (const card of rows) {
+    const chart = card.overrides?.visualization;
+    const question = byId.get(card.questionId ?? "");
+    if (!chart || !question) {
+      checked.push(card);
+      continue;
+    }
+    const held = new Set(
+      [question.visualization, ...had(question.id)].flatMap(({ settings }) => [
+        ...settingTexts(settings),
+      ]),
+    );
+    const visualization = await chartToSave(services, question, chart, held);
+    checked.push({ ...card, overrides: { ...card.overrides, visualization } });
+  }
+  return checked;
+}
+
+/**
  * Makes and changes the dashboard's questions a save brings, in its
  * transaction: each changed one locked and checked against the revision
  * read, written with a new revision and its snapshot.
@@ -1583,8 +1625,7 @@ async function writeOwned(
   tx: Executor,
   actor: Actor & { subject: UserSubject },
   dashboardId: string,
-  owned: readonly OwnedChange[],
-  now: Date,
+  { owned, restoring, now }: PreparedSave,
 ): Promise<void> {
   const userId = actor.subject.userId;
   for (const change of owned) {
@@ -1659,7 +1700,7 @@ async function writeOwned(
         queryType: input.query.type,
         query: input.query,
         ...(change.reads ?? {}),
-        visualization: change.restored
+        visualization: restoring
           ? input.visualization
           : await chartToSave(
               services,

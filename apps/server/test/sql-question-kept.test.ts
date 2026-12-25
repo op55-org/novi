@@ -514,7 +514,10 @@ describe("a chart", () => {
     const place = { tabId: tab, x: 0, y: 0, w: 12, h: 6 };
     const id = newId();
     const card = { ...place, id: newId(), kind: "question" as const, questionId: id };
-    const write = async (question: { query: Query; visualization: Chart; revision?: number }) =>
+    const write = async (
+      question: { query: Query; visualization: Chart; revision?: number },
+      visualization?: Chart,
+    ) =>
       admin.ok(dashboardRoutes.save, {
         params: { id: board.id },
         body: {
@@ -523,16 +526,26 @@ describe("a chart", () => {
           description: null,
           parameters: [],
           tabs: [{ id: tab, name: "All" }],
-          cards: [card],
+          cards: [{ ...card, ...(visualization ? { overrides: { visualization } } : {}) }],
           questions: [{ id, name: "Sales", description: null, ...question }],
         },
       });
+    const table = { type: "table", settings: {} };
     const [first] = (await draft(pair())).columns.slice(1);
-    await write({ query: pair(), visualization: number(first?.name) });
+    // The card has a chart of its own, chosen from the same draft.
+    const saved = await write({ query: pair(), visualization: table }, number(first?.name));
+    const own = (await run(id)).columns[1]?.name;
+    expect(own).not.toBe(first?.name);
+    expect(saved.cards[0]).toMatchObject({ overrides: { visualization: number(own) } });
+    await write({
+      query: pair(),
+      visualization: number(first?.name),
+      revision: (await get(id)).revision,
+    });
     expect(await drawn(id)).toBe(300);
     await write({
       query: world.native("SELECT 1 AS rid"),
-      visualization: { type: "table", settings: {} },
+      visualization: table,
       revision: (await get(id)).revision,
     });
     await run(id);
@@ -554,6 +567,9 @@ describe("a chart", () => {
     const swapped = world.native("SELECT 300 AS amount, 20 AS amount");
     await expect(
       write({ query: swapped, visualization: number(second), revision }),
+    ).rejects.toThrow(/out of date/);
+    await expect(
+      write({ query: swapped, visualization: table, revision }, number(second)),
     ).rejects.toThrow(/out of date/);
     await write({ query: pair(), visualization: number(first?.name), revision });
     expect((await get(id)).visualization.settings).toEqual({ value: second });
