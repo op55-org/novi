@@ -88,6 +88,8 @@ const SYNTAX: NativeSyntax = {
   escapeStrings: false,
   dollarQuotes: false,
   identifiers: ["`"],
+  // Of tables and datasets ("Case sensitivity"); an alias in another case is not offered its columns.
+  identifierCase: "exact",
   identifierBackslash: true,
   // The first part of a path may be a project whose name holds its domain (`example.com:shop.sales`).
   identifierPaths: { first: "[a-z0-9-]+(?:\\.[a-z0-9-]+)+:[a-z][a-z0-9-]*(?=\\.)" },
