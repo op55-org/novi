@@ -183,8 +183,13 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
       { match: ROWS, label: say("Rows"), format: { maximumFractionDigits: 0 } },
       { match: SIZE, label: say("Size"), ...(format === undefined ? {} : { format }) },
       { match: NODE, mappings: names },
-      { match: FROM, label: labelOf(input.fields, source), mappings: names },
-      { match: TO, label: labelOf(input.fields, target), mappings: names },
+      // Where the ends have fields of their own, those are written as the groupings are.
+      ...(found.from === source.name
+        ? []
+        : [
+            { match: found.from, label: labelOf(input.fields, source), mappings: names },
+            { match: found.to, label: labelOf(input.fields, target), mappings: names },
+          ]),
     ];
     if (value) {
       fields.push(
