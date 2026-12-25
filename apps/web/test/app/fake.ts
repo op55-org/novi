@@ -825,7 +825,7 @@ export class FakeBrowserNovi {
     if (route === "GET /api/v1/search") return this.part([], query);
     // No data source here has a table to find.
     if (route === "GET /api/v1/search/tables") {
-      return tableSearchAnswer([], { method, path, query, body });
+      return tableSearchAnswer(who, [], { method, path, query, body });
     }
     if (route === "GET /api/v1/search/collections") {
       const words = query?.get("q")?.trim().toLowerCase() ?? "";

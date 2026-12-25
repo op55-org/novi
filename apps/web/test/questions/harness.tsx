@@ -771,6 +771,7 @@ export class FakeQuestionApi {
     }
     if (route === "GET /api/v1/search/tables") {
       return tableSearchAnswer(
+        this.person?.user.id ?? "",
         [{ source: this.datasource, tables: this.tables }, ...this.others],
         call,
         { emptyFirst: this.tablesEmptyFirst },

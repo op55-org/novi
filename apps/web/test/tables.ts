@@ -1,8 +1,10 @@
 import {
+  compareSortKeys,
   type DatasourceSummary,
   metadataRoutes,
   nativeQuerySchema,
   type Question,
+  searchRoutes,
   type TableMetadata,
 } from "@novi/core";
 import { requiredMetadata } from "@novi/query";
@@ -77,19 +79,27 @@ export function tableListAnswer(
     : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
 }
 
+/** How many characters of a display name the server's order of a search reads. */
+const ORDERED_NAME = 200;
+
 /**
  * `GET /search/tables`: the tables of every source given whose name or
  * display name holds the words, among those the person may start a
  * question on: the name that is the words first, then names that start
- * with them, then the rest by display name.
+ * with them, then the rest; each by the first 200 characters of its
+ * display name in lower case, as bytes compare, then by id. A cursor goes
+ * on only for the `reader` it was given to (a person's id) and under the
+ * words, as typed but for blanks around them, that gave it.
  */
 export function tableSearchAnswer(
+  reader: string,
   sources: readonly { source: DatasourceSummary; tables: readonly TableMetadata[] }[],
   call: Call,
   options: PartOptions = {},
 ): Answer {
-  const words = call.query?.get("q")?.trim().toLowerCase() ?? "";
-  if (words === "") return refuse(400, "invalid-request", "The request is not valid.");
+  const parsed = searchRoutes.tables.query?.safeParse(Object.fromEntries(call.query ?? []));
+  if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+  const words = parsed.data.q.toLowerCase();
   const found = sources
     .filter(({ source }) => source.capabilities?.structured === true)
     .flatMap(({ source, tables }) =>
@@ -105,7 +115,8 @@ export function tableSearchAnswer(
               : 2;
           const { id, schema, name, displayName, description } = table;
           return {
-            key: `${rank} ${names[0]} ${id}`,
+            rank,
+            ordered: [...displayName].slice(0, ORDERED_NAME).join("").toLowerCase(),
             match: {
               id,
               datasourceId: source.id,
@@ -118,9 +129,15 @@ export function tableSearchAnswer(
           };
         }),
     )
-    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        compareSortKeys(a.ordered, b.ordered) ||
+        compareSortKeys(a.match.id, b.match.id),
+    )
     .map(({ match }) => match);
-  const part = partOf(found, call.query, `search-tables:${words}`, options);
+  const scope = JSON.stringify(["search-tables", reader, parsed.data.q]);
+  const part = partOf(found, call.query, Buffer.from(scope).toString("base64url"), options);
   return part
     ? ok({ tables: part.items, nextCursor: part.nextCursor })
     : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
