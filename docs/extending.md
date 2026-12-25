@@ -1638,8 +1638,8 @@ What Databricks' documentation taught, none of it run against a warehouse:
 | How is a statement stopped? | A cancel request whose answer says only that it was received | Its state asked for until it is a documented end of this statement; a 404 or an unknown state confirms nothing; bounded by the run's own limit |
 | What if the answer that names a statement is lost? | It runs until the warehouse's own limit; the query history lists it, under a scope of its own | Found there by the label its text begins with and cancelled; where Novi may not read the history, its place held until the run's own limit, reported as not confirmed |
 | What does a read-only credential allow? | A scope exists; its list leaves out reading a state or a result | Grants that only read; the driver's gate reads what follows a `WITH` |
-| What does listing cost? | A filter on catalog and schema is used, a `LIMIT` is not | Schemas first, then their tables, columns, and keys by equality on both; names in pages of a fixed size, by their order |
-| Are keys enforced? | Never | `declaredPrimaryKey`, foreign keys `enforced: false` |
+| What does listing cost? | A filter on catalog and schema is used, a `LIMIT` is not | Schemas first, then their tables, columns, and keys by equality on both; names in pages of a fixed size, by their order. A row without a name or a type, and a page that does not go on from the one before, fail the sync, which keeps what it knew |
+| Are keys enforced? | Never | `declaredPrimaryKey`, foreign keys `enforced: false`, those of one column alone |
 
 An engine whose SQL cannot write (InfluxDB's query API) loads the tests'
 tables another way: its test engine gives `append`, and suites that load

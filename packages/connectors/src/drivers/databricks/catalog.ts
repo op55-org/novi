@@ -1,6 +1,7 @@
 import { identifierSchema, NoviError } from "@novi/core";
 import { invalidSetting } from "../../errors.ts";
 import type { IntrospectedTable, IntrospectOptions, SqlParam } from "../../types.ts";
+import { unreadable } from "./errors.ts";
 import { databricksBaseType, databricksTemporalStorage, databricksType } from "./types.ts";
 
 /**
@@ -58,13 +59,42 @@ const KINDS: Readonly<Record<string, IntrospectedTable["kind"]>> = {
 const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const bySchema = (a: SchemaName, b: SchemaName): number =>
   byBytes(a.catalog, b.catalog) || byBytes(a.schema, b.schema);
+const byTable = (a: TableName, b: TableName): number => bySchema(a, b) || byBytes(a.name, b.name);
 
-/** The last name of a page there may be more after; undefined where it was the last page. */
-function lastOf<T>({ rows, truncated }: CatalogRows, read: (row: (string | null)[]) => T) {
-  const last = rows[rows.length - 1];
+/** What the information schema says is never missing: a name, or a type. */
+function given(value: string | null | undefined): string {
+  if (value == null || value === "") throw unreadable();
+  return value;
+}
+
+/** Asks a statement whose rows have `width` values each: any other is no answer to it. */
+async function rowsOf(
+  ask: AskCatalog,
+  width: number,
+  ...asked: Parameters<AskCatalog>
+): Promise<CatalogRows> {
+  const answer = await ask(...asked);
+  if (answer.rows.some((row) => row.length !== width)) throw unreadable();
+  return answer;
+}
+
+/**
+ * The last name of a page there may be more after; undefined where it was
+ * the last page. It must be past `from`, the one the page was to begin
+ * after: a page that is not would be asked for again without end.
+ */
+function lastOf<T>(
+  { rows, truncated }: CatalogRows,
+  read: (row: (string | null)[]) => T,
+  from: T | undefined,
+  inOrder: (a: T, b: T) => number,
+): T | undefined {
+  const row = rows[rows.length - 1];
   if (!truncated && rows.length < NAMES_AT_ONCE) return undefined;
-  if (last === undefined) throw tooLarge();
-  return read(last);
+  if (row === undefined) throw tooLarge();
+  const last = read(row);
+  if (from !== undefined && inOrder(last, from) <= 0) throw unreadable();
+  return last;
 }
 
 /** A schema as Novi names it: its catalog and itself (`NativeSyntax.catalogs`). No name of the two holds a dot ("Names"). */
@@ -128,7 +158,7 @@ export async function* listTables(
           await describeTables(ask, listed);
           yield listed.map(({ table }) => table);
         }
-        from = lastOf(answer, (row) => readTable(row).of);
+        from = lastOf(answer, (row) => readTable(row).of, from, byTable);
       } while (from !== undefined);
     }
   }
@@ -162,7 +192,9 @@ async function* schemasOf(
       rest = `
   AND (catalog_name > ${catalog} OR (catalog_name = ${catalog} AND schema_name ${than} ${schema}))`;
     }
-    const answer = await ask(
+    const answer = await rowsOf(
+      ask,
+      2,
       `SELECT catalog_name, schema_name
 FROM system.information_schema.schemata
 WHERE ${within} AND schema_name <> 'information_schema'${rest}
@@ -170,17 +202,15 @@ ORDER BY catalog_name, schema_name`,
       values.params,
       NAMES_AT_ONCE,
     );
-    yield answer.rows
-      .map(readSchema)
-      .filter((each) => each.catalog !== "" && each.schema !== "" && nameable(each));
-    from = lastOf(answer, readSchema);
+    yield answer.rows.map(readSchema).filter(nameable);
+    from = lastOf(answer, readSchema, than === ">" ? from : undefined, bySchema);
     than = ">";
   } while (from !== undefined);
 }
 
 const readSchema = ([catalog, schema]: readonly (string | null)[]): SchemaName => ({
-  catalog: catalog ?? "",
-  schema: schema ?? "",
+  catalog: given(catalog),
+  schema: given(schema),
 });
 
 /** A schema an administrator chose, which must be in the catalogs the data source reads. */
@@ -222,7 +252,9 @@ function tablesIn(
     rest = `
   AND (table_schema > ${schema} OR (table_schema = ${schema} AND table_name > ${name}))`;
   }
-  return ask(
+  return rowsOf(
+    ask,
+    5,
     `SELECT table_catalog, table_schema, table_name, table_type, comment
 FROM system.information_schema.tables
 WHERE table_catalog = ${catalog} AND table_schema IN (${names})${rest}
@@ -239,7 +271,7 @@ interface ListedTable {
 
 function readTable(row: readonly (string | null)[]): ListedTable {
   const [catalog, schema, name, type, comment] = row;
-  const of = { catalog: catalog ?? "", schema: schema ?? "", name: name ?? "" };
+  const of = { catalog: given(catalog), schema: given(schema), name: given(name) };
   return {
     of,
     table: {
@@ -281,7 +313,9 @@ function onPage(tables: readonly ListedTable[], values: Values, of = ""): string
 async function describeTables(ask: AskCatalog, tables: readonly ListedTable[]): Promise<void> {
   const byName = new Map(tables.map(({ table }) => [`${table.schema}.${table.name}`, table]));
   const columns = new Values();
-  const described = await ask(
+  const described = await rowsOf(
+    ask,
+    8,
     `SELECT table_schema, table_name, column_name, full_data_type, is_nullable, partition_index, comment, table_catalog
 FROM system.information_schema.columns
 WHERE ${onPage(tables, columns)}
@@ -291,8 +325,10 @@ ORDER BY table_schema, table_name, ordinal_position`,
   const keys = new Values();
   const declared = described.truncated
     ? described
-    : await ask(
-        `SELECT c.table_schema, c.table_name, c.constraint_type, k.column_name, u.table_catalog, u.table_schema, u.table_name, u.column_name, c.table_catalog
+    : await rowsOf(
+        ask,
+        10,
+        `SELECT c.table_schema, c.table_name, c.constraint_type, k.column_name, u.table_catalog, u.table_schema, u.table_name, u.column_name, c.table_catalog, c.constraint_name
 FROM system.information_schema.table_constraints AS c
 JOIN system.information_schema.key_column_usage AS k
   ON k.constraint_catalog = c.constraint_catalog AND k.constraint_schema = c.constraint_schema AND k.constraint_name = c.constraint_name
@@ -314,11 +350,12 @@ ORDER BY c.table_schema, c.table_name, c.constraint_name, k.ordinal_position`,
   const partitions = new Map<IntrospectedTable, [index: number, name: string][]>();
   for (const row of described.rows) {
     const [schema, table, name, fullType, nullable, partition, comment, catalog] = row;
-    const found = byName.get(`${catalog}.${schema}.${table}`);
-    if (found === undefined || name == null) continue;
-    const type = databricksType(fullType ?? "");
+    // A table made since its page was listed is the next listing's.
+    const found = byName.get(`${given(catalog)}.${given(schema)}.${given(table)}`);
+    if (found === undefined) continue;
+    const type = databricksType(given(fullType));
     found.columns.push({
-      name,
+      name: given(name),
       databaseType: type,
       baseType: databricksBaseType(type),
       temporalStorage: databricksTemporalStorage(type),
@@ -330,25 +367,40 @@ ORDER BY c.table_schema, c.table_name, c.constraint_name, k.ordinal_position`,
       description: comment || null,
     });
     if (partition != null) {
+      if (!/^\d+$/.test(partition)) throw unreadable();
       const parts = partitions.get(found) ?? [];
-      parts.push([Number(partition), name]);
+      parts.push([Number(partition), given(name)]);
       partitions.set(found, parts);
     }
   }
   for (const [table, parts] of partitions) {
     table.partitionKey = parts.sort(([a], [b]) => a - b).map(([, name]) => name);
   }
+  /** Each foreign key's columns, by its table and its name. */
+  const links = new Map<IntrospectedTable, Map<string, (string | null)[][]>>();
   for (const row of declared.rows) {
-    const [schema, table, type, column, toCatalog, toSchema, toTable, toColumn, catalog] = row;
-    const found = byName.get(`${catalog}.${schema}.${table}`);
-    if (found === undefined || column == null) continue;
+    const [schema, table, type, column, , , , , catalog, constraint] = row;
+    const found = byName.get(`${given(catalog)}.${given(schema)}.${given(table)}`);
+    if (found === undefined) continue;
     if (type === "PRIMARY KEY") {
-      const key = found.columns.find(({ name }) => name === column);
+      const key = found.columns.find(({ name }) => name === given(column));
       if (key !== undefined) key.declaredPrimaryKey = true;
-    } else if (toCatalog != null && toSchema != null && toTable != null && toColumn != null) {
+      continue;
+    }
+    const own = links.get(found) ?? new Map<string, (string | null)[][]>();
+    own.set(given(constraint), [...(own.get(given(constraint)) ?? []), row]);
+    links.set(found, own);
+  }
+  for (const [table, own] of links) {
+    for (const [row, ...more] of own.values()) {
+      const [, , , column, toCatalog, toSchema, toTable, toColumn] = row ?? [];
+      // Not told where the account may not see the table it leads to. One of several columns leads
+      // to a row by all of them together, which a link of one column is not.
+      if (toCatalog == null || toSchema == null || toTable == null || toColumn == null) continue;
+      if (more.length > 0) continue;
       const to = joined({ catalog: toCatalog, schema: toSchema });
-      found.foreignKeys.push({
-        column,
+      table.foreignKeys.push({
+        column: given(column),
         references: { schema: to, table: toTable, column: toColumn },
         enforced: false,
       });

@@ -2112,6 +2112,107 @@ describe("Databricks' tables", () => {
     expect(Math.max(...held)).toBe(5000);
   });
 
+  it("have a link for a foreign key of one column, and none for a part of a longer one", async () => {
+    const schema = new InformationSchema()
+      .add("schemata", ["main", "a"])
+      .addTable("main", "a", "customers")
+      .addTable("main", "a", "orders");
+    const key = (name: string, table: string, kind: string) => [
+      ...["main", "a", name, "main", "a", table],
+      kind,
+    ];
+    schema.add(
+      "table_constraints",
+      key("customers_pk", "customers", "PRIMARY KEY"),
+      key("both_fk", "orders", "FOREIGN KEY"),
+      key("id_fk", "orders", "FOREIGN KEY"),
+    );
+    const part = (name: string, table: string, column: string, at: number, to: number | null) => [
+      ...["main", "a", name, "main", "a", table, column],
+      at,
+      to,
+    ];
+    schema.add(
+      "key_column_usage",
+      part("customers_pk", "customers", "id", 1, null),
+      part("customers_pk", "customers", "label", 2, null),
+      part("both_fk", "orders", "id", 1, 1),
+      part("both_fk", "orders", "label", 2, 2),
+      part("id_fk", "orders", "id", 1, 1),
+    );
+    schema.add(
+      "referential_constraints",
+      ["main", "a", "both_fk", "main", "a", "customers_pk"],
+      ["main", "a", "id_fk", "main", "a", "customers_pk"],
+    );
+    standin.answer = schema.answer;
+    const [, orders] = await listed(await connect());
+    // Rows of one customer's id alone may be another's: that key takes both columns.
+    expect(orders?.foreignKeys).toEqual([
+      {
+        column: "id",
+        references: { schema: "main.a", table: "customers", column: "id" },
+        enforced: false,
+      },
+    ]);
+  });
+
+  it("are not listed from an answer that leaves out a name or a type, or does not go on", async () => {
+    const schema = new InformationSchema().add("schemata", ["main", "a"]);
+    schema.addTable("main", "a", "one");
+    /** Changes the answer to the statement that reads one part of the information schema. */
+    const changed = (part: string, change: (rows: (string | null)[][]) => (string | null)[][]) => {
+      standin.answer = (sent) => {
+        const whole = schema.answer(sent);
+        if (!sent.text.includes(`FROM system.information_schema.${part}`)) return whole;
+        const rows = change((whole.rows ?? []).map((row) => [...row]));
+        const width = rows[0]?.length ?? 1;
+        const columns = Array.from({ length: width }, (_, at) => [`c${at}`, "STRING"] as const);
+        return { columns, rows };
+      };
+    };
+    const without = (at: number) => (rows: (string | null)[][]) =>
+      rows.map((row) => row.map((value, index) => (index === at ? null : value)));
+    const narrower = (rows: (string | null)[][]) => rows.map((row) => row.slice(0, 3));
+    const connection = await connect();
+    const cases: [string, string, (rows: (string | null)[][]) => (string | null)[][]][] = [
+      ["a schema without a name", "schemata", without(1)],
+      ["a table without a name", "tables", without(2)],
+      ["a table without a schema", "tables", without(1)],
+      ["a column without a name", "columns", without(2)],
+      ["a column without a type", "columns", without(3)],
+      ["a column of no table", "columns", without(1)],
+      ["columns without most of what is asked", "columns", narrower],
+      ["tables without most of it", "tables", narrower],
+    ];
+    for (const [name, part, change] of cases) {
+      changed(part, change);
+      expect(await failure(listed(connection)), name).toMatchObject({
+        code: "query-failed",
+        message: expect.stringMatching(/cannot read/),
+      });
+    }
+    standin.answer = schema.answer;
+    expect(names(await listed(connection))).toEqual(["main.a.one"]);
+    // The same page again, whichever name it was asked to begin after.
+    for (const part of ["schemata", "tables"]) {
+      let asked = 0;
+      standin.answer = (sent) => {
+        const of = sent.text.includes(`FROM system.information_schema.${part}`);
+        if (of) asked += 1;
+        const text = of ? sent.text.replace(/\n {2}AND \(.*\)$/m, "") : sent.text;
+        const whole = schema.answer({ ...sent, text, parameters: sent.parameters.slice(0, 2) });
+        return of ? { ...whole, manifest: { truncated: true } } : schema.answer(sent);
+      };
+      const error = await failure(listed(connection));
+      expect({ part, asked, message: error.message }).toEqual({
+        part,
+        asked: 2,
+        message: expect.stringMatching(/cannot read/),
+      });
+    }
+  });
+
   it("are left out where the catalog's and the schema's names are too long to be one", async () => {
     const [fits, longer] = ["x".repeat(250), "y".repeat(251)] as const;
     const schema = new InformationSchema()
