@@ -8,6 +8,7 @@
 .app-item-description.ds-description {
   display: -webkit-box;
   max-width: 60ch;
+  overflow-wrap: anywhere;
   white-space: normal;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

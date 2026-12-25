@@ -85,7 +85,6 @@
 .question-title {
   margin: 0;
   font: var(--text-title);
-  overflow-wrap: anywhere;
 }
 
 /* The design system's text field, drawn as the title it edits. */

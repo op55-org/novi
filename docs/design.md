@@ -105,6 +105,9 @@ is used for SQL only.
   figures (`font-variant-numeric: tabular-nums`).
 - Sentence case everywhere. No all-caps labels and no letter-spaced text.
 - Line length stays under 75 characters for prose (descriptions, help).
+- What a person wrote, shown to be read, breaks anywhere rather than widen
+  the page: a name, a description, or a value may be one long run of
+  letters. `base.css` says so for every heading and paragraph.
 
 ## Logo
 
