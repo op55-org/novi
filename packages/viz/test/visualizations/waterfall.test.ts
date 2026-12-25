@@ -176,6 +176,18 @@ describe("a waterfall", () => {
     );
   });
 
+  it("names every step of sixty, and of more those whose names do not meet", async () => {
+    const named = async (count: number) => {
+      const many = Array.from({ length: count }, (_, at): [string, number] => [`Step ${at}`, 1]);
+      const { read } = await bodies({ closing: "none" }, steps(many));
+      return stepNames(read).length;
+    };
+    expect(await named(60)).toBe(60);
+    const some = await named(1_000);
+    expect(some).toBeGreaterThan(10);
+    expect(some).toBeLessThan(100);
+  });
+
   it("counts a step with no amount as not shown, and draws the rest", async () => {
     const gap = fixtures.makeResult(
       [
