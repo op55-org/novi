@@ -6,8 +6,8 @@ import {
   type VisualizationImplementation,
 } from "../../contracts.ts";
 import { shopExample } from "../../examples.ts";
-import { type ResultStats, statsOf } from "../../stats.ts";
-import { atMostCounted, fit, misfit, shapeOf } from "../../suitability.ts";
+import type { ResultStats } from "../../stats.ts";
+import { fit, misfit, onePerPlace, shapeOf } from "../../suitability.ts";
 
 /** Why a trend does not fit a result whose periods are not one row each. */
 export const ONE_ROW_PER_PERIOD = "Needs one row per period: group by one time unit alone.";
@@ -19,21 +19,11 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
     return misfit("Needs a number grouped by a time unit, such as revenue by month.");
   }
   // Each period is compared with the one before: a second grouping, or a
-  // period on several rows, would compare a period with itself.
+  // period on several rows, would compare a period with itself. However
+  // many come before, the last has one before it.
   const [time] = shape.times;
-  const own = time ? statsOf(stats, time.name) : undefined;
-  const missing = own ? Math.round(own.missing * shape.rows) : 0;
-  if (
-    shape.dimensions.length > 1 ||
-    !own ||
-    own.distinctCapped ||
-    own.distinct + missing < shape.rows
-  ) {
-    return misfit(
-      shape.dimensions.length === 1 && stats.uniqueGroups
-        ? atMostCounted("periods")
-        : ONE_ROW_PER_PERIOD,
-    );
+  if (shape.dimensions.length > 1 || !time || !onePerPlace(stats, time)) {
+    return misfit(ONE_ROW_PER_PERIOD);
   }
   if (shape.rows < 2) return misfit("Needs at least two periods to compare.");
   return fit(0.65);

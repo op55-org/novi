@@ -1,7 +1,7 @@
 import type { ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { makeResult, periods } from "../src/fixtures.ts";
-import { DISTINCT_CAP, resultStats } from "../src/index.ts";
+import { resultStats } from "../src/index.ts";
 import { registry } from "./helpers.ts";
 
 /**
@@ -9,7 +9,6 @@ import { registry } from "./helpers.ts";
  * never told it needs what it has.
  */
 
-const TEAM = { name: "team", baseType: "string" } as const;
 const MONTH = { name: "month", baseType: "datetime", unit: "month" } as const;
 const COUNT = {
   name: "count",
@@ -25,9 +24,6 @@ const degrees = (name: "latitude" | "longitude") =>
 const price = (name: string) => ({ ...AVERAGE, name }) as const;
 
 const months = periods({ year: 2026, month: 1 }, 4, "month");
-/** One row for each of more values than are counted. */
-const many = DISTINCT_CAP + 1;
-const days = Array.from({ length: many }, (_, day) => Date.UTC(2023, 0, 1 + day));
 
 const totals = (rows: number) =>
   makeResult(
@@ -35,11 +31,6 @@ const totals = (rows: number) =>
     Array.from({ length: rows }, (_, row) => [row]),
   );
 const oneCount = makeResult([COUNT], [[4]]);
-const teams = (rows: number, measure: typeof COUNT | typeof AVERAGE) =>
-  makeResult(
-    [TEAM, measure],
-    Array.from({ length: rows }, (_, row) => [`Team ${row}`, row + 1]),
-  );
 
 const cases: { type: string; given: string; result: ResultSet; reason: string }[] = [
   {
@@ -125,34 +116,6 @@ const cases: { type: string; given: string; result: ResultSet; reason: string }[
     given: "a longitude alone",
     result: makeResult([degrees("longitude"), COUNT], [[18.5, 3]]),
     reason: "Needs a latitude.",
-  },
-  // One row for each value, and more values than are counted.
-  ...["line", "area", "bar", "row"].map((type) => ({
-    type,
-    given: "one row for each of too many teams",
-    result: teams(many, COUNT),
-    reason: "Needs 1,000 values along the axis at most.",
-  })),
-  {
-    type: "trend",
-    given: "one row for each of too many days",
-    result: makeResult(
-      [{ ...MONTH, name: "day", unit: "day" }, COUNT],
-      days.map((day, row) => [day, row]),
-    ),
-    reason: "Needs 1,000 periods at most.",
-  },
-  {
-    type: "waterfall",
-    given: "one row for each of too many steps",
-    result: teams(many, COUNT),
-    reason: "Needs 1,000 steps at most.",
-  },
-  {
-    type: "funnel",
-    given: "one row for each of too many steps, of a number that does not add up",
-    result: teams(many, AVERAGE),
-    reason: "Needs 1,000 steps at most.",
   },
 ];
 

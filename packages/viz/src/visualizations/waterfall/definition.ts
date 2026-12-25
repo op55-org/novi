@@ -7,7 +7,6 @@ import {
 } from "../../contracts.ts";
 import type { ResultStats } from "../../stats.ts";
 import {
-  atMostCounted,
   fit,
   misfit,
   NEEDS_ADDITIVE,
@@ -35,8 +34,7 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   if (steps === undefined)
     return misfit("Needs a grouping of steps, such as a month or a category.");
   if (others.length > 0) return misfit("Needs one grouping: a step for each value.");
-  if (!onePerPlace(stats, steps))
-    return misfit(stats.uniqueGroups ? atMostCounted("steps") : ONE_ROW_A_STEP);
+  if (!onePerPlace(stats, steps)) return misfit(ONE_ROW_A_STEP);
   return fit(shape.rows <= 24 ? 0.3 : 0.1);
 }
 

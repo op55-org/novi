@@ -8,7 +8,7 @@ import {
 import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import {
-  atMostCounted,
+  distinct,
   fit,
   misfit,
   NEEDS_NUMBER,
@@ -17,6 +17,14 @@ import {
   shapeOf,
   zeroOrMore,
 } from "../../suitability.ts";
+
+/**
+ * The most steps a funnel has. It is the stages of a process, each read by
+ * itself and against the one before it, in a bar of its own that no axis
+ * names; the bars share the chart's height, and past this many each is too
+ * thin to see or point at.
+ */
+const MAX_STEPS = 100;
 
 /**
  * How well it fits a result. A funnel compares each step with the first
@@ -31,8 +39,9 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const steps = shape.names[0];
   if (!steps) return misfit("Needs a grouping of steps, such as the stages of a checkout.");
   if (shape.dimensions.length > 1) return misfit("Needs one grouping: a step per value.");
-  if (!isAdditive(measure) && !onePerPlace(stats, steps))
-    return misfit(stats.uniqueGroups ? atMostCounted("steps") : ONE_ROW_PER_STEP);
+  if (!isAdditive(measure) && !onePerPlace(stats, steps)) return misfit(ONE_ROW_PER_STEP);
+  if (distinct(stats, steps) > MAX_STEPS)
+    return misfit(`Needs ${MAX_STEPS} steps at most, each to be seen in a bar of its own.`);
   if (!zeroOrMore(stats, measure)) return misfit("Needs numbers that are zero or more.");
   return fit(shape.rows <= 8 ? 0.35 : 0.1);
 }
