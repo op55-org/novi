@@ -23,7 +23,10 @@ type Choice = Extract<Parameter["values"], { source: "list" }>["options"][number
 export interface OwnListProps {
   parameter: Parameter;
   options: readonly Choice[];
-  /** What a save would refuse of one of them (`parameterIssue`), by its place in the list. */
+  /**
+   * What a save would refuse of one of them (`parameterIssue`), by its place
+   * in the list; that there is none, at the empty line.
+   */
   issue: { index: number; message: string } | undefined;
   /** Changes made under one `merge` are one step of undo. */
   onChange: (options: Choice[], merge?: string) => void;
@@ -145,9 +148,7 @@ export function OwnList({ parameter, options, issue, onChange, timeZone }: OwnLi
             )}
             {wrong ? (
               <p className="dash-choices__error" id={errorId} role="alert">
-                {hasValue(choice?.value)
-                  ? wrong
-                  : t("This choice has no value. Give it one, or remove it.")}
+                {issueWords(choice, wrong)}
               </p>
             ) : null}
           </li>
@@ -155,6 +156,18 @@ export function OwnList({ parameter, options, issue, onChange, timeZone }: OwnLi
       })}
     </ol>
   );
+}
+
+/** What is wrong with a line, in words for someone who is at it. */
+function issueWords(choice: Choice | null, wrong: string): string {
+  if (choice === null) {
+    return t(
+      "A required filter needs something to choose. Add a value, or choose another source.",
+    );
+  }
+  return hasValue(choice.value)
+    ? wrong
+    : t("This choice has no value. Give it one, or remove it.");
 }
 
 /** The value of one choice, in the control its filter's kind has for one; null on the empty line. */

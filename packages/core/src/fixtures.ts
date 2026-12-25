@@ -206,6 +206,26 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
         "“ten” is not a valid choice for Amount. Change the list or remove this filter.",
       ),
     ),
+    ...either(
+      "a filter that must have a value and has none to choose",
+      {
+        parameters: [
+          {
+            id: "amount",
+            name: "Amount",
+            slug: "amount",
+            type: "number",
+            required: true,
+            values: { source: "list", options: [] },
+          },
+        ],
+      },
+      400,
+      issue(
+        "body.parameters.0.values.options",
+        "Amount must have a value, and its list has none to choose. Add one to the list, or choose another source for its choices.",
+      ),
+    ),
     ...either("a question read before and not there", owned({ revision: 1 }), 404, {
       code: "not-found",
       message: NO_QUESTION,

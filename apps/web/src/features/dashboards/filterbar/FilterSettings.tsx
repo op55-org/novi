@@ -140,9 +140,10 @@ export function FilterSettings({
     input.from === "targets" && hasValue(parameter.default) ? source : null,
   );
   const missing = held !== undefined && outsideColumns(parameter, parameter.default, held);
-  const listed = issue?.path[0] === "values" && typeof issue.path[2] === "number";
+  const listed = issue?.path[0] === "values";
+  // That the list holds nothing is said where the first choice is added.
   const listIssue =
-    issue && listed ? { index: Number(issue.path[2]), message: issue.message } : undefined;
+    issue && listed ? { index: Number(issue.path[2] ?? 0), message: issue.message } : undefined;
   const above = error ?? (wrong || listed || issueAt("default") ? undefined : issue?.message);
   const defaultWords = valueWords(parameter, parameter.default ?? null, timeZone);
 

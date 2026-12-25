@@ -188,6 +188,28 @@ describe("a filter's own list", () => {
     expect(save().hasAttribute("disabled")).toBe(false);
   });
 
+  it("asks a filter that must have a value for something to choose, at the line that adds it", async () => {
+    const { user, drawer, takeFrom, add, save, saved } = await settingsOf(
+      status({ required: true }),
+    );
+    await takeFrom("A list of its own");
+    const empty = drawer.getByRole("textbox", { name: "Add a choice" });
+    expect(drawer.getByRole("alert").textContent).toBe(
+      "A required filter needs something to choose. Add a value, or choose another source.",
+    );
+    expect(empty.getAttribute("aria-describedby")).toBe(drawer.getByRole("alert").id);
+    expect(save().hasAttribute("disabled")).toBe(true);
+    // Another source does as well as a value.
+    await takeFrom("The values of its columns");
+    expect(drawer.queryByRole("alert")).toBeNull();
+    expect(save().hasAttribute("disabled")).toBe(false);
+    await takeFrom("A list of its own");
+    await add("Open");
+    await user.tab();
+    expect(drawer.queryByRole("alert")).toBeNull();
+    expect((await saved())?.values).toEqual({ source: "list", options: [{ value: "Open" }] });
+  });
+
   it("of a yes or no filter names each answer once", async () => {
     const { user, drawer, takeFrom, label, saved } = await settingsOf(
       parameter("Active", "boolean", { id: "active" }),

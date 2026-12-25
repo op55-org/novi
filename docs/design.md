@@ -389,7 +389,9 @@ A question is shown, and edited, as a sentence of parts:
   last line is empty and becomes a choice as it is typed in, and Enter
   goes to the next. A new list starts with the filter's default in it, and
   one left for another source is there again on coming back. What is wrong
-  with a choice is said at its line once the person leaves it. A default
+  with a choice is said at its line once the person leaves it; where the
+  filter must have a value and its list has none, the last line asks for
+  one or another source. A default
   the list does not hold is said at Default and has to be changed before
   saving; one the columns do not hold now is said there too, and stays.
 - **Full screen** shows the dashboard without the app around it; its
