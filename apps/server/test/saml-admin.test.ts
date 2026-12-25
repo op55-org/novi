@@ -320,6 +320,26 @@ describe("Check", () => {
     }
   });
 
+  it("says that a provider wants signed requests, which Novi sends none of, and saves it", async () => {
+    const wants = (value: string) =>
+      metadataOf().replace(
+        'WantAuthnRequestsSigned="false"',
+        value === "" ? "" : `WantAuthnRequestsSigned="${value}"`,
+      );
+    for (const value of ["true", "1", " true "]) {
+      expect(await check(pasted(wants(value))), value).toMatch(
+        /asks for signed requests, which Novi does not send/,
+      );
+    }
+    answersWith(wants("true"));
+    expect(await check(atAddress())).toMatch(/asks for signed requests/);
+    for (const value of ["false", "0", ""]) {
+      expect(await check(pasted(wants(value))), value).toBeNull();
+    }
+    // A provider may publish it and still take unsigned ones from an application it is told to.
+    expect((await create(pasted(wants("true")))).status).toBe(200);
+  });
+
   it("holds a metadata address to the operator's host rules", async () => {
     const fenced = await createTestServer({
       env: {

@@ -5528,10 +5528,11 @@ too, for scheduled reports, and titles a chart's items the same way.
   administrator registers at the provider, how its answers come back (in
   the callback's query, or as a form a page posts), whether it verifies
   the addresses it gives, what a trial can find wrong and its words, and
-  four operations: `normalize` (check settings, keep secrets apart), `check` (read what the provider publishes), `begin`
-  (where to send the browser), and `complete` (who came back). Everything
-  else below is the same for every kind; only `identity/oidc/` names
-  OpenID Connect, and only `identity/saml/` SAML.
+  four operations: `normalize` (check settings, keep secrets apart),
+  `check` (read what the provider publishes, and say what of it will not
+  work), `begin` (where to send the browser), and `complete` (who came
+  back). Everything else below is the same for every kind; only
+  `identity/oidc/` names OpenID Connect, and only `identity/saml/` SAML.
 
 ### Signing in through a provider
 
@@ -5633,9 +5634,12 @@ key is refused.
 
 **The request** is not signed: Novi keeps no key. All it asks is an answer
 at an address the provider has registered already, and an answer is
-believed for its own signature and the browser that brings it. Its `ID` is
-the transaction's nonce and its `RelayState` the state, both random and
-apart.
+believed for its own signature and the browser that brings it. **Check**
+says when the provider's metadata asks for signed ones
+(`WantAuthnRequestsSigned`); it can be saved all the same, since a
+provider may publish that and still take unsigned ones from an
+application it is told to. The request's `ID` is the transaction's nonce
+and its `RelayState` the state, both random and apart.
 
 **Who a person is, is read only from the bytes the assertion's signature
 covers**, as the verifier hands them back, by the same parser with the

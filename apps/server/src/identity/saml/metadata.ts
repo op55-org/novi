@@ -29,6 +29,12 @@ export interface Published {
   certificates: Certificate[];
 }
 
+/** What metadata says, which is a little more than what is kept. */
+export interface Metadata extends Published {
+  /** Whether the provider says it takes signed requests only. */
+  wantsSignedRequests: boolean;
+}
+
 /** Why a document is not metadata Novi can use, in words for an administrator. */
 export class MetadataError extends Error {}
 
@@ -36,7 +42,7 @@ export class MetadataError extends Error {}
 export const MAX_METADATA = 1024 * 1024;
 
 /** Reads what `text` says of the one provider in it. Throws a `MetadataError`. */
-export function readMetadata(text: string): Published {
+export function readMetadata(text: string): Metadata {
   let root: XmlElement;
   try {
     root = parseXml(text.trim(), MAX_METADATA);
@@ -92,7 +98,15 @@ export function readMetadata(text: string): Published {
     throw new MetadataError("This metadata holds no certificate the provider signs with.");
   }
   try {
-    return { issuer, signOnUrl: signOnUrl.trim(), certificates: certificatesOf(encoded) };
+    return {
+      issuer,
+      signOnUrl: signOnUrl.trim(),
+      certificates: certificatesOf(encoded),
+      // An XML boolean.
+      wantsSignedRequests: ["true", "1"].includes(
+        attributeOf(provider.role, "WantAuthnRequestsSigned")?.trim() ?? "",
+      ),
+    };
   } catch (error) {
     if (error instanceof CertificateError) throw new MetadataError(error.message);
     throw error;

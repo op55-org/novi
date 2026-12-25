@@ -12,7 +12,13 @@ import { mayReach, namesLoopback, outboundCause, outboundFor } from "../outbound
 import type { RedirectProvider } from "../providers.ts";
 import { type Certificate, CertificateError, readCertificates } from "./certificates.ts";
 import { type AttributeNames, identityOf } from "./identity.ts";
-import { MAX_METADATA, MetadataError, type Published, readMetadata } from "./metadata.ts";
+import {
+  MAX_METADATA,
+  type Metadata,
+  MetadataError,
+  type Published,
+  readMetadata,
+} from "./metadata.ts";
 import { SAML_PROBLEMS, untrusted } from "./problems.ts";
 import { entityIdOf, noviMetadata, signOnAddress } from "./request.ts";
 import { readResponse } from "./response.ts";
@@ -182,6 +188,9 @@ function readKept(services: Pick<Services, "config">, value: FormValue): Publish
   };
 }
 
+const WANTS_SIGNED_REQUESTS =
+  "This provider's metadata asks for signed requests, which Novi does not send. Have the provider take unsigned requests from Novi, then try it; a provider that cannot will refuse everyone.";
+
 const NAME_KEYS = ["emailAttribute", "nameAttribute", "subjectAttribute"] as const;
 
 function readName(key: (typeof NAME_KEYS)[number], value: Json | undefined): string | null {
@@ -229,9 +238,11 @@ export function createSamlProvider(options: SamlOptions = {}): RedirectProvider 
     return response.text();
   }
 
-  /** The provider's settings, from wherever the form says they come. */
-  async function readSettings(services: Services, value: FormValue): Promise<Published> {
-    if (value.source === "entered") return readKept(services, value);
+  /** The provider's settings, from wherever the form says they come. Entered by hand they say nothing of requests. */
+  async function readSettings(services: Services, value: FormValue): Promise<Metadata> {
+    if (value.source === "entered") {
+      return { ...readKept(services, value), wantsSignedRequests: false };
+    }
     const pasted = value.source === "document";
     const text = pasted ? textIn(value.metadata) : await fetchMetadata(services, value.metadataUrl);
     try {
@@ -284,9 +295,10 @@ export function createSamlProvider(options: SamlOptions = {}): RedirectProvider 
 
     async check(services, value) {
       try {
-        await readSettings(services, value);
+        const { wantsSignedRequests } = await readSettings(services, value);
         namesIn(value);
-        return { ok: true };
+        // Said, and saved all the same: a provider may publish it and still except an application.
+        return wantsSignedRequests ? { ok: false, problem: WANTS_SIGNED_REQUESTS } : { ok: true };
       } catch (error) {
         if (isNoviError(error)) return { ok: false, problem: error.message };
         throw error;

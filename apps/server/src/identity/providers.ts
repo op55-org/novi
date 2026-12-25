@@ -201,7 +201,11 @@ export interface RedirectProvider {
    * able to sign in alike.
    */
   verifiesAddresses: boolean;
-  /** Reads what the provider publishes about itself and says what is wrong, for an administrator. */
+  /**
+   * Reads what the provider publishes about itself and says what is wrong,
+   * for an administrator: also what the settings may be saved with and
+   * people could still not sign in by.
+   */
   check(services: Services, settings: FormValue): Promise<ProviderCheck>;
   /** What an administrator registers at the provider, in the order the form shows it. */
   registration(addresses: ProviderAddresses): Registration;

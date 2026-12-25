@@ -1668,7 +1668,10 @@ over HTTPS. (Trying it on one machine works over `http` where both are at
 3. In Novi: a name, and the provider's settings: the address of its
    **metadata**, the metadata pasted, or its sign-on address, issuer, and
    signing certificates **as entered here**. **Check**, then **Add
-   provider**: what the metadata said is now in the form.
+   provider**: what the metadata said is now in the form. Where **Check**
+   says that the metadata asks for signed requests, have the provider take
+   unsigned ones from Novi; the provider can be added meanwhile, and **Try
+   it** shows whether it does.
 4. Who gets an account, trying it, and turning it on are as in
    [Setting up a provider](#setting-up-a-provider), from step 4. SAML has
    no way to say an address is verified, so joining existing accounts and
