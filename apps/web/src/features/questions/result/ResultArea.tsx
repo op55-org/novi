@@ -36,8 +36,8 @@ import {
 import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
 import {
   DownloadNotices,
-  type Downloads,
   type DownloadSort,
+  type Downloads,
   downloadSortOf,
   formatDuration,
   queryTarget,

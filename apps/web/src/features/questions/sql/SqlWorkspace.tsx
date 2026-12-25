@@ -37,7 +37,7 @@ import {
 } from "../../../ui/index.ts";
 import { FilterBar } from "../../dashboards/filterbar/FilterBar.tsx";
 import { fieldValuesSource, type ValuesSource } from "../../filters/index.ts";
-import type { Downloads, DownloadSort } from "../../runs/index.ts";
+import type { DownloadSort, Downloads } from "../../runs/index.ts";
 import { ResultArea } from "../result/ResultArea.tsx";
 import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
 import type { EditorHandle } from "./CodeEditor.tsx";
