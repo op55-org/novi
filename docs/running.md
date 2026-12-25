@@ -567,10 +567,10 @@ missing. It counts in no average, sum, count or largest value, passes no
 comparison, and sorts last. A column of the table's primary key is read as
 it is stored.
 
-Numbers are read value by value for this, so a grouping by a column of
-numbers, or its largest value, reads every row where an index alone could
-have answered. A comparison with a constant on an indexed column still uses
-the index.
+Numbers are read value by value for this, so a grouping or a sort by a
+column of numbers, or its largest value, reads every row where an index
+could have answered. A comparison with a constant on an indexed column
+still uses the index.
 
 A type name that says nothing of its values, such as `STRING`, `UUID` or
 `EURO`, is no declaration. A sync types such a column of a table or a view

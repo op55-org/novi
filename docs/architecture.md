@@ -720,7 +720,10 @@ parameters, measured in interleaved pairs, by processor time where the
 engine runs in the test's process and by the clock where it is a server,
 and is reported with its spread; it fails the test only past 1.5 times by
 processor time and 2 by the clock, far outside the noise measured on a
-loaded machine. SQLite can store unreadable text even between two valid
+loaded machine. SQLite keeps a blank as text among numbers, so each number
+read is compared with the empty text: its aims are 1.4 for a ratio, a
+margin and growth, 1.45 for a weighted average, 1.5 for the join and 1.8
+for a sum for each whole number. SQLite can store unreadable text even between two valid
 days. Its three-day range keeps the index and checks each candidate.
 A day identical to SQLite's `DATE` output passes directly. Other spellings
 go to the result reader, excluding text with a zero byte that would cut
