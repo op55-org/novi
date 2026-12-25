@@ -179,9 +179,9 @@ export const en: Catalog = {
     one: "Delete what is in the trash after a day?",
     other: "Delete what is in the trash after {count} days?",
   },
-  "What is here is deleted for good after {count} days.": {
-    one: "What is here is deleted for good after a day.",
-    other: "What is here is deleted for good after {count} days.",
+  "What is here is deleted for good after {count} days, unless something still needs it.": {
+    one: "What is here is deleted for good after a day, unless something still needs it.",
+    other: "What is here is deleted for good after {count} days, unless something still needs it.",
   },
   "{count} collections": { one: "{count} collection", other: "{count} collections" },
   "{count} data sources": { one: "{count} data source", other: "{count} data sources" },

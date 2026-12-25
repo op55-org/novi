@@ -82,7 +82,7 @@
   expect=text=Saved
   expect-none=role=alertdialog
   goto=/trash
-  expect=text=What is here is deleted for good after 30 days.
+  expect=text=What is here is deleted for good after 30 days, unless something still needs it.
   wait=300
   shot=09-empties-itself
   # Back to keeping everything, which asks nothing.

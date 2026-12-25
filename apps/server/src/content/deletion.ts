@@ -38,6 +38,7 @@ import {
   bumpCounter,
   CONTENT_GRANTS_REVISION,
   holdTrashKeptDays,
+  leaveTrashPlace,
   readCounter,
 } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
@@ -519,6 +520,8 @@ export async function carryOut(
   await tx.execute(sql`
     delete from jobs where kind = ${HISTORY_JOB} and status <> 'running'
       and payload->>'entityId' = any(${texts(items)})`);
+
+  await leaveTrashPlace(tx, [...items, ...plan.collections]);
 
   // Their cards, tabs, and kept results go with them, and the records of runs let go of them.
   await tx.delete(questions).where(inIds(questions.id, plan.questions));

@@ -362,7 +362,10 @@ column of every table.
 **The trash empties itself** when an administrator sets how many days it
 keeps things (`trashKeptDays`; off on a new installation). The hourly
 `empty-trash` job (`jobs/trash.ts`) deletes what was put there longer ago,
-oldest first, 100 at a time and at most 5,000 in a sweep. Each thing is a
+oldest first, 100 at a time, looking at 5,000 at most in a sweep. How far
+it came is kept in the database: the next sweep goes on from there, and
+from the oldest again once it has been through all, so what is held never
+keeps it from what lies behind. Each thing is a
 transaction of its own that reads the setting and holds it until it ends,
 and decides again that the thing is there and older than that: once a
 change of the setting is saved nothing goes by the days before it, a sweep

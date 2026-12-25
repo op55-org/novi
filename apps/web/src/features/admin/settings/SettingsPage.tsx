@@ -397,7 +397,7 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
           onOpenChange={(open) => (open ? undefined : setAsked(null))}
           title={t("Delete what is in the trash after {count} days?", { count: asked.days })}
           description={t(
-            "What has been there longer is deleted for good within the hour. This cannot be undone.",
+            "Novi checks every hour, and leaves what something else still needs until nothing does. This cannot be undone.",
           )}
           confirmLabel={t("Save changes")}
           tone="danger"

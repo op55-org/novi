@@ -42,7 +42,10 @@ export function TrashPage() {
         description={
           keptDays === null
             ? undefined
-            : t("What is here is deleted for good after {count} days.", { count: keptDays })
+            : t(
+                "What is here is deleted for good after {count} days, unless something still needs it.",
+                { count: keptDays },
+              )
         }
       />
       {trash.isPending ? (

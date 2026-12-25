@@ -17,8 +17,9 @@ import { auditEvents, collections, dashboards, questions, settings } from "../sr
 import { emptyTrash } from "../src/jobs/trash.ts";
 import { CLUSTER_DATABASES, type Cluster, ON_POSTGRES, startCluster } from "./support/cluster.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
-import { type Kind, restore, showOn, takeOff, trash } from "./support/deletions.ts";
+import { deleteForGood, type Kind, restore, showOn, takeOff, trash } from "./support/deletions.ts";
 import type { TestClient } from "./support/server.ts";
+import { whereWritten } from "./support/stored-ids.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -70,6 +71,7 @@ describe("the trash emptying itself", () => {
   // Each test's things alone in the trash.
   beforeEach(async () => {
     await keepFor(world.admin, null);
+    await db.delete(settings).where(eq(settings.key, "trash-place"));
     await db.update(questions).set({ archivedAt: null });
     await db.update(dashboards).set({ archivedAt: null });
     await db.update(collections).set({ archivedAt: null });
@@ -212,6 +214,40 @@ describe("the trash emptying itself", () => {
       deleted: 1,
       held: 0,
     });
+  });
+
+  it("goes on past what is held, from one sweep to the next, and comes round again", async () => {
+    await keepFor(world.admin, 30);
+    // Each needed by a question that is not in the trash, and older than what nothing needs.
+    const needed: string[] = [];
+    const needs: string[] = [];
+    for (const days of [90, 89, 88]) {
+      const id = await question(`Needed ${days}`);
+      needs.push(await question(`Needs ${days}`, builtOn(id)));
+      needed.push(await binned("question", id, days));
+    }
+    const free = await binned("question", await question("Nothing needs it"), 40);
+    const { services } = world.server;
+    const one = { batch: 1, batches: 1 };
+    for (const _ of needed) {
+      expect(await emptyTrash(services, one)).toEqual({ deleted: 0, held: 1 });
+    }
+    expect(await emptyTrash(services, one)).toEqual({ deleted: 1, held: 0 });
+    expect(await left(db, [...needed, free])).toEqual(needed);
+    // Round again: what has come free since goes, though it is older than where the sweep was.
+    await binned("question", needs[0] as string, 1);
+    await deleteForGood(world.analyst, "question", needs[0] as string);
+    expect(await emptyTrash(services, one)).toEqual({ deleted: 0, held: 0 });
+    expect(await emptyTrash(services, one)).toEqual({ deleted: 1, held: 0 });
+    expect(await left(db, needed)).toEqual(needed.slice(1));
+    // Where a sweep stands is no reason to keep what a person deletes there.
+    expect(await emptyTrash(services, one)).toEqual({ deleted: 0, held: 1 });
+    expect(await whereWritten(db, [needed[1] as string])).toContain("settings.value");
+    await binned("question", needs[1] as string, 1);
+    await deleteForGood(world.analyst, "question", needs[1] as string);
+    await deleteForGood(world.analyst, "question", needed[1] as string);
+    expect(await whereWritten(db, [needed[1] as string])).not.toContain("settings.value");
+    expect(await emptyTrash(services, one)).toEqual({ deleted: 0, held: 1 });
   });
 
   it("stopped midway leaves whole things, and the next sweep deletes the rest", async () => {

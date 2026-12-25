@@ -392,7 +392,11 @@ describe("a trash that empties itself", () => {
     api.trashKeptDays = 30;
     const tab = openTab(api, "/trash");
     expect(
-      await tab.page().findByText("What is here is deleted for good after 30 days."),
+      await tab
+        .page()
+        .findByText(
+          "What is here is deleted for good after 30 days, unless something still needs it.",
+        ),
     ).toBeTruthy();
     tab.app.close();
     tab.view.unmount();

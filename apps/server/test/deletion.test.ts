@@ -28,6 +28,7 @@ import {
   storedResults,
   subscriptions,
 } from "../src/db/schema.ts";
+import { writeTrashPlace } from "../src/services/settings.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import {
@@ -278,6 +279,8 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         insert into recent_views (user_id, entity_type, entity_id, viewed_at)
         values (${world.ids.viewer}::uuid, ${kind}, ${arranged.id}::uuid, now())
         on conflict do nothing`);
+      const place = { at: "2026-01-01 00:00:00+00", id: arranged.id };
+      await writeTrashPlace(db, place, world.server.clock.now());
       for (const place of await whereWritten(db, arranged.gone)) filled.add(place);
       const before = arranged.stays
         ? await revisionOf(world.server, "dashboard", arranged.stays)

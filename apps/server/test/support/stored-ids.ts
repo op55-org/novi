@@ -140,7 +140,8 @@ const TABLES: Readonly<Record<string, Readonly<Record<string, Place>>>> = {
   servers: nothing("release"),
   // Deactivating someone ends their sessions, before they can be removed.
   sessions: nothing("token_hash method ip_address user_agent"),
-  settings: nothing("key value"),
+  // How far through the trash its emptying has come.
+  settings: { ...nothing("key"), value: OF_CONTENT },
   sign_in_providers: {
     ...nothing("type name slug settings secret"),
     ...nothing("admission group_mappings attribute_mappings"),
