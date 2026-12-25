@@ -17,7 +17,6 @@ import {
   builtinFunctions,
   type EditContext,
   type FunctionRegistry,
-  type ResolveOptions,
   requiredMetadata,
   type SourceTableRef,
   tablesToRead,
@@ -63,7 +62,11 @@ export interface QuestionMetadata {
    * run, and the one that combines data sources, as the source's
    * description says; one it does not say is undefined.
    */
-  calls: Required<Pick<ResolveOptions, "functions" | "supports" | "combines">>;
+  calls: {
+    functions: FunctionRegistry;
+    supports: ReadonlySet<string> | undefined;
+    combines: ReadonlySet<string> | undefined;
+  };
   /**
    * Whether the person may build on the query's data: `query` on every
    * table it reads, as the API says. Someone with `view` alone sees saved

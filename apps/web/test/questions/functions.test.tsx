@@ -120,7 +120,14 @@ describe("functions of a question that joins another data source", () => {
     api.others = [
       {
         source: { ...datasource, id: WAREHOUSE, name: "Warehouse" },
-        tables: [{ ...customers, datasourceId: WAREHOUSE, displayName: "Buyers" }],
+        tables: [
+          {
+            ...customers,
+            id: "0193a000-0000-7000-9000-0000000000e0",
+            datasourceId: WAREHOUSE,
+            displayName: "Buyers",
+          },
+        ],
       },
     ];
     const joined: StructuredQuery = {
