@@ -34,6 +34,10 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} row has no {column} and is not shown.",
     other: "{count} rows have no {column} and are not shown.",
   },
+  "{count} rows have a {column} too large to draw and are not shown.": {
+    one: "{count} row has a {column} too large to draw and is not shown.",
+    other: "{count} rows have a {column} too large to draw and are not shown.",
+  },
   "{count} rows have an infinite {column} and are not shown.": {
     one: "{count} row has an infinite {column} and is not shown.",
     other: "{count} rows have an infinite {column} and are not shown.",

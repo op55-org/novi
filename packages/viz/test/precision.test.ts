@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
+import { binOf, digitsOf, numberOf, quartilesOf } from "../src/exact.ts";
+import { type ColumnSpec, makeResult, random } from "../src/fixtures.ts";
 import { draw, render, staticContext } from "./helpers.ts";
 import { writeDigits } from "./numbers.ts";
 import { drawingFaults } from "./read.ts";
@@ -103,4 +104,72 @@ it("writes both durations in full when finer units still read alike", async () =
   const { drawing } = await draw("trend", result);
   if (drawing.kind !== "tile" || drawing.tile.type !== "trend") throw new Error("no trend");
   expect(drawing.tile.text).not.toEqual(drawing.tile.previousText);
+});
+
+describe("bins of digits", () => {
+  const bin = (value: string | number, width: number, origin = 0) =>
+    binOf(value, { width, origin });
+
+  it("are cut exactly, whatever a double holds of them", () => {
+    expect(bin("9007199254740999", 10)).toEqual({
+      from: "9007199254740990",
+      to: "9007199254741000",
+    });
+    expect(bin("9007199254740993", 1)).toEqual({
+      from: "9007199254740993",
+      to: "9007199254740994",
+    });
+    expect(bin("-0.31", 0.1)).toEqual({ from: "-0.4", to: "-0.3" });
+    expect(bin("7", 5, 1)).toEqual({ from: "6", to: "11" });
+    expect(() => bin("x", 1)).toThrow(RangeError);
+  });
+
+  it("of doubles are the query's own", () => {
+    expect(bin(0.6, 0.1)).toEqual({ from: "0.6", to: "0.7" });
+    expect(bin(0.1 + 0.2, 0.1)).toEqual({ from: "0.3", to: "0.4" });
+    expect(() => bin(Number.MAX_VALUE, 1e307)).toThrow(RangeError);
+  });
+
+  it("have edges that travel as numbers where doubles hold them, else as digits", () => {
+    const texts = ["12", "0.1", "9007199254740994", "9007199254740993", "0.10000000000000000001"];
+    expect(texts.map(numberOf)).toEqual([
+      12,
+      0.1,
+      9007199254740994,
+      "9007199254740993",
+      "0.10000000000000000001",
+    ]);
+  });
+});
+
+describe("quartiles of digits", () => {
+  it("are the values a quarter, half, and three quarters of the way, to the last digit", () => {
+    expect(quartilesOf([])).toBeUndefined();
+    expect(quartilesOf(["7"])).toEqual(["7", "7", "7"]);
+    expect(quartilesOf(["44", "60"])).toEqual(["48", "52", "56"]);
+    expect(quartilesOf(["1", "2", "3", "4"])).toEqual(["1.75", "2.5", "3.25"]);
+    expect(quartilesOf(["9007199254740992", "9007199254740993"])).toEqual([
+      "9007199254740992.25",
+      "9007199254740992.5",
+      "9007199254740992.75",
+    ]);
+    expect(quartilesOf(["-0.1", "0.2", "0.25"])).toEqual(["0.05", "0.2", "0.225"]);
+  });
+
+  it("are a double's own quartiles where doubles hold them", () => {
+    const next = random(5);
+    for (const count of [5, 12, 101]) {
+      const values = Array.from({ length: count }, () => Math.round(next() * 1e6) / 100);
+      values.sort((a, b) => a - b);
+      const at = (share: number) => {
+        const place = (count - 1) * share;
+        const below = values[Math.floor(place)] ?? 0;
+        return below + (place % 1) * ((values[Math.ceil(place)] ?? 0) - below);
+      };
+      const found = quartilesOf(values.map((value) => digitsOf(value) ?? ""));
+      [0.25, 0.5, 0.75].forEach((share, index) => {
+        expect(Number(found?.[index])).toBeCloseTo(at(share), 8);
+      });
+    }
+  });
 });

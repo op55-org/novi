@@ -1068,9 +1068,12 @@ function clickFault(
   }
   const unheld = item.positions.length - filled.length > 0 && rows.size === 0;
   if (unheld) return clicked.length === 0 ? undefined : `its rows are none of the result's`;
-  // A range is where the rows' values lie, a grouping of them whatever its column.
+  // A range is where the rows' values lie, a grouping of them whatever its
+  // column, as is the one number a cell stands at along an axis.
   const measured = (value: ClickedValue) =>
-    !("from" in value) && columnOf(result, value.column)?.role === "measure";
+    !("from" in value) &&
+    columnOf(result, value.column)?.role === "measure" &&
+    !(isEdged(spec) && info.dimensions.includes(value.column));
   const groupings = clicked.filter((value) => !measured(value));
   if (filled.length > 0 && rows.size === 0) {
     // A row filled in: the groupings it holds, as the result holds them (a

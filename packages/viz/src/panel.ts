@@ -1,5 +1,5 @@
 import { type FormControl, type Json, type TypeFamily, viewGroups } from "@novi/core";
-import { family, isAdditive, isBinned, isTemporal, type VizColumn } from "./columns.ts";
+import { family, isAdditive, isBinned, isSummed, isTemporal, type VizColumn } from "./columns.ts";
 import type { VizResources } from "./contracts.ts";
 import { ownValue } from "./records.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
@@ -114,6 +114,11 @@ export interface ColumnFilter {
    * in bins already; not a grouping's single values (`isBinned`).
    */
   binnable?: boolean | undefined;
+  /**
+   * Never a number a summary has for each of its groups, which is no value
+   * of the rows behind it: in a summary, its groupings alone.
+   */
+  exceptSummed?: boolean | undefined;
   /**
    * Times only where grouped by a unit (by day, by month), not single
    * times: a bar at each single time is too thin to see (`barsAlong`).
@@ -316,6 +321,8 @@ export function accepts(
     additive?: boolean | undefined;
     /** Whether the query put its values in bins (`isBinned`). */
     binned?: boolean | undefined;
+    /** Whether it is a number a summary has for each of its groups (`isSummed`). */
+    summed?: boolean | undefined;
     /** Whether its values are single times: times grouped by no unit. */
     single?: boolean | undefined;
     /** Whether a table's rows may be grouped by it (`viewGroups`). */
@@ -328,6 +335,7 @@ export function accepts(
   if (filter.binnable === true && column.role === "dimension" && column.binned !== true) {
     return false;
   }
+  if (filter.exceptSummed === true && column.summed === true) return false;
   if (filter.additive === true && column.additive !== true) return false;
   if (filter.families !== undefined && !filter.families.includes(column.family)) return false;
   if (
@@ -343,6 +351,28 @@ export function accepts(
     return false;
   }
   return true;
+}
+
+/**
+ * Whether a filter takes a column of a result with `columns`, by what the
+ * column is: what its values are, and what pickers hold, are asked apart
+ * (`offeredColumns`).
+ */
+export function acceptsColumn(
+  filter: ColumnFilter,
+  column: VizColumn,
+  columns: readonly VizColumn[],
+): boolean {
+  return accepts(filter, {
+    role: column.role,
+    family: family(column),
+    semanticType: column.semanticType,
+    additive: isAdditive(column),
+    binned: isBinned(column),
+    summed: isSummed(column, columns),
+    single: isTemporal(column) && column.unit === undefined,
+    groups: viewGroups(column),
+  });
 }
 
 /** The column pickers of a panel, in its order. */
@@ -423,15 +453,7 @@ function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<
   const places = filter.summedAt === undefined ? [] : heldBy(state, filter.summedAt);
   return state.columns.filter(
     (column) =>
-      accepts(filter, {
-        role: column.role,
-        family: family(column),
-        semanticType: column.semanticType,
-        additive: isAdditive(column),
-        binned: isBinned(column),
-        single: isTemporal(column) && column.unit === undefined,
-        groups: viewGroups(column),
-      }) &&
+      acceptsColumn(filter, column, state.columns) &&
       (filter.minValues === undefined || valuesOf(state.stats, column) >= filter.minValues) &&
       (filter.rowsPlaced === undefined ||
         ownValue(state.stats.columns, column.name) === undefined ||

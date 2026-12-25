@@ -148,7 +148,7 @@ export function layoutAmounts(
         part.rows.some((row) => amountDiffers(amount(values[row] ?? 0), values[row] ?? 0))
       )
         rounded = true;
-      if (by.length && examples.length < 6) {
+      if (by.length && examples.length < MOST_EXAMPLES) {
         const name = by
           .map((field, i) => writers[i]?.(String(source.value(field, part.rows[0] ?? 0))))
           .join(" / ");
@@ -156,16 +156,32 @@ export function layoutAmounts(
       }
     }
   }
-  if (rounded) {
-    issues.add("approximate", measure.name, source.length, {
-      words: { examples: examples.join(", ") },
-    });
-    // The native layout ignores mappings in labels and descriptions.
-    // Keep a declared format and identify other rounded readings in place.
-    if (!format) return [{ match: measure.name, format: { number: ",.2~f", prefix: "≈" } }];
-  }
-  return [];
+  if (!rounded) return [];
+  sayApproximate(issues, measure, source.length, examples);
+  // The native layout ignores mappings in labels and descriptions.
+  // Keep a declared format and identify other rounded readings in place.
+  return format ? [] : [{ match: measure.name, format: { number: ",.2~f", prefix: "≈" } }];
 }
-function amountDiffers(amount: string, value: number): boolean {
+
+/** The most amounts a notice of approximate ones gives from the original values: a line's worth. */
+const MOST_EXAMPLES = 6;
+
+/**
+ * Says that amounts Herceg writes itself, of so many rows, are rounded,
+ * with what the original values give: "North 9,007,199,254,740,993".
+ */
+export function sayApproximate(
+  issues: IssueList,
+  measure: VizColumn,
+  rows: number,
+  examples: readonly string[],
+): void {
+  issues.add("approximate", measure.name, rows, {
+    words: { examples: examples.slice(0, MOST_EXAMPLES).join(", ") },
+  });
+}
+
+/** Whether a double writes otherwise than the amount it stands for. */
+export function amountDiffers(amount: string, value: number): boolean {
   return digitsOf(value) !== amount || (Number.isInteger(value) && String(value) !== amount);
 }

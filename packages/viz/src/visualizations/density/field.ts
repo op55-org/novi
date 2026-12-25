@@ -1,13 +1,15 @@
-import { type Cell, type Cut, endOf, roundWidth } from "./cells.ts";
+import { above } from "../../exact.ts";
+import { type Cell, type Cut, roundWidth, type Span } from "./cells.ts";
 
 /**
  * The smooth surface contours are drawn of: each cell's amount spread over
  * its surroundings by a normal curve a cell wide each way, which for a
  * thousand rows or a hundred thousand is about what Scott's rule of a
  * density's bandwidth asks of cells as many as `cellsFor` cuts. Its value
- * at a place is the amount a cell there would hold. Nothing is spread past
- * the first and last cells, where no row is: what would fall outside is
- * folded back, so an amount against an edge is not halved there.
+ * at a place is the amount a cell there would hold, and the whole of it
+ * holds what the cells do: nothing is spread past the first and last cells,
+ * where no row is, but folded back at each end as often as the curve
+ * reaches past one, and what is sampled of a curve adds up to all of it.
  */
 
 /** Most cells' widths along an axis the surface is sampled in: past it a sample is a pixel or two. */
@@ -20,43 +22,51 @@ const REACH = 4;
 interface Samples {
   low: number;
   high: number;
-  /** Between two samples: half the spread. */
-  gap: number;
   count: number;
-  /** The width of a cell drawn, which a value is the amount of. */
-  width: number;
+  /** How far a cell's amount is spread, as a share of the axis. */
+  spread: number;
+  /** How many of the cells drawn the axis is long, one of which a value is the amount of. */
+  cells: number;
 }
 
 function samplesOf(cut: Cut): Samples {
-  const range = cut.high - cut.low;
-  const { width } = cut.binning;
-  const spread = Math.max(width, range / MOST_STEPS);
-  const count = Math.max(3, Math.round((2 * range) / spread) + 1);
-  return { low: cut.low, high: cut.high, gap: range / (count - 1), count, width };
+  const { low, high, width } = cut;
+  const range = high - low;
+  const cells = range / width;
+  // Two samples to a cell, and no more than there are doubles to place them at.
+  const size = Math.max(Math.abs(low), Math.abs(high));
+  const places = Math.floor(range / (above(size) - size));
+  const steps = Math.min(Math.max(2, Math.round(2 * Math.min(cells, MOST_STEPS))), places);
+  return { low, high, count: Math.max(1, steps) + 1, spread: 2 / Math.max(2, steps), cells };
 }
 
-const placeOf = (samples: Samples, at: number): number =>
-  at === samples.count - 1 ? samples.high : samples.low + at * samples.gap;
+const placeOf = ({ low, high, count }: Samples, at: number): number =>
+  at === count - 1 ? high : low + (at / (count - 1)) * (high - low);
 
 /** What of an amount in the middle of a cell falls on each sample near it: from `first` on. */
-function spreadOf(samples: Samples, middle: number): { first: number; shares: number[] } {
-  const { low, high, gap, count, width } = samples;
-  const deviation = 2 * gap;
-  const first = Math.max(0, Math.ceil((middle - REACH * deviation - low) / gap));
-  const last = Math.min(count - 1, Math.floor((middle + REACH * deviation - low) / gap));
-  const curve = (distance: number) => Math.exp(-0.5 * (distance / deviation) ** 2);
-  const scale = width / (deviation * Math.sqrt(2 * Math.PI));
+function spreadOf(samples: Samples, span: Span): { first: number; shares: number[] } {
+  const { low, high, count, spread, cells } = samples;
+  const steps = count - 1;
+  const middle = (span.low / 2 + span.high / 2 - low) / (high - low);
+  const curve = (distance: number) => Math.exp(-0.5 * (distance / spread) ** 2);
+  const reach = REACH * spread;
+  const first = Math.max(0, Math.ceil((middle - reach) * steps));
+  const last = Math.min(steps, Math.floor((middle + reach) * steps));
+  // The curve and its images in the axis' two ends, as mirrors facing each other make them.
+  const images = Math.ceil(reach / 2);
   const shares: number[] = [];
+  let held = 0;
   for (let at = first; at <= last; at++) {
-    const place = placeOf(samples, at);
-    shares.push(
-      scale *
-        (curve(place - middle) +
-          curve(place - (2 * low - middle)) +
-          curve(place - (2 * high - middle))),
-    );
+    const place = at / steps;
+    let share = 0;
+    for (let image = -images; image <= images; image++) {
+      share += curve(place - middle - 2 * image) + curve(place + middle - 2 * image);
+    }
+    shares.push(share);
+    // A sample stands for the step around it, half of one at either end.
+    held += (at === 0 || at === steps ? share / 2 : share) / steps;
   }
-  return { first, shares };
+  return { first, shares: shares.map((share) => share / held / cells) };
 }
 
 /** The surface over a grid of places: every x with every y, and its value there. */
@@ -77,19 +87,19 @@ export function fieldOf(
   const xs = samplesOf(across);
   const ys = samplesOf(up);
   const value = new Float64Array(xs.count * ys.count);
-  const spreads = (cut: Cut, samples: Samples) => {
-    const held = new Map<number, ReturnType<typeof spreadOf>>();
-    return (start: number) => {
-      let spread = held.get(start);
+  const spreads = (samples: Samples) => {
+    const held = new Map<Span, ReturnType<typeof spreadOf>>();
+    return (span: Span) => {
+      let spread = held.get(span);
       if (spread === undefined) {
-        spread = spreadOf(samples, start / 2 + endOf(cut, start) / 2);
-        held.set(start, spread);
+        spread = spreadOf(samples, span);
+        held.set(span, spread);
       }
       return spread;
     };
   };
-  const along = spreads(across, xs);
-  const upward = spreads(up, ys);
+  const along = spreads(xs);
+  const upward = spreads(ys);
   cells.forEach((cell, index) => {
     const amount = amounts[index] ?? 0;
     const x = along(cell.x);

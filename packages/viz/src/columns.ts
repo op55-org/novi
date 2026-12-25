@@ -106,6 +106,16 @@ const NOT_ADDITIVE = new Set([
   "postal-code",
 ]);
 
+/** Whether a result summarizes: whether the query grouped its rows or added them up. */
+export const isSummary = (columns: readonly Pick<QueryColumn, "kind">[]): boolean =>
+  columns.some((column) => column.kind === "aggregation" || column.kind === "breakout");
+
+/** A number a summary (`columns`) has for each of its groups, which is no value of a row behind it. */
+export const isSummed = (
+  column: Pick<QueryColumn, "role">,
+  columns: readonly Pick<QueryColumn, "kind">[],
+): boolean => !isDimension(column) && isSummary(columns);
+
 /** The columns of a result that a predicate accepts, in result order. */
 export function columnsWhere<C extends VizColumn>(
   columns: readonly C[],

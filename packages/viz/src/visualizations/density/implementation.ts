@@ -12,6 +12,7 @@ import {
   table,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
+import { amountDiffers, sayApproximate } from "../../charts/amounts.ts";
 import {
   axisTitle,
   baseOptions,
@@ -20,7 +21,7 @@ import {
   wholeTicks,
 } from "../../charts/common.ts";
 import { fromValue } from "../../click.ts";
-import { columnNamed, isBinned, isDimension, isNumber, type VizColumn } from "../../columns.ts";
+import { columnNamed, isBinned, isSummary, type VizColumn } from "../../columns.ts";
 import type {
   BuildInput,
   ChartDrawing,
@@ -28,9 +29,17 @@ import type {
   StoredSettings,
   VisualizationImplementation,
 } from "../../contracts.ts";
-import { amountsOf, carriedAsDigits, exactColumn, sumDigits, writeDigits } from "../../exact.ts";
+import {
+  amountsOf,
+  carriedAsDigits,
+  exactColumn,
+  numberOf,
+  sumDigits,
+  writeDigits,
+} from "../../exact.ts";
 import { formatOf, labelOf, valueWriter } from "../../fields.ts";
-import { countKept, IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
+import { columnsOf, countKept, IssueList, type Needed, rowsMeeting } from "../../issues.ts";
+import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -43,8 +52,19 @@ import { statsOf } from "../../stats.ts";
 import { isAdditiveMeasure } from "../../suitability.ts";
 import { MARK } from "../../table.ts";
 import { wordsOf } from "../../words.ts";
-import { type Cell, type Cut, cellsFor, cellsOf, cellsUp, cutOf, endOf } from "./cells.ts";
+import { AXIS, axesOf, MOST_ACROSS } from "./axes.ts";
+import {
+  type Cell,
+  type Cut,
+  cellsFor,
+  cellsOf,
+  cellsUp,
+  cutOf,
+  LARGEST_DRAWN,
+  type Span,
+} from "./cells.ts";
 import { fieldOf, levelsOf } from "./field.ts";
+import { type Hexagon, hexAxis, hexagonsOf } from "./hexagons.ts";
 
 export interface DensitySettings extends CommonSettings {
   /** The number across: a column of rows, or a grouping the query put in bins. */
@@ -67,15 +87,6 @@ export interface DensitySettings extends CommonSettings {
   yTitle: string;
 }
 
-/** Keys name rows; how many lie near one another says nothing. */
-const KEYS = ["key", "foreign-key"];
-
-/** A number that can be cut into cells, or that the query put in bins. */
-const placeable = (column: VizColumn): boolean =>
-  isNumber(column) &&
-  !KEYS.includes(column.semanticType ?? "") &&
-  (isBinned(column) || !isDimension(column));
-
 export const implementation: VisualizationImplementation<DensitySettings> = {
   panel: {
     sections: [
@@ -86,7 +97,7 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
             kind: "column",
             key: "x",
             label: "X axis",
-            accepts: { families: ["number"], binnable: true, exceptSemanticTypes: KEYS },
+            accepts: AXIS,
             min: 1,
             max: 1,
             owns: ["xTitle"],
@@ -95,7 +106,7 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
             kind: "column",
             key: "y",
             label: "Y axis",
-            accepts: { families: ["number"], binnable: true, exceptSemanticTypes: KEYS },
+            accepts: AXIS,
             min: 1,
             max: 1,
             owns: ["yTitle"],
@@ -120,7 +131,6 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
             kind: "choice",
             key: "shape",
             label: "Cells",
-            help: "A click opens the rows of a square, not of a hexagon.",
             options: [
               { value: "squares", label: "Squares" },
               { value: "hexagons", label: "Hexagons" },
@@ -141,7 +151,7 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
             key: "cells",
             label: "About this many cells across",
             min: 4,
-            max: 200,
+            max: MOST_ACROSS,
             integer: true,
             advanced: true,
           },
@@ -163,13 +173,13 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
     const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
     // Numbers the query put in bins before any other: they are what it was asked for.
-    const ranked = columns
-      .filter(placeable)
-      .sort((a, b) => Number(isBinned(b)) - Number(isBinned(a)));
-    const x = reader.column("x", placeable, (free) => ranked.find(free)?.name ?? null);
+    const axes = axesOf(columns);
+    const ranked = [...axes].sort((a, b) => Number(isBinned(b)) - Number(isBinned(a)));
+    const isAxis = (column: VizColumn) => axes.includes(column);
+    const x = reader.column("x", isAxis, (free) => ranked.find(free)?.name ?? null);
     const y = reader.column(
       "y",
-      placeable,
+      isAxis,
       (free) => ranked.find((column) => column.name !== x && free(column))?.name ?? null,
     );
     const binned = [x, y].map((name) => {
@@ -245,23 +255,32 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
     const value = columnNamed(result.columns, settings.value);
     // A row is in a cell by its two numbers, and adds an amount of zero or more to it.
     const issues = new IssueList(input);
+    const [xs, ys] = [input.table.numbers(x.name), input.table.numbers(y.name)];
     const needs: Needed[] = [
       { column: x.name, need: "value" },
       { column: y.name, need: "value" },
     ];
     if (value) needs.push({ column: value.name, need: "zero-or-more" });
     const kept = rowsMeeting(input.table, needs, issues);
+    // Rows with a place, whether or not they have an amount to add there.
+    const placed = Uint8Array.from(kept, (_, row) =>
+      Number(isDrawable(xs[row]) && isDrawable(ys[row])),
+    );
+    for (let row = 0; row < kept.length; row++) {
+      if (!kept[row] || placed[row]) continue;
+      kept[row] = 0;
+      issues.add("too-large", isDrawable(xs[row]) ? y.name : x.name, 1);
+    }
     const across = settings.cells ?? cellsFor(countKept(kept));
-    const xs = input.table.numbers(x.name);
-    const ys = input.table.numbers(y.name);
     const cuts = {
-      x: cutOf(x, xs, kept, across),
-      y: cutOf(y, ys, kept, cellsUp(across)),
+      x: cutOf(x, exactAt(input, x), xs, { kept, placed }, across),
+      y: cutOf(y, exactAt(input, y), ys, { kept, placed }, cellsUp(across)),
     };
     const drawn =
       settings.shape === "hexagons"
-        ? hexagons(input, { x, y, value }, cuts, kept, across)
-        : squares(input, { x, y, value }, cuts, cellsOf(cuts.x, cuts.y, xs, ys, kept));
+        ? hexagons(input, { x, y, value }, cuts, kept, across, issues)
+        : squares(input, { x, y, value }, cuts, cellsOf(cuts.x, cuts.y, kept), issues);
+    const help = helpOf(input, cuts);
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const yFormat = valueAxisFormat([y], settings.columns, stats);
     const options: ChartConfig = {
@@ -286,6 +305,7 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
       series: [],
       marks: { cells: drawn.info },
       ...(settings.shape === "contours" ? { annotations: ["contours"] } : {}),
+      ...(help === undefined ? {} : { settingHelp: { shape: help } }),
       truncated: result.truncated,
       issues: issues.issues,
     };
@@ -306,6 +326,31 @@ interface Drawn {
   rules: FieldRule[];
 }
 
+const isDrawable = (place: number | undefined): boolean =>
+  place !== undefined && Math.abs(place) <= LARGEST_DRAWN;
+
+/** A column's number at a row as the result holds it: its digits where it is carried so, else its double. */
+function exactAt(
+  { result, table }: Pick<BuildInput<unknown>, "result" | "table">,
+  column: VizColumn,
+): (row: number) => number | string {
+  const places = table.numbers(column.name);
+  if (!carriedAsDigits(column)) return (row) => places[row] ?? 0;
+  const digits = amountsOf(result, column.name);
+  return (row) => digits(places[row] ?? 0);
+}
+
+/** What the panel says of the cells for this answer, where they are not all they could be. */
+function helpOf(
+  { result, settings }: BuildInput<DensitySettings>,
+  cuts: { x: Cut; y: Cut },
+): string | undefined {
+  if (result.truncated && !(cuts.x.made && cuts.y.made)) {
+    return "These are cells of the first rows alone. To draw every row, count rows by bins of both numbers in the question.";
+  }
+  return settings.shape === "hexagons" ? "A click on a hexagon opens nothing." : undefined;
+}
+
 /** What amounts are called: the measure's name, or "Rows". */
 const amountLabel = (input: BuildInput<DensitySettings>, value: VizColumn | undefined): string =>
   value === undefined ? wordsOf(input.context)("Rows") : labelOf(input.fields, value);
@@ -314,12 +359,13 @@ const amountLabel = (input: BuildInput<DensitySettings>, value: VizColumn | unde
 const X_END = `${MARK}x end`;
 const Y_END = `${MARK}y end`;
 const ROWS = `${MARK}rows`;
+const AMOUNT = `${MARK}amount`;
 const X_TEXT = `${MARK}x text`;
 const Y_TEXT = `${MARK}y text`;
 const AMOUNT_TEXT = `${MARK}amount text`;
 
 /** Two edges in a column's format; as they are where its places write both alike. */
-function range(from: number, to: number, write: (value: number) => string): string {
+function range({ from, to }: Span, write: (digits: string) => string): string {
   const [low, high] = [write(from), write(to)];
   return low === high ? `${from} – ${to}` : `${low} – ${high}`;
 }
@@ -381,6 +427,64 @@ function keyOf(
 /** An end of the ramp so far off that every amount drawn takes the color at its start. */
 const FAINT = Number.MAX_VALUE;
 
+/** What groups of rows add up to: their rows' amounts, or how many they are. */
+interface Sums {
+  /** In digits, so 0.1 and 0.2 are 0.3 and whole numbers keep every digit. */
+  digits: string[];
+  /** The doubles they are colored by, in their order. */
+  places: Float64Array;
+  /** As a person reads them. */
+  texts: string[];
+}
+
+function sumsOf(
+  input: BuildInput<DensitySettings>,
+  value: VizColumn | undefined,
+  groups: readonly (readonly number[])[],
+): Sums {
+  const amount = value && amountsOf(input.result, value.name);
+  const each = value && input.table.numbers(value.name);
+  const digits = groups.map((rows) =>
+    amount && each ? sumDigits(rows.map((row) => amount(each[row] ?? 0))) : String(rows.length),
+  );
+  const format = value && formatOf(input.fields, value.name);
+  return {
+    digits,
+    places: exactColumn(digits, digits.length).values,
+    texts: digits.map((sum) => writeDigits(sum, format, input.context.locale)),
+  };
+}
+
+/**
+ * The groups whose sums a double is near, each with its sum; the rows of
+ * the others are counted as not drawn.
+ */
+function drawnGroups<G extends { rows: readonly number[] }>(
+  input: BuildInput<DensitySettings>,
+  value: VizColumn | undefined,
+  all: readonly G[],
+  issues: IssueList,
+): { groups: G[]; sums: Sums } {
+  const sums = sumsOf(
+    input,
+    value,
+    all.map(({ rows }) => rows),
+  );
+  if (value === undefined || sums.places.every(Number.isFinite)) return { groups: [...all], sums };
+  const groups = all.filter((_, at) => Number.isFinite(sums.places[at]));
+  const drawn = groups.reduce((count, { rows }) => count + rows.length, 0);
+  const rows = all.reduce((count, group) => count + group.rows.length, 0);
+  issues.add("too-large", value.name, rows - drawn);
+  return {
+    groups,
+    sums: sumsOf(
+      input,
+      value,
+      groups.map((group) => group.rows),
+    ),
+  };
+}
+
 /**
  * Cells between their edges, a row of the mark's table each, with the rows
  * of the result it holds (`members`). With contours over them, all are one
@@ -391,50 +495,47 @@ function squares(
   input: BuildInput<DensitySettings>,
   { x, y, value }: Columns,
   cuts: { x: Cut; y: Cut },
-  cells: readonly Cell[],
+  all: readonly Cell[],
+  issues: IssueList,
 ): Drawn {
   const { result, settings, context, fields } = input;
-  const amount = value === undefined ? undefined : amountsOf(result, value.name);
-  const each = value === undefined ? undefined : input.table.numbers(value.name);
-  // Added up in decimals, so 0.1 and 0.2 are 0.3 and whole numbers keep every digit.
-  const sums = cells.map(({ rows }) =>
-    amount === undefined || each === undefined
-      ? String(rows.length)
-      : sumDigits(rows.map((row) => amount(each[row] ?? 0))),
-  );
-  const amounts = exactColumn(sums, sums.length).values;
-  const places = (cut: Cut, column: VizColumn, starts: readonly number[]) => {
+  const { groups: cells, sums } = drawnGroups(input, value, all, issues);
+  const { places: amounts, texts } = sums;
+  const extents = (column: VizColumn, cut: Cut, spans: readonly Span[]) => {
     const write = valueWriter(fields, column, {
       locale: context.locale,
       timeZone: result.timeZone,
     });
-    // A whole number with a cell of its own is that number, not a range.
-    const one = column.baseType === "integer" && cut.binning.width === 1;
+    const format = formatOf(fields, column.name);
+    const written = (digits: string) =>
+      carriedAsDigits(column)
+        ? writeDigits(digits, format, context.locale)
+        : write.amount(Number(digits));
     return category(
-      starts.map((start) =>
-        one
-          ? `${write.label}: ${write.amount(start)}`
-          : `${write.label}: ${range(start, endOf(cut, start), write.amount)}`,
+      spans.map((span) =>
+        isOne(column, cut)
+          ? `${write.label}: ${written(span.from)}`
+          : `${write.label}: ${range(span, written)}`,
       ),
     );
   };
-  const startsX = cells.map((cell) => cell.x);
-  const startsY = cells.map((cell) => cell.y);
+  const across = cells.map((cell) => cell.x);
+  const up = cells.map((cell) => cell.y);
   const label = amountLabel(input, value);
-  const format = value === undefined ? undefined : formatOf(fields, value.name);
-  const texts = sums.map((sum) => writeDigits(sum, format, context.locale));
   const color = value?.name ?? ROWS;
-  const columns: Record<string, ColumnInput> = {
-    [x.name]: Float64Array.from(startsX),
-    [X_END]: Float64Array.from(startsX, (start) => endOf(cuts.x, start)),
-    [y.name]: Float64Array.from(startsY),
-    [Y_END]: Float64Array.from(startsY, (start) => endOf(cuts.y, start)),
-    [color]: amounts,
-    [X_TEXT]: places(cuts.x, x, startsX),
-    [Y_TEXT]: places(cuts.y, y, startsY),
-    [AMOUNT_TEXT]: category(texts.map((text) => `${label}: ${text}`)),
-  };
-  const data = table(columns, { origin: input.table });
+  const data = table(
+    recordByName<ColumnInput>([
+      [x.name, Float64Array.from(across, ({ low }) => low)],
+      [X_END, Float64Array.from(across, ({ high }) => high)],
+      [y.name, Float64Array.from(up, ({ low }) => low)],
+      [Y_END, Float64Array.from(up, ({ high }) => high)],
+      [color, amounts],
+      [X_TEXT, extents(x, cuts.x, across)],
+      [Y_TEXT, extents(y, cuts.y, up)],
+      [AMOUNT_TEXT, category(texts.map((text) => `${label}: ${text}`))],
+    ]),
+    { origin: input.table },
+  );
   const contours = settings.shape === "contours";
   const most = amounts.reduce((top, one) => Math.max(top, one), 0) || 1;
   const log = settings.colorScale === "log";
@@ -487,30 +588,10 @@ function squares(
       }),
     );
   }
-  const named = (column: VizColumn, cut: Cut, start: number): ClickedValue => {
-    // The query's bin, as a click on any chart names it.
-    if (cut.made) return fromValue(column, start, result.timeZone);
-    const closed = cut.closed?.from === start;
-    return {
-      column: column.name,
-      from: start,
-      to: endOf(cut, start),
-      ...(closed ? { closed: true as const } : {}),
-    };
-  };
-  // The scale's ends and the description write an amount no double holds by its digits.
-  const rules =
-    value !== undefined && carriedAsDigits(value)
-      ? [
-          {
-            match: value.name,
-            mappings: texts.map((text, at) => ({ value: amounts[at] ?? Number.NaN, text })),
-          },
-        ]
-      : [];
   return {
     marks,
-    rules,
+    // The scale's ends and the description write an amount no double holds by its digits.
+    rules: value === undefined ? [] : digitRules(value.name, value, sums),
     info: {
       table: data,
       members: cells.map((cell) => cell.rows),
@@ -518,16 +599,72 @@ function squares(
       measures: value === undefined ? [] : [value.name],
       click: (target) => {
         const cell = cells[target.rows?.().positions[0] ?? target.row ?? -1];
-        return cell === undefined ? [] : [named(x, cuts.x, cell.x), named(y, cuts.y, cell.y)];
+        return cell === undefined ? [] : clicked(input, { x, y, value }, cuts, cell);
       },
     },
   };
 }
 
+/** Whether a cell along an axis is one whole number, which is said and clicked as that number. */
+const isOne = (column: VizColumn, cut: Cut): boolean =>
+  column.baseType === "integer" && cut.width === 1;
+
+/** The rules that write each sum by its digits, where its measure is carried so. */
+const digitRules = (match: string, value: VizColumn, { places, texts }: Sums): FieldRule[] =>
+  carriedAsDigits(value)
+    ? [
+        {
+          match,
+          mappings: texts.map((text, at) => ({ value: places[at] ?? Number.NaN, text })),
+        },
+      ]
+    : [];
+
 /**
- * Hexagons, which Herceg counts the rows into: about as wide as high on a
- * page and on most cards. No condition on the two numbers says which rows
- * a hexagon holds, so a click on one names nothing.
+ * What a cell stands for: exactly the rows its number counts, or nothing.
+ *
+ * A summary's row is clicked as it is on any chart (undefined: `click.ts`
+ * reads it, its measure with it, whose condition says which rows it is
+ * of). Several in one cell are of groups no axis shows, and nothing said
+ * of the cell's bins alone would leave their other rows out. Rows are
+ * those between the cell's edges, with an amount as theirs are where
+ * others lie there without one that could be added.
+ */
+function clicked(
+  input: BuildInput<DensitySettings>,
+  { x, y, value }: Columns,
+  cuts: { x: Cut; y: Cut },
+  cell: Cell,
+): ClickedValue[] | undefined {
+  const { result, table } = input;
+  if (isSummary(result.columns)) return cell.rows.length === 1 ? undefined : [];
+  const between = (column: VizColumn, cut: Cut, span: Span): ClickedValue =>
+    // A bin the query made is named as any chart names it; one whole number is that number.
+    cut.made || isOne(column, cut)
+      ? fromValue(column, exactAt(input, column)(cell.rows[0] ?? 0), result.timeZone)
+      : {
+          column: column.name,
+          from: numberOf(span.from),
+          to: numberOf(span.to),
+          ...(span.closed ? { closed: true as const } : {}),
+        };
+  const values = [between(x, cuts.x, cell.x), between(y, cuts.y, cell.y)];
+  if (value === undefined || !cell.others) return values;
+  const amounts = table.numbers(value.name);
+  const amount = amountsOf(result, value.name);
+  const held = cell.rows.map((row) => amounts[row] ?? 0);
+  const ends = [Math.min(...held), Math.max(...held)].map((end) => numberOf(amount(end)));
+  const [from = 0, to = 0] = ends;
+  return [...values, { column: value.name, from, to, closed: true }];
+}
+
+/**
+ * Hexagons, about as wide as high on a page and on most cards. Which one a
+ * row is in, and what it adds up to, are worked out here as Herceg does
+ * the first, which adds doubles alone: it is handed each hexagon's whole
+ * amount in one of its rows and nothing in the others. No condition on the
+ * two numbers says which rows a hexagon holds, so a click on one names
+ * nothing.
  */
 function hexagons(
   input: BuildInput<DensitySettings>,
@@ -535,32 +672,68 @@ function hexagons(
   cuts: { x: Cut; y: Cut },
   kept: Uint8Array,
   across: number,
+  issues: IssueList,
 ): Drawn {
-  const { settings } = input;
-  const data = keptRows(input.table, kept, [
-    x.name,
-    y.name,
-    ...(value === undefined ? [] : [value.name]),
-  ]);
-  // No more hexagons than there are whole numbers for them, which would stand apart in stripes.
-  const most = (cut: Cut) => Math.max(1, Math.round((cut.high - cut.low) / cut.binning.width));
-  const bins = {
-    x: Math.min(across, most(cuts.x)),
-    y: Math.min(Math.max(1, Math.round(cellsUp(across) / Math.sqrt(3))), most(cuts.y)),
+  const { settings, fields, context } = input;
+  const places = { x: input.table.numbers(x.name), y: input.table.numbers(y.name) };
+  const drawn = Array.from(kept.keys()).filter((row) => kept[row]);
+  // Over the rows' own extent, or around the one value they have; and no more of them than
+  // there are whole numbers, or they would stand apart in stripes.
+  const axis = (cut: Cut, at: ArrayLike<number>, count: number, parts: 2 | 6) => {
+    const [low, high] = drawn.reduce(
+      ([least, most], row) => [Math.min(least, at[row] ?? 0), Math.max(most, at[row] ?? 0)],
+      [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY],
+    );
+    const most = Math.max(1, Math.round((cut.high - cut.low) / cut.width));
+    const ends = low < high ? ([low, high] as const) : ([cut.low, cut.high] as const);
+    return hexAxis(...ends, Math.min(count, most), parts);
   };
+  const grid = {
+    x: axis(cuts.x, places.x, across, 2),
+    y: axis(cuts.y, places.y, Math.max(1, Math.round(cellsUp(across) / Math.sqrt(3))), 6),
+  };
+  const { groups, sums } = drawnGroups(input, value, hexagonsOf(places, drawn, grid), issues);
+  const rows = groups.flatMap((group) => group.rows).sort((a, b) => a - b);
+  const columns = columnsOf(input.table, rows, [x.name, y.name]);
+  if (value !== undefined) {
+    const whole = new Map(groups.map((group, at) => [group.rows[0], sums.places[at] ?? 0]));
+    columns[AMOUNT] = Float64Array.from(rows, (row) => whole.get(row) ?? 0);
+  }
+  const data = table(columns, { origin: input.table });
+  const format = value && formatOf(fields, value.name);
+  const rules: FieldRule[] = [];
+  if (value !== undefined) {
+    rules.push({ match: AMOUNT, label: labelOf(fields, value), ...(format ? { format } : {}) });
+    // Herceg writes a hexagon's amount from its double, in no format or mapping of a rule's.
+    const rounded = groups.flatMap((group, at) =>
+      amountDiffers(sums.digits[at] ?? "0", sums.places[at] ?? 0) ? [{ group, at }] : [],
+    );
+    if (rounded.length > 0) {
+      const write = { x: valueWriter(fields, x, context), y: valueWriter(fields, y, context) };
+      const named = (at: Hexagon) =>
+        `${write.x.label} ${write.x.amount(at.x)}, ${write.y.label} ${write.y.amount(at.y)}`;
+      sayApproximate(
+        issues,
+        value,
+        rounded.reduce((count, { group }) => count + group.rows.length, 0),
+        rounded.map(({ group, at }) => `${named(group)}: ${sums.texts[at]}`),
+      );
+    }
+  }
   return {
     marks: [
       hexbin(data, {
         id: "cells",
         x: x.name,
         y: y.name,
-        bins,
-        ...(value === undefined ? {} : { aggregate: { op: "sum" as const, field: value.name } }),
+        bins: { x: grid.x.count, y: grid.y.count },
+        extent: { x: [grid.x.low, grid.x.high], y: [grid.y.low, grid.y.high] },
+        ...(value === undefined ? {} : { aggregate: { op: "sum" as const, field: AMOUNT } }),
         ...(settings.colorScale === "log" ? { colorType: "log" as const } : {}),
         label: amountLabel(input, value),
       }),
     ],
-    rules: [],
+    rules,
     info: {
       table: data,
       dimensions: [x.name, y.name],

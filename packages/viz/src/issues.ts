@@ -1,10 +1,12 @@
+import { valueAt } from "@novi/core";
 import { type ColumnInput, encodedCategory, table, time } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { BuildInput, DrawingIssue, DrawingIssueReason } from "./contracts.ts";
+import { carriedAsDigits, digitsOf } from "./exact.ts";
 import { labelOf } from "./fields.ts";
 import { recordByName } from "./records.ts";
-import type { HercegTable } from "./table.ts";
+import { type HercegTable, resultOf } from "./table.ts";
 import { type Translate, wordsOf } from "./words.ts";
 
 /**
@@ -54,6 +56,7 @@ export function unmet(value: number, need: Need): DrawingIssueReason | undefined
 export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   missing: "{count} rows have no {column} and are not shown.",
   infinite: "{count} rows have an infinite {column} and are not shown.",
+  "too-large": "{count} rows have a {column} too large to draw and are not shown.",
   negative: "{count} rows have a negative {column} and are not shown.",
   "not-positive": "{count} rows have a {column} of zero or less and are not shown.",
   "no-place": "{count} rows have a {column} that no place has and are not shown.",
@@ -212,7 +215,9 @@ export class IssueList {
 /**
  * Which rows of a table meet what a drawing needs of them: a flag per row
  * (1 drawn, 0 left out), each row left out counted in `issues` once, by
- * the first need it does not meet.
+ * the first need it does not meet. A number carried as digits past every
+ * double has no place, as a missing one has none, and is said to be too
+ * large rather than missing.
  */
 export function rowsMeeting(
   source: HercegTable,
@@ -223,12 +228,21 @@ export function rowsMeeting(
   const columns = needs
     .filter((entry) => source.kind(entry.column) !== "category")
     .map((entry) => ({ ...entry, values: source.numbers(entry.column) }));
+  const result = resultOf(source);
+  const written = (name: string, row: number): boolean => {
+    const at = result?.columns.findIndex((column) => column.name === name) ?? -1;
+    const [column, data] = [result?.columns[at], result?.data[at]];
+    return column && data && carriedAsDigits(column)
+      ? digitsOf(valueAt(data, row)) !== undefined
+      : false;
+  };
   for (let row = 0; row < source.length; row++) {
     for (const { column, need, values } of columns) {
       const reason = unmet(values[row] ?? Number.NaN, need);
       if (reason === undefined) continue;
       kept[row] = 0;
-      issues.add(reason, column, 1);
+      const large = reason === "missing" && written(column, row);
+      issues.add(large ? "too-large" : reason, column, 1);
       break;
     }
   }

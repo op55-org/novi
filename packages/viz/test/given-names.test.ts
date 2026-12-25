@@ -241,9 +241,9 @@ describe("a series with a name every object answers to", () => {
 
   it.each(
     NAMES.flatMap((name) => [
-      ["line", name, teams, {}] as const,
-      ["tree", name, pairs, { path: ["team", "next"] }] as const,
-    ]),
+      ["line", name, teams, {}],
+      ["tree", name, pairs, { path: ["team", "next"] }],
+    ]) as [string, string, () => ResultSet, StoredSettings][],
   )(
     "in a %s, %s takes the color and the title set for it, and no other does",
     async (type, name, rows, settings) => {

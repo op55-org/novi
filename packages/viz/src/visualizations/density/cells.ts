@@ -1,32 +1,53 @@
-import { type Binning, binEnd, binStart } from "@novi/core";
+import { binEnd, binRange, binStart, EXACT_BINS } from "@novi/core";
 import type { VizColumn } from "../../columns.ts";
-import { carriedAsDigits } from "../../exact.ts";
+import { above, binOf, compareDigits, difference, digitsOf, ratio } from "../../exact.ts";
 
 /**
  * Cutting two numbers into cells. A number the query grouped into bins
  * keeps them; any other is cut here, into bins whose widths are round (1,
  * 2, or 5 times a power of ten) and whose edges are multiples of them, by
- * the arithmetic the query's own bins have (`binStart`, `binEnd`), so a
- * click on a cell filters by the very edges its rows were put in by. How
- * many depends on the rows and never on the size drawn: a card, a page,
- * and a picture show the same cells.
+ * the arithmetic the query's own bins have, so a click on a cell filters by
+ * the very edges its rows were put in by. Which cell a row is in, and where
+ * a cell starts and ends, are worked out from its numbers' digits; doubles
+ * say where a cell is drawn and nothing else. How many cells there are
+ * depends on the rows and never on the size drawn: a card, a page, and a
+ * picture show the same ones.
  */
 
-/** One number cut into cells along its axis. */
-export interface Cut {
-  binning: Binning;
-  /** Whether the query made the bins: a row holds the start of its own. */
-  made: boolean;
+/** A cell's extent along one axis. */
+export interface Span {
+  /** Its edges, in digits. */
+  from: string;
+  to: string;
   /**
-   * The last cell where it holds its end too: the greatest value lies on an
-   * edge, and a cell of its own would hold that value alone. Never for
-   * whole numbers, whose last is a number like the others.
+   * Whether it holds its end too: the last cell, where the greatest value
+   * lies on its edge, and a cell of its own would hold that value alone.
+   * Never for whole numbers, whose last is a number like the others.
    */
-  closed: { from: number; to: number } | undefined;
-  /** The first cell's start and the last one's end; 0 and 1 where there are no rows. */
+  closed: boolean;
+  /** Where its edges are drawn: apart, in the order of the edges. */
   low: number;
   high: number;
 }
+
+/** One number cut into cells along its axis. */
+export interface Cut {
+  /** A cell's width. */
+  width: number;
+  /** Whether the query made the bins: a row holds the start of its own. */
+  made: boolean;
+  /** The cell each row is in, by its place in the table; none for a row without a place. */
+  spans: readonly (Span | undefined)[];
+  /** Where the first cell starts and the last one ends; 0 and 1 where there are no rows. */
+  low: number;
+  high: number;
+}
+
+/**
+ * The largest number drawn, either side of zero: an axis reaching much
+ * further has no length a double can hold.
+ */
+export const LARGEST_DRAWN = Number.MAX_VALUE / 8;
 
 /**
  * Cells across for this many rows, where no one says: about twice the cube
@@ -49,87 +70,147 @@ export function roundWidth(width: number): number {
   return Number(`${digit}e${power}`);
 }
 
-/** A column's kept values cut into about `count` cells, or into the bins the query made. */
+/** Which rows of the table are cut: flags by row. */
+export interface Rows {
+  /** Those drawn, which the cells reach over. */
+  kept: Uint8Array;
+  /** Those with a number along each axis, which are in a cell whether or not they are drawn. */
+  placed: Uint8Array;
+}
+
+/**
+ * A column cut into about `count` cells over its rows drawn, or into the
+ * bins the query made. `valueAt` gives a row's number as the result holds
+ * it: its digits where the column is carried so, else its double. `places`
+ * are the doubles the column's values are drawn at.
+ */
 export function cutOf(
   column: VizColumn,
-  values: ArrayLike<number>,
-  kept: Uint8Array,
+  valueAt: (row: number) => number | string,
+  places: ArrayLike<number>,
+  { kept, placed }: Rows,
   count: number,
 ): Cut {
-  let least = Number.POSITIVE_INFINITY;
-  let most = Number.NEGATIVE_INFINITY;
-  for (let row = 0; row < kept.length; row++) {
-    if (!kept[row]) continue;
-    const value = values[row] ?? 0;
-    if (value < least) least = value;
-    if (value > most) most = value;
-  }
   const made = column.binning !== undefined;
-  const none = least > most;
-  const binning = column.binning ?? {
-    width: none ? 1 : widthOf(column, least, most, count),
-    origin: 0,
-  };
-  if (none) return { binning, made, closed: undefined, low: 0, high: 1 };
-  if (made) return { binning, made, closed: undefined, low: least, high: binEnd(most, binning) };
-  const low = binStart(least, binning);
-  const last = binStart(most, binning);
-  if (last === most && last > low && !isWhole(column)) {
-    // The greatest value lies on an edge: the cell before it holds it.
-    const from = binStart(last - binning.width / 2, binning);
-    return { binning, made, closed: { from, to: last }, low, high: last };
+  const flagged = (flags: Uint8Array) => Array.from(flags.keys()).filter((row) => flags[row]);
+  const drawn = flagged(kept);
+  const rows = flagged(placed);
+  const [first] = drawn;
+  if (first === undefined) {
+    return { width: column.binning?.width ?? 1, made, spans: [], low: 0, high: 1 };
   }
-  return { binning, made, closed: undefined, low, high: binEnd(last, binning) };
+  // The rows of the least and the greatest value: a column's places are in its values' order.
+  const placeOf = (row: number) => places[row] ?? 0;
+  const least = drawn.reduce((one, row) => (placeOf(row) < placeOf(one) ? row : one), first);
+  const most = drawn.reduce((one, row) => (placeOf(row) > placeOf(one) ? row : one), first);
+  const spans: (Span | undefined)[] = Array.from({ length: kept.length }, () => undefined);
+  const ends = (width: number): Cut => ({
+    width,
+    made,
+    spans,
+    low: spans[least]?.low ?? 0,
+    high: spans[most]?.high ?? 1,
+  });
+  const held = new Map<string, Span>();
+  if (column.binning !== undefined) {
+    const { binning } = column;
+    for (const row of rows) {
+      const value = valueAt(row);
+      const from = digitsOf(value) ?? "";
+      let span = held.get(from);
+      if (span === undefined) {
+        // Its end as a click on it says, by the same rule (`fromValue`).
+        const end = binRange(value, binning, column.baseType)?.to ?? binEnd(Number(value), binning);
+        const to = digitsOf(end) ?? from;
+        const low = placeOf(row);
+        // Bins too narrow for the doubles near them are still drawn, apart and in order.
+        span = { from, to, closed: false, low, high: Math.max(Number(to), above(low)) };
+        held.set(from, span);
+      }
+      spans[row] = span;
+    }
+    return ends(binning.width);
+  }
+  const greatest = valueAt(most);
+  const width = widthOf(column, digitsOf(valueAt(least)) ?? "0", digitsOf(greatest) ?? "0", count);
+  const binning = { width, origin: 0 };
+  // Spans by where they start, and by what a row holds or a double's bin is named.
+  const known = new Map<number | string, Span>();
+  const spanOf = (value: number | string, closed = false): Span => {
+    const key = typeof value === "number" ? binStart(value, binning) : value;
+    let span = known.get(key);
+    if (span !== undefined) return span;
+    const bin = binOf(value, binning);
+    span = held.get(bin.from) ?? {
+      ...bin,
+      closed,
+      low: Number(bin.from),
+      high: Number(bin.to),
+    };
+    held.set(bin.from, span);
+    known.set(key, span);
+    return span;
+  };
+  // Where the greatest value lies on an edge past the first, the cell before it holds it.
+  let last: Span | undefined;
+  if (column.baseType !== "integer") {
+    const edge = binOf(greatest, binning).from;
+    if (
+      edge === digitsOf(greatest) &&
+      compareDigits(binOf(valueAt(least), binning).from, edge) < 0
+    ) {
+      const before = difference(edge, digitsOf(width / 2) ?? "0");
+      last = spanOf(typeof greatest === "string" ? before : Number(before), true);
+    }
+  }
+  for (const row of rows) {
+    const value = valueAt(row);
+    spans[row] = last !== undefined && value === greatest ? last : spanOf(value);
+  }
+  return ends(width);
 }
 
-/** Whether a column holds whole numbers, each its own double. */
-const isWhole = (column: VizColumn): boolean =>
-  column.baseType === "integer" && !carriedAsDigits(column);
-
-/** The width of about `count` cells from `least` to `most`: 1 or more for whole numbers, which lie on no edge between. */
-function widthOf(column: VizColumn, least: number, most: number, count: number): number {
-  // Divided first: the range of the largest doubles is no double.
-  const wanted = most / count - least / count;
-  const size = Math.max(Math.abs(least), Math.abs(most));
+/**
+ * The width of about `count` cells from the least value to the greatest: 1
+ * or more for whole numbers, which lie on no edge between, and never so
+ * narrow that two edges share a double, or that doubles are put in bins by
+ * edges that round together (`EXACT_BINS`).
+ */
+function widthOf(column: VizColumn, least: string, most: string, count: number): number {
+  const size = Math.max(Math.abs(Number(least)), Math.abs(Number(most)));
+  const wanted = ratio(difference(most, least), String(count));
   // One value alone: a cell a tenth of it wide.
-  let width = roundWidth(wanted > 0 ? wanted : size > 0 ? size / 10 : 1);
-  if (column.baseType === "integer") width = Math.max(1, width);
-  // Numbers too close for their size have no edges between them.
-  while (size + width === size) width *= 10;
-  return width;
+  const width = roundWidth(wanted > 0 ? wanted : size / 10 > 0 ? size / 10 : 1);
+  const finest =
+    column.baseType === "integer" ? Math.max(1, above(size) - size) : size / EXACT_BINS;
+  if (width >= finest) return width;
+  const power = Math.floor(Math.log10(finest));
+  for (const digit of [1, 2, 5]) {
+    const round = Number(`${digit}e${power}`);
+    if (round >= finest) return round;
+  }
+  return Number(`1e${power + 1}`);
 }
 
-/** The start of the cell a value is in. */
-export function startOf(cut: Cut, value: number): number {
-  if (cut.made) return value;
-  if (cut.closed !== undefined && value === cut.closed.to) return cut.closed.from;
-  return binStart(value, cut.binning);
-}
-
-/** The end of the cell that starts at `start`. */
-export const endOf = (cut: Cut, start: number): number => binEnd(start, cut.binning);
-
-/** A cell with rows in it: where it starts along each axis, and its rows of the table. */
+/** A cell with rows in it. */
 export interface Cell {
-  x: number;
-  y: number;
+  /** Its extent along each axis. */
+  x: Span;
+  y: Span;
+  /** Its rows of the table. */
   rows: number[];
+  /** Whether rows not drawn, for want of an amount to add, lie between its edges too. */
+  others: boolean;
 }
 
 /** The cells the kept rows are in, in the order rows first hold them. */
-export function cellsOf(
-  across: Cut,
-  up: Cut,
-  xs: ArrayLike<number>,
-  ys: ArrayLike<number>,
-  kept: Uint8Array,
-): Cell[] {
-  const columns = new Map<number, Map<number, Cell>>();
+export function cellsOf(across: Cut, up: Cut, kept: Uint8Array): Cell[] {
+  const columns = new Map<Span, Map<Span, Cell>>();
   const cells: Cell[] = [];
   for (let row = 0; row < kept.length; row++) {
-    if (!kept[row]) continue;
-    const x = startOf(across, xs[row] ?? 0);
-    const y = startOf(up, ys[row] ?? 0);
+    const x = across.spans[row];
+    const y = up.spans[row];
+    if (!kept[row] || x === undefined || y === undefined) continue;
     let column = columns.get(x);
     if (column === undefined) {
       column = new Map();
@@ -138,10 +219,15 @@ export function cellsOf(
     const cell = column.get(y);
     if (cell !== undefined) cell.rows.push(row);
     else {
-      const made = { x, y, rows: [row] };
+      const made = { x, y, rows: [row], others: false };
       column.set(y, made);
       cells.push(made);
     }
+  }
+  for (let row = 0; row < kept.length; row++) {
+    const [x, y] = [across.spans[row], up.spans[row]];
+    const cell = kept[row] || !x || !y ? undefined : columns.get(x)?.get(y);
+    if (cell !== undefined) cell.others = true;
   }
   return cells;
 }

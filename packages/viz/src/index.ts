@@ -165,6 +165,7 @@ export type {
 } from "./panel.ts";
 export {
   accepts,
+  acceptsColumn,
   apartKeys,
   columnPickers,
   holdersOf,

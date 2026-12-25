@@ -4,6 +4,7 @@ import {
   isDimension,
   isMeasure,
   isNumber,
+  isSummary,
   isTemporal,
   isTimeDimension,
   type VizColumn,
@@ -63,7 +64,7 @@ export function shapeOf(columns: readonly VizColumn[], stats: ResultStats): Shap
       (column) =>
         isNumber(column) && column.semanticType !== "key" && column.semanticType !== "foreign-key",
     ),
-    summary: columns.some((column) => column.kind === "aggregation" || column.kind === "breakout"),
+    summary: isSummary(columns),
     rows: stats.rowCount,
   };
 }

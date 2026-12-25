@@ -206,6 +206,7 @@ export interface BuildInput<S> {
  * | --- | --- |
  * | `missing` | Have no value where the drawing must place one: a time on a time axis, a number on a number axis, coordinates, a size, a part's amount. |
  * | `infinite` | Have an infinite number there. |
+ * | `too-large` | Have a number there past what a double, or the drawing, can place. |
  * | `negative` | Have a negative amount where only zero or more can be drawn (a slice, a rectangle of a treemap). |
  * | `not-positive` | Have zero or less where only more than zero can be drawn (a flow's width). |
  * | `no-place` | Have a latitude or a longitude that no place has: beyond 90° or 180° either way. |
@@ -227,6 +228,7 @@ export interface BuildInput<S> {
 export type DrawingIssueReason =
   | "missing"
   | "infinite"
+  | "too-large"
   | "negative"
   | "not-positive"
   | "no-place"

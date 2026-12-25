@@ -1,20 +1,16 @@
-import type { ResultSet } from "@novi/core";
+import type { ClickedValue, ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
 import {
   type ChartDrawing,
   clickedValues,
+  columnPickers,
   noticeTexts,
+  offeredColumns,
   resultStats,
   type StoredSettings,
 } from "../../src/index.ts";
-import {
-  cellsFor,
-  cutOf,
-  endOf,
-  roundWidth,
-  startOf,
-} from "../../src/visualizations/density/cells.ts";
+import { cellsFor, cutOf, roundWidth } from "../../src/visualizations/density/cells.ts";
 import { density } from "../../src/visualizations/density/definition.ts";
 import { levelsOf } from "../../src/visualizations/density/field.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
@@ -115,11 +111,11 @@ describe("cells cut from rows", () => {
     const at = said(drawing).findIndex((text) => text.startsWith("Items: 3"));
     expect(said(drawing)[at]).toBe("Items: 3 | Price: 8 – 10 | Rows: 2");
     expect(clicked(drawing, result, at)).toEqual([
-      { column: "items", from: 3, to: 4 },
+      { column: "items", value: 3 },
       { column: "price", from: 8, to: 10, closed: true },
     ]);
     expect(clicked(drawing, result, 0)).toEqual([
-      { column: "items", from: 1, to: 2 },
+      { column: "items", value: 1 },
       { column: "price", from: 0, to: 2 },
     ]);
   });
@@ -181,13 +177,16 @@ describe("cells cut from rows", () => {
 
 describe("a cut", () => {
   const PRICE = { name: "p", displayName: "P", baseType: "float", kind: "raw" } as const;
-  const cut = (values: number[], count: number, baseType: "float" | "integer" = "float") =>
-    cutOf(
+  const cut = (values: number[], count: number, baseType: "float" | "integer" = "float") => {
+    const kept = new Uint8Array(values.length).fill(1);
+    return cutOf(
       { ...PRICE, role: "measure", baseType },
+      (row) => values[row] ?? 0,
       values,
-      new Uint8Array(values.length).fill(1),
+      { kept, placed: kept },
       count,
     );
+  };
 
   it("is as many cells as the rows ask, 8 to 40", () => {
     expect([1, 100, 1000, 2000, 8000, 1e6].map(cellsFor)).toEqual([8, 9, 20, 25, 40, 40]);
@@ -204,27 +203,169 @@ describe("a cut", () => {
     for (const scale of [1e-6, 0.1, 1, 37, 1e9]) {
       const values = Array.from({ length: 200 }, () => (next() - 0.4) * scale);
       const own = cut(values, 17);
-      const { width } = own.binning;
-      for (const value of values) {
-        const start = startOf(own, value);
-        const end = endOf(own, start);
-        expect(start <= value && (value < end || value === own.high)).toBe(true);
-        expect(Math.abs(start / width - Math.round(start / width))).toBeLessThan(1e-6);
-        expect(start).toBeGreaterThanOrEqual(own.low);
-        expect(end).toBeLessThanOrEqual(own.high);
-      }
+      values.forEach((value, row) => {
+        const { from, to, low, high, closed } = own.spans[row] ?? {};
+        expect([Number(from), Number(to)]).toEqual([low, high]);
+        const inside = value < Number(to) || (closed === true && value === own.high);
+        expect(value >= Number(from) && inside).toBe(true);
+        const edge = Number(from) / own.width;
+        expect(Math.abs(edge - Math.round(edge))).toBeLessThan(1e-6);
+        expect(low).toBeGreaterThanOrEqual(own.low);
+        expect(high).toBeLessThanOrEqual(own.high);
+      });
     }
   });
 
   it("gives whole numbers cells no narrower than one, the last its own", () => {
     const own = cut([1, 2, 3, 4, 5], 30, "integer");
-    expect(own).toMatchObject({ binning: { width: 1 }, closed: undefined, low: 1, high: 6 });
+    expect(own).toMatchObject({ width: 1, low: 1, high: 6 });
+    expect(own.spans.map((span) => [span?.from, span?.closed])).toEqual(
+      ["1", "2", "3", "4", "5"].map((from) => [from, false]),
+    );
   });
 
-  it("ends numbers of the largest size in finite cells", () => {
-    const own = cut([-1.7e308, 1.7e308], 20);
-    expect(Number.isFinite(own.binning.width)).toBe(true);
-    expect(own.binning.width).toBeGreaterThan(0);
+  it("is never finer than the doubles there can tell apart", () => {
+    const own = cut([1e9, 1e9 + 2 ** -22], 20);
+    expect(own.spans.every((span) => span && span.low < span.high)).toBe(true);
+    expect(new Set(own.spans).size).toBeLessThanOrEqual(2);
+    expect(own.width).toBeGreaterThan(1e9 / 2 ** 50);
+  });
+});
+
+describe("whole numbers past what a double holds", () => {
+  /** Rows of an exact whole number and an amount, the number given as its digits. */
+  const large = (
+    rows: readonly (readonly [string | null, number | null])[],
+    binning?: { width: number; origin: number },
+  ): ResultSet =>
+    fixtures.makeResult(
+      [
+        {
+          name: "large",
+          displayName: "Large",
+          baseType: "integer",
+          encoding: "string",
+          ...(binning === undefined
+            ? { kind: "raw", role: "measure" }
+            : { kind: "breakout", role: "dimension", binning }),
+        },
+        {
+          name: "price",
+          displayName: "Price",
+          baseType: "float",
+          ...(binning === undefined
+            ? { kind: "raw", role: "measure" }
+            : { kind: "breakout", role: "dimension", binning: { width: 2, origin: 0 } }),
+        },
+        ...(binning === undefined
+          ? []
+          : [
+              {
+                name: "count",
+                displayName: "Count",
+                baseType: "integer",
+                kind: "aggregation",
+                additive: true,
+              } as const,
+            ]),
+      ],
+      rows.map((row) => (binning === undefined ? [...row] : [...row, 1])),
+    );
+
+  /** Whether digits lie from one edge up to the other, and at it where the cell is closed. */
+  const between = (digits: string, clicked: ClickedValue): boolean => {
+    if ("value" in clicked) return String(clicked.value) === digits;
+    const [value, from, to] = [digits, clicked.from, clicked.to].map((one) => BigInt(one));
+    if (value === undefined || from === undefined || to === undefined) return false;
+    return value >= from && (value < to || (clicked.closed === true && value === to));
+  };
+
+  it("lie in the cell that says so, whose click holds them and no others", async () => {
+    const texts = ["980", "999", "1050", "1040", "995"].map((end) =>
+      (9007199254740000n + BigInt(end)).toString(),
+    );
+    const result = large(texts.map((text, row) => [text, row < 2 ? 1 : 4]));
+    const { drawn, drawing } = await chart(result, { x: "large", y: "price" });
+    expect(noticeTexts(drawn.notices)).toEqual([]);
+    const members = drawing.marks.cells?.members ?? [];
+    expect(members.flat().sort()).toEqual([0, 1, 2, 3, 4]);
+    const spans = members.map((_, cell) => clicked(drawing, result, cell)[0] as ClickedValue);
+    texts.forEach((text, row) => {
+      const holding = spans.flatMap((span, cell) => (between(text, span) ? [cell] : []));
+      const own = members.findIndex((rows) => rows.includes(row));
+      expect(holding, text).toContain(own);
+      // Another cell that holds it stands elsewhere up the chart.
+      const span = JSON.stringify(spans[own]);
+      expect(new Set(holding.map((cell) => JSON.stringify(spans[cell])))).toEqual(new Set([span]));
+    });
+    expect(said(drawing)).toContain(
+      "Large: 9,007,199,254,740,990 – 9,007,199,254,741,000 | Price: 1 – 1.5 | Rows: 1",
+    );
+  });
+
+  it("are each drawn where the query put them in bins of one", async () => {
+    const texts = ["9007199254740980", "9007199254740993", "9007199254740994", "9007199254741050"];
+    const result = large(
+      texts.map((text, row) => [text, row * 2]),
+      { width: 1, origin: 0 },
+    );
+    const { drawn, drawing } = await chart(result);
+    expect(noticeTexts(drawn.notices)).toEqual([]);
+    expect(said(drawing)).toEqual([
+      "Large: 9,007,199,254,740,980 | Price: 0 – 2 | Count: 1",
+      "Large: 9,007,199,254,740,993 | Price: 2 – 4 | Count: 1",
+      "Large: 9,007,199,254,740,994 | Price: 4 – 6 | Count: 1",
+      "Large: 9,007,199,254,741,050 | Price: 6 – 8 | Count: 1",
+    ]);
+    expect(clicked(drawing, result, 1)[0]).toEqual({
+      column: "large",
+      from: "9007199254740993",
+      to: 9007199254740994,
+    });
+  });
+
+  it("leave small ones in the same column in cells of their own", async () => {
+    const result = large([
+      ["1", 0],
+      ["2", 0],
+      ["3", 0],
+      ["4", 0],
+      ["9007199254740993", null],
+    ]);
+    const { drawn, drawing } = await chart(result, { x: "large", y: "price" });
+    expect(said(drawing)).toEqual(
+      ["1", "2", "3", "4"].map((one) => `Large: ${one} | Price: 0 – 1 | Rows: 1`),
+    );
+    expect(noticeTexts(drawn.notices)).toEqual(["1 row has no Price and is not shown."]);
+  });
+
+  it("are said to be too large where no double is near them, never missing", async () => {
+    const result = large([
+      ["1", 0],
+      ["2", 1],
+      ["3", 2],
+      [`1${"0".repeat(309)}`, 3],
+    ]);
+    const { drawn } = await chart(result, { x: "large", y: "price" });
+    expect(noticeTexts(drawn.notices)).toEqual([
+      "1 row has a Large too large to draw and is not shown.",
+    ]);
+  });
+});
+
+describe("the largest numbers a double holds", () => {
+  it("are said to be too large to draw, and squeeze no other into one cell", async () => {
+    const result = pairs([
+      [1, 0],
+      [2, 1],
+      [3, 2],
+      [4, Number.MAX_VALUE],
+    ]);
+    const { drawn, drawing } = await chart(result, { x: "items", y: "price" });
+    expect(noticeTexts(drawn.notices)).toEqual([
+      "1 row has a Price too large to draw and is not shown.",
+    ]);
+    expect(drawing.marks.cells?.members).toEqual([[0], [1], [2]]);
   });
 });
 
@@ -241,11 +382,167 @@ describe("cells of bins the query made", () => {
     expect(clicked(drawing, result, 0)).toEqual([
       { column: "total_bins", from: 0, to: 20 },
       { column: "discount_bins", from: 0, to: 4 },
+      { column: "count", value: (result.data[2] as number[])[0] },
     ]);
   });
 
   it("are drawn automatically, for any number of rows behind them", () => {
     expect(registry.automatic(result.columns, resultStats(result))).toBe("density");
+  });
+});
+
+/** Two numbers in bins of two, with more columns and their rows. */
+const inBins = (
+  columns: readonly fixtures.ColumnSpec[],
+  rows: readonly (readonly (string | number | null)[])[],
+  binning = { width: 2, origin: 0 },
+): ResultSet =>
+  fixtures.makeResult(
+    [
+      { name: "x", displayName: "X", baseType: "float", binning },
+      { name: "y", displayName: "Y", baseType: "float", binning },
+      ...columns,
+    ],
+    rows,
+  );
+
+const COUNT: fixtures.ColumnSpec = {
+  name: "count",
+  displayName: "Count",
+  baseType: "integer",
+  kind: "aggregation",
+  additive: true,
+};
+const TEAM: fixtures.ColumnSpec = { name: "team", displayName: "Team", baseType: "string" };
+
+describe("what an axis takes", () => {
+  const automatic = (result: ResultSet) => registry.automatic(result.columns, resultStats(result));
+  const fits = (result: ResultSet) => density.suitability(result.columns, resultStats(result)).fits;
+
+  it("is a number the query put in bins where it summarized, never what it worked out", async () => {
+    const result = inBins(
+      [COUNT],
+      [
+        [0, 0, 2],
+        [0, 4, 1],
+        [2, 4, 1],
+      ],
+    );
+    await expect(draw("density", result, { x: "x", y: "count" })).rejects.toThrow(
+      "Y axis: Count can no longer be used there.",
+    );
+    const chosen = await draw("density", result);
+    expect(chosen.settings).toMatchObject({ x: "x", y: "y", value: "count" });
+    const picker = columnPickers((await registry.load("density")).panel).find(
+      ({ key }) => key === "y",
+    );
+    if (picker === undefined) throw new Error("no picker");
+    const offered = offeredColumns(picker, {
+      panel: (await registry.load("density")).panel,
+      columns: result.columns,
+      stats: resultStats(result),
+      stored: {},
+      resolved: (key) => (chosen.settings as Record<string, unknown>)[key],
+    });
+    expect(offered.map(({ name }) => name)).toEqual(["x", "y"]);
+  });
+
+  it("is no key, so a key in bins beside one other number is no density", () => {
+    const [x, y, count] = inBins([COUNT], []).columns;
+    if (!x || !y || !count) throw new Error("no columns");
+    const result = {
+      ...inBins(
+        [COUNT],
+        [
+          [0, 0, 1],
+          [2, 0, 1],
+          [2, 4, 1],
+          [4, 4, 1],
+        ],
+      ),
+      columns: [{ ...x, semanticType: "key" }, y, count],
+    } as ResultSet;
+    expect(fits(result)).toBe(false);
+    expect(automatic(result)).not.toBe("density");
+  });
+
+  it("leaves bins so far apart that none could be seen to the table", () => {
+    const result = (step: number) =>
+      inBins(
+        [COUNT],
+        [
+          [0, 0, 1],
+          [step, 1, 9],
+          [2 * step, 2, 3],
+        ],
+        { width: 1, origin: 0 },
+      );
+    expect(automatic(result(5000))).toBe("table");
+    expect(automatic(result(20))).toBe("density");
+  });
+});
+
+describe("a cell's click", () => {
+  it("carries the measure of the one summary row it is, whose condition says its rows", async () => {
+    const result = inBins(
+      [COUNT],
+      [
+        [0, 0, 1],
+        [0, 4, 3],
+      ],
+    );
+    for (const shape of ["squares", "contours"]) {
+      const { drawing } = await chart(result, { shape });
+      expect(clicked(drawing, result, 1)).toEqual([
+        { column: "x", from: 0, to: 2 },
+        { column: "y", from: 4, to: 6 },
+        { column: "count", value: 3 },
+      ]);
+    }
+  });
+
+  it("opens nothing for several summary rows, whose groups it cannot name", async () => {
+    const result = inBins(
+      [TEAM, COUNT],
+      [
+        [0, 0, "A", 1],
+        [0, 0, "B", 2],
+        [0, 4, "A", 3],
+      ],
+    );
+    const { drawing } = await chart(result);
+    expect(said(drawing)).toEqual([
+      "X: 0 – 2 | Y: 0 – 2 | Count: 3",
+      "X: 0 – 2 | Y: 4 – 6 | Count: 3",
+    ]);
+    expect(clicked(drawing, result, 0)).toEqual([]);
+    // What the click must open, once a click can name groups: rows of A and B between these edges.
+    expect(clicked(drawing, result, 1)).toEqual([
+      { column: "x", from: 0, to: 2 },
+      { column: "y", from: 4, to: 6 },
+      { column: "team", value: "A" },
+      { column: "count", value: 3 },
+    ]);
+  });
+
+  it("holds only rows it adds up, where others lie between its edges without an amount", async () => {
+    const result = pairs([
+      [1, 0, 2],
+      [1, 0, 5],
+      [1, 0, null],
+      [1, 0, -4],
+      [2, 9, 1],
+    ]);
+    const { drawing } = await chart(result, { x: "items", y: "price", value: "sales" });
+    expect(clicked(drawing, result, 0)).toEqual([
+      { column: "items", value: 1 },
+      { column: "price", from: 0, to: 2 },
+      { column: "sales", from: 2, to: 5, closed: true },
+    ]);
+    expect(clicked(drawing, result, 1)).toEqual([
+      { column: "items", value: 2 },
+      { column: "price", from: 8, to: 10 },
+    ]);
   });
 });
 
@@ -295,19 +592,46 @@ describe("contours", () => {
       apart = Math.max(apart, Math.abs(expected - (drawn.value[at] ?? 0)));
     }
     expect(apart).toBeLessThan(0.005 * most);
-    // Spread, not lost: the surface over all its places holds every row.
-    const along = [...new Set(drawn.x)].length;
-    const up = [...new Set(drawn.y)].length;
+    expect(heldUnder(drawn, (highX - lowX) / width, (highY - lowY) / height)).toBeCloseTo(400, 6);
+  });
+
+  /** How many rows lie under a surface over so many cells across and up: its volume. */
+  function heldUnder(
+    { x, y, value }: { x: ArrayLike<number>; y: ArrayLike<number>; value: ArrayLike<number> },
+    cellsAcross: number,
+    cellsHigh: number,
+  ): number {
+    const along = new Set(Array.from(x)).size;
+    const up = new Set(Array.from(y)).size;
     let held = 0;
-    for (let at = 0; at < drawn.value.length; at++) {
+    for (let at = 0; at < value.length; at++) {
       const column = at % along;
       const row = Math.floor(at / along);
       // Places at the edges stand for half a step each way.
       const part = (column % (along - 1) === 0 ? 0.5 : 1) * (row % (up - 1) === 0 ? 0.5 : 1);
-      held += (drawn.value[at] ?? 0) * part;
+      held += (value[at] ?? 0) * part;
     }
-    const share = ((highX - lowX) / (along - 1) / width) * ((highY - lowY) / (up - 1) / height);
-    expect(held * share).toBeCloseTo(400, 0);
+    return held * (cellsAcross / (along - 1)) * (cellsHigh / (up - 1));
+  }
+
+  it.each([
+    ["one cell", Array.from({ length: 3 }, () => [4, 2.5] as const)],
+    ["a strip a cell wide", Array.from({ length: 9 }, (_, at) => [4, at] as const)],
+    [
+      "a corner, with another far off",
+      [...Array.from({ length: 20 }, () => [1, 0] as const), [9, 40] as const],
+    ],
+  ])("hold every row of %s", async (_, rows) => {
+    const result = pairs(rows);
+    const { drawing } = await chart(result, { x: "items", y: "price", shape: "contours" });
+    const drawn = surface(drawing);
+    const reach = (values: ArrayLike<number>) =>
+      Math.max(...Array.from(values)) - Math.min(...Array.from(values));
+    // The whole numbers' cells are one wide; the prices' are as a click on one says.
+    const [, price] = clicked(drawing, result, 0);
+    if (price === undefined || !("from" in price)) throw new Error("no range of prices");
+    const high = Number(price.to) - Number(price.from);
+    expect(heldUnder(drawn, reach(drawn.x), reach(drawn.y) / high)).toBeCloseTo(rows.length, 6);
   });
 
   it("stand over every cell, which are what is pointed at and clicked", async () => {
@@ -344,13 +668,100 @@ function steps(values: ArrayLike<number>): number[] {
 }
 
 describe("hexagons", () => {
+  /** The rows of each hexagon Herceg drew, and what its tooltip says. */
+  const drawnIn = (drawing: ChartDrawing) => {
+    const { listed, titles = [] } = reported(drawing, { width: 640, height: 360 });
+    return { rows: (listed?.items ?? []).map((item) => [...item.rows]), titles };
+  };
+
   it("hold every row once, and name none of them when clicked", async () => {
     const result = fixtures.rawOrders(600);
     const { drawing } = await chart(result, { x: "total", y: "discount", shape: "hexagons" });
-    const { listed } = reported(drawing, { width: 640, height: 360 });
-    const rows = (listed?.items ?? []).flatMap((item) => [...item.rows]);
+    const rows = drawnIn(drawing).rows.flat();
     expect(rows.sort((a, b) => a - b)).toEqual(Array.from({ length: 600 }, (_, row) => row));
     expect(clicked(drawing, result, 0)).toEqual([]);
+  });
+
+  it("add up their rows' amounts to the last digit, and say so where Herceg writes them rounded", async () => {
+    const amounts = ["9007199254740993", "2", "9007199254740993", "0.25"];
+    const result = fixtures.makeResult(
+      [
+        { name: "x", displayName: "X", baseType: "float", kind: "raw", role: "measure" },
+        { name: "y", displayName: "Y", baseType: "float", kind: "raw", role: "measure" },
+        {
+          name: "sales",
+          displayName: "Sales",
+          baseType: "decimal",
+          kind: "raw",
+          role: "measure",
+          encoding: "string",
+        },
+      ],
+      amounts.map((amount, row) => [row < 2 ? 0 : 8, row < 2 ? 0 : 4, amount]),
+    );
+    const { drawn, drawing } = await chart(result, {
+      shape: "hexagons",
+      x: "x",
+      y: "y",
+      value: "sales",
+    });
+    const { rows, titles } = drawnIn(drawing);
+    expect(rows).toEqual([
+      [0, 1],
+      [2, 3],
+    ]);
+    // The doubles nearest the sums, not the sum of the doubles nearest the amounts.
+    expect(titles[0]).toMatch(/9,007,199,254,740,996 from 2 rows$/);
+    expect(titles[1]).toMatch(/9,007,199,254,740,994 from 2 rows$/);
+    expect(noticeTexts(drawn.notices)).toEqual([
+      "Some Sales labels and totals are approximate. From the original values: X 0, Y 0: 9,007,199,254,740,995, X 8, Y 4: 9,007,199,254,740,993.25.",
+    ]);
+  });
+
+  it.each([
+    ["spread", (next: () => number) => [next() * 100, next() * 7]],
+    [
+      "on whole numbers, which lie between hexagons",
+      (next: () => number) => [Math.floor(next() * 40), Math.floor(next() * 12)],
+    ],
+    ["in one line", (next: () => number) => [3, next()]],
+    ["at one place", () => [3, 0]],
+    [
+      "of large numbers near one another",
+      (next: () => number) => [
+        9007199254740900 + Math.floor(next() * 40) * 2,
+        Math.floor(next() * 9),
+      ],
+    ],
+  ] as const)("hold the rows Herceg puts in them, %s", async (_, make) => {
+    const next = fixtures.random(11);
+    const result = pairs(
+      Array.from({ length: 400 }, () => {
+        const [items = 0, price = 0] = make(next);
+        return [items, price, Math.floor(next() * 50)];
+      }),
+    );
+    const settings = { x: "items", y: "price", value: "sales", shape: "hexagons" };
+    const { drawing } = await chart(result, settings);
+    const sales = result.data[2] as number[];
+    const { rows, titles } = drawnIn(drawing);
+    expect(rows.flat()).toHaveLength(400);
+    // Added up apart, from the rows Herceg says each holds.
+    const sums = rows.map((held) => held.reduce((sum, row) => sum + (sales[row] ?? 0), 0));
+    const told = titles.map((title) =>
+      Number(/([\d,.]+) from/.exec(title)?.[1]?.replace(/,/g, "")),
+    );
+    expect(told.sort((a, b) => a - b)).toEqual(sums.sort((a, b) => a - b));
+  });
+
+  it("say in the panel that a click on one opens nothing", async () => {
+    const result = fixtures.rawOrders(100);
+    const settings = { x: "total", y: "discount" };
+    const help = async (shape: string, truncated = false) =>
+      (await chart({ ...result, truncated }, { ...settings, shape })).drawing.settingHelp?.shape;
+    expect(await help("squares")).toBeUndefined();
+    expect(await help("hexagons")).toBe("A click on a hexagon opens nothing.");
+    expect(await help("squares", true)).toMatch(/count rows by bins of both numbers/);
   });
 });
 

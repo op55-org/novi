@@ -241,6 +241,21 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
+    source: "{count} rows have a {column} too large to draw and are not shown.",
+    where: "beside",
+    type: "pie",
+    // A number of four hundred digits, which no double is near.
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, { ...COUNT, encoding: "string" }],
+        [
+          ["A", "3"],
+          ["B", "9".repeat(400)],
+        ],
+      ),
+    settings: {},
+  },
+  {
     source: "{count} rows have a negative {column} and are not shown.",
     where: "beside",
     type: "pie",

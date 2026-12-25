@@ -1,5 +1,5 @@
 import type { ColumnData, ResultColumn, ResultSet } from "@novi/core";
-import { typeFamily } from "@novi/core";
+import { type Binning, binEnd, binStart, exactBin, typeFamily } from "@novi/core";
 import type { FieldRule, ValueMapping } from "herceg/fields";
 
 /**
@@ -114,6 +114,32 @@ export function clickedNumber(value: number, digits: string | null | undefined):
   return Math.abs(value) > Number.MAX_SAFE_INTEGER || digitsOf(value) !== digits ? digits : value;
 }
 
+/**
+ * Digits as a click or a filter takes them: a number where a double holds
+ * them, else the digits.
+ */
+export function numberOf(digits: string): number | string {
+  const value = Number(digits);
+  return digitsOf(value) === digits ? value : digits;
+}
+
+/**
+ * The bin a number is in, by its edges' digits: a number given as digits is
+ * cut exactly (`exactBin`), a double among the doubles, as the query's own
+ * bins of doubles are (`binStart`).
+ */
+export function binOf(value: number | string, binning: Binning): { from: string; to: string } {
+  const bin =
+    typeof value === "string"
+      ? exactBin(value, binning)
+      : { start: binStart(value, binning), end: binEnd(value, binning) };
+  const [from, to] = [digitsOf(bin?.start), digitsOf(bin?.end)];
+  if (from === undefined || to === undefined) {
+    throw new RangeError("A bin needs a number, and edges a double can hold.");
+  }
+  return { from, to };
+}
+
 const made = new WeakMap<object, ExactColumn>();
 
 /** The doubles and digits of a column carried as digits (`carriedAsDigits`), made once per column's data. */
@@ -192,6 +218,11 @@ export function sumDigits(texts: Iterable<string>): string {
     }
     total += units(text, scale);
   }
+  return pointed(total, scale);
+}
+
+/** Integer units as the canonical decimal they are at `scale` places. */
+function pointed(total: bigint, scale: number): string {
   if (!scale) return String(total);
   const digits = (total < 0n ? -total : total).toString().padStart(scale + 1, "0");
   const fraction = digits.slice(-scale).replace(/0+$/, "");
@@ -201,6 +232,29 @@ export function sumDigits(texts: Iterable<string>): string {
 /** Exact difference of canonical decimals. */
 export function difference(a: string, b: string): string {
   return sumDigits([a, b.startsWith("-") ? b.slice(1) : "-" + b]);
+}
+
+/**
+ * The first quartile, the median, and the third of canonical numbers in
+ * their order: where a quarter of the way falls between two of them, as far
+ * between their values (the usual rule, and Herceg's). Undefined for none.
+ */
+export function quartilesOf(sorted: readonly string[]): [string, string, string] | undefined {
+  if (sorted.length === 0) return undefined;
+  const at = (quarter: number): string => {
+    const steps = (sorted.length - 1) * quarter;
+    const below = sorted[Math.floor(steps / 4)] ?? "0";
+    const over = sorted[Math.floor(steps / 4) + 1] ?? below;
+    const past = steps % 4;
+    // A quarter of a number is it times 25 with the point moved two places.
+    const four = sumDigits([
+      ...Array.from({ length: 4 - past }, () => below),
+      ...Array.from({ length: past }, () => over),
+    ]);
+    const scale = places(four);
+    return pointed(units(four, scale) * 25n, scale + 2);
+  };
+  return [at(1), at(2), at(3)];
 }
 
 /** Whether the share of a positive whole is below a setting, before any rounding. */
