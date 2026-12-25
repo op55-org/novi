@@ -12,6 +12,7 @@ import {
   zonedToEpoch,
 } from "@novi/core";
 import { binaryText, isOversize, valueBytes } from "./batch-bytes.ts";
+import { plainDecimal } from "./keep.ts";
 import type { RunRoom } from "./room.ts";
 import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
@@ -28,8 +29,9 @@ export interface CollectOptions {
   /**
    * Stop before the values would pass this many bytes, and mark the result
    * truncated. Bytes of the result as sent, each value counted in full as
-   * JSON in UTF-8 (`valueBytes`); what is held in memory meanwhile is at
-   * most about twice that.
+   * JSON in UTF-8 (`valueBytes`, and `Builder.grow` for one written longer
+   * than it was handed over); what is held in memory meanwhile is at most
+   * about twice that.
    */
   maxBytes: number;
   /** The report time zone: dates become its midnights, and truncated buckets are read on its clock. */
@@ -78,10 +80,16 @@ export interface CollectedColumn {
    */
   lossy?: true;
   /**
-   * Set when a value that is not finite became null: a number that is not one or is infinite, an
-   * engine's infinite date, and a date or time outside the epoch milliseconds a result holds.
+   * Set when a value that is not finite became null: a number that is not one, is infinite, or is
+   * past the largest double, an engine's infinite date, and a date or time outside the epoch
+   * milliseconds a result holds.
    */
   nonFinite?: true;
+  /**
+   * Set where the kind was read from the values (`RunColumn.inferFromValues`):
+   * how many there were, missing ones aside. From none, `baseType` says nothing.
+   */
+  inferredFrom?: number;
 }
 
 /** The columnar parts of a result, ready for a `ResultSet`. */
@@ -153,7 +161,8 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
         for (let c = 0; c < builders.length; c++) {
           const value = row[c] ?? null;
           if (isOversize(value)) oversize = true;
-          rowBytes += valueBytes(value);
+          const size = valueBytes(value);
+          rowBytes += size + (builders[c]?.grow?.(value, size) ?? 0);
         }
         if (oversize || bytes + batchBytes + rowBytes > options.maxBytes) {
           ends = true;
@@ -201,6 +210,12 @@ interface Zones {
 }
 
 interface Builder {
+  /**
+   * The bytes `value` brings to the column as it goes out beyond the `counted` ones it was
+   * handed over as (`valueBytes`), for a column that may write its values longer. Called once
+   * for each value, in the rows' order, before its row is added; no row follows one not added.
+   */
+  grow?(value: DriverValue, counted: number): number;
   add(value: DriverValue): void;
   finish(rowCount: number): CollectedColumn;
 }
@@ -260,6 +275,7 @@ class InferredBuilder implements Builder {
   #numbers: (number | null)[] = [];
   #text: TextBuilder | undefined;
   #nonFinite = false;
+  #present = 0;
 
   constructor(head: Head, maxRows: number) {
     this.#head = head;
@@ -272,6 +288,7 @@ class InferredBuilder implements Builder {
       else this.#numbers.push(null);
       return;
     }
+    this.#present++;
     const wide = typeof value === "bigint" && (value > EXACT_LIMIT_BIG || value < -EXACT_LIMIT_BIG);
     const kind = valueKind(value);
     if (this.#kind === null) this.#kind = kind;
@@ -297,7 +314,8 @@ class InferredBuilder implements Builder {
 
   finish(rowCount: number): CollectedColumn {
     this.#head.baseType = this.#kind ?? "unknown";
-    if (this.#text) return this.#text.finish(rowCount);
+    const inferredFrom = this.#present;
+    if (this.#text) return { ...this.#text.finish(rowCount), inferredFrom };
     if (this.#nonFinite) {
       for (const [index, n] of this.#numbers.entries())
         if (!Number.isFinite(n)) this.#numbers[index] = null;
@@ -306,6 +324,7 @@ class InferredBuilder implements Builder {
       ...this.#head,
       encoding: this.#kind ? "f64" : "string",
       data: this.#numbers,
+      inferredFrom,
       ...flags(false, this.#nonFinite),
     };
   }
@@ -325,71 +344,55 @@ class IntegerBuilder implements Builder {
   #lossy = false;
   #nonFinite = false;
   #head: Head;
+  /** Whether one of the values counted (`grow`) makes the column digits. */
+  #countedDigits = false;
+  /** What the values counted before that one would grow by as digits. */
+  #growth = 0;
 
   constructor(head: Head) {
     this.#head = head;
   }
 
+  /**
+   * A double can take hundreds of digits (`1e308`, `1e-300`), which count
+   * once the column is digits: those before the value that makes it so
+   * count with it.
+   */
+  grow(value: DriverValue, counted: number): number {
+    const read = value === null ? null : readWhole(value);
+    // A whole number handed over as one is counted as no less than its digits.
+    const growth =
+      typeof value !== "string" && Number.isInteger(read)
+        ? 0
+        : Math.max(0, valueBytes(digitsOf(read)) - counted);
+    if (this.#countedDigits) return growth;
+    this.#growth += growth;
+    if (typeof read !== "string") return 0;
+    this.#countedDigits = true;
+    return this.#growth;
+  }
+
   add(value: DriverValue): void {
-    const [number, digits] = this.#read(value);
-    this.#push(number, digits);
-  }
-
-  /** The value as a double when it fits one, else as digits; both null when missing or unreadable. */
-  #read(value: DriverValue): [number | null, string | null] {
-    if (value === null) return [null, null];
-    if (typeof value === "bigint") {
-      if (value <= EXACT_LIMIT_BIG && value >= -EXACT_LIMIT_BIG) return [Number(value), null];
-      return [null, value.toString()];
-    }
-    if (typeof value === "number") {
-      if (!Number.isFinite(value)) {
-        this.#nonFinite = true;
-        return [null, null];
-      }
-      if (Math.abs(value) <= EXACT_LIMIT) return [value, null];
+    let read = value === null ? null : readWhole(value);
+    if (read === null) {
+      if (value !== null) this.#lossy = true;
+    } else if (typeof read === "string") {
       // Past 2^53 a double may already have lost digits on its way here.
-      this.#lossy = true;
-      return [null, Number.isInteger(value) ? BigInt(value).toString() : String(value)];
+      if (typeof value === "number") this.#lossy = true;
+    } else if (!Number.isFinite(read)) {
+      this.#nonFinite = true;
+      read = null;
     }
-    if (typeof value === "boolean") return [value ? 1 : 0, null];
-    if (typeof value === "string") {
-      const text = numberText(value) ?? "";
-      if (INTEGER_TEXT.test(text)) {
-        const big = BigInt(text);
-        if (big <= EXACT_LIMIT_BIG && big >= -EXACT_LIMIT_BIG) return [Number(big), null];
-        return [null, big.toString()];
-      }
-      if (NUMBER_TEXT.test(text)) return [Number(text), null];
-      if (NON_FINITE_TEXT.test(text)) {
-        this.#nonFinite = true;
-        return [null, null];
-      }
-    }
-    this.#lossy = true;
-    return [null, null];
+    this.#push(read);
   }
 
-  /** Adds a value: `number` when it fits a double, else `digits`. */
-  #push(number: number | null, digits: string | null): void {
-    if (digits !== null && this.#digits === null) {
-      this.#digits = (this.#numbers ?? []).map((n) =>
-        n === null ? null : Number.isInteger(n) ? BigInt(n).toString() : String(n),
-      );
+  #push(value: number | string | null): void {
+    if (typeof value === "string" && this.#digits === null) {
+      this.#digits = (this.#numbers ?? []).map(digitsOf);
       this.#numbers = null;
     }
-    if (this.#digits !== null) {
-      this.#digits.push(
-        digits ??
-          (number === null
-            ? null
-            : Number.isInteger(number)
-              ? BigInt(number).toString()
-              : String(number)),
-      );
-    } else {
-      this.#numbers?.push(number);
-    }
+    if (this.#digits !== null) this.#digits.push(digitsOf(value));
+    else if (typeof value !== "string") this.#numbers?.push(value);
   }
 
   finish(): CollectedColumn {
@@ -408,6 +411,56 @@ class IntegerBuilder implements Builder {
       ...flags(this.#lossy, this.#nonFinite),
     };
   }
+}
+
+/**
+ * A value of an integer column: a double, or the digits of a whole number
+ * past 2^53. One that is not finite stands for a number no double holds
+ * and for what an engine writes as not a number; null for a value that
+ * cannot be read as a number.
+ */
+function readWhole(value: Exclude<DriverValue, null>): number | string | null {
+  if (typeof value === "bigint") return wholeOf(value);
+  if (typeof value === "number") {
+    return Math.abs(value) <= EXACT_LIMIT || !Number.isFinite(value)
+      ? value
+      : BigInt(value).toString();
+  }
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value !== "string") return null;
+  const text = numberText(value);
+  if (text === null) return namesPastRange(value) ? Number.POSITIVE_INFINITY : null;
+  if (INTEGER_TEXT.test(text)) return wholeOf(BigInt(text));
+  // With a point or an exponent it is a double as written, past 2^53 too.
+  if (NUMBER_TEXT.test(text)) return Number(text);
+  return NON_FINITE_TEXT.test(text) ? Number.NaN : null;
+}
+
+/** A whole number as a double up to 2^53, and as its digits past it; past the largest double, infinite. */
+function wholeOf(value: bigint): number | string {
+  const number = Number(value);
+  if (value <= EXACT_LIMIT_BIG && value >= -EXACT_LIMIT_BIG) return number;
+  return Number.isFinite(number) ? value.toString() : number;
+}
+
+/**
+ * A value of an integer column as the digits a column of them holds:
+ * without an exponent, which nothing that reads such a column takes.
+ */
+function digitsOf(value: number | string | null): string | null {
+  if (typeof value !== "number") return value;
+  if (Number.isInteger(value)) return BigInt(value).toString();
+  return plainDecimal(String(value)) ?? null;
+}
+
+/**
+ * Whether text too long to be read (`numberText`) names a number past the
+ * largest double: PostgreSQL writes each of the thousand digits of `1e999`.
+ * Takes time in proportion to the text's length, as counting its bytes does.
+ */
+function namesPastRange(value: string): boolean {
+  const text = value.trim();
+  return NUMBER_TEXT.test(text) && !Number.isFinite(Number(text));
 }
 
 /** A float or decimal column, as doubles; `lossy` when a decimal had more digits than a double holds. */
@@ -434,13 +487,16 @@ class NumberBuilder implements Builder {
     } else if (typeof value === "bigint") {
       number = Number(value);
       if (value > EXACT_LIMIT_BIG || value < -EXACT_LIMIT_BIG) {
-        if (BigInt(number) !== value) this.#lossy = true;
+        // Past the largest double it is an infinity, which `BigInt` refuses.
+        if (Number.isFinite(number) && BigInt(number) !== value) this.#lossy = true;
       }
     } else if (typeof value === "boolean") {
       number = value ? 1 : 0;
     } else if (typeof value === "string") {
-      const text = numberText(value) ?? "";
-      if (NUMBER_TEXT.test(text)) {
+      const text = numberText(value);
+      if (text === null) {
+        if (namesPastRange(value)) number = Number.POSITIVE_INFINITY;
+      } else if (NUMBER_TEXT.test(text)) {
         number = Number(text);
         if (this.#decimal || INTEGER_TEXT.test(text)) {
           if (Number.isFinite(number) && losesDigits(text, number)) this.#lossy = true;

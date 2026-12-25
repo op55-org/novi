@@ -716,6 +716,31 @@ describe("a full read of items of several shapes", () => {
     },
   );
 
+  it(
+    "splits by the values as they are stored, a leading U+FEFF and all",
+    SEVERAL_COPIES,
+    async () => {
+      feed.declare({ ...THINGS, splitBy: "kind" }, "full");
+      feed.pageSize = 10;
+      feed.put(
+        "things",
+        { pk: "a", kind: "cat", lives: 9 },
+        { pk: "b", kind: "\uFEFFcat", colour: "red" },
+        { pk: "c", kind: "cat", lives: 7 },
+      );
+      expect(await pass()).toMatchObject({ finished: true });
+      const tables = published?.declaration.tables ?? [];
+      expect(
+        tables.map((table) => [table.name, table.columns.map((column) => column.name)]),
+      ).toEqual([
+        ["things cat", ["pk", "lives"]],
+        ["things cat (2)", ["pk", "colour"]],
+      ]);
+      expect(await query('SELECT pk FROM "things cat" ORDER BY pk')).toEqual([["a"], ["c"]]);
+      expect(await query('SELECT pk FROM "things cat (2)"')).toEqual([["b"]]);
+    },
+  );
+
   it("keeps a split table's parts from one pass to the next, and goes on with its read", async () => {
     feed.declare({ ...THINGS, splitBy: "kind" }, "full");
     feed.declare(TEAMS);

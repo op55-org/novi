@@ -536,8 +536,8 @@ export const duckdb: Dialect = {
       databaseType: field.databaseType ?? undefined,
       time: field.baseType === "date" ? "date" : "source-local",
     });
-    // Every finite nanosecond timestamp fits the result calendar.
-    if (type === "TIMESTAMP_NS") return;
+    // Every finite nanosecond timestamp fits the result calendar, and no other reads.
+    if (type === "TIMESTAMP_NS") return sql`ISFINITE(${value})`;
     const zone =
       type === "DATE"
         ? settings.reportTimeZone

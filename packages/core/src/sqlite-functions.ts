@@ -231,11 +231,9 @@ export function sqliteFunctions(
         if (typeof value === "bigint" || (typeof value === "number" && Number.isFinite(value)))
           return 1;
         if (typeof value !== "string") return null;
+        // Past the largest double a number is missing, a whole one written in full too.
         const text = readers.numberText(value) ?? "";
-        return readers.INTEGER_TEXT.test(text) ||
-          (readers.NUMBER_TEXT.test(text) && Number.isFinite(Number(text)))
-          ? 1
-          : null;
+        return readers.NUMBER_TEXT.test(text) && Number.isFinite(Number(text)) ? 1 : null;
       },
       // Check the actual value of an expression or numeric column before
       // SQLite can turn text into a number or a fractional value into a key.

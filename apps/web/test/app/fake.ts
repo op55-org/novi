@@ -126,7 +126,7 @@ export class FakeBrowserNovi {
   /** Content grants: a collection's id, then each person's level there. */
   grants = new Map<string, Map<string, Level>>();
   /** Whose the browser's session cookie is; null when no one is signed in. */
-  reports = new FakeReports();
+  reports = new FakeReports(this);
   signedIn: string | null = null;
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();

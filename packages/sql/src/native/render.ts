@@ -9,7 +9,7 @@ import type {
   TemplateTag,
   WeekStart,
 } from "@novi/core";
-import { col, isDateOnly, NoviError, parseTime, storedName } from "@novi/core";
+import { col, isDateOnly, NoviError, parseTime, storedName, tagItem, tagMisfit } from "@novi/core";
 import {
   builtinFunctions,
   type Diagnostic,
@@ -137,6 +137,12 @@ export function nativeFragment(
     // filter's condition is written by its dialect, which only an engine's SQL has.
     if (!language.syntax.tagKinds.includes(tag.kind)) {
       problems.push(tagProblem(tag.name, tagKindRefused(tag, language)));
+      return raw("NULL");
+    }
+    // Without a value a field filter compares nothing, however it would; a value there must be.
+    const misfit = tag.kind === "value" || hasValue(value) ? tagMisfit(tag) : undefined;
+    if (misfit !== undefined) {
+      problems.push(tagProblem(tag.name, misfit.message));
       return raw("NULL");
     }
     if (tag.kind === "field-filter") {
@@ -267,34 +273,22 @@ function exactNumber(text: string): Sql | undefined {
 
 /** One value as a parameter of the tag's type. */
 function scalar(tag: TemplateTag, value: unknown, problems: Diagnostic[]): Sql {
-  const label = tag.displayName ?? tag.name;
-  switch (tag.type) {
-    case "text":
-      if (typeof value === "string" || typeof value === "number")
-        return param(String(value), "text");
-      break;
-    case "number": {
-      if (typeof value === "string") {
-        const exact = exactNumber(value);
-        if (exact !== undefined) return exact;
-      }
-      if (typeof value === "number" && Number.isFinite(value)) return numberParam(value);
-      break;
+  const item = tagItem(tag.type, value);
+  if (typeof item === "number") return numberParam(item);
+  if (typeof item === "boolean") return param(item, "boolean");
+  if (item !== undefined) {
+    if (tag.type === "text") return param(item, "text");
+    if (tag.type === "number") {
+      const exact = exactNumber(item);
+      if (exact !== undefined) return exact;
+    } else if (isDateOnly(item)) {
+      return param(item, "date");
+    } else {
+      const instant = parseTime(item, "UTC");
+      if (instant !== null) return param(instant, "instant");
     }
-    case "boolean":
-      if (typeof value === "boolean") return param(value, "boolean");
-      if (value === "true" || value === "false") return param(value === "true", "boolean");
-      break;
-    case "date":
-      if (typeof value === "string" && isDateOnly(value.trim())) return param(value.trim(), "date");
-      if (typeof value === "string" && parseTime(value, "UTC") !== null) {
-        return param(parseTime(value, "UTC") as number, "instant");
-      }
-      break;
-    case "date-range":
-      problems.push(tagProblem(tag.name, `${label} is a range: use it as a field filter.`));
-      return raw("NULL");
   }
+  const label = tag.displayName ?? tag.name;
   problems.push(tagProblem(tag.name, `${label} does not accept ${JSON.stringify(value)}.`));
   return raw("NULL");
 }

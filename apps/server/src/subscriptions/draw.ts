@@ -76,7 +76,8 @@ export async function draw(
     if (labelsFit && canDraw(coverage, picture.svg))
       return {
         kind: "picture",
-        title,
+        // What the picture says it is: the chart's own title, or the one given for it.
+        title: chart.title || title,
         content: rasterize(picture.svg),
         description: picture.description,
         summary:

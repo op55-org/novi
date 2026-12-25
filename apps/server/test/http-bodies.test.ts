@@ -282,6 +282,7 @@ it("bounds a one-click form at 4096 bytes after checking its bearer", async () =
       csv: false,
     },
     zone: "UTC",
+    settledAt: server.clock.now(),
     nextAt: server.clock.now(),
   });
   await server.services.db.insert(deliveries).values({

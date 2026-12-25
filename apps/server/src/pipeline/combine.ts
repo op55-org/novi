@@ -379,6 +379,7 @@ export async function compileCombined(context: RunContext): Promise<void> {
         checkedTransfer: input.dialect.nativeColumns.checkedTransfer,
         table: (ref) => source.metadata.get(ref)?.relation,
       }),
+      transferred: true,
       reportTimeZone: input.zones.report,
       sourceTimeZone: input.zones.source,
       weekStart: input.zones.weekStart,
@@ -628,7 +629,7 @@ export function combinedKey(context: RunContext): string {
   const limits = context.env.services.pipeline.limits;
   const never = new AbortController().signal;
   return statementKey(context, {
-    combining: combined.combining.id,
+    combining: [combined.combining.id, combined.combining.reading],
     inputs: combined.inputs.map((input) =>
       statementKey(inputContext(context, input, never, () => true, unstopped(context))),
     ),

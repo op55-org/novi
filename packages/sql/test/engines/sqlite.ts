@@ -154,6 +154,10 @@ export const SQLITE: EngineDescriptor = {
     ),
   differences: {
     costs: {
+      "count by day": {
+        states: 2,
+        why: "a column of dates may hold text that names no day, which reads as blank: the days are grouped as stored, then each group read once and those that name none counted with the missing ones",
+      },
       "three days": {
         aim: 4,
         why: "SQLite can store unreadable text between two indexed dates. Each matching day must still pass a calendar check.",

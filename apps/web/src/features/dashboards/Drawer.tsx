@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import { Dialog as Primitive } from "radix-ui";
 import type { ReactNode } from "react";
 import { t } from "../../i18n/index.ts";
-import { IconButton, useFloatingContainer, useReturnFocus } from "../../ui/index.ts";
+import { IconButton, useEscape, useFloatingContainer, useReturnFocus } from "../../ui/index.ts";
 
 /**
  * A panel at the side of the dashboard while editing: a filter's settings,
@@ -24,10 +24,12 @@ export function Drawer({
 }) {
   const returnFocus = useReturnFocus(open);
   const container = useFloatingContainer();
+  const content = useEscape(() => onOpenChange(false));
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange} modal={false}>
       <Primitive.Portal container={container}>
         <Primitive.Content
+          ref={content}
           className="dash-drawer"
           aria-describedby={undefined}
           data-toast-clear=""

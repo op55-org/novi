@@ -1,6 +1,5 @@
 import {
   type CardInput,
-  col,
   isNoviError,
   NoviError,
   newId,
@@ -9,7 +8,7 @@ import {
   type PublicPage,
   publicPageSchema,
 } from "@novi/core";
-import { controlParameter, parameterFilter } from "@novi/query";
+import { controlParameter, visitorMayAsk } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { openPublicLink } from "../access/public-links.ts";
 import { type RunEnvironment, type RunSpec, runHeld } from "../pipeline/run.ts";
@@ -87,9 +86,7 @@ function inputs(visit: Visit, input: { publicationId: string; parameters: Parame
   const known = new Map(parameters.map((p) => [p.id, p]));
   for (const [id, value] of Object.entries(input.parameters)) {
     const p = known.get(id);
-    if (!p) throw invalid();
-    const filter = parameterFilter(p, col("value"), value);
-    if (filter && "error" in filter) throw invalid();
+    if (!p || !visitorMayAsk(p, value)) throw invalid();
   }
   return { parameters, cards: cards.filter((c): c is Card => c.kind === "question") };
 }

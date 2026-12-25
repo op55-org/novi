@@ -620,9 +620,12 @@ it("draws the second amount after saving a draft and copying an edited question"
   const choice = draft.columns[1]?.name;
   if (!choice) throw Error("Expected two amounts");
   const original = await saveNumber(query, choice);
+  const chosen = new Set<unknown>([choice]);
   for (const id of [original, await saveNumber(query, choice)]) {
     expect(await chart(id)).toMatchObject({ kind: "tile", tile: { value: 300 } });
-    expect((await refresh(id)).columns[1]?.name).toBe(choice);
+    const { value } = (await get(id)).visualization.settings;
+    expect((await refresh(id)).columns[1]?.name).toBe(value);
+    chosen.add(value);
   }
 
   await edit(original, world.native("SELECT 10 AS amount, 30 AS amount"));
@@ -630,7 +633,9 @@ it("draws the second amount after saving a draft and copying an edited question"
   await edit(original, query);
   await expect(chart(original)).rejects.toMatchObject({ code: "unsupported" });
   const replacement = (await refresh(original)).columns[1]?.name;
-  if (!replacement || replacement === choice) throw Error("Expected a fresh choice");
+  // Every question names the output for itself.
+  expect(chosen.size).toBe(3);
+  if (!replacement || chosen.has(replacement)) throw Error("Expected a fresh choice");
   await world.clients.admin.ok(questionRoutes.update, {
     params: { id: original },
     body: {
@@ -641,7 +646,9 @@ it("draws the second amount after saving a draft and copying an edited question"
   const saved = await get(original);
   const copy = await saveNumber(saved.query, String(saved.visualization.settings.value));
   expect(await chart(copy)).toMatchObject({ kind: "tile", tile: { value: 300 } });
-  expect((await refresh(copy)).columns[1]?.name).toBe(replacement);
+  expect((await refresh(copy)).columns[1]?.name).toBe(
+    (await get(copy)).visualization.settings.value,
+  );
 });
 
 it("asks again when the SQL, place or layout behind a draft chart choice does not match", async () => {
@@ -654,12 +661,24 @@ it("asks again when the SQL, place or layout behind a draft chart choice does no
   const sql = world.native("SELECT 20 AS amount, 300 AS amount");
   const key = await draft(sql);
   const swapped = world.native("SELECT 300 AS amount, 20 AS amount");
-  await expect(chart(await saveNumber(swapped, key))).rejects.toMatchObject({
-    code: "unsupported",
-  });
-  await expect(chart(await saveNumber(sql, key.replace("p1_", "p0_")))).rejects.toMatchObject({
-    code: "unsupported",
-  });
+  for (const [query, value] of [
+    [swapped, key],
+    [sql, key.replace("p1_", "p0_")],
+  ] as const) {
+    const error = await world.clients.admin.fails(
+      questionRoutes.create,
+      {
+        body: {
+          name: "Sales",
+          collectionId: world.ids.shared,
+          query,
+          visualization: { type: "number", settings: { value } },
+        },
+      },
+      "invalid-request",
+    );
+    expect(error.message).toMatch(/“amount” as its “Number”.*choose the column again/);
+  }
 
   sqlite.exec("CREATE VIEW changing_sales AS SELECT 1 AS id");
   const star = world.native("SELECT 20 AS amount, 300 AS amount, * FROM changing_sales");

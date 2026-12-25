@@ -214,6 +214,10 @@ export const REDSHIFT: EngineDescriptor = {
   plan: postgresPlan,
   differences: {
     costs: {
+      "count by day": {
+        states: 2,
+        why: "a date may lie past the last day a result shows, which reads as blank: the days are grouped as stored, then each group read once and those past it counted with the missing ones",
+      },
       "first rows by a double kept in order": {
         aim: 2,
         why: "no order is kept: every row is sorted, by the double read as finite",

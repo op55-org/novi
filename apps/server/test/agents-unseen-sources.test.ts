@@ -250,6 +250,47 @@ const ROUTE_SAMPLES: Record<string, Sample> = {
     },
     made: ["id", "secret"],
   }),
+  "POST /api/v1/dashboards": (named) => ({
+    body: {
+      collectionId: analystPersonal,
+      name: "Mine",
+      description: null,
+      parameters: [],
+      tabs: [],
+      cards: [
+        {
+          id: DRAFT_CARD,
+          tabId: null,
+          kind: "question",
+          questionId: DRAFT_QUESTION,
+          x: 0,
+          y: 0,
+          w: 6,
+          h: 4,
+        },
+      ],
+      questions: [
+        {
+          id: DRAFT_QUESTION,
+          name: "q",
+          description: null,
+          query: counted(named.source),
+          visualization: AUTO_VISUALIZATION,
+        },
+      ],
+    },
+  }),
+  "POST /api/v1/collections/:id/dashboard-run": (named) => ({
+    body: {
+      cardIds: [DRAFT_CARD],
+      draft: {
+        parameters: [],
+        cards: [
+          { id: DRAFT_CARD, questionId: DRAFT_QUESTION, query: counted(named.source), wiring: [] },
+        ],
+      },
+    },
+  }),
   "PUT /api/v1/dashboards/:id": (named) => {
     const id = `${named.source.slice(0, 24)}bbbbbbbbbbbb`;
     return {
@@ -314,6 +355,7 @@ const ROUTE_SAMPLES: Record<string, Sample> = {
 const OTHER_PARAMS: Record<string, () => string> = {
   "/api/v1/dashboards/:id": () => ownDashboard.id,
   "/api/v1/dashboards/:id/run": () => ownDashboard.id,
+  "/api/v1/collections/:id/dashboard-run": () => analystPersonal,
   "/api/v1/questions/:id": () => ownQuestion.id,
 };
 

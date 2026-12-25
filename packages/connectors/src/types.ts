@@ -332,6 +332,23 @@ export interface Driver {
    */
   statementLimitPerServer: boolean;
   /**
+   * The revision of how this engine's values are read, 1 where left out. A
+   * saved result holds values as the driver of its day read them, so the
+   * server makes the revision part of what every saved result and every
+   * input of a question over several data sources is known by: one read
+   * under another revision is never found.
+   *
+   * Raise it by one in the change that makes any stored value arrive as
+   * something else than before: as other text, another number or time, or
+   * as missing, refused, or taken in where it was not; or that reports
+   * another type for a column. It covers whatever reads through this
+   * driver's files (a combiner of the same engine, a synced source's copy).
+   * Not for a change of the SQL a dialect writes, which is part of what a
+   * result is known by already, nor of `collect` or `keep`, which read
+   * every engine's values alike: the server's cache has a version for those.
+   */
+  readingRevision?: number | undefined;
+  /**
    * Opens a pool for one data source. `config` is the form's value with
    * secrets in place. It does not have to reach the database yet: `test`
    * does that.
@@ -463,6 +480,15 @@ export type RunRequest =
       kinds: readonly ParamKind[];
       /** Schema revisions that must still hold for grouping by a stored key. */
       groupingRevisions?: readonly string[];
+      /**
+       * The text is a person's own, not one Novi compiled from tables and
+       * fields. An engine whose columns can hold values of another kind than
+       * their declared type refuses such a value here (`strayValue`): whoever
+       * wrote the SQL can convert the column. In a compiled statement the
+       * value reads as missing where it cannot be read as its type, and the
+       * compiler has the dialect check what it reads of a SQL question.
+       */
+      byHand?: true;
       /** A dialect whose driver describes before running may ask it to stop after the description. */
       describeOnly?: true;
     }

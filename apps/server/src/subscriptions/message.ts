@@ -1,4 +1,5 @@
 import {
+  isNoviError,
   NoviError,
   type Parameter,
   REPORT_LIMITS,
@@ -23,7 +24,7 @@ import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { tooManyCards } from "./items.ts";
 import type { Answer, Pictures } from "./pictures.ts";
-import { messageContent } from "./text.ts";
+import { messageContent, sameLine } from "./text.ts";
 
 /** The authorized parts of one person's report, in reading order. */
 export interface Report {
@@ -128,6 +129,12 @@ export async function reportMessage(
     const zone = (await readInstanceSettings(services.db)).reportTimeZone;
     let success = 0,
       attempts = 0;
+    let parameters: Parameter[] = [];
+    /** The filter of the item a refusal is about: named alone, as the refusal's own words may name what it reads. */
+    const filterOf = (error: unknown) =>
+      isNoviError(error) && error.code === "invalid-query"
+        ? parameters.find((parameter) => parameter.id === error.details?.parameterId)
+        : undefined;
     const answer = async (
       env: RunEnvironment,
       name: string,
@@ -148,9 +155,9 @@ export async function reportMessage(
           const part = held.result.rowCount
             ? await pictures.answer({ title: name, result: held.result, choice, locale: "en" })
             : null;
-          // A picture and a chart told as a table carry the chart's own title, the card's in its absence.
-          const named = part?.kind === "picture" || (part?.kind === "table" && !!part.title);
-          if (!named && spec.item.kind === "dashboard") title(name);
+          // A card and its chart may have names of their own. Both are kept, and one they share is said once.
+          const own = part && "title" in part ? (part.title ?? "") : "";
+          if (spec.item.kind === "dashboard" && !sameLine(own, name)) title(name);
           if (part) add(part);
           else say("No rows match.");
           success++;
@@ -171,10 +178,15 @@ export async function reportMessage(
         }
         faults.add(kind);
         title(name);
-        say("This question could not run. Open it in Novi to try again.");
+        const filter = filterOf(error);
+        say(
+          filter
+            ? `The filter “${filter.name}” could not be applied to this question, so it did not run. The dashboard's owner can mend it.`
+            : "This question could not run. Open it in Novi to try again.",
+        );
       }
     };
-    let name: string, parameters: Parameter[];
+    let name: string;
 
     if (spec.item.kind === "question") {
       const q = await getQuestion(services, checker, subject, spec.item.id, { remember: false });

@@ -16,6 +16,7 @@ export interface PictureRequest {
 export type Answer =
   /** What did not fit in the message; `rest` where it was not the last part. */
   | { kind: "omitted"; rest?: boolean }
+  /** `title` is the one drawn in it: the chart's own, or the one it was asked for with. */
   | { kind: "picture"; title: string; content: Uint8Array; description: string; summary: string }
   | {
       kind: "table";

@@ -450,3 +450,28 @@ it("shows the columns the chart was drawn from, by the names it gave them", asyn
   const other = { ...elsewhere, data: [...elsewhere.data, ...result.data.slice(4)] };
   expect((await answerPart("Sales", other, { type: "bar", settings })).answer.kind).toBe("picture");
 });
+
+it("writes a pivot too wide for its grid as its rows, saying why", async () => {
+  const example = await exampleOf("pivot");
+  const [down, across, count] = example.columns;
+  if (!down || !across || !count) throw new Error();
+  const statuses = Array.from({ length: 1025 }, (_, i) => `Status ${i + 1}`);
+  const result: ResultSet = {
+    ...example,
+    columns: [{ ...down, encoding: "string" }, { ...across, encoding: "string" }, count],
+    data: [statuses.map(() => "Books"), statuses, statuses.map(() => 7)],
+    rowCount: statuses.length,
+  };
+  const part = await answerPart("Shipments", result, {
+    type: "pivot",
+    settings: { rows: down.name, pivot: across.name, measures: [count.name], totals: false },
+  });
+  if (part.answer.kind !== "table") throw new Error("Expected a table.");
+  expect(part.answer.lines.slice(1, 3)).toEqual([
+    ["Books", "Status 1", "7"],
+    ["Books", "Status 2", "7"],
+  ]);
+  for (const body of [part.text, part.html]) {
+    expect(body).toContain("Too many columns for a pivot, so its rows are shown as a table.");
+  }
+});

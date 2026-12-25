@@ -59,14 +59,16 @@ const checked = Object.entries(core)
     path: new RegExp(`^${route.path.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`),
   }));
 
-/** Parse before a gate, interruption or stream can consume the request. */
+/**
+ * Parse before a gate, interruption or stream can consume the request. One
+ * its contract does not take is refused in the server's words, each field
+ * at the server's path (`details.issues`).
+ */
 export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
   const url = new URL(String(input), "http://novi.test");
   const method = init?.method ?? "GET";
-  const invalid = () =>
-    Response.json(refuse(400, "invalid-request", "The request is not valid.").body, {
-      status: 400,
-    });
+  const refused = (error: core.NoviError) =>
+    Response.json(error.toBody(), { status: error.status });
   for (const { route, path } of checked) {
     if (route.method !== method) continue;
     const match = path.exec(url.pathname);
@@ -75,7 +77,7 @@ export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
     try {
       if (typeof init?.body === "string") body = JSON.parse(init.body);
     } catch {
-      return invalid();
+      return refused(new core.NoviError("invalid-request", "The body is not valid JSON."));
     }
     const params = route.params?.safeParse(match.groups);
     const values = Object.fromEntries(
@@ -86,8 +88,9 @@ export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
     );
     const query = route.query?.safeParse(values);
     const parsed = route.body?.safeParse(body);
-    if (params?.success === false || query?.success === false || parsed?.success === false)
-      return invalid();
+    if (params?.success === false) return refused(core.invalidRequest(params.error, "params"));
+    if (query?.success === false) return refused(core.invalidRequest(query.error, "query"));
+    if (parsed?.success === false) return refused(core.invalidRequest(parsed.error, "body"));
     if (query?.data && typeof query.data === "object") {
       for (const [name, value] of Object.entries(query.data))
         if (typeof value === "string") url.searchParams.set(name, value);

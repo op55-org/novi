@@ -194,6 +194,7 @@ export {
   pivotAggregates,
   ReadingRefused,
   type ReadingState,
+  ReadingTooLarge,
   remoteCellClick,
   remoteFieldKind,
   remoteFieldRules,

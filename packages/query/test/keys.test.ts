@@ -1,4 +1,4 @@
-import { BASE_TYPES, call, col, lit, metadataFrom } from "@novi/core";
+import { BASE_TYPES, call, col, lit, metadataFrom, type QueryColumn } from "@novi/core";
 import { expect, it } from "vitest";
 import {
   addJoin,
@@ -288,4 +288,74 @@ it("suggests exactly the usable local links after a join to another source", () 
       expect.soft(resolve(result.query, metadata).diagnostics, type).toEqual([]);
     }
   }
+});
+
+it("compares how two loaded times are written only where both sides hold one", () => {
+  type Form = NonNullable<QueryColumn["keyForm"]>;
+  const seconds = { storage: "epoch-seconds" } as const;
+  const other = "stored time formats differ";
+  const unread = "could not be loaded in one exact format";
+  const cases: [Form | undefined, Form | undefined, string | null][] = [
+    [{ spelling: " 00:00:00" }, { spelling: " 00:00:00" }, null],
+    [{ spelling: " 00:00:00" }, { spelling: "" }, other],
+    // A type with one spelling alone says none.
+    [{ spelling: " 00:00:00" }, undefined, other],
+    [{ spelling: "" }, undefined, null],
+    // Nothing was seen on one side, or on either.
+    [{ spelling: " 00:00:00" }, { empty: true }, null],
+    [{ empty: true }, { empty: true }, null],
+    [{ empty: true }, undefined, null],
+    // An empty side answers for its spelling alone.
+    [{ lost: true }, { empty: true }, unread],
+  ];
+  const known = [{ baseType: "date" as const, pattern: "DATE", group: "day" }];
+  const input = (keyForm: Form | undefined, extra: Partial<QueryColumn> = {}) => ({
+    name: "Days",
+    columns: [
+      {
+        name: "day",
+        displayName: "Day",
+        kind: "raw" as const,
+        role: "dimension" as const,
+        baseType: "date" as const,
+        databaseType: "DATE",
+        ...(keyForm ? { keyForm } : {}),
+        ...extra,
+      },
+    ],
+  });
+  const answer = (left: ReturnType<typeof input>, right: ReturnType<typeof input>) =>
+    resolve(
+      {
+        ...ordersQuery({
+          joins: [
+            {
+              alias: "r",
+              source: { type: "question", questionId: "right" },
+              strategy: "left",
+              on: call("=", [col("day"), col("day", { join: "r" })]),
+            },
+          ],
+        }),
+        source: { type: "question", questionId: "left" },
+      },
+      { ...metadataFrom([], { left, right }), keyTypes: known },
+    ).diagnostics.map((d) => d.message);
+  for (const [a, b, refusal] of cases)
+    for (const [left, right] of [
+      [a, b],
+      [b, a],
+    ]) {
+      const said = answer(input(left), input(right));
+      const key = JSON.stringify([left, right]);
+      if (refusal === null) expect.soft(said, key).toEqual([]);
+      else expect.soft(said, key).toEqual([expect.stringContaining(refusal)]);
+    }
+  // Counts of seconds and of milliseconds differ whatever either side holds.
+  expect(
+    answer(
+      input({ ...seconds, empty: true }, { keyReading: "epoch-seconds" }),
+      input({ storage: "epoch-ms" }, { keyReading: "epoch-ms" }),
+    ),
+  ).toEqual([expect.stringMatching(/stores seconds and the right stores milliseconds/)]);
 });

@@ -86,6 +86,8 @@ export interface SqlWorkspaceProps {
   snapshot: RunSnapshot;
   /** The saved question's run as saved, while the draft is the saved question: the page runs it. */
   savedRequest: RunRequest | null;
+  /** The saved question the draft is over: its answers name their columns as that one will. */
+  draftOf?: string | undefined;
   answerKey: number;
   values: ParameterValues;
   onValues: (values: ParameterValues) => void;
@@ -129,6 +131,7 @@ export function SqlWorkspace({
   runner,
   snapshot,
   savedRequest,
+  draftOf,
   answerKey,
   values,
   onValues,
@@ -223,7 +226,7 @@ export function SqlWorkspace({
       ? ran.request
       : (asSaved ??
         (editable
-          ? { kind: "query", answerKey, query: live, parameters: valuesFor(live, values) }
+          ? { kind: "query", answerKey, draftOf, query: live, parameters: valuesFor(live, values) }
           : null));
   // A draft only reruns text the person already ran, including a selection.
   // An access change while editing cannot submit the text being typed.
@@ -245,7 +248,13 @@ export function SqlWorkspace({
       const next: RunRequest =
         asSaved && withValues === values
           ? asSaved
-          : { kind: "query", answerKey, query: live, parameters: valuesFor(live, withValues) };
+          : {
+              kind: "query",
+              answerKey,
+              draftOf,
+              query: live,
+              parameters: valuesFor(live, withValues),
+            };
       setRan({ key: pageKey(text, tags, withValues), request: next, from: 0 });
       runner.run(next);
       return;
@@ -260,6 +269,7 @@ export function SqlWorkspace({
     const next: RunRequest = {
       kind: "query",
       answerKey,
+      draftOf,
       query: part,
       parameters: valuesFor(part, withValues),
     };

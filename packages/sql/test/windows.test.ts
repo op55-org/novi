@@ -838,8 +838,13 @@ forEachEngine(({ engines, it: test }) => {
         pivot.totals = { row: true, columns: true };
         const kept = keys.slice(0, 2);
         pivot.maxKeys = 2;
+        // The records under each heading, those without an amount too, then its sum.
+        const under = kept.flatMap((key) => {
+          const members = rows.filter((row) => row[1] === key);
+          return [members.length, sum(members)];
+        });
         expect((await run({ part: "totals", keys: kept })).rows).toEqual([
-          [3, 6, ...kept.map((key) => sum(rows.filter((row) => row[1] === key))), sum(rows)],
+          [3, 6, ...under, sum(rows)],
         ]);
         pivot.sort = [{ by: { kind: "cell", name: "amount", across: "a" }, direction: "desc" }];
         const sorted = [false, true, null]

@@ -10,7 +10,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, expect, vi } from "vitest";
 import * as content from "../src/content/questions.ts";
 import type { Database } from "../src/db/database.ts";
-import { applicationDatabaseError, BUSY_MESSAGE } from "../src/db/errors.ts";
+import { applicationDatabaseError, BUSY_MESSAGE, CommitUnknown } from "../src/db/errors.ts";
 import {
   auditEvents,
   deliveries,
@@ -192,24 +192,119 @@ test("contention before anyone is read for leaves the sending to the queue", asy
   expect(after.reports).toHaveLength(2);
 });
 
-test("a copy whose receipt cannot be finished is not sent again, and the others get theirs", async (w) => {
+test("a copy the relay took is written down before a lost connection can have it sent again", async (w) => {
   const id = await w.save();
   const begin = w.db.transaction.bind(w.db);
+  let undone = 0;
   vi.spyOn(w.db, "transaction").mockImplementation((work, options) =>
     begin(async (tx) => {
       const value = await work(tx);
-      const written = await tx.select().from(deliveries).where(eq(deliveries.userId, w.reader));
-      if (written.some((receipt) => receipt.outcome === "sent"))
-        throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+      const taken = (await tx.select().from(deliveries)).some((r) => r.outcome === "sent");
+      // Every try one transaction has, and a few of the next.
+      if (taken && undone < 6) {
+        undone++;
+        throw Object.assign(new Error("could not serialize access"), { code: "40001" });
+      }
       return value;
     }, options),
   );
+  const read = content.getQuestion;
+  let lost = 0;
+  vi.spyOn(content, "getQuestion").mockImplementation(async (...args) => {
+    if (w.relay.messages.length === 2 && !lost++)
+      throw applicationDatabaseError(
+        Object.assign(new Error("terminating connection"), { code: "57P01" }),
+      );
+    return read(...args);
+  });
   await w.send(id);
+  expect.soft([undone, lost]).toEqual([6, 1]);
+  expect.soft(await w.db.select().from(deliveries)).toMatchObject([{ outcome: "sent" }]);
+  w.clock.advance(31_000);
+  await w.jobs.runDue();
   const after = await told(w);
-  expect(after.reports).toHaveLength(2);
-  expect(after.activity).toMatchObject({ delivered: 1, unknown: 1, failed: 0, left: 0 });
-  expect(after.owner).toMatch(/1 of 2 sent.*may have arrived/i);
+  expect.soft(after.activity).toMatchObject({ recipients: 2, delivered: 2, unknown: 0 });
+  expect.soft(after.reports).toHaveLength(2);
+  const ids = after.reports.map((mail) => /^Message-ID:\s*(.*)$/im.exec(mail)?.[1]);
+  expect(ids).toHaveLength(new Set(ids).size);
 });
+
+test("a handoff whose commit went unanswered was offered to nobody, and goes when the queue runs it again", async (w) => {
+  const id = await w.save({ people: [w.reader] });
+  const begin = w.db.transaction.bind(w.db);
+  let lost = 0;
+  vi.spyOn(w.db, "transaction").mockImplementation(async (work, options) => {
+    const value = await begin(work, options);
+    const handoff = options?.isolationLevel === "repeatable read" && !options.accessMode;
+    if (handoff && !lost++)
+      throw new CommitUnknown(
+        applicationDatabaseError(
+          Object.assign(new Error("terminating connection"), { code: "57P01" }),
+        ),
+      );
+    return value;
+  });
+  await w.send(id);
+  expect((await told(w)).reports).toEqual([]);
+  expect(await w.db.select().from(deliveries)).toMatchObject([
+    { outcome: "failed", finishedAt: null, retryTokenHash: null },
+  ]);
+  w.clock.advance(31_000);
+  await w.jobs.runDue();
+  const after = await told(w);
+  expect(lost).toBe(2);
+  expect(after).toMatchObject({ owner: "Sent", activity: { delivered: 1, unknown: 0 } });
+  expect(after.reports).toHaveLength(1);
+});
+
+test("a copy written down while it is prepared again is not sent again", async (w) => {
+  const id = await w.save({ people: [w.reader] });
+  w.options.dropAnswer = true;
+  const answer = Pictures.prototype.answer;
+  let readings = 0;
+  vi.spyOn(Pictures.prototype, "answer").mockImplementation(async function (this: Pictures, input) {
+    const part = await answer.call(this, input);
+    // As a server would that this sending was taken over from, once its database answers again.
+    if (++readings === 2)
+      await w.db.update(deliveries).set({ outcome: "sent", finishedAt: w.clock.now() });
+    return part;
+  });
+  await w.send(id);
+  expect(readings).toBe(2);
+  const after = await told(w);
+  expect(after.reports).toHaveLength(1);
+  expect(after).toMatchObject({ owner: "Sent", activity: { delivered: 1, unknown: 0 } });
+});
+
+/** A dashboard of these questions, one under another. */
+async function boardOf({ admin, ids }: ReportWorld, questionIds: string[]) {
+  const { id, name, revision } = await admin.ok(dashboardRoutes.create, {
+    body: { collectionId: ids.shared, name: "Two" },
+  });
+  await admin.ok(dashboardRoutes.save, {
+    params: { id },
+    body: {
+      name,
+      description: null,
+      revision,
+      parameters: [],
+      tabs: [],
+      questions: [],
+      cards: questionIds.map((questionId, i) => ({
+        id: newId(),
+        kind: "question" as const,
+        questionId,
+        tabId: null,
+        wiring: [],
+        x: 0,
+        y: i * 7,
+        w: 8,
+        h: 6,
+      })),
+    },
+  });
+  return id;
+}
 
 /** Renames the question after each reading `when` accepts, as an editor's save would. */
 function renames({ db, spec }: ReportWorld, when: (reading: number) => boolean) {
@@ -290,6 +385,84 @@ test("a group grown past the limit says so to everyone, without a count or a fau
   expect(await places(w)).toBe(before);
 });
 
+test("a group that grows past the limit after a copy went has that copy counted, and no total", async (w) => {
+  const id = await w.save({ people: [], groups: [EVERYONE_GROUP_ID] });
+  const read = content.getQuestion;
+  let lost = 0;
+  vi.spyOn(content, "getQuestion").mockImplementation(async (...args) => {
+    if (w.relay.messages.length === 2 && !lost++)
+      throw applicationDatabaseError(
+        Object.assign(new Error("terminating connection"), { code: "57P01" }),
+      );
+    return read(...args);
+  });
+  await w.send(id);
+  await w.db.execute(sql`insert into users(id,name,email,sort_key,attributes,created_at,updated_at)
+    select gen_random_uuid(),'Person '||i,'person'||i||'@example.org',i::text,'{}'::jsonb,now(),now()
+    from generate_series(1,101) i`);
+  w.clock.advance(31_000);
+  await w.jobs.runDue();
+  const after = await told(w);
+  expect(lost).toBe(1);
+  expect(after.reports).toHaveLength(1);
+  for (const words of [after.owner, after.manager]) {
+    expect(words).toMatch(/^1 sent\. .*now has more than 100 recipients.*before the next one/i);
+    expect(words).not.toMatch(/not sent| of |send now|again/i);
+  }
+  expect(after.activity).toMatchObject({
+    result: after.manager,
+    recipients: null,
+    delivered: 1,
+    unknown: 0,
+    left: null,
+  });
+  // One reader got it, so this is no sending that reached nobody.
+  expect(after.streak).toBe(0);
+});
+
+test("a copy nobody could confirm is said before the limit it ran into", async (w) => {
+  const id = await w.save({ people: [], groups: [EVERYONE_GROUP_ID] });
+  await w.admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+  const [sending] = await w.db.select().from(sendings);
+  if (!sending) throw new Error("Nothing was queued.");
+  await w.db.insert(deliveries).values({
+    id: newId(),
+    jobId: sending.jobId,
+    subscriptionId: id,
+    userId: w.reader,
+    tokenHash: "first",
+    retryTokenHash: "second",
+    startedAt: w.clock.now(),
+  });
+  await w.db.execute(sql`insert into users(id,name,email,sort_key,attributes,created_at,updated_at)
+    select gen_random_uuid(),'Person '||i,'person'||i||'@example.org',i::text,'{}'::jsonb,now(),now()
+    from generate_series(1,101) i`);
+  await w.jobs.runDue();
+  const after = await told(w);
+  expect(after.reports).toEqual([]);
+  expect(after.activity).toMatchObject({ recipients: null, delivered: 0, unknown: 1 });
+  for (const words of [after.owner, after.manager])
+    expect(words).toMatch(/^0 sent\. .*may have arrived.*now has more than 100 recipients/i);
+});
+
+test("a report everyone got with a part missing says how many got it and what is missing", async (w) => {
+  const { admin, ids, native } = w;
+  const broken = await admin.ok(questionRoutes.create, {
+    body: {
+      collectionId: ids.shared,
+      name: "Old quarter",
+      query: native("select n from old_quarter"),
+      visualization: { type: "table", settings: {} },
+    },
+  });
+  const d = await boardOf(w, [ids.questions.byStatus, broken.id]);
+  await w.send(await w.save({ people: [w.owner], item: { kind: "dashboard", id: d } }));
+  const after = await told(w);
+  expect(after.reports).toHaveLength(1);
+  for (const words of [after.owner, after.manager])
+    expect(words).toMatch(/^1 of 1 sent\. A question could not run\./);
+});
+
 test("a sending that ends before its readers are counted claims neither a count nor that nobody is left", async (w) => {
   const id = await w.save();
   const queue = (revision: number) =>
@@ -309,6 +482,61 @@ test("a sending that ends before its readers are counted claims neither a count 
     expect(words).not.toMatch(/of 0|nobody/i);
 });
 
+// Its server is lost each time before it can record the end: the receipts are all there is to go by.
+const taken = { outcome: "sent", finished: true } as const;
+for (const [name, left, manager, owner] of [
+  ["everyone had it", [taken, taken], /^Sent$/, /^Sent$/],
+  [
+    "one copy may have arrived",
+    [taken, { outcome: null, finished: false }],
+    /^1 of 2 sent\. 1 not confirmed\. A message may have arrived\.$/,
+    /^1 of 2 sent\. A message may have arrived without confirmation\.$/,
+  ],
+  [
+    "one reader was still to come",
+    [taken],
+    /^1 of 2 sent\. Sending stopped before it finished\. 1 not sent\.$/,
+    /^1 of 2 sent\.$/,
+  ],
+  [
+    "one copy never reached the relay",
+    [taken, { outcome: "failed", finished: false }],
+    /^1 of 2 sent\. 1 not reached\.$/,
+    /^1 of 2 sent\.$/,
+  ],
+  [
+    "nobody had it",
+    [],
+    /^0 of 2 sent\. Sending stopped before it finished\. Try again\.$/,
+    /^0 of 2 sent\. Delivery failed\. Ask an administrator/,
+  ],
+] as const)
+  test(`a sending given up when ${name} advises only what sends nothing twice`, async (w) => {
+    const id = await w.save();
+    await w.admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+    const [sending] = await w.db.update(sendings).set({ recipients: 2 }).returning();
+    if (!sending) throw new Error("Nothing was queued.");
+    const people = [w.owner, w.reader];
+    for (const [i, { outcome, finished }] of left.entries())
+      await w.db.insert(deliveries).values({
+        id: newId(),
+        jobId: sending.jobId,
+        subscriptionId: id,
+        userId: people[i] as string,
+        tokenHash: `token ${i}`,
+        outcome,
+        startedAt: w.clock.now(),
+        finishedAt: finished ? w.clock.now() : null,
+      });
+    await w.db.update(jobs).set({ status: "failed" }).where(eq(jobs.kind, "subscription"));
+    await dueSubscriptions(w.services);
+    const after = await told(w);
+    expect(after.manager).toMatch(manager);
+    expect(after.owner).toMatch(owner);
+    expect(after.activity).toMatchObject({ result: after.manager, recipients: 2 });
+    expect(after.streak).toBe(left.length ? 0 : 1);
+  });
+
 test("a dashboard nobody could read names every fault, whichever card is first", async (w) => {
   const { admin, ids, native } = w;
   const collectionId = ids.shared;
@@ -326,34 +554,12 @@ test("a dashboard nobody could read names every fault, whichever card is first",
     [ids.questions.byStatus, broken.id],
     [broken.id, ids.questions.byStatus],
   ]) {
-    const d = await admin.ok(dashboardRoutes.create, { body: { collectionId, name: "Two" } });
-    await admin.ok(dashboardRoutes.save, {
-      params: { id: d.id },
-      body: {
-        name: d.name,
-        description: null,
-        revision: d.revision,
-        parameters: [],
-        tabs: [],
-        questions: [],
-        cards: order.map((questionId, i) => ({
-          id: newId(),
-          kind: "question" as const,
-          questionId,
-          tabId: null,
-          wiring: [],
-          x: 0,
-          y: i * 7,
-          w: 8,
-          h: 6,
-        })),
-      },
-    });
-    await w.send(await w.save({ people: [w.owner], item: { kind: "dashboard", id: d.id } }));
+    const d = await boardOf(w, order);
+    await w.send(await w.save({ people: [w.owner], item: { kind: "dashboard", id: d } }));
     const { activity } = await told(w);
     expect(activity).toMatchObject({ recipients: 1, failed: 1, query: 1, drawing: 1, denied: 0 });
     const rows = (await admin.ok(routes.list, { query: {} })).subscriptions;
-    results.push(rows.find((r) => r.item.id === d.id)?.result);
+    results.push(rows.find((r) => r.item.id === d)?.result);
   }
   expect(results[0]).toMatch(/could not run.*could not be drawn/i);
   expect(results[1]).toBe(results[0]);
