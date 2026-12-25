@@ -14,6 +14,12 @@ import { databricksBaseType, databricksTemporalStorage, databricksType } from ".
  * after the last of the page before, so what is held of them does not grow
  * with the metastore. Tables outside Unity Catalog (`hive_metastore`) are
  * not in it.
+ *
+ * A listing replaces what Novi has of the tables, and hides those it does
+ * not name. So an answer is held to what was asked before any of it is
+ * given on: its rows are of the catalogs and schemas the statement names,
+ * each comes after the one before it, and what the reference says is never
+ * missing is there.
  */
 
 /** Rows of a statement of Novi's own, and whether the service cut them. */
@@ -36,6 +42,9 @@ const SCHEMAS_AT_ONCE = 40;
 /** Tables whose columns and keys are asked for at once. */
 const TABLES_AT_ONCE = 500;
 
+/** What a schema of the account's own holds in every catalog: the information schema itself. */
+const INFORMATION_SCHEMA = "information_schema";
+
 /** Catalogs left out unless they are asked for: the account's own records, and Databricks' examples. */
 const NOT_LISTED = ["system", "samples"];
 
@@ -48,6 +57,7 @@ interface TableName extends SchemaName {
   name: string;
 }
 
+/** What a relation is, by the types that are no table of the catalog's own ("TABLES", "Table types"). */
 const KINDS: Readonly<Record<string, IntrospectedTable["kind"]>> = {
   VIEW: "view",
   MATERIALIZED_VIEW: "materialized-view",
@@ -67,6 +77,30 @@ function given(value: string | null | undefined): string {
   return value;
 }
 
+/** The refusal of an answer whose rows are not those that were asked for. */
+const notAsked = (): NoviError =>
+  new NoviError(
+    "query-failed",
+    "Databricks answered a listing of tables with some Novi had not asked for, or gave some twice, so Novi did not take its answer. Sync the data source again; if it keeps failing, ask the workspace's administrator.",
+  );
+
+/**
+ * Refuses rows that do not each come after the one before them, and the
+ * first after `from` where the page was to begin after one: a page given
+ * again would pass for the last there is, and hide what it leaves out.
+ */
+function inTurn<T>(
+  names: readonly T[],
+  from: T | undefined,
+  inOrder: (a: T, b: T) => number,
+): void {
+  let last = from;
+  for (const name of names) {
+    if (last !== undefined && inOrder(name, last) <= 0) throw notAsked();
+    last = name;
+  }
+}
+
 /** Asks a statement whose rows have `width` values each: any other is no answer to it. */
 async function rowsOf(
   ask: AskCatalog,
@@ -78,22 +112,11 @@ async function rowsOf(
   return answer;
 }
 
-/**
- * The last name of a page there may be more after; undefined where it was
- * the last page. It must be past `from`, the one the page was to begin
- * after: a page that is not would be asked for again without end.
- */
-function lastOf<T>(
-  { rows, truncated }: CatalogRows,
-  read: (row: (string | null)[]) => T,
-  from: T | undefined,
-  inOrder: (a: T, b: T) => number,
-): T | undefined {
-  const row = rows[rows.length - 1];
-  if (!truncated && rows.length < NAMES_AT_ONCE) return undefined;
-  if (row === undefined) throw tooLarge();
-  const last = read(row);
-  if (from !== undefined && inOrder(last, from) <= 0) throw unreadable();
+/** The last name of a page there may be more after; undefined where it was the last page. */
+function lastOf<T>(names: readonly T[], { truncated }: CatalogRows): T | undefined {
+  if (!truncated && names.length < NAMES_AT_ONCE) return undefined;
+  const last = names[names.length - 1];
+  if (last === undefined) throw tooLarge();
   return last;
 }
 
@@ -153,12 +176,19 @@ export async function* listTables(
       do {
         const answer = await tablesIn(ask, some, from);
         const tables = answer.rows.map(readTable);
+        const asked = new Set(some.map(joined));
+        if (tables.some(({ of }) => !asked.has(joined(of)))) throw notAsked();
+        inTurn(
+          tables.map(({ of }) => of),
+          from,
+          byTable,
+        );
         for (let page = 0; page < tables.length; page += TABLES_AT_ONCE) {
           const listed = tables.slice(page, page + TABLES_AT_ONCE);
           await describeTables(ask, listed);
           yield listed.map(({ table }) => table);
         }
-        from = lastOf(answer, (row) => readTable(row).of, from, byTable);
+        from = lastOf(tables, answer)?.of;
       } while (from !== undefined);
     }
   }
@@ -197,13 +227,22 @@ async function* schemasOf(
       2,
       `SELECT catalog_name, schema_name
 FROM system.information_schema.schemata
-WHERE ${within} AND schema_name <> 'information_schema'${rest}
+WHERE ${within} AND schema_name <> '${INFORMATION_SCHEMA}'${rest}
 ORDER BY catalog_name, schema_name`,
       values.params,
       NAMES_AT_ONCE,
     );
-    yield answer.rows.map(readSchema).filter(nameable);
-    from = lastOf(answer, readSchema, than === ">" ? from : undefined, bySchema);
+    const schemas = answer.rows.map(readSchema);
+    const asked = ({ catalog, schema }: SchemaName) =>
+      schema !== INFORMATION_SCHEMA &&
+      (catalogs.length > 0 ? catalogs.includes(catalog) : !NOT_LISTED.includes(catalog));
+    const first = schemas[0];
+    const again = from !== undefined && first !== undefined && bySchema(first, from) === 0;
+    if (!schemas.every(asked)) throw notAsked();
+    // The one a listing stopped in begins the page it was asked for with, and no other.
+    inTurn(again && than === ">=" ? schemas.slice(1) : schemas, from, bySchema);
+    yield schemas.filter(nameable);
+    from = lastOf(schemas, answer);
     than = ">";
   } while (from !== undefined);
 }
@@ -277,7 +316,7 @@ function readTable(row: readonly (string | null)[]): ListedTable {
     table: {
       schema: joined(of),
       name: of.name,
-      kind: KINDS[type ?? ""] ?? "table",
+      kind: KINDS[given(type)] ?? "table",
       description: comment || null,
       // Unity Catalog counts no rows.
       rowEstimate: null,
@@ -290,16 +329,27 @@ function readTable(row: readonly (string | null)[]): ListedTable {
   };
 }
 
-/** A condition on the tables of a page: of each schema, those from its first to its last. */
-function onPage(tables: readonly ListedTable[], values: Values, of = ""): string {
-  const spans: { schema: string; first: string; last: string }[] = [];
+/** The tables of one catalog a page has: of each schema, those from its first to its last. */
+interface Span {
+  schema: string;
+  first: string;
+  last: string;
+}
+
+function spansOf(tables: readonly ListedTable[]): Span[] {
+  const spans: Span[] = [];
   for (const { of: table } of tables) {
     const span = spans[spans.length - 1];
     if (span?.schema === table.schema) span.last = table.name;
     else spans.push({ schema: table.schema, first: table.name, last: table.name });
   }
+  return spans;
+}
+
+/** A condition on the tables of a page. */
+function onPage(tables: readonly ListedTable[], values: Values, of = ""): string {
   const catalog = values.add(tables[0]?.of.catalog ?? "");
-  const each = spans.map((span) => {
+  const each = spansOf(tables).map((span) => {
     const [schema, first, last] = [span.schema, span.first, span.last].map(values.add);
     return `(${of}table_schema = ${schema} AND ${of}table_name >= ${first} AND ${of}table_name <= ${last})`;
   });
@@ -312,6 +362,23 @@ function onPage(tables: readonly ListedTable[], values: Values, of = ""): string
  */
 async function describeTables(ask: AskCatalog, tables: readonly ListedTable[]): Promise<void> {
   const byName = new Map(tables.map(({ table }) => [`${table.schema}.${table.name}`, table]));
+  const spans = spansOf(tables);
+  /** The table a row is of; undefined for one made since its page was listed, which is the next listing's. */
+  const tableOf = (
+    catalog: string | null | undefined,
+    schema: string | null | undefined,
+    table: string | null | undefined,
+  ): IntrospectedTable | undefined => {
+    const of = { catalog: given(catalog), schema: given(schema), name: given(table) };
+    const found = byName.get(`${joined(of)}.${of.name}`);
+    const within = (span: Span) =>
+      span.schema === of.schema &&
+      byBytes(span.first, of.name) < 0 &&
+      byBytes(of.name, span.last) < 0;
+    const asked = of.catalog === tables[0]?.of.catalog && spans.some(within);
+    if (found === undefined && !asked) throw notAsked();
+    return found;
+  };
   const columns = new Values();
   const described = await rowsOf(
     ask,
@@ -348,18 +415,23 @@ ORDER BY c.table_schema, c.table_name, c.constraint_name, k.ordinal_position`,
     return;
   }
   const partitions = new Map<IntrospectedTable, [index: number, name: string][]>();
+  const named = new Map<IntrospectedTable, Set<string>>();
   for (const row of described.rows) {
     const [schema, table, name, fullType, nullable, partition, comment, catalog] = row;
-    // A table made since its page was listed is the next listing's.
-    const found = byName.get(`${given(catalog)}.${given(schema)}.${given(table)}`);
+    const found = tableOf(catalog, schema, table);
     if (found === undefined) continue;
     const type = databricksType(given(fullType));
+    if (nullable !== "YES" && nullable !== "NO") throw unreadable();
+    const own = named.get(found) ?? new Set<string>();
+    // A table has a column of a name once.
+    if (own.has(given(name))) throw notAsked();
+    named.set(found, own.add(given(name)));
     found.columns.push({
       name: given(name),
       databaseType: type,
       baseType: databricksBaseType(type),
       temporalStorage: databricksTemporalStorage(type),
-      nullable: nullable !== "NO",
+      nullable: nullable === "YES",
       // Databricks enforces no key ("TABLE_CONSTRAINTS", `ENFORCED`).
       primaryKey: false,
       declaredPrimaryKey: false,
@@ -380,7 +452,8 @@ ORDER BY c.table_schema, c.table_name, c.constraint_name, k.ordinal_position`,
   const links = new Map<IntrospectedTable, Map<string, (string | null)[][]>>();
   for (const row of declared.rows) {
     const [schema, table, type, column, , , , , catalog, constraint] = row;
-    const found = byName.get(`${given(catalog)}.${given(schema)}.${given(table)}`);
+    const found = tableOf(catalog, schema, table);
+    if (type !== "PRIMARY KEY" && type !== "FOREIGN KEY") throw unreadable();
     if (found === undefined) continue;
     if (type === "PRIMARY KEY") {
       const key = found.columns.find(({ name }) => name === given(column));
@@ -394,14 +467,15 @@ ORDER BY c.table_schema, c.table_name, c.constraint_name, k.ordinal_position`,
   for (const [table, own] of links) {
     for (const [row, ...more] of own.values()) {
       const [, , , column, toCatalog, toSchema, toTable, toColumn] = row ?? [];
-      // Not told where the account may not see the table it leads to. One of several columns leads
-      // to a row by all of them together, which a link of one column is not.
-      if (toCatalog == null || toSchema == null || toTable == null || toColumn == null) continue;
+      // Nothing is told of where it leads where the account may not see the table there. One of
+      // several columns leads to a row by all of them together, which a link of one column is not.
+      if ([toCatalog, toSchema, toTable, toColumn].every((each) => each == null)) continue;
+      const to = joined({ catalog: given(toCatalog), schema: given(toSchema) });
+      const references = { schema: to, table: given(toTable), column: given(toColumn) };
       if (more.length > 0) continue;
-      const to = joined({ catalog: toCatalog, schema: toSchema });
       table.foreignKeys.push({
         column: given(column),
-        references: { schema: to, table: toTable, column: toColumn },
+        references,
         enforced: false,
       });
     }

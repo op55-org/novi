@@ -2200,61 +2200,132 @@ describe("Databricks' tables", () => {
     ]);
   });
 
-  it("are not listed from an answer that leaves out a name or a type, or does not go on", async () => {
-    const schema = new InformationSchema().add("schemata", ["main", "a"]);
-    schema.addTable("main", "a", "one");
-    /** Changes the answer to the statement that reads one part of the information schema. */
-    const changed = (part: string, change: (rows: (string | null)[][]) => (string | null)[][]) => {
-      standin.answer = (sent) => {
-        const whole = schema.answer(sent);
-        if (!sent.text.includes(`FROM system.information_schema.${part}`)) return whole;
-        const rows = change((whole.rows ?? []).map((row) => [...row]));
-        const width = rows[0]?.length ?? 1;
-        const columns = Array.from({ length: width }, (_, at) => [`c${at}`, "STRING"] as const);
-        return { columns, rows };
+  it("are not listed from an answer that leaves out a name or a type, is of others, or does not go on", async () => {
+    const schema = new InformationSchema()
+      .add("schemata", ["main", "a"])
+      .addTable("main", "a", "one")
+      .addTable("main", "a", "three")
+      .add("table_constraints", ["main", "a", "one_pk", "main", "a", "one", "PRIMARY KEY"])
+      .add("key_column_usage", ["main", "a", "one_pk", "main", "a", "one", "id", 1, null]);
+    type Change = (rows: (string | null)[][]) => (string | null)[][];
+    /** Whether a statement is the one that begins at a part of the information schema. */
+    const reads = (text: string, part: string) =>
+      new RegExp(`FROM system\\.information_schema\\.${part}\\b`).test(text);
+    /** The statements answered here: what one that reads `part` gives is changed. */
+    const asking =
+      (part = "", change: Change = (rows) => rows): AskCatalog =>
+      async (text, params) => {
+        const parameters = params.map((value, at) => ({
+          name: `p${at + 1}`,
+          value: String(value),
+        }));
+        const { rows = [] } = schema.answer({ ...SENT, text, parameters });
+        const read = rows.map((row) => [...row]);
+        const changed = reads(text, part) ? change(read) : read;
+        return { rows: changed, truncated: false };
       };
+    /** The names of each page listed, and how the listing failed. */
+    const listing = async (ask: AskCatalog, catalogs = ["main"]) => {
+      const pages: string[][] = [];
+      try {
+        for await (const page of listTables(ask, catalogs, {}, (text) => text)) {
+          pages.push(names(page));
+        }
+      } catch (error) {
+        if (!isNoviError(error)) throw error;
+        return { pages, failed: error.message };
+      }
+      return { pages, failed: null };
     };
-    const without = (at: number) => (rows: (string | null)[][]) =>
-      rows.map((row) => row.map((value, index) => (index === at ? null : value)));
+    const as = (at: number, other: string | null) => (rows: (string | null)[][]) =>
+      rows.map((row) => row.map((value, index) => (index === at ? other : value)));
+    const without = (at: number) => as(at, null);
+    const halfALink = (rows: (string | null)[][]) => as(2, "FOREIGN KEY")(as(4, "main")(rows));
+    const twice = (rows: (string | null)[][]) => rows.flatMap((row) => [row, row]);
+    const backward = (rows: (string | null)[][]) => rows.toReversed();
     const narrower = (rows: (string | null)[][]) => rows.map((row) => row.slice(0, 3));
-    const connection = await connect();
-    const cases: [string, string, (rows: (string | null)[][]) => (string | null)[][]][] = [
+    const unreadable: [string, string, Change][] = [
       ["a schema without a name", "schemata", without(1)],
       ["a table without a name", "tables", without(2)],
       ["a table without a schema", "tables", without(1)],
+      ["a table without a type", "tables", without(3)],
       ["a column without a name", "columns", without(2)],
       ["a column without a type", "columns", without(3)],
       ["a column of no table", "columns", without(1)],
+      ["a column that does not say whether it may be missing", "columns", without(4)],
+      ["a key of no kind", "table_constraints", without(2)],
+      ["a key of another kind", "table_constraints", as(2, "UNIQUE")],
+      ["a key that leads to half a name", "table_constraints", halfALink],
       ["columns without most of what is asked", "columns", narrower],
       ["tables without most of it", "tables", narrower],
     ];
-    for (const [name, part, change] of cases) {
-      changed(part, change);
-      expect(await failure(listed(connection)), name).toMatchObject({
-        code: "query-failed",
-        message: expect.stringMatching(/cannot read/),
+    // Published, they would take the place of what was asked for, and hide it.
+    const others: [string, string, Change][] = [
+      ["a schema of another catalog", "schemata", as(0, "other")],
+      ["the information schema", "schemata", as(1, "information_schema")],
+      ["a schema given twice", "schemata", twice],
+      ["tables of another catalog", "tables", as(0, "other")],
+      ["tables of another schema", "tables", as(1, "b")],
+      ["tables given twice", "tables", twice],
+      ["tables in another order", "tables", backward],
+      ["columns of another catalog", "columns", as(7, "other")],
+      ["columns of another schema", "columns", as(0, "b")],
+      ["columns of a table before the page's", "columns", as(1, "all")],
+      ["columns given twice", "columns", twice],
+      ["keys of another catalog", "table_constraints", as(8, "other")],
+      ["keys of a table after the page's", "table_constraints", as(1, "two")],
+    ];
+    for (const [cases, message] of [
+      [unreadable, /cannot read/],
+      [others, /some Novi had not asked for, or gave some twice/],
+    ] as const) {
+      for (const [name, part, change] of cases) {
+        expect({ name, ...(await listing(asking(part, change))) }).toEqual({
+          name,
+          pages: [],
+          failed: expect.stringMatching(message),
+        });
+      }
+    }
+    // Where no catalog is named, those left out are not taken either.
+    for (const catalog of ["system", "samples"]) {
+      expect(await listing(asking("schemata", as(0, catalog)), [])).toEqual({
+        pages: [],
+        failed: expect.stringMatching(/had not asked for/),
       });
     }
-    standin.answer = schema.answer;
-    expect(names(await listed(connection))).toEqual(["main.a.one"]);
-    // The same page again, whichever name it was asked to begin after.
+    const whole = { pages: [["main.a.one", "main.a.three"]], failed: null };
+    expect(await listing(asking())).toEqual(whole);
+    // A table made between two statements is of the page, and is the next listing's.
+    const made: Change = (rows) => [
+      ...rows.slice(0, 2),
+      ["a", "other", "id", "bigint", "NO", null, null, "main"],
+      ...rows.slice(2),
+    ];
+    expect(await listing(asking("columns", made))).toEqual(whole);
+    // The same page again, whichever name it was asked to begin after: cut again, or as the last.
     for (const part of ["schemata", "tables"]) {
-      let asked = 0;
-      standin.answer = (sent) => {
-        const of = sent.text.includes(`FROM system.information_schema.${part}`);
-        if (of) asked += 1;
-        const text = of ? sent.text.replace(/\n {2}AND \(.*\)$/m, "") : sent.text;
-        const whole = schema.answer({ ...sent, text, parameters: sent.parameters.slice(0, 2) });
-        return of ? { ...whole, manifest: { truncated: true } } : schema.answer(sent);
-      };
-      const error = await failure(listed(connection));
-      expect({ part, asked, message: error.message }).toEqual({
-        part,
-        asked: 2,
-        message: expect.stringMatching(/cannot read/),
-      });
+      for (const cutAgain of [true, false]) {
+        let asked = 0;
+        const again: AskCatalog = async (text, params) => {
+          if (!reads(text, part)) {
+            return asking()(text, params);
+          }
+          asked += 1;
+          const first = text.replace(/\n {2}AND \(.*\)$/m, "");
+          const own = params.filter((_, at) => new RegExp(`:p${at + 1}\\b`).test(first));
+          return { ...(await asking()(first, own)), truncated: asked === 1 || cutAgain };
+        };
+        expect({ part, cutAgain, asked: 2, ...(await listing(again)) }).toEqual({
+          part,
+          cutAgain,
+          asked,
+          pages: whole.pages,
+          failed: expect.stringMatching(/gave some twice/),
+        });
+      }
     }
-  }, 30_000);
+  });
 
   it("are left out where the catalog's and the schema's names are too long to be one", async () => {
     const [fits, longer] = ["x".repeat(250), "y".repeat(251)] as const;
