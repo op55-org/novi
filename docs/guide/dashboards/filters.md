@@ -37,6 +37,10 @@ filter. That card shows the same whatever is chosen.
 
 ## Good to know
 
+- **A filter shows its column's values.** Whoever may see a card can read
+  the list of the column a filter is on there, also a column the card does
+  not show, such as customers' names behind a total. Their
+  [limited rows](../admin/permissions.md#limit-the-rows) hold in it.
 - **SQL needs a variable.** A question in SQL takes a filter through one
   of its [variables](../sql/variables.md) of the same kind.
 - **A question built on another keeps what is underneath.** It is filtered

@@ -5,11 +5,15 @@ import {
   col,
   collectionRoutes,
   type DataGrant,
+  dashboardRoutes,
   type Expr,
   lit,
+  newId,
   permissionRoutes,
+  type Query,
   questionRoutes,
   resolveGroupSourceAccess,
+  type RunEvent,
   resultRows,
   runRoutes,
   settingsRoutes,
@@ -18,7 +22,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
-import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
+import { buildSampleWorld, runError, runEvents, runResult, type SampleWorld } from "./support/sample-world.ts";
 import { changePerson, changeSource, type TestClient } from "./support/server.ts";
 import { tablesWithFields } from "./support/tables.ts";
 
@@ -159,6 +163,116 @@ describe("admin/permissions.md, SQL", () => {
         sees.startsWith("Yes"),
       ]);
     }
+  });
+});
+
+describe("admin/permissions.md, Data", () => {
+  // What each choice adds to the one before it, by the words of its row.
+  const CASES: Record<string, { level: DataGrant["level"]; native?: boolean; may: string[] }> = {
+    "**cannot see anything**": { level: "none", may: [] },
+    "**can see saved questions**": { level: "view", may: ["saved", "file", "filter"] },
+    "**can build questions**": {
+      level: "query",
+      may: ["saved", "file", "filter", "own", "values"],
+    },
+    "**can build questions and write SQL**": {
+      level: "query",
+      native: true,
+      may: ["saved", "file", "filter", "own", "values", "sql"],
+    },
+  };
+  const rows = tableUnder("admin/permissions.md", "Data", "Choice");
+  let filtered = "";
+
+  beforeAll(async () => {
+    // A count of orders, filtered by a column it does not show.
+    const { admin } = world.clients;
+    const name = "Filtered count";
+    const orders = await admin.ok(questionRoutes.create, {
+      body: {
+        name,
+        collectionId: world.ids.shared,
+        query: {
+          ...world.table("orders"),
+          stages: [{ aggregations: [{ name: "count", expr: call("count", []) }] }],
+        },
+      },
+    });
+    const made = await admin.ok(dashboardRoutes.create, {
+      body: { name, collectionId: world.ids.shared },
+    });
+    filtered = made.id;
+    const target = { type: "column" as const, stage: 0, column: col("channel") };
+    await admin.ok(dashboardRoutes.save, {
+      params: { id: made.id },
+      body: {
+        revision: made.revision,
+        name,
+        description: null,
+        tabs: [],
+        parameters: [
+          {
+            id: "channel",
+            name: "Channel",
+            slug: "channel",
+            type: "text",
+            values: { source: "targets" },
+          },
+        ],
+        cards: [
+          {
+            id: newId(),
+            tabId: null,
+            kind: "question",
+            questionId: orders.id,
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 4,
+            wiring: [{ parameterId: "channel", target }],
+          },
+        ],
+      },
+    });
+  });
+
+  it("has a case for each choice", () => {
+    expect(rows.map(([choice]) => choice)).toEqual(Object.keys(CASES));
+  });
+
+  it.each(Object.entries(CASES))("%s", async (_choice, { level, native, may }) => {
+    const { admin, regional } = world.clients;
+    const id = world.ids.questions.byStatus;
+    const { revision } = await admin.ok(questionRoutes.get, { params: { id } });
+    await give(grant({ kind: "source" }, level, native ? { native } : {}));
+    const answers = async (events: Promise<RunEvent[]>) =>
+      (await events).some((event) => event.type === "result");
+    const adHoc = (query: Query) =>
+      answers(runEvents(regional, runRoutes.adHoc, { body: { query } }));
+    const does: Record<string, () => Promise<boolean>> = {
+      saved: () => answers(runEvents(regional, runRoutes.question, saved(id))),
+      file: async () => {
+        const body = { revision, format: "csv" as const };
+        const file = await regional.call(runRoutes.downloadQuestion, { params: { id }, body });
+        return file.status === 200;
+      },
+      filter: async () => {
+        const listed = await regional.ok(runRoutes.parameterValues, {
+          params: { id: filtered, parameterId: "channel" },
+          body: {},
+        });
+        return listed.values.length > 0;
+      },
+      own: () => adHoc(countBy("orders", "channel")),
+      values: async () => {
+        const params = { id: world.ids.fields["customers.name"] ?? "" };
+        return (await regional.call(runRoutes.fieldValues, { params, query: {} })).status === 200;
+      },
+      sql: () => adHoc(world.native("SELECT count(*) AS n FROM orders")),
+    };
+    const did: string[] = [];
+    for (const [what, attempt] of Object.entries(does)) if (await attempt()) did.push(what);
+    expect(did).toEqual(may);
   });
 });
 

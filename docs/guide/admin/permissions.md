@@ -16,8 +16,8 @@ middle are the choice:
 | Choice | Lets the group |
 | --- | --- |
 | **cannot see anything** | Nothing of this data. |
-| **can see saved questions** | See answers of saved questions and dashboards that use it. |
-| **can build questions** | Also ask their own, look into a value, and pick from a filter's values. |
+| **can see saved questions** | See the answers of saved questions and dashboards that use it, and download them. On a dashboard, change its filters and pick from their values: every value of the filtered column on a card they may see. |
+| **can build questions** | Also ask their own, of every column, and look into a value. |
 | **can build questions and write SQL** | Also write SQL. It is for a whole data source, since SQL can read any table there. |
 
 To make a schema or a table different, choose the plus beside the group's
