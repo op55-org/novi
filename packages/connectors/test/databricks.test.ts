@@ -665,6 +665,53 @@ describe("a Databricks result", () => {
     }
   });
 
+  it("of no rows is one only where all it says of its part is that", async () => {
+    const zero = { chunk_index: 0, row_offset: 0, row_count: 0 };
+    const listed = { total_chunk_count: 1, total_row_count: 0, chunks: [zero] };
+    for (const results of ["workspace", "storage"]) {
+      const connection = await connect({ results });
+      // A part the manifest lists, one it only counts, and none.
+      for (const manifest of [listed, { ...listed, chunks: undefined }, { total_chunk_count: 0 }]) {
+        standin.answer = () => ({ columns: NUMBERS, rows: [], manifest });
+        const given = (result: object) => {
+          standin.rewrite = (body) =>
+            body.replace('"result":{}', `"result":${JSON.stringify(result)}`);
+          return rowsOf(connection);
+        };
+        const rows = { data_array: [] };
+        // What is not said is no contradiction.
+        for (const result of [
+          {},
+          zero,
+          rows,
+          { ...zero, ...rows },
+          { ...rows, row_count: "0" },
+          { ...rows, chunk_index: 0 },
+        ]) {
+          expect((await given(result)).rows, JSON.stringify(result)).toEqual([]);
+        }
+        for (const wrong of [
+          { ...zero, row_count: 1 },
+          { ...zero, row_offset: 1 },
+          { ...zero, chunk_index: 1 },
+          { ...zero, next_chunk_index: 1 },
+          { row_count: 1 },
+          { row_offset: 0, row_count: "1" },
+        ]) {
+          for (const result of [wrong, { ...wrong, ...rows }]) {
+            expect(await failure(given(result)), JSON.stringify(result)).toMatchObject({
+              code: "query-failed",
+              message: expect.stringMatching(/not this query's/),
+            });
+          }
+        }
+        expect(await failure(given({ ...zero, row_count: "one" }))).toMatchObject({
+          message: expect.stringMatching(/cannot read/),
+        });
+      }
+    }
+  });
+
   it("is not contradicted by anything that comes after what said it succeeded", async () => {
     const schema = {
       column_count: 1,

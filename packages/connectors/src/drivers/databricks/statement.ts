@@ -255,6 +255,27 @@ function placed({ part, offset, rows, next }: Place, manifest: Manifest): void {
 }
 
 /**
+ * Refuses a `result` that says anything of its place that is not the first
+ * part's: it may leave any of it out where it holds no rows of its own, and
+ * what it does say is held to the manifest, of no rows as of many.
+ */
+function heldFirst(result: Readonly<Record<string, unknown>>, manifest: Manifest): void {
+  const { parts, rows, chunks } = manifest;
+  const listed = chunks?.[0]?.rows;
+  const said = (field: string) => (result[field] == null ? null : counted(result[field]));
+  const [part, offset, held] = [said("chunk_index"), said("row_offset"), said("row_count")];
+  const next = said("next_chunk_index");
+  if (
+    (part !== null && part !== 0) ||
+    (offset !== null && offset !== 0) ||
+    (held !== null && (held > rows || held !== (listed ?? held))) ||
+    (next !== null && (next !== 1 || parts < 2))
+  ) {
+    throw mismatched();
+  }
+}
+
+/**
  * Refuses what holds a part of a result (`result`, the answer for one part,
  * or a link to one) where it says anything else of the statement than the
  * answer it succeeded with: another id, another end, or other columns,
@@ -479,6 +500,7 @@ export class ServiceStatement {
           throw failureOf(said);
         }
         heldTo(this.#named(), said.manifest, record(head.result));
+        heldFirst(record(head.result), said.manifest);
         const links = readLinks(this.#named(), said.manifest, head.result);
         this.#ended = true;
         return this.#resultOf(said.manifest, signal, { links });
@@ -513,9 +535,11 @@ export class ServiceStatement {
       }
       const first = record(record(whole).result);
       heldTo(id, manifest, first);
-      // Of no rows it need not give a place.
-      const nowhere = manifest.rows === 0 && first.chunk_index == null;
-      const place = nowhere ? { part: 0, offset: 0, rows: 0, next: null } : readPlace(first);
+      heldFirst(first, manifest);
+      // Of no rows it need not give its place, or all of it: there is one it can have.
+      const zero = { chunk_index: 0, row_offset: 0, row_count: 0 };
+      const next = { next_chunk_index: first.next_chunk_index };
+      const place = readPlace(manifest.rows === 0 ? { ...zero, ...next } : first);
       this.#ended = true;
       return place;
     };
