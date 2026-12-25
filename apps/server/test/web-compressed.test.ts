@@ -54,15 +54,52 @@ describe("serving the web app compressed", () => {
     expect(decompress(sent).toString()).toBe(SCRIPT);
   });
 
-  it("sends the file itself where none is asked for, or none was made", async () => {
-    for (const [path, accept, text] of [
-      ["/assets/app-1a2b.js", undefined, SCRIPT],
-      ["/assets/app-1a2b.js", "deflate", SCRIPT],
-      ["/assets/small-3c4d.js", "gzip, br", "export{};"],
-    ] as const) {
-      const answer = await get(path, accept);
-      expect(answer.headers.get("content-encoding")).toBeNull();
-      expect(await answer.text()).toBe(text);
-    }
+  it.each([
+    // What the browser weighs most, whatever the order and case it names them in.
+    ["gzip;q=1, br;q=0.5, identity;q=0", "gzip"],
+    ["GZIP;Q=0.4, BR", "br"],
+    ["br ; q=0.2 , gzip ; q=0.8", "gzip"],
+    ["*", "br"],
+    ["br;q=0, *;q=0.1", "gzip"],
+    // Refused, or a weight that is none.
+    ["br;q=0, gzip", "gzip"],
+    ["br;q=0.0, gzip;q=0", null],
+    ["br;q=2, gzip;q=x", null],
+    // The file as it is, liked better, and sent rather than nothing.
+    ["identity, br;q=0.5", null],
+    ["gzip;q=0, br;q=0, identity;q=0", null],
+    ["*;q=0", null],
+    ["deflate", null],
+    ["", null],
+    [undefined, null],
+  ])("sends someone whose request says %j the file as %j", async (accept, encoding) => {
+    const answer = await get("/assets/app-1a2b.js", accept);
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get("content-encoding")).toBe(encoding);
+    expect(answer.headers.get("content-type")).toMatch(/^text\/javascript/);
+    // The file as it is too, or a cache would give it to everyone.
+    expect(answer.headers.get("vary")).toMatch(/accept-encoding/i);
+    const sent = await bytes(answer);
+    const read = encoding === "br" ? brotliDecompressSync : gunzipSync;
+    expect((encoding === null ? sent : read(sent)).toString()).toBe(SCRIPT);
+  });
+
+  it("sends a part of the form it chose", async () => {
+    const whole = await bytes(await get("/assets/app-1a2b.js", "br"));
+    const answer = await server.app.request("/assets/app-1a2b.js", {
+      headers: { "accept-encoding": "br", range: "bytes=1-9" },
+    });
+    expect(answer.status).toBe(206);
+    expect(answer.headers.get("content-encoding")).toBe("br");
+    expect(answer.headers.get("content-range")).toBe(`bytes 1-9/${whole.length}`);
+    expect(answer.headers.get("vary")).toMatch(/accept-encoding/i);
+    expect(await bytes(answer)).toEqual(whole.subarray(1, 10));
+  });
+
+  it("sends a file no form was made of as it is, for everyone", async () => {
+    const answer = await get("/assets/small-3c4d.js", "gzip, br");
+    expect(answer.headers.get("content-encoding")).toBeNull();
+    expect(answer.headers.get("vary")).toBeNull();
+    expect(await answer.text()).toBe("export{};");
   });
 });
