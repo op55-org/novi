@@ -11,6 +11,7 @@ import {
 import { writeInstanceSettings } from "../src/services/settings.ts";
 import * as calendar from "../src/subscriptions/schedule.ts";
 import { type ReportWorld, reportTest as test } from "./support/reports.ts";
+import { confirmed } from "./support/subscribing.ts";
 
 // The clock starts at 09:00 UTC on 2 March 2026. A daily 09:01 is a minute away.
 const daily = { frequency: "daily" as const, hour: 9, minute: 1 };
@@ -36,9 +37,14 @@ async function sweep({ services, jobs }: ReportWorld) {
   await calendar.dueSubscriptions(services);
   await jobs.runDue();
 }
-function edit(w: ReportWorld, id: string, change: Partial<SubscriptionSpec>, revision = 1) {
-  const spec = { ...w.spec, people: [w.owner], schedule: daily, ...change };
-  return w.admin.ok(routes.save, { body: { edit: { id, revision }, spec } });
+async function edit(
+  { admin, spec, owner }: ReportWorld,
+  id: string,
+  change: Partial<SubscriptionSpec>,
+  revision = 1,
+) {
+  const changed = { ...spec, people: [owner], schedule: daily, ...change };
+  await admin.ok(routes.save, await confirmed(admin, { id, revision }, changed));
 }
 const act = (w: ReportWorld, id: string, action: "pause" | "resume" | "stop", revision: number) =>
   w.admin.ok(routes.change, { params: { id }, body: { action, revision } });
@@ -99,6 +105,35 @@ test("the editor promises no due report that would not go", async (w) => {
   // Too late to be of use to anyone.
   w.clock.advance(6 * 60 * 60 * SECOND);
   expect(await due()).toBe(false);
+});
+
+test("a save is held to what its preview said, and otherwise changes nothing and says what is so", async (w) => {
+  const id = await w.save({ people: [w.owner], schedule: daily });
+  const refused = async (shown: Awaited<ReturnType<typeof confirmed>>) => {
+    const before = await w.db.select().from(subscriptions);
+    const { details } = await w.admin.fails(routes.save, shown, "conflict");
+    expect(await w.db.select().from(subscriptions)).toEqual(before);
+    return details;
+  };
+  const spec = { ...w.spec, people: [w.owner], schedule: daily };
+  const edit = { id, revision: 1 };
+  w.clock.advance(50 * SECOND);
+  const created = await confirmed(w.admin, null, spec);
+  const kept = await confirmed(w.admin, edit, spec);
+  // The minute passes for a new subscription, and comes due for the one that is edited.
+  w.clock.advance(20 * SECOND);
+  const due = await confirmed(w.admin, edit, spec);
+  expect(await refused(created)).toEqual({ nextAt: tomorrow, due: false, zone: "UTC" });
+  expect(await refused(kept)).toEqual({ nextAt: tomorrow, due: true, zone: "UTC" });
+  // The report goes before the edit is saved, so it is not the edit's any more.
+  await sweep(w);
+  expect(await refused(due)).toEqual({ nextAt: tomorrow, due: false, zone: "UTC" });
+  // The same clock, and another report zone.
+  const now = await confirmed(w.admin, edit, spec);
+  await zone(w, "Asia/Tokyo");
+  const inTokyo = { nextAt: "2026-03-03T00:01:00.000Z", due: false, zone: "Asia/Tokyo" };
+  expect(await refused(now)).toEqual(inTokyo);
+  await w.admin.ok(routes.save, await confirmed(w.admin, edit, spec));
 });
 
 test("a new schedule sends what was due under the old one first, as saved last", async (w) => {

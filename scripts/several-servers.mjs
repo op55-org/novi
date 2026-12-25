@@ -807,8 +807,12 @@ const CHECKS = {
         query: native(source, "select 7 as orders"),
         visualization: { type: "table", settings: {} },
       });
+      const hour = (new Date().getUTCHours() + 3) % 24;
+      const schedule = { frequency: "daily", hour, minute: 0 };
+      const { nextAt, due } = await call("subscriptions/preview", { schedule, edit: null });
       const { id } = await call("subscriptions", {
         edit: null,
+        expected: { nextAt, due },
         spec: {
           version: 1,
           channel: channel.id,
@@ -818,7 +822,7 @@ const CHECKS = {
           csv: false,
           groups: [],
           people: [user.id],
-          schedule: { frequency: "daily", hour: (new Date().getUTCHours() + 3) % 24, minute: 0 },
+          schedule,
         },
       });
       const send = () => call(`subscriptions/${id}/change`, { action: "send", revision: 1 });

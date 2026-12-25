@@ -23,6 +23,7 @@ import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
 import { changePerson, manualClock, TestClient } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
+import { confirmed } from "./support/subscribing.ts";
 
 function gate() {
   let resolve = () => {};
@@ -62,7 +63,7 @@ async function prepare(c: Cluster, port: number, people: string[]) {
     people,
     groups: [],
   };
-  const { id } = await admin.ok(routes.save, { body: { edit: null, spec } });
+  const { id } = await admin.ok(routes.save, await confirmed(admin, null, spec));
   return { id, spec };
 }
 
@@ -189,17 +190,12 @@ it("runs once for forty equal grants and forty times for forty policy values", a
       return c.source.received.length;
     };
     expect(await run(1)).toBe(1);
-    await admin.ok(routes.save, {
-      body: { edit: { id, revision: 1 }, spec: { ...spec, people: await create("Regional") } },
-    });
+    const regional = { ...spec, people: await create("Regional") };
+    await admin.ok(routes.save, await confirmed(admin, { id, revision: 1 }, regional));
     expect(await run(2)).toBe(40);
     expect(relay.messages).toHaveLength(81);
-    await admin.ok(routes.save, {
-      body: {
-        edit: { id, revision: 2 },
-        spec: { ...spec, people: spec.people.slice(1), csv: true },
-      },
-    });
+    const fewer = { ...spec, people: spec.people.slice(1), csv: true };
+    await admin.ok(routes.save, await confirmed(admin, { id, revision: 2 }, fewer));
     // The interactive and full-download statements have different limits.
     expect(await run(3)).toBe(2);
     expect(relay.messages.slice(81).every((m) => m.includes("answer.csv"))).toBe(true);
@@ -222,9 +218,8 @@ it.each(CLUSTER_DATABASES)(
       const admin = c.client(0, "admin");
       const { id, spec } = await prepare(c, relay.port, [(await admin.me()).user.id]);
       const schedule = { frequency: "daily" as const, hour: 14, minute: 31 };
-      await admin.ok(routes.save, {
-        body: { edit: { id, revision: 1 }, spec: { ...spec, schedule } },
-      });
+      const daily = { ...spec, schedule };
+      await admin.ok(routes.save, await confirmed(admin, { id, revision: 1 }, daily));
       clock.advance(50000);
       const { revision } = await admin.ok(settingsRoutes.get, {});
       await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone: "Asia/Kolkata" } });

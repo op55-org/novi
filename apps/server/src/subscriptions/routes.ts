@@ -23,6 +23,7 @@ import {
 } from "./items.ts";
 import { listSubscriptions, targetItem } from "./list.ts";
 import {
+  asExpected,
   creatingSchedule,
   foreseen,
   queueSending,
@@ -158,10 +159,11 @@ export function registerSubscriptions(router: Router, services: Services) {
   });
   router.route(subscriptionRoutes.preview, async ({ subject, body }) => {
     if (!maySubscribe(subject, "list")) throw missing();
-    if (!body.edit) return foreseen(services, db, null, body.schedule);
+    const now = services.clock.now();
+    if (!body.edit) return foreseen(db, null, body.schedule, now);
     const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, body.edit));
     if (!row || !maySubscribe(subject, "manage", row)) throw missing();
-    return foreseen(services, db, row, body.schedule);
+    return foreseen(db, row, body.schedule, now);
   });
   router.route(subscriptionRoutes.definition, async ({ subject, params }) => {
     const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, params.id));
@@ -243,7 +245,7 @@ export function registerSubscriptions(router: Router, services: Services) {
   });
   router.route(subscriptionRoutes.save, ({ actor, body, subject }) =>
     transaction(db, async (tx) => {
-      const { edit, spec } = body;
+      const { edit, spec, expected } = body;
       const [before] = edit
         ? await tx.select().from(subscriptions).where(eq(subscriptions.id, edit.id)).for("update")
         : [];
@@ -277,9 +279,12 @@ export function registerSubscriptions(router: Router, services: Services) {
       await validateSpec(tx, subject, spec, ownerId);
       if (!(await channels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
       const revision = (before?.revision ?? 0) + 1;
+      // One instant decides what is due and what is done about it.
+      const now = services.clock.now();
+      await asExpected(tx, before ?? null, spec.schedule, now, expected);
       const cursor = before
-        ? await rescheduled(services, tx, before, spec.schedule, revision)
-        : await scheduled(services, tx, spec.schedule);
+        ? await rescheduled(services, tx, before, spec.schedule, revision, now)
+        : await scheduled(tx, spec.schedule, now);
       const id = edit?.id ?? newId();
       const change = { spec, revision, ...cursor };
       if (before) await tx.update(subscriptions).set(change).where(eq(subscriptions.id, id));

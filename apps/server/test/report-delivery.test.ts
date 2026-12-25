@@ -36,6 +36,7 @@ import { type PictureRequest, Pictures } from "../src/subscriptions/pictures.ts"
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { reportTest as test } from "./support/reports.ts";
 import { changePerson } from "./support/server.ts";
+import { confirmed } from "./support/subscribing.ts";
 
 test("an invitation and a replacement address wait for sign-in", async ({
   admin,
@@ -145,7 +146,7 @@ for (const change of ["edit", "stop", "pause"] as const)
     const id = await save();
     options.received = async () => {
       if (change === "edit")
-        await admin.ok(routes.save, { body: { edit: { id, revision: 1 }, spec } });
+        await admin.ok(routes.save, await confirmed(admin, { id, revision: 1 }, spec));
       else await admin.ok(routes.change, { params: { id }, body: { revision: 1, action: change } });
     };
     await send(id);
@@ -430,10 +431,10 @@ test("editors see only known people and groups and cannot distinguish unknown id
     expect((await analyst.ok(routes.choices, { body })).items.map((p) => p.id)).not.toContain(id);
     expect((await admin.ok(routes.choices, { body })).items.map((p) => p.id)).toContain(id);
     await viewer.fails(routes.choices, { body }, "forbidden");
-    const refuse = (value: string) =>
+    const refuse = async (value: string) =>
       analyst.fails(
         routes.save,
-        { body: { edit: null, spec: { ...spec, people: [], [type]: [value] } } },
+        await confirmed(analyst, null, { ...spec, people: [], [type]: [value] }),
         "invalid-request",
       );
     expect((await refuse(id)).message).toBe((await refuse(newId())).message);
@@ -684,7 +685,7 @@ test("an edited schedule that comes due before the first handoff ends also skips
   const id = await save();
   options.received = async () => {
     options.received = undefined;
-    await admin.ok(routes.save, { body: { edit: { id, revision: 1 }, spec } });
+    await admin.ok(routes.save, await confirmed(admin, { id, revision: 1 }, spec));
     clock.advance(6 * 60_000);
   };
   await send(id);
@@ -725,9 +726,8 @@ test("a departed, deleted or unknown stop link gives one response", async ({
   };
   const unknown = await response("x".repeat(43));
   expect(unknown.status).toBe(404);
-  await admin.ok(routes.save, {
-    body: { edit: { id, revision: 1 }, spec: { ...spec, people: [owner] } },
-  });
+  const alone = { ...spec, people: [owner] };
+  await admin.ok(routes.save, await confirmed(admin, { id, revision: 1 }, alone));
   expect.soft(await response(token)).toEqual(unknown);
   await admin.ok(routes.change, { params: { id }, body: { revision: 2, action: "stop" } });
   expect(await response(token)).toEqual(unknown);

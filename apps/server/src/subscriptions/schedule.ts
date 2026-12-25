@@ -124,19 +124,18 @@ async function advance(services: Services, db: Executor, row: Subscription, now:
 }
 
 /**
- * What saving a schedule now leads to: the next time, and whether a report
- * that is due goes at once with what is saved. The same rules as saving it
- * (`rescheduled`), decided without changing anything. `row` is the
+ * What saving a schedule at `now` leads to: the next time, and whether a
+ * report that is due goes at once with what is saved. The same rules as
+ * saving it (`rescheduled`), decided without changing anything. `row` is the
  * subscription being edited.
  */
 export async function foreseen(
-  services: Services,
   db: Executor,
   row: Subscription | null,
   schedule: Schedule,
+  now: Date,
 ) {
   const zone = (await readInstanceSettings(db)).reportTimeZone;
-  const now = services.clock.now();
   const kept = row && row.nextAt > now && isDeepStrictEqual(schedule, row.spec.schedule);
   const { nextAt } = kept ? row : startFrom(row?.settledAt ?? null, schedule, zone, now);
   const due = !!row && !row.jobId && !!latestDue(row, now) && !(await pauseReason(db, row));
@@ -144,8 +143,28 @@ export async function foreseen(
 }
 
 /**
- * Where an owner's edit leaves a row the caller has locked. An edit that
- * keeps the schedule keeps the time promised, due or not. A new schedule
+ * Refuses a save that would lead to something else than was `expected`, the
+ * answer to a preview, and says what it leads to now. The clock, another
+ * server's clock, a sweep and a new report zone can each have moved it. For
+ * an edit the caller has locked `row`, and saves with the same `now`.
+ */
+export async function asExpected(
+  db: Executor,
+  row: Subscription | null,
+  schedule: Schedule,
+  now: Date,
+  expected: { nextAt: string; due: boolean },
+) {
+  const is = await foreseen(db, row, schedule, now);
+  if (is.due !== expected.due || Date.parse(is.nextAt) !== Date.parse(expected.nextAt))
+    throw new NoviError("conflict", "The next delivery changed. Check it and save again.", {
+      details: is,
+    });
+}
+
+/**
+ * Where an owner's edit at `now` leaves a row the caller has locked. An edit
+ * that keeps the schedule keeps the time promised, due or not. A new schedule
  * first settles what was due under the old one, which goes as `revision`,
  * the edit being saved.
  */
@@ -155,10 +174,10 @@ export async function rescheduled(
   row: Subscription,
   schedule: Schedule,
   revision: number,
+  now: Date,
 ): Promise<Cursor> {
   const { zone, settledAt, nextAt } = row;
   if (isDeepStrictEqual(schedule, row.spec.schedule)) return { zone, settledAt, nextAt };
-  const now = services.clock.now();
   await advance(services, db, { ...row, revision }, now);
   return startFrom(settledAt, schedule, (await readInstanceSettings(db)).reportTimeZone, now);
 }
@@ -217,10 +236,9 @@ export async function creatingSchedule(db: Executor) {
   await db.execute(sql`select pg_advisory_xact_lock_shared(${ZONE_LOCK})`);
 }
 
-/** Where a new subscription starts, under `creatingSchedule`. */
-export async function scheduled(services: Services, db: Executor, schedule: Schedule) {
-  const zone = (await readInstanceSettings(db)).reportTimeZone;
-  return startFrom(null, schedule, zone, services.clock.now());
+/** Where a new subscription starts at `now`, under `creatingSchedule`. */
+export async function scheduled(db: Executor, schedule: Schedule, now: Date) {
+  return startFrom(null, schedule, (await readInstanceSettings(db)).reportTimeZone, now);
 }
 
 /**

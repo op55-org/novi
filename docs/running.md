@@ -1760,8 +1760,10 @@ as skipped.
 An edit that keeps the schedule keeps the time promised, even one that
 came due a moment before: it goes at the next 30-second check, as last
 saved. A new schedule first sends what was already due under the old one.
-The editor says when a report is due and goes with the saved changes. A
-second edit before that report starts gives it up, and Activity says so.
+The editor says when a report is due and goes with the saved changes. If
+that or the next time changes before you save, nothing is saved: the editor
+shows what is so now, and you save again. A second edit before that report
+starts gives it up, and Activity says so.
 
 Saving a different report time zone settles any time already due in the
 old zone. The next time is the first in the new zone after the save.

@@ -6121,6 +6121,11 @@ by all schedules for this: nothing is decided across them, and one would
 hold every sweep and every sending's end on every server for as long as a
 zone edit takes.
 
+A save carries what its preview said it leads to: the next time, and
+whether a report that is due goes at once. Under the row's lock the server
+decides both again, at the instant it then acts on. Where either differs it
+changes nothing and answers with what is so now, for the person to confirm.
+
 A zone edit locks schedules in the order of their ids, 500 at a time, in
 the transaction that saves the setting, and keeps them locked until it
 commits. A shared advisory lock on creation keeps an insert from missing
