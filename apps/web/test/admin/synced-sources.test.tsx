@@ -169,7 +169,7 @@ describe("a data source Novi copies", () => {
     await user.type(limit, "0");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(
-      await screen.findByText("Enter a whole number of gigabytes from 1 to 100,000."),
+      await screen.findByText("Enter a whole number of gigabytes from 1 to 100000."),
     ).toBeTruthy();
     expect(api.callsTo("PATCH", /^\/api\/v1\/datasources\//)).toHaveLength(0);
 
