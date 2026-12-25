@@ -12,7 +12,16 @@ import {
   type PlanShape,
   texts,
 } from "../plans.ts";
-import { INDEX_READ, IPV4, LOUD_UUID, MOODS, qualified, quote, UUIDS } from "./common.ts";
+import {
+  INDEX_READ,
+  IPV4,
+  infinities,
+  LOUD_UUID,
+  MOODS,
+  qualified,
+  quote,
+  UUIDS,
+} from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -209,6 +218,11 @@ export const POSTGRES: EngineDescriptor = {
   keys: {
     blankCalendar: ["300000-01-01", "290000-01-01 00:00:00", "290000-01-01 00:00:00+00"],
     blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
+    blankEnds: infinities([
+      ["date", "date"],
+      ["timestamp", "local"],
+      ["timestamptz", "instant"],
+    ]),
     changedGroups: ["text"],
     catalog: catalogTypes,
     spellings: [

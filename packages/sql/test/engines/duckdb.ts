@@ -5,7 +5,7 @@ import {
 } from "@duckdb/node-api";
 import { duckdb, type SqlParam } from "../../src/index.ts";
 import { compared, explain, type PlanShape, texts } from "../plans.ts";
-import { LOUD_UUID, MOODS, quote, UUIDS } from "./common.ts";
+import { infinities, LOUD_UUID, MOODS, quote, UUIDS } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -117,6 +117,14 @@ export const DUCKDB: EngineDescriptor = {
   keys: {
     blankCalendar: ["300000-01-01", "290000-01-01 00:00:00", "290000-01-01 00:00:00+00"],
     blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
+    blankEnds: infinities([
+      ["DATE", "date"],
+      ["TIMESTAMP", "local"],
+      ["TIMESTAMP_S", "local"],
+      ["TIMESTAMP_MS", "local"],
+      ["TIMESTAMP_NS", "local"],
+      ["TIMESTAMPTZ", "instant"],
+    ]),
     changedGroups: ["VARCHAR"],
     catalog: (engine, table) => engine.raw(`DESCRIBE ${engine.dialect.quoteIdentifier(table)}`, []),
     spellings: [

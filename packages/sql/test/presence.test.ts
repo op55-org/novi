@@ -28,13 +28,16 @@ import { info } from "./text-columns.ts";
  * is held to the rows the same engine reads.
  */
 
-/** A column of times: how it is kept, one value that reads as blank, and two that read. */
+/**
+ * A column of times: how it is kept, one value that reads as blank, two that
+ * read, and another that reads as blank where its type has one.
+ */
 interface Kept {
   name: string;
   base: BaseType;
   type: string;
   storage: TemporalStorage;
-  values: [blank: SqlParam, first: SqlParam, second: SqlParam];
+  values: [blank: SqlParam, first: SqlParam, second: SqlParam, other?: SqlParam];
 }
 
 const HELD = "held";
@@ -112,15 +115,21 @@ forEachEngine(({ engines, descriptor: { schema, keys, types: t, differences }, i
     });
   }
 
+  for (const { blanks, ...each } of keys.blankEnds ?? []) {
+    kept.push({ ...each, values: [blanks[0], "2025-01-02", "2025-02-03", blanks[1]] });
+  }
+
   beforeAll(async () => {
     for (const engine of engines) {
       await engine.create(
         HELD,
         [["id", t.integer], ...kept.map(({ name, type }): [string, string] => [name, type])],
-        // The first value twice, so a group holds more than one row; a blank and a missing one.
-        ([0, 1, null, 1, 2] as const).map((pick, index) => [
+        // The first value twice, so a group holds more than one row; two blanks and a missing one.
+        ([0, 1, null, 1, 2, 3] as const).map((pick, index) => [
           index + 1,
-          ...kept.map(({ values }) => (pick === null ? null : values[pick])),
+          ...kept.map(({ values }) =>
+            pick === null ? null : pick === 3 ? (values[3] ?? values[0]) : values[pick],
+          ),
         ]),
       );
     }

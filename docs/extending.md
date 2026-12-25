@@ -1483,7 +1483,9 @@ number and each storage choice on the same physical type. The shared
 where non-null counts can produce a blank, in seconds and milliseconds.
 Use `keys.blankCalendar` for missing days, local times and instants the
 source can store. Both entries are required. Where an engine cannot
-store such a value, supply the reason as a string. The shared
+store such a value, supply the reason as a string. Name in
+`keys.blankEnds` each type of time that keeps two such values, as either
+infinity. The shared
 `presence.test.ts` holds every filter, list, count, and group of these
 values to the rows the engine shows. If the usual text fixture is not a
 time key, supply its declared type in `keys.clockType`.
