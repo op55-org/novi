@@ -2144,8 +2144,9 @@ until they are replaced.
 2. Drain running requests and stop every server of the older version before starting a migration
    or a server of the new version. This includes upgrades that change
    only a saved document, such as the output names reserved by a question.
-   The column reservation migration rewrites each question's array of
-   columns, including an empty array, so a run still holding the array
+   The column reservation migration rewrites what each question remembers
+   of its columns, including an empty array and the names alone kept for
+   SQL awaiting its first run, so a run still holding the older form
    cannot replace it. Allow room for the updated rows and database log.
    Results kept under different value checking rules are cache misses.
 3. Start the new image in place of the old one. It brings its database up

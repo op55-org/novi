@@ -29,6 +29,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { refreshQuestionReads } from "../src/content/reads.ts";
 import { syncCopy } from "../src/datasources/synced.ts";
 import { type DatabaseHandle, embeddedDatabase, openPostgresDatabase } from "../src/db/database.ts";
+import { storedColumnsSchema } from "../src/db/result-columns.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 // The PostgreSQL server of the run, which upgrades are also tried on; null where there is none.
@@ -132,7 +133,15 @@ it("breaks an in-flight comparison against an old layout without losing its colu
   };
   const retiredNames = ["a".repeat(64)];
   const full = Array.from({ length: 4097 }, (_, i) => i.toString(16).padStart(64, "0"));
-  const layouts = [[], [saved], [{ ...saved, retiredNames }], [{ ...saved, retiredNames: full }]];
+  const layouts = [
+    [],
+    [saved],
+    [{ ...saved, retiredNames }],
+    [{ ...saved, retiredNames: full }],
+    // SQL edited while it repeated a name, which has not run since.
+    { version: 1, retiredNames },
+    { version: 1, retiredNames: full },
+  ];
   for (const columns of layouts) {
     await client.query(
       `INSERT INTO questions (id, collection_id, name, sort_key, query_type, query, visualization,
@@ -158,8 +167,11 @@ it("breaks an in-flight comparison against an old layout without losing its colu
       expect.objectContaining({ columns: [saved], pending: false, retiredNames: [] }),
       expect.objectContaining({ columns: [saved], pending: false, retiredNames }),
       expect.objectContaining({ columns: [saved], pending: false, retiredNames: null }),
+      expect.objectContaining({ columns: [], pending: true, retiredNames }),
+      expect.objectContaining({ columns: [], pending: true, retiredNames: null }),
     ]),
   );
+  expect(rows.every((r) => storedColumnsSchema.safeParse(r.result_columns).success)).toBe(true);
 });
 
 describe("encryption saved before verified was every engine's default", () => {
