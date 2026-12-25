@@ -3828,7 +3828,8 @@ whose last stage has no order: [Some rows](#structured-queries)) carries
 table whole (`wholeTable`: one stage, no filter of the question's, a
 dashboard's, or a drill's, no join, grouping, or limit) and the person
 sees every row of it (`seesAllRows`), and null otherwise, as a reading's
-estimate ([Large tables](#large-tables)). Where a limit cut it, the answer's
+estimate ([Large tables](#large-tables)). It is null for every visitor of
+a [public link](#public-requests), whoever published it. Where a limit cut it, the answer's
 footer says "2,000 of about 1.2 billion rows, in no particular order"
 where the estimate is more than the rows shown, and "The first 2,000 rows
 the database returned" where none is known; a drawing's notice says the
@@ -6627,6 +6628,8 @@ The API ignores cookies. A POST needs the site's origin and request header
 and takes at most 64 KiB. Novi checks the link before reading the body
 and again before loading the published copy. No CORS preflight is granted. A visitor can
 supply filter values only, never SQL, a query, wiring or a table window.
+An answer says that its rows are some of a table's and never of how many
+(`someRows.of` is null): what was approved is the rows and their names.
 The page and data responses use `Cache-Control: no-store` to keep private
 answers out of browser and proxy caches, `X-Robots-Tag: noindex, nofollow`
 to discourage indexing and following links, and `Referrer-Policy:

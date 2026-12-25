@@ -132,7 +132,7 @@ export function publishedNames(
   return names;
 }
 
-/** Stream only the answer's rows and drawing columns. No table windows or database diagnostics. */
+/** Stream only the answer's rows and drawing columns. No table windows, estimates, or database diagnostics. */
 export function publicRun(
   services: Services,
   visit: Visit,
@@ -174,11 +174,14 @@ export function publicRun(
             readsOn: _reads,
             sealedColumns: _seal,
             textEquality: _equality,
+            someRows,
             ...answer
           } = held.result;
           publishedNames(answer.columns, visit.copy.outputs[card.questionId] ?? []);
           await writer.result({
             ...answer,
+            // That they are some of a table's rows, and not of how many: its size was not published.
+            ...(someRows === undefined ? {} : { someRows: { of: null } }),
             columns: answer.columns.map(
               ({ field: _field, databaseType: _type, ...column }) => column,
             ),
