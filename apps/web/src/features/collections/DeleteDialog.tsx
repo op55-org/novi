@@ -5,11 +5,12 @@ import {
   isNoviError,
   questionRoutes,
 } from "@novi/core";
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { apiKey, apiQuery, call } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { ConfirmDialog, DialogError, Loading, SkeletonText, useToast } from "../../ui/index.ts";
-import { DeletionLines, goesWords, HeldNotice, isHeld } from "./deletion.tsx";
+import { useAccount } from "./account.ts";
+import { ApartNotice, DeletionLines, goesWords, HeldNotice, isHeld } from "./deletion.tsx";
 import { invalidateContent, withWhoCanChange } from "./dialogs.tsx";
 
 const ROUTES = {
@@ -47,23 +48,19 @@ export interface DeleteDialogProps {
  * what it shows: the revision of the thing it names and the seal of the
  * account on the screen. When either is out of date the server deletes
  * nothing, and both are read again under the server's words. While the
- * name shown and the account are of two revisions, it cannot be confirmed.
+ * name shown and the account are of two revisions, it cannot be confirmed
+ * and both are read again too (`useAccount`).
  */
 export function DeleteDialog({ item, onOpenChange, onDeleted }: DeleteDialogProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const routes = ROUTES[item.type] as typeof questionRoutes;
   const params = { id: item.id };
-  const preview = useQuery({
-    ...apiQuery(routes.deletePreview, { params }),
-    // An account from another opening is not shown, and none is replaced under the person's pointer.
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const account = preview.isError || preview.isFetching ? undefined : preview.data;
-  const apart = account !== undefined && account.revision !== item.revision;
+  const { account, reading, error, apart, readAgain } = useAccount(
+    apiQuery(routes.deletePreview, { params }),
+    item.revision,
+    invalidateContent,
+  );
 
   return (
     <ConfirmDialog
@@ -73,7 +70,7 @@ export function DeleteDialog({ item, onOpenChange, onDeleted }: DeleteDialogProp
       title={t("Delete “{name}” for good?", { name: item.name })}
       description={t("This cannot be undone.")}
       confirmLabel={t("Delete for good")}
-      confirmDisabled={account === undefined || apart || isHeld(account)}
+      confirmDisabled={account === undefined || isHeld(account)}
       onConfirm={async () => {
         if (account === undefined) return;
         try {
@@ -83,9 +80,8 @@ export function DeleteDialog({ item, onOpenChange, onDeleted }: DeleteDialogProp
           });
         } catch (error) {
           if (isNoviError(error) && (error.code === "conflict" || error.code === "not-found")) {
-            void preview.refetch();
-          }
-          void invalidateContent(queryClient);
+            void readAgain();
+          } else void invalidateContent(queryClient);
           throw withWhoCanChange(error);
         }
         onDeleted();
@@ -93,14 +89,14 @@ export function DeleteDialog({ item, onOpenChange, onDeleted }: DeleteDialogProp
         toast({ tone: "success", title: t("Deleted “{name}” for good", { name: item.name }) });
       }}
     >
-      {preview.isFetching ? (
+      {reading ? (
         <Loading label={t("Loading what goes with it")}>
           <SkeletonText lines={3} />
         </Loading>
-      ) : preview.isError ? (
-        <DialogError error={withWhoCanChange(preview.error)} />
-      ) : account === undefined ? null : apart ? (
-        <p>{t("It changed since this list was read. Close this and look at it again.")}</p>
+      ) : apart ? (
+        <ApartNotice onReadAgain={readAgain} />
+      ) : account === undefined ? (
+        <DialogError error={withWhoCanChange(error)} />
       ) : (
         <>
           <HeldNotice kind={item.type} account={account} />

@@ -2,6 +2,7 @@ import { ROOT_COLLECTION_ID } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { refuse } from "../wire.ts";
 import { FakeBrowserNovi } from "./fake.ts";
 import { openTab, type Tab, type User } from "./harness.tsx";
 
@@ -252,7 +253,28 @@ describe("what was confirmed is what is deleted", () => {
     expect(api.callsTo("POST", DELETE).map((call) => call.body?.revision)).toEqual([2, 5]);
   });
 
-  it("cannot be confirmed while the account is of a newer revision than the name shown", async () => {
+  it("reads the row and its account again together when they are of two revisions", async () => {
+    const user = userEvent.setup();
+    const { api, weekly } = office();
+    const tab = openTab(api, "/trash");
+    await tab.page().findByRole("button", { name: "Delete Weekly totals for good" });
+    // Restored, renamed, and put there again after the list was read.
+    const thing = api.things.get(weekly);
+    if (!thing) throw new Error("Not made.");
+    thing.name = "Board pack";
+    thing.revision = 5;
+    await user.click(tab.page().getByRole("button", { name: "Delete Weekly totals for good" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete “Board pack” for good?",
+    });
+    await ready(dialog);
+    expect(within(dialog).queryByText("It changed while this was read")).toBeNull();
+    await user.click(confirmIn(dialog));
+    await screen.findByText("Deleted “Board pack” for good");
+    expect(api.callsTo("POST", DELETE).map((call) => call.body?.revision)).toEqual([5]);
+  });
+
+  it("cannot be confirmed while they stay apart, and asks again only when told to", async () => {
     const user = userEvent.setup();
     const { api, weekly } = office();
     const tab = openTab(api, "/trash");
@@ -260,13 +282,23 @@ describe("what was confirmed is what is deleted", () => {
     const thing = api.things.get(weekly);
     if (!thing) throw new Error("Not made.");
     thing.revision = 5;
+    const listAgain = api.wire.failWhile("GET", /\/trash$/, () =>
+      refuse(500, "internal", "Something went wrong."),
+    );
     const dialog = await ask(user, tab, "Weekly totals");
-    expect(
-      await within(dialog).findByText(
-        "It changed since this list was read. Close this and look at it again.",
-      ),
-    ).toBeTruthy();
+    expect(await within(dialog).findByText("It changed while this was read")).toBeTruthy();
     expect(confirmIn(dialog).disabled).toBe(true);
+    const previews = () => api.callsTo("GET", /\/delete-preview$/).length;
+    expect(previews()).toBe(2);
+    await settle();
+    expect(previews()).toBe(2);
+
+    listAgain();
+    await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+    await ready(dialog);
+    expect(previews()).toBe(3);
+    await user.click(confirmIn(dialog));
+    await screen.findByText("Deleted “Weekly totals” for good");
   });
 
   it("deletes nothing that was restored since, or deleted by someone else", async () => {

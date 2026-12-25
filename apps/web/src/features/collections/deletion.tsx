@@ -1,6 +1,6 @@
 import type { CountedThings, DeletionAccount } from "@novi/core";
 import { locale, t } from "../../i18n/index.ts";
-import { Notice } from "../../ui/index.ts";
+import { Button, Notice } from "../../ui/index.ts";
 import type { Movable } from "./preview.tsx";
 
 /**
@@ -128,6 +128,21 @@ export function DeletionLines({ label, lines }: { label: string; lines: readonly
         ))}
       </ul>
     </div>
+  );
+}
+
+/** Said when a thing and its account were read together and are of two revisions still. */
+export function ApartNotice({ onReadAgain }: { onReadAgain: () => Promise<void> }) {
+  return (
+    <Notice
+      role="status"
+      title={t("It changed while this was read")}
+      action={
+        <Button size="compact" onClick={() => void onReadAgain()}>
+          {t("Retry")}
+        </Button>
+      }
+    />
   );
 }
 

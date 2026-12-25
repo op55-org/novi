@@ -221,6 +221,21 @@ describe("what was confirmed is what is done", () => {
     ]);
   });
 
+  it("reads them and what is theirs again together when the two are of two revisions", async () => {
+    const user = userEvent.setup();
+    const { api, mia } = office();
+    openApp("/admin/people", api);
+    await user.click(await screen.findByRole("button", { name: "Actions for Mia Horvat" }));
+    // Renamed by another administrator after the list was read.
+    api.changePerson(mia, { name: "Mia Kovač" });
+    await user.click(await screen.findByRole("menuitem", { name: "Remove for good" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove Mia Kovač for good?" });
+    await ready(dialog);
+    await user.click(confirmIn(dialog));
+    await screen.findByText("Removed Mia Kovač for good");
+    expect(api.callsTo("POST", REMOVE).map((call) => call.body?.revision)).toEqual([2]);
+  });
+
   it("removes nobody who was reactivated since", async () => {
     const user = userEvent.setup();
     const { api, mia } = office();

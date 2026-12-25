@@ -1,5 +1,5 @@
 import { isNoviError, type RemovalPreview, type UserDetail, userRoutes } from "@novi/core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
 import { useLeaveSignal } from "../../../app/saving.tsx";
@@ -13,8 +13,10 @@ import {
   SkeletonText,
   useToast,
 } from "../../../ui/index.ts";
+import { useAccount } from "../../collections/account.ts";
 import { CollectionPicker } from "../../collections/CollectionPicker.tsx";
 import {
+  ApartNotice,
   DeletionLines,
   goesWords,
   HeldNotice,
@@ -54,8 +56,9 @@ function endsWords(preview: RemovalPreview): string[] {
  * holds anything, whether it is moved to a collection the administrator
  * chooses or deleted with them. The account is the server's, read afresh
  * for each opening; what is sent is the revision and the seal of the one
- * on the screen, so when anything changed since, nobody is removed and the
- * account is read again under the server's words.
+ * on the screen, so when anything changed since, nobody is removed, and the
+ * person and the account are read again under the server's words
+ * (`useAccount`).
  */
 export function RemoveDialog({
   person,
@@ -78,21 +81,14 @@ export function RemoveDialog({
   const params = { id: person.id };
   const [items, setItems] = useState<"move" | "delete">("move");
   const [to, setTo] = useState<string | null>(null);
-  const preview = useQuery({
-    ...apiQuery(userRoutes.removePreview, { params }),
-    // An account from another opening is not shown, and none is replaced under the person's pointer.
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const account = preview.isError || preview.isFetching ? undefined : preview.data;
+  const { account, reading, error, apart, readAgain } = useAccount(
+    apiQuery(userRoutes.removePreview, { params }),
+    person.revision,
+    invalidatePeople,
+  );
   const inside = account === undefined ? null : insideWords(account.items.inside);
   const moving = inside !== null && items === "move";
-  const ready =
-    account !== undefined &&
-    account.revision === person.revision &&
-    (moving ? to !== null : !isHeld(account.items));
+  const ready = account !== undefined && (moving ? to !== null : !isHeld(account.items));
 
   return (
     <ConfirmDialog
@@ -119,9 +115,8 @@ export function RemoveDialog({
           });
         } catch (error) {
           if (isNoviError(error) && (error.code === "conflict" || error.code === "not-found")) {
-            void preview.refetch();
-          }
-          void invalidatePeople(queryClient);
+            void readAgain();
+          } else void invalidatePeople(queryClient);
           throw error;
         }
         toast({ tone: "success", title: t("Removed {name} for good", { name: person.name }) });
@@ -130,14 +125,14 @@ export function RemoveDialog({
         void invalidateContent(queryClient);
       }}
     >
-      {preview.isFetching ? (
+      {reading ? (
         <Loading label={t("Loading what goes with them")}>
           <SkeletonText lines={3} />
         </Loading>
-      ) : preview.isError ? (
-        <DialogError error={preview.error} />
-      ) : account === undefined ? null : account.revision !== person.revision ? (
-        <p>{t("They changed since this page was read. Close this and look at them again.")}</p>
+      ) : apart ? (
+        <ApartNotice onReadAgain={readAgain} />
+      ) : account === undefined ? (
+        <DialogError error={error} />
       ) : (
         <>
           <DeletionLines label={t("Ends with them")} lines={endsWords(account)} />

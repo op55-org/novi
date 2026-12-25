@@ -521,7 +521,8 @@ more, a count ("4 more") that opens them all.
 - Once done, the row goes with the dialog, before the list is read again,
   and the keyboard carries on from the page.
 - When what would go changed since it was shown, nothing is deleted, and
-  the dialog shows it again before it can be confirmed.
+  the dialog shows it again before it can be confirmed. When the page read
+  the thing before it changed, the dialog reads both again before it asks.
 - A setting that will delete things by itself is asked about when it is
   saved, if it deletes sooner than before.
 
