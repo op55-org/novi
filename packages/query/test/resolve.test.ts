@@ -320,6 +320,34 @@ describe("diagnostics", () => {
     ]);
   });
 
+  it("says of a field that does not fit what it holds and what to do", () => {
+    const said = (stage: Parameters<typeof ordersQuery>[0], source?: string) => {
+      const query = ordersQuery(stage);
+      return resolve(
+        source ? { ...query, source: { type: "question", questionId: source } } : query,
+        metadata,
+      ).diagnostics.map((diagnostic) => diagnostic.message);
+    };
+    const sum = (of: string) => ({ aggregations: [{ name: "n", expr: call("sum", [col(of)]) }] });
+    expect(said(sum("status"))).toEqual([
+      "Status is text. Sum needs a number: choose another field, or correct Status and sync again.",
+    ]);
+    const words =
+      "Status is text, and what it is used with here is a number. Use text there, choose another field, or correct Status and sync again.";
+    expect(said({ filters: [call("=", [col("status"), lit(7)])] })).toEqual([words]);
+    expect(said({ filters: [call("=", [lit(7), col("status")])] })).toEqual([words]);
+    expect(said({ filters: [call("=", [col("quantity"), lit("many")])] })).toEqual([
+      "Quantity is a number, and what it is used with here is text. Use a number there, choose another field, or correct Quantity and sync again.",
+    ]);
+    // A question's column is not corrected by a sync, and a constant is no field.
+    expect(said(sum("category"), QUESTION)).toEqual([
+      expect.stringMatching(/ is text\. Sum needs a number: choose another field\.$/),
+    ]);
+    expect(said({ custom: [{ name: "v", expr: call("coalesce", [lit(1), lit("x")]) }] })).toEqual([
+      "First present needs values of one type.",
+    ]);
+  });
+
   it("types arguments as the engines will run them", () => {
     const at = (expr: Parameters<typeof call>[1][number]) =>
       codes(ordersQuery({ custom: [{ name: "v", expr }] }));

@@ -587,9 +587,12 @@ by what its first 10,000 rows hold:
   source limited to one statement at a time is not read.
 - A column that cannot be read keeps the type it had, or its
   declaration's, and the sync's status names the table.
-- Text that comes only after those rows is shown as missing.
-- When a column turns from a number to text, a question that adds it up is
-  refused until it is changed.
+- Text that comes only after those rows is shown as missing, and the result
+  says that some values could not be read.
+- When a column turns from a number to text, a question or a filter that
+  reads it as a number is refused, and says what the column holds now and
+  what to do. A row policy that does refuses every read of the table by the
+  people it limits.
 
 ### DuckDB
 

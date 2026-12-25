@@ -1,9 +1,8 @@
-import type { BaseType } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
 import type { FunctionDef, FunctionRegistry, ParamType } from "./functions/registry.ts";
 import { arity, paramAt } from "./functions/registry.ts";
 import type { ResolvedExpr } from "./resolved.ts";
-import { familyOf } from "./types.ts";
+import { familyOf, kindOf } from "./types.ts";
 
 /**
  * The query library's diagnostics of a formula, said to the person writing
@@ -115,24 +114,6 @@ function fnWords(def: FunctionDef, said: FormulaSaid): string {
 /** What was written, quoted unless it is text in quotation marks already. */
 function quoted(written: string): string {
   return written.startsWith('"') ? written : `“${written}”`;
-}
-
-/** What a value of a type is, in words: "a number", "text"; undefined when it is not known. */
-function kindOf(type: BaseType): string | undefined {
-  switch (familyOf(type)) {
-    case "number":
-      return "a number";
-    case "string":
-      return "text";
-    case "boolean":
-      return "a condition (true or false)";
-    case "temporal":
-      return "a date or time";
-    case "other":
-      return "a value that is not a number, text, or a time";
-    default:
-      return undefined;
-  }
 }
 
 /** What a parameter of a type needs, and what to write for it. */

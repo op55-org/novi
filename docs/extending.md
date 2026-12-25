@@ -1229,16 +1229,16 @@ covers. What most often needs care:
   `packages/sql/test/stored-text.test.ts`, which works out every answer
   from the values' text.
 - **Stored values read as something else** (`storedRead`): given a
-  column and what is known of it (`StoredFacts`), say how it is read, as it is or through
-  an expression, and how a comparison with a constant is written on the
-  column as stored so the engine can still skip data. A double type that
+  column and what is known of it (`StoredFacts`), say how it is read, as
+  it is or through an expression, and how a comparison with a constant is
+  written on the column as stored so the engine can still skip data. A double type that
   can hold infinity or not a number is read with those as missing
   (`finiteRead`); a number offered as true or false is read as "not
   zero"; a time the engine holds that names no day is missing, with
   `present` saying so on the stored column for filters; a blank in a
   column of numbers is missing where the engine keeps text there, as
-  SQLite does, except in a column that holds none (`complete`). Text can be read
-  here too, as the MySQL family does, with `compare` for one value and
+  SQLite does, except in a column that holds none (`complete`). Text can
+  be read here too, as the MySQL family does, with `compare` for one value and
   `key` for joins. The compiler applies it on every path a column is
   read, times included (before `time.read`). Where `present` is given,
   give `absent` too: where the column as read is missing, written as

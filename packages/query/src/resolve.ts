@@ -55,7 +55,7 @@ import type {
   StageOutput,
   ViaJoin,
 } from "./resolved.ts";
-import { commonType, familyOf, literalProblem, literalType, ordered } from "./types.ts";
+import { commonType, familyOf, kindOf, literalProblem, literalType, ordered } from "./types.ts";
 
 export interface ResolveOptions {
   /** The source dialect’s stored types when supplied separately from its tables. */
@@ -1043,7 +1043,7 @@ class Resolver {
       if (param.type === "same") {
         const common = commonType(same, arg.type);
         if (common === undefined) {
-          this.report(argPath, "type-mismatch", `${fn.displayName} needs values of one type.`);
+          this.report(argPath, "type-mismatch", unlike(fn, args.slice(0, index), arg));
           return;
         }
         same = common;
@@ -1051,7 +1051,7 @@ class Resolver {
       }
       const problem = typeProblem(param.type, arg);
       if (problem) {
-        this.report(argPath, "type-mismatch", `${fn.displayName} needs ${problem}.`);
+        this.report(argPath, "type-mismatch", misfit(fn, arg, problem));
       }
     });
     const problem = fn.check?.({ args, options });
@@ -1167,6 +1167,40 @@ function typeProblem(type: string, arg: ResolvedExpr): string | undefined {
       return undefined;
   }
 }
+
+/**
+ * What is wrong with an argument of a type a function does not take: of a
+ * column, what it holds and what to do.
+ */
+function misfit(fn: FunctionDef, arg: ResolvedExpr, needs: string): string {
+  const words = `${fn.displayName} needs ${needs}`;
+  const kind = kindOf(arg.type);
+  if (arg.kind !== "column" || kind === undefined) return `${words}.`;
+  const label = columnLabel(arg.column);
+  return `${label} is ${kind}. ${words}: choose another field${orCorrect(arg.column)}.`;
+}
+
+/**
+ * What is wrong with an argument that is not of the type of those before
+ * it, said of the column among them.
+ */
+function unlike(fn: FunctionDef, before: readonly ResolvedExpr[], arg: ResolvedExpr): string {
+  const typed = before.find((other) => kindOf(other.type) !== undefined);
+  const [value, other] = arg.kind === "column" ? [arg, typed] : [typed, arg];
+  const kind = value && kindOf(value.type);
+  const beside = other && kindOf(other.type);
+  if (value?.kind !== "column" || !kind || !beside) {
+    return `${fn.displayName} needs values of one type.`;
+  }
+  return `${columnLabel(value.column)} is ${kind}, and what it is used with here is ${beside}. Use ${kind} there, choose another field${orCorrect(value.column)}.`;
+}
+
+/**
+ * A column that fitted when its question was saved is of another type now
+ * because what it holds has changed, which a table's owner can correct.
+ */
+const orCorrect = (column: ScopeColumn): string =>
+  column.read.type === "table" ? `, or correct ${columnLabel(column)} and sync again` : "";
 
 /**
  * Columns reached through foreign keys, for the first stage. It adds a join

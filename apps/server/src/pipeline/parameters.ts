@@ -25,7 +25,8 @@ import {
  *   (`missing`), after it is authorized.
  * - A filter with a value whose wire no longer fits the question (a tag it
  *   no longer has, a column of a query that is now SQL, a step or column it
- *   no longer has) refuses the run: it never runs unfiltered. A wire whose
+ *   no longer has, a column of another type now) refuses the run: it never
+ *   runs unfiltered. A wire whose
  *   filter has no value filters nothing, so it does not stop the card.
  */
 
@@ -72,6 +73,14 @@ export const staleWire = (parameter: Parameter): NoviError =>
   aboutFilter(
     "invalid-query",
     `The filter “${parameter.name}” is wired to something this question no longer has. Edit the dashboard to wire it again.`,
+    parameter,
+  );
+
+/** The refusal of a run whose filter is wired to a field that is there and is of another type than its value. */
+export const mismatchedWire = (parameter: Parameter, why: string): NoviError =>
+  aboutFilter(
+    "invalid-query",
+    `The filter “${parameter.name}” does not fit this question. ${why}`,
     parameter,
   );
 

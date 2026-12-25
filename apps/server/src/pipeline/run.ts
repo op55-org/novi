@@ -152,7 +152,14 @@ import {
   nativeNames,
   sqlSignature,
 } from "./native-names.ts";
-import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
+import {
+  type Bound,
+  bindValues,
+  filterOf,
+  mismatchedWire,
+  namingTag,
+  staleWire,
+} from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
 import {
@@ -1227,7 +1234,7 @@ const policiesDigest = (policies: ReadonlyMap<string, Expr | undefined>): string
 
 /**
  * The refusal for a graph with errors: the dashboard filter wired to what
- * is gone, the root's diagnostics with their paths, or the first invalid
+ * is gone or of another type now, the root's diagnostics with their paths, or the first invalid
  * question.
  */
 function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
@@ -1244,7 +1251,13 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
   const errors = graphErrors(graph);
   if (!errors) return null;
   const filter = errors.questionId === null ? filterOf(bound, errors.diagnostics) : null;
-  if (filter) return staleWire(filter);
+  if (filter) {
+    const mismatch = errors.diagnostics.find(
+      (diagnostic) =>
+        diagnostic.code === "type-mismatch" && filterOf(bound, [diagnostic]) === filter,
+    );
+    return mismatch ? mismatchedWire(filter, mismatch.message) : staleWire(filter);
+  }
   const missing = errors.diagnostics.find((d) => d.missingColumn);
   if (missing?.missingColumn) {
     const { questionId } = missing.missingColumn;

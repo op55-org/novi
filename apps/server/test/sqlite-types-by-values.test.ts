@@ -2,8 +2,10 @@ import { DatabaseSync } from "node:sqlite";
 import {
   call,
   col,
+  dashboardRoutes,
   datasourceRoutes,
   lit,
+  newId,
   permissionRoutes,
   type Query,
   questionRoutes,
@@ -16,7 +18,13 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { fields, queryExecutions } from "../src/db/schema.ts";
 import { profileDatasource } from "../src/pipeline/profile.ts";
-import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
+import {
+  buildSampleWorld,
+  runError,
+  runEvents,
+  runResult,
+  type SampleWorld,
+} from "./support/sample-world.ts";
 import { tablesWithFields } from "./support/tables.ts";
 
 /**
@@ -225,7 +233,7 @@ it("reads a view's column by what the view shows, in every part of it", async ()
   expect(await types("parted")).toEqual({ price: "string" });
 });
 
-it("keeps adding up numbers over blank cells, and says a sum needs a number once there is text", async () => {
+it("keeps adding up numbers over blank cells, and says what the field holds once there is text", async () => {
   const total = await save(
     "Total",
     over("things", { aggregations: [{ name: "total", expr: call("sum", [col("price")]) }] }),
@@ -238,11 +246,110 @@ it("keeps adding up numbers over blank cells, and says a sum needs a number once
   expect((await types("things")).price).toBe("string");
   expect(await runError(world.clients.viewer, runRoutes.question, ask(total))).toMatchObject({
     code: "invalid-query",
-    message: "Sum needs a number.",
+    message:
+      "Price is text. Sum needs a number: choose another field, or correct Price and sync again.",
   });
   shop.exec("UPDATE things SET price = NULL WHERE id = 'f00d-2'");
   await sync();
   expect((await read(total))[0]?.[2]).toEqual([3.5]);
+});
+
+it("says of a filter and a row policy that a field's type changed, not that the field is gone", async () => {
+  const { admin, regional } = world.clients;
+  shop.exec("CREATE TABLE offers (item STRING, price EURO); INSERT INTO offers VALUES ('pen', 7)");
+  await sync();
+  const all = await save("Offers", over("offers", { fields: [col("item")] }));
+  const sevens = await save(
+    "Sevens",
+    over("offers", { fields: [col("item")], filters: [call("=", [col("price"), lit(7)])] }),
+  );
+  const { id } = await admin.ok(dashboardRoutes.create, {
+    body: { name: "Offers", collectionId: world.ids.shared },
+  });
+  const cardId = newId();
+  const { revision } = await admin.ok(dashboardRoutes.get, { params: { id } });
+  const target = { type: "column" as const, stage: 0, column: col("price") };
+  await admin.ok(dashboardRoutes.save, {
+    params: { id },
+    body: {
+      revision,
+      name: "Offers",
+      description: null,
+      parameters: [{ id: "cost", name: "Cost", slug: "cost", type: "number" }],
+      tabs: [],
+      cards: [
+        {
+          id: cardId,
+          tabId: null,
+          kind: "question",
+          questionId: all,
+          x: 0,
+          y: 0,
+          w: 4,
+          h: 4,
+          wiring: [{ parameterId: "cost", target }],
+        },
+      ],
+    },
+  });
+  const card = async (parameters: Record<string, number>) =>
+    (
+      await runEvents(world.clients.viewer, runRoutes.dashboard, {
+        params: { id },
+        body: { cardIds: [cardId], parameters },
+      })
+    ).find((event) => event.type === "error" || event.type === "result");
+  const offers = (await tablesWithFields(admin, world.ids.source)).find(
+    (each) => each.name === "offers",
+  );
+  const data = await admin.ok(permissionRoutes.data, { params: { id: world.ids.source } });
+  const groupId = data.grants.find((grant) => grant.rowPolicy !== undefined)?.groupId;
+  if (!offers || !groupId) throw Error("Missing the table or the group");
+  await admin.ok(permissionRoutes.replaceData, {
+    params: { id: world.ids.source },
+    body: {
+      revision: data.revision,
+      grants: [
+        ...data.grants,
+        {
+          groupId,
+          datasourceId: world.ids.source,
+          scope: { kind: "table", tableId: offers.id },
+          level: "query",
+          rowPolicy: call("=", [col("price"), lit(7)]),
+        },
+      ],
+    },
+  });
+  const limited = { body: { query: over("offers", { fields: [col("item")] }) } };
+  expect(await read(sevens)).toEqual([["item", "string", ["pen"], false]]);
+  expect(await card({ cost: 7 })).toMatchObject({ type: "result" });
+  expect(resultRows(await runResult(regional, runRoutes.adHoc, limited))).toEqual([
+    { item: "pen" },
+  ]);
+
+  shop.exec("INSERT INTO offers VALUES ('desk', 'TBC')");
+  await sync();
+  const words =
+    "Price is text, and what it is used with here is a number. Use text there, choose another field, or correct Price and sync again.";
+  expect(await runError(world.clients.viewer, runRoutes.question, ask(sevens))).toMatchObject({
+    code: "invalid-query",
+    message: words,
+  });
+  expect(await card({ cost: 7 })).toMatchObject({
+    error: {
+      code: "invalid-query",
+      message: `The filter “Cost” does not fit this question. ${words}`,
+      details: { parameterId: "cost" },
+    },
+  });
+  expect(await card({})).toMatchObject({ type: "result" });
+  // The person a policy limits is not told which column it tests.
+  expect(await runError(regional, runRoutes.adHoc, limited)).toMatchObject({
+    code: "forbidden",
+    message:
+      "The row policy on Offers cannot be applied: a value in it is not of its column's type. Ask an administrator to correct it.",
+  });
 });
 
 it("keeps the type it knew while a table has no values, and reads it once there are some", async () => {
