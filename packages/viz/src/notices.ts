@@ -7,7 +7,14 @@ import {
   someRowsOf,
 } from "@novi/core";
 import { columnNamed, type VizColumn } from "./columns.ts";
-import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from "./contracts.ts";
+import type {
+  Drawing,
+  DrawingIssue,
+  GridDrawing,
+  Notice,
+  SettingIssue,
+  StoredSettings,
+} from "./contracts.ts";
 import { DRAWN_OTHERWISE } from "./issues.ts";
 import { pairName, pairOf } from "./pairs.ts";
 import type { ColumnControl, PanelControl, SettingsPanel } from "./panel.ts";
@@ -252,18 +259,22 @@ function nameOf(context: Pick<IssueContext, "stored" | "columns">, column: strin
 }
 
 /**
- * Everything a drawing says of itself, in order: rows cut short, rows not
- * drawn, rows drawn otherwise (cut off, gathered), then the
- * settings it could not use as saved, several of the wrong kind as one
- * line that opens to each.
+ * Everything a drawing says of itself, in order: that a table is shown
+ * instead of it, rows cut short, rows not drawn, rows drawn otherwise (cut
+ * off, gathered), then the settings it could not use as saved, several of
+ * the wrong kind as one line that opens to each.
  */
 export function noticesOf(
-  drawing: Pick<Drawing, "truncated" | "issues"> & { layerNotice?: string },
+  drawing: Pick<Drawing, "truncated" | "issues"> & {
+    layerNotice?: string;
+    instead?: GridDrawing["instead"];
+  },
   changed: readonly SettingIssue[],
   result: Pick<ResultSet, "rowCount" | "someRows">,
   say: Translate,
 ): Notice[] {
   const notices: Notice[] = [];
+  if (drawing.instead) notices.push({ kind: "drawn-otherwise", ...drawing.instead });
   if (drawing.truncated) {
     // Rows in no particular order are not "the first" of anything: the
     // notice says what the line under the answer says (`someRowsOf`).

@@ -18,7 +18,9 @@ import type {
 } from "@novi/core";
 import {
   idSchema,
+  invalidRequest,
   NoviError,
+  queryInputSchema,
   querySchema,
   questionRoutes,
   runRoutes,
@@ -839,8 +841,19 @@ export class FakeQuestionApi {
     if (known !== null && body.draftId !== undefined && !idSchema.safeParse(body.draftId).success) {
       return refuse(400, "invalid-request", "The request is not valid: draftId (body).");
     }
-    if (body.copyOf !== undefined && !copyOfSchema.safeParse(body.copyOf).success) {
-      return refuse(400, "invalid-request", "The request is not valid: copyOf (body).");
+    if (known !== null && body.query !== undefined) {
+      const { error } = queryInputSchema.safeParse(body.query);
+      if (error) {
+        const { code, message, details } = invalidRequest(error, "body.query");
+        return refuse(400, code, message, details);
+      }
+    }
+    if (known !== null && body.copyOf !== undefined) {
+      const { error } = copyOfSchema.safeParse(body.copyOf);
+      if (error) {
+        const { code, message, details } = invalidRequest(error, "body.copyOf");
+        return refuse(400, code, message, details);
+      }
     }
     if (route === "POST /api/v1/questions") return this.create(body);
     const dependents = /^GET \/api\/v1\/questions\/([^/]+)\/dependents$/.exec(route);

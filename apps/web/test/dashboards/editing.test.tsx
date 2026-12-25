@@ -1,5 +1,5 @@
-import type { CardInput, Dashboard } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import type { CardInput, CardWiring, Dashboard, Parameter } from "@novi/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { useBoxes } from "../visualization/harness.tsx";
@@ -117,6 +117,21 @@ describe("editing a dashboard", () => {
       check();
     },
   );
+
+  it("shows the name from its start wherever it is scrolled to, unless someone types in it", async () => {
+    const { user } = await editing(shop());
+    const name = screen.getByRole("textbox", { name: "Name" });
+    const scrollTo = (left: number) => {
+      name.scrollLeft = left;
+      fireEvent.scroll(name);
+      return name.scrollLeft;
+    };
+    expect(scrollTo(300)).toBe(0);
+    await user.click(name);
+    expect(scrollTo(300)).toBe(300);
+    await user.tab();
+    expect(scrollTo(200)).toBe(0);
+  });
 
   it("moves and resizes a card from the keyboard, says so, undoes it, and saves it", async () => {
     const api = shop();
@@ -563,7 +578,8 @@ describe("placing a question on a dashboard that has filters", () => {
 
   const status = parameter("Status", "text", { id: "status" });
 
-  it("marks an incompatible SQL wire without saying the column is gone", async () => {
+  /** Orders by SQL, whose variable takes one Status. */
+  function bySql(options: { parameters?: Parameter[]; wiring?: CardWiring[] } = {}) {
     const api = new FakeDashboardApi();
     const saved = QUESTIONS.orders.question;
     const sql = question(saved.id, "Orders", {
@@ -583,20 +599,58 @@ describe("placing a question on a dashboard that has filters", () => {
     });
     api.questions.set(sql.id, sql);
     api.board = dashboard({
-      parameters: [status],
+      parameters: options.parameters ?? [],
       cards: [
         questionCard(
           shownOf(sql),
           { x: 0, y: 0, w: 6, h: 4 },
-          {
-            id: ORDERS,
-            questionId: sql.id,
-            wiring: [{ parameterId: status.id, target: { type: "tag", name: "state" } }],
-          },
+          { id: ORDERS, questionId: sql.id, wiring: options.wiring ?? [] },
         ),
       ],
     });
+    return api;
+  }
+
+  it("adds a filter of text that the only card's SQL takes, which Save takes too", async () => {
+    const api = bySql();
     const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: "Add a filter" }));
+    await user.click(screen.getByRole("menuitem", { name: "Category or text" }));
+    const settings = within(await screen.findByRole("dialog", { name: "state" }));
+    const choices = () => settings.getByRole("combobox", { name: "Orders" });
+    expect(choices().textContent).toContain("{{state}}");
+    const several = settings.getByRole("switch", { name: "Several values" });
+    expect(several.getAttribute("aria-checked")).toBe("false");
+    await user.click(settings.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    const [filter] = api.board.parameters;
+    expect(filter).toMatchObject({ name: "state", type: "text", values: { source: "targets" } });
+    expect(filter?.multiple).toBeUndefined();
+    expect(cardIn(saved(api).cards, ORDERS)).toMatchObject({
+      wiring: [{ parameterId: filter?.id, target: { type: "tag", name: "state" } }],
+    });
+
+    // Asked for several, it is marked, and Save is refused as the server refuses it.
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await screen.findByRole("button", { name: "Save" });
+    await user.click(screen.getByRole("button", { name: /^state/ }));
+    const again = within(await screen.findByRole("dialog", { name: "state" }));
+    await user.click(again.getByRole("switch", { name: "Several values" }));
+    expect(again.getByRole("combobox", { name: "Orders" }).textContent).toContain(
+      "No longer matches",
+    );
+    await user.click(again.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      (await screen.findAllByText(/The filter “state” can ask for more than one value/)).length,
+    ).toBeGreaterThan(0);
+    expect(api.board.revision).toBe(2);
+  });
+
+  it("marks an incompatible SQL wire without saying the column is gone", async () => {
+    const wiring = [{ parameterId: status.id, target: { type: "tag" as const, name: "state" } }];
+    const { user } = await editing(bySql({ parameters: [status], wiring }));
     await user.click(screen.getByRole("button", { name: /^Status/ }));
     const settings = within(await screen.findByRole("dialog", { name: "Status" }));
     const choices = () => settings.getByRole("combobox", { name: "Orders" });

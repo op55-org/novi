@@ -23,6 +23,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { apiQuery, call, useListParts, useTables } from "../../../api/index.ts";
+import { useLeaveSignal } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -153,13 +154,13 @@ function DataGrantsEditor({
 }) {
   const navigate = useNavigate();
   const toast = useToast();
+  const leaving = useLeaveSignal();
   const draft = useGrantDraft<DataGrant, DataPermissions>({
     initial,
     queryKey: apiQuery(permissionRoutes.data, { params: { id: source.id } }).queryKey,
     keyOf: dataKey,
     read: (signal) => call(permissionRoutes.data, { params: { id: source.id } }, { signal }),
-    replace: (body, signal) =>
-      call(permissionRoutes.replaceData, { params: { id: source.id }, body }, { signal }),
+    replace: (body) => call(permissionRoutes.replaceData, { params: { id: source.id }, body }),
   });
   const [announcement, setAnnouncement] = useState("");
   const [search, setSearch] = useState("");
@@ -320,13 +321,13 @@ function DataGrantsEditor({
       <DraftBar
         changes={changeWords}
         subject={t("the permissions on {source}", { source: source.name })}
-        onSave={async () => {
-          await draft.save();
-          toast({ tone: "success", title: t("Saved") });
-        }}
+        onSave={draft.save}
         onDiscard={() => {
           const undo = draft.discard();
-          toast({ title: t("Discarded"), action: { label: t("Undo"), onAction: undo } });
+          toast({
+            title: t("Discarded"),
+            action: { label: t("Undo"), onAction: undo, until: leaving() },
+          });
         }}
         onTakeTheirs={draft.takeTheirs}
         onKeepMine={draft.keepMine}

@@ -1,9 +1,13 @@
 import "./floating.css";
 import "./Popover.css";
 import { Popover as Primitive } from "radix-ui";
-import type { ComponentProps } from "react";
+import { type ComponentProps, createContext, useContext } from "react";
 import { cx } from "./cx.ts";
+import { useEscape, useOpen } from "./escape.ts";
 import { useFloatingContainer } from "./floating.tsx";
+
+/** Closes the popover its content is in. */
+const Close = createContext<() => void>(() => undefined);
 
 /**
  * Something to read or edit in place, anchored to what opened it: a part of
@@ -17,7 +21,20 @@ import { useFloatingContainer } from "./floating.tsx";
  * </Popover>
  * ```
  */
-export const Popover = Primitive.Root;
+export function Popover({
+  open,
+  defaultOpen,
+  onOpenChange,
+  children,
+  ...rest
+}: ComponentProps<typeof Primitive.Root>) {
+  const [shown, change] = useOpen(open, onOpenChange, defaultOpen);
+  return (
+    <Primitive.Root {...rest} open={shown} onOpenChange={change}>
+      <Close.Provider value={() => change(false)}>{children}</Close.Provider>
+    </Primitive.Root>
+  );
+}
 export const PopoverTrigger = Primitive.Trigger;
 /** Positions the popover against an element other than its trigger. */
 export const PopoverAnchor = Primitive.Anchor;
@@ -27,7 +44,7 @@ export const PopoverClose = Primitive.Close;
  * A popover's content. It has no heading (docs/design.md, "How much to
  * say"): give it `aria-label`, naming it for assistive technology.
  */
-export interface PopoverContentProps extends ComponentProps<typeof Primitive.Content> {
+export interface PopoverContentProps extends Omit<ComponentProps<typeof Primitive.Content>, "ref"> {
   /** `none` for content that brings its own padding (a list). */
   padding?: "default" | "none";
 }
@@ -42,10 +59,12 @@ export function PopoverContent({
   ...rest
 }: PopoverContentProps) {
   const container = useFloatingContainer();
+  const content = useEscape(useContext(Close));
   return (
     <Primitive.Portal container={container}>
       <Primitive.Content
         {...rest}
+        ref={content}
         align={align}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}

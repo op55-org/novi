@@ -1,5 +1,6 @@
 import {
   type BaseMap,
+  invalidRequest,
   type Json,
   NoviError,
   type RouteContract,
@@ -149,22 +150,6 @@ function nodeOutgoing(env: unknown): { destroy(): void } | null {
   if (typeof outgoing !== "object" || outgoing === null || !("destroy" in outgoing)) return null;
   const destroy = outgoing.destroy;
   return typeof destroy === "function" ? { destroy: () => destroy.call(outgoing) } : null;
-}
-
-/** Turns zod issues into the `invalid-request` error clients show beside each field. */
-export function invalidRequest(error: z.ZodError, where: string): NoviError {
-  const issues = error.issues.slice(0, 20).map((issue) => ({
-    path: [where, ...issue.path.map(String)].join("."),
-    message: issue.message,
-  }));
-  const first = issues[0];
-  return new NoviError(
-    "invalid-request",
-    first
-      ? `The request is not valid: ${first.message} (${first.path}).`
-      : "The request is not valid.",
-    { details: { issues: issues as Json } },
-  );
 }
 
 function parse<T extends z.ZodType>(schema: T, value: unknown, where: string): z.output<T> {

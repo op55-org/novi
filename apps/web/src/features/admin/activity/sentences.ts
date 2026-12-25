@@ -61,6 +61,20 @@ const number = (event: ActivityEvent, key: string): number => {
 };
 
 /**
+ * What became of a scheduled report, as it was recorded. A report that
+ * reached everyone is recorded in one word beside its counts, which are said
+ * here. A time that was skipped has none, nor has a group past the limit.
+ */
+function deliveryResult(event: ActivityEvent): string {
+  const { result } = event.details;
+  if (typeof result !== "string") return t("No result recorded");
+  const count = number(event, "recipients");
+  return result === "Sent" && count > 0
+    ? t("{sent} of {count} sent.", { sent: number(event, "delivered"), count })
+    : result;
+}
+
+/**
  * What a person's answer to a session someone may have taken did to their
  * tokens: revoked them, or how many still let an agent in after (0 when
  * none were left, or an event from before the number was recorded).
@@ -374,8 +388,7 @@ const KINDS: Record<AuditAction, Kind> = {
       t("{who} · {name} · {result}", {
         who: who(e),
         name: what(e, () => t("a removed item")),
-        // A time that was skipped, or a group past the limit, has no count to give.
-        result: typeof e.details.result === "string" ? e.details.result : t("No result recorded"),
+        result: deliveryResult(e),
       }),
   },
   "public-link.settings": {

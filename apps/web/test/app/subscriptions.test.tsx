@@ -135,18 +135,72 @@ it("only shows the current name search and next delivery, even after a late answ
   await user.keyboard("{Escape}");
   expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
 });
-it("offers saved dashboard choices using the other draft values when editing", async () => {
-  const { api, user, item, row } = example();
-  api.reports.item(item.id).parameters = areaAndZone();
-  row.spec.parameters = { Area: "South", Zone: "North" };
+it("offers a fixed list by label without asking for dashboard or field values", async () => {
+  const { api, user, item } = example();
+  api.reports.item(item.id).parameters = [
+    {
+      name: "Status",
+      slug: "status",
+      id: "status",
+      type: "text",
+      values: { source: "list", options: [{ value: "Paid", label: "Paid orders" }] },
+    },
+  ];
   openTab(api, "/account");
   await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
-  await user.click(await screen.findByRole("button", { name: /Area/ }));
+  await user.click(await button("Status"));
+  await user.click(await screen.findByRole("radio", { name: "Paid orders" }));
+  await user.click(await button("Apply"));
+  expect(api.callsTo("POST", /\/values$/)).toHaveLength(0);
+  expect(api.callsTo("GET", /\/values/)).toHaveLength(0);
+});
+it("says when a person who sent ten reports by hand may send again", async () => {
+  const { api, user, row, admin } = example();
+  api.reports.byHand.set(
+    admin.id,
+    Array.from({ length: REPORT_LIMITS.byHandPerHour }, () => Date.now()),
+  );
+  openTab(api, "/account");
+  await user.click(await button("Send now · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(/10 reports an hour.*Try again in 60 minutes\./);
+  expect(row.running).toBe(false);
+});
+it("says that a report which is due goes with the saved changes, whatever the schedule becomes", async () => {
+  const { api, user, row, id } = example();
+  const due = /A report is due now and goes with the saved changes\. Next delivery .*UTC/;
+  row.nextAt = Date.now() - 5000;
+  const tab = openTab(api, "/account");
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(due);
+  await user.click(screen.getByRole("combobox", { name: "Repeat" }));
+  await user.click(await screen.findByRole("option", { name: "Hourly" }));
+  await screen.findByText(due);
   await waitFor(() =>
-    expect(api.callsTo("POST", /parameters\/Area\/values$/)[0]?.body).toMatchObject({
-      parameters: { Zone: "North" },
+    expect(api.callsTo("POST", /preview$/).at(-1)?.body).toMatchObject({
+      schedule: { frequency: "hourly" },
+      edit: id,
     }),
   );
+  // Sent meanwhile, it is due no more.
+  row.nextAt = Date.now() + 60_000;
+  await tab.app.queryClient().invalidateQueries({ queryKey: apiKey(routes.preview) });
+  await waitFor(() => expect(screen.queryByText(/due now/)).toBeNull());
+  expect(screen.getByText(/Next delivery .*UTC/)).toBeTruthy();
+});
+it("offers dashboard choices using only the other filters still available when editing", async () => {
+  const { api, user, item, row } = example();
+  api.reports.item(item.id).parameters = areaAndZone();
+  row.spec.parameters = { Area: "South", Zone: "North", Plan: "Free" };
+  openTab(api, "/account");
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(/Unavailable filter.*Plan.*Free/);
+  await user.click(await screen.findByRole("button", { name: /Area/ }));
+  await waitFor(() => expect(api.callsTo("POST", /parameters\/Area\/values$/)).toHaveLength(1));
+  expect(api.callsTo("POST", /parameters\/Area\/values$/)[0]?.body?.parameters).toEqual({
+    Zone: "North",
+  });
+  await screen.findByRole("radio", { name: "North" });
+  expect(row.spec.parameters).toEqual({ Area: "South", Zone: "North", Plan: "Free" });
 });
 it("says when delivery needs setup in the item menu", async () => {
   const { api, user, item } = example();
@@ -368,6 +422,12 @@ it("shows a sending in progress, then what became of it, in the item's menu too"
   await screen.findByRole("alert");
   await user.keyboard("{Escape}");
   tab.view.unmount();
+  // An edit overtakes a sending, whose end then says nothing of the next one.
+  expect(await send()).toBe(200);
+  row.revision++;
+  api.reports.finish(id, words, { failed: true });
+  expect(row).toMatchObject({ failures: 1, paused: false });
+  row.revision = 1;
   for (let n = 1; n < REPORT_LIMITS.failures; n++) {
     expect(await send()).toBe(200);
     api.reports.finish(id, words, { failed: true });
@@ -376,5 +436,5 @@ it("shows a sending in progress, then what became of it, in the item's menu too"
   expect(await send()).toBe(409);
   openTab(api, `/dashboard/${item.id}`);
   await user.click((await screen.findAllByRole("button", { name: "More" }))[0] as HTMLElement);
-  await screen.findByRole("menuitem", { name: /Subscribe.*Delivery failed/ });
+  await screen.findByRole("menuitem", { name: /Subscribe.*Needs attention/ });
 });

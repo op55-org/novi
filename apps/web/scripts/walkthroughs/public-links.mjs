@@ -130,7 +130,7 @@ async function walk(viewport) {
       ...controls.filter((c) => c.width < 44 || c.height < 44).map((c) => ({ ...c, screen })),
     );
   }
-  const shot = async (p, name) => {
+  const shot = async (p, name, sized = true) => {
     await p.evaluate(() =>
       document.fonts.ready.then(
         () =>
@@ -141,7 +141,7 @@ async function walk(viewport) {
       await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       `${name} overflows the page`,
     );
-    if (name !== "closed") await measure(p, name);
+    if (name !== "closed" && sized) await measure(p, name);
     await p.screenshot({
       path: join(out, `${viewport.width}-${name}.png`),
       animations: "disabled",
@@ -512,6 +512,7 @@ async function walk(viewport) {
     visibleContents,
     /^Filters Orders · Status, Revenue · Status, Average order · Status, Orders by month · Status, Revenue by channel · Status$/m,
   );
+  assert.match(visibleContents, /^A visitor can clear it, which takes this condition away$/m);
   assert.match(visibleContents, /Choices from orders\.status/);
   assert.match(visibleContents, /select count\(\*\) as order_count from orders/);
   await contents.getByText("order_count", { exact: true }).waitFor();
@@ -530,8 +531,7 @@ async function walk(viewport) {
   await view.getByText("This link does not work. Ask whoever sent it for a new one.").waitFor();
   await shot(view, "closed");
 
-  async function showQuestion(id, title, shotName) {
-    const target = { kind: "question", id };
+  async function show(target, title, look) {
     const { revision, seal } = await send("public-links/preview", target);
     const made = await send("public-links", {
       target,
@@ -544,10 +544,223 @@ async function walk(viewport) {
     await view.goto(`/public#${made.token}`);
     await heading(title);
     await view.waitForLoadState("networkidle");
-    await shot(view, shotName);
+    await look();
     await send(`public-links/${made.id}/stop`, { linkRevision: 1 });
   }
-  await showQuestion(cards[3].questionId, "Orders by month", "question");
+  await show({ kind: "question", id: cards[3].questionId }, "Orders by month", () =>
+    shot(view, "question"),
+  );
+  // A pivot of more headings than it can draw is shown as its rows, with a line that says why.
+  // The page stays as wide as the window, and so does a card beside it: on a phone the line is
+  // cut short, and its button opens it.
+  const wide = {
+    name: "Averages by day",
+    query: {
+      version: 1,
+      type: "structured",
+      datasourceId,
+      source: { type: "table", schema: null, table: "orders" },
+      stages: [
+        {
+          breakouts: [
+            byChannel,
+            { name: "Day", expr: call("time-bucket", [column("created_at")], { unit: "day" }) },
+          ],
+          aggregations: Array.from({ length: 6 }, (_, i) => ({
+            name: `average_${i + 1}`,
+            expr: call("avg", [call("+", [column("total"), { type: "literal", value: i }])]),
+          })),
+          limit: 500,
+        },
+      ],
+    },
+    visualization: {
+      type: "pivot",
+      settings: { rows: "Channel", pivot: "Day", totals: false },
+    },
+  };
+  const averages = await send("questions", { ...wide, collectionId });
+  // Its line names the column across, however long a title a person gave it.
+  const long = `Day ${"x".repeat(196)}`;
+  const named = await send("questions", {
+    ...wide,
+    name: "Averages by a long name",
+    collectionId,
+    visualization: {
+      type: "pivot",
+      settings: { ...wide.visualization.settings, columns: { Day: { title: long } } },
+    },
+  });
+  const pair = await send("dashboards", { name: "Averages and orders", collectionId });
+  await send(
+    `dashboards/${pair.id}`,
+    {
+      revision: pair.revision,
+      name: pair.name,
+      description: null,
+      tabs: [],
+      parameters: [],
+      questions: [],
+      cards: [averages.id, cards[3].questionId].map((questionId, index) => ({
+        id: randomUUID(),
+        questionId,
+        kind: "question",
+        tabId: null,
+        x: 12 * index,
+        y: 0,
+        w: 12,
+        h: 8,
+        wiring: [],
+      })),
+    },
+    "PUT",
+  );
+  const looksWide =
+    (count, shotName, title = "Created at: Day") =>
+    async () => {
+      const boxes = view.locator(".dash-card");
+      assert.equal(await boxes.count(), count);
+      for (const card of await boxes.all()) {
+        await card.scrollIntoViewIfNeeded();
+        await card.locator(".viz__body :is([role=grid], [role=figure])").first().waitFor();
+      }
+      await view.evaluate(() => scrollTo(0, 0));
+      const line = view.locator(".viz__footer").first();
+      await line.getByText(/^Too many columns for a pivot/).waitFor();
+      // The window's width as the walkthrough set it: a page that grows can take the window with it.
+      const across = await view.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(across <= viewport.width, `${shotName} is ${across} px wide`);
+      for (const card of await boxes.all()) {
+        const { x, width } = await card.boundingBox();
+        assert.ok(
+          x >= 0 && x + width <= viewport.width,
+          `A card of ${shotName} is ${width} px wide`,
+        );
+      }
+      if (phone) {
+        const more = button(view, "More");
+        await more.waitFor();
+        const { x, width } = await more.boundingBox();
+        assert.ok(x >= 0 && x + width <= viewport.width, `More of ${shotName} is off the screen`);
+        await more.focus();
+        await view.keyboard.press("Enter");
+        const list = view.locator(".viz__notices");
+        await list.getByText(`Choose fewer values or filter “${title}”.`).waitFor();
+        const inside = await list.evaluate((el) => {
+          const { left, right } = el.getBoundingClientRect();
+          return (
+            el.scrollWidth <= el.clientWidth &&
+            left >= 0 &&
+            right <= el.ownerDocument.body.clientWidth
+          );
+        });
+        assert.ok(inside, `The open notice of ${shotName} leaves its box`);
+        // The line's button stands in a line of words, which the sizes of the page's controls leave out.
+        await shot(view, `${shotName}-more`, false);
+        await view.keyboard.press("Escape");
+        await list.waitFor({ state: "hidden" });
+      }
+      await shot(view, shotName, false);
+    };
+  await show({ kind: "question", id: averages.id }, wide.name, looksWide(1, "wide-question"));
+  await show({ kind: "dashboard", id: pair.id }, pair.name, looksWide(2, "wide-dashboard"));
+  await show(
+    { kind: "question", id: named.id },
+    "Averages by a long name",
+    looksWide(1, "wide-long-name", long),
+  );
+  // Titles told apart by their last words, one of three lines on a phone, and a heading longer
+  // than a phone is wide. On a phone each is whole, and its card grows by its lines; beside other
+  // cards it stands on one line, and a pointer over it shows the rest.
+  const told = await send("dashboards", { name: "Returning customers", collectionId });
+  const toldCards = [
+    ["October orders from returning customers in the North East", cards[0], 6, 4],
+    ["October orders from returning customers in the North West", cards[0], 6, 4],
+    ["Orders", cards[0], 6, 4],
+    [
+      "Orders by month from returning customers who bought through our distributors in the North",
+      cards[3],
+      6,
+      8,
+    ],
+  ];
+  await send(
+    `dashboards/${told.id}`,
+    {
+      revision: told.revision,
+      name: told.name,
+      description: null,
+      tabs: [],
+      parameters: [],
+      questions: [],
+      cards: [
+        {
+          id: randomUUID(),
+          kind: "heading",
+          tabId: null,
+          text: "Orders placed with our distributors by customers in the North West",
+          x: 0,
+          y: 0,
+          w: 6,
+          h: 1,
+        },
+        ...toldCards.map(([title, { questionId }, w, h], index) => ({
+          id: randomUUID(),
+          kind: "question",
+          questionId,
+          tabId: null,
+          overrides: { title },
+          x: 6 * index,
+          y: 1,
+          w,
+          h,
+          wiring: [],
+        })),
+      ],
+    },
+    "PUT",
+  );
+  await show({ kind: "dashboard", id: told.id }, told.name, async () => {
+    for (const card of await view.locator(".dash-card").all()) {
+      await card.scrollIntoViewIfNeeded();
+      await card.locator(".viz-tile, [role=figure]").first().waitFor();
+    }
+    const names = view.locator(".dash-card__title, .dash-card__heading");
+    assert.equal(await names.count(), 1 + toldCards.length);
+    const cut = [];
+    for (const name of await names.all()) {
+      const words = await name.textContent();
+      // Whether the last word is where a person sees it: words cut short are outside their box.
+      const whole = await name.evaluate((element) => {
+        element.scrollIntoView({ block: "center" });
+        const text = element.firstChild;
+        const last = document.createRange();
+        last.setStart(text, text.data.lastIndexOf(" ") + 1);
+        last.setEnd(text, text.length);
+        const { left, right, top, bottom } = last.getBoundingClientRect();
+        return element.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+      });
+      if (whole) continue;
+      cut.push(words);
+      await name.hover();
+      assert.equal(await name.getAttribute("title"), words);
+    }
+    // Every name but "Orders" is longer than its card beside other cards.
+    assert.equal(cut.length, phone ? 0 : toldCards.length, `Cut short: ${cut.join(", ")}`);
+    if (phone) {
+      const heights = await view
+        .locator(".dash-card__body:has(.viz-tile)")
+        .evaluateAll((bodies) => bodies.map((body) => body.getBoundingClientRect().height));
+      assert.equal(heights.length, 3);
+      assert.equal(new Set(heights).size, 1, `The numbers' cards leave them ${heights} px`);
+    }
+    for (const card of await view.locator(".dash-grid__item").all()) {
+      const { x, width } = await card.boundingBox();
+      assert.ok(x >= 0 && x + width <= viewport.width, `A card is ${width} px wide`);
+    }
+    await view.evaluate(() => scrollTo(0, 0));
+    await shot(view, "titles", false);
+  });
   // A required value belongs to the review, never to the public address.
   const required = await send("questions", {
     name: "Returned items",
@@ -575,6 +788,149 @@ async function walk(viewport) {
   await measure(page, "review-sql");
   await shot(page, "review-sql");
   await button(sqlReview, "Cancel").click();
+  // Two cards of one title, and a third whose title spells what tells them apart.
+  const shelves = await send("dashboards", { name: "Stock levels", collectionId });
+  await send(
+    `dashboards/${shelves.id}`,
+    {
+      revision: shelves.revision,
+      name: "Stock levels",
+      description: null,
+      tabs: [],
+      questions: [],
+      parameters: [{ name: "Status", id: "status", slug: "status", type: "text" }],
+      cards: ["Stock", "Stock", "Stock (card 1)"].map((title, i) => ({
+        ...cards[0],
+        id: randomUUID(),
+        overrides: { title },
+        x: 8 * i,
+        wiring: i ? [] : cards[0].wiring,
+      })),
+    },
+    "PUT",
+  );
+  await page.goto(`/dashboard/${shelves.id}`);
+  await button(page, "Share").first().click();
+  await button(page, "Make a link").click();
+  const shelfReview = page.getByRole("dialog", { name: "Make public link" });
+  await shelfReview.getByText("What this link shows").click();
+  assert.equal(
+    await shelfReview.getByText(/^Filters/).textContent(),
+    "Filters Stock · Status Card 1",
+  );
+  assert.deepEqual(await shelfReview.locator("details strong").allTextContents(), [
+    "Stock Card 1",
+    "Stock Card 2",
+    "Stock (card 1)",
+  ]);
+  assert.deepEqual(await shelfReview.locator("details .ui-badge").allTextContents(), [
+    "Card 1",
+    "Card 1",
+    "Card 2",
+  ]);
+  await shot(page, "review-places");
+  await button(shelfReview, "Cancel").click();
+  // SQL with a default of its own answers by it while nothing was given for its filter, at the
+  // start and after Reset, and not once the visitor clears the filter.
+  const looks = [];
+  for (const [title, text, required] of [
+    ["Matching", "select count(*) as found from orders where 1 = 1 [[and id = {{order}}]]"],
+    ["Chosen", "select {{order}} as chosen", true],
+  ]) {
+    const tag = { name: "order", kind: "value", type: "number", default: 2 };
+    const { id } = await send("questions", {
+      name: title,
+      collectionId,
+      query: {
+        type: "native",
+        version: 1,
+        datasourceId,
+        language: "sql",
+        text,
+        tags: [required ? { ...tag, required } : tag],
+      },
+    });
+    looks.push({
+      id: randomUUID(),
+      questionId: id,
+      kind: "question",
+      tabId: null,
+      x: 8 * looks.length,
+      y: 0,
+      w: 8,
+      h: 4,
+      wiring: [{ parameterId: "order", target: { type: "tag", name: "order" } }],
+    });
+  }
+  const lookup = await send("dashboards", { name: "Order lookup", collectionId });
+  const orderChoices = [
+    { value: 0, label: "Zero" },
+    { value: 2, label: "Two" },
+  ];
+  await send(
+    `dashboards/${lookup.id}`,
+    {
+      revision: lookup.revision,
+      name: "Order lookup",
+      description: null,
+      tabs: [],
+      questions: [],
+      parameters: [
+        {
+          name: "Order",
+          id: "order",
+          slug: "order",
+          type: "number",
+          values: { source: "list", options: orderChoices },
+        },
+      ],
+      cards: looks,
+    },
+    "PUT",
+  );
+  const looked = { kind: "dashboard", id: lookup.id };
+  const lookReview = await send("public-links/preview", looked);
+  const lookLink = await send("public-links", {
+    target: looked,
+    revision: lookReview.revision,
+    seal: lookReview.seal,
+    label: "Lookup",
+    ends: null,
+    lifetime: 60,
+  });
+  await view.goto(`/public#${lookLink.token}`);
+  await heading("Order lookup");
+  // What the two tables show under their columns, each number to its end: 1 is not 1,234.
+  const answers = async (...expected) => {
+    const cards = view.locator(".dash-card");
+    let shown;
+    for (let tries = 0; tries < 75; tries++) {
+      shown = await cards.allTextContents();
+      if (expected.every((text, i) => new RegExp(`${text}(?![\\d,])`).test(shown[i]))) return;
+      await view.waitForTimeout(200);
+    }
+    throw new Error(`Expected ${expected.join(" and ")} in ${JSON.stringify(shown)}`);
+  };
+  const orderFilter = async (choose) => {
+    await openFilters();
+    await view.getByRole("button", { name: /^Order/ }).click();
+    await choose();
+    if (phone) await view.keyboard.press("Escape");
+  };
+  await answers("found1", "chosen2");
+  await orderFilter(async () => {
+    await view.getByText("Zero", { exact: true }).last().click();
+    if (await button(view, "Apply").isVisible()) await button(view, "Apply").click();
+  });
+  await answers("found0", "chosen0");
+  await orderFilter(() => button(view, "Clear").click());
+  await answers("found\\d\\d,\\d{3}", "cannot be shown");
+  await shot(view, "cleared");
+  await openFilters();
+  await button(view, "Reset filters").click();
+  if (phone) await view.keyboard.press("Escape");
+  await answers("found1", "chosen2");
+  await send(`public-links/${lookLink.id}/stop`, { linkRevision: 1 });
   // The same address sees fresh rows and only the fields reviewed for it.
   const tableName = `Dispatches${viewport.width}`;
   const upload = async (text, action, expected) => {
@@ -590,6 +946,10 @@ async function walk(viewport) {
       assert.ok(words.includes(uploadLink.reference));
       assert.match(words, expected);
       assert.match(words, /Questions and cards that read or name this table/);
+      if (/Links can show values/.test(words)) {
+        await button(page, "Show all").click();
+        await page.getByText(`${uploadLink.reference} can show units as units.`).waitFor();
+      }
       await shot(page, "upload-review");
     }
     await button(page, action).click();

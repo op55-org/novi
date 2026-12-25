@@ -1,4 +1,4 @@
-import { NoviError, newId, nextOccurrence, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
+import { isNoviError, NoviError, newId, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
 import { and, eq, gt, ilike, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { deliveryAccess, maySubscribe, nameable } from "../access/subscriptions.ts";
@@ -22,7 +22,15 @@ import {
   validateSpec,
 } from "./items.ts";
 import { listSubscriptions, targetItem } from "./list.ts";
-import { creatingSchedule, queueSending, rescheduled, scheduled, switched } from "./schedule.ts";
+import {
+  creatingSchedule,
+  foreseen,
+  queueSending,
+  rescheduled,
+  scheduled,
+  stopping,
+  switched,
+} from "./schedule.ts";
 
 const missing = () =>
   new NoviError("not-found", "This subscription is unavailable. Check your account.");
@@ -109,6 +117,27 @@ function limitStops(services: Services, address: string | null) {
   );
 }
 
+/**
+ * Counts a sending asked for by hand against the person who asks, or
+ * refuses it. Taken in the transaction that queues the sending, so one
+ * that is refused or undone for any other reason is not counted.
+ */
+async function countByHand(db: Executor, userId: string) {
+  const max = REPORT_LIMITS.byHandPerHour;
+  try {
+    await takeAttempt({ db }, { name: "subscription-by-hand", max, windowMs: 60 * 60_000 }, userId);
+  } catch (error) {
+    if (!isNoviError(error) || error.code !== "rate-limited") throw error;
+    const retryAfterSeconds = Number(error.details?.retryAfterSeconds ?? 3600);
+    const minutes = Math.ceil(retryAfterSeconds / 60);
+    throw new NoviError(
+      "rate-limited",
+      `You can send ${max} reports an hour with Send now. Try again in ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`,
+      { details: { retryAfterSeconds } },
+    );
+  }
+}
+
 /** Signed-in routes decide management independently of the recipient's right to opt out. */
 export function registerSubscriptions(router: Router, services: Services) {
   const { db } = services;
@@ -129,11 +158,10 @@ export function registerSubscriptions(router: Router, services: Services) {
   });
   router.route(subscriptionRoutes.preview, async ({ subject, body }) => {
     if (!maySubscribe(subject, "list")) throw missing();
-    const zone = (await readInstanceSettings(db)).reportTimeZone;
-    return {
-      zone,
-      nextAt: new Date(nextOccurrence(body, zone, services.clock.now().getTime())).toISOString(),
-    };
+    if (!body.edit) return foreseen(services, db, null, body.schedule);
+    const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, body.edit));
+    if (!row || !maySubscribe(subject, "manage", row)) throw missing();
+    return foreseen(services, db, row, body.schedule);
   });
   router.route(subscriptionRoutes.definition, async ({ subject, params }) => {
     const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, params.id));
@@ -249,11 +277,11 @@ export function registerSubscriptions(router: Router, services: Services) {
       await validateSpec(tx, subject, spec, ownerId);
       if (!(await channels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
       const revision = (before?.revision ?? 0) + 1;
-      const { zone, nextAt } = before
+      const cursor = before
         ? await rescheduled(services, tx, before, spec.schedule, revision)
         : await scheduled(services, tx, spec.schedule);
       const id = edit?.id ?? newId();
-      const change = { spec, zone, nextAt, revision };
+      const change = { spec, revision, ...cursor };
       if (before) await tx.update(subscriptions).set(change).where(eq(subscriptions.id, id));
       else await tx.insert(subscriptions).values({ ...change, id, ownerId });
       await audit(services, tx, actor, {
@@ -293,10 +321,13 @@ export function registerSubscriptions(router: Router, services: Services) {
           const reason = await pauseReason(tx, row);
           if (reason || row.jobId)
             throw new NoviError("conflict", reason ?? "This subscription is already sending.");
+          await countByHand(tx, subject.userId);
           await queueSending(services, tx, row, services.clock.now(), subject.userId);
         } else {
-          if (action === "stop") await tx.delete(subscriptions).where(eq(subscriptions.id, id));
-          else
+          if (action === "stop") {
+            await stopping(services, tx, row);
+            await tx.delete(subscriptions).where(eq(subscriptions.id, id));
+          } else
             await tx
               .update(subscriptions)
               .set({

@@ -11,7 +11,7 @@ import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.t
  * A range of instants (brushed on a chart, or in a shared link) is shown
  * in the report's zone, the one its answers are in, whatever the
  * browser's: its days, with an end at midnight as the last day it
- * includes. It is kept as it is until a day is changed.
+ * includes. An end is kept as it is until its own day is changed.
  */
 
 const REPORT = "Europe/Berlin";
@@ -88,7 +88,7 @@ describe("a dashboard's range of instants", () => {
   }
 
   for (const zone of BROWSERS) {
-    it(`shows a shared month in the report's days and keeps it until a day changes, in ${zone}`, async () => {
+    it(`shows a shared month in the report's days and keeps each end until its day changes, in ${zone}`, async () => {
       process.env.TZ = zone;
       const api = shop();
       const app = openDashboard(
@@ -116,7 +116,7 @@ describe("a dashboard's range of instants", () => {
         created: { type: "absolute", ...MARCH },
       });
 
-      // A day changed makes it whole days in the report's zone.
+      // The last day changed is a day in the report's zone; the first stays the instant it was.
       await user.click(chip);
       const again = screen.getByRole("dialog");
       const end = within(again).getByLabelText("Last day");
@@ -125,7 +125,7 @@ describe("a dashboard's range of instants", () => {
       await user.click(within(again).getByRole("button", { name: "Apply" }));
       await waitFor(() =>
         expect(api.runs.at(-1)?.parameters).toEqual({
-          created: { type: "absolute", from: "2026-03-01", to: "2026-03-15" },
+          created: { type: "absolute", from: MARCH.from, to: "2026-03-15" },
         }),
       );
     });

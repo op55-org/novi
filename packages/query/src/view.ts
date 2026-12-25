@@ -1096,6 +1096,28 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
   const keptInputs = new Set([down.name, across.name]);
   for (const { of } of pivot.aggregates)
     if (of.kind === "column" && of.function !== "only") keptInputs.add(of.column);
+  // Not every engine has a least yes or no. They are compared as 1 and 0,
+  // written once for a column and read by name under every heading.
+  const flags = new Map<string, NamedExpr>();
+  const flagOf = (column: QueryColumn): Expr => {
+    let flag = flags.get(column.name);
+    if (!flag) {
+      let name = `__flag${flags.size}`;
+      while (columns.some((each) => each.name === name)) name += "_";
+      const value = col(column.name);
+      flag = {
+        name,
+        expr: call("case", [
+          call("=", [value, lit(true)]),
+          lit(1),
+          call("=", [value, lit(false)]),
+          lit(0),
+        ]),
+      };
+      flags.set(column.name, flag);
+    }
+    return col(flag.name);
+  };
   const computed: NamedExpr[] = [];
   const endpoints = new Map<string, { low: Expr; high: Expr; bytes?: true }>();
   const outputNames: string[] = [];
@@ -1114,25 +1136,12 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
     const value = pivotValue(column);
     const input = (each: Expr) => (condition ? call("case", [condition, each]) : each);
     if (of.function === "only") {
-      // Not every engine has a least yes or no. They are compared as 1 and 0.
       const flag = column.baseType === "boolean";
       const text = bytes(column);
       const i = inputs.length;
       let field = `__v${i}`;
       while (keptInputs.has(field)) field += "_";
-      inputs.push({
-        name: field,
-        expr: input(
-          flag
-            ? call("case", [
-                call("=", [value, lit(true)]),
-                lit(1),
-                call("=", [value, lit(false)]),
-                lit(0),
-              ])
-            : value,
-        ),
-      });
+      inputs.push({ name: field, expr: input(flag ? flagOf(column) : value) });
       const lo = `__lo${i}`,
         hi = `__hi${i}`;
       // A collation can find different texts equal. Their bytes tell them
@@ -1267,6 +1276,19 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
         ...inputs.map(({ name }) => custom(name)),
       ],
     });
+  if (flags.size) {
+    // What the stage above reads besides: the axes, and every value that is no flag.
+    const beside = new Set(keptInputs);
+    for (const { of } of pivot.aggregates)
+      if (of.kind === "column" && !flags.has(of.column)) beside.add(of.column);
+    stages.unshift({
+      custom: [...flags.values()],
+      fields: [
+        ...[...beside].map((name) => col(name)),
+        ...[...flags.values()].map(({ name }) => custom(name)),
+      ],
+    });
+  }
   if (computed.length) {
     const derived = new Set(computed.map(({ name }) => name));
     stages.push({

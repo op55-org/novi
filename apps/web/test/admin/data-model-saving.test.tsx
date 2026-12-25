@@ -237,7 +237,7 @@ describe("a change that failed to save", () => {
     act(() => {
       void app.router.navigate({ to: "/admin/datasources" });
     });
-    const dialog = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
     await user.click(within(dialog).getByRole("button", { name: "Leave" }));
     await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/datasources"));
 
@@ -247,6 +247,31 @@ describe("a change that failed to save", () => {
     expect(fieldPatches(api)).toHaveLength(1);
     expect(fieldOf(api, source.id, "status")?.visibility).not.toBe("hidden");
     expect(screen.queryByText("Saved")).toBeNull();
+  });
+});
+
+describe("an undo offered for a saved change", () => {
+  it("goes when the source's data model is left, and what was saved is still said", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    const app = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await screen.findByRole("combobox", { name: "Meaning of Status" });
+    await chooseMeaning(user, "Email address");
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+
+    // Another table of the source is still inside it.
+    await act(() =>
+      app.router.navigate({
+        to: "/admin/data-model/$datasourceId",
+        params: { datasourceId: source.id },
+      }),
+    );
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+
+    await act(() => app.router.navigate({ to: "/admin/datasources" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(fieldPatches(api)).toHaveLength(1);
   });
 });
 

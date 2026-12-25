@@ -1,5 +1,6 @@
 import {
   type CardInput,
+  type DashboardSnapshot,
   type HistoryTarget,
   isNoviError,
   NoviError,
@@ -25,9 +26,11 @@ import {
   linkDestinations,
   listsTargets,
   outputColumns,
+  outsideList,
   queryWords,
   sameExpr,
   templateTags,
+  visitorMayAsk,
 } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import { publishable } from "../access/public-links.ts";
@@ -87,8 +90,65 @@ export function publicationChoices(document: Document) {
 }
 
 type ChoiceField = { path: string; source: string };
-type ChoiceFields = Map<string, ChoiceField & { card: string }>;
-type WireReview = { label: string; fields: Map<string, ChoiceField> };
+type CardName = PublicPreview["omitted"][number];
+type ChoiceFields = Map<string, ChoiceField & { card: CardName }>;
+type WireReview = { label: string; fields: Map<string, ChoiceField>; needsValue: boolean };
+
+/** What a review says beyond the copy itself, gathered while the copy is made. */
+export interface ReviewContext {
+  /** What each wire filters and lists, and whether its card runs without a value, by its `wireKey`. */
+  wires: ReadonlyMap<string, WireReview>;
+  /** Each card's place on the publisher's dashboard, which also holds the cards left out. */
+  places: ReadonlyMap<string, number> | null;
+  /** The titles of the cards left out, by card. */
+  omitted: ReadonlyMap<string, string>;
+}
+
+/** Where each card stands, counted from 1, one tab after another. */
+function cardPlaces({ cards, tabs }: Pick<DashboardSnapshot, "cards" | "tabs">) {
+  const order = new Map(tabs.map(({ id }, i) => [id, i]));
+  const tab = (card: CardInput) => order.get(card.tabId ?? "") ?? 0;
+  // A snapshot holds its cards by row, then by column, whatever their tab.
+  return new Map([...cards].sort((a, b) => tab(a) - tab(b)).map((card, i) => [card.id, i + 1]));
+}
+
+/** A card's title, and after it what a filter lands on. */
+const cardWords = (title: string, land?: string) => [title, land].filter(Boolean).join(" · ");
+
+/**
+ * What tells each card of a dashboard apart in a review, by card: its title and, where that is
+ * not enough, its place. It is not enough for a card without a title, for two that share one, and
+ * for a card whose words, with what a filter lands on after them, are or begin like another's
+ * ("Stock" on "Step 1 · Region" and "Stock · Step 1" on "Region"). A card has one answer for the
+ * whole review, so the card a filter names is found again beside its query.
+ */
+export function cardNames(
+  cards: readonly {
+    id: string;
+    title: string;
+    place: number;
+    lands?: readonly string[] | undefined;
+  }[],
+): ReadonlyMap<string, CardName> {
+  // Titles are compared as they look: a no-break space is a space to whoever reads it.
+  const looks = (words: string) => words.normalize("NFKC");
+  const titles = new Map<string, number>();
+  for (const { title } of cards) titles.set(looks(title), (titles.get(looks(title)) ?? 0) + 1);
+  return new Map(
+    cards.map(({ id, title, place, lands = [] }) => {
+      const own = looks(title);
+      const words = lands.map((land) => looks(cardWords(title, land)));
+      const ambiguous =
+        own === "" ||
+        titles.get(own) !== 1 ||
+        [...titles.keys()].some(
+          (other) =>
+            other !== own && words.some((each) => each === other || each.startsWith(`${other} · `)),
+        );
+      return [id, { text: title, ...(ambiguous ? { place } : {}) }];
+    }),
+  );
+}
 
 const wireKey = (cardId: string, parameterId: string, target: ParameterTarget) =>
   JSON.stringify([cardId, parameterId, targetKey(target)]);
@@ -107,7 +167,10 @@ function choiceNames(fields: ChoiceFields) {
     if (seen.has(label)) repeated.add(label);
     seen.add(label);
   }
-  return labels.map((label, i) => (repeated.has(label) ? `${label} · ${items[i]?.card}` : label));
+  return items.map(({ card }, i) => {
+    const text = labels[i] ?? "";
+    return repeated.has(text) ? { ...card, text: cardWords(text, card.text) } : { text };
+  });
 }
 
 // Approval and comparisons use the actual output names. A builder
@@ -124,50 +187,83 @@ function reviewLabels(snapshot: Publication["questions"][number]["snapshot"], ou
 export function reviewQueries(
   before: Publication | undefined,
   after: Publication,
-  choices: ReadonlyMap<string, WireReview> = new Map(),
+  context?: ReviewContext,
 ) {
   const prior = new Map(before?.questions.map((q) => [q.id, q]));
   const current = new Map(after.questions.map((q) => [q.id, q]));
   const sentences = new Map(
     [...prior.values(), ...current.values()].map((q) => [q.snapshot, q.sentence]),
   );
+  const titleOf = (card: Extract<CardInput, { kind: "question" }>, from: typeof current) =>
+    card.overrides?.title ?? from.get(card.questionId)?.snapshot.name;
+  const layout = publishedLayout({ copy: after, publicationId: after.target.id });
+  const places = context?.places ?? cardPlaces(layout);
+  const wire = (cardId: string, parameterId: string, target: ParameterTarget) =>
+    context?.wires.get(wireKey(cardId, parameterId, target)) ?? {
+      label: filterDestination(target).label,
+      fields: new Map<string, ChoiceField>(),
+      needsValue: false,
+    };
+  const cards = layout.cards.filter((card) => card.kind === "question");
+  const omitted = [...(context?.omitted ?? [])];
+  const named = cardNames([
+    ...cards.map((card) => ({
+      id: card.id,
+      title: titleOf(card, current) ?? "",
+      place: places.get(card.id) ?? 1,
+      lands: card.wiring?.map((w) => wire(card.id, w.parameterId, w.target).label),
+    })),
+    ...omitted.map(([id, title]) => ({ id, title, place: places.get(id) ?? 1 })),
+  ]);
+  const nameOf = (id: string) => named.get(id) ?? { text: "" };
+  const was = before?.dashboard;
+  const wasPlaced = was && cardPlaces(was);
+  const wasNamed = cardNames(
+    (was?.cards ?? []).flatMap((card) =>
+      card.kind === "question"
+        ? [
+            {
+              id: card.id,
+              title: titleOf(card, prior) ?? "",
+              place: wasPlaced?.get(card.id) ?? 1,
+            },
+          ]
+        : [],
+    ),
+  );
   const names: HistoryNames = {
     collection: () => undefined,
     sentence: (q) => sentences.get(q) ?? null,
-    question: (card, board) =>
-      card.overrides?.title ??
-      (board === before?.dashboard ? prior : current).get(card.questionId)?.snapshot.name,
+    question: (card, board) => titleOf(card, board === was ? prior : current),
+    place: (card, board) => (board === was ? wasNamed : named).get(card.id)?.place,
   };
-  const layout = publishedLayout({ copy: after, publicationId: after.target.id });
-  const titles = new Map<string, string>();
-  const counts = new Map<string, number>();
-  for (const card of layout.cards) {
-    if (card.kind !== "question") continue;
-    const title = card.overrides?.title ?? current.get(card.questionId)?.snapshot.name ?? "";
-    titles.set(card.id, title);
-    counts.set(title, (counts.get(title) ?? 0) + 1);
-  }
-  for (const [i, card] of layout.cards.entries()) {
-    const title = titles.get(card.id);
-    if (title !== undefined && counts.get(title) !== 1)
-      titles.set(card.id, `${title} (card ${i + 1})`);
-  }
   const controls = layout.parameters.map((parameter) => ({
     parameter,
-    cards: [] as string[],
-    fields: new Map<string, ChoiceField & { card: string }>(),
+    cards: [] as PublicPreview["contents"]["controls"][number]["cards"],
+    fields: new Map<string, ChoiceField & { card: CardName }>(),
   }));
   const byId = new Map(controls.map((control) => [control.parameter.id, control]));
-  for (const card of layout.cards) {
-    if (card.kind !== "question") continue;
-    const title = titles.get(card.id) ?? "";
-    for (const { parameterId, target } of card.wiring ?? []) {
+  for (const card of cards) {
+    const name = nameOf(card.id);
+    const wiring = card.wiring ?? [];
+    // A card a filter reaches twice has no answer when either place needs the value.
+    const needing = new Set(
+      wiring.flatMap(({ parameterId, target }) =>
+        wire(card.id, parameterId, target).needsValue ? [parameterId] : [],
+      ),
+    );
+    for (const { parameterId, target } of wiring) {
       const control = byId.get(parameterId);
       if (!control) continue;
-      const info = choices.get(wireKey(card.id, parameterId, target));
-      control.cards.push(`${title} · ${info?.label ?? filterDestination(target).label}`);
-      for (const [id, field] of info?.fields ?? []) {
-        if (!control.fields.has(id)) control.fields.set(id, { ...field, card: title });
+      const { label, fields } = wire(card.id, parameterId, target);
+      const needsValue = !control.parameter.required && needing.has(parameterId);
+      control.cards.push({
+        ...name,
+        text: cardWords(name.text, label),
+        ...(needsValue ? { needsValue } : {}),
+      });
+      for (const [id, field] of fields) {
+        if (!control.fields.has(id)) control.fields.set(id, { ...field, card: name });
       }
     }
   }
@@ -179,14 +275,9 @@ export function reviewQueries(
     })),
     cards:
       after.dashboard?.cards.map((card) => {
-        if (card.kind === "question")
-          return {
-            title: titles.get(card.id) ?? "",
-            questionId: card.questionId,
-          };
-        if (card.kind === "link")
-          return { title: card.title ? `${card.title} · ${card.url}` : card.url };
-        return { title: card.text };
+        if (card.kind === "question") return { ...nameOf(card.id), questionId: card.questionId };
+        if (card.kind === "link") return { text: cardWords(card.title ?? "", card.url) };
+        return { text: card.text };
       }) ?? [],
     questions: after.questions.map(({ id, snapshot }) => {
       const text = queryWords(snapshot, names);
@@ -201,8 +292,9 @@ export function reviewQueries(
       };
     }),
   };
+  const left = omitted.map(([id]) => nameOf(id));
   if (before?.version === after.version && before.contentHash === after.contentHash)
-    return { changes: [], queries: [], contents };
+    return { changes: [], queries: [], contents, omitted: left };
   const changes =
     before?.dashboard && after.dashboard
       ? compareVersions(
@@ -279,7 +371,7 @@ export function reviewQueries(
       }),
     });
   }
-  return { changes, queries, contents };
+  return { changes, queries, contents, omitted: left };
 }
 
 /** A refused query or copy can be left out. Operational failures must surface. */
@@ -315,6 +407,8 @@ export async function publication(
     throw new NoviError("unsupported", "Update Novi to publish this dashboard.");
   const questionParameters: Publication["questionParameters"] = [];
   const required = new Map<string, Publication["questionParameters"]>();
+  /** The variables each SQL question cannot run without. */
+  const needs = new Map<string, ReadonlySet<string>>();
   const remembered: Candidate["remembered"] = {};
   const reviewKeys = new Map<string, StoredColumns>();
   const inputs: Candidate["inputs"] = {};
@@ -324,7 +418,8 @@ export async function publication(
   const nativeSources = new Map<string, string>();
   const omitted: string[] = [];
   const cards: CardInput[] = [];
-  const choices = new Map<string, WireReview>();
+  const wires = new Map<string, WireReview>();
+  const leftOut = new Map<string, string>();
   // Use only the graphs of included cards. A later wire can still cause
   // the whole card to be omitted.
   function recordWire(
@@ -337,7 +432,8 @@ export async function publication(
     if (native === "list") return;
     const { label, direct } = filterDestination(target, graph.root.resolved);
     const names = new Map<string, ChoiceField>();
-    choices.set(wireKey(cardId, parameter.id, target), { label, fields: names });
+    const needsValue = target.type === "tag" && needs.get(questionId)?.has(target.name) === true;
+    wires.set(wireKey(cardId, parameter.id, target), { label, fields: names, needsValue });
     if (!listsTargets(parameter)) return;
     const role = direct ? null : [questionId, targetKey(target)];
     for (const { fields } of publishedFields(graph, { target })) {
@@ -385,6 +481,7 @@ export async function publication(
         }
         return parameter;
       });
+      needs.set(q.id, new Set(parameters.filter((p) => p.required).map((p) => p.id)));
       const missing = parameters.filter((p) => p.required && !hasValue(p.default));
       if (missing.length) required.set(q.id, missing);
     }
@@ -449,8 +546,7 @@ export async function publication(
     }
   const authorized = new Map<string, SourceGraph>();
   const include = async (id: string, card?: Extract<CardInput, { kind: "question" }>) => {
-    let label =
-      card && board ? card.overrides?.title || `Card ${board.cards.indexOf(card) + 1}` : name;
+    let label = card ? card.overrides?.title : name;
     try {
       const stored = await scope.stored(id);
       if (!stored || !(await scope.canViewQuestion(stored.row)))
@@ -462,11 +558,11 @@ export async function publication(
       const graph =
         authorized.get(id) ?? (await authorizeQueryChange(services, checker, q.query, q.id)).graph;
       authorized.set(id, graph);
-      const wires: { parameter: Parameter; target: ParameterTarget; graph: SourceGraph }[] = [];
+      const wired: { parameter: Parameter; target: ParameterTarget; graph: SourceGraph }[] = [];
       for (const wire of card?.wiring ?? []) {
         const parameter = board?.parameters.find((p) => p.id === wire.parameterId);
         if (!parameter) throw new NoviError("invalid-query", "This filter is unavailable.");
-        wires.push({
+        wired.push({
           parameter,
           target: wire.target,
           graph: await authorizeWire(services, checker, q.query, parameter, wire.target),
@@ -474,14 +570,15 @@ export async function publication(
       }
       remember(q, graph, graph.root.resolved);
       inspect(graph);
-      for (const wire of wires) {
+      for (const wire of wired) {
         inspect(wire.graph);
         recordWire(wire.parameter, wire.target, wire.graph, card?.id ?? id, id);
       }
       if (card) cards.push(card);
     } catch (error) {
       if (!card || !cannotPublish(error)) throw error;
-      omitted.push(label);
+      leftOut.set(card.id, label ?? "");
+      omitted.push(label || `Card ${(board?.cards.indexOf(card) ?? 0) + 1}`);
     }
   };
   if (board) {
@@ -533,6 +630,17 @@ export async function publication(
     ...document,
     contentHash: digestOf(publicationChoices(document)),
   });
+  // A visit starts from every default. One its comparison cannot use closes the page as it opens,
+  // and one its list lacks could never be chosen again.
+  const { parameters } = publishedLayout({ copy, publicationId: target.id });
+  const refused = parameters.find(
+    (p) => p.default !== undefined && (!visitorMayAsk(p, p.default) || outsideList(p, p.default)),
+  );
+  if (refused)
+    throw new NoviError(
+      "invalid-request",
+      `${board ? "The filter" : "The variable"} “${refused.name}” starts with a value it cannot take. Choose another default or clear it, save, then share again.`,
+    );
   const bytes = JSON.stringify(copy);
   if (Buffer.byteLength(bytes) > 8 * 1024 * 1024)
     throw new NoviError(
@@ -545,7 +653,6 @@ export async function publication(
     name,
     revision,
     cards: board ? cards.length : 1,
-    omitted,
     tables: [
       ...[...tables.values()].map((t) => t.name),
       ...[...nativeSources.values()].map((name) => `${name} · SQL (may read any table)`),
@@ -561,5 +668,10 @@ export async function publication(
       ]),
     ),
   };
-  return { copy, preview, choices };
+  const context: ReviewContext = {
+    wires,
+    omitted: leftOut,
+    places: board && cardPlaces(board),
+  };
+  return { copy, preview, context };
 }

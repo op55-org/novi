@@ -40,7 +40,7 @@ function edit(w: ReportWorld, id: string, change: Partial<SubscriptionSpec>, rev
   const spec = { ...w.spec, people: [w.owner], schedule: daily, ...change };
   return w.admin.ok(routes.save, { body: { edit: { id, revision }, spec } });
 }
-const act = (w: ReportWorld, id: string, action: "pause" | "resume", revision: number) =>
+const act = (w: ReportWorld, id: string, action: "pause" | "resume" | "stop", revision: number) =>
   w.admin.ok(routes.change, { params: { id }, body: { action, revision } });
 async function zone({ admin }: ReportWorld, reportTimeZone: string) {
   const { revision } = await admin.ok(settingsRoutes.get, {});
@@ -59,6 +59,46 @@ test("an edit after the due minute keeps the report that was promised", async (w
   // The report goes as it was saved last.
   expect(after.reports[0]).toContain("answer.csv");
   expect(after.next).toBe(tomorrow);
+});
+
+test("the editor is told of a report that is due and goes with what is saved", async (w) => {
+  const id = await w.save({ people: [w.owner], schedule: daily });
+  const later = { ...daily, hour: 10 };
+  const foretold = async (schedule: SubscriptionSpec["schedule"], editing: string | null = id) => {
+    const { nextAt, due } = await w.admin.ok(routes.preview, { body: { schedule, edit: editing } });
+    return { nextAt, due };
+  };
+  expect(await foretold(daily)).toEqual({ nextAt: today, due: false });
+  w.clock.advance(65 * SECOND);
+  expect(await foretold(daily)).toEqual({ nextAt: tomorrow, due: true });
+  expect(await foretold(later)).toEqual({ nextAt: "2026-03-02T10:01:00.000Z", due: true });
+  // A new subscription to the same thing promised nothing yet.
+  expect(await foretold(daily, null)).toEqual({ nextAt: tomorrow, due: false });
+  await w.viewer.fails(routes.preview, { body: { schedule: daily, edit: id } }, "not-found");
+  await edit(w, id, { people: [w.owner, w.reader] });
+  expect(await foretold(daily)).toEqual({ nextAt: tomorrow, due: true });
+  await sweep(w);
+  expect((await state(w)).reports).toHaveLength(2);
+  expect(await foretold(daily)).toEqual({ nextAt: tomorrow, due: false });
+});
+
+test("the editor promises no due report that would not go", async (w) => {
+  const id = await w.save({ people: [w.owner], schedule: daily });
+  const due = async () =>
+    (await w.admin.ok(routes.preview, { body: { schedule: daily, edit: id } })).due;
+  await w.admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+  w.clock.advance(65 * SECOND);
+  // The time is skipped, because a sending is under way.
+  expect(await due()).toBe(false);
+  await w.jobs.runDue();
+  w.clock.advance(24 * 60 * 60 * SECOND);
+  expect(await due()).toBe(true);
+  await w.db.update(questions).set({ archivedAt: w.clock.now() });
+  expect(await due()).toBe(false);
+  await w.db.update(questions).set({ archivedAt: null });
+  // Too late to be of use to anyone.
+  w.clock.advance(6 * 60 * 60 * SECOND);
+  expect(await due()).toBe(false);
 });
 
 test("a new schedule sends what was due under the old one first, as saved last", async (w) => {
@@ -88,6 +128,38 @@ test("a pause after the due minute records the report it holds back", async (w) 
   expect((await state(w)).next).toBe(tomorrow);
   await sweep(w);
   expect((await state(w)).results).toHaveLength(1);
+});
+
+test("a stop after the due minute records the report it holds back, and one before it nothing", async (w) => {
+  const early = await w.save({ people: [w.owner], schedule: daily });
+  await act(w, early, "stop", 1);
+  expect((await state(w)).results).toEqual([]);
+  const id = await w.save({ people: [w.owner], schedule: daily });
+  w.clock.advance(65 * SECOND);
+  await act(w, id, "stop", 1);
+  await sweep(w);
+  const after = await state(w);
+  expect(after.results).toEqual([expect.stringMatching(/skipped.*stopped/i)]);
+  expect(after.reports).toHaveLength(0);
+  const events = await w.db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(events[0]?.details).toMatchObject({ subscriptionId: id, dueAt: today });
+});
+
+test("a report given up for a second edit is recorded with the time it was due", async (w) => {
+  const id = await w.save({ people: [w.owner], schedule: daily });
+  w.clock.advance(65 * SECOND);
+  await edit(w, id, { schedule: { ...daily, minute: 10 } });
+  await edit(w, id, { schedule: { ...daily, minute: 10 }, csv: true }, 2);
+  await sweep(w);
+  const [event] = await w.db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(event?.details).toMatchObject({ ending: "changed", delivered: 0, dueAt: today });
+  expect((await state(w)).reports).toHaveLength(0);
 });
 
 test("resuming what is not paused keeps the due minute", async (w) => {
@@ -146,6 +218,35 @@ test("a zone saved by a server whose clock is behind sends no minute twice", asy
   await sweep(w);
   expect((await state(w)).reports).toHaveLength(1);
 });
+
+type Change = (w: ReportWorld, id: string) => Promise<unknown>;
+const awayAndBack: [string, Change, Change][] = [
+  ["zones", (w) => zone(w, "Asia/Tokyo"), (w) => zone(w, "Europe/London")],
+  [
+    "schedules",
+    (w, id) => edit(w, id, { schedule: { ...daily, hour: 20 } }),
+    (w, id) => edit(w, id, {}, 2),
+  ],
+];
+for (const [name, away, back] of awayAndBack)
+  test(`two ${name} saved by a server whose clock is behind, away and back, send no minute twice`, async (w) => {
+    const id = await w.save({ people: [w.owner], schedule: daily });
+    w.clock.advance(70 * SECOND);
+    await sweep(w);
+    const settled = async () => (await w.db.select().from(subscriptions))[0]?.settledAt;
+    const sent = await settled();
+    w.clock.advance(-20 * SECOND);
+    await away(w, id);
+    expect(await settled()).toEqual(sent);
+    await back(w, id);
+    expect.soft((await state(w)).next).toBe(tomorrow);
+    expect(await settled()).toEqual(sent);
+    w.clock.advance(20 * SECOND);
+    await sweep(w);
+    const after = await state(w);
+    expect(after.results).toEqual(["Sent"]);
+    expect(after.reports).toHaveLength(1);
+  });
 
 test("an earlier zone setting applied later keeps what a finished sending settled", async (w) => {
   const id = await w.save({ people: [w.owner], schedule: daily });

@@ -88,13 +88,18 @@ export const impactSchema = z.strictObject({
       filters: addresses,
       uncertain: addresses,
       fewer: addresses.optional(),
+      /** Every way a field reaches a link's outputs, one entry for each thing calculated from it. */
       exposures: z
         .array(
           z.strictObject({
             reference: z.string(),
             field: z.string(),
             outputs: z.array(z.string()),
+            /** Whether the outputs are calculated from the field, and what they calculate, in words. */
             calculated: z.boolean().optional(),
+            calculation: z.string().optional(),
+            /** Whether they only use the field: none of its values can be read from them. */
+            used: z.boolean().optional(),
           }),
         )
         .optional(),

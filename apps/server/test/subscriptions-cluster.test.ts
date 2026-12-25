@@ -123,9 +123,9 @@ it.each(
       await dueSubscriptions(b);
       expect((await c.db.select().from(subscriptions))[0]?.result).toContain("Skipped");
       if (state === "stopped") {
+        // Dead with the relay's answer in hand, it goes on trying to write that down.
         await c.kill(0);
         release.resolve();
-        await sending;
       }
       await c.db
         .update(jobs)
@@ -133,7 +133,7 @@ it.each(
         .where(eq(jobs.kind, "subscription"));
       await b.jobs.runDue();
       release.resolve();
-      await sending;
+      if (state === "suspended") await sending;
       expect((await c.db.select().from(subscriptions))[0]?.result).toBe("Sent");
       const receipts = await c.db.select().from(deliveries);
       expect(receipts).toHaveLength(4);
@@ -228,7 +228,9 @@ it.each(CLUSTER_DATABASES)(
       clock.advance(50000);
       const { revision } = await admin.ok(settingsRoutes.get, {});
       await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone: "Asia/Kolkata" } });
-      const { nextAt } = await c.client(1, "admin").ok(routes.preview, { body: schedule });
+      const { nextAt } = await c
+        .client(1, "admin")
+        .ok(routes.preview, { body: { schedule, edit: id } });
       clock.advance(20000);
       await Promise.all([dueSubscriptions(a), dueSubscriptions(b)]);
       expect(await c.db.select().from(sendings)).toMatchObject([{ dueAt: new Date(nextAt) }]);

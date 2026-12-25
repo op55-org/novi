@@ -35,7 +35,7 @@ import {
 } from "../../ui/index.ts";
 import { FilterBar } from "../dashboards/filterbar/FilterBar.tsx";
 import { currentValue } from "../dashboards/filters.ts";
-import { savedValuesSource } from "../dashboards/saved-values.ts";
+import { filterValuesSource } from "../dashboards/saved-values.ts";
 import { Recipients } from "./Recipients.tsx";
 import { When } from "./Schedule.tsx";
 
@@ -50,7 +50,7 @@ export function useSubscriptionEntry(kind: HistoryTarget["kind"], id?: string) {
       data?.ready === false
         ? t("Subscribe · Delivery isn’t set up")
         : failed
-          ? t("Subscribe · Delivery failed")
+          ? t("Subscribe · Needs attention")
           : t("Subscribe"),
   };
 }
@@ -157,8 +157,13 @@ function Editor({
     refetchOnMount: "always",
   });
   const preview = useQuery({
-    queryKey: [...apiKey(routes.preview), spec.schedule],
-    queryFn: ({ signal }) => call(routes.preview, { body: spec.schedule }, { signal }),
+    queryKey: [...apiKey(routes.preview), spec.schedule, edit?.id],
+    queryFn: ({ signal }) =>
+      call(
+        routes.preview,
+        { body: { schedule: spec.schedule, edit: edit?.id ?? null } },
+        { signal },
+      ),
     enabled: !!read.data?.channels.length,
     staleTime: 0,
     gcTime: 0,
@@ -172,6 +177,13 @@ function Editor({
   const missing = Object.entries(spec.parameters).filter(([id]) => !filterIds.has(id));
   const available = Object.fromEntries(
     Object.entries(spec.parameters).filter(([id]) => filterIds.has(id)),
+  );
+  // A report keeps something for every filter: neither a value nor a default is how one starts.
+  const started = (data?.filters ?? []).filter(
+    (p) => !hasValue(available[p.id]) && !hasValue(p.default),
+  );
+  const given = Object.fromEntries(
+    Object.entries(available).filter(([id]) => !started.some((p) => p.id === id)),
   );
   const channel = spec.channel || data?.channels[0]?.id || "";
   const change = (patch: Partial<SubscriptionSpec>) =>
@@ -286,7 +298,7 @@ function Editor({
             {data.filters.length ? (
               <FilterBar
                 parameters={data.filters}
-                values={available}
+                values={given}
                 onChange={(p, v) =>
                   change({
                     parameters: {
@@ -308,7 +320,7 @@ function Editor({
                 timeZone={preview.data?.zone ?? data.zone}
                 sourceFor={(p) =>
                   spec.item.kind === "dashboard"
-                    ? savedValuesSource(spec.item.id, p, available)
+                    ? filterValuesSource(spec.item.id, p, available)
                     : null
                 }
               />

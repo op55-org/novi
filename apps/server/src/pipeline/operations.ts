@@ -12,7 +12,7 @@ import type { ParameterWiring } from "@novi/query";
 import type { SqlParam } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
 import { contentAllows, unseen } from "../access/checker.ts";
-import { draftRunJudge } from "../content/dashboards.ts";
+import { type DashboardTarget, draftRunJudge } from "../content/dashboards.ts";
 import { canSeeQuestion } from "../content/questions.ts";
 import { inIds } from "../db/arrays.ts";
 import { dashboardCards, dashboards } from "../db/schema.ts";
@@ -295,14 +295,14 @@ export function wiringOf(
 export async function runDashboardDraft(
   env: RunEnvironment,
   stream: RunStream,
-  dashboardId: string,
+  target: DashboardTarget,
   draft: DashboardDraftRun,
   cardIds: readonly string[],
   values: ParameterValues,
   choices: RunChoices = {},
 ): Promise<void> {
   try {
-    await runDraftCards(env, stream, dashboardId, draft, cardIds, values, choices);
+    await runDraftCards(env, stream, target, draft, cardIds, values, choices);
   } catch (error) {
     await stream.emit(errorEvent(error));
   }
@@ -312,14 +312,14 @@ export async function runDashboardDraft(
 async function runDraftCards(
   env: RunEnvironment,
   stream: RunStream,
-  dashboardId: string,
+  target: DashboardTarget,
   draft: DashboardDraftRun,
   cardIds: readonly string[],
   values: ParameterValues,
   choices: RunChoices,
 ): Promise<void> {
   const judge = await inTurn(env, () =>
-    draftRunJudge(env.services, env.scope.checker, dashboardId, draft),
+    draftRunJudge(env.services, env.scope.checker, target, draft),
   );
   const parameters = new Map(draft.parameters.map((parameter) => [parameter.id, parameter]));
   const unknown = Object.keys(values).find((id) => !parameters.has(id));
@@ -357,7 +357,12 @@ async function runDraftCards(
       return;
     }
     const wiring = wiringOf(wires, parameters);
-    const common = { dashboardId, wiring, values, fresh: choices.fresh };
+    const common = {
+      dashboardId: "id" in target ? target.id : undefined,
+      wiring,
+      values,
+      fresh: choices.fresh,
+    };
     try {
       await runOne(
         { ...run, turn },

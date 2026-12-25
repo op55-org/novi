@@ -12,13 +12,15 @@ import {
   publicReviewInputsSchema,
   publicLinkRoutes as routes,
 } from "@novi/core";
-import { controlParameter, hasValue, markBlanks } from "@novi/query";
+import { controlParameter, hasValue, markBlanks, parameterValuesFor } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
+import { tRich } from "../../i18n/rich.tsx";
 import {
+  Badge,
   Button,
   DateField,
   Dialog,
@@ -524,7 +526,7 @@ function Review({
 
 type ReviewInputs = ReturnType<typeof publicReviewInputsSchema.parse>;
 
-function reviewText(value: string | number) {
+function reviewText(value: string | number | boolean) {
   return typeof value === "string" ? markBlanks(value) : String(value);
 }
 
@@ -539,12 +541,14 @@ function ReviewValue({
   label: string;
   timeZone: string;
 }) {
-  if (Array.isArray(value) && parameter.operator !== "between")
+  const { many, read, choices } = parameterValuesFor(parameter);
+  const chosen = many ? choices(read(value)) : [];
+  if (chosen.length > 0)
     return (
       <>
         {label}
         <ul aria-label={label}>
-          {value.map((item, i) => (
+          {chosen.map((item, i) => (
             <li key={i}>{reviewText(item)}</li>
           ))}
         </ul>
@@ -632,11 +636,39 @@ function ReviewFields({
   );
 }
 
+type ReviewedCard = PublicPreview["omitted"][number];
+
+/** A card as the server names it. Its place is a mark beside the words, which no title can draw. */
+function CardName({ card: { text, place } }: { card: ReviewedCard }) {
+  return (
+    <>
+      {text}
+      {place ? (
+        <>
+          {text ? " " : null}
+          <Badge>{t("Card {place}", { place })}</Badge>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function CardNames({ cards }: { cards: ReviewedCard[] }) {
+  return cards.map((card, i) => (
+    <Fragment key={i}>
+      {i ? ", " : null}
+      <CardName card={card} />
+    </Fragment>
+  ));
+}
+
 function Controls({ controls }: { controls: PublicPreview["contents"]["controls"] }) {
   const timeZone = useReportZone(undefined);
   return controls.map(({ parameter: saved, cards, fields }) => {
     const parameter = controlParameter(saved);
     const { name, values } = parameter;
+    const { many } = parameterValuesFor(parameter);
+    const needing = cards.filter((card) => card.needsValue);
     const comparison = operatorsOf(parameter.type).find(
       (choice) => choice.value === (parameter.operator ?? "equals"),
     );
@@ -657,9 +689,7 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
                 parameter.operator === "between" ? parameter : { ...parameter, operator: undefined }
               }
               value={parameter.default}
-              label={
-                Array.isArray(parameter.default) ? t("Default for {name}", { name }) : t("Default")
-              }
+              label={many ? t("Default for {name}", { name }) : t("Default")}
               timeZone={timeZone}
             />
           </div>
@@ -667,8 +697,22 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
           <p>{t("No default")}</p>
         )}
         <p>
-          {cards.length ? t("Filters {cards}", { cards: cards.join(", ") }) : t("Filters no cards")}
+          {cards.length
+            ? tRich("Filters {cards}", { cards: <CardNames cards={cards} /> })
+            : t("Filters no cards")}
         </p>
+        {parameter.required || !cards.length ? null : (
+          <p>
+            {needing.length === 0
+              ? t("A visitor can clear it, which takes this condition away")
+              : needing.length === cards.length
+                ? t("A visitor can clear it, but the cards it filters then have no answer")
+                : tRich(
+                    "A visitor can clear it, which takes this condition away, but there is then no answer from {cards}",
+                    { cards: <CardNames cards={needing} /> },
+                  )}
+          </p>
+        )}
         {values?.source === "list" ? (
           <>
             <p>{t("Fixed choices")}</p>
@@ -684,7 +728,7 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
         ) : (
           <p>
             {values?.source === "targets" && fields.length
-              ? t("Choices from {fields}", { fields: fields.join(", ") })
+              ? tRich("Choices from {fields}", { fields: <CardNames cards={fields} /> })
               : t("No list of choices")}
           </p>
         )}
@@ -727,18 +771,22 @@ function Summary({ preview }: { preview: PublicPreview }) {
         <Controls controls={preview.contents.controls} />
         {preview.contents.cards
           .filter((card) => !card.questionId)
-          .map(({ title }, i) => (
+          .map(({ text }, i) => (
             <div key={i} className="sharing__label">
-              {title}
+              {text}
             </div>
           ))}
         {preview.contents.questions.map((query) => {
-          const titles = preview.contents.cards
-            .filter((card) => card.questionId === query.id)
-            .map((card) => card.title);
+          const cards = preview.contents.cards.filter((card) => card.questionId === query.id);
           return (
             <div key={query.id}>
-              <strong>{titles.length ? titles.join(", ") : query.name}</strong>
+              {(cards.length ? cards : [{ text: query.name }]).map((card, i) => (
+                <div key={i} className="sharing__label">
+                  <strong>
+                    <CardName card={card} />
+                  </strong>
+                </div>
+              ))}
               <p className="sharing__label">{query.outputs.join(", ")}</p>
               <div className={query.native ? "history-sql" : undefined}>{query.text}</div>
             </div>
@@ -746,11 +794,16 @@ function Summary({ preview }: { preview: PublicPreview }) {
         })}
       </details>
       {preview.omitted.length ? (
-        <p className="sharing__change">
-          {t("Left out because they can’t be shared · {names}", {
-            names: preview.omitted.join(", "),
-          })}
-        </p>
+        <div className="sharing__change">
+          {t("Left out because they can’t be shared")}
+          <ul>
+            {preview.omitted.map((card, i) => (
+              <li key={i}>
+                <CardName card={card} />
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       <p>
         {t(
