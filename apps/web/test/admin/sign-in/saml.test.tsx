@@ -142,6 +142,34 @@ describe("a SAML provider's page", () => {
     expect(patches(api)[1]?.body).toEqual({ revision: 2, name: "Acme SSO" });
   });
 
+  it("keeps both certificates when a third is pasted cut short, and says why, checked or saved", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const both = `${CERTIFICATE}\n${NEXT_CERTIFICATE}`;
+    const acme = saved(api, {
+      settings: {
+        source: "entered",
+        ...SAML_METADATA.says,
+        certificates: both,
+        startsThere: false,
+      },
+    });
+    openApp(`/admin/sign-in/${acme.id}`, api);
+    const certificates = await screen.findByRole("textbox", { name: /^Signing certificate/ });
+    await user.click(certificates);
+    await user.paste(`\n${CERTIFICATE.slice(0, -30)}`);
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText(/holds more than whole certificates/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(certificates.getAttribute("aria-invalid")).toBe("true"));
+    // What was typed is still there to mend, and what was saved is as it was.
+    expect(shownIn(/^Signing certificate/)).toContain(CERTIFICATE.slice(0, -30));
+    expect(api.providers.get(acme.id)).toMatchObject({
+      revision: 1,
+      settings: { certificates: both },
+    });
+  });
+
   it("lets people start at the provider only when it is turned on, saying what that opens", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();

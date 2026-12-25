@@ -63,6 +63,14 @@ function heldFor(ms: number, meanwhile: () => Promise<void> = async () => {}): v
   };
 }
 
+/** Has the next answer, once its checks have passed, say its session ends in `ms`. */
+function leaving(ms: number): void {
+  between = async (identity) => {
+    between = null;
+    identity.endsAt = new Date(Date.now() + ms);
+  };
+}
+
 /** Runs the hourly pruning as the queue runs it. */
 async function prune(): Promise<void> {
   const { jobs, db } = world.server.services;
@@ -89,6 +97,12 @@ const someone = (attributes: SamlPerson["attributes"] = {}): SamlPerson => {
 const sessions = async (): Promise<number> =>
   Number(
     rowsOf(await world.server.services.db.execute(sql`select count(*) as count from sessions`))[0]
+      ?.count,
+  );
+
+const accounts = async (): Promise<number> =>
+  Number(
+    rowsOf(await world.server.services.db.execute(sql`select count(*) as count from users`))[0]
       ?.count,
   );
 
@@ -192,6 +206,19 @@ describe("signing in", () => {
     const before = await sessions();
     expect(await world.signIn(someone())).toMatchObject({ failed: "expired", signedIn: false });
     expect(await sessions()).toBe(before);
+  });
+
+  it("says it expired where no whole second of a session is left, and leaves nothing behind", async () => {
+    // A cookie lasts whole seconds: with less, the browser would keep none and be sent on as if signed in.
+    leaving(900);
+    const who = someone();
+    const before = [await sessions(), await accounts()];
+    const landing = await world.signIn(who);
+    expect(landing).toMatchObject({ failed: "expired", signedIn: false });
+    expect(landing.url.pathname).toBe("/auth/sign-in");
+    expect([await sessions(), await accounts()]).toEqual(before);
+    // Not they: the next answer signs them in.
+    expect(await world.signIn(who)).toMatchObject({ failed: null, signedIn: true });
   });
 
   it("ends a session with the provider's, where that is sooner than its own", async () => {
@@ -510,6 +537,16 @@ describe("started at the provider", () => {
       expect(await enter(browser, fields)).toMatchObject({ failed: "expired" });
       expect(sessionIn(browser)).toBe(false);
       expect([await sessions(), await recorded()]).toEqual(before);
+    });
+
+    it("is used up also where no time was left for its session", async () => {
+      world.idp.approveAs(someone());
+      const { fields } = formIn((await world.browser().visit(world.idp.startUrl)).body);
+      leaving(900);
+      expect(await enter(world.browser(), fields)).toMatchObject({ failed: "expired" });
+      const again = world.browser();
+      expect(await enter(again, fields)).toMatchObject({ failed: "used" });
+      expect(sessionIn(again)).toBe(false);
     });
 
     it("stays on record for an hour past its time, and not much longer", async () => {

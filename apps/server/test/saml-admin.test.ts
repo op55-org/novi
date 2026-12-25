@@ -302,16 +302,43 @@ describe("Check", () => {
       ["damaged inside", [...lines.slice(0, 3), ...lines.slice(5)].join("\n")],
       ["words", "The next one follows in March."],
     ];
-    for (const [name, text] of beside) {
-      for (const certificates of [`${whole}\n${text}`, `${text}\n${whole}`]) {
-        expect(await check(entered({ certificates })), name).toMatch(/certificate/);
-        const { status, body } = await world.admin.call(signInProviderRoutes.update, {
-          params: { id: world.provider.id },
-          body: { revision: world.provider.revision, settings: entered({ certificates }) },
-        });
-        expect([name, status]).toEqual([name, 400]);
-        expect(body).toMatchObject({ error: { details: { field: "certificates" } } });
-      }
+    // Both in one block's base64, which reads as the first of them alone; and what is no base64 of one.
+    const bytes = (...parts: Uint8Array[]) => Buffer.concat(parts).toString("base64");
+    const [one, next] = [world.idp.key, other].map((key) => Buffer.from(key.base64, "base64"));
+    if (!one || !next) throw new Error("No keys.");
+    const within: [name: string, base64: string][] = [
+      ["two in one block", bytes(one, next)],
+      ["one and a piece of the next in one block", bytes(one, next.subarray(0, -100))],
+      ["one and a few bytes more", bytes(one, Buffer.from("more"))],
+      ["one and a line break's byte", bytes(one, Buffer.from("\n"))],
+      ["one without its last byte", bytes(one.subarray(0, -1))],
+      ["one and a character over", `${bytes(one).replace(/=+$/, "")}AAAAA`],
+      ["the text of one, encoded again", bytes(Buffer.from(whole))],
+    ];
+    const fields = [
+      ...beside.flatMap(([name, text]) => [
+        [name, `${whole}\n${text}`],
+        [name, `${text}\n${whole}`],
+      ]),
+      ...within.flatMap(([name, base64]) => [
+        [name, `-----BEGIN CERTIFICATE-----\n${base64}\n-----END CERTIFICATE-----`],
+        [`${name}, bare`, base64],
+      ]),
+    ];
+    for (const [name, certificates = ""] of fields) {
+      expect(await check(entered({ certificates })), name).toMatch(/certificate/);
+      const { status, body } = await world.admin.call(signInProviderRoutes.update, {
+        params: { id: world.provider.id },
+        body: { revision: world.provider.revision, settings: entered({ certificates }) },
+      });
+      expect([name, status]).toEqual([name, 400]);
+      expect(body).toMatchObject({ error: { details: { field: "certificates" } } });
+    }
+    // Metadata is held to it too, which names each by itself.
+    for (const [name, base64] of within) {
+      const metadata = metadataOf({ keys: [{ ...world.idp.key, base64 }] });
+      expect(await check(pasted(metadata)), name).toMatch(/In this metadata: .*certificate/);
+      expect([name, (await create(pasted(metadata))).status]).toEqual([name, 400]);
     }
     const kept = await world.admin.ok(signInProviderRoutes.get, {
       params: { id: world.provider.id },
