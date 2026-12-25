@@ -12,6 +12,7 @@ import {
   runRoutes,
   visitorRoutes,
 } from "@novi/core";
+import { sqlVariableCases } from "@novi/core/fixtures";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { questions } from "../src/db/schema.ts";
@@ -394,6 +395,44 @@ describe("a card whose wire no longer fits", () => {
         code: "invalid-query",
         details: { parameterId: "status" },
       });
+    }
+  });
+});
+
+describe("the variable of a card's SQL", () => {
+  // The web app's tests hold the API in memory to the same cases (`apps/web/test/sql-variables.test.ts`).
+  it.each(sqlVariableCases())("$name", async ({ name, text: sql, tag, unset, zero, cleared }) => {
+    const question = await save(`A variable ${name}`, world.native(sql, [tag]));
+    const cardId = newId();
+    const { id } = await saveDashboard(
+      world.clients.admin,
+      world.ids.shared,
+      [{ id: "order", name: "Order", slug: "order", type: "number" }],
+      [
+        {
+          id: cardId,
+          questionId: question,
+          wiring: [{ parameterId: "order", target: { type: "tag", name: "x" } }],
+        },
+      ],
+    );
+    const states = [
+      { values: {}, expected: unset },
+      { values: { order: 0 }, expected: zero },
+      { values: { order: null }, expected: cleared },
+    ];
+    for (const { values, expected } of states) {
+      const events = await runCards(id, [cardId], values);
+      const answer = events.find((event) => event.type === "result" && event.key === cardId);
+      const outcome =
+        answer?.type === "result"
+          ? { answer: Number(resultRows(answer.result)[0]?.n) }
+          : cardOutcome(events, cardId);
+      expect(outcome, JSON.stringify(values)).toMatchObject(
+        "refused" in expected
+          ? { code: "invalid-query", message: expected.refused }
+          : { answer: expected.answer },
+      );
     }
   });
 });
