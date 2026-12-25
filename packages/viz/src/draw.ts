@@ -202,17 +202,19 @@ export function drawWith(
 
 /**
  * A drawing whose own description says its lines, where their marks do not
- * say as much, and ends with what it says of itself: a chart's is its text
- * alternative, and its exports'.
+ * say as much, and the amounts its marks' sentences are only near, and ends
+ * with what it says of itself: a chart's is its text alternative, and its
+ * exports'.
  */
 function described(drawing: Drawing, notices: readonly Notice[]): Drawing {
   if (drawing.kind !== "chart") return drawing;
   const lines = (drawing.lines ?? []).filter((line) => !line.described);
-  if (notices.length === 0 && lines.length === 0) return drawing;
+  if (notices.length === 0 && lines.length === 0 && drawing.said === undefined) return drawing;
   const own = drawing.options.description;
   const description = [
     typeof own === "string" ? own.trim() : "",
     ...linesText(lines),
+    drawing.said ?? "",
     ...noticeTexts(notices),
   ]
     .filter((text) => text !== "")

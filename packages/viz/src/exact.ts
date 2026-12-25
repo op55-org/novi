@@ -234,6 +234,19 @@ export function sumAsDoubles(values: ArrayLike<number>): boolean {
 }
 
 /**
+ * Whether adding doubles of one sign up, whichever of them and in whatever
+ * order, gives the sum: up to 2^53 what is lost is too small to read, and
+ * past it each must be a whole number of the steps doubles go in there.
+ */
+export function addExactly(values: Iterable<number>): boolean {
+  const all = [...values].filter(Number.isFinite);
+  const total = all.reduce((sum, value) => sum + Math.abs(value), 0);
+  if (total <= Number.MAX_SAFE_INTEGER) return true;
+  const step = above(total) - total;
+  return all.every((value) => value % step === 0);
+}
+
+/**
  * Whether an amount (a sum, a difference) placed at a double would be read
  * there as another number, so it is written from its own digits: 2^53 + 1
  * is, and 0.3 at 0.1 + 0.2 is not in a format of a few decimals. A format

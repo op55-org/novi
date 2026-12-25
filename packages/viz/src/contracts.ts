@@ -369,6 +369,11 @@ export interface ChartDrawing {
    */
   lines?: readonly DrawnLine[] | undefined;
   /**
+   * A sentence its description adds: the amounts that the sentences Herceg
+   * writes read off the places drawn, in their digits (`nearPlaces`).
+   */
+  said?: string | undefined;
+  /**
    * The time column along the x axis, where brushing across the plot
    * selects a range of it (read with a `BrushClick`); absent where a brush
    * would mean nothing.

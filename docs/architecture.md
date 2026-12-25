@@ -4759,7 +4759,7 @@ says how.
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
 | `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
-| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal). |
+| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal) and the amounts Herceg's own sentences are only near (`said`). |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
@@ -5073,12 +5073,18 @@ says how.
   shows the raw value and flags its native share as approximate when
   the value travels as digits. A slice, single-level
   tree, stage, spoke or heatmap cell can carry its exact sum as a field
-  of one row, with the positions of the rows it stands for. A layout's
-  native labels and description read doubles, as do tooltips for trees
-  of several levels and flows, whose nodes can span several rows.
-  A notice names the approximation and gives up to six amounts from
-  the original values. A default native amount bears “≈” where the
-  layout rounds. The reading tests reckon sums from the input rows in
+  of one row, with the positions of the rows it stands for.
+  Every amount a chart says is written by one function (`amountWriter`):
+  titles, labels, the description, the keyboard's words, notices and
+  pictures say one sum one way. Where Herceg writes an amount itself it
+  has only the double: a layout's native labels and description, tooltips
+  for trees of several levels and flows, whose nodes can span several
+  rows, a histogram's bins, a waterfall's opening and closing in its
+  description. There the amount bears “≈” in the default format, and the
+  original values stand beside it, up to six, those that read otherwise
+  first, the whole among them where the chart says one: in a notice, or in
+  the description alone (`ChartDrawing.said`) where nothing drawn is
+  approximate. The reading tests reckon sums from the input rows in
   whole units of their finest decimal place (`test/numbers.ts`).
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
