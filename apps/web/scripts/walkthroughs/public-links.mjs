@@ -566,7 +566,7 @@ async function walk(viewport) {
             { name: "Day", expr: call("time-bucket", [column("created_at")], { unit: "day" }) },
           ],
           aggregations: Array.from({ length: 6 }, (_, i) => ({
-            name: `Average ${i + 1}`,
+            name: `average_${i + 1}`,
             expr: call("avg", [call("+", [column("total"), { type: "literal", value: i }])]),
           })),
           limit: 500,
