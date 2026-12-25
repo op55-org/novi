@@ -10,7 +10,6 @@ import {
 } from "react";
 import { t } from "../i18n/index.ts";
 import { LinkButton } from "./Link.tsx";
-import { useShowsStart } from "./showsStart.ts";
 import { errorMessage } from "./States.tsx";
 import { TextArea, TextField } from "./TextField.tsx";
 
@@ -105,7 +104,6 @@ export function InlineTextField({
     };
   }, []);
   const errorId = useId();
-  const line = useShowsStart(multiline ? null : value);
 
   const save = (text: string) => {
     if (sending.current) return;
@@ -184,7 +182,6 @@ export function InlineTextField({
     <TextArea {...shared} rows={rows} onChange={(event) => onChange(event.target.value)} />
   ) : (
     <TextField
-      ref={line}
       {...shared}
       {...(size === undefined ? {} : { size })}
       onChange={(event) => onChange(event.target.value)}
