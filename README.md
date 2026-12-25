@@ -12,7 +12,7 @@ is planned and in what order.
 
 | | |
 | --- | --- |
-| Data sources | PostgreSQL, MySQL, MariaDB, SQL Server and Azure SQL Database, SQLite, DuckDB, ClickHouse, Amazon Redshift, and InfluxDB 3 (SQL and InfluxQL). Azure DevOps Boards and Amazon DynamoDB as synced sources: Novi keeps a copy and queries it like any table. |
+| Data sources | PostgreSQL, MySQL, MariaDB, SQL Server and Azure SQL Database (both experimental: not yet run against a server), SQLite, DuckDB, ClickHouse, Amazon Redshift, and InfluxDB 3 (SQL and InfluxQL). Azure DevOps Boards and Amazon DynamoDB as synced sources: Novi keeps a copy and queries it like any table. |
 | Questions | A question is built as a sentence: a table, filters, summaries, groupings, joins, columns by formula, questions built on other questions. A join may read another data source's table or saved question; Novi combines the two on its server, under a cap on what goes in. Or written in SQL, with variables. |
 | Charts | Table, pivot, number, trend, progress, gauge, line, area, bar, row, combined, waterfall, scatter, histogram, box plot, candlestick, heat map, pie, funnel, radar, Sankey, sunburst, treemap, and map. A click on a chart opens the rows behind it. |
 | Dashboards | Cards on a grid with tabs, text, and filters wired to cards. A click on a card sets a filter; a dashboard can refresh by itself. |

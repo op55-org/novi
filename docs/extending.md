@@ -1242,13 +1242,15 @@ covers. What most often needs care:
   the language writes strings (each quote, and whether a backslash escapes
   in it), escape strings (`E'…'`), quoted names (`"`, `` ` ``, `[ ]`, and
   whether a backslash escapes in them), dollar quoting, its own
-  placeholders, comments (`--` and whether it needs a space after it, `#`,
-  nested `/* */`, and comments the server runs, `/*! … */`), and what its
-  text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
-  plain data, one declaration for each language, read by everything that
-  reads the language's text: the template reader of `@novi/query`, which
-  finds tags outside strings, names, and comments; the driver's statement
-  gate (`checkStatement`, `lex`), which refuses a second statement and
+  placeholders and the values its server keeps under a name that looks
+  like one (`serverValues`, T-SQL's `@@VERSION`), comments (`--` and
+  whether it needs a space after it, `#`, nested `/* */`, and comments
+  the server runs, `/*! … */`), and what its text may hold beside
+  (`optionalClauses`, `tagKinds`, `regexes`). It is plain data, one
+  declaration for each language, read by everything that reads the
+  language's text: the template reader of `@novi/query`, which finds
+  tags outside strings, names, and comments; the driver's statement gate
+  (`checkStatement`, `lex`), which refuses a second statement and
   what writes, given the declaration by the server through
   `ConnectContext.syntax(language)`; and the app's SQL editor, which reads
   it from each data source's languages in `GET /api/v1/datasources`
@@ -1617,11 +1619,18 @@ What SQL Server taught, from its documentation alone:
 | Whose time zones? | Windows', by its own names, with the operating system's rules and little history | None of them: the zone database's changes, written into the statement |
 | How fine is a time? | `datetime` holds three-hundredths of a second; `datetime2` to 100 nanoseconds | Shown to the millisecond; a constant is compared as the type's own value (`storedReading`) |
 | Do trailing blanks count? | Never in a comparison, whatever the collation, and `LEN` leaves them out | `text-equality` declared; lengths compared beside a key; blanks kept when a length is taken |
-| Does a client read every value exactly? | `tedious` reads `decimal` and `money` into doubles | The statement is described, and run so that the server sends those columns as text and as bytes (`WITH RESULT SETS`) |
+| Can any text be given a collation? | Once: a `COLLATE` over an expression that has one is an error, and so are two in one comparison | It is written where text is read or bound, never around what was made from it; the tests' stand-in reads every statement for it (`sqlserver-rules.ts`) |
+| What does a cast to `varchar` keep? | The characters of the collation's code page; the rest become `?` | A value is given the column's collation before it is cast to the column's type |
+| How long may a pattern be? | `LIKE` takes 8,000 bytes | A longer one is refused in words before it is sent |
+| Which offsets does an instant take? | `datetimeoffset` stops at 14:00; Novi's grammar at 14:59 | The offset is read as minutes, and taken from the time |
+| Does a client read every value exactly? | `tedious` reads `decimal` and `money` into doubles, and `varchar` in an `sql_variant` by the wrong collation | The driver reads those types from their bytes itself (`exact-values.ts`) |
+| Is a result what was described? | A view changed in between sends other columns, or the same in another order | The columns that arrive are compared with the description, by name, order, and type, before a row is handed on; a difference ends the run |
 | Can a run be made to read only? | By no session and no transaction | `readOnly: "none"`, a gate that knows T-SQL needs no `;` between statements, a transaction rolled back, and an account that may only read |
 | Which words may follow a `SELECT` without a semicolon? | Any statement's: `SELECT 1 DROP TABLE t` is two | Reserved words that start one that writes are refused wherever they stand unquoted |
 | Can a library open connections of its own? | `tedious` can: a name's lookup, a named instance over UDP, sign-in services | It is given `connector`, which returns Novi's checked socket, the port always, and a user name and password only; a test holds every other way to connect shut and counts none |
-| Does the server send a client elsewhere? | Azure and an availability group's listener do, while signing in | The next host is checked like the first |
+| Does the server send a client elsewhere? | Azure and an availability group's listener do, while signing in, and the client signs in there with the same password | Followed once, to a host under the source's own domain or one its settings name; the next host is checked like the first, and one deadline covers both |
+| Is a lost connection a statement's end? | Not by the server's word | The statement keeps its place as one whose stop was not confirmed |
+| Which of its errors say it is busy? | Azure's for workers and sessions name a limit, as one for memory does | Those are told apart: busy is to be tried again, a statement too large is not |
 
 What InfluxDB taught, beside the others' answers:
 

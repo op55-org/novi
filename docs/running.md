@@ -493,7 +493,7 @@ database says the statement has ended.
 | --- | --- |
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
-| SQL Server | The protocol's attention signal, on the statement's own connection, which the server answers once the statement has ended. Without an answer in 15 seconds the connection is closed. SQL Server has no time limit of its own: a question whose stop was not confirmed keeps its place until its own time limit has passed. |
+| SQL Server | The protocol's attention signal, on the statement's own connection, which the server answers once the statement has ended. Without an answer in 15 seconds the connection is closed. SQL Server has no time limit of its own: a question whose stop was not confirmed, or whose connection was lost, keeps its place until its own time limit has passed. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
@@ -762,6 +762,7 @@ protocol with another SQL, and testing the connection refuses them.
 | User name, Password | | A SQL Server sign-in that can only read (below). Windows and Microsoft Entra sign-ins are not supported yet. |
 | Encryption (TLS) | Encrypted and verified | [Encryption](#encryption), without the choice "Off": every SQL Server can encrypt. One that was given no certificate makes its own, which nothing can verify: give it one, or choose "Encrypted, certificate not checked", and anyone in the path could pose as the server. |
 | CA certificate (PEM) (advanced) | | [Encryption](#encryption). Azure's certificates need none. |
+| Hosts this server may send the connection on to (advanced) | None | One host a line, without a port. Only for a server that answers a sign-in with a host of another domain than its own (below). |
 | Connections at most (advanced) | 5 | How many statements each Novi server runs on it at once. |
 
 - **A named instance** (`sql.example.com\SALES`) listens on a port of its
@@ -815,12 +816,32 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
 - Azure SQL Database refuses every address its firewall does not name:
   add that of Novi's server to the server's firewall rules, or connect
   through a private endpoint.
-- From inside Azure, or where the server's connection policy is
-  "Redirect", Azure sends Novi on to the machine that holds the database,
-  on a port from 11000 to 11999. Let Novi's server reach those ports, and
-  allow `.database.windows.net` rather than the one host. That machine is
-  checked against the operator's rules like any host, and a refusal names
-  it.
+- **Where the password may go.** A server can answer a sign-in with
+  another host to sign in at: an availability group's listener names a
+  replica, and Azure SQL Database the machine that holds the database.
+  Novi gives the name and password to the source's own host on any port,
+  to a host under the same parent domain (`sql.example.com` may send it on
+  to `replica.example.com`), and to a host named under "Hosts this server
+  may send the connection on to". It refuses any other, and a second
+  sending-on, and names the host it was sent to. The operator's rules for
+  hosts hold for that host too, and with "Encrypted and verified" its
+  certificate must be for its own name.
+- Azure sends Novi on where the server's connection policy is "Redirect",
+  and with the policy "Default" when Novi's server runs in Azure. The
+  machine of an Azure SQL Database is under `.database.windows.net`, as
+  its server is, so the source needs no more than its own host. A Managed
+  Instance has a domain of its own (`….<zone>.database.windows.net`): if
+  it sends Novi out of it, the refusal names the host to add. Where the
+  operator limits hosts, allow `.database.windows.net` rather than the one
+  host. The ports to open from Novi's server:
+
+  | Connection | Policy | Ports |
+  | --- | --- | --- |
+  | Public or service endpoint | Proxy | 1433 |
+  | Public or service endpoint | Redirect | 1433, and 11000 to 11999 to every Azure SQL address of the region (the service tag `Sql.<region>`) |
+  | Private endpoint | Proxy, which "Default" is there | 1433 |
+  | Private endpoint | Redirect | 1433 to 65535, to the endpoint |
+
 - Novi says that it only reads (`ApplicationIntent=ReadOnly`). Where the
   database has replicas for reading (an availability group's read-only
   routing, or read scale-out, which Azure turns on for new Premium,
@@ -828,7 +849,9 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
   leave the primary alone, and may be some seconds behind it.
 - An Azure SQL database that pauses itself refuses the first connection
   while it starts. Testing the connection, and a question, say to try
-  again in a minute.
+  again in a minute. They say the same where a server has no worker or
+  session free for one more statement.
+- Signing in ends after 15 seconds, a sending-on included.
 
 **Times.**
 
@@ -856,6 +879,10 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
 - A filter for one value still uses the column's index. In a hand-written
   question the database's own collation decides, as it does elsewhere;
   most ignore case.
+- "Contains", "starts with", and "ends with" look for at most 3,998
+  characters, each `%`, `_`, `[`, and `!` counted twice. Longer text is
+  refused before it is sent.
+- `xml` is read, filtered, and grouped as its text.
 
 **What Novi reads differently from the server.**
 
@@ -863,9 +890,10 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
 - A product or a sum of decimals that SQL Server would round to fit 38
   digits is refused, saying so.
 - `float` and `real` are rounded, and written as text, by their 15
-  significant digits.
-- An `sql_variant` is shown as text; a decimal of more than 15 digits in
-  one is shown rounded.
+  significant digits. As text, one below 0.0001 or from 10^15 on is in the
+  server's own scientific notation, of 16.
+- An `sql_variant` is shown as text, each value as a column of its own type
+  shows it.
 - `geography`, `geometry`, `hierarchyid`, `varbinary`, and types made from
   an assembly are shown as binary, by their size.
 - Variance, standard deviation, median, percentile, and the approximate
@@ -889,6 +917,10 @@ Azure SQL Database bills by the data a statement reads; an Azure SQL
 database that is serverless bills by the second it computes, so a
 dashboard that refreshes by itself keeps it from pausing.
 
+- Reading what tables there are is a query too. Testing the connection,
+  and each reading of its tables, wakes a serverless database, which is
+  billed until it has been idle for its auto-pause delay (an hour, unless
+  set).
 - The server has no time limit for a statement. Novi stops one at the
   question's own limit.
 - On SQL Server and Managed Instance, an administrator can give Novi's
@@ -901,8 +933,11 @@ dashboard that refreshes by itself keeps it from pausing.
   says so; meanwhile it holds shared locks on what it is reading. Where
   that disturbs an application, turn on row versions for the database, as
   Azure SQL Database has by default:
-  `ALTER DATABASE analytics SET READ_COMMITTED_SNAPSHOT ON;`. Where two
-  statements wait for each other, Novi's gives way.
+  `ALTER DATABASE analytics SET READ_COMMITTED_SNAPSHOT ON;`.
+- Where statements wait for each other, SQL Server ends one of them.
+  Novi's ask to be the one (`DEADLOCK_PRIORITY LOW`). That spares a
+  statement of a higher priority, as an application's are unless it asks
+  for less; among equals the server ends the one that is cheapest to undo.
 
 **Finding Novi's statements.** Every connection is named `Novi`, and each
 question's statement carries the question's run in its context:
@@ -921,21 +956,25 @@ stop others.
 
 **Checking Novi against a server.** With a user that may create schemas,
 tables, logins, and users in a database made for the purpose (not
-`novi_reader`); `?trust=1` for a server whose certificate cannot be
-verified:
+`novi_reader`). The server's certificate is checked, unless the address
+ends in exactly `?trust=1`:
 
 ```sh
 export NOVI_TEST_SQLSERVER_URL='mssql://novi_test:Passw0rd@sql.example.com:1433/novi_test'
 pnpm --filter @novi/sql exec vitest run test/sqlserver.test.ts        # the dialect's own cases
 pnpm --filter @novi/sql test                                          # the compiler's suites
 pnpm --filter @novi/connectors exec vitest run test/conformance.test.ts test/sqlserver.test.ts
+pnpm --filter @novi/server exec vitest run test/sqlserver.live.test.ts  # questions, through the driver
 ```
 
 A name or a password with a character a URL reads (`@`, `/`, `#`) is
-percent-encoded. Each run works in a schema of its own
-(`novi_test_<process id>`, `novi_conformance_<process id>`) and drops it
-at the end, with the login and the user (`novi_reader_<process id>`) the
-conformance suite makes to read as. Run it on SQL Server first: Azure SQL
+percent-encoded. The compiler's suites work in a schema named
+`novi_test_<process id>`, and the conformance suite in
+`novi_conformance_<random>`, read by a login and a user
+`novi_reader_<random>` with a random password. Each thing made is removed
+at the end, also where the run failed, and one that could not be is named
+in the output: remove it by hand. A run that is killed removes nothing.
+The questions' suite makes nothing. Run it on SQL Server first: Azure SQL
 Database lets nobody see another connection's statements, so the cases
 that watch a statement stop cannot observe it there.
 
@@ -950,9 +989,11 @@ tests' own that speaks the protocol. Only a run on a server shows:
 - whether filters written as ranges of a stored column seek its index, for
   each type of time, `varchar` and `nvarchar` under each collation, and
   `money`;
-- whether a statement's result is sent in the types asked for with
-  `EXECUTE … WITH RESULT SETS`, `money` as its bytes and a decimal as its
-  text, without a loss;
+- whether a result is sent as `sp_describe_first_result_set` described
+  it: Novi refuses one whose names, order, or types differ, and a
+  difference nobody made would refuse a good answer;
+- whether each text a statement compares has one collation, as Microsoft's
+  rules of precedence are read here;
 - totals, products, and sums at the ends of each decimal type, against
   the documented rules of precision and scale;
 - rounding of doubles at halves, and their text;
