@@ -1,7 +1,8 @@
 import { APP_TOKEN_PREFIX, REFRESH_TOKEN_PREFIX } from "@novi/core";
 import { and, eq, getTableColumns, gt, isNull } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
-import { accessTokens, agentClients } from "../db/schema.ts";
+import { DB_NOW } from "../db/now.ts";
+import { accessTokens, agentClients, agentCodes } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { hashToken } from "../platform/tokens.ts";
 import { type AuditActor, audit } from "../services/audit.ts";
@@ -150,6 +151,59 @@ export async function rotateAppToken(
   };
 }
 
+/**
+ * The connection a person has with an app now, or null. There is one at
+ * most: allowing the app again ends it (`endReplaced`), and only what was
+ * allowed last can be traded for another.
+ */
+export async function connectionOf(
+  executor: Executor,
+  userId: string,
+  clientId: string,
+  now: Date,
+): Promise<TokenRow | null> {
+  const [row] = await executor
+    .select()
+    .from(accessTokens)
+    .where(
+      and(
+        eq(accessTokens.userId, userId),
+        eq(accessTokens.clientId, clientId),
+        isNull(accessTokens.revokedAt),
+        gt(accessTokens.expiresAt, now),
+      ),
+    );
+  return row ?? null;
+}
+
+/**
+ * Ends what an app has of a person, as they allow it anew: the connection,
+ * its access and refresh tokens with it, and any code not yet traded, which
+ * would make a second. Run in the transaction that keeps what they allowed,
+ * once it has taken the person's row (`lockPerson`): from its end every
+ * server refuses all of them, and until then none.
+ */
+export async function endReplaced(
+  services: Pick<Services, "clock">,
+  tx: Executor,
+  actor: AuditActor & { subject: { type: "user" } },
+  clientId: string,
+): Promise<void> {
+  const { userId } = actor.subject;
+  await tx
+    .update(agentCodes)
+    .set({ redeemedAt: DB_NOW })
+    .where(
+      and(
+        eq(agentCodes.userId, userId),
+        eq(agentCodes.clientId, clientId),
+        isNull(agentCodes.redeemedAt),
+      ),
+    );
+  const held = await connectionOf(tx, userId, clientId, services.clock.now());
+  if (held) await end(services, tx, held.id, actor, { ended: "replaced" }, userId);
+}
+
 /** Why Novi ended an app's connection by itself, as its audit event says. */
 export type ReuseOf = "code" | "refresh-token";
 
@@ -217,10 +271,12 @@ async function end(
   id: string,
   actor: AuditActor,
   details: Record<string, string>,
+  /** The person who ended it; null for Novi itself, and for the app. */
+  by: string | null = null,
 ): Promise<void> {
   const [ended] = await tx
     .update(accessTokens)
-    .set({ revokedAt: services.clock.now(), revokedBy: null })
+    .set({ revokedAt: services.clock.now(), revokedBy: by })
     .where(and(eq(accessTokens.id, id), isNull(accessTokens.revokedAt)))
     .returning({
       userId: accessTokens.userId,

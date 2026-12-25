@@ -6571,7 +6571,10 @@ what reading gives (the scope every token has), and how long the app stays
 connected, and offers what making a token offers, with nothing beyond
 reading chosen:
 what the app asked for, narrowed by what results may hold and by what the
-person may do (`access/agent-scopes.ts`).
+person may do (`access/agent-scopes.ts`). Of an app the person has connected
+already it says so, and first of all what it asks for that it does not
+have, which is not chosen; then what it has now, and what of that it asks to
+keep, which is chosen, as are the limits it has.
 
 - The app and its address are proved first. An address is `https` or on the
   person's own computer, and must be the app's, character for character; on
@@ -6586,8 +6589,8 @@ person may do (`access/agent-scopes.ts`).
   again: an app that was removed or renamed, or whose document no longer
   names the address, is not allowed by a page that showed otherwise, and
   neither is anything once the scopes that may be offered are more, or
-  fewer, than the page offered: the person reloads it. A question is allowed
-  once.
+  fewer, than the page offered, or the app has a connection the page did not
+  show: the person reloads it. A question is allowed once.
 - Allowing asks the person to show it is them, as making a token does.
   Declining keeps nothing and tells the app (`access_denied`).
 - Every answer names Novi (`iss`) and the app's `state`, so an app that
@@ -6622,10 +6625,29 @@ disconnect the app.
 | Refreshing | One statement replaces both tokens, naming the one it replaces: the access token before it ends, and there is never a second live refresh token. It counts against the requests a minute. |
 | A spent refresh token | Ends the connection, whoever brings it and whenever: the part that stays finds the row, and the part that changed says it was used. Two servers asked at once with the same one do the same: one new pair is made, and the other request ends it. |
 | For | This installation's endpoint alone (`resource`): served at another address, Novi refuses it. |
-| Ends | As every token, on its person's word or an administrator's, at the lifetime they chose; and when its app asks, or a code or refresh token of it is used twice. |
+| Ends | As every token, on its person's word or an administrator's, at the lifetime they chose; when its person allows the app again; and when its app asks, or a code or refresh token of it is used twice. |
 
 What an app may do is what its token's scopes say, narrowed at each call
 ([Who an agent is](#who-an-agent-is)).
+
+**One app, one connection.** What a person allows an app takes the place of
+what it had of them, whether it asked for more, for less, or for the same.
+
+| When | Ends |
+| --- | --- |
+| The question is read; it is declined; an answer is refused | Nothing. |
+| It is allowed | In the transaction that keeps the answer (`endReplaced`): the connection there is, its access token and refresh token with it, on every server; and the code of any earlier answer that was not traded yet. Activity says the person allowed the app again. |
+| The code is traded | Nothing more. Between the two the app has nothing. |
+
+- Answers take the lock on their person first, so of two tabs allowed at
+  once the second ends what the first gave, or is told its page is out of
+  date where the app has connected in between. One connection is left.
+- The new connection is a token of its own: its choices, its lifetime, and
+  its day's budget begin with it. The drafts the app made for the person and
+  nobody has saved go over to it (`keepDrafts`), so an app allowed to publish
+  after it drafted can publish what it drafted.
+- An app known by a document is one app wherever it runs. Connected on a
+  second computer, it is disconnected on the first.
 
 **Asking for more.** An app is told to ask for reading alone, and for the
 rest once a call needs it: its call is answered `403` with
@@ -6640,10 +6662,9 @@ among them.
 
 Such a call is counted and recorded as every call. What the person may be
 asked for is what the page would offer them (`scopesToOffer`). They are
-asked on the same page, with nothing beyond reading chosen, and what they
-allow is another connection, with a token of its own: the one before it
-stays until it ends or its person disconnects it. A new address of an app's
-is another question too.
+asked on the same page, with nothing new chosen, and what they allow takes
+the place of the connection the app has. A new address of an app's is
+another question too.
 
 ## Security
 

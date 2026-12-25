@@ -48,7 +48,9 @@ import { FakeReports } from "./report-fake.ts";
  * known is refused, a ticket is good in the session it was made for, for
  * half an hour, for what its page showed, and allows once; what was not
  * offered is refused, and allowing asks for the proof making a token asks
- * for. A token keeps the scopes, limits, and lifetime chosen. Every answer passes the real
+ * for. The page is told of the connection its person has with the app; what
+ * they allow ends that one, and a page that did not show the one there is,
+ * is out of date. The app is taken to trade its code at once. A token keeps the scopes, limits, and lifetime chosen. Every answer passes the real
  * contracts (the client checks each one).
  */
 
@@ -103,6 +105,8 @@ interface StoredThing {
 
 /** An app's request to connect, as the server would find it behind the address it came with. */
 export interface AppRequest {
+  /** Which app it is, whatever it calls itself: what its connections are found by. */
+  clientId: string;
   app: { name: string; kind: AppKind; address: string | null };
   /** The address the answer goes to. */
   sendTo: string;
@@ -133,7 +137,7 @@ const outOfDate = () =>
   refuse(
     409,
     "conflict",
-    "This page is out of date: the app's request changed, or the page was open too long. Reload it, or start again from the app.",
+    "This page is out of date: what the app asks for or has already changed since, or the page was open too long. Reload it, or start again from the app.",
   );
 
 const NONE: ContentActions = {
@@ -196,8 +200,8 @@ export class FakeBrowserNovi {
   startsLeft = Number.POSITIVE_INFINITY;
   /** How each person signs in, where it is not their password alone. */
   signInWays = new Map<string, Me["signIn"]>();
-  /** Every person's tokens for agents, oldest first, with whose each is. */
-  tokens: { ownerId: string; token: AccessToken }[] = [];
+  /** Every person's tokens for agents, oldest first, with whose each is and which app holds it. */
+  tokens: { ownerId: string; clientId: string | null; token: AccessToken }[] = [];
   /** Every person's drafts from agents that may still be opened, oldest first, with whose each is. */
   drafts: { ownerId: string; draft: DraftSummary }[] = [];
   /** What the administrator chose for tokens. */
@@ -210,10 +214,20 @@ export class FakeBrowserNovi {
   };
   /** Apps' requests to connect, by what the page's address carries of each. */
   appRequests = new Map<string, AppRequest>();
-  /** Tickets given out: for which request and session, what was shown, until when, and whether one was allowed. */
+  /**
+   * Tickets given out: for which request and session, what was shown, the
+   * connection among it, until when, and whether one was allowed.
+   */
   tickets = new Map<
     string,
-    { request: string; sessionId: string; shown: string; until: number; used: boolean }
+    {
+      request: string;
+      sessionId: string;
+      shown: string;
+      connected: string | null;
+      until: number;
+      used: boolean;
+    }
   >();
   /** The data sources everyone may use. */
   sources: DatasourceSummary[] = [];
@@ -257,12 +271,19 @@ export class FakeBrowserNovi {
 
   /**
    * Adds an app's request to connect and returns the address of the page
-   * that asks: `/connect?request=…`.
+   * that asks: `/connect?request=…`. An app a document describes is the one
+   * at its address; any other is one of its own, unless `clientId` says which.
    */
   addAppRequest(options: Partial<AppRequest> = {}): string {
     const request = `r.${Buffer.from(newId()).toString("base64url")}`;
+    const app: AppRequest["app"] = options.app ?? {
+      name: "Claude",
+      kind: "document",
+      address: "https://claude.example/client.json",
+    };
     this.appRequests.set(request, {
-      app: { name: "Claude", kind: "document", address: "https://claude.example/client.json" },
+      clientId: app.address ?? newId(),
+      app,
       sendTo: "https://claude.example/callback",
       scopes: ["content:read", "data:read", "data:sql", "drafts:write", "content:publish"],
       wrong: null,
@@ -271,11 +292,18 @@ export class FakeBrowserNovi {
     return `/connect?request=${request}`;
   }
 
-  /** Adds a token of `person`'s, live unless said otherwise; an app's when it names one. */
+  /**
+   * Adds a token of `person`'s, live unless said otherwise; an app's when it
+   * names one, found again by `clientId`, or by its address where it has one.
+   */
   addToken(
     person: Person,
     name: string,
-    { revoked, ...held }: { revoked?: boolean } & Partial<AccessToken> = {},
+    {
+      revoked,
+      clientId,
+      ...held
+    }: { revoked?: boolean; clientId?: string } & Partial<AccessToken> = {},
   ): AccessToken {
     const token: AccessToken = {
       id: newId(),
@@ -291,8 +319,20 @@ export class FakeBrowserNovi {
       revokedAt: revoked ? NOW : null,
       ...held,
     };
-    this.tokens.push({ ownerId: person.id, token });
+    const app = clientId ?? token.app?.address ?? (token.app === null ? null : newId());
+    this.tokens.push({ ownerId: person.id, clientId: app, token });
     return token;
+  }
+
+  /** The connection `person` has with an app now. */
+  private connectionOf(person: Person, clientId: string) {
+    return this.tokens.find(
+      ({ ownerId, clientId: app, token }) =>
+        ownerId === person.id &&
+        app === clientId &&
+        token.revokedAt === null &&
+        Date.parse(token.expiresAt) > this.clock,
+    );
   }
 
   /** Adds a draft an agent saved for `person`, made after every one before. */
@@ -353,7 +393,7 @@ export class FakeBrowserNovi {
         );
   }
 
-  private readAppRequest(request: string): Answer {
+  private readAppRequest(person: Person, request: string): Answer {
     if (!this.tokenPolicy.enabled) return refuse(404, "not-found", "There is no such page.");
     const asked = this.appRequests.get(request);
     if (!asked) {
@@ -373,11 +413,13 @@ export class FakeBrowserNovi {
         location: `${asked.sendTo}?error=invalid_request`,
       });
     }
+    const connected = this.connectionOf(person, asked.clientId)?.token ?? null;
     const ticket = `ticket-${newId()}`;
     this.tickets.set(ticket, {
       request,
       sessionId: this.session?.id ?? "",
       shown: shownOf(asked),
+      connected: connected?.id ?? null,
       until: this.clock + TICKET_MS,
       used: false,
     });
@@ -387,6 +429,7 @@ export class FakeBrowserNovi {
       app: asked.app,
       sendTo,
       scopes: asked.scopes,
+      connected,
       policy: this.tokenPolicy,
     });
   }
@@ -417,10 +460,16 @@ export class FakeBrowserNovi {
     }
     const unproved = this.refuseUnproved(person, allow.password, "connect an app");
     if (unproved) return unproved;
+    const earlier = this.connectionOf(person, asked.clientId);
+    if (earlier && earlier.token.id !== ticket.connected) return outOfDate();
     if (ticket.used) return refuse(409, "conflict", "You have answered this already.");
     ticket.used = true;
+    if (earlier) {
+      earlier.token = { ...earlier.token, revokedAt: new Date(this.clock).toISOString() };
+    }
     this.addToken(person, asked.app.name, {
       ...held,
+      clientId: asked.clientId,
       app: {
         kind: asked.app.kind,
         address: asked.app.address,
@@ -970,8 +1019,13 @@ export class FakeBrowserNovi {
       return ok({ ok: true });
     }
     if (route === "GET /api/v1/me/tokens") {
-      const own = this.tokens.filter((each) => each.ownerId === who).map((each) => each.token);
-      return ok({ policy: this.tokenPolicy, tokens: own.reverse() });
+      const own = this.tokens.filter((each) => each.ownerId === who).reverse();
+      // One for each app, its newest, as the server lists them.
+      const listed = own.filter(
+        ({ clientId }, at) =>
+          clientId === null || own.findIndex((each) => each.clientId === clientId) === at,
+      );
+      return ok({ policy: this.tokenPolicy, tokens: listed.map((each) => each.token) });
     }
     if (route === "POST /api/v1/me/tokens") {
       const parsed = tokenRoutes.create.body?.safeParse(body);
@@ -989,7 +1043,7 @@ export class FakeBrowserNovi {
     if (route === "POST /api/v1/agents/connect") {
       const parsed = connectRoutes.read.body?.safeParse(body);
       if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
-      return this.readAppRequest(parsed.data.request);
+      return this.readAppRequest(person, parsed.data.request);
     }
     if (route === "POST /api/v1/agents/connect/answer") {
       const parsed = connectRoutes.answer.body?.safeParse(body);

@@ -448,7 +448,7 @@ describe("one installation taken for another", () => {
     // A copy of the installation, or the same one at a new address: a token is for the address
     // its person allowed it at.
     const held = await connectApp(server, ann);
-    const coded = await codeFor(server, ann, held.clientId);
+    const coded = await codeFor(server, bob, held.clientId);
     const moved = await createTestServer({
       env: { NOVI_SITE_URL: OTHER },
       database: server.database,
@@ -585,17 +585,19 @@ describe("an answer to a stranger", () => {
     challenge: response.headers.get("www-authenticate"),
   });
 
-  it("is one and the same for a code that is wrong, spent, another's, or never was", async () => {
+  it("is one and the same for a code that is wrong, spent, replaced, another's, or never was", async () => {
     const ip = "192.0.2.32";
     const clientId = await registerApp(server);
     const spent = await codeFor(server, ann, clientId);
     await trade(server, spent);
+    const replaced = await codeFor(server, ann, clientId);
     const live = await codeFor(server, ann, clientId);
     const mine = await registerApp(server);
     const answers = [
       await trade(server, { ...live, code: "never-was" }, {}, { ip }),
       await trade(server, spent, { code_verifier: "a".repeat(43) }, { ip }),
       await trade(server, spent, {}, { ip }),
+      await trade(server, replaced, {}, { ip }),
       await trade(server, live, { code_verifier: "a".repeat(43) }, { ip }),
       await trade(server, live, { client_id: mine }, { ip }),
       await refresh(server, { clientId, refresh: "never-was" }, {}, { ip }),

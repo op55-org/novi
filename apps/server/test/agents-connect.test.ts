@@ -8,6 +8,7 @@ import {
   agentAdminRoutes,
   authRoutes,
   connectRoutes,
+  datasourceRoutes,
   MAX_CONNECT_QUERY,
   MAX_TOKENS_PER_PERSON,
   meRoutes,
@@ -29,7 +30,13 @@ import {
   users,
 } from "../src/db/schema.ts";
 import { APP_TOKEN_MS } from "../src/identity/app-tokens.ts";
-import { changeAgentSettings, connect, makeToken, turnOnAgents } from "./support/agents.ts";
+import {
+  changeAgentSettings,
+  connect,
+  makeToken,
+  structured,
+  turnOnAgents,
+} from "./support/agents.ts";
 import {
   allow,
   allowing,
@@ -107,6 +114,17 @@ async function endingsOf(clientId: string) {
     .select()
     .from(auditEvents)
     .where(and(eq(auditEvents.entityId, id), eq(auditEvents.action, "token.revoke")));
+}
+
+/** The live connections `person` has with the app called `name`, and those it lists that ended. */
+async function listedAs(person: TestClient, name: string) {
+  const tokens = (await person.ok(tokenRoutes.list, {})).tokens.filter(
+    (token) => token.name === name,
+  );
+  return {
+    live: tokens.filter((token) => token.revokedAt === null),
+    ended: tokens.filter((token) => token.revokedAt !== null),
+  };
 }
 
 /** `text` with one character of it changed. */
@@ -543,6 +561,178 @@ describe("an answer to a page whose offer changed", () => {
   });
 });
 
+describe("an app connected already, asking again", () => {
+  const ALL = "content:read drafts:write content:publish";
+
+  it.each<[string, AgentScope[], string, AgentScope[]]>([
+    ["for more", ["drafts:write"], ALL, ["drafts:write", "content:publish"]],
+    ["for more, and allowed no more", ["drafts:write"], ALL, ["drafts:write"]],
+    ["for less", ["drafts:write", "content:publish"], "content:read", []],
+    ["for the same", ["drafts:write"], "content:read drafts:write", ["drafts:write"]],
+  ])(
+    "%s, is shown with what it has, which what is allowed now takes the place of",
+    async (what, had, scope, allowed) => {
+      const name = `Again ${what}`;
+      const clientId = await registerApp(server, { client_name: name });
+      const first = await connectApp(server, ann, { clientId, choices: { scopes: had } });
+      const { query, verifier } = requestOf(clientId, { scope });
+      const question = await askedOf(server, ann, query);
+      const [before] = (await listedAs(ann, name)).live;
+      expect(question.scopes).toEqual(scope.split(" "));
+      // As the account page lists it, whole: what it has, and since when.
+      expect(question.connected).toEqual(before);
+      expect(question.connected?.scopes).toEqual(["content:read", ...had]);
+      // Being asked ends nothing.
+      expect(await endpointAnswers(server, first.access)).toBe(200);
+
+      const code = (await allow(ann, question.ticket, { scopes: allowed })).searchParams.get(
+        "code",
+      );
+      // Ended by the answer, not by the trade: from here the app has nothing until it trades.
+      expect(await endpointAnswers(server, first.access)).toBe(401);
+      expect(await refusal(await refresh(server, first))).toBe("400 invalid_grant");
+      expect((await listedAs(ann, name)).live).toEqual([]);
+
+      const next = await connectedBy(
+        clientId,
+        await trade(server, { clientId, code: code ?? "", verifier }),
+      );
+      expect(next.scope).toBe(["content:read", ...allowed].join(" "));
+      expect(await endpointAnswers(server, next.access)).toBe(200);
+      const { live, ended } = await listedAs(ann, name);
+      expect(live).toHaveLength(1);
+      expect(live[0]?.scopes).toEqual(["content:read", ...allowed]);
+      expect(live[0]?.id).not.toBe(before?.id);
+      // What it had before is Activity's to tell, by whom and why.
+      expect(ended).toEqual([]);
+      const events = await server.services.db
+        .select()
+        .from(auditEvents)
+        .where(
+          and(eq(auditEvents.entityId, before?.id ?? ""), eq(auditEvents.action, "token.revoke")),
+        );
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        actorType: "user",
+        actorId: (await ann.me()).user.id,
+        details: { ended: "replaced", sentTo: "app.example" },
+      });
+      const [row] = await server.services.db
+        .select()
+        .from(accessTokens)
+        .where(eq(accessTokens.id, before?.id ?? ""));
+      expect(row?.revokedBy).toBe(row?.userId);
+    },
+  );
+
+  it("is not said to be connected to anyone else, nor once it is not", async () => {
+    const held = await connectApp(server, ann);
+    const { query } = requestOf(held.clientId);
+    expect((await askedOf(server, bob, query)).connected).toBeNull();
+    await post(server, "/oauth/revoke", { client_id: held.clientId, token: held.access });
+    expect((await askedOf(server, ann, query)).connected).toBeNull();
+  });
+
+  it("allowed by one person, ends nothing of another's", async () => {
+    const anns = await connectApp(server, ann);
+    const bobs = await connectApp(server, bob, { clientId: anns.clientId });
+    // Bob again, and Ann before his app traded its code.
+    const coded = await codeFor(server, bob, anns.clientId);
+    expect(await endpointAnswers(server, bobs.access)).toBe(401);
+    expect(await endpointAnswers(server, anns.access)).toBe(200);
+    await codeFor(server, ann, anns.clientId);
+    expect((await trade(server, coded)).status).toBe(200);
+  });
+
+  it("declined, or refused, keeps the connection it has", async () => {
+    const held = await connectApp(server, ann, { choices: { scopes: ["drafts:write"] } });
+    const { ticket, connected } = await askedOf(server, ann, requestOf(held.clientId).query);
+    await ann.ok(connectRoutes.answer, { body: { ticket, allow: null } });
+    const refused = (choices: Parameters<typeof allowing>[1]) => ({
+      body: { ticket, allow: allowing(ann, choices) },
+    });
+    await ann.fails(connectRoutes.answer, refused({ password: "not it at all" }), "forbidden");
+    await ann.fails(
+      connectRoutes.answer,
+      refused({ scopes: ["content:publish"] }),
+      "invalid-request",
+    );
+    expect(await endpointAnswers(server, held.access)).toBe(200);
+    expect((await tokenRow(held.clientId)).id).toBe(connected?.id);
+    expect((await refresh(server, held)).status).toBe(200);
+  });
+
+  it("in two tabs allowed one after the other, has what the second allowed", async () => {
+    const held = await connectApp(server, ann);
+    const { clientId } = held;
+    const tab = async () => {
+      const { query, verifier } = requestOf(clientId);
+      const { ticket } = await askedOf(server, ann, query);
+      return async (scopes: AgentScope[]) => {
+        const code = (await allow(ann, ticket, { scopes })).searchParams.get("code") ?? "";
+        return { clientId, code, verifier };
+      };
+    };
+    const [one, two] = [await tab(), await tab()];
+    const first = await one(["drafts:write"]);
+    const second = await two([]);
+    // The first tab's code would make a second connection: it ended with the second answer.
+    expect(await refusal(await trade(server, first))).toBe("400 invalid_grant");
+    const next = await connectedBy(clientId, await trade(server, second));
+    expect(next.scope).toBe("content:read");
+    // Nor does the first's coming back end what the second gave.
+    expect(await refusal(await trade(server, first))).toBe("400 invalid_grant");
+    expect(await endpointAnswers(server, next.access)).toBe(200);
+  });
+
+  it("is refused to a page that does not show the connection there is, until it is read again", async () => {
+    const clientId = await registerApp(server);
+    const { query } = requestOf(clientId);
+    // Looked at before it was connected, and while an earlier connection stood.
+    const never = await askedOf(server, ann, query);
+    const first = await connectApp(server, ann, { clientId });
+    const earlier = await askedOf(server, ann, query);
+    expect(earlier.connected).not.toBeNull();
+    const second = await connectApp(server, ann, { clientId });
+    expect(await endpointAnswers(server, first.access)).toBe(401);
+    for (const { ticket } of [never, earlier]) {
+      const body = { ticket, allow: allowing(ann) };
+      const error = await ann.fails(connectRoutes.answer, { body }, "conflict");
+      expect(error.message).toMatch(/Reload it/);
+    }
+    expect(await endpointAnswers(server, second.access)).toBe(200);
+    const again = await askedOf(server, ann, query);
+    expect((await allow(ann, again.ticket)).searchParams.has("code")).toBe(true);
+    expect(await endpointAnswers(server, second.access)).toBe(401);
+  });
+
+  it("is allowed by a page whose connection has ended meanwhile", async () => {
+    const held = await connectApp(server, ann);
+    const { ticket, connected } = await askedOf(server, ann, requestOf(held.clientId).query);
+    await ann.ok(tokenRoutes.revoke, { params: { id: connected?.id ?? "" } });
+    expect((await allow(ann, ticket)).searchParams.has("code")).toBe(true);
+    // Disconnected by its person, which is all there is to say of it.
+    expect((await endingsOf(held.clientId)).map((event) => event.details)).toEqual([
+      expect.not.objectContaining({ ended: "replaced" }),
+    ]);
+  });
+
+  it("answered twice from one page, keeps the code of the first answer", async () => {
+    const held = await connectApp(server, ann);
+    const { clientId } = held;
+    const { query, verifier } = requestOf(clientId);
+    const { ticket } = await askedOf(server, ann, query);
+    const code = (await allow(ann, ticket)).searchParams.get("code") ?? "";
+    const again = await ann.fails(
+      connectRoutes.answer,
+      { body: { ticket, allow: allowing(ann) } },
+      "conflict",
+    );
+    expect(again.message).toMatch(/answered this already/);
+    expect((await trade(server, { clientId, code, verifier })).status).toBe(200);
+  });
+});
+
 describe("a code", () => {
   it("is traded for a token that is kept as hashes, with what the person chose", async () => {
     const clientId = await registerApp(server, { client_name: "Claude" });
@@ -695,18 +885,20 @@ describe("a code", () => {
   it("makes no more tokens than a person may hold", async () => {
     const dee = await server.addUser(admin, { email: "dee@example.com", name: "Dee" });
     for (let held = 0; held < MAX_TOKENS_PER_PERSON - 1; held++) await makeToken(dee, []);
-    const clientId = await registerApp(server);
-    const first = await codeFor(server, dee, clientId);
-    const second = await codeFor(server, dee, clientId);
-    expect((await trade(server, first)).status).toBe(200);
+    const first = await codeFor(server, dee, await registerApp(server));
+    const second = await codeFor(server, dee, await registerApp(server));
+    const held = await connectedBy(first.clientId, await trade(server, first));
     expect(await refusal(await trade(server, second))).toBe("400 invalid_grant");
-    const { ticket } = await askedOf(server, dee, requestOf(clientId).query);
+    const { ticket } = await askedOf(server, dee, requestOf(second.clientId).query);
     const full = await dee.fails(
       connectRoutes.answer,
       { body: { ticket, allow: allowing(dee) } },
       "conflict",
     );
     expect(full.message).toContain(String(MAX_TOKENS_PER_PERSON));
+    // One in place of another is no more than there were.
+    const next = await connectApp(server, dee, { clientId: held.clientId });
+    expect(await endpointAnswers(server, next.access)).toBe(200);
   });
 });
 
@@ -1147,6 +1339,51 @@ describe("what a person may be asked for", () => {
     const elsewhere = { dataSourceIds: [newId()] };
     const told = await toldToAsk("analyst", ["data:read"], "run_query", byHand(), elsewhere);
     expect(told).toBeNull();
+  });
+
+  it("shows the limits of the connection there is, by the names its person sees", async () => {
+    const { analyst } = world.clients;
+    const id = world.ids.source;
+    const clientId = await registerApp(world.server);
+    const choices = { scopes: ["data:read" as const], dataSourceIds: [id] };
+    await connectApp(world.server, analyst, { clientId, choices });
+    const { connected } = await askedOf(world.server, analyst, requestOf(clientId).query);
+    const { name } = await analyst.ok(datasourceRoutes.get, { params: { id } });
+    expect(connected).toMatchObject({ dataSources: [{ id, name }], collections: null });
+  });
+
+  it("allowed to publish once it has drafted, publishes what it drafted, and no other app does", async () => {
+    const { analyst } = world.clients;
+    const drafting = { scopes: ["data:read", "drafts:write"] as AgentScope[] };
+    const publishing = { scopes: [...drafting.scopes, "content:publish"] as AgentScope[] };
+    const clientId = await registerApp(world.server);
+    const call = async (token: string, name: string, args: Record<string, unknown>) => {
+      const client = await connect(world.server, token);
+      const result = await client.callTool({ name, arguments: args });
+      await client.close();
+      return { ok: result.isError !== true, value: structured(result) };
+    };
+    const first = await connectApp(world.server, analyst, { clientId, choices: drafting });
+    const drafted = await call(first.access, "draft_question", { name: "Orders", ...table() });
+    const { id: draftId } = (drafted.value as { draft: { id: string } }).draft;
+    const publish = { draftId, change: "Made" };
+    const other = await connectApp(world.server, analyst, { choices: publishing });
+    const next = await connectApp(world.server, analyst, { clientId, choices: publishing });
+    // The same app of someone else takes nothing of the analyst's.
+    await connectApp(world.server, world.clients.builder, { clientId, choices: publishing });
+    for (const token of [other.access, (await makeToken(analyst, publishing.scopes)).secret]) {
+      expect(await call(token, "publish_draft", publish)).toMatchObject({ ok: false });
+    }
+    expect(await call(next.access, "publish_draft", publish)).toMatchObject({
+      ok: true,
+      value: { published: { kind: "question" } },
+    });
+    // One that is done stays with the connection that did it, which alone can say who saved it.
+    const last = await connectApp(world.server, analyst, { clientId, choices: publishing });
+    expect(await call(last.access, "publish_draft", publish)).toMatchObject({
+      ok: false,
+      value: { error: { code: "not-found" } },
+    });
   });
 
   it("is no SQL where results may hold no rows", async () => {

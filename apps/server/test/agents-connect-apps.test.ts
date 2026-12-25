@@ -47,11 +47,13 @@ import type { TestClient, TestServer } from "./support/server.ts";
 let server: TestServer;
 let admin: TestClient;
 let ann: TestClient;
+let bob: TestClient;
 
 beforeAll(async () => {
   server = await createConnectServer();
   admin = await server.setupAdmin();
   ann = await server.addUser(admin, { email: "ann@example.com", name: "Ann" });
+  bob = await server.addUser(admin, { email: "bob@example.com", name: "Bob" });
   await turnOnAgents(admin);
 });
 
@@ -166,11 +168,11 @@ describe("apps nobody connects", () => {
   it("are kept to a number, a day, and no longer, and those once connected are not among them", async () => {
     const { db } = own.services;
     const held = await connectApp(own, boss);
-    // Allowed today, and its code not traded: someone is connecting it.
-    const allowed = await codeFor(own, boss, await registerApp(own));
     // Connected once, and disconnected: remembered, for whoever may allow it again.
     const ended = await connectApp(own, boss);
     await post(own, "/oauth/revoke", { client_id: ended.clientId, token: ended.access });
+    // Allowed today, and its code not traded: someone is connecting it.
+    const allowed = await codeFor(own, boss, await registerApp(own));
     // As many strangers as there is room for but one, from as many addresses as it takes.
     const now = own.clock.now();
     await db.insert(agentClients).values(
@@ -367,7 +369,7 @@ describe("an app an administrator registers", () => {
       choices: { scopes: ["drafts:write"] },
     });
     const admins = await connectApp(server, admin, { clientId: app.id });
-    const coded = await codeFor(server, ann, app.id);
+    const coded = await codeFor(server, bob, app.id);
     const { ticket } = await askedOf(server, ann, requestOf(app.id).query);
     const listed = await admin.ok(agentAppAdminRoutes.list, {});
     expect(listed.apps.find((each) => each.id === app.id)?.people).toBe(2);

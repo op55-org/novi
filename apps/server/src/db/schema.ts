@@ -1406,8 +1406,9 @@ export const agentCodes = pgTable(
     refreshes: boolean("refreshes").notNull(),
     createdAt: createdAt(),
     expiresAt: at("expires_at").notNull(),
+    /** When it was traded, or its person allowed the same app again before it was. */
     redeemedAt: at("redeemed_at"),
-    /** What it was traded for. */
+    /** What it was traded for; null for one that never was. */
     tokenId: uuid("token_id").references(() => accessTokens.id, { onDelete: "set null" }),
   },
   (t) => [
@@ -1440,7 +1441,10 @@ export const drafts = pgTable(
     replacesRevision: integer("replaces_revision"),
     /** Where a new item would go; null for the person's own collection. */
     collectionId: uuid("collection_id"),
-    /** The token, client, and tool that made it. */
+    /**
+     * The token that made it, or the one its app was given for it since
+     * (`authorization/codes.ts`); and the client and tool that made it.
+     */
     tokenId: uuid("token_id").references(() => accessTokens.id, { onDelete: "set null" }),
     client: text("client"),
     tool: text("tool").notNull(),

@@ -180,11 +180,20 @@ export function heldChoices(
 }
 
 /**
+ * Locks a person's row until the transaction ends. Whatever makes, trades
+ * for, or ends their tokens together takes it first, so that these happen
+ * one after another.
+ */
+export async function lockPerson(tx: Executor, userId: string): Promise<void> {
+  await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+}
+
+/**
  * Locks a person's row, so tokens made for them at once are counted one
  * after another, and answers whether they may hold one more.
  */
 export async function roomForToken(tx: Executor, userId: string, now: Date): Promise<boolean> {
-  await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+  await lockPerson(tx, userId);
   return (await liveTokenCount(tx, userId, now)) < MAX_TOKENS_PER_PERSON;
 }
 
@@ -314,13 +323,24 @@ export async function takeTokenMade(
   }
 }
 
-/** A person's tokens, newest first. */
-export function tokensOf(executor: Executor, userId: string): Promise<TokenRow[]> {
-  return executor
+/**
+ * A person's tokens, newest first: their personal ones, and one for each
+ * app, its newest. What an app held before that is history, which Activity
+ * keeps.
+ */
+export async function tokensOf(executor: Executor, userId: string): Promise<TokenRow[]> {
+  const rows = await executor
     .select()
     .from(accessTokens)
     .where(eq(accessTokens.userId, userId))
     .orderBy(sql`${accessTokens.createdAt} desc`, sql`${accessTokens.id} desc`);
+  const apps = new Set<string>();
+  return rows.filter((row) => {
+    if (row.clientId === PERSONAL_CLIENT_ID) return true;
+    if (apps.has(row.clientId)) return false;
+    apps.add(row.clientId);
+    return true;
+  });
 }
 
 /**
@@ -501,7 +521,7 @@ export async function revokePersonTokens(
   // The person first, as whoever makes or trades for a token of theirs locks them; then codes: one
   // being traded at this moment is waited for, and the token it gave is among those revoked below;
   // one not yet traded is gone.
-  await executor.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+  await lockPerson(executor, userId);
   await executor.delete(agentCodes).where(eq(agentCodes.userId, userId));
   const revoked = await executor
     .update(accessTokens)

@@ -189,6 +189,9 @@ describe("the sentences", () => {
     expect(said("token.revoke", { person: bo, details: { sentTo } })).toBe(
       "Ana Novak disconnected Bo Berg’s app Claude",
     );
+    expect(said("token.revoke", { person: ana, details: { sentTo, ended: "replaced" } })).toBe(
+      "Ana Novak allowed the app Claude again, which ended the connection it had",
+    );
     expect(said("token.revoke", { person: bo })).toBe("Ana Novak revoked Bo Berg’s token Claude");
     expect(
       said("token.revoke", {

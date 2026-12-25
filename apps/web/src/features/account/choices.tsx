@@ -1,5 +1,6 @@
 import "./choices.css";
 import {
+  type AccessToken,
   type AgentScope,
   datasourceRoutes,
   isNoviError,
@@ -37,21 +38,53 @@ import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 
 export interface AgentChoices {
   scopes: ReadonlySet<AgentScope>;
-  /** One data source, or null for every one. */
-  sourceId: string | null;
+  /** The data sources it is kept to, or null for every one. The field offers one at a time. */
+  sources: AccessToken["dataSources"];
   oneCollection: boolean;
   collectionId: string | null;
+  /** Several collections an app is kept to already, which no field offers; null once let go. */
+  collections: AccessToken["collections"];
   days: number;
 }
 
-/** Nothing beyond reading, no limits, and the usual lifetime: what a person starts from, always. */
+/** Nothing beyond reading, no limits, and the usual lifetime: what a person starts from. */
 export const firstChoices = (policy: TokenPolicy): AgentChoices => ({
   scopes: new Set(),
-  sourceId: null,
+  sources: null,
   oneCollection: false,
   collectionId: null,
+  collections: null,
   days: policy.tokenDefaultDays,
 });
+
+/**
+ * What a person starts from when an app they connected asks again: what it
+ * has of what it asks for (`offered`), within the limits it has. Nothing it
+ * does not have is chosen, and no limit is let go of unsaid.
+ */
+export function choicesKept(
+  policy: TokenPolicy,
+  connected: AccessToken,
+  offered: readonly AgentScope[],
+): AgentChoices {
+  const scopes = new Set<AgentScope>();
+  // What a scope needs comes before it in the list.
+  for (const { scope, needs } of CHOSEN) {
+    const has = connected.scopes.includes(scope) && offered.includes(scope);
+    if (has && (needs === undefined || scopes.has(needs))) scopes.add(scope);
+  }
+  const { dataSources, collections } = connected;
+  const [only, ...others] = collections ?? [];
+  const one = only !== undefined && others.length === 0;
+  return {
+    ...firstChoices(policy),
+    scopes,
+    sources: dataSources,
+    oneCollection: one,
+    collectionId: one ? only.id : null,
+    collections: one ? null : collections,
+  };
+}
 
 /** Whether the choices can be sent: a collection is chosen where one is asked for. */
 export const choicesMade = (choices: AgentChoices): boolean =>
@@ -72,9 +105,11 @@ const EVERY_SOURCE = "every";
 export function sentChoices(choices: AgentChoices) {
   return {
     scopes: CHOSEN.map((each) => each.scope).filter((scope) => choices.scopes.has(scope)),
-    dataSourceIds: choices.sourceId === null ? null : [choices.sourceId],
+    dataSourceIds: choices.sources?.map(({ id }) => id) ?? null,
     collectionIds:
-      choices.oneCollection && choices.collectionId !== null ? [choices.collectionId] : null,
+      choices.oneCollection && choices.collectionId !== null
+        ? [choices.collectionId]
+        : (choices.collections?.map(({ id }) => id) ?? null),
     expiresInDays: choices.days,
   };
 }
@@ -85,25 +120,43 @@ function lifetimes(policy: TokenPolicy): number[] {
   return [...new Set(days)].filter((day) => day <= policy.tokenMaxDays).sort((a, b) => a - b);
 }
 
-/**
- * The fields of the choices. `offered` are the scopes there are to choose;
- * one that needs another waits for it, and goes with it.
- */
-export function AgentChoicesFields({
-  choices,
-  onChange,
-  policy,
-  offered,
-  tried,
-}: {
+interface ChoiceFields {
   choices: AgentChoices;
   onChange: (choices: AgentChoices) => void;
+}
+
+/** Every field of the choices: `offered` are the scopes there are to choose. */
+export function AgentChoicesFields({
+  offered,
+  ...fields
+}: ChoiceFields & {
   policy: TokenPolicy;
   offered: readonly AgentScope[];
-  /** Whether the person tried to send them: what is missing is said from then on. */
   tried: boolean;
 }) {
-  const sources = useQuery(apiQuery(datasourceRoutes.list));
+  return (
+    <>
+      <ScopeFields
+        legend={t("It may also")}
+        choices={fields.choices}
+        onChange={fields.onChange}
+        offered={offered}
+      />
+      <LimitFields {...fields} />
+    </>
+  );
+}
+
+/**
+ * Those of the scopes a person chooses among that are `offered`, or nothing
+ * where none is. One that needs another waits for it, and goes with it.
+ */
+export function ScopeFields({
+  legend,
+  choices,
+  onChange,
+  offered,
+}: ChoiceFields & { legend: string; offered: readonly AgentScope[] }) {
   const toggle = (scope: AgentScope, on: boolean) => {
     const scopes = new Set(choices.scopes);
     if (on) {
@@ -116,79 +169,115 @@ export function AgentChoicesFields({
     onChange({ ...choices, scopes });
   };
   const shown = CHOSEN.filter((each) => offered.includes(each.scope));
+  if (shown.length === 0) return null;
+  return (
+    <FieldSet legend={legend}>
+      {shown.map((each) => (
+        <Checkbox
+          key={each.scope}
+          checked={choices.scopes.has(each.scope)}
+          disabled={each.needs !== undefined && !choices.scopes.has(each.needs)}
+          onCheckedChange={(on) => toggle(each.scope, on)}
+        >
+          {each.label()}
+        </Checkbox>
+      ))}
+    </FieldSet>
+  );
+}
+
+/** What it is kept to, and for how long, behind Advanced options. */
+export function LimitFields({
+  choices,
+  onChange,
+  policy,
+  tried,
+}: ChoiceFields & {
+  policy: TokenPolicy;
+  /** Whether the person tried to send them: what is missing is said from then on. */
+  tried: boolean;
+}) {
+  const sources = useQuery(apiQuery(datasourceRoutes.list));
   const collectionError = tried && !choicesMade(choices) ? t("Choose a collection.") : undefined;
   const listed = sources.data?.datasources ?? [];
-  const { sourceId } = choices;
+  const kept = choices.sources;
+  const keptValue = kept === null ? EVERY_SOURCE : kept.map(({ id }) => id).join(" ");
+  const unseen = t("A data source you no longer see");
   const sourceOptions = [
     { value: EVERY_SOURCE, label: t("Every data source") },
     ...listed.map((source) => ({ value: source.id, label: source.name })),
-    // Chosen, and gone from the list since: the field says so, and is never blank.
-    ...(sourceId !== null && !listed.some((source) => source.id === sourceId)
-      ? [{ value: sourceId, label: t("A data source you no longer see") }]
+    // Several, or one that is not in the list: the field says which, and is never blank.
+    ...(kept !== null && !listed.some((source) => source.id === keptValue)
+      ? [
+          {
+            value: keptValue,
+            label: kept
+              .map(
+                ({ id, name }) =>
+                  listed.find((source) => source.id === id)?.name ??
+                  // Until the list is here, by the name it was chosen by.
+                  (sources.data === undefined ? (name ?? unseen) : unseen),
+              )
+              .join(", "),
+          },
+        ]
       : []),
   ];
+  const chooseSource = (value: string) => {
+    const chosen = listed.find((source) => source.id === value);
+    if (value === EVERY_SOURCE) onChange({ ...choices, sources: null });
+    else if (chosen) onChange({ ...choices, sources: [{ id: chosen.id, name: chosen.name }] });
+  };
   return (
-    <>
-      {shown.length > 0 ? (
-        <FieldSet legend={t("It may also")}>
-          {shown.map((each) => (
-            <Checkbox
-              key={each.scope}
-              checked={choices.scopes.has(each.scope)}
-              disabled={each.needs !== undefined && !choices.scopes.has(each.needs)}
-              onCheckedChange={(on) => toggle(each.scope, on)}
-            >
-              {each.label()}
-            </Checkbox>
-          ))}
-        </FieldSet>
+    <AdvancedOptions hasError={collectionError !== undefined}>
+      <Field label={t("Data sources")}>
+        <Select value={keptValue} onValueChange={chooseSource} options={sourceOptions} />
+      </Field>
+      {sources.isPending ? (
+        <Loading label={t("Loading the data sources")}>
+          <SkeletonText lines={1} />
+        </Loading>
+      ) : sources.isLoadingError ? (
+        <ListFailure onRetry={() => void sources.refetch()} retrying={sources.isRefetching}>
+          {t("Data sources could not be loaded.")}
+        </ListFailure>
       ) : null}
-      <AdvancedOptions hasError={collectionError !== undefined}>
-        <Field label={t("Data sources")}>
-          <Select
-            value={sourceId ?? EVERY_SOURCE}
-            onValueChange={(value) =>
-              onChange({ ...choices, sourceId: value === EVERY_SOURCE ? null : value })
-            }
-            options={sourceOptions}
-          />
-        </Field>
-        {sources.isPending ? (
-          <Loading label={t("Loading the data sources")}>
-            <SkeletonText lines={1} />
-          </Loading>
-        ) : sources.isLoadingError ? (
-          <ListFailure onRetry={() => void sources.refetch()} retrying={sources.isRefetching}>
-            {t("Data sources could not be loaded.")}
-          </ListFailure>
-        ) : null}
+      {choices.collections !== null ? (
+        <Checkbox checked onCheckedChange={() => onChange({ ...choices, collections: null })}>
+          {t("Only in {names}", {
+            names: choices.collections
+              .map(({ name }) => name ?? t("a collection you no longer see"))
+              .join(", "),
+          })}
+        </Checkbox>
+      ) : (
         <Checkbox
           checked={choices.oneCollection}
           onCheckedChange={(oneCollection) => onChange({ ...choices, oneCollection })}
         >
           {t("Only one collection, and what it holds")}
         </Checkbox>
-        {choices.oneCollection ? (
-          <Field label={t("Collection")} error={collectionError}>
-            <CollectionPicker
-              value={choices.collectionId}
-              onValueChange={(collectionId) => onChange({ ...choices, collectionId })}
-              choosable={() => true}
-            />
-          </Field>
-        ) : null}
-        <Field label={t("Expires after")}>
-          <Select
-            value={String(choices.days)}
-            onValueChange={(value) => onChange({ ...choices, days: Number(value) })}
-            options={lifetimes(policy).map((day) => ({
-              value: String(day),
-              label: t("{count} days", { count: day }),
-            }))}
+      )}
+      {choices.oneCollection ? (
+        <Field label={t("Collection")} error={collectionError}>
+          <CollectionPicker
+            value={choices.collectionId}
+            onValueChange={(collectionId) => onChange({ ...choices, collectionId })}
+            choosable={() => true}
           />
         </Field>
-      </AdvancedOptions>
-    </>
+      ) : null}
+      <Field label={t("Expires after")}>
+        <Select
+          value={String(choices.days)}
+          onValueChange={(value) => onChange({ ...choices, days: Number(value) })}
+          options={lifetimes(policy).map((day) => ({
+            value: String(day),
+            label: t("{count} days", { count: day }),
+          }))}
+        />
+      </Field>
+    </AdvancedOptions>
   );
 }
 

@@ -20,6 +20,7 @@ import {
   allowing,
   askedOf,
   CALLBACK,
+  type Connected,
   codeFor,
   connectApp,
   connectedBy,
@@ -177,6 +178,76 @@ for (const kind of CLUSTER_DATABASES) {
       );
       expect(statuses.sort()).toEqual([200, 409, 409]);
       expect(await cluster.db.$count(agentCodes, eq(agentCodes.clientId, clientId))).toBe(1);
+    });
+
+    it("leave an app one connection when its person allows it in a tab on each at once", async () => {
+      const clientId = await registerApp(novi(0));
+      const at = Array.from({ length: SERVERS }, (_, index) => index);
+      let held: Connected | null = null;
+      for (let round = 0; round < ROUNDS; round++) {
+        // The first round finds nothing connected, and each after it what the one before left.
+        const tabs = await Promise.all(
+          at.map(async (index) => {
+            const person = cluster.client(index, "analyst");
+            const { query, verifier } = requestOf(clientId);
+            const { ticket, connected } = await askedOf(novi(index), person, query);
+            expect(connected === null).toBe(held === null);
+            return { person, ticket, verifier };
+          }),
+        );
+        // Each tab's app trades the moment it is allowed, so an answer may find a connection
+        // its page did not show: that one is told to look again.
+        const traded = await Promise.all(
+          tabs.map(async ({ person, ticket, verifier }, index) => {
+            const body = { ticket, allow: allowing(person) };
+            const answer = await person.call(connectRoutes.answer, { body });
+            if (answer.status !== 200) return answer.status;
+            const { location } = answer.body as { location: string };
+            const code = new URL(location).searchParams.get("code") ?? "";
+            return trade(novi(index), { clientId, code, verifier });
+          }),
+        );
+        expect(await standing(clientId)).toBe(1);
+        const next: Connected[] = [];
+        for (const each of traded) {
+          if (typeof each === "number") expect(each).toBe(409);
+          else if (each.status === 200) next.push(await connectedBy(clientId, each));
+          else expect(await said(each)).toBe("400 invalid_grant");
+        }
+        expect(next).toHaveLength(1);
+        for (const index of at) {
+          expect(await endpointAnswers(novi(index), next[0]?.access ?? "")).toBe(200);
+          if (held) expect(await endpointAnswers(novi(index), held.access)).toBe(401);
+        }
+        if (held) expect(await said(await refresh(novi(round), held))).toBe("400 invalid_grant");
+        held = next[0] ?? null;
+      }
+    });
+
+    it("leave nothing of an earlier connection its app refreshes as its person allows it anew", async () => {
+      let held = await connectApp(novi(0), cluster.client(0, "analyst"));
+      const { clientId } = held;
+      for (let round = 0; round < ROUNDS; round++) {
+        const person = cluster.client(round % SERVERS, "analyst");
+        const { query, verifier } = requestOf(clientId);
+        const { ticket } = await askedOf(novi(round), person, query);
+        const [refreshed, back] = await Promise.all([
+          refresh(novi(round + 1), held),
+          allow(person, ticket),
+        ]);
+        expect(await standing(clientId)).toBe(0);
+        expect(await endpointAnswers(novi(round), held.access)).toBe(401);
+        if (refreshed.status === 200) {
+          const late = await connectedBy(clientId, refreshed);
+          expect(await endpointAnswers(novi(round), late.access)).toBe(401);
+          expect(await said(await refresh(novi(round), late))).toBe("400 invalid_grant");
+        } else {
+          expect(await said(refreshed)).toBe("400 invalid_grant");
+        }
+        const code = back.searchParams.get("code") ?? "";
+        held = await connectedBy(clientId, await trade(novi(round), { clientId, code, verifier }));
+      }
+      expect(await standing(clientId)).toBe(1);
     });
 
     it("leave nothing that works when a person signs out everywhere as a code is traded", async () => {

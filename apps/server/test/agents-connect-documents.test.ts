@@ -382,11 +382,18 @@ describe("a document that changes", () => {
     const address = site.app(path, { client_name: "Before" }, fresh);
     await connectApp(server, bob, { clientId: address });
     site.app(path, { client_name: "After" }, fresh);
+    await connectApp(server, ann, { clientId: address });
+    const names = async (person: TestClient) =>
+      (await person.ok(tokenRoutes.list, {})).tokens
+        .filter((token) => token.app?.address === address)
+        .map((token) => token.name);
+    expect(await names(ann)).toEqual(["After"]);
+    expect(await names(bob)).toEqual(["Before"]);
+    // Asking Bob again, it is the app he knows, under the name it has now.
+    const { app, connected } = await askedOf(server, bob, requestOf(address).query);
+    expect([app.name, connected?.name]).toEqual(["After", "Before"]);
     await connectApp(server, bob, { clientId: address });
-    const names = (await bob.ok(tokenRoutes.list, {})).tokens
-      .filter((token) => token.app?.address === address)
-      .map((token) => token.name);
-    expect(names.sort()).toEqual(["After", "Before"]);
+    expect(await names(bob)).toEqual(["After"]);
   });
 });
 
@@ -412,7 +419,7 @@ describe("an app nobody is connected through any more", () => {
         await own.services.jobs.enqueue(db, { kind: "agents-prune" });
         expect(await own.services.jobs.runDue()).toBeGreaterThan(0);
         expect(await known()).toBe(1);
-        // The identifier it registered under still opens the page, which it could not make again.
+        // Under the identifier it registered with, which is all it has to ask by.
         if (time === 0) await connectApp(own, boss, { clientId: held.clientId });
       }
     } finally {
@@ -466,7 +473,13 @@ describe("an app nobody is connected through any more", () => {
       const both = (...names: string[]) =>
         names.flatMap((name) => [`${name}, by document`, `${name}, by itself`]).sort();
 
+      // Nobody ever connected these: a day is all they have.
+      await registerApp(own, { client_name: "never connected" });
       expect(await leftAfter(0.5)).toEqual(
+        ["never connected", ...both("ended at once", "ended later", "runs out", "stays")].sort(),
+      );
+      // Day 2.
+      expect(await leftAfter(1.5)).toEqual(
         both("ended at once", "ended later", "runs out", "stays"),
       );
       for (const each of both("ended later")) await disconnect(each);
@@ -475,13 +488,7 @@ describe("an app nobody is connected through any more", () => {
         both("ended at once", "ended later", "runs out", "stays"),
       );
       expect(await leftAfter(1)).toEqual(both("ended later", "runs out", "stays"));
-      // Nobody ever connected these: a day is all they have.
-      await registerApp(own, { client_name: "never connected" });
       const { events } = await boss.ok(activityRoutes.list, { query: { kind: "token.revoke" } });
-        ["never connected", ...both("ended at once", "ended later", "runs out", "stays")].sort(),
-      );
-      // Day 2.
-      expect(await leftAfter(1.5)).toEqual(
       expect(events.map((event) => event.entity?.name)).toEqual(
         expect.arrayContaining(both("ended at once", "ended later")),
       );
@@ -500,7 +507,7 @@ describe("the way in by documents", () => {
   it("turned off, ends for those connected by it, and nothing is read", async () => {
     const address = site.app("/off.json");
     const held = await connectApp(server, ann, { clientId: address });
-    const coded = await codeFor(server, ann, address);
+    const coded = await codeFor(server, bob, address);
     site.requests.length = 0;
     await changeAgentSettings(admin, ways(false, true));
     expect((await reading(address)).status).toBe(404);

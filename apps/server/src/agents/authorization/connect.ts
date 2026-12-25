@@ -11,20 +11,24 @@ import {
   type TokenPolicy,
 } from "@novi/core";
 import { z } from "zod";
+import { accessFor } from "../../access/checker.ts";
 import { transaction } from "../../db/transactions.ts";
 import type { Router } from "../../http/router.ts";
 import {
   heldChoices,
+  lockPerson,
   noRoomForToken,
   roomForToken,
   takeTokenMade,
 } from "../../identity/access-tokens.ts";
+import { connectionOf, endReplaced } from "../../identity/app-tokens.ts";
 import { confirmPerson } from "../../identity/presence.ts";
 import type { UserSubject } from "../../identity/subject.ts";
 import type { Actor, RequestInfo, Services } from "../../services.ts";
 import { authorizationIssuer, signingInPossible } from "../addresses.ts";
+import { describeToken, namesOf } from "../described.ts";
 import { readAgentSettings } from "../settings.ts";
-import { keepApp } from "./apps.ts";
+import { keepApp, rowIdOf } from "./apps.ts";
 import { makeCode } from "./codes.ts";
 import { countRefusal } from "./limits.ts";
 import { type AskedToConnect, decodedQuery, readRequest, sendTo, withAnswer } from "./requests.ts";
@@ -37,6 +41,13 @@ import { type AskedToConnect, decodedQuery, readRequest, sendTo, withAnswer } fr
  * its way in turned off, its document changed, or what apps may be given
  * here widened or narrowed while the person looked at the page, and what
  * they allow is what they were shown or nothing.
+ *
+ * A person has one connection with an app. Where they have one, the question
+ * shows it, and Allow puts what they allow in its place: in the transaction
+ * that keeps it, the connection they had ends, its access and refresh tokens
+ * with it, and so does any code of an earlier answer that was not traded yet
+ * (`endReplaced`). From then on the app has nothing until it trades the new
+ * code. A page that did not show the connection there is, is out of date.
  */
 
 /** How long a question may be looked at before it is answered. */
@@ -54,6 +65,8 @@ const ticketSchema = z.strictObject({
   name: z.string(),
   redirectUri: z.string(),
   scopes: z.array(agentScopeSchema),
+  /** The connection the page said an answer ends; null where it said there is none. */
+  connected: idSchema.nullable(),
   until: z.number(),
 });
 type Ticket = z.infer<typeof ticketSchema>;
@@ -64,7 +77,7 @@ const sealedFor = (userId: string) => ({ entity: "agent-connect", id: userId, fi
 const outOfDate = () =>
   new NoviError(
     "conflict",
-    "This page is out of date: the app's request changed, or the page was open too long. Reload it, or start again from the app.",
+    "This page is out of date: what the app asks for or has already changed since, or the page was open too long. Reload it, or start again from the app.",
   );
 
 function openTicket(services: Services, subject: UserSubject, sealed: string): Ticket {
@@ -150,7 +163,11 @@ async function question(
     return { state: "refused", app: app.name, message, sendTo: sendTo(redirectUri), location };
   }
   const { app, redirectUri, scopes } = found.asked;
-  const now = services.clock.now().getTime();
+  const at = services.clock.now();
+  const now = at.getTime();
+  const clientId = await rowIdOf(services.db, app);
+  const held =
+    clientId === null ? null : await connectionOf(services.db, subject.userId, clientId, at);
   const ticket: Ticket = {
     version: 1,
     id: newId(now),
@@ -160,6 +177,7 @@ async function question(
     name: app.name,
     redirectUri,
     scopes,
+    connected: held?.id ?? null,
     until: now + TICKET_MS,
   };
   return {
@@ -168,6 +186,10 @@ async function question(
     app: { name: app.name, kind: app.kind, address: app.address },
     sendTo: sendTo(redirectUri),
     scopes,
+    connected:
+      held === null
+        ? null
+        : describeToken(held, await namesOf(services, [held], accessFor(services, subject))),
     policy: policyOf(services, settings),
   };
 }
@@ -217,7 +239,10 @@ export function policyOf(services: Pick<Services, "config">, settings: AgentSett
   };
 }
 
-/** Keeps what the person allowed, once they showed it is them, and returns the code for the app. */
+/**
+ * Keeps what the person allowed, once they showed it is them, in place of
+ * what the app has of them, and returns the code for the app.
+ */
 async function allow(
   services: Services,
   actor: Actor & { subject: UserSubject },
@@ -241,11 +266,17 @@ async function allow(
   try {
     return await transaction(services.db, async (tx) => {
       const now = services.clock.now();
+      // The person first, so of two answers at once the second finds what the first left.
+      await lockPerson(tx, userId);
+      const clientId = await keepApp(services, tx, asked.app);
+      const held = await connectionOf(tx, userId, clientId, now);
+      if (held !== null && held.id !== ticket.connected) throw outOfDate();
+      await endReplaced(services, tx, actor, clientId);
       if (!(await roomForToken(tx, userId, now))) throw noRoomForToken();
       const code = await makeCode(tx, newId(now.getTime()), {
         ...chosen,
         questionId: ticket.id,
-        clientId: await keepApp(services, tx, asked.app),
+        clientId,
         userId,
         name: asked.app.name,
         redirectUri: asked.redirectUri,

@@ -1,5 +1,12 @@
 import "./connect.css";
-import { CONNECT_PATH, type ConnectQuestion, connectRoutes, isNoviError } from "@novi/core";
+import {
+  type AccessToken,
+  type AgentScope,
+  CONNECT_PATH,
+  type ConnectQuestion,
+  connectRoutes,
+  isNoviError,
+} from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
@@ -9,12 +16,16 @@ import { t } from "../../i18n/index.ts";
 import { Button, DialogError, ErrorState, Loading, SkeletonText } from "../../ui/index.ts";
 import {
   AgentChoicesFields,
+  choicesKept,
   choicesMade,
   firstChoices,
+  LimitFields,
   ProofFields,
+  ScopeFields,
   sentChoices,
   useProof,
 } from "../account/choices.tsx";
+import { abilitiesOf, limitsOf } from "../account/Tokens.tsx";
 import { AuthFrame } from "../auth/AuthLayout.tsx";
 import { goAway } from "../auth/away.ts";
 import { ALLOW_WAIT_MS, useSettled } from "./settled.ts";
@@ -25,7 +36,9 @@ import { ALLOW_WAIT_MS, useSettled } from "./settled.ts";
  * and its addresses are shown and never followed but by the person's own
  * answer. The page is asked for with the app's request in its address,
  * which it hands to the server whole; whoever is not signed in signs in
- * first and comes back to the same request.
+ * first and comes back to the same request. An app they connected already
+ * has one connection, which Allow replaces: the page begins with what it
+ * asks for beyond that, not chosen, and starts from what it has.
  */
 export function ConnectPage() {
   const { request }: { request?: string | undefined } = useSearch({ strict: false });
@@ -139,6 +152,36 @@ function hostOf(address: string): string {
   }
 }
 
+/** What the app has already, and what of it ends whatever is chosen here, as it is no longer asked for. */
+function HasNow({ connected, lost }: { connected: AccessToken; lost: AgentScope[] }) {
+  return (
+    <>
+      <dt>{t("It has now")}</dt>
+      <dd>{[...abilitiesOf(connected.scopes), ...limitsOf(connected)].join(" · ")}</dd>
+      {lost.length > 0 ? (
+        <>
+          <dt>{t("It will lose")}</dt>
+          <dd>{abilitiesOf(lost).join(" · ")}</dd>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+/** How long the app stays connected, and what that takes the place of. */
+function lasting(days: number, again: boolean): string {
+  if (again) {
+    return days === 1
+      ? t("It stays connected for a day, in place of the connection it has now.")
+      : t("It stays connected for {count} days, in place of the connection it has now.", {
+          count: days,
+        });
+  }
+  return days === 1
+    ? t("It stays connected for a day.")
+    : t("It stays connected for {count} days.", { count: days });
+}
+
 function Question({
   asked,
   back,
@@ -150,10 +193,15 @@ function Question({
   onReload: () => void;
   reloading: boolean;
 }) {
-  const { app, sendTo, policy } = asked;
+  const { app, sendTo, policy, connected } = asked;
+  const has = (scope: AgentScope) => connected?.scopes.includes(scope) ?? false;
+  /** What a connected app asks for beyond what it has. */
+  const more = connected === null ? [] : asked.scopes.filter((scope) => !has(scope));
   const answer = useSubmit();
   const proof = useProof(answer.error);
-  const [choices, setChoices] = useState(() => firstChoices(policy));
+  const [choices, setChoices] = useState(() =>
+    connected === null ? firstChoices(policy) : choicesKept(policy, connected, asked.scopes),
+  );
   const [tried, setTried] = useState(false);
   /** The answer on its way, or given: its button works on until the browser has left. */
   const [given, setGiven] = useState<"allow" | "decline" | null>(null);
@@ -195,16 +243,27 @@ function Question({
   };
 
   const outOfDate = isNoviError(answer.error) && answer.error.code === "conflict";
+  const reading = t(
+    "It can read the questions, dashboards, and collections you can see, and the names of data sources and their tables. What it reads leaves Novi.",
+  );
   return (
     <>
       <div className="auth__head">
-        <h1 className="auth__title">{t("Let an app use Novi as you?")}</h1>
-        <p className="auth__lead">
-          {t(
-            "It can read the questions, dashboards, and collections you can see, and the names of data sources and their tables. What it reads leaves Novi.",
-          )}
-        </p>
+        <h1 className="auth__title">
+          {connected === null
+            ? t("Let an app use Novi as you?")
+            : more.length > 0
+              ? t("Let a connected app do more?")
+              : t("Keep this app connected?")}
+        </h1>
+        {connected === null ? <p className="auth__lead">{reading}</p> : null}
       </div>
+      <ScopeFields
+        legend={t("It now asks to")}
+        choices={choices}
+        onChange={setChoices}
+        offered={more}
+      />
       <dl className="connect__facts">
         <dt>{app.kind === "registered" ? t("Registered here as") : t("It calls itself")}</dt>
         <dd>
@@ -219,7 +278,14 @@ function Question({
           </>
         )}
         <SendTo sendTo={sendTo} />
+        {connected === null ? null : (
+          <HasNow
+            connected={connected}
+            lost={connected.scopes.filter((scope) => !asked.scopes.includes(scope))}
+          />
+        )}
       </dl>
+      {connected === null ? null : <p className="connect__note">{reading}</p>}
       {sendTo.thisComputer ? (
         <p className="connect__note">
           {t(
@@ -228,19 +294,27 @@ function Question({
         </p>
       ) : null}
       <form className="auth__form" onSubmit={submit} noValidate>
-        <AgentChoicesFields
-          choices={choices}
-          onChange={setChoices}
-          policy={policy}
-          offered={asked.scopes}
-          tried={tried}
-        />
+        {connected === null ? (
+          <AgentChoicesFields
+            choices={choices}
+            onChange={setChoices}
+            policy={policy}
+            offered={asked.scopes}
+            tried={tried}
+          />
+        ) : (
+          <>
+            <ScopeFields
+              legend={t("It may go on to")}
+              choices={choices}
+              onChange={setChoices}
+              offered={asked.scopes.filter(has)}
+            />
+            <LimitFields choices={choices} onChange={setChoices} policy={policy} tried={tried} />
+          </>
+        )}
         <ProofFields proof={proof} error={answer.error} tried={tried} back={back} />
-        <p className="connect__note">
-          {choices.days === 1
-            ? t("It stays connected for a day.")
-            : t("It stays connected for {count} days.", { count: choices.days })}
-        </p>
+        <p className="connect__note">{lasting(choices.days, connected !== null)}</p>
         <DialogError error={stuck ? nowhere() : proof.refused ? null : answer.error} />
         <div className="connect__answers">
           <Button

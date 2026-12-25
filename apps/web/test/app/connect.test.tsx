@@ -1,4 +1,4 @@
-import { connectRoutes, datasourceRoutes } from "@novi/core";
+import { type AccessToken, type AgentScope, connectRoutes, datasourceRoutes } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -416,6 +416,240 @@ describe("what a person's answer does", () => {
     expect(
       await screen.findByText("The app gave an address your browser cannot open."),
     ).toBeTruthy();
+  });
+});
+
+describe("an app that is connected already", () => {
+  const CLAUDE = {
+    kind: "document" as const,
+    address: "https://claude.example/client.json",
+    sentTo: "claude.example",
+  };
+  const DRAFTS: AgentScope[] = ["content:read", "drafts:write"];
+  const PUBLISHES: AgentScope[] = [...DRAFTS, "content:publish"];
+
+  /** Ana at the page of an app she connected with `has`, which asks for `asks` now. */
+  function askedAgain(
+    has: Partial<AccessToken>,
+    asks: AgentScope[],
+    prepare: (api: FakeBrowserNovi) => Partial<AccessToken> | undefined = () => undefined,
+  ) {
+    let earlier: AccessToken | undefined;
+    const page = asked({ scopes: asks }, (api) => {
+      const [ana] = [...api.people.values()];
+      if (!ana) throw new Error("Nobody is signed in.");
+      earlier = api.addToken(ana, "Claude", { app: CLAUDE, ...has, ...prepare(api) });
+    });
+    return { ...page, earlier };
+  }
+  const boxes = (group: string) =>
+    within(screen.getByRole("group", { name: group }))
+      .getAllByRole("checkbox")
+      .map((box) => [box.closest("label")?.textContent, (box as HTMLInputElement).checked]);
+  const fact = (name: string) => screen.getByText(name).nextElementSibling?.textContent;
+  const allowIt = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(screen.getByLabelText("Your password"), "correct horse");
+    await user.click(allow());
+  };
+
+  it("begins with what is new, not chosen, and gives only what it had when that is left alone", async () => {
+    const { user, api, ana, earlier } = askedAgain({ scopes: DRAFTS }, PUBLISHES);
+    const title = await screen.findByRole("heading", { name: "Let a connected app do more?" });
+    expect(boxes("It now asks to")).toEqual([["Publish its drafts", false]]);
+    expect(fact("It has now")).toBe("Saves drafts");
+    expect(boxes("It may go on to")).toEqual([["Save drafts for me to open", true]]);
+    expect(screen.queryByText("It will lose")).toBeNull();
+    expect(screen.getByText(/What it reads leaves Novi\.$/)).toBeTruthy();
+    expect(
+      screen.getByText("It stays connected for 30 days, in place of the connection it has now."),
+    ).toBeTruthy();
+    // Under the title, before anything else there is to read or choose.
+    const fresh = screen.getByRole("group", { name: "It now asks to" });
+    expect(title.compareDocumentPosition(fresh)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const later of [screen.getByText("It calls itself"), screen.getByText("It has now")]) {
+      expect(fresh.compareDocumentPosition(later)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
+    expect(screen.getAllByRole("checkbox")[0]?.closest("fieldset")).toBe(fresh);
+
+    await allowIt(user);
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    expect(answers(api).map((each) => each?.scopes)).toEqual([["drafts:write"]]);
+    const live = api.liveTokens(ana);
+    expect(live.map((token) => token.scopes)).toEqual([DRAFTS]);
+    expect(live[0]?.id).not.toBe(earlier?.id);
+  });
+
+  it("is given what is new when it is chosen, which goes with what it needs", async () => {
+    const { user, api, ana } = askedAgain({ scopes: DRAFTS }, PUBLISHES);
+    const publish = () => screen.getByRole("checkbox", { name: "Publish its drafts" });
+    await user.click(await screen.findByRole("checkbox", { name: "Publish its drafts" }));
+    const drafts = screen.getByRole("checkbox", { name: "Save drafts for me to open" });
+    await user.click(drafts);
+    expect((publish() as HTMLInputElement).checked).toBe(false);
+    expect((publish() as HTMLInputElement).disabled).toBe(true);
+    await user.click(drafts);
+    await user.click(publish());
+    await allowIt(user);
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    expect(api.liveTokens(ana).map((token) => token.scopes)).toEqual([PUBLISHES]);
+  });
+
+  it("asking for less, is said to lose the rest", async () => {
+    const { user, api, ana } = askedAgain({ scopes: PUBLISHES }, DRAFTS);
+    await screen.findByRole("heading", { name: "Keep this app connected?" });
+    expect(screen.queryByRole("group", { name: "It now asks to" })).toBeNull();
+    expect(fact("It has now")).toBe("Saves drafts · Publishes");
+    expect(fact("It will lose")).toBe("Publishes");
+    expect(boxes("It may go on to")).toEqual([["Save drafts for me to open", true]]);
+    await allowIt(user);
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    expect(api.liveTokens(ana).map((token) => token.scopes)).toEqual([DRAFTS]);
+  });
+
+  it("asking for the same again, is one connection still, on their account too", async () => {
+    const { user, api, ana, tab } = askedAgain({ scopes: ["content:read"] }, ["content:read"]);
+    await screen.findByRole("heading", { name: "Keep this app connected?" });
+    expect(fact("It has now")).toBe("Reads");
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    await allowIt(user);
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    expect(api.liveTokens(ana)).toHaveLength(1);
+    tab.view.unmount();
+    tab.app.close();
+    openTab(api, "/account");
+    const apps = await screen.findByRole("list", { name: "Connected apps" });
+    expect(within(apps).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(apps).getByRole("button", { name: "Disconnect" })).toBeTruthy();
+  });
+
+  it("stays kept to one data source and one collection, which it says", async () => {
+    const { user, api } = askedAgain({ scopes: DRAFTS }, PUBLISHES, (novi) => {
+      const [ana] = [...novi.people.values()];
+      const shop = novi.addSource("Shop");
+      return {
+        dataSources: [{ id: shop.id, name: shop.name }],
+        collections: [{ id: ana?.personalCollectionId ?? "", name: "My items" }],
+      };
+    });
+    await screen.findByRole("heading", { name: "Let a connected app do more?" });
+    expect(fact("It has now")).toBe("Saves drafts · Only Shop · Only in My items");
+    await user.click(screen.getByRole("button", { name: "Advanced options" }));
+    expect(screen.getByRole("combobox", { name: "Data sources" }).textContent).toBe("Shop");
+    expect(screen.getByLabelText("Collection").textContent).toContain("My items");
+    await allowIt(user);
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    const [connected] = api.tokens;
+    expect(answers(api)).toMatchObject([
+      {
+        dataSourceIds: [connected?.token.dataSources?.[0]?.id],
+        collectionIds: [connected?.token.collections?.[0]?.id],
+      },
+    ]);
+  });
+
+  it("stays kept to several, seen or not, until they let one go", async () => {
+    const [unseen, one, two] = [newId(), newId(), newId()];
+    const { user, api } = askedAgain({ scopes: DRAFTS }, DRAFTS, (novi) => {
+      const shop = novi.addSource("Shop");
+      novi.addSource("Weather");
+      return {
+        dataSources: [
+          { id: shop.id, name: shop.name },
+          { id: unseen, name: null },
+        ],
+        collections: [
+          { id: one, name: "Sales" },
+          { id: two, name: null },
+        ],
+      };
+    });
+    await screen.findByRole("heading", { name: "Keep this app connected?" });
+    await user.click(screen.getByRole("button", { name: "Advanced options" }));
+    const sources = screen.getByRole("combobox", { name: "Data sources" });
+    expect(sources.textContent).toBe("Shop, A data source you no longer see");
+    const kept = screen.getByRole("checkbox", {
+      name: "Only in Sales, a collection you no longer see",
+    });
+    expect((kept as HTMLInputElement).checked).toBe(true);
+    const shop = api.sources[0]?.id;
+    const held = api.wire.hold("POST", ANSWER);
+    await allowIt(user);
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(answers(api)).toMatchObject([
+      { dataSourceIds: [shop, unseen], collectionIds: [one, two] },
+    ]);
+    held.end();
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+  });
+
+  it("is let out of its limits only by who chooses that", async () => {
+    const { user, api } = askedAgain({ scopes: DRAFTS }, DRAFTS, (novi) => ({
+      dataSources: [{ id: novi.addSource("Shop").id, name: "Shop" }],
+      collections: [
+        { id: newId(), name: "Sales" },
+        { id: newId(), name: "Finance" },
+      ],
+    }));
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    await user.click(screen.getByRole("combobox", { name: "Data sources" }));
+    await user.click(await screen.findByRole("option", { name: "Every data source" }));
+    await user.click(screen.getByRole("checkbox", { name: "Only in Sales, Finance" }));
+    expect(screen.queryByRole("checkbox", { name: "Only in Sales, Finance" })).toBeNull();
+    const one = screen.getByRole("checkbox", { name: /^Only one collection/ });
+    expect((one as HTMLInputElement).checked).toBe(false);
+    await allowIt(user);
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    expect(answers(api)).toMatchObject([{ dataSourceIds: null, collectionIds: null }]);
+  });
+
+  it("declined, keeps the connection it has", async () => {
+    const { user, api, ana, earlier } = askedAgain({ scopes: DRAFTS }, PUBLISHES);
+    await user.click(await screen.findByRole("checkbox", { name: "Publish its drafts" }));
+    await user.click(decline());
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    expect(api.liveTokens(ana)).toEqual([earlier]);
+  });
+
+  it("allowed in two tabs, tells the second what the first gave, and is one connection", async () => {
+    const { user, api, ana, address, tab } = askedAgain({ scopes: DRAFTS }, PUBLISHES);
+    const other = openTab(api, address);
+    for (const each of [tab, other]) {
+      await user.click(await each.page().findByRole("checkbox", { name: "Publish its drafts" }));
+      await user.type(each.page().getByLabelText("Your password"), "correct horse");
+    }
+    await user.click(tab.page().getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    const [first] = api.liveTokens(ana);
+    await user.click(other.page().getByRole("button", { name: "Allow" }));
+    expect(await other.page().findByText(/^This page is out of date/)).toBeTruthy();
+    expect(goAway).toHaveBeenCalledTimes(1);
+    expect(api.liveTokens(ana)).toEqual([first]);
+
+    // Read again, it shows the connection the first tab gave: nothing is new now.
+    await user.click(other.page().getByRole("button", { name: "Reload" }));
+    await other.page().findByRole("heading", { name: "Keep this app connected?" });
+    expect(other.page().getByText("It has now").nextElementSibling?.textContent).toBe(
+      "Saves drafts · Publishes",
+    );
+    await user.type(other.page().getByLabelText("Your password"), "correct horse");
+    await user.click(other.page().getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(2));
+    expect(api.liveTokens(ana)).toHaveLength(1);
+  });
+
+  it("is not taken for another app that calls itself the same", async () => {
+    asked(
+      {
+        app: { name: "Claude", kind: "dynamic", address: null },
+        sendTo: "https://claude.example/callback",
+      },
+      (api) => {
+        const [ana] = [...api.people.values()];
+        if (ana) api.addToken(ana, "Claude", { app: CLAUDE });
+      },
+    );
+    await screen.findByRole("heading", { name: "Let an app use Novi as you?" });
+    expect(screen.queryByText("It has now")).toBeNull();
   });
 });
 

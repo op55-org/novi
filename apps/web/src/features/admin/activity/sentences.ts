@@ -654,6 +654,12 @@ const KINDS: Record<AuditAction, Kind> = {
         );
       }
       const own = e.person === null || e.person.id === e.actor?.id;
+      if (e.details.ended === "replaced") {
+        return t("{who} allowed the app {name} again, which ended the connection it had", {
+          who: who(e),
+          name: token(e),
+        });
+      }
       if (ofApp(e)) {
         return own
           ? t("{who} disconnected the app {name}", { who: who(e), name: token(e) })

@@ -1996,9 +1996,12 @@ An app that speaks the protocol and signs people in needs
    asks of it needs more (rows, SQL, a draft), Novi tells it which, and an
    app that can ask sends them to the same page for that.
 
-Each time they allow an app is a connection of its own. One that was given
-more leaves the earlier one connected until it runs out or they disconnect
-it.
+An app has one connection with a person. When it asks again, the page says
+it is connected, begins with what is new, which is not chosen, and shows
+what the app has now. **Allow** puts what they choose in place of the earlier
+connection, which ends at once. **Decline** leaves that as it was. An app
+known by a web address is the same app on every computer a person uses:
+connecting it on one disconnects it on another.
 
 **Account** lists the apps a person connected, with what each may do, when
 it was connected and last used, and **Disconnect** ends one at its next
@@ -2011,10 +2014,10 @@ request.
 | Apps known by a web address | Novi must be able to reach that address: public, and among `NOVI_ALLOWED_HOSTS` where that is set. |
 | Addresses to be sent back to | `https`, or `http` on the person's own computer (`127.0.0.1`, `[::1]`, `localhost`, on any port). An address of an app's own scheme is refused: any program can claim one. |
 | How long | As a token: the person chooses, up to the administrator's longest. |
+| How long Novi knows an app nobody registered by hand | A day, when nobody ever connected it. 30 days after its last connection ended, when someone did: until then they can connect it again as it is, and after that an app that registered itself has to do so again. |
 
 What an app holds until then depends on whether it renews its access,
 which it says when it makes itself known. One registered by hand is taken
-| How long Novi knows an app nobody registered by hand | A day, when nobody ever connected it. 30 days after its last connection ended, when someone did: until then they can connect it again as it is, and after that an app that registered itself has to do so again. |
 to.
 
 | App | Holds | If a copy of it is taken |

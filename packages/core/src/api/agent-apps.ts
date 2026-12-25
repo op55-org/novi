@@ -3,7 +3,7 @@ import { agentScopeSchema, appKindSchema } from "../agents.ts";
 import { MAX_REDIRECT_ADDRESSES, redirectAddressProblem } from "../app-addresses.ts";
 import { idSchema } from "../ids.ts";
 import { defineRoute } from "../route.ts";
-import { tokenPolicySchema } from "./agents.ts";
+import { accessTokenSchema, tokenPolicySchema } from "./agents.ts";
 import { entityNameSchema, idParamsSchema, instantSchema, okSchema } from "./common.ts";
 
 /**
@@ -52,6 +52,11 @@ export const connectQuestionSchema = z.discriminatedUnion("state", [
     sendTo: sendToSchema,
     /** What it may be given: what it asked for, as far as the installation and the person allow. */
     scopes: z.array(agentScopeSchema),
+    /**
+     * The connection the person has with it already, as their account page
+     * lists it: allowing this one ends that one. Null where there is none.
+     */
+    connected: accessTokenSchema.nullable(),
     policy: tokenPolicySchema,
   }),
   z.strictObject({
@@ -96,7 +101,7 @@ export const connectRoutes = {
     /** Where to send the person: the app's own address, with the answer. */
     response: z.strictObject({ location: z.string() }),
     summary:
-      "Allows an app what the person chose, after they show it is them as making a token asks, or declines it. Declining keeps nothing.",
+      "Allows an app what the person chose, after they show it is them as making a token asks, in place of the connection they have with it, or declines it. Declining keeps nothing and ends nothing.",
   }),
 };
 

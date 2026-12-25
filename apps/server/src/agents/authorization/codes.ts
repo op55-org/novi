@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import type { AgentScope } from "@novi/core";
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, exists, gt, isNull, lt, sql } from "drizzle-orm";
 import type { Executor } from "../../db/database.ts";
 import { DB_NOW, interval } from "../../db/now.ts";
-import { agentCodes } from "../../db/schema.ts";
+import { accessTokens, agentCodes, drafts } from "../../db/schema.ts";
 import { transaction } from "../../db/transactions.ts";
 import {
   insertToken,
@@ -155,8 +155,34 @@ export async function tradeCode(
       { sentTo, name: taken.name },
     );
     await tx.update(agentCodes).set({ tokenId: row.id }).where(eq(agentCodes.id, taken.id));
+    await keepDrafts(tx, row);
     return { row, secrets };
   });
+}
+
+/**
+ * Hands a new connection the drafts its app made for the same person
+ * through an earlier one and nobody has finished: an app that is allowed to
+ * publish after it drafted publishes what it drafted.
+ */
+async function keepDrafts(tx: Executor, row: TokenRow): Promise<void> {
+  await tx
+    .update(drafts)
+    .set({ tokenId: row.id })
+    .where(
+      and(
+        eq(drafts.userId, row.userId),
+        isNull(drafts.publishedAt),
+        exists(
+          tx
+            .select({ one: sql`1` })
+            .from(accessTokens)
+            .where(
+              and(eq(accessTokens.id, drafts.tokenId), eq(accessTokens.clientId, row.clientId)),
+            ),
+        ),
+      ),
+    );
 }
 
 /** Deletes codes made more than a day ago. Run by the pruning job. */
