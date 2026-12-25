@@ -9,7 +9,9 @@ import type { Services } from "../services.ts";
  * for its token and for its person across their tokens. It is counted
  * before the body is read and before anything else is done, in the
  * application database on its clock as the other limits are, so every
- * server counts the same. A request past it costs a read and nothing else.
+ * server counts the same. The token's limit is charged first: a request
+ * past it costs a read and nothing else, and one past the person's alone
+ * keeps its charge against the token.
  *
  * The budgets count tool calls and what they use, for a day; this bounds
  * how fast anything at all arrives, for a minute.
@@ -26,8 +28,7 @@ export interface RequestRefused {
 
 /**
  * Counts one request against the token's limit and then the person's;
- * answers null when it may go on, or what refused it. A request the
- * person's limit refuses stays counted on the token's.
+ * answers null when it may go on, or what refused it.
  */
 export async function takeRequest(
   services: Pick<Services, "db">,
