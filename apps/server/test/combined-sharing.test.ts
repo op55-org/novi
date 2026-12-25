@@ -22,7 +22,11 @@ let holds: Holds;
 let other: TestClient;
 beforeAll(async () => {
   holds = createHolds();
-  world = await buildCombinedWorld({ holds, runLimits: { perUser: 1 } });
+  // One place a person, so that their runs wait; and time to, since twenty of them do in turn.
+  world = await buildCombinedWorld({
+    holds,
+    runLimits: { perUser: 1, queueWaitMs: 5 * 60_000 },
+  });
   other = await world.server.addUser(world.clients.admin, {
     email: "second.builder@example.com",
     name: "Second builder",
