@@ -237,10 +237,26 @@ describe("an answer larger than one call may hold", () => {
     const board = await save(first, shown, own.slice(half));
     expect(Buffer.byteLength(JSON.stringify(board.questions))).toBeGreaterThan(BODY_LIMIT_BYTES);
 
-    const names = own.map(({ id, name }) => ({ id, name, query: null, description: null }));
+    /** Every one of its questions by name, in whatever order, and none with its document. */
+    const listed = {
+      data: {
+        dashboard: {
+          questions: expect.toSatisfy(
+            (questions: Record<string, unknown>[]) =>
+              questions.length === own.length &&
+              own.every(({ id, name }) =>
+                questions.some((each) => each.id === id && each.name === name),
+              ) &&
+              questions.every(
+                (each) => each.query === null && each.description === null && each.drawing === null,
+              ),
+          ),
+        },
+      },
+    };
     const now = await answerOf("read_dashboard", { dashboardId: board.id });
     expect(now.answer).toMatchObject({
-      data: { dashboard: { questions: names } },
+      ...listed,
       note: expect.stringMatching(/left out\. Read each with read_question\.$/),
     });
     const one = await answerOf("read_question", { questionId: own[20]?.id });
@@ -252,7 +268,7 @@ describe("an answer larger than one call may hold", () => {
       revision: board.revision,
     });
     expect(past.answer).toMatchObject({
-      data: { dashboard: { questions: names } },
+      ...listed,
       note: expect.stringMatching(
         /left out\. Read each with read_version, by its id and revision\.$/,
       ),
