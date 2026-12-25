@@ -74,7 +74,7 @@ const aCountry = (at) => (text) =>
  * its description and of its drawing, the setting to change and what then
  * reads otherwise, and whether a tooltip or an announcement names a row.
  * `rows` is how many rows its answer has, and `each` how many of them one
- * thing drawn stands for.
+ * thing drawn stands for; `lines` are the rows a line each is drawn for.
  */
 const CHARTS = [
   {
@@ -146,6 +146,7 @@ const CHARTS = [
     change: (panel, page) => choose(panel, page, "Order", "Largest rise first"),
     after: { first: "Bergen", last: "Aarhus" },
     names: aChange(SHOPS),
+    lines: SHOPS,
     table: ["Shop", "Last year", "Bergen", "41,000"],
   },
   {
@@ -168,6 +169,7 @@ const CHARTS = [
     },
     names: aChange(CATEGORIES.map(([name, before, after]) => [name, after, before])),
     before: aChange(CATEGORIES),
+    lines: CATEGORIES,
     table: ["Category", "Year", "Books", "48,000"],
   },
   {
@@ -184,7 +186,7 @@ const CHARTS = [
       await choose(panel, page, "Color by", "Sum of Revenue");
     },
     after: {
-      describes: ["colored by Sum of Revenue, from 19,330 (Belgium) to 96,400 (Germany)"],
+      describes: ["colored by Sum of Revenue, from 19,330.00 (Belgium) to 96,400.00 (Germany)"],
       writes: ["Sum of Revenue"],
       loses: ["Sum of Orders"],
     },
@@ -356,6 +358,28 @@ async function hover(page, figure, names) {
   return { found: false, words: last };
 }
 
+/**
+ * That going along each of `rows`' lines, a little off its middle as a hand
+ * is, reads that row, on a chart that names a line for each.
+ */
+async function follow(page, figure, where, rows, names) {
+  const box = await figure.boundingBox();
+  assert.ok(box);
+  for (const [name] of rows) {
+    const label = await figure.locator("svg text", { hasText: name }).first().boundingBox();
+    assert.ok(label, `${name} is not written`);
+    const y = label.y + label.height / 2 + 2;
+    let read = false;
+    for (let x = box.x + label.width; x < box.x + box.width && !read; x += 4) {
+      await page.mouse.move(x, y);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
+      const words = await tooltip(figure);
+      read = words.includes(name) && names(words);
+    }
+    if (!read) fault(where, `no words on the line of ${name}`);
+  }
+}
+
 /** Presses a key on the chart; what a screen reader is told, once it differs from `before`. */
 async function press(page, figure, key, before) {
   const told = () =>
@@ -446,6 +470,7 @@ async function drawQuestion(page, chart) {
   console.log(`  pointed at: ${JSON.stringify(pointed.words)}`);
   if (!pointed.found) fault(`${title}, pointed at`, `"${pointed.words}" names no row`);
   await shot(page, `${name}-3-pointed`);
+  if (chart.lines) await follow(page, figure, `${title}, along a line`, chart.lines, chart.names);
 
   await page.mouse.move(2, 2);
   await figure.focus();
