@@ -1646,8 +1646,14 @@ checks and who gets in.
 5. **Try it**: sign in at the provider; Novi shows who it said you are,
    every claim it sent, and what it would do, and changes nothing. Map a
    claim's value to a group, or a claim to an attribute, from there, and
-   **Save changes**.
-6. **Turn on**. The sign-in page now offers "Continue with" the provider.
+   **Save changes**. What it shows is gone when you leave the page.
+6. **Turn on**. Until then a provider is off, and nobody can use it. The
+   sign-in page now offers "Continue with" the provider.
+
+Someone whose address has an account here already is refused until **People
+who have an account here sign in to it** is on: an address alone never opens
+an account. The address must also be at a domain you name, and
+[verified](#common-providers).
 
 Signing out of Novi does not sign anyone out of the provider.
 
