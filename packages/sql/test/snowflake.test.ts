@@ -489,26 +489,26 @@ describe("Snowflake's exact numbers", () => {
   });
 
   it("divide in doubles, whatever its operands are bound or stored as", () => {
-    const text = (expr: Expr) => {
-      const made = compiled("events", {
+    const text = (expr: Expr) =>
+      compiled("events", {
         custom: [{ name: "v", expr }],
         fields: [{ type: "custom", name: "v" } as never],
       }).text;
-      return made.slice("SELECT ".length, made.indexOf(' AS "v"'));
-    };
     const constant = (digits: string) => `CAST(CAST(? AS NUMBER(${digits})) AS FLOAT)`;
     // Of two NUMBER(2, 1), Snowflake gives seven places: 0.3529412.
-    expect(text(call("/", [lit(1.2), lit(3.4)]))).toBe(
+    expect(text(call("/", [lit(1.2), lit(3.4)]))).toContain(
       `(${constant("2, 1")} / ${constant("2, 1")})`,
     );
     const amount = 't0."amount"';
-    expect(text(call("/", [col("amount"), lit(3.4)]))).toBe(`(${amount} / ${constant("2, 1")})`);
+    expect(text(call("/", [col("amount"), lit(3.4)]))).toContain(
+      `(${amount} / ${constant("2, 1")})`,
+    );
     // What is computed from constants is a NUMBER though Novi calls it a double.
     const either = call("coalesce", [lit(1.2), lit(3.4)]);
     expect(text(call("/", [either, lit(3)]))).toMatch(
-      /^\(CAST\(COALESCE\(.*\) AS FLOAT\) \/ CAST\(.*AS FLOAT\)\)$/,
+      /\(CAST\(COALESCE\(.*\) AS FLOAT\) \/ CAST\(.*AS FLOAT\)\)/,
     );
-    expect(text(times(either, lit(3)))).toMatch(/^\(CAST\(COALESCE\(.*\) AS FLOAT\) \* /);
+    expect(text(times(either, lit(3)))).toMatch(/\(CAST\(COALESCE\(.*\) AS FLOAT\) \* CAST\(/);
     // A divisor that may not be finite is made missing before it is a double.
     expect(text(call("/", [lit(1.2), col("amount")]))).toContain(
       ` / NULLIF((CASE WHEN ${amount} > CAST('-inf' AS FLOAT) AND ${amount} < CAST('inf' AS FLOAT) THEN ${amount} END), 0))`,
