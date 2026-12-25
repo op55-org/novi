@@ -433,6 +433,27 @@ describe("signing in with a name and password a provider checks", () => {
     await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
   });
 
+  it("tells Novi's own form from a provider's by its shape, whatever the server calls it", async () => {
+    const user = userEvent.setup();
+    const { api, ana } = withDirectory();
+    api.ownMethod = { id: "novi-accounts", name: "Novi accounts" };
+    const tab = openTab(api, "/auth/sign-in");
+    await tab.page().findByRole("button", { name: "Continue with Acme" });
+    expect(tab.page().queryByRole("button", { name: "Continue with Novi accounts" })).toBeNull();
+
+    await user.type(tab.page().getByLabelText("Email"), ana.email);
+    await user.type(tab.page().getByLabelText("Password"), "not it");
+    await user.click(tab.page().getByRole("button", { name: "Sign in" }));
+    // Said once, in the form it was typed in.
+    const words = "That email and password do not match.";
+    const said = await tab.page().findAllByText(words);
+    expect(said.map((each) => each.closest("form") !== null)).toEqual([true]);
+
+    await user.type(tab.page().getByLabelText("Password"), ana.password);
+    await user.click(tab.page().getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(tab.path()).toBe("/"));
+  });
+
   it("shows its form at once where it is the only form there is", async () => {
     const { api } = withDirectory();
     api.ssoRequired = true;

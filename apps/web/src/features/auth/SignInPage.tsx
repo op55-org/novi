@@ -8,7 +8,7 @@ import { useKeptWork } from "../../app/keep.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
-import { Button, errorMessage, Notice } from "../../ui/index.ts";
+import { Button, errorMessage, Loading, Notice, SkeletonText } from "../../ui/index.ts";
 import { tryAgainIn, useWait } from "../../ui/rateLimit.ts";
 import { AuthAlert, AuthFrame } from "./AuthLayout.tsx";
 import { arrivalError } from "./arrival.ts";
@@ -19,8 +19,8 @@ import { useStartProvider } from "./startProvider.ts";
 
 const route = getRouteApi("/auth/sign-in");
 
-/** The id of Novi's own email and password among the methods. */
-const PASSWORD = "password";
+/** Whether a method is Novi's own email and password: the one that names no prompt of its own. */
+const isOwn = ({ shape, prompt }: SignInMethod) => shape === "credentials" && prompt === undefined;
 
 /** A provider that has people sign in on this page, with what it calls their name. */
 type FormMethod = SignInMethod & { prompt: { name: string } };
@@ -77,14 +77,12 @@ export function SignInPage() {
     );
 
   const methods = status.data?.methods ?? [];
-  const passwords = methods.some((method) => method.id === PASSWORD);
+  const own = methods.find(isOwn);
   const forms = methods.filter((method): method is FormMethod => method.prompt !== undefined);
   // The one form there is needs no button to open it.
-  const only = !passwords && forms.length === 1 ? forms[0] : undefined;
+  const only = !own && forms.length === 1 ? forms[0] : undefined;
   const form = forms.find((method) => method.id === chosen) ?? only;
-  const buttons = methods.filter(
-    (method) => method !== only && (method.shape !== "credentials" || method.prompt !== undefined),
-  );
+  const buttons = methods.filter((method) => method !== only && method !== own);
   const siteName = status.data?.siteName ?? "Novi";
   const nameOf = (id: string | undefined) => methods.find((method) => method.id === id)?.name;
   // Why going on by itself signed no one in, until something else was tried.
@@ -92,7 +90,7 @@ export function SignInPage() {
   const goingBy = submit.busy ? way : null;
   const errorBy = (id: string) => (way === id ? submit.error : null);
   /** The error of a way that has no form here to say it in. */
-  const buttonError = way !== form?.id && way !== PASSWORD ? submit.error : null;
+  const buttonError = way !== form?.id && way !== own?.id ? submit.error : null;
 
   const choose = ({ id, shape }: SignInMethod) => {
     if (shape === "redirect") begin(id, () => start.go(id));
@@ -117,7 +115,7 @@ export function SignInPage() {
   return (
     <AuthFrame
       foot={
-        passwords && chosen === null ? t("Forgot your password? Ask an administrator.") : undefined
+        own && chosen === null ? t("Forgot your password? Ask an administrator.") : undefined
       }
     >
       <div className="auth__head">
@@ -156,7 +154,7 @@ export function SignInPage() {
             </Button>
           ))}
           {buttonError ? <StartError error={buttonError} /> : null}
-          {passwords || only ? <p className="auth__or">{t("or")}</p> : null}
+          {own || only ? <p className="auth__or">{t("or")}</p> : null}
         </div>
       ) : null}
 
@@ -182,18 +180,22 @@ export function SignInPage() {
             ) : undefined
           }
         />
-      ) : passwords || status.isPending ? (
+      ) : own ? (
         <CredentialsForm
-          key="password"
+          key={own.id}
           name={{ label: t("Email"), missing: t("Enter your email address."), email: true }}
-          busy={goingBy === PASSWORD}
-          error={errorBy(PASSWORD)}
+          busy={goingBy === own.id}
+          error={errorBy(own.id)}
           onSend={({ name, password }) =>
-            signIn(PASSWORD, (signal) =>
+            signIn(own.id, (signal) =>
               call(authRoutes.signIn, { body: { email: name, password } }, { signal }),
             )
           }
         />
+      ) : status.isPending ? (
+        <Loading>
+          <SkeletonText lines={4} />
+        </Loading>
       ) : buttons.length === 0 ? (
         <AuthAlert>
           {t("No way to sign in is set up here. Ask the person who runs Novi.")}

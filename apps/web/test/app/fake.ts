@@ -158,6 +158,8 @@ export class FakeBrowserNovi {
   links = new Map<string, { kind: "invitation" | "password-reset"; personId: string }>();
   /** The setup link's token, until the first administrator is made with it; null once Novi is set up. */
   setupToken: string | null = null;
+  /** What the server calls its own email and password among the ways to sign in. */
+  ownMethod = { id: "password", name: "Password" };
   /** Whether single sign-on is required: the sign-in page offers providers only. */
   ssoRequired = false;
   /** Sign-ins begun through a provider, oldest first: whose, and where they return to. */
@@ -735,7 +737,7 @@ export class FakeBrowserNovi {
             : []),
           ...(this.ssoRequired
             ? []
-            : [{ id: "password", name: "Password", shape: "credentials" as const }]),
+            : [{ ...this.ownMethod, shape: "credentials" as const }]),
           ...this.providers
             .filter((provider) => provider.enabled && provider.shape !== "per-request")
             .map(({ id, name, shape = "redirect" }) => ({
