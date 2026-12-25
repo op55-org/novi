@@ -57,6 +57,29 @@ export function reservations(stored: StoredColumns): Reservations {
   return { generation: 0, retiredNames: names.length > RESERVATION_LIMIT ? null : names };
 }
 
+/**
+ * What a document says, in the oldest form that can say it. How a layout
+ * is stored changes with the release. What it says does not, so documents
+ * are compared by this, and a digest kept from before an upgrade still
+ * stands after it. For comparison only: never written back.
+ */
+export function plainForm(stored: StoredColumns) {
+  const { generation, retiredNames } = reservations(stored);
+  const pending = !Array.isArray(stored) && (stored.version === 1 || stored.pending);
+  const [first, ...rest] = previousColumns(stored);
+  const columns: QueryColumn[] = [];
+  if (first) {
+    const { retiredNames: _, ...column } = first;
+    columns.push(column, ...rest);
+  }
+  if (!generation && retiredNames?.every((name) => typeof name === "string")) {
+    if (pending && !first) return { version: 1, retiredNames };
+    if (!pending && !retiredNames.length) return columns;
+    if (!pending && columns[0]) return [{ ...columns[0], retiredNames }, ...rest];
+  }
+  return { generation, retiredNames, pending, columns };
+}
+
 /** A versioned layout must never revert to an array that a writer
  * from before the migration could still have in flight. */
 export function withReservations(
