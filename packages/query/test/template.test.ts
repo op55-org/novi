@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   extraStatement,
   lex,
+  quotedName,
   sqlName,
   sqlTableName,
   sqlTableUse,
@@ -228,6 +229,27 @@ describe("sqlName", () => {
       "`a\\`b\\\\c`",
     );
     expect(sqlName("a]b", { ...plain, identifiers: ["["] })).toBe("[a]]b]");
+  });
+
+  it("quotes a path part by part where the syntax says a dot parts a name", () => {
+    const paths: NativeSyntax = {
+      ...plain,
+      identifiers: ["`"],
+      identifierBackslash: true,
+      identifierPaths: { first: "[a-z]+\\.com:[a-z]+(?=\\.)" },
+    };
+    expect(sqlName("device.category", paths)).toBe("device.category");
+    expect(sqlName("Device.my category", paths)).toBe("`Device`.`my category`");
+    expect(sqlName("order.at", paths)).toBe("`order`.`at`");
+    expect(sqlName("example.com:shop.sales", paths)).toBe("`example.com:shop`.sales");
+    expect(quotedName("device.category", paths)).toBe("`device`.`category`");
+    expect(quotedName("a`b.c", paths)).toBe("`a\\`b`.`c`");
+    // A part of nothing is no path.
+    expect(sqlName("a..b", paths)).toBe("`a..b`");
+    expect(sqlTableName({ schema: "other.Sales", name: "orders" }, paths)).toBe(
+      "other.`Sales`.orders",
+    );
+    expect(sqlName("device.category", plain)).toBe('"device.category"');
   });
 
   it("names a table in its schema", () => {

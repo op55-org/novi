@@ -1,5 +1,5 @@
-import { formatLocal, NoviError, type TimeUnit } from "@novi/core";
-import type { WithheldFunctions } from "@novi/query";
+import { formatLocal, type NativeSyntax, NoviError, type TimeUnit } from "@novi/core";
+import { quotedName, type WithheldFunctions } from "@novi/query";
 import {
   binWriter,
   roundDigits,
@@ -76,8 +76,27 @@ const text = (value: string): Sql =>
       .replaceAll("\n", "\\n")}'`,
   );
 
-/** A path to a table or a column of a dataset in another project whose name holds its domain (`example.com:shop.sales`). */
-const DOMAIN_PROJECT = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+:[a-z][a-z0-9-]*(?=\.)/;
+/** GoogleSQL's text (lexical structure). */
+const SYNTAX: NativeSyntax = {
+  optionalClauses: true,
+  tagKinds: ["value", "field-filter"],
+  // Either quote, one or three of it, and backslash escapes in each.
+  strings: [
+    { quote: "'", backslash: true, triple: true },
+    { quote: '"', backslash: true, triple: true },
+  ],
+  escapeStrings: false,
+  dollarQuotes: false,
+  identifiers: ["`"],
+  identifierBackslash: true,
+  // The first part of a path may be a project whose name holds its domain (`example.com:shop.sales`).
+  identifierPaths: { first: "[a-z0-9-]+(?:\\.[a-z0-9-]+)+:[a-z][a-z0-9-]*(?=\\.)" },
+  dashCommentNeedsSpace: false,
+  hashComments: true,
+  nestedBlockComments: false,
+  executableComments: false,
+  placeholders: { question: true, dollarNumber: false, named: ["@"] },
+};
 
 /**
  * A name as BigQuery reads it. No name of a project, dataset, table, or
@@ -95,21 +114,7 @@ function quoteIdentifier(name: string): string {
       "A table or column name is empty, or contains a character that cannot be written.",
     );
   }
-  const domain = DOMAIN_PROJECT.exec(name)?.[0];
-  const parts =
-    domain === undefined ? name.split(".") : [domain, ...name.slice(domain.length + 1).split(".")];
-  // An empty part is no name, so the dots are the name's own: quoted whole, it matches nothing.
-  const quoted = parts.includes("") ? [name] : parts;
-  return quoted
-    .map(
-      (part) =>
-        `\`${part
-          .replaceAll("\\", "\\\\")
-          .replaceAll("`", "\\`")
-          .replaceAll("\n", "\\n")
-          .replaceAll("\r", "\\r")}\``,
-    )
-    .join(".");
+  return quotedName(name, SYNTAX).replaceAll("\n", "\\n").replaceAll("\r", "\\r");
 }
 
 const first = (context: { args: Compiled[] }): Compiled => context.args[0] as Compiled;
@@ -706,24 +711,7 @@ export const bigquery: Dialect = {
     }
     return engineError("query-failed", error, details);
   },
-  syntax: {
-    optionalClauses: true,
-    tagKinds: ["value", "field-filter"],
-    // Lexical structure: either quote, one or three of it, and backslash escapes in each.
-    strings: [
-      { quote: "'", backslash: true, triple: true },
-      { quote: '"', backslash: true, triple: true },
-    ],
-    escapeStrings: false,
-    dollarQuotes: false,
-    identifiers: ["`"],
-    identifierBackslash: true,
-    dashCommentNeedsSpace: false,
-    hashComments: true,
-    nestedBlockComments: false,
-    executableComments: false,
-    placeholders: { question: true, dollarNumber: false, named: ["@"] },
-  },
+  syntax: SYNTAX,
   defaultTemporalStorage: "instant",
   nativeColumns: {
     reference: "qualified",

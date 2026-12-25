@@ -1250,12 +1250,13 @@ covers. What most often needs care:
 - **Native text** (`syntax`, a `NativeSyntax` in `packages/core`): how
   the language writes strings (each quote, whether a backslash escapes
   in it, and whether three of it open a string only three more end,
-  `triple`), escape strings (`E'…'`), quoted names (`"`, `` ` ``, `[ ]`, and
-  whether a backslash escapes in them), dollar quoting, its own
-  placeholders, comments (`--` and whether it needs a space after it, `#`,
-  nested `/* */`, and comments the server runs, `/*! … */`), and what its
-  text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
-  plain data, one declaration for each language, read by everything that
+  `triple`), escape strings (`E'…'`), quoted names (`"`, `` ` ``, `[ ]`,
+  whether a backslash escapes in them, and whether a dot parts a name into
+  a path whose parts are each quoted by themselves, `identifierPaths`),
+  dollar quoting, its own placeholders, comments (`--` and whether it needs
+  a space after it, `#`, nested `/* */`, and comments the server runs,
+  `/*! … */`), and what its text may hold beside (`optionalClauses`,
+  `tagKinds`, `regexes`). It is plain data, one declaration for each language, read by everything that
   reads the language's text: the template reader of `@novi/query`, which
   finds tags outside strings, names, and comments; the driver's statement
   gate (`checkStatement`, `lex`), which refuses a second statement and

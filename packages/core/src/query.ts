@@ -393,6 +393,14 @@ export const nativeSyntaxSchema = z.strictObject({
   identifierCase: z.enum(["exact", "lower", "insensitive"]).optional(),
   /** A backslash escapes the next character inside `"…"` and `` `…` `` names. */
   identifierBackslash: z.boolean().optional(),
+  /**
+   * Set where a dot in a schema's, table's, or column's name parts it: the
+   * name is a path (GoogleSQL's dataset of another project, or a field in a
+   * record: `device.category`), each part of which is quoted by itself.
+   * `first` is a regular expression of a first part that holds dots of its
+   * own. Absent, a dot is a letter of a name like any other.
+   */
+  identifierPaths: z.strictObject({ first: z.string().max(200).optional() }).optional(),
   /** `--` starts a comment only before a space. */
   dashCommentNeedsSpace: z.boolean(),
   /** `#` starts a comment. */

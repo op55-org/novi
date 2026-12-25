@@ -500,20 +500,49 @@ const RESERVED = new Set(
     "localtime localtimestamp mod natural not notnull null offset on only or order outer " +
     "over overlaps partition placing primary range rank references returning right row rows " +
     "schema select session_user similar some symmetric system table tablesample then to " +
-    "trailing true union unique update user using values variadic verbose when where window with"
+    "trailing true union unique update user using values variadic verbose when where window with " +
+    "assert_rows_modified at contains cube define enum escape exclude extract following " +
+    "graph_table grouping groups hash if ignore lookup merge new no nulls of preceding proto " +
+    "qualify recursive respect rollup set struct treat unbounded unnest within"
   ).split(" "),
 );
 
+/** The parts of a name that are quoted each by itself: itself alone, unless the syntax reads names as paths. */
+function nameParts(name: string, syntax: NativeSyntax): string[] {
+  const paths = syntax.identifierPaths;
+  if (paths === undefined) return [name];
+  const first =
+    paths.first === undefined ? undefined : new RegExp(`^(?:${paths.first})`).exec(name)?.[0];
+  const parts = first ? [first, ...name.slice(first.length + 1).split(".")] : name.split(".");
+  // An empty part is no name, so the dots are the name's own: quoted whole, it matches nothing.
+  return parts.includes("") ? [name] : parts;
+}
+
+/**
+ * A name in the syntax's first identifier quote, its quotes escaped; a path
+ * part by part (`NativeSyntax.identifierPaths`).
+ */
+export const quotedName = (name: string, syntax: NativeSyntax): string =>
+  nameParts(name, syntax)
+    .map((part) => quotedPart(part, syntax))
+    .join(".");
+
 /**
  * A table's or a column's name as SQL of this syntax writes it: bare when
- * it is a plain lower-case name that no engine reserves, else in the
- * syntax's first identifier quote, its quotes escaped. A bare name of
- * lower-case letters is read as itself by engines that fold unquoted names
- * to lower case and by those that keep or ignore case; an engine that
- * folded them to upper case would need to say so in its syntax.
+ * it is a plain lower-case name that no engine reserves, else quoted as
+ * `quotedName` quotes it, a path part by part. A bare name of lower-case
+ * letters is read as itself by engines that fold unquoted names to lower
+ * case and by those that keep or ignore case; an engine that folded them to
+ * upper case would need to say so in its syntax.
  */
-export function sqlName(name: string, syntax: NativeSyntax): string {
-  if (/^[a-z_][a-z0-9_]*$/.test(name) && !RESERVED.has(name)) return name;
+export const sqlName = (name: string, syntax: NativeSyntax): string =>
+  nameParts(name, syntax)
+    .map((part) =>
+      /^[a-z_][a-z0-9_]*$/.test(part) && !RESERVED.has(part) ? part : quotedPart(part, syntax),
+    )
+    .join(".");
+
+function quotedPart(name: string, syntax: NativeSyntax): string {
   const quote = syntax.identifiers[0] ?? '"';
   if (quote === "[") return `[${name.replaceAll("]", "]]")}]`;
   const escaped = syntax.identifierBackslash
