@@ -14,16 +14,18 @@ import type {
 import { exactRules } from "./exact.ts";
 import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
 import { IssueList } from "./issues.ts";
+import { savedName } from "./names.ts";
 import {
   GONE,
+  linesText,
   noticesOf,
   noticeTexts,
   SHARED,
-  savedName,
   UNFIT,
   writeSettingIssues,
 } from "./notices.ts";
 import { columnPickers, type SettingsPanel } from "./panel.ts";
+import { ownValue } from "./records.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { chartTable, keyRules } from "./table.ts";
@@ -121,7 +123,7 @@ export function drawWith(
   const eras = new Set<string>();
   for (const column of result.columns) {
     if (column.encoding !== "epoch-ms" || column.unit) continue;
-    const first = stats.columns[column.name]?.min;
+    const first = ownValue(stats.columns, column.name)?.min;
     if (typeof first === "number" && first < 0 && zonedParts(first, result.timeZone).year < 1)
       eras.add(column.name);
   }
@@ -199,13 +201,20 @@ export function drawWith(
 }
 
 /**
- * A drawing whose own description ends with what it says of itself: a
- * chart's is its text alternative, and its exports'.
+ * A drawing whose own description says its lines, where their marks do not
+ * say as much, and ends with what it says of itself: a chart's is its text
+ * alternative, and its exports'.
  */
 function described(drawing: Drawing, notices: readonly Notice[]): Drawing {
-  if (drawing.kind !== "chart" || notices.length === 0) return drawing;
+  if (drawing.kind !== "chart") return drawing;
+  const lines = (drawing.lines ?? []).filter((line) => !line.described);
+  if (notices.length === 0 && lines.length === 0) return drawing;
   const own = drawing.options.description;
-  const description = [typeof own === "string" ? own.trim() : "", ...noticeTexts(notices)]
+  const description = [
+    typeof own === "string" ? own.trim() : "",
+    ...linesText(lines),
+    ...noticeTexts(notices),
+  ]
     .filter((text) => text !== "")
     .join(" ");
   return { ...drawing, options: { ...drawing.options, description } };

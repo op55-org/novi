@@ -9,6 +9,7 @@ import {
   type VizColumn,
 } from "./columns.ts";
 import type { Suitability } from "./contracts.ts";
+import { ownValue } from "./records.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
 
 /**
@@ -185,7 +186,7 @@ export function barsAlong(x: VizColumn): string | undefined {
  */
 export function onePerPlace(stats: ResultStats, x: VizColumn): boolean {
   // Statistics made without rows know nothing of the values: as grouped.
-  if (stats.columns[x.name] === undefined) return true;
+  if (ownValue(stats.columns, x.name) === undefined) return true;
   const own = statsOf(stats, x.name);
   const missing = Math.round(own.missing * stats.rowCount);
   const named = family(x) === "string" || family(x) === "boolean";

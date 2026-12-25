@@ -15,6 +15,7 @@ import {
   type VizColumn,
 } from "./columns.ts";
 import type { VizResources } from "./contracts.ts";
+import { ownValue } from "./records.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
 import { comparedBy, covering, holdsValues, onePerPlace } from "./suitability.ts";
 
@@ -480,7 +481,7 @@ function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<
       (filter.values === undefined || holdsValues(state.stats, column, filter.values)) &&
       (filter.groupings === undefined || filter.groupings === groupings) &&
       (filter.rowsPlaced === undefined ||
-        state.stats.columns[column.name] === undefined ||
+        ownValue(state.stats.columns, column.name) === undefined ||
         (filter.rowsPlaced === "pair" && groupings > 1
           ? comparedBy(state.columns, state.stats, column) !== undefined
           : covering(state.columns, state.stats, column, filter.rowsPlaced === "split") ===
@@ -497,7 +498,7 @@ function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<
  * them; as many as any picker asks where the statistics know none.
  */
 function valuesOf(stats: ResultStats, column: VizColumn): number {
-  if (stats.columns[column.name] === undefined) return Number.POSITIVE_INFINITY;
+  if (ownValue(stats.columns, column.name) === undefined) return Number.POSITIVE_INFINITY;
   const { distinct, distinctCapped, missing } = statsOf(stats, column.name);
   if (distinctCapped) return Number.POSITIVE_INFINITY;
   return distinct + (missing > 0 ? 1 : 0);

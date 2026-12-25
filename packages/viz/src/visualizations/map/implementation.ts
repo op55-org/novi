@@ -34,6 +34,7 @@ import type {
   VisualizationImplementation,
 } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
+import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -213,8 +214,8 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     const name = columnNamed(result.columns, settings.name);
 
     const keys = color ? categoryValues(table, color.name) : [];
-    const overrides: Record<string, string> = {};
-    const titles: Record<string, string> = {};
+    const overrides = recordByName<string>();
+    const titles = recordByName<string>();
     for (const key of keys) {
       const own = settings.seriesSettings[key];
       if (own?.color) overrides[key] = own.color;

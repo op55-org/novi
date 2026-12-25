@@ -14,6 +14,7 @@ import { columnNamed, family, type VizColumn } from "../columns.ts";
 import type { BuildInput, Drawing, VizContext } from "../contracts.ts";
 import { formatOf, missingText, timeFormat, valueWriter } from "../fields.ts";
 import { IssueList } from "../issues.ts";
+import { ownValue, recordByName } from "../records.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
@@ -116,7 +117,7 @@ export function valueAxisFormat(
   const chosen = measures.some(
     (column) =>
       (column.display !== undefined && column.display.format !== undefined) ||
-      settingsColumns[column.name]?.display?.format !== undefined,
+      ownValue(settingsColumns, column.name)?.display?.format !== undefined,
   );
   if (chosen) return undefined;
   if (measures.some((column) => column.semanticType === "percentage")) return undefined;
@@ -537,7 +538,7 @@ export function withNames(
   column: VizColumn,
 ): { table: HercegTable; fields: FieldRule[]; titles: Record<string, string> } {
   if (source.kind(column.name) === "category") {
-    return { table: source, fields: [...input.fields], titles: {} };
+    return { table: source, fields: [...input.fields], titles: recordByName() };
   }
   const values = source.numbers(column.name);
   const write = valueWriter(input.fields, column, {
@@ -546,7 +547,7 @@ export function withNames(
   });
   const dictionary: string[] = [];
   const index = new Map<string, number>();
-  const titles: Record<string, string> = {};
+  const titles = recordByName<string>();
   const codes = new Int32Array(source.length);
   let empty = false;
   for (let row = 0; row < source.length; row++) {
@@ -571,7 +572,7 @@ export function withNames(
     dictionary.push(EMPTY);
     for (let row = 0; row < codes.length; row++) if (codes[row] === -2) codes[row] = code;
   }
-  const columns: Record<string, ColumnInput> = {};
+  const columns = recordByName<ColumnInput>();
   for (const { name } of input.result.columns) {
     if (name === column.name) {
       columns[name] = encodedCategory(codes, dictionary);

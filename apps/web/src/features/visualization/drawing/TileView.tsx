@@ -8,6 +8,7 @@ import { t } from "../../../i18n/index.ts";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf } from "./anchor.ts";
 import { clickEvent, takenValues } from "./clicks.ts";
+import { DrawBoundary } from "./DrawBoundary.tsx";
 
 export interface TileViewProps {
   drawing: TileDrawing;
@@ -162,18 +163,26 @@ function Trend({ tile }: { tile: TrendTile }) {
   );
 }
 
-/** The line of every period: a picture of what the numbers above say, so kept from the keyboard and screen readers. */
+/**
+ * The line of every period: a picture of what the numbers above say, so
+ * kept from the keyboard and screen readers. One that cannot be drawn
+ * leaves those numbers standing.
+ */
 function Sparkline({ options }: { options: NonNullable<TrendTile["sparkline"]> }) {
   const { marks, ...rest } = options;
   return (
     <div className="viz-tile__sparkline" inert aria-hidden>
-      <Chart
-        {...rest}
-        marks={marks}
-        tooltip={false}
-        style={{ width: "100%", height: "100%" }}
-        errorMode="inline"
-      />
+      <DrawBoundary guarding={options} part>
+        {() => (
+          <Chart
+            {...rest}
+            marks={marks}
+            tooltip={false}
+            style={{ width: "100%", height: "100%" }}
+            errorMode="throw"
+          />
+        )}
+      </DrawBoundary>
     </div>
   );
 }

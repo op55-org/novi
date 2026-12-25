@@ -44,7 +44,9 @@ const registry = createVisualizationRegistry([...builtinVisualizations(), dotPlo
 ```
 
 The web app takes its registry from `VisualizationRegistryProvider` at its
-root (`apps/web/src/app/App.tsx`).
+root (`apps/web/src/app/create.tsx`). Beside it `SignedInProvider` says that
+whoever is looking is signed in: under a root that does not say so, a
+drawing that fails says nothing of what it threw.
 
 ### The definition
 
@@ -195,7 +197,7 @@ const panel: SettingsPanel = {
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
 | `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `coarsest` (times grouped by that unit or a finer one, and single times), `minValues` (a grouping of at least that many values), `values` (one of exactly that many), `groupings` (only over results of that many groupings), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split, or a row for each of another grouping's two values, `"pair"`), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
-| `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. |
+| `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. `resolve` reads it with `reader.member` (below). |
 | `color` | A hex color, or nothing for the automatic one, which is the palette's first unless `automatic` says another. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
@@ -238,6 +240,42 @@ offers to choose again. Where it was one of a list that keeps the rest
 (`columnList` with a minimum of 0), it is `dropped`. `readCommon` reads the
 title, description, and per-column settings every visualization has.
 
+**A choice among the columns another picker holds** is a `member`
+control and one call in `resolve`. A goal, for one of a chart's measures:
+
+<!-- held by packages/viz/src/settings.ts -->
+```ts
+{
+  kind: "member" as const,
+  key: "goalFor",
+  label: "Goal for",
+  of: measures,
+  visibleWhen: { key: "goal", set: true as const },
+},
+```
+
+<!-- held by packages/viz/src/settings.ts -->
+```ts
+const goalFor = reader.member("goalFor", measures, goal !== null, {
+  message: "The goal was set for {column}; it is drawn for {instead}.",
+  title,
+});
+```
+
+| Argument | Is |
+| --- | --- |
+| `key` | The control's key. |
+| `names` | The columns the picker resolved to, in its order (its `of` in the control is that picker's key). |
+| `used` | Whether the chart reads the choice as the other settings stand: here, only with a goal set. A stored column the picker does not hold is said only where this is true, since nothing is then read for another column. |
+| `says` | Optional: what is said of it. `message` is in English, with the stored column as `{column}` and the one read as `{instead}`; `title(column)` is what the chart calls a column, so the notice and the chart use one name. Left out, the panel's own words say the column can no longer be used there. |
+
+It returns the stored column while the picker holds it, else the first,
+or null where the picker holds none. What is stored stays stored, so the
+choice holds again once the picker holds its column. Name measures to
+people with `measureNames`, which tells those of one name apart in the
+chart's order; the notice numbers what the picker holds first, as the
+chart does, and then the result's others.
+
 **`build(input)`** returns a drawing from the result, its Herceg table
 (`input.table`, made once per run), the field rules (`input.fields`, for
 formats), the statistics, the resolved settings, and the context (size,
@@ -247,6 +285,10 @@ way; the app shows that as the visualization not fitting. Every Herceg
 mark of a chart has an `id`: one drawn of the result's rows is in `marks`
 with its table; any other (a goal line, values written on marks, a
 donut's total) is named in `annotations`, since it stands for no row.
+One that says something of the whole chart (a goal) also gives its words
+in `lines`, and is left out of both where the chart cannot show it: the
+description, the keyboard's reading, a picture, and a report say what
+`lines` holds and nothing else.
 
 **`variations(columns, stats)`** (optional) lists settings worth drawing
 a result with besides the panel's choices and toggles, which the
@@ -291,6 +333,10 @@ the input:
   between two periods, a value against a goal.
 - No mark covers another: rows that would share a place are refused
   with the reason `covering` gives, or stacked where they add up.
+- A column, a series, or an axis can have any name, one every object
+  answers to (`constructor`, `__proto__`) included. Make a record of what
+  each is given with `recordByName()`, and read one from elsewhere with
+  `ownValue(record, name)`.
 - Words the drawing writes itself go through `wordsOf(input.context)`,
   keyed by their English text; one that counts takes `count` and needs
   its English plural forms in the app's catalog (`VIZ_MESSAGES` are the
@@ -358,6 +404,7 @@ const rankedRenderer: ElementRenderer<RankedSettings> = {
 | `mount(element, input)` | Draw into `element`: empty, positioned, the size of the drawing. Return the view. |
 | `view.update(input)` | Draw again: the settings, result, size, or colors changed. The page keeps the view while the renderer object is the same, so return the same renderer from every `build`. |
 | `view.destroy()` | Take out what was drawn, with listeners and timers. |
+| What either throws | Takes the drawing's place, with its message for people signed in and none of it for a visitor of a published page. |
 | `toSVG(input)` | Optional: a standalone SVG document for pictures and exports, with text written through `escapeText` and nothing that runs or loads (a picture holding a script, an event attribute, HTML, or a link elsewhere is refused). Without it, `drawsAsPicture` is false: the page offers no picture of it, and exports say it is drawn in a page only. |
 | `input` | `result`, the resolved `settings`, `width` and `height`, `colors` (text, muted, faint, line, background, accent, the series palette, and the font: the page's variables, which follow light and dark mode), `timeZone`, `locale`, and `onClick` where the page takes clicks. |
 
@@ -616,7 +663,7 @@ For all that, a definition declares:
 
 | Declare | So the suite can |
 | --- | --- |
-| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations` | Read what each mark draws, and of which rows; any other mark fails |
+| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations`, and the words of those across the chart in `lines` | Read what each mark draws, and of which rows; any other mark fails, and any words on the chart that are not a value, a name, or a line's |
 | Rows left out, in `issues` (`IssueList`) | Count them, and find them in the description, the export, and the picture |
 | `truncated` from the result | See a result cut short said |
 | Column pickers in `panel`, with what each `owns` | Move each, save each chosen column with a title and each series with a name, then take the column away |
