@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promi
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { DataDirectoryError, openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 
@@ -84,6 +84,24 @@ function startHolder(dir: string, options: Record<string, unknown> = FAST): Hold
   const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
   return { child, output: () => text, outcome, exited };
 }
+
+/**
+ * Counts, from now on, how often this process looks again at a lock it
+ * watches, until what it returns is asked. Looks are `pollMs` apart at the
+ * least, so on any machine one watch has at most as many as fit in it, and
+ * a lock watched twice over has more.
+ */
+function looksAt(times: { watchMs: number; pollMs: number }): () => number {
+  const timers = vi.spyOn(globalThis, "setTimeout");
+  return () => {
+    const looks = timers.mock.calls.filter(([, ms]) => ms === times.pollMs).length;
+    timers.mockRestore();
+    return looks;
+  };
+}
+/** The most looks one watch has, with room for a timer that fires a little early. */
+const oneWatch = (times: { watchMs: number; pollMs: number }) =>
+  Math.ceil((1.25 * times.watchMs) / times.pollMs);
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -181,10 +199,12 @@ describe("the data directory's lock", () => {
     const dir = await temp();
     const holder = startHolder(dir, { ...LIVE, pid: process.pid, host: hostname() });
     expect(await holder.outcome).toBe("HELD");
+    const looks = looksAt(LIVE);
     const refusal = await openDataDirectory(dir, KEY, memoryLogger(), LIVE).then(
       () => null,
       (error: unknown) => error,
     );
+    expect(looks()).toBeLessThanOrEqual(oneWatch(LIVE));
     expect(refusal).toBeInstanceOf(DataDirectoryError);
     const message = (refusal as Error).message;
     // It names the lock file, who wrote it, and when it last changed; it never offers another directory.
@@ -204,8 +224,10 @@ describe("the data directory's lock", () => {
     await abandonedLock(dir, "novi.lock.3", other.pid as number);
     const logs = memoryLogger();
     const started = performance.now();
+    const looks = looksAt(FAST);
     const directory = await openDataDirectory(dir, KEY, logs, FAST);
     expect(performance.now() - started).toBeGreaterThanOrEqual(FAST.watchMs);
+    expect(looks()).toBeLessThanOrEqual(oneWatch(FAST));
     expect(await locks(dir)).toEqual(["novi.lock.4"]);
     expect(logs.lines.map((line) => line.msg)).toContain(
       "Taking over a lock on the data directory that stopped changing.",
@@ -236,6 +258,7 @@ describe("the data directory's lock", () => {
     await abandonedLock(dir, "novi.lock.2", 999_999_999);
     const realNow = Date.now;
     const started = performance.now();
+    const looks = looksAt(FAST);
     let directory: Awaited<ReturnType<typeof openDataDirectory>>;
     try {
       let step = 0;
@@ -247,6 +270,7 @@ describe("the data directory's lock", () => {
     }
     // On that clock it would never be stale: each look sets it back a minute.
     expect(performance.now() - started).toBeGreaterThanOrEqual(FAST.watchMs);
+    expect(looks()).toBeLessThanOrEqual(oneWatch(FAST));
     await directory.release();
   });
 
@@ -291,7 +315,9 @@ describe("the data directory's lock", () => {
     const times = { ...FAST, watchMs: 3_600_000 };
     const first = await openDataDirectory(dir, KEY, memoryLogger(), times);
     await first.release();
+    const looks = looksAt(times);
     const second = await openDataDirectory(dir, KEY, memoryLogger(), times);
+    expect(looks()).toBe(0);
     await second.release();
   });
 

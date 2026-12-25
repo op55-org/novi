@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { runRoutes } from "@novi/core";
 import { type Dialect, postgres } from "@novi/sql";
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Database, rowsOf } from "../src/db/database.ts";
 import { type CachedResult, type EntryMeta, expiryOf } from "../src/pipeline/cache.ts";
 import { DatabaseResultStore, TIDY_EVERY_MS, tidyStoredResults } from "../src/pipeline/store.ts";
@@ -342,14 +342,20 @@ describe("the shared result store", () => {
         )[0]?.n,
       );
     let most = 0;
-    let entry = 0;
-    // Thirty of them: three times the bound.
-    for (; entry < 30; entry++) {
-      const text = noise(30 * 1024);
-      expect(await store.write(`many-${entry}`, resultOf(text), await metaOf(on))).not.toBeNull();
-      most = Math.max(most, await stored());
+    // Thirty of them: three times the bound. The clock is held, so the interval never comes round
+    // and only what was written asks for a tidy: a timer due at once, let go after each write.
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    try {
+      for (let entry = 0; entry < 30; entry++) {
+        const text = noise(30 * 1024);
+        expect(await store.write(`many-${entry}`, resultOf(text), await metaOf(on))).not.toBeNull();
+        most = Math.max(most, await stored());
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      await store.stop();
+    } finally {
+      vi.useRealTimers();
     }
-    await store.stop();
     // At most the bound, a quarter of it written since a tidy began, and one entry more.
     expect(most).toBeLessThanOrEqual(maxBytes + maxBytes / 4 + maxBytes / 8);
     expect(await stored()).toBeLessThanOrEqual(maxBytes + maxBytes / 4 + maxBytes / 8);
