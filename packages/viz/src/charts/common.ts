@@ -101,6 +101,14 @@ export function baseOptions(
   return options;
 }
 
+/** Whether someone chose how a column's values are written: in the data model, or in the chart's settings. */
+export const isFormatChosen = (
+  column: VizColumn,
+  settingsColumns: Readonly<Record<string, { display?: Record<string, unknown> | undefined }>>,
+): boolean =>
+  column.display?.format !== undefined ||
+  ownValue(settingsColumns, column.name)?.display?.format !== undefined;
+
 /**
  * The format a value axis writes ticks in: the measures' own where a
  * person or the field's metadata chose one, else large numbers short
@@ -114,12 +122,7 @@ export function valueAxisFormat(
   stats: ResultStats,
   extent?: readonly [number, number],
 ): Format | undefined {
-  const chosen = measures.some(
-    (column) =>
-      (column.display !== undefined && column.display.format !== undefined) ||
-      ownValue(settingsColumns, column.name)?.display?.format !== undefined,
-  );
-  if (chosen) return undefined;
+  if (measures.some((column) => isFormatChosen(column, settingsColumns))) return undefined;
   if (measures.some((column) => column.semanticType === "percentage")) return undefined;
   let largest = 0;
   if (extent !== undefined) largest = Math.max(Math.abs(extent[0]), Math.abs(extent[1]));

@@ -144,16 +144,17 @@ describe("bins of digits", () => {
 
 describe("quartiles of digits", () => {
   it("are the values a quarter, half, and three quarters of the way, to the last digit", () => {
-    expect(quartilesOf([])).toBeUndefined();
-    expect(quartilesOf(["7"])).toEqual(["7", "7", "7"]);
-    expect(quartilesOf(["44", "60"])).toEqual(["48", "52", "56"]);
-    expect(quartilesOf(["1", "2", "3", "4"])).toEqual(["1.75", "2.5", "3.25"]);
-    expect(quartilesOf(["9007199254740992", "9007199254740993"])).toEqual([
+    const quartiles = (...sorted: string[]) =>
+      quartilesOf(sorted.length, (rank) => sorted[rank] ?? "none");
+    expect(quartiles("7")).toEqual(["7", "7", "7"]);
+    expect(quartiles("44", "60")).toEqual(["48", "52", "56"]);
+    expect(quartiles("1", "2", "3", "4")).toEqual(["1.75", "2.5", "3.25"]);
+    expect(quartiles("9007199254740992", "9007199254740993")).toEqual([
       "9007199254740992.25",
       "9007199254740992.5",
       "9007199254740992.75",
     ]);
-    expect(quartilesOf(["-0.1", "0.2", "0.25"])).toEqual(["0.05", "0.2", "0.225"]);
+    expect(quartiles("-0.1", "0.2", "0.25")).toEqual(["0.05", "0.2", "0.225"]);
   });
 
   it("are a double's own quartiles where doubles hold them", () => {
@@ -166,9 +167,9 @@ describe("quartiles of digits", () => {
         const below = values[Math.floor(place)] ?? 0;
         return below + (place % 1) * ((values[Math.ceil(place)] ?? 0) - below);
       };
-      const found = quartilesOf(values.map((value) => digitsOf(value) ?? ""));
+      const found = quartilesOf(count, (rank) => digitsOf(values[rank]) ?? "none");
       [0.25, 0.5, 0.75].forEach((share, index) => {
-        expect(Number(found?.[index])).toBeCloseTo(at(share), 8);
+        expect(Number(found[index])).toBeCloseTo(at(share), 8);
       });
     }
   });

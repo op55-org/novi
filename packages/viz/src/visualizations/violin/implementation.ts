@@ -7,7 +7,13 @@ import {
   valueAxisFormat,
   wholeTicks,
 } from "../../charts/common.ts";
-import { isSpreadGroup, isSpreadValue, spreadGroup, spreadValue } from "../../charts/spread.ts";
+import {
+  isSpreadGroup,
+  isSpreadValue,
+  quartileRules,
+  spreadGroup,
+  spreadValue,
+} from "../../charts/spread.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
 import {
@@ -132,7 +138,7 @@ export const implementation: VisualizationImplementation<ViolinSettings> = {
     const yFormat = valueAxisFormat([y], settings.columns, stats);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: input.fields,
+      fields: [...input.fields, ...quartileRules(input, { group: x, value: y }, rows, issues)],
       marks: [
         // One violin a category, in the accent: the axis names each.
         violin(rows, {

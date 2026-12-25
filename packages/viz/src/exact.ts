@@ -235,16 +235,17 @@ export function difference(a: string, b: string): string {
 }
 
 /**
- * The first quartile, the median, and the third of canonical numbers in
- * their order: where a quarter of the way falls between two of them, as far
- * between their values (the usual rule, and Herceg's). Undefined for none.
+ * The first quartile, the median, and the third of `count` numbers, `of`
+ * giving the canonical digits of each by its rank from the least, 0: where
+ * a quarter of the way falls between two of them, as far between their
+ * values (the usual rule, and Herceg's). At least one number.
  */
-export function quartilesOf(sorted: readonly string[]): [string, string, string] | undefined {
-  if (sorted.length === 0) return undefined;
+export function quartilesOf(count: number, of: (rank: number) => string): [string, string, string] {
   const at = (quarter: number): string => {
-    const steps = (sorted.length - 1) * quarter;
-    const below = sorted[Math.floor(steps / 4)] ?? "0";
-    const over = sorted[Math.floor(steps / 4) + 1] ?? below;
+    const steps = (count - 1) * quarter;
+    const rank = Math.floor(steps / 4);
+    const below = of(rank);
+    const over = rank + 1 < count ? of(rank + 1) : below;
     const past = steps % 4;
     // A quarter of a number is it times 25 with the point moved two places.
     const four = sumDigits([

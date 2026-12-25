@@ -15,6 +15,7 @@ import { MOST_VIOLINS } from "../../src/visualizations/violin/implementation.ts"
 import { describeVisualization, GONE } from "../conformance.ts";
 import { axisMap, readDrawing } from "../drawn.ts";
 import { draw, itemClick, registry } from "../helpers.ts";
+import { reported } from "../omissions.ts";
 
 describeVisualization(violin, {
   fits: () => fixtures.rawOrders(200),
@@ -185,9 +186,67 @@ describe("a violin's shape", () => {
     );
   });
 
+  it("writes what lies between two whole numbers as that, unless someone chose how they are written", async () => {
+    const result = amounts(
+      [4, 5, 7, 8].map((value) => ["A", value]),
+      { baseType: "integer" },
+    );
+    expect(outlines((await chart(result)).drawing).get("A")?.title).toBe(
+      "A\nAmount: median 6, quartiles 4.75 to 7.25, values from 4 to 8, 4 values",
+    );
+    const chosen = { amount: { display: { format: { maximumFractionDigits: 0 } } } };
+    expect(outlines((await chart(result, { columns: chosen })).drawing).get("A")?.title).toBe(
+      "A\nAmount: median 6, quartiles 5 to 7, values from 4 to 8, 4 values",
+    );
+  });
+
   it("draws no amounts past those the rows have: no violin of amounts above zero reaches below it", async () => {
     const { drawing } = await chart(teams({ A: 40 }));
     expect(drawing.options.marks[0]?.spec).toMatchObject({ cut: 0 });
+  });
+});
+
+describe("a violin of whole numbers past what a double holds", () => {
+  const BIG = 2n ** 53n;
+  const large = (rows: readonly (readonly [string, bigint])[]) =>
+    fixtures.makeResult(
+      [
+        { name: "team", displayName: "Team", baseType: "string", kind: "raw" },
+        {
+          name: "large",
+          displayName: "Large",
+          baseType: "integer",
+          kind: "raw",
+          role: "measure",
+          encoding: "string",
+        },
+      ],
+      rows.map(([team, value]) => [team, value.toString()]),
+    );
+
+  it("says its median and quartiles to the last digit", async () => {
+    const { drawn, drawing } = await chart(
+      large([1n, 101n, 204n, 311n].map((more) => ["A", BIG + more])),
+    );
+    // In order …993, …1093, …1196, …1303: a quarter, half, and three quarters between them.
+    expect(reported(drawing, SIZE).titles?.[0]).toBe(
+      "A\nLarge: median 9,007,199,254,741,144.5, quartiles 9,007,199,254,741,068 to 9,007,199,254,741,222.75, values from 9,007,199,254,740,993 to 9,007,199,254,741,303, 4 values",
+    );
+    expect(noticeTexts(drawn.notices)).toEqual([]);
+  });
+
+  it("says so, with the exact ones, where a value of its rows stands at a quartile's double", async () => {
+    const { drawn } = await chart(
+      large([
+        ["A", BIG],
+        ["A", BIG + 1n],
+        ["B", BIG + 40n],
+        ["B", BIG + 40n],
+      ]),
+    );
+    expect(noticeTexts(drawn.notices)).toEqual([
+      "Some Large labels and totals are approximate. From the original values: A: median 9,007,199,254,740,992.5, quartiles 9,007,199,254,740,992.25 to 9,007,199,254,740,992.75.",
+    ]);
   });
 });
 
