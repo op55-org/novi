@@ -28,6 +28,7 @@
 .question-page__titles {
   display: grid;
   flex: 1 1 320px;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   min-width: 0;
 }
