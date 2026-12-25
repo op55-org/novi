@@ -5357,7 +5357,10 @@ says how.
   writes a value the same way on an axis, in a tooltip, in a legend, and in
   a table cell. A date or timestamp column with a value before year 1 in
   the report zone shows the era by default. A time grouping keeps its
-  unit's format, and an explicit field format takes precedence.
+  unit's format, and an explicit field format takes precedence. A column of
+  whole numbers is written with no places after the point by default; where
+  the result holds a fraction in it, as a decimal column is. A key's default
+  stays.
 - **Novi shortens only large numbers, and never so a number says
   something else** (`single.ts`). A tile writes a value of a thousand or
   more short where the card is narrow ("12.3M"); a smaller one in full, to
