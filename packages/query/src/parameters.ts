@@ -207,7 +207,7 @@ export interface AppliedParameters {
  * | In `values` | Means |
  * | --- | --- |
  * | absent | The parameter's default; with none, no filter (a tag falls back on its own default). |
- * | `null`, empty text, or an empty list | Cleared: no filter, even when there is a default. |
+ * | `null`, blank text, or a list of nothing else | Cleared: no filter, even when there is a default. |
  * | a value | That value. |
  *
  * A required parameter left without a value, and a wiring to a step,
@@ -316,11 +316,15 @@ const problem = (path: string, message: string): Diagnostic => ({
   severity: "error",
 });
 
-/** Whether a value counts as given: null, empty text, and an empty list do not. */
+/**
+ * Whether a value counts as given: null, blank text, and a list of nothing
+ * else do not. A condition leaves blanks out, so a list of them would pass
+ * for the value a required filter needs and then filter nothing.
+ */
 export function hasValue(value: ParameterValue | undefined): boolean {
   if (value === null || value === undefined) return false;
   if (typeof value === "string") return value.trim() !== "";
-  if (Array.isArray(value)) return value.length > 0;
+  if (Array.isArray(value)) return value.some((item) => hasValue(item));
   return true;
 }
 
@@ -394,7 +398,6 @@ export function parameterFilter(
   if (value === undefined || value === null || !hasValue(value)) return null;
   const { type } = parameter;
   const given = Array.isArray(value) ? value.filter((item) => hasValue(item)) : [value];
-  if (given.length === 0) return null;
   if (type === "date-range") return rangeFilter(parameter, column, value);
   const operator = parameterOperator(parameter);
   const count = parameterCount(parameter);

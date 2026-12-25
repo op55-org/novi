@@ -644,6 +644,11 @@ describe("a published copy", () => {
     expect(
       await answer(guest, link, publicationId, cardId, { area: "APAC", areas: ["APAC", "AMER"] }),
     ).toMatchObject({ rowCount: typeof opened === "string" ? opened : opened.rowCount });
+    // A filter that needs a value is not opened by none, nor by a list of blanks.
+    for (const area of [null, [""], ["", " "]])
+      expect(await answer(guest, link, publicationId, cardId, { area })).toBe(
+        "This question cannot be shown.",
+      );
   });
 
   describe("a number filter's saved exclusions", () => {

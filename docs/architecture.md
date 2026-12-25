@@ -1040,7 +1040,7 @@ registry refuses a declaration its engine cannot keep. A language the
 engine does not take is refused.
 
 A tag whose name is absent from the values takes its default; one given as
-missing (null, empty text, an empty list) has no value, so its clause or
+missing (null, blank text, a list of nothing else) has no value, so its clause or
 field filter is dropped even when it has a default. A `required` tag
 without a value is refused, naming it. A save refuses a default no run
 could use, at the tag (`tagIssue`: a word for a number, a number neither
@@ -1297,7 +1297,7 @@ Values are sent by parameter id:
 | In the values | Means |
 | --- | --- |
 | absent | The parameter's default; with none, no filter (a native tag falls back on its own default). |
-| `null`, empty text, or an empty list | Cleared: no filter, even when there is a default. |
+| `null`, blank text, or a list of nothing else | Cleared: no filter, even when there is a default. |
 | a value | That value. A number whose digits a double would change stays exact. |
 
 A run is refused, never answered unfiltered, when a `required` parameter

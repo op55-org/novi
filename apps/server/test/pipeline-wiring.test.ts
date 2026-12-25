@@ -415,13 +415,16 @@ describe("a filter that needs a value", () => {
         { id: other, questionId: world.ids.questions.plainOrders, wiring: [] },
       ],
     );
-    const events = await runCards(id, [wired, other]);
-    expect(cardOutcome(events, wired)).toMatchObject({
-      code: "invalid-request",
-      message: "Status needs a value.",
-      details: { parameterId: "status" },
-    });
-    expect(cardOutcome(events, other)).toBe("ok");
+    // Blanks are no value either, one by itself or a list of them.
+    for (const values of [{}, { status: null }, { status: " " }, { status: ["", " "] }]) {
+      const events = await runCards(id, [wired, other], values);
+      expect(cardOutcome(events, wired), JSON.stringify(values)).toMatchObject({
+        code: "invalid-request",
+        message: "Status needs a value.",
+        details: { parameterId: "status" },
+      });
+      expect(cardOutcome(events, other)).toBe("ok");
+    }
     expect(cardOutcome(await runCards(id, [wired], { status: "Shipped" }), wired)).toBe("ok");
   });
 
@@ -438,16 +441,18 @@ describe("a filter that needs a value", () => {
       "Orders of a required status",
       world.native("SELECT count(*) AS n FROM orders WHERE {{status}}", [tag]),
     );
-    expect(
-      await runError(world.clients.analyst, runRoutes.question, {
-        params: { id: question },
-        body: {},
-      }),
-    ).toMatchObject({
-      code: "invalid-request",
-      message: "Status needs a value.",
-      details: { tag: "status" },
-    });
+    for (const body of [{}, { parameters: { status: [""] } }]) {
+      expect(
+        await runError(world.clients.analyst, runRoutes.question, {
+          params: { id: question },
+          body,
+        }),
+      ).toMatchObject({
+        code: "invalid-request",
+        message: "Status needs a value.",
+        details: { tag: "status" },
+      });
+    }
     // Wired to a dashboard filter, the refusal names the filter too.
     const cardId = newId();
     const { id } = await saveDashboard(
