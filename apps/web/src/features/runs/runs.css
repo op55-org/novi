@@ -19,7 +19,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* What is said of files a limit cut, under the answer they were downloaded from. */
+/* What is said of files a limit cut or that broke, under the answer they were downloaded from. */
 .run-downloads {
   flex: none;
   color: var(--ink);

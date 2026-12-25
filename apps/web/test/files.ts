@@ -3,6 +3,7 @@ import {
   type DownloadCut,
   type DownloadOutcome,
   downloadOutcomeSchema,
+  type ErrorCode,
   newId,
 } from "@novi/core";
 import { type Answer, ok, refuse } from "./wire.ts";
@@ -18,14 +19,20 @@ type Person = { user: { id: string } } | null;
 /**
  * The files a fake server writes, ending as the server's do: at the row
  * limit, or another the test names, with a valid file of the first rows
- * that says nothing of it; and how each ended, told by the id its response
- * named, from its last byte on, to whoever downloaded it.
+ * that says nothing of it; or broken before their end. How each ended is
+ * told by the id its response named, once it has ended or broken, to
+ * whoever downloaded it.
  */
 export class FakeFiles {
   /** The most rows a file holds, as the server's settings say. */
   limit = 1_000_000;
   /** Set to end files at another limit than the row limit: after how many rows, and which. */
   endsAt: { rows: number; cut: DownloadCut } | null = null;
+  /**
+   * Set to break files after so many rows, and the code their downloads
+   * failed with: null for a server that was killed, which recorded none.
+   */
+  breaksAt: { rows: number; code: ErrorCode | null } | null = null;
   /** The rows of an answer, where the fake keeps none of its own. */
   rows: readonly string[] = ["1"];
   readonly #gate: Held;
@@ -44,7 +51,7 @@ export class FakeFiles {
     [head = "", ...rows]: readonly string[] = ["id", ...this.rows],
   ): Response {
     const id = newId();
-    const { limit, endsAt } = this;
+    const { limit, endsAt, breaksAt } = this;
     const most = Math.min(limit, endsAt?.rows ?? limit);
     const kept = rows.slice(0, most);
     const outcome: DownloadOutcome =
@@ -68,8 +75,16 @@ export class FakeFiles {
           controller.error(error);
           return;
         }
-        for (const row of kept) controller.enqueue(encoder.encode(`\r\n${row}`));
-        // As the server: how it ended is kept before its end is sent.
+        for (const row of kept.slice(0, breaksAt?.rows)) {
+          controller.enqueue(encoder.encode(`\r\n${row}`));
+        }
+        // As the server: how it ended is kept before it ends or breaks.
+        if (breaksAt !== null) {
+          const { rows, code } = breaksAt;
+          if (code !== null) end({ state: "failed", rows, code });
+          controller.error(new TypeError("network error"));
+          return;
+        }
         end(outcome);
         controller.close();
       },

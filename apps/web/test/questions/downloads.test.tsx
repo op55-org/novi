@@ -1,4 +1,4 @@
-import type { StructuredQuery } from "@novi/core";
+import { DOWNLOAD_ID_HEADER, type StructuredQuery } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +6,7 @@ import { endRequests } from "../../src/api/index.ts";
 import { downloadRun } from "../../src/features/runs/download.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { refuse } from "../wire.ts";
+import { ok, refuse } from "../wire.ts";
 import { openLimit, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
@@ -265,7 +265,7 @@ describe("a file a limit cut", () => {
   it("is not taken for whole where how it ended cannot be learned", async () => {
     const api = short();
     api.wire.failWhile("GET", OUTCOMES, () =>
-      refuse(503, "unavailable", "Novi's database cannot be reached."),
+      refuse(404, "not-found", "There is no such download of yours, or it has not ended."),
     );
     openQuestion(api, `/question/${ID}`);
     await screen.findByText("42");
@@ -275,6 +275,80 @@ describe("a file a limit cut", () => {
         "Novi could not check whether “Order count.csv” has every row. Download it again to find out.",
       ]),
     );
+  });
+
+  it("is incomplete where it broke: nothing is saved, and why is said by what the server says", async () => {
+    const api = shop();
+    api.files.rows = ["1", "2", "3"];
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText("42");
+    const user = userEvent.setup();
+    const broken = "“Order count.csv” is incomplete and was not saved.";
+    for (const [code, why] of [
+      [
+        "query-timeout",
+        "Its download reached the time limit after 2 rows. Narrow it with a filter, or ask an administrator to raise the limit.",
+      ],
+      ["query-cancelled", "Its download was stopped after 2 rows. Download it again."],
+      [
+        "datasource-unavailable",
+        "Its data source stopped answering after 2 rows. Download it again. If that fails too, ask an administrator to check the data source.",
+      ],
+      [
+        "query-failed",
+        "Its data source stopped with an error after 2 rows. Download it again, or narrow it with a filter.",
+      ],
+      [
+        "internal",
+        "Its download failed after 2 rows. Download it again. If that fails too, tell an administrator.",
+      ],
+      // A server that was killed says nothing of it: all that is known is that the answer stopped.
+      [null, "The connection to Novi closed before its end. Download it again."],
+    ] as const) {
+      api.files.breaksAt = { rows: 2, code };
+      await start(user, "CSV");
+      await waitFor(() => expect(said()).toEqual([`${broken} ${why}`]));
+    }
+    expect(saved()).toBe(0);
+    // The server was reached each time: the page never says otherwise.
+    expect(screen.queryByText(/could not be reached/)).toBeNull();
+    expect(document.querySelector(".ui-toast")).toBeNull();
+  });
+
+  it("is incomplete where the server says so, though it reached the page as a whole one", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText("42");
+    // Something between the two ended the broken answer as a finished one.
+    api.wire.interrupt("GET", OUTCOMES, () =>
+      ok({ state: "failed", rows: 2, code: "query-timeout" }),
+    );
+    await start(userEvent.setup(), "CSV");
+    await waitFor(() =>
+      expect(said()).toEqual([
+        "“Order count.csv” is incomplete. Its download reached the time limit after 2 rows. Narrow it with a filter, or ask an administrator to raise the limit.",
+      ]),
+    );
+    expect(saved()).toBe(1);
+  });
+
+  it("is told of in a toast where it broke after its page was left", async () => {
+    const api = shop();
+    api.questions.set(OTHER, savedQuestion(OTHER, "Every order", ordersQuery()));
+    api.files.breaksAt = { rows: 1, code: "query-timeout" };
+    api.filesGate.close();
+    const { router } = openQuestion(api, `/question/${ID}`);
+    await screen.findByText("42");
+    await start(userEvent.setup(), "CSV");
+    await waitFor(() => expect(api.downloads).toHaveLength(1));
+    void router.navigate({ to: "/question/$id", params: { id: OTHER }, search: { q: undefined } });
+    await waitFor(() => expect(api.runs.at(-1)?.questionId).toBe(OTHER));
+    api.filesGate.release();
+    const toast = await screen.findByText(
+      "“Order count.csv” is incomplete and was not saved. Its download reached the time limit after 1 row.",
+    );
+    expect(toast.closest(".ui-toast")).not.toBeNull();
+    expect(saved()).toBe(0);
   });
 
   it("is told to nobody once the session it was downloaded in has ended", async () => {
@@ -397,5 +471,71 @@ describe("a download whose session ends before the file comes", () => {
     } finally {
       clicked.mockRestore();
     }
+  });
+});
+
+describe("asking how a download ended", () => {
+  const DOWNLOAD = "0193b000-0000-7000-8000-00000000d002";
+  const file = () =>
+    new Response("id\r\n1", {
+      headers: { "Content-Type": "text/csv", [DOWNLOAD_ID_HEADER]: DOWNLOAD },
+    });
+  const answered = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  /** The server restarting: its listener is gone, then it is up and not ready. */
+  const restarting = [
+    () => Promise.reject(new TypeError("Failed to fetch")),
+    () =>
+      Promise.resolve(
+        answered(503, { error: { code: "unavailable", message: "Novi is starting." } }),
+      ),
+  ];
+
+  /** Downloads against `outcomes`, one for each asking, the last for all that follow. */
+  function asking(outcomes: (() => Promise<Response>)[]) {
+    let asked = 0;
+    const fetch = vi.fn((input: RequestInfo | URL) =>
+      String(input).endsWith("/download")
+        ? Promise.resolve(file())
+        : (outcomes[Math.min(asked++, outcomes.length - 1)]?.() ?? Promise.reject(new Error())),
+    );
+    vi.stubGlobal("fetch", fetch);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.useFakeTimers();
+    return {
+      asked: () => asked,
+      done: downloadRun("/api/v1/queries/download", { format: "csv" }, "orders"),
+    };
+  }
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("is done again while the server restarts, until it says", async () => {
+    const outcome = { state: "cut", rows: 1, cut: "rows" };
+    const { done, asked } = asking([...restarting, () => Promise.resolve(answered(200, outcome))]);
+    await vi.runAllTimersAsync();
+    expect(await done).toEqual({ file: "orders.csv", saved: true, outcome });
+    expect(asked()).toBe(3);
+  });
+
+  it("is given up after five times", async () => {
+    const { done, asked } = asking(restarting.slice(0, 1));
+    await vi.runAllTimersAsync();
+    expect(await done).toEqual({ file: "orders.csv", saved: true, outcome: null });
+    expect(asked()).toBe(5);
+  });
+
+  it("is not done again in another session than the download's", async () => {
+    const { done, asked } = asking(restarting.slice(0, 1));
+    await vi.waitFor(() => expect(asked()).toBe(1));
+    endRequests();
+    await vi.runAllTimersAsync();
+    expect(await done).toBeUndefined();
+    expect(asked()).toBe(1);
   });
 });

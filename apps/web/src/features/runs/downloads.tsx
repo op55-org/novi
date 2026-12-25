@@ -3,12 +3,12 @@ import { X } from "lucide-react";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n/index.ts";
 import { errorMessage, IconButton, useToast } from "../../ui/index.ts";
-import { downloadRun, type SavedDownload } from "./download.ts";
+import { downloadRun, type EndedDownload } from "./download.ts";
 
 /** What is said of a file that is not, or may not be, all of its answer. */
 interface DownloadNotice {
   id: number;
-  /** What the file holds, naming it. */
+  /** What the file holds, naming it, or why there is none. */
   what: string;
   /** What to do about it. */
   todo: string;
@@ -24,9 +24,9 @@ interface DownloadNotice {
 export interface Downloads {
   /**
    * Starts a download from `place`, as `downloadRun` takes it; what was
-   * said there of files already saved goes. One that gives no file says so
-   * in a toast. One whose place is no longer on the page when it ends says
-   * in a toast what it would have said there.
+   * said there of earlier ones goes. One that is refused before its file
+   * begins says so in a toast. One whose place is no longer on the page
+   * when it ends or breaks says in a toast what it would have said there.
    */
   start(place: string, ...request: Parameters<typeof downloadRun>): void;
   /** What is said at `place`, oldest first: the same array until that changes. */
@@ -38,8 +38,12 @@ export interface Downloads {
 
 const NOTHING: readonly DownloadNotice[] = [];
 
-/** What to say of a file saved, or null where it has every row. */
-function wordsOf({ file, outcome }: SavedDownload): Omit<DownloadNotice, "id"> | null {
+type Words = Omit<DownloadNotice, "id">;
+
+/** What to say of a download that is over, or null where its file has every row. */
+function wordsOf({ file, saved, outcome }: EndedDownload): Words | null {
+  // One the server says failed is incomplete however its answer ended on the way here.
+  if (!saved || outcome?.state === "failed") return brokenWords(file, saved, outcome);
   if (outcome === null) {
     return {
       what: t("Novi could not check whether “{file}” has every row.", { file }),
@@ -47,12 +51,6 @@ function wordsOf({ file, outcome }: SavedDownload): Omit<DownloadNotice, "id"> |
     };
   }
   if (outcome.state === "whole") return null;
-  if (outcome.state === "failed") {
-    return {
-      what: t("“{file}” is not whole: its download was stopped.", { file }),
-      todo: t("Download it again."),
-    };
-  }
   const todo = {
     rows: () => t("Narrow it with a filter, or ask an administrator to raise the limit."),
     bytes: () => t("Narrow it with a filter, or choose fewer columns."),
@@ -62,6 +60,50 @@ function wordsOf({ file, outcome }: SavedDownload): Omit<DownloadNotice, "id"> |
     what: t("“{file}” has {count} rows; the answer has more.", { file, count: outcome.rows }),
     todo: todo[outcome.cut](),
   };
+}
+
+/**
+ * What to say of a file that broke before its end: that it is incomplete,
+ * then why, after how many rows, and what to do, by the code its download
+ * failed with. Where the server knows of no failure (it wrote the file to
+ * its end, was killed, or does not say), it is the connection that broke.
+ */
+function brokenWords(file: string, saved: boolean, outcome: EndedDownload["outcome"]): Words {
+  const incomplete = saved
+    ? t("“{file}” is incomplete.", { file })
+    : t("“{file}” is incomplete and was not saved.", { file });
+  const said = (why: string, todo: string): Words => ({ what: `${incomplete} ${why}`, todo });
+  if (outcome?.state !== "failed") {
+    return said(t("The connection to Novi closed before its end."), t("Download it again."));
+  }
+  const count = outcome.rows;
+  switch (outcome.code) {
+    case "query-timeout":
+      return said(
+        t("Its download reached the time limit after {count} rows.", { count }),
+        t("Narrow it with a filter, or ask an administrator to raise the limit."),
+      );
+    case "query-cancelled":
+      return said(
+        t("Its download was stopped after {count} rows.", { count }),
+        t("Download it again."),
+      );
+    case "datasource-unavailable":
+      return said(
+        t("Its data source stopped answering after {count} rows.", { count }),
+        t("Download it again. If that fails too, ask an administrator to check the data source."),
+      );
+    case "query-failed":
+      return said(
+        t("Its data source stopped with an error after {count} rows.", { count }),
+        t("Download it again, or narrow it with a filter."),
+      );
+    default:
+      return said(
+        t("Its download failed after {count} rows.", { count }),
+        t("Download it again. If that fails too, tell an administrator."),
+      );
+  }
 }
 
 /** `toaster` gives the toast of whoever is on the page now, which a download keeps from its start. */
@@ -79,8 +121,8 @@ function createDownloads(toaster: () => ReturnType<typeof useToast>): Downloads 
       const toast = toaster();
       if (said(place).length > 0) say(place, NOTHING);
       downloadRun(...request).then(
-        (saved) => {
-          const words = saved && wordsOf(saved);
+        (ended) => {
+          const words = ended && wordsOf(ended);
           if (!words) return;
           if (shown.has(place)) say(place, [...said(place), { ...words, id: ++made }]);
           else toast({ title: words.what, description: words.todo, tone: "error" });
@@ -121,7 +163,8 @@ export function useDownloads(): Downloads {
 
 /**
  * What is said of the files downloaded from `place`: a line for each that
- * a limit cut, until it is dismissed or another download starts there.
+ * a limit cut or that broke, until it is dismissed or another download
+ * starts there.
  */
 export function DownloadNotices({ downloads, place }: { downloads: Downloads; place: string }) {
   const said = useSyncExternalStore(

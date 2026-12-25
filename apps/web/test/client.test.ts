@@ -459,10 +459,32 @@ describe("a file", () => {
     const file = await client.file("/api/v1/queries/download", { format: "csv" }, "text/csv");
     expect(file.name).toBe("Order count.csv");
     expect(file.download).toBe("0193b000-0000-7000-8000-00000000d001");
-    expect(await file.blob.text()).toBe("id\n1\n");
+    expect(await file.blob?.text()).toBe("id\n1\n");
     expect(headers(calls[0]?.init ?? {})).toMatchObject({
       Accept: "text/csv",
       "X-Novi-Request": "1",
+    });
+  });
+
+  it("is not handed over in part where it broke, which is no failure to reach the server", async () => {
+    const { fetch } = fakeFetch(() => {
+      const { headers } = csv();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("id\n1\n"));
+        },
+        pull(controller) {
+          controller.error(new TypeError("network error"));
+        },
+      });
+      return new Response(body, { headers });
+    });
+    const client = createApiClient({ fetch });
+    const file = await client.file("/api/v1/queries/download", { format: "csv" }, "text/csv");
+    expect(file).toMatchObject({
+      blob: null,
+      name: "Order count.csv",
+      download: "0193b000-0000-7000-8000-00000000d001",
     });
   });
 

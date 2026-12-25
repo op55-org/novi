@@ -3131,12 +3131,17 @@ is what was on screen.
   else's, an administrator asking included, the answer is `not-found` in
   one wording (`access/downloads.ts`). An agent and a public link's
   visitor download nothing, and are told of no one's.
-- The web app asks as soon as it has the file, saves the file without
-  waiting for the answer, and says a cut one in one line under the answer
-  it was downloaded from (`features/runs/downloads.tsx`): the file's name,
-  how many rows it holds, that there are more, and what to do about the
-  limit it met. If that place has gone from the page meanwhile, a toast
-  says it. If how the file ended cannot be learned, that is said too.
+- The web app asks as soon as the file has ended or broken, saves a file
+  that ended without waiting for the answer, and says a cut one in one
+  line under the answer it was downloaded from
+  (`features/runs/downloads.tsx`): the file's name, how many rows it
+  holds, that there are more, and what to do about the limit it met. A
+  file that broke is not saved, so nobody takes a part for the file, and
+  its line says that, why by the outcome's code, after how many rows, and
+  what to do. While the server cannot answer (it is restarting), the page
+  asks again for some 15 seconds. If how a file ended cannot be learned,
+  that is said too; of one that broke, that the connection closed. If the
+  place has gone from the page meanwhile, a toast says it.
 - A report attaches a whole CSV or none: at any limit the attachment is
   refused, and the message says it could not be attached.
 - A refusal before the file starts answers as any route does. After that a

@@ -1,6 +1,7 @@
 import {
   type DownloadFormat,
   type DownloadOutcome,
+  NoviError,
   type ResultSet,
   runRoutes,
   settingsRoutes,
@@ -55,53 +56,86 @@ export function useDownloadLimitLabel(): string | null {
   });
 }
 
-/** A file the browser was given to save. */
-export interface SavedDownload {
-  /** The name it was saved under. */
+/** A download whose file began, once it has ended or broken. */
+export interface EndedDownload {
+  /** The file's name. */
   file: string;
-  /** How its download ended, as the server says; null where that could not be learned. */
+  /** Whether the browser was given it to save: only a file read to its end is. */
+  saved: boolean;
+  /** How the download ended, as the server says; null where that could not be learned. */
   outcome: DownloadOutcome | null;
 }
+
+/**
+ * How long to wait before asking again how a download ended while the
+ * server cannot answer: a restart, which breaks its downloads, takes
+ * seconds.
+ */
+const ASK_AGAIN_MS = [1_000, 2_000, 4_000, 8_000];
 
 /**
  * Downloads every row of a run as a file the browser saves: a download
  * route's answer (`runRoutes.downloadQuestion`, `downloadCard`,
  * `downloadAdHoc`), read whole, then handed to the browser under the name
- * the server gives it. The file cannot say whether a limit cut it, so the
- * server is asked once it is saved (`runRoutes.downloadOutcome`). Rejects
- * with what went wrong, in words for the person, where there is no file.
- * The requests belong to the session they were sent in: when that ends
- * first, nothing more is saved or said, and it resolves with nothing.
+ * the server gives it. One that breaks before its end is not saved, so
+ * nobody takes a part for the file. Neither the file nor the break says
+ * why it holds what it does, so the server is asked once it is over
+ * (`runRoutes.downloadOutcome`). Rejects with what went wrong, in words for
+ * the person, where no file began. The requests belong to the session they
+ * were sent in: when that ends first, nothing more is saved or said, and it
+ * resolves with nothing.
  */
 export async function downloadRun(
   url: string,
   body: Record<string, unknown> & { format: DownloadFormat },
   fallbackName: string,
-): Promise<SavedDownload | undefined> {
+): Promise<EndedDownload | undefined> {
   const { format } = body;
-  let answer: Awaited<ReturnType<typeof file>>;
   try {
-    answer = await file(url, body, format === "csv" ? "text/csv" : "application/x-ndjson");
+    const answer = await file(url, body, format === "csv" ? "text/csv" : "application/x-ndjson");
+    const name = answer.name ?? `${fallbackName}.${format === "csv" ? "csv" : "jsonl"}`;
+    if (answer.blob !== null) save(answer.blob, name);
+    return {
+      file: name,
+      saved: answer.blob !== null,
+      outcome: answer.download === null ? null : await outcomeOf(answer.download, answer.signal),
+    };
   } catch (error) {
     if (ended(error)) return;
     throw error;
   }
+}
+
+/** Hands the browser a file to save as `name`. */
+function save(blob: Blob, name: string): void {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(answer.blob);
-  link.download = answer.name ?? `${fallbackName}.${format === "csv" ? "csv" : "jsonl"}`;
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
   document.body.append(link);
   link.click();
   link.remove();
   // The browser has the file once the click is handled.
   window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
-  const saved = { file: link.download, outcome: null };
-  if (answer.download === null) return saved;
-  try {
-    const params = { id: answer.download };
-    return { ...saved, outcome: await call(runRoutes.downloadOutcome, { params }) };
-  } catch (error) {
-    return ended(error) ? undefined : saved;
+}
+
+/**
+ * How download `id` ended, as the server says, asked again for a while
+ * where it cannot be reached or is starting; null where it does not say.
+ * Rejects only once `session` has ended.
+ */
+async function outcomeOf(id: string, session: AbortSignal): Promise<DownloadOutcome | null> {
+  for (const wait of [...ASK_AGAIN_MS, null]) {
+    session.throwIfAborted();
+    try {
+      return await call(runRoutes.downloadOutcome, { params: { id } }, { signal: session });
+    } catch (error) {
+      if (ended(error)) throw error;
+      const later = error instanceof NoviError && error.code === "unavailable";
+      if (!later || wait === null) return null;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, wait));
   }
+  return null;
 }
 
 /** Whether a request was stopped on purpose (its session ended), not refused or lost. */
