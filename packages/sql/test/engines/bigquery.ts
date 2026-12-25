@@ -19,6 +19,14 @@ const quote = bigquery.quoteIdentifier;
 const qualified = (table: string): string => `${quote(DATASET)}.${quote(table)}`;
 
 /**
+ * The type a value of a column's type is cast to: a cast takes no length,
+ * digits, or collation, which belong to the column (data types,
+ * "Parameterized data types").
+ */
+export const castType = (type: string): string =>
+  type.replace(/ COLLATE .*$/, "").replace(/\([^()]*\)/g, "");
+
+/**
  * Makes `table` with every row in one statement: the rows are one JSON
  * value, each cell read back as text and cast to its column's type.
  */
@@ -37,10 +45,9 @@ async function createWith(
     }),
   );
   const list = columns.map(([name, type]) => `${quote(name)} ${type}`).join(", ");
-  const values = columns.map(([, type], index) => {
-    const bare = type.replace(/ COLLATE .*$/, "");
-    return `CAST(JSON_VALUE(r, '$[${index}]') AS ${bare})`;
-  });
+  const values = columns.map(
+    ([, type], index) => `CAST(JSON_VALUE(r, '$[${index}]') AS ${castType(type)})`,
+  );
   await account.run(
     `CREATE OR REPLACE TABLE ${qualified(table)} (${list}) AS SELECT ${values.join(", ")} FROM UNNEST(JSON_QUERY_ARRAY(@p1)) AS r`,
     [JSON.stringify(cells)],

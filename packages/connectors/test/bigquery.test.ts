@@ -424,6 +424,44 @@ describe("a statement's values", () => {
     expect(types(2)).toBe("INT64");
   });
 
+  it("are written as their type is: a whole number without its point", () => {
+    const bound = (digits: string) => {
+      const [parameter] = queryParameters([digits], ["exact"]);
+      return [parameter?.parameterType.type, parameter?.parameterValue.value];
+    };
+    for (const [digits, type, value] of [
+      ["42.00", "INT64", "42"],
+      ["-42.0", "INT64", "-42"],
+      ["-0.0", "INT64", "0"],
+      ["+7", "INT64", "7"],
+      ["007", "INT64", "7"],
+      ["9223372036854775807.000", "INT64", "9223372036854775807"],
+      ["9223372036854775808.0", "NUMERIC", "9223372036854775808"],
+      ["-0.50", "NUMERIC", "-0.5"],
+      ["1.00000000000000000001", "BIGNUMERIC", "1.00000000000000000001"],
+    ]) {
+      expect(bound(digits as string), digits).toEqual([type, value]);
+    }
+  });
+
+  it("are taken as they are sent, where a whole number with a point would be refused", async () => {
+    const connection = await connect();
+    const text = "SELECT @p1, @p2, @p3, @p4";
+    service.answers(text, numbers(1));
+    const ask = async (params: string[], kinds: ParamKind[]) =>
+      collect(await connection.run({ kind: "sql", text, params, kinds }, options()), {
+        maxRows: 10,
+        maxBytes: 1_000_000,
+        timeZone: "UTC",
+        sourceTimeZone: "UTC",
+      });
+    const exact: ParamKind[] = ["exact", "exact", "exact", "exact"];
+    const taken = await ask(["42.00", "-0.0", "1.50", "1.00000000000000000001"], exact);
+    expect(taken.rowCount).toBe(1);
+    const wrong = await failure(ask(["42.00", "0", "0", "0"], ["integer", ...exact.slice(1)]));
+    expect(wrong.code).toBe("query-failed");
+  });
+
   it("are sent as text, by name, and never missing", () => {
     expect(queryParameters([9007199254740991, "a'b"], ["integer", "text"])).toEqual([
       {

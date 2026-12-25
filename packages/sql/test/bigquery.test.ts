@@ -3,6 +3,7 @@ import { call, col, custom, lit, metadataFrom } from "@novi/core";
 import { builtinFunctions, lex, resolve, templateTags } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bigquery, compile, dialectSupport, param, render, sql } from "../src/index.ts";
+import { castType } from "./engines/bigquery.ts";
 import { openStandIn, type StandIn } from "./engines/bigquery-stand-ins.ts";
 import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
 import { expectBinding } from "./harness.ts";
@@ -449,6 +450,14 @@ describe("what BigQuery's statements come to, on a stand-in", () => {
         /^Google BigQuery cannot compute .* of floating-point numbers\.$/,
       );
     }
+  });
+
+  it("are over tables whose values are cast to a type, and not to a column's length or digits", () => {
+    expect(
+      ["NUMERIC(10, 2)", "BIGNUMERIC(76, 38)", "STRING(20) COLLATE 'und:ci'", "INT64"].map(
+        castType,
+      ),
+    ).toEqual(["NUMERIC", "BIGNUMERIC", "STRING", "INT64"]);
   });
 
   it("count no distinct values of what BigQuery cannot group", () => {

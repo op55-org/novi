@@ -313,47 +313,58 @@ export function readRow(text: string, fields: readonly Field[]): DriverValue[] {
   });
 }
 
-/** The type an exact number is bound as: the narrowest that holds every digit of it. */
-function exactType(digits: string): string {
-  const match = /^[-+]?0*(\d*)(?:\.(\d*?)0*)?$/.exec(digits);
-  const whole = match?.[1] ?? "";
-  const places = match?.[2] ?? "";
-  if (match !== null && places === "" && whole.length <= 19) {
-    const value = BigInt(digits.replace(/^\+/, "").replace(/\..*$/, "") || "0");
-    if (BigInt.asIntN(64, value) === value) return "INT64";
+/** A value as a parameter holds it: its type, and its text as that type is written. */
+interface Bound {
+  type: string;
+  value: string;
+}
+
+/**
+ * An exact number as the narrowest type that holds every digit of it,
+ * written without the zeros that say nothing: `42.00` is the `INT64` `42`,
+ * which with its point BigQuery would refuse as one.
+ */
+function exactNumber(digits: string): Bound {
+  const match = /^([-+]?)0*(\d*)(?:\.(\d*?)0*)?$/.exec(digits);
+  const [, sign, whole = "", places = ""] = match ?? [];
+  const minus = sign === "-" && `${whole}${places}` !== "" ? "-" : "";
+  const value = `${minus}${whole || "0"}${places && `.${places}`}`;
+  if (match !== null && isInt64(value)) return { type: "INT64", value };
+  if (match !== null && whole.length <= 29 && places.length <= 9) return { type: "NUMERIC", value };
+  if (match !== null && whole.length <= 38 && places.length <= 38) {
+    return { type: "BIGNUMERIC", value };
   }
-  if (match !== null && whole.length <= 29 && places.length <= 9) return "NUMERIC";
-  if (match !== null && whole.length <= 38 && places.length <= 38) return "BIGNUMERIC";
   throw new NoviError(
     "invalid-query",
     "BigQuery cannot hold one of this question's numbers exactly: it holds at most 38 digits before the point and 38 after it. Use a number within that.",
   );
 }
 
-/** The type a value is bound as, by what the compiler knew of it. */
-function parameterType(value: SqlParam, kind: ParamKind | undefined): string {
+/** A value as it is bound, by what the compiler knew of it. */
+function boundAs(value: Exclude<SqlParam, null>, kind: ParamKind | undefined): Bound {
+  const as = (type: string): Bound => ({ type, value: String(value) });
   switch (kind) {
     case "text":
     case "zone":
-      return "STRING";
+      return as("STRING");
     case "integer":
-      return "INT64";
+      return as("INT64");
     case "number":
-      return "FLOAT64";
+      return as("FLOAT64");
     case "exact":
-      return exactType(String(value));
+      return exactNumber(String(value));
     case "boolean":
-      return "BOOL";
+      return as("BOOL");
     case "date":
-      return "DATE";
+      return as("DATE");
     case "local":
-      return "DATETIME";
+      return as("DATETIME");
     case "instant":
-      return "TIMESTAMP";
+      return as("TIMESTAMP");
     default:
       // A value given with no kind: by what it is.
-      if (typeof value === "number") return Number.isSafeInteger(value) ? "INT64" : "FLOAT64";
-      return typeof value === "boolean" ? "BOOL" : "STRING";
+      if (typeof value === "number") return as(Number.isSafeInteger(value) ? "INT64" : "FLOAT64");
+      return as(typeof value === "boolean" ? "BOOL" : "STRING");
   }
 }
 
@@ -380,10 +391,11 @@ export function queryParameters(
         "BigQuery takes no missing value as a parameter. Write NULL in the query itself instead.",
       );
     }
+    const bound = boundAs(value, kinds[index]);
     return {
       name: `p${index + 1}`,
-      parameterType: { type: parameterType(value, kinds[index]) },
-      parameterValue: { value: String(value) },
+      parameterType: { type: bound.type },
+      parameterValue: { value: bound.value },
     };
   });
 }
