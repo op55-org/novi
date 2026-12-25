@@ -992,6 +992,24 @@ function examplesOf(
   return loading;
 }
 
+/**
+ * Results to hold a visualization to, each once: two that hold the same
+ * columns and values draw the same, and most examples are fixtures too. One
+ * that brings settings of its own is kept for them.
+ */
+function eachOnce<R extends { result: ResultSet; settings?: readonly StoredSettings[] }>(
+  results: readonly R[],
+): R[] {
+  const held = new Set<string>();
+  return results.filter(({ result, settings = [] }) => {
+    const { runId: _, ...own } = result;
+    const key = JSON.stringify(own);
+    if (held.has(key) && settings.length === 0) return false;
+    held.add(key);
+    return true;
+  });
+}
+
 const EXAMPLES = new WeakMap<
   VisualizationRegistry,
   Promise<{ id: string; result: ResultSet; settings?: StoredSettings | undefined }[]>
@@ -1047,7 +1065,7 @@ export function describeEveryVisualization(
         const held = heldToSuite(
           implementation,
           definition.id,
-          [...results, ...examples],
+          eachOnce([...results, ...examples]),
           (result, stats) => definition.suitability(result.columns, stats).fits,
         );
         const failures: string[] = [];
