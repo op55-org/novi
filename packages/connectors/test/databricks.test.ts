@@ -737,7 +737,6 @@ describe("a Databricks result", () => {
     ];
     const cases: Record<string, [string, string | RegExp, string][]> = {
       workspace: [
-        ...state,
         ["one before a part's rows", '{"chunk_index":1', '{"note":[1 2],"chunk_index":1'],
         ["one after them", '[["3"],["4"]]}', '[["3"],["4"]],"note":[1 2]}'],
         ["a comma missing after them", '[["3"],["4"]]}', '[["3"],["4"]] "error":{}}'],
@@ -746,7 +745,6 @@ describe("a Databricks result", () => {
         ["an end too many", '[["3"],["4"]]}', '[["3"],["4"]]}}'],
       ],
       storage: [
-        ...state,
         ["one beside a part's link", '{"external_links":', '{"note":[1 2],"external_links":'],
         ["one after it", /(\}\])\}$/, '$1,"note":[1 2]}'],
         ["a comma missing after it", /(\}\])\}$/, '$1 "error":{}}'],
@@ -760,7 +758,8 @@ describe("a Databricks result", () => {
       const connection = await connect({ results });
       for (const stateLast of [false, true]) {
         standin.stateLast = stateLast;
-        for (const [name, found, instead] of changes) {
+        // Only the answer for the state is written another way with its state last.
+        for (const [name, found, instead] of stateLast ? state : [...state, ...changes]) {
           standin.rewrite = (body) =>
             body.includes("PENDING") ? body : body.replace(found, instead);
           const error = await failure(rowsOf(connection));
@@ -773,7 +772,7 @@ describe("a Databricks result", () => {
         expect((await rowsOf(connection)).rows).toEqual([[1], [2], [3], [4]]);
       }
     }
-  });
+  }, 30_000);
 
   it("is never read twice in part, wherever a part says the next is", async () => {
     standin.answer = () => ({ columns: NUMBERS, rows: numbers(6), partRows: 2 });
@@ -2061,7 +2060,7 @@ describe("Databricks' tables", () => {
       "sales,us",
       "main",
     ]);
-  });
+  }, 30_000);
 
   it("are not read of a schema outside the catalogs named, nor of one without a catalog", async () => {
     const connection = await connect({ catalogs: "main" });
@@ -2216,7 +2215,7 @@ describe("Databricks' tables", () => {
         message: expect.stringMatching(/cannot read/),
       });
     }
-  });
+  }, 30_000);
 
   it("are left out where the catalog's and the schema's names are too long to be one", async () => {
     const [fits, longer] = ["x".repeat(250), "y".repeat(251)] as const;

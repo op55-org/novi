@@ -103,8 +103,8 @@ it("are exact to the last digit, or said to be past the largest, in either mode"
   const cases: [Expr, TestTable["rows"][number], string | null][] = [
     [
       call("+", [total, fee]),
-      { total: "9999999999999999999.999999999999999999", fee: "0.000000000000000001" },
-      "10000000000000000000.000000000000000000",
+      { total: "9999999999999999999.999999999999999999", fee: "0.000000000000000002" },
+      "10000000000000000000.000000000000000001",
     ],
     [call("+", [total, fee]), { total: "10000000000000000000", fee: "0.5" }, null],
     [
@@ -125,10 +125,11 @@ it("are exact to the last digit, or said to be past the largest, in either mode"
           message: expect.stringMatching(/A number this question computes is past the largest/),
         });
       } else {
-        const { columns, rowCount } = await runResult(admin, runRoutes.adHoc, question(expr));
+        const { columns, data, rowCount } = await runResult(admin, runRoutes.adHoc, question(expr));
         expect({ computed, rowCount }).toEqual({ computed: exact, rowCount: 1 });
-        // Shown as near as a chart's numbers are, and said to be.
-        expect(columns[0]).toMatchObject({ data: [Number(exact)], lossy: true });
+        // It travels as the double nearest to it, and says that it does.
+        expect(data).toEqual([[Number(exact)]]);
+        expect(columns[0]?.lossy).toBe(true);
       }
     }
   }
