@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { ConfigError, loadConfig, settingNames, unknownSettings } from "../src/config.ts";
 import { createAddressResolver } from "../src/http/client-address.ts";
+import { RELEASE } from "../src/db/database.ts";
 import { DataDirectoryError, openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createPasswordHasher } from "../src/platform/passwords.ts";
 import { createSecretBox, keyId } from "../src/platform/secret-box.ts";
-import { connectContextOf } from "../src/start.ts";
+import { connectContextOf, unknownWords } from "../src/start.ts";
 
 const KEY_A = Buffer.alloc(32, 1);
 const KEY_B = Buffer.alloc(32, 2);
@@ -168,8 +169,36 @@ describe("configuration", () => {
       PATH: "/usr/bin",
       DATABASE_URL: "postgres://elsewhere",
     };
-    expect(unknownSettings(env)).toEqual(["NOVI_QUERY_TIMEOUT", "NOVI_SECRET_KY"]);
-    expect(unknownSettings({ NOVI_PORT: "3000" })).toEqual([]);
+    expect(unknownSettings(env)).toEqual({
+      names: ["NOVI_QUERY_TIMEOUT", "NOVI_SECRET_KY"],
+      unnamed: 0,
+    });
+    expect(unknownSettings({ NOVI_PORT: "3000" })).toEqual({ names: [], unnamed: 0 });
+  });
+
+  it("counts a variable whose name may hold a value, and never repeats it", () => {
+    const pasted = [
+      "NOVI_DATABASE_URL: postgres://novi:pasted-secret@db/novi",
+      "NOVI_SECRET_KEY\nNOVI_PORT",
+      "NOVI_SECRET_KEY_pasted-secret",
+      "NOVI_SECRET_KEY_pastedsecret",
+      `NOVI_SECRET_KEY_${"A1B2C3D4".repeat(8)}`,
+      "NOVI_",
+      "NOVI__",
+      "NOVI_ÉTAT",
+    ];
+    const env = Object.fromEntries([...pasted, "NOVI_PROT"].map((name) => [name, "x"]));
+    expect(unknownSettings(env)).toEqual({ names: ["NOVI_PROT"], unnamed: pasted.length });
+    expect(unknownWords(unknownSettings(env))).toBe(
+      `Novi ${RELEASE} does not know these settings, so they do nothing: NOVI_PROT, 8 more whose names are not written as a setting's (capitals, digits, and underscores) and may hold a value, so they are not shown. Check the spelling against the settings in the guide to running Novi.`,
+    );
+    expect(unknownWords({ names: [], unnamed: 1 })).toContain(
+      "this setting, so it does nothing: 1 whose name is not written as a setting's",
+    );
+    expect(unknownWords({ names: [], unnamed: 0 })).toBeNull();
+    // Every setting Novi has is one it would name.
+    const settings = Object.fromEntries(settingNames().map((name) => [`${name}_X`, "x"]));
+    expect(unknownSettings(settings).unnamed).toBe(0);
   });
 
   it("opens no copy or upload as a file, wherever they are kept and whatever root names them", async () => {

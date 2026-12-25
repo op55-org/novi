@@ -498,14 +498,30 @@ export function settingNames(): string[] {
 }
 
 /**
- * The names in `env` that are written as a setting of Novi's and are none
- * (a mistyped one, or one of another release): what they say is not done,
- * so whoever runs Novi is told of them, by name alone, since a value may
- * be a secret. A blank one counts as not set, as it does for a setting.
+ * How a setting's name is written, and no longer than one gets. A line of
+ * a settings file read as a name (`NOVI_DATABASE_URL: postgres://...`) or a
+ * name with a key pasted onto it is not written so.
  */
-export function unknownSettings(env: Record<string, string | undefined>): string[] {
+const WRITTEN_AS_SETTING = /^NOVI_[A-Z][A-Z0-9_]{0,34}$/;
+
+export interface UnknownSettings {
+  /** Names written as a setting's is, in order: these may be shown. */
+  names: string[];
+  /** How many others there are. What they are called may hold a value, so it is never shown. */
+  unnamed: number;
+}
+
+/**
+ * The variables in `env` that begin as a setting of Novi's does and are
+ * none (a mistyped one, or one of another release): what they say is not
+ * done, so whoever runs Novi is told of them, never of what they hold. A
+ * blank one counts as not set, as it does for a setting.
+ */
+export function unknownSettings(env: Record<string, string | undefined>): UnknownSettings {
   const known = new Set(settingNames());
-  return Object.keys(env)
-    .filter((name) => name.startsWith(SETTING_PREFIX) && !known.has(name) && env[name]?.trim())
-    .sort();
+  const unknown = Object.keys(env).filter(
+    (name) => name.startsWith(SETTING_PREFIX) && !known.has(name) && env[name]?.trim(),
+  );
+  const names = unknown.filter((name) => WRITTEN_AS_SETTING.test(name)).sort();
+  return { names, unnamed: unknown.length - names.length };
 }

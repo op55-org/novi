@@ -103,8 +103,11 @@ describe("the compose file", () => {
       trustedProxies: [],
     });
     // The two the file reads itself are not the server's, and it does not say that they are unknown.
-    expect(unknownSettings(env)).toEqual([]);
-    expect(JSON.stringify(unknownSettings(filled))).toBe('["NOVI_DB_PASSWORD","NOVI_PUBLISH"]');
+    expect(unknownSettings(env)).toEqual({ names: [], unnamed: 0 });
+    expect(unknownSettings(filled)).toEqual({
+      names: ["NOVI_DB_PASSWORD", "NOVI_PUBLISH"],
+      unnamed: 0,
+    });
   });
 
   it.each(["NOVI_SITE_URL", "NOVI_SECRET_KEY"])("does not start without %s", (name) => {

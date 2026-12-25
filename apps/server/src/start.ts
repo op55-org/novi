@@ -6,7 +6,13 @@ import { createConnectContext } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { createApp, type NoviApp } from "./app.ts";
-import { type Config, ConfigError, loadConfig, unknownSettings } from "./config.ts";
+import {
+  type Config,
+  ConfigError,
+  loadConfig,
+  type UnknownSettings,
+  unknownSettings,
+} from "./config.ts";
 import type { ConnectContextFactory } from "./datasources/connections.ts";
 import { ensureSampleDatasource } from "./datasources/sample.ts";
 import { claimSyncFolder } from "./datasources/sync-folder.ts";
@@ -153,19 +159,39 @@ function listen(novi: NoviApp, config: Config): Promise<ServerType> {
   });
 }
 
-/** What whoever runs Novi reads of settings it does not know: their names, never what they hold. */
-const unknownWords = (names: readonly string[]): string =>
-  `Novi ${RELEASE} does not know ${names.length === 1 ? "this setting, so it does" : "these settings, so they do"} nothing: ${names.join(", ")}. Check the spelling against the settings in the guide to running Novi.`;
+/**
+ * What whoever runs Novi reads of the settings it does not know, or null
+ * where there are none. One not written as a setting is counted, not named:
+ * its name may hold what was meant as a value.
+ */
+export function unknownWords({ names, unnamed }: UnknownSettings): string | null {
+  const count = names.length + unnamed;
+  if (count === 0) return null;
+  const listed = [
+    ...names,
+    ...(unnamed > 0
+      ? [
+          `${unnamed}${names.length > 0 ? " more" : ""} whose name${unnamed === 1 ? " is" : "s are"} not written as a setting's (capitals, digits, and underscores) and may hold a value, so ${unnamed === 1 ? "it is" : "they are"} not shown`,
+        ]
+      : []),
+  ];
+  return `Novi ${RELEASE} does not know ${count === 1 ? "this setting, so it does" : "these settings, so they do"} nothing: ${listed.join(", ")}. Check the spelling against the settings in the guide to running Novi.`;
+}
 
 async function runServer(
   config: Config,
   logger: Logger,
   engines: readonly EngineDefinition[],
 ): Promise<void> {
-  // First of all, so that whatever goes wrong after it, the log says which Novi it was.
-  logger.info(`Novi ${RELEASE} is starting.`, { release: RELEASE, mode: config.mode });
+  // First of all, and whatever the log level is, so that whatever goes wrong
+  // after it, the log says which Novi it was.
+  createLogger({ level: "info" }).info(`Novi ${RELEASE} is starting.`, {
+    release: RELEASE,
+    mode: config.mode,
+  });
   const unknown = unknownSettings(process.env);
-  if (unknown.length > 0) logger.warn(unknownWords(unknown), { settings: unknown });
+  const words = unknownWords(unknown);
+  if (words !== null) logger.warn(words, { settings: unknown.names });
   const runtime = await openRuntime(config, logger);
   logger.info(runtime.description, { mode: config.mode });
   if (config.baseMapLoopbackHttp.length > 0) {
@@ -426,8 +452,8 @@ export async function startNovi(options: StartOptions): Promise<void> {
   } catch (error) {
     process.stderr.write(`${error instanceof ConfigError ? error.message : String(error)}\n`);
     // A mistyped name is often why a setting that is needed seems to be missing.
-    const unknown = unknownSettings(process.env);
-    if (unknown.length > 0) process.stderr.write(`${unknownWords(unknown)}\n`);
+    const unknown = unknownWords(unknownSettings(process.env));
+    if (unknown !== null) process.stderr.write(`${unknown}\n`);
     process.exit(1);
   }
   const logger = createLogger({ level: config.logLevel });

@@ -233,6 +233,43 @@ describe("starting embedded", () => {
     }
   }, 60_000);
 
+  it("says which Novi it is at every log level, and never a name that may hold a value", async () => {
+    const taken: Server = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const address = taken.address();
+    if (address === null || typeof address === "string") throw new Error("No port.");
+    const pasted = "NOVI_DATABASE_URL: postgres://novi:not-for-logs@db/novi";
+    try {
+      const { output } = await run({
+        NOVI_DATA_DIR: join(await scratch(), "data"),
+        NOVI_PORT: String(address.port),
+        [pasted]: "x",
+      });
+      expect(logged(output)[1]).toMatchObject({ level: "warn", settings: [] });
+      expect(output).toContain("this setting, so it does nothing: 1 whose name is not written");
+      expect(output).not.toContain("not-for-logs");
+
+      const quiet = await run({
+        NOVI_DATA_DIR: join(await scratch(), "data"),
+        NOVI_PORT: String(address.port),
+        NOVI_LOG_LEVEL: "error",
+        NOVI_PROT: "x",
+      });
+      expect(logged(quiet.output).map((line) => line.level)).toEqual(["info", "error"]);
+      expect(logged(quiet.output)[0]).toMatchObject({ release: RELEASE });
+      expect(quiet.output).not.toContain("NOVI_PROT");
+    } finally {
+      await new Promise<void>((resolve) => taken.close(() => resolve()));
+    }
+    // One that cannot start for want of a setting says the same on standard error.
+    const missing = await run({
+      NOVI_DATABASE_URL: "postgres://novi@127.0.0.1:1/novi",
+      [pasted]: "x",
+    });
+    expect(missing.output).toContain("this setting, so it does nothing: 1 whose name");
+    expect(missing.output).not.toContain("not-for-logs");
+  }, 90_000);
+
   it("names a mistyped setting beside the one that seems to be missing", async () => {
     const { code, output } = await run({
       NOVI_DATABASE_URL: "postgres://novi@127.0.0.1:1/novi",

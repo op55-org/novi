@@ -2081,7 +2081,8 @@ includes neither the job's contents nor a statement or its values.
 ## New versions
 
 **Which version runs.** The first line a server logs names it (`Novi 0.0.0
-is starting.`), and **Admin → Settings** shows it to administrators.
+is starting.`), whatever `NOVI_LOG_LEVEL` is, and **Admin → Settings**
+shows it to administrators.
 
 **Check links after upgrading.** The stored links and questions stay as
 saved. Novi checks each link when it is read. In **Administration → Data
@@ -2317,9 +2318,13 @@ does not answer, and says the schema is missing only when it is.
 
 **A setting that does nothing.** At every start a server names, in one
 line at `warn` level, each variable beginning with `NOVI_` that is not a
-setting it knows: a mistyped name, or one of another version. The line
-gives names only, never values. [Architecture:
-Deployment](architecture.md#deployment) lists every setting.
+setting it knows: a mistyped name, or one of another version. With
+`NOVI_LOG_LEVEL` at `error` the line is not written. It gives names only,
+never values; a name that is not written as a setting's is (capitals,
+digits, and underscores, at most 40 characters) may hold a value pasted
+into it, so it is counted and not shown.
+[Architecture: Deployment](architecture.md#deployment) lists every
+setting.
 
 **The data directory's lock.** An embedded server rewrites its lock file
 in the data directory every second. A server starting on a directory that
