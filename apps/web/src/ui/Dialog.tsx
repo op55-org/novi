@@ -2,7 +2,14 @@ import "./Dialog.css";
 import { NoviError } from "@novi/core";
 import { X } from "lucide-react";
 import { AlertDialog, Dialog as Primitive } from "radix-ui";
-import { type ReactElement, type ReactNode, useRef, useState } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
 import { useFloatingContainer } from "./floating.tsx";
@@ -27,8 +34,9 @@ export interface DialogProps {
   children: ReactNode;
   /**
    * What the dialog sent is on its way and cannot be taken back: its close
-   * button is unavailable, Escape and a click outside do nothing, and it is
-   * marked busy for assistive technology. The page still closes it.
+   * button is unavailable, Escape and a click outside do nothing, its body
+   * takes no input, and it is marked busy for assistive technology. The page
+   * still closes it.
    */
   held?: boolean;
 }
@@ -44,6 +52,44 @@ function heldContent(held: boolean) {
       if (held) event.preventDefault();
     },
   };
+}
+
+/**
+ * The part of a dialog that takes no input while the dialog holds, so what
+ * it shows stays what it sent: a field or a choice changed then would say
+ * something else than what is being done. What had focus in it hands that
+ * to the dialog, and has it back once the dialog no longer holds.
+ */
+function DialogInput({
+  area,
+  held,
+  className,
+  children,
+}: {
+  area: RefObject<HTMLDivElement | null>;
+  held: boolean;
+  className: string;
+  children: ReactNode;
+}) {
+  useLayoutEffect(() => {
+    const element = area.current;
+    if (!held || !element) return;
+    const dialog = element.closest<HTMLElement>(".ui-dialog");
+    const focused = document.activeElement;
+    const waiting = focused instanceof HTMLElement && element.contains(focused) ? focused : null;
+    // Before it is inert: the browser would drop the focus, and with it the keyboard's place.
+    if (waiting) dialog?.focus({ preventScroll: true });
+    element.toggleAttribute("inert", true);
+    return () => {
+      element.removeAttribute("inert");
+      if (waiting && document.activeElement === dialog) waiting.focus({ preventScroll: true });
+    };
+  }, [area, held]);
+  return (
+    <div className={className} ref={area}>
+      {children}
+    </div>
+  );
 }
 
 /**
@@ -108,9 +154,9 @@ export function Dialog({
               />
             </Primitive.Close>
           </div>
-          <div className="ui-dialog__body" ref={body}>
+          <DialogInput className="ui-dialog__body" area={body} held={held}>
             {children}
-          </div>
+          </DialogInput>
         </Primitive.Content>
       </Primitive.Portal>
     </Primitive.Root>
@@ -162,7 +208,7 @@ export interface ConfirmDialogProps {
  * Asks before an action that removes or changes a lot. It says what will
  * happen and names the action on its button; Cancel has focus first, so
  * Enter alone never destroys. While the action is on its way, it holds as
- * a held `Dialog` does.
+ * a held `Dialog` does, its choice with it.
  */
 export function ConfirmDialog({
   open,
@@ -177,6 +223,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const choice = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(open);
 
   const change = (next: boolean) => {
@@ -216,7 +263,11 @@ export function ConfirmDialog({
             </div>
           </div>
           <div className="ui-dialog__body">
-            {children}
+            {children ? (
+              <DialogInput className="ui-dialog__choice" area={choice} held={busy}>
+                {children}
+              </DialogInput>
+            ) : null}
             <DialogError error={error} />
             <DialogFooter>
               <AlertDialog.Cancel asChild>

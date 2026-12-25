@@ -6917,7 +6917,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   a dashboard, move, the trash) cannot be taken back, so while it is on
   its way the dialog holds (the design system's `Dialog` takes `held`:
   its close button is unavailable, Cancel, Escape, and a click outside do
-  nothing, and it is marked busy), and the page beneath takes no edits;
+  nothing, its body takes no input, so it shows what it sent, and it is
+  marked busy; a `ConfirmDialog` whose action is on its way does the
+  same), and the page beneath takes no edits;
   leaving the page first disowns its answer, and a line says what was
   made. A test and the save after it act on what
   the form held when the button was pressed; a change before the save is

@@ -266,6 +266,28 @@ describe("what was confirmed is what is done", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
+  it("shows the choice it sent, and takes no other, while they are being removed", async () => {
+    const user = userEvent.setup();
+    const { api } = office({
+      items: { inside: { collections: 0, dashboards: 0, questions: 1 } },
+    });
+    openApp("/admin/people", api);
+    const dialog = await askInList(user);
+    await user.click(await within(dialog).findByRole("radio", { name: "Delete them for good" }));
+    await ready(dialog);
+    const removed = api.hold("POST", REMOVE);
+    await user.click(confirmIn(dialog));
+    await waitFor(() => expect(removed.count()).toBe(1));
+    const choices = within(dialog).getAllByRole("radio") as HTMLInputElement[];
+    expect(choices.map((each) => [each.checked, each.closest("[inert]") !== null])).toEqual([
+      [false, true],
+      [true, true],
+    ]);
+    removed.end();
+    await screen.findByText("Removed Mia Horvat for good");
+    expect(api.callsTo("POST", REMOVE).at(-1)?.body?.items).toEqual({ do: "delete" });
+  });
+
   it("leaves their page for the list, and never asks for them again", async () => {
     const user = userEvent.setup();
     const { api, mia } = office();
