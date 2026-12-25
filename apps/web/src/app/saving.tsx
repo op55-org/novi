@@ -89,35 +89,48 @@ export interface EndWords<Result> {
 }
 
 /**
- * Says how a save ended to someone who left while it was on its way, on
- * the page they went to: that it was made, with a way to it, or why it was
- * not. A failure that is no refusal of the server's (a lost connection)
- * can come after the save was made, and says so.
+ * Says to someone who left that what they sent was not done, and why, with
+ * a way back to where it can be done again, if there is one. A failure
+ * that is no refusal of the server's (a lost connection) can come after it
+ * was done, and says so.
  */
-export function useSayEnded(): <Result>(words: EndWords<Result>, end: SaveEnd<Result>) => void {
+export function useSayFailed(): (failed: string, error: unknown, back?: () => void) => void {
   const toast = useToast();
   return useCallback(
-    <Result,>(words: EndWords<Result>, end: SaveEnd<Result>) => {
-      if ("result" in end) {
-        const { open } = words;
-        toast({
-          tone: "success",
-          title: words.saved(end.result),
-          ...(open ? { action: { label: t("Open"), onAction: () => open(end.result) } } : {}),
-        });
-        return;
-      }
-      const reason = errorMessage(end.error);
+    (failed, error, back) => {
+      const reason = errorMessage(error);
       toast({
         tone: "error",
-        title: words.failed,
-        description: isRefusal(end.error)
+        title: failed,
+        description: isRefusal(error)
           ? reason
           : t("{reason} It may have been saved all the same.", { reason }),
-        ...(words.back ? { action: { label: t("Open"), onAction: words.back } } : {}),
+        ...(back ? { action: { label: t("Open"), onAction: back } } : {}),
       });
     },
     [toast],
+  );
+}
+
+/**
+ * Says how a save ended to someone who left while it was on its way, on
+ * the page they went to: that it was made, with a way to it, or why it was
+ * not (`useSayFailed`).
+ */
+export function useSayEnded(): <Result>(words: EndWords<Result>, end: SaveEnd<Result>) => void {
+  const toast = useToast();
+  const sayFailed = useSayFailed();
+  return useCallback(
+    <Result,>(words: EndWords<Result>, end: SaveEnd<Result>) => {
+      if ("error" in end) return sayFailed(words.failed, end.error, words.back);
+      const { open } = words;
+      toast({
+        tone: "success",
+        title: words.saved(end.result),
+        ...(open ? { action: { label: t("Open"), onAction: () => open(end.result) } } : {}),
+      });
+    },
+    [toast, sayFailed],
   );
 }
 
@@ -289,10 +302,12 @@ export interface SubmitHandlers<T> {
    */
   done: (result: T) => void;
   /**
-   * The answer after the person closed or left what asked: whatever it made
-   * must not act on the screen; say in a line what was made, with a way to it.
+   * How it ended, after the person closed or left what asked. It must not
+   * act on the screen: say in a line what was made, with a way to it, or
+   * why it was not (`useSayEnded`, `useSayFailed`). Not told of a request
+   * that ending stopped, which says nothing.
    */
-  doneAfterLeaving?: (result: T) => void;
+  left?: (end: SaveEnd<T>) => void;
 }
 
 /**
@@ -324,8 +339,8 @@ export interface Submit {
  * The submissions of one dialog or form, for each time it is opened: one at
  * a time, each acting on what was sent. Closing ends the opening (call
  * `end`), as does the screen going away; an answer that comes later does
- * not close, navigate, or show an error, and when the server made
- * something, `doneAfterLeaving` says so.
+ * not close, navigate, or show an error in the form: `left` says once how
+ * it ended.
  */
 export function useSubmit(): Submit {
   const leaving = useLeaveSignal();
@@ -347,17 +362,18 @@ export function useSubmit(): Submit {
       setBusy(true);
       setError(null);
       try {
-        const result = await work(attempt);
-        if (attempt.current() && handlers.settle) {
-          await Promise.race([handlers.settle(result).catch(() => {}), pause(SETTLE_WAIT_MS)]);
+        const end: SaveEnd<T> = await work(attempt).then(
+          (result) => ({ result }),
+          (caught: unknown) => ({ error: caught }),
+        );
+        if ("result" in end && attempt.current() && handlers.settle) {
+          const settled = handlers.settle(end.result).catch(() => {});
+          await Promise.race([settled, pause(SETTLE_WAIT_MS)]);
         }
-        if (!attempt.current()) {
-          handlers.doneAfterLeaving?.(result);
-          return;
-        }
-        handlers.done(result);
-      } catch (caught) {
-        if (attempt.current() && !isAbort(caught)) setError(caught);
+        if ("error" in end && isAbort(end.error)) return;
+        if (!attempt.current()) handlers.left?.(end);
+        else if ("result" in end) handlers.done(end.result);
+        else setError(end.error);
       } finally {
         if (attempt.current()) {
           live.current = null;

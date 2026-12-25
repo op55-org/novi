@@ -26,7 +26,6 @@ import {
   SkeletonText,
   TextArea,
   TextField,
-  useToast,
 } from "../../ui/index.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
@@ -83,7 +82,7 @@ export function SaveDialog({
   const me = useMe();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
+  const say = useSayEnded();
   const save = useSubmit();
   const [name, setName] = useState(suggestedName);
   const [description, setDescription] = useState("");
@@ -128,21 +127,17 @@ export function SaveDialog({
         close();
         onSaved(question, sent);
       },
-      doneAfterLeaving: (question) => {
+      left: (end) => {
         void invalidateContent(queryClient);
-        toast({
-          tone: "success",
-          title: t("Saved “{name}”", { name: question.name }),
-          action: {
-            label: t("Open"),
-            onAction: () =>
-              void navigate({
-                to: "/question/$id",
-                params: { id: question.id },
-                search: { q: undefined },
-              }),
+        say(
+          {
+            saved: ({ name }) => t("Saved “{name}”", { name }),
+            open: ({ id }) =>
+              void navigate({ to: "/question/$id", params: { id }, search: { q: undefined } }),
+            failed: t("Novi could not save “{name}”", { name: body.name }),
           },
-        });
+          end,
+        );
       },
     });
   };

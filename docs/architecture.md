@@ -7386,8 +7386,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   its way the dialog holds (the design system's `Dialog` takes `held`:
   its close button is unavailable, Cancel, Escape, and a click outside do
   nothing, and it is marked busy), and the page beneath takes no edits;
-  leaving the page first disowns its answer, and a line says what was
-  made. A test and the save after it act on what
+  leaving the page first disowns its answer, and a line says how it
+  ended: what was made, or why it was not. So does any dialog closed while
+  what it sent is on its way (`useSubmit`), without opening again. A test and the save after it act on what
   the form held when the button was pressed; a change before the save is
   sent ends that try.
 - The data model saves a property at a time through one store per data
