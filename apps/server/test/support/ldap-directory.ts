@@ -206,11 +206,7 @@ function policyControl({ error, grace, expiresIn }: PasswordPolicy): Buffer {
         ? [encode(0xa0, encodeInteger(0x80, expiresIn))]
         : [];
   const marked = error === undefined ? [] : [encode(0x81, Buffer.from([error]))];
-  return encode(
-    0x30,
-    encode(0x04, POLICY),
-    encode(0x04, encode(0x30, ...warning, ...marked)),
-  );
+  return encode(0x30, encode(0x04, POLICY), encode(0x04, encode(0x30, ...warning, ...marked)));
 }
 
 /** What this directory says beside every result: nothing of it may reach a person or a log. */

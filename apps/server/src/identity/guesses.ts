@@ -112,11 +112,7 @@ export async function takeGuess(
         return;
       }
       // Answered before this one was counted, so before it was sent.
-      const before = and(
-        theirs,
-        eq(rateLimits.count, WRONG),
-        lt(rateLimits.windowStart, taken.at),
-      );
+      const before = and(theirs, eq(rateLimits.count, WRONG), lt(rateLimits.windowStart, taken.at));
       await services.db.delete(rateLimits).where(answer === "right" ? or(itself, before) : itself);
     },
   };

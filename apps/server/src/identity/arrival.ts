@@ -6,11 +6,7 @@ import type { AppEnv } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import type { SignedIn } from "./accounts.ts";
-import {
-  clearSignedOutCookie,
-  setSignedOutCookie,
-  signedOutCookieName,
-} from "./cookies.ts";
+import { clearSignedOutCookie, setSignedOutCookie, signedOutCookieName } from "./cookies.ts";
 import {
   type Arrival,
   type ExternalIdentity,
@@ -19,13 +15,7 @@ import {
 } from "./providers.ts";
 import { endSession, type LiveSession } from "./sessions.ts";
 import type { ProviderRow } from "./sign-in-providers.ts";
-import {
-  describeTrial,
-  notOffered,
-  notSetUp,
-  refusedSignIn,
-  signInThrough,
-} from "./through.ts";
+import { describeTrial, notOffered, notSetUp, refusedSignIn, signInThrough } from "./through.ts";
 import { isWayIn, waysIn } from "./ways-in.ts";
 
 /**

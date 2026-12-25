@@ -211,7 +211,8 @@ export async function listMembers(
   const byUser = new Map<string, typeof rows>();
   for (const row of rows) byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row]);
   // Counted without the administrators' lock: removing counts again under it.
-  const able = id === ADMIN_GROUP_ID ? await administratorsWhoCanSignIn(services, services.db, null) : [];
+  const able =
+    id === ADMIN_GROUP_ID ? await administratorsWhoCanSignIn(services, services.db, null) : [];
   return [...byUser.values()].map((own) => {
     const [first] = own as [(typeof own)[number], ...typeof own];
     const manual = own.find((row) => row.origin === MANUAL_ORIGIN);

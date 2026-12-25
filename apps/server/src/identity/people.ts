@@ -295,7 +295,10 @@ export async function inviteUser(
       entityId: userId,
       details: { groups: input.groupIds ?? [], link: link !== null },
     });
-    return { user: await getUser(services, tx, userId), invitation: link === null ? null : linkOf(link) };
+    return {
+      user: await getUser(services, tx, userId),
+      invitation: link === null ? null : linkOf(link),
+    };
   });
 }
 

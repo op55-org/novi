@@ -248,7 +248,9 @@ describe("a kind that sends the browser nowhere", () => {
       const { api, trial, change, send } = await tryingAcme();
       change();
       await send();
-      expect(await within(trial).findByText(/^Someone changed Acme since you opened it\./)).toBeTruthy();
+      expect(
+        await within(trial).findByText(/^Someone changed Acme since you opened it\./),
+      ).toBeTruthy();
       expect(api.callsTo("POST", /\/trial\/here$/)[0]?.body).toEqual({
         revision: 1,
         name: "bo",

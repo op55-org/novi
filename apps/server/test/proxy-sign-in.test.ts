@@ -132,7 +132,9 @@ const sessions = (browser: Browser) => browser.cookies("novi_session");
 /** Everything a sign-in makes, counted. */
 async function made(server: TestServer) {
   const count = async (what: SQL) =>
-    Number(rowsOf(await server.services.db.execute(sql`select count(*)::int as n from ${what}`))[0]?.n);
+    Number(
+      rowsOf(await server.services.db.execute(sql`select count(*)::int as n from ${what}`))[0]?.n,
+    );
   return {
     people: await count(sql`users`),
     identities: await count(sql`identities`),
@@ -174,9 +176,9 @@ describe("asking who is signed in", () => {
       );
     // The app's own header left out, another site's page, and one that does not say where it is.
     expect((await send({ origin: ORIGIN })).status).toBe(403);
-    expect((await send({ origin: "https://elsewhere.example", "x-novi-request": "1" })).status).toBe(
-      403,
-    );
+    expect(
+      (await send({ origin: "https://elsewhere.example", "x-novi-request": "1" })).status,
+    ).toBe(403);
     expect((await send({ "x-novi-request": "1" })).status).toBe(403);
     expect(await made(world.server)).toEqual(before);
     expect((await send({ origin: ORIGIN, "x-novi-request": "1" })).status).toBe(200);
@@ -280,7 +282,9 @@ describe("a request the proxy passes on", () => {
         params: { id: strict.provider.id },
         body: { asked: true },
       });
-      expect(refused.message).toMatch(/^Front door knows you, but that does not give you an account/);
+      expect(refused.message).toMatch(
+        /^Front door knows you, but that does not give you an account/,
+      );
     } finally {
       await strict.stop();
     }
@@ -658,7 +662,14 @@ describe("behind a proxy that takes away what browsers send", () => {
     for (const [what, value] of Object.entries(person ?? {})) headers[`x-acme-${what}`] = value;
     const { port } = novi.address() as AddressInfo;
     const onward = request(
-      { host: "127.0.0.1", port, path: incoming.url, method: incoming.method, headers, agent: false },
+      {
+        host: "127.0.0.1",
+        port,
+        path: incoming.url,
+        method: incoming.method,
+        headers,
+        agent: false,
+      },
       (reply) => {
         answer.writeHead(reply.statusCode ?? 502, reply.headers);
         reply.pipe(answer);
@@ -722,7 +733,11 @@ describe("behind a proxy that takes away what browsers send", () => {
     expect(me.isAdmin).toBe(false);
 
     // The browser did send each of them, and the proxy's own are all that arrived.
-    expect([...taken].sort()).toEqual(Object.keys(FORGED).map((name) => name.toLowerCase()).sort());
+    expect([...taken].sort()).toEqual(
+      Object.keys(FORGED)
+        .map((name) => name.toLowerCase())
+        .sort(),
+    );
     expect(reached).toHaveLength(3);
     for (const headers of reached) {
       const acme = headers.filter(([name]) => /^x[-_]acme/.test(name));

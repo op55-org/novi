@@ -191,12 +191,7 @@ function ChoosePassword({
         {complete.error && !passwordError ? (
           <AuthAlert>{errorMessage(complete.error)}</AuthAlert>
         ) : null}
-        <Button
-          type="submit"
-          variant="primary"
-          className="auth__submit"
-          loading={complete.busy}
-        >
+        <Button type="submit" variant="primary" className="auth__submit" loading={complete.busy}>
           {kind === "invitation" ? t("Set password and sign in") : t("Save password and sign in")}
         </Button>
       </form>
