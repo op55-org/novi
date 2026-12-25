@@ -964,13 +964,13 @@ The connection is always encrypted and verified: it carries a credential.
 
 **An account that can only read.** Nothing of the API keeps a statement
 from writing. Novi refuses text that is not a query, and the account's
-grants are what holds. As a workspace administrator:
+grants are what holds: those given to it, and those it has as a member of
+a group. As a workspace administrator:
 
 1. Under **Settings → Identity and access → Service principals → Manage**,
    add a service principal, with the entitlement **Databricks SQL access**
    and no other.
-2. On its **Secrets** tab, generate a secret. Give it a lifetime: one made
-   without lasts 14 days in newer accounts, and a year is the most. Under
+2. On its **Secrets** tab, generate a secret with a lifetime (below). Under
    **Scopes**, choose `sql` with **Full access**, and `query-history` with
    **Read**, by which Novi stops a statement whose ID was lost on its way
    (below). "Restricted query" lets a token start a statement; Databricks'
@@ -987,9 +987,62 @@ GRANT USE SCHEMA ON SCHEMA main.sales TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
 GRANT SELECT ON SCHEMA main.sales TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
 ```
 
+5. Check what it may do in the end (below), before calling it read-only.
+
 `SELECT` on a schema covers the tables and views made in it later. Row
 filters and column masks of Unity Catalog hold for Novi as for any
 account: everyone who asks through Novi sees what this one may.
+
+**What it may do in the end.** A new service principal is not without
+grants. It is in the group `account users` and among the workspace's
+users, and has what they have. Where Databricks enabled Unity Catalog by
+itself, that is `CREATE TABLE`, `CREATE VOLUME`, `CREATE FUNCTION`, and
+more on the schema `default` of the workspace's own catalog. List what is
+more than reading, as an administrator of the metastore (anyone else is
+shown only a part):
+
+```sql
+SELECT grantee, privilege, place, inherited_from
+FROM (
+  SELECT grantee, REPLACE(privilege_type, '_', ' ') AS privilege, 'metastore' AS place, inherited_from
+  FROM system.information_schema.metastore_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), catalog_name, inherited_from
+  FROM system.information_schema.catalog_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), CONCAT(catalog_name, '.', schema_name), inherited_from
+  FROM system.information_schema.schema_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), CONCAT(table_catalog, '.', table_schema, '.', table_name), inherited_from
+  FROM system.information_schema.table_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), CONCAT('connection ', connection_name), inherited_from
+  FROM system.information_schema.connection_privileges
+) AS granted
+WHERE privilege NOT IN ('USE CATALOG', 'USE SCHEMA', 'SELECT', 'BROWSE')
+  AND grantee NOT LIKE '%@%' -- people
+ORDER BY grantee, place, privilege;
+```
+
+- Every row whose `grantee` is the service principal, or a group it is in,
+  is something it may do besides reading. Revoke it, or take the service
+  principal out of the group; what a group of everyone has, revoke from
+  the group and grant to those who need it.
+- ``SHOW GRANTS `fab9e00e-ca35-11ec-9d64-0242ac120002` ON SCHEMA main.sales``
+  shows what holds on one object, inherited privileges included.
+- An owner may do everything with what it owns: the service principal must
+  own nothing (`catalog_owner`, `schema_owner`, and `table_owner` in
+  `catalogs`, `schemata`, and `tables` of the same schema).
+- `USE CONNECTION`, and `EXECUTE` on a function that uses one, reach
+  outside the warehouse.
+
+**The secret's lifetime.** A year is the most from March 15, 2027, and two
+years (730 days) until then. One made without a lifetime lasts 14 days in
+an account made on or after December 17, 2026, and in every account from
+March 15, 2027; until then, in an older account, the most there is.
+Databricks deletes a secret nobody used for 90 days. A service principal
+may have five at once: make the next one and save it in Novi before the
+first runs out.
 
 **Where results come from.** Databricks leaves a question's result in the
 workspace's own cloud storage and answers with links to it, each good for
@@ -1074,11 +1127,13 @@ too in Novi's questions.
 
 **Hand-written questions.** `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`,
 `DESCRIBE`, and `EXPLAIN`, one statement at a time. Name tables by their
-catalog and schema: a statement has no default ones. A `{{tag}}` becomes a
+catalog and schema: without a catalog, the workspace's default one is read
+(`SELECT current_catalog()` says which), and an administrator may change
+it. A `{{tag}}` becomes a
 typed named parameter, and so does Databricks' own `:name` when it is
 written as a tag. A function that reaches outside the warehouse
 (`http_request`, through a connection of Unity Catalog) is not kept from
-running: grant the account no such connection.
+running: the account must have no such connection.
 
 **The warehouse's time limit.** Set it, a little above the longest a
 question may run in Novi. The Statement Execution API takes no limit with
@@ -1123,8 +1178,8 @@ pnpm --filter @novi/connectors test   # the driver's conformance suite
 Each file of tests makes a schema of its own in that catalog, under a
 name no other run has (`novi_test_` and sixteen random digits), drops it
 at the end, and drops nothing else: a schema that could not be made is
-not dropped. One left by a run that was killed says in its comment whose
-it is. The address must begin with `https://`. Databricks'
+not dropped. One left by a run that was killed says in its comment that
+Novi's tests made it. The address must begin with `https://`. Databricks'
 documentation says what the API takes and answers, what each function
 gives, and which limits hold. Only a run on a warehouse shows:
 
