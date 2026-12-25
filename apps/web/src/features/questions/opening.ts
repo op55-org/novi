@@ -3,7 +3,7 @@ import { newQuery, type OpeningSettings } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { apiQuery, failedReads, useTables } from "../../api/index.ts";
-import { draftOf, type QuestionDraft, type TableStart } from "./draft.ts";
+import { openedDraft, type QuestionDraft, type TableStart } from "./draft.ts";
 
 /**
  * A question started from a table opens as the query library says
@@ -43,7 +43,7 @@ export function useOpening(start: TableStart | undefined): Opening {
   const draft = useMemo(() => {
     if (!start || read === undefined || !opening) return undefined;
     const metadata = metadataFrom(read === null ? [] : [toRelationInfo(read)]);
-    return draftOf(newQuery(start.datasourceId, start.source, { metadata, opening }));
+    return openedDraft(newQuery(start.datasourceId, start.source, { metadata, opening }));
   }, [start, read, opening]);
   return { draft, ...failedReads(draft ? [] : [table, settings]) };
 }

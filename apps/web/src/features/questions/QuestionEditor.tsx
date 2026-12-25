@@ -18,7 +18,6 @@ import {
   tagParameter,
 } from "@novi/core";
 import {
-  type EditResult,
   hasErrors,
   requiredMetadata,
   resolve,
@@ -124,7 +123,13 @@ import {
   savedVersionKey,
   versionDraft,
 } from "./draft.ts";
-import { carry, type EditNotice, editorReducer, initialEditor } from "./history.ts";
+import {
+  carry,
+  type EditNotice,
+  editorReducer,
+  initialEditor,
+  type QuestionEdit,
+} from "./history.ts";
 import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { PastQuestion } from "./PastQuestion.tsx";
@@ -387,7 +392,7 @@ export function QuestionEditor({
   });
 
   // -- Editing --
-  const onEdit = useCallback((edit: (query: StructuredQuery) => EditResult) => {
+  const onEdit = useCallback((edit: QuestionEdit) => {
     replaceNext.current = false;
     dispatch({ type: "edit", edit });
   }, []);
@@ -1061,6 +1066,7 @@ export function QuestionEditor({
     <QuestionSentence
       query={structured}
       metadata={metadata}
+      asOpened={present.asOpened}
       timeZone={timeZone}
       problemId={broken ? problemId : undefined}
       onEdit={mayBuild ? onEdit : undefined}

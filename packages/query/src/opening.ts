@@ -20,7 +20,8 @@ import { columnType, familyOf } from "./types.ts";
  * counts as large, and the period, are the instance's settings; nothing
  * else decides it. The server, which knows every table's estimate, says
  * which are large (`isLargeTable`, told as `TableMetadata.large`); whoever
- * starts a question (`newQuery`, `setSource`) asks here what it holds.
+ * starts a question (`newQuery`, and `setSource` for one still untouched)
+ * asks here what it holds.
  */
 
 /** The instance's setting that says what a large table opens on. */

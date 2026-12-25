@@ -160,25 +160,76 @@ describe("other data chosen for a question", () => {
   const other: RelationInfo = { ...events, name: "logs", displayName: "Logs", mainTime: "day" };
   const metadata = metadataFrom([events, small, other]);
   const context: EditContext = { metadata, opening: SETTINGS };
+  const untouched: EditContext = { ...context, asOpened: true };
+  const week: OpeningSettings = { largeTablePeriod: { amount: 7, unit: "day" } };
+  const lastWeek = call("time-relative", [col("at")], {
+    direction: "last",
+    amount: 7,
+    unit: "day",
+    includeCurrent: true,
+  });
+  const PERIOD = { stage: 0, clause: "filters", index: 0 } as const;
+  /** What a person makes of a large table's question: its period removed, or made a week. */
+  const removed = () => removePart(opened(events), PERIOD, context).query;
+  const weekly = () => replacePart(opened(events), PERIOD, lastWeek, context).query;
 
-  it("opens as a new question does while the question holds nothing but its data", () => {
+  it("opens as a new question does while the question is as it opened", () => {
     const start = newQuery(DATASOURCE, on(small), context);
     expect(start.stages).toEqual([{}]);
-    const large = setSource(start, on(events), context);
+    const large = setSource(start, on(events), untouched);
     expect(large).toEqual({
       query: newQuery(DATASOURCE, on(events), context),
       dropped: [],
+      asOpened: true,
     });
     // The period it opened on goes with the table it was of, and is not said to be dropped.
-    const next = setSource(large.query, on(other), context);
+    const next = setSource(large.query, on(other), untouched);
     expect(next.query.stages).toEqual([{ filters: [recent("day")] }]);
     expect(next.dropped).toEqual([]);
-    expect(setSource(next.query, on(small), context).query.stages).toEqual([{}]);
+    expect(setSource(next.query, on(small), untouched).query.stages).toEqual([{}]);
+    // Whatever the settings say by then.
+    const weekly = { ...untouched, opening: week };
+    expect(setSource(large.query, on(small), weekly).query.stages).toEqual([{}]);
+  });
+
+  it.each<[string, StructuredQuery, OpeningSettings, StructuredQuery["stages"][number]]>([
+    ["a period they removed", removed(), SETTINGS, {}],
+    ["a period they changed", weekly(), SETTINGS, { filters: [lastWeek] }],
+    // The setting has become what they chose: it is their choice all the same.
+    ["a period they changed to what is now the setting", weekly(), week, { filters: [lastWeek] }],
+    ["a saved question of a whole table", newQuery(DATASOURCE, on(small)), SETTINGS, {}],
+    [
+      "a saved question of a table's recent rows",
+      opened(events),
+      SETTINGS,
+      { filters: [recent("at")] },
+    ],
+  ])("leaves %s as it is, and adds nothing", (_what, query, opening, stage) => {
+    for (const source of [other, small]) {
+      const result = setSource(query, on(source), { ...context, opening });
+      expect(result.query.stages).toEqual([stage]);
+      expect(result.asOpened).toBeUndefined();
+    }
+  });
+
+  it("says what the person's own period loses, as of any filter", () => {
+    const timeless: RelationInfo = {
+      ...small,
+      name: "timeless",
+      columns: events.columns.filter((each) => each.name !== "at"),
+    };
+    const result = setSource(weekly(), on(timeless), {
+      metadata: metadataFrom([events, timeless]),
+      opening: week,
+    });
+    expect(result.query.stages).toEqual([{}]);
+    expect(result.dropped.map((part) => part.clause)).toEqual(["filters"]);
   });
 
   it("adds nothing to a question that holds something, and keeps its own filters", () => {
-    const limited = setLimit(newQuery(DATASOURCE, on(small), context), 0, 10).query;
-    expect(setSource(limited, on(events), context).query.stages).toEqual([{ limit: 10 }]);
+    const limited = setLimit(newQuery(DATASOURCE, on(small), context), 0, 10);
+    expect(limited.asOpened).toBeUndefined();
+    expect(setSource(limited.query, on(events), context).query.stages).toEqual([{ limit: 10 }]);
     const counted = addAggregation(
       newQuery(DATASOURCE, on(events), context),
       0,
@@ -190,7 +241,7 @@ describe("other data chosen for a question", () => {
 
   it("opens the table whole where the page does not say how tables open", () => {
     const start = newQuery(DATASOURCE, on(small));
-    expect(setSource(start, on(events), { metadata }).query.stages).toEqual([{}]);
+    expect(setSource(start, on(events), { metadata, asOpened: true }).query.stages).toEqual([{}]);
   });
 });
 

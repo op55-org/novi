@@ -96,16 +96,30 @@ export interface EditResult {
    * least one column."). Absent when it was made.
    */
   refused?: string | undefined;
+  /**
+   * Whether the query is now as a new question on its data opens, with
+   * nothing in it of the person's (`setSource`). Whoever keeps the question
+   * keeps this with it, and gives it back with the next edit
+   * (`EditContext.asOpened`); after any other edit it is not so.
+   */
+  asOpened?: true | undefined;
 }
 
 /** What edits need to check their result. */
 export interface EditContext extends ResolveOptions {
   metadata: MetadataProvider;
   /**
-   * How a table opens (`setSource`, which starts a question that holds
-   * nothing yet afresh on its new table). Absent, every table opens whole.
+   * How a table opens (`setSource`, which starts a question that is as it
+   * opened afresh on its new table). Absent, every table opens whole.
    */
   opening?: OpeningSettings | undefined;
+  /**
+   * Whether the question is as it opened on its data (`newQuery`), untouched
+   * since: said by whoever keeps it, since a query does not tell. What a
+   * person made may look the same (a period they removed, or a saved
+   * question of a whole table) and is theirs.
+   */
+  asOpened?: boolean | undefined;
 }
 
 /** What a clause holds. */
@@ -724,8 +738,10 @@ export function setLimit(
 
 /**
  * Reads another table or question; parts that no longer resolve are
- * dropped. A question that holds nothing but its data, as it opened, opens
- * on the new data as a new question does (`newQuery`).
+ * dropped. A question that is as it opened (`EditContext.asOpened`) opens
+ * on the new data as a new question does (`newQuery`), and the period it
+ * opened on goes with the table it was of. Any other keeps what it holds
+ * and is given nothing.
  */
 export function setSource(
   query: StructuredQuery,
@@ -735,10 +751,14 @@ export function setSource(
   if (!sourceSchema.safeParse(source).success) {
     return refuse(query, "That cannot be used as the data a question reads.");
   }
-  const opens = (on: Source) => newQuery(query.datasourceId, on, context).stages;
-  const asOpened = [[{}], opens(query.source)].some((stages) => sameExpr(query.stages, stages));
-  const next = { ...query, source, ...(asOpened ? { stages: opens(source) } : {}) };
-  return checked(query, settle(query, next, context, new Set()));
+  if (context.asOpened === true) {
+    const opened = checked(query, {
+      query: newQuery(query.datasourceId, source, context),
+      dropped: [],
+    });
+    return opened.refused === undefined ? { ...opened, asOpened: true } : opened;
+  }
+  return checked(query, settle(query, { ...query, source }, context, new Set()));
 }
 
 /**
