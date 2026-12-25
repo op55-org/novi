@@ -1,4 +1,4 @@
-import { type Item, querySchema } from "@novi/core";
+import { type Item, querySchema, type TrashedItem } from "@novi/core";
 import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
@@ -432,7 +432,7 @@ export async function trashItems(
   services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   page: { cursor?: string | undefined; limit?: number | undefined },
-): Promise<Part<Item>> {
+): Promise<Part<TrashedItem>> {
   // Served by each table's index on (archived_at, id), read backwards.
   const partsOf = (table: typeof collections | typeof dashboards | typeof questions): KeyPart[] => [
     { expr: sql`${table.archivedAt}`, kind: "instant", direction: "desc" },
@@ -464,7 +464,18 @@ export async function trashItems(
     cursor: page.cursor,
     limit: page.limit ?? DEFAULT_PART,
     // What the person may restore now, and what they may once what holds it is restored.
-    judge: (rows) => judgeRows(services, checker, rows, (entry) => entry.facts.level === "edit"),
+    judge: async (rows) => {
+      const items = await judgeRows(
+        services,
+        checker,
+        rows,
+        (entry) => entry.facts.level === "edit",
+      );
+      return items.map((item, at) => {
+        const archivedAt = rows[at]?.row.archivedAt;
+        return item && archivedAt ? { ...item, archivedAt: archivedAt.toISOString() } : null;
+      });
+    },
     seal: cursorSeal(services.secrets, checker.subject, "trash"),
   });
 }

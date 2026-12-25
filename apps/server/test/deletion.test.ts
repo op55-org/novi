@@ -9,6 +9,7 @@ import {
   questionRoutes,
   ROOT_COLLECTION_ID,
   subscriptionRoutes,
+  trashRoutes,
 } from "@novi/core";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -595,6 +596,26 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       }),
     );
     await deleteForGood(world.analyst, "question", id);
+  });
+
+  it.skipIf(skipped)("what loses a card in the trash was put there when it was", async () => {
+    const id = await question("On a board in the trash", world.ids.shared);
+    const board = await dashboard("There since", world.ids.shared);
+    await showOn(world.analyst, board, id);
+    await trash(world.server, world.analyst, "dashboard", board);
+    const since = world.server.clock.now().toISOString();
+    const listed = async () => {
+      const { items } = await world.analyst.ok(trashRoutes.list, { query: { limit: 100 } });
+      return items.find((item) => item.id === board);
+    };
+    expect(await listed()).toMatchObject({ archivedAt: since });
+    world.server.clock.advance(60 * 60 * 1000);
+    await trash(world.server, world.analyst, "question", id);
+    await deleteForGood(world.analyst, "question", id);
+    expect(await listed()).toMatchObject({
+      archivedAt: since,
+      updatedAt: world.server.clock.now().toISOString(),
+    });
   });
 
   it.skipIf(skipped)("a deletion that fails midway leaves everything", async () => {

@@ -235,6 +235,13 @@ export const itemSchema = z.strictObject({
 });
 export type Item = z.infer<typeof itemSchema>;
 
+/** Something that was put in the trash itself, with when it was. */
+export const trashedItemSchema = itemSchema.extend({
+  /** When it was put in the trash: a later change to it leaves this as it is. */
+  archivedAt: instantSchema,
+});
+export type TrashedItem = z.infer<typeof trashedItemSchema>;
+
 /**
  * The orders a collection's items come in, rising or falling: by name
  * (collections first, either way), by kind (collections, dashboards,
@@ -372,7 +379,7 @@ export const trashRoutes = {
     method: "GET",
     path: "/api/v1/trash",
     query: z.strictObject(partQueryShape),
-    response: z.strictObject({ items: z.array(itemSchema), ...partShape }),
+    response: z.strictObject({ items: z.array(trashedItemSchema), ...partShape }),
     summary:
       "What was put in the trash directly (not what is in a trashed collection) that the person may edit, the most recently trashed first, a part at a time; `actions.restore` says which can come back now.",
   }),

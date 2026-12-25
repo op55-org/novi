@@ -150,7 +150,8 @@ The application database holds:
 - A change to a person is one request in one transaction: their details
   and the groups an administrator chose for them (replacing those, and
   leaving what a sign-in provider gives) succeed or fail together.
-- Deleting moves to the trash (an `archivedAt` time); the trash can restore,
+- Deleting moves to the trash (an `archivedAt` time, which the trash lists
+  each thing with, whatever changed it since); the trash can restore,
   and is the one place from where a thing is
   [deleted for good](#deleting-for-good).
   Something is in the trash when it was put there, or when a collection it

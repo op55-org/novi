@@ -124,6 +124,24 @@ describe("deleting for good", () => {
     ]);
   });
 
+  it("lists each thing with the day it was put there, whatever changed it since", async () => {
+    const { api, weekly, board } = office();
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    for (const [id, days] of [
+      [weekly, 3],
+      [board, 0],
+    ] as const) {
+      const thing = api.things.get(id);
+      if (!thing) throw new Error("Not made.");
+      thing.archivedAt = daysAgo(days);
+      thing.updatedAt = daysAgo(0);
+    }
+    const tab = openTab(api, "/trash");
+    const row = await tab.page().findByRole("row", { name: /Weekly totals/ });
+    expect(within(row).getByText("3 days ago")).toBeTruthy();
+    expect(within(tab.page().getByRole("row", { name: /Board/ })).getByText("now")).toBeTruthy();
+  });
+
   it("is offered where the server says it may be, whatever may be restored", async () => {
     const { api, weekly, board } = office();
     const none = { rename: false, edit: false, move: false, trash: false };

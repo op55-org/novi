@@ -1,4 +1,4 @@
-import { type Item, settingsRoutes, trashRoutes } from "@novi/core";
+import { type Item, settingsRoutes, type TrashedItem, trashRoutes } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -31,7 +31,7 @@ export function TrashPage() {
   const trash = useListParts(trashRoutes.list, { query: {} }, (answer) => answer.items);
   const keptDays = useQuery(apiQuery(settingsRoutes.get)).data?.trashKeptDays ?? null;
   // Held here, not in its row: the row goes when the list is read again.
-  const [picked, setPicked] = useState<Item | null>(null);
+  const [picked, setPicked] = useState<TrashedItem | null>(null);
   // Deleted for good here, while the list that lacks them is on its way.
   const [gone, setGone] = useState<readonly Item[]>([]);
   const deleting = picked && (trash.items.find((each) => sameItem(each, picked)) ?? picked);
@@ -87,11 +87,11 @@ export function TrashPage() {
                 cell: (item) => <span className="app-item-meta">{itemKind(item.type)}</span>,
               },
               {
-                key: "updated",
+                key: "moved",
                 header: t("Moved"),
                 width: "160px",
                 cell: (item) => (
-                  <span className="app-item-meta">{formatRelative(item.updatedAt)}</span>
+                  <span className="app-item-meta">{formatRelative(item.archivedAt)}</span>
                 ),
               },
               {

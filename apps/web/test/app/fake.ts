@@ -21,6 +21,7 @@ import {
   SIGN_IN_AGAIN,
   safeReturnPath,
   type TokenPolicy,
+  type TrashedItem,
   tokenRoutes,
 } from "@novi/core";
 import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
@@ -79,6 +80,8 @@ interface StoredCollection {
   parentId: string | null;
   ownerId: string | null;
   archived: boolean;
+  /** When it was put in the trash; when it was last changed, where a test does not say. */
+  archivedAt?: string;
   updatedAt: string;
   revision: number;
 }
@@ -91,6 +94,8 @@ interface StoredThing {
   /** Who made it, where a test says; a person may make private only what they made. */
   createdBy: string | null;
   archived: boolean;
+  /** When it was put in the trash; when it was last changed, where a test does not say. */
+  archivedAt?: string;
   updatedAt: string;
   revision: number;
 }
@@ -103,6 +108,12 @@ const NONE: ContentActions = {
   restore: false,
   delete: false,
 };
+
+/** The item as the trash lists it. */
+const trashed = (item: Item, row: StoredCollection | StoredThing): TrashedItem => ({
+  ...item,
+  archivedAt: row.archivedAt ?? row.updatedAt,
+});
 
 export class FakeBrowserNovi {
   people = new Map<string, Person>();
@@ -872,10 +883,10 @@ export class FakeBrowserNovi {
     if (route === "GET /api/v1/trash") {
       const collections = [...this.collections.values()]
         .filter((row) => row.archived && this.level(who, row.id) === "edit")
-        .map((row) => this.collectionItem(who, row));
+        .map((row) => trashed(this.collectionItem(who, row), row));
       const things = [...this.things.values()]
         .filter((row) => row.archived && this.level(who, row.collectionId) === "edit")
-        .map((row) => this.thingItem(who, row));
+        .map((row) => trashed(this.thingItem(who, row), row));
       return this.part([...collections, ...things], query);
     }
     if (route === "GET /api/v1/collections") {
