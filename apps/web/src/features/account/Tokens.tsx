@@ -252,6 +252,9 @@ function lifetimes(policy: TokenPolicy): number[] {
   return [...new Set(days)].filter((day) => day <= policy.tokenMaxDays).sort((a, b) => a - b);
 }
 
+/** The choice of no one data source. Not empty, which a select shows as nothing chosen. */
+const EVERY_SOURCE = "every";
+
 /** The scopes a person chooses among; reading is every token's. */
 const CHOSEN: { scope: AgentScope; label: () => string; needs?: AgentScope; rows?: true }[] = [
   { scope: "data:read", label: () => t("Run queries and see rows"), rows: true },
@@ -290,7 +293,7 @@ function NewTokenDialog({
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [scopes, setScopes] = useState<ReadonlySet<AgentScope>>(new Set());
-  const [sourceId, setSourceId] = useState<string>("");
+  const [sourceId, setSourceId] = useState<string>(EVERY_SOURCE);
   const [oneCollection, setOneCollection] = useState(false);
   const [collectionId, setCollectionId] = useState<string | null>(null);
   const [days, setDays] = useState(policy.tokenDefaultDays);
@@ -303,7 +306,7 @@ function NewTokenDialog({
     setName("");
     setPassword("");
     setScopes(new Set());
-    setSourceId("");
+    setSourceId(EVERY_SOURCE);
     setOneCollection(false);
     setCollectionId(null);
     setDays(policy.tokenDefaultDays);
@@ -354,7 +357,7 @@ function NewTokenDialog({
     const body = {
       name: name.trim(),
       scopes: CHOSEN.map((each) => each.scope).filter((scope) => scopes.has(scope)),
-      dataSourceIds: sourceId === "" ? null : [sourceId],
+      dataSourceIds: sourceId === EVERY_SOURCE ? null : [sourceId],
       collectionIds: oneCollection && collectionId !== null ? [collectionId] : null,
       expiresInDays: days,
       ...(needsPassword ? { password } : {}),
@@ -390,7 +393,7 @@ function NewTokenDialog({
 
   const offered = CHOSEN.filter((each) => policy.results === "rows" || !each.rows);
   const sourceOptions = [
-    { value: "", label: t("Every data source") },
+    { value: EVERY_SOURCE, label: t("Every data source") },
     ...(sources.data?.datasources ?? []).map((source) => ({
       value: source.id,
       label: source.name,

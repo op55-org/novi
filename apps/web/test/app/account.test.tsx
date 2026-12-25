@@ -138,6 +138,10 @@ describe("making a token", () => {
     openTab(api, "/account");
     const dialog = await newTokenDialog(user, "Claude");
     await user.click(within(dialog).getByRole("button", { name: "Advanced options" }));
+    // No limit to a data source is said as the choice it is, not as nothing chosen.
+    expect(within(dialog).getByRole("combobox", { name: "Data sources" }).textContent).toBe(
+      "Every data source",
+    );
     await user.click(
       within(dialog).getByRole("checkbox", { name: "Only one collection, and those inside it" }),
     );
@@ -147,6 +151,10 @@ describe("making a token", () => {
     await user.click(within(dialog).getByRole("button", { name: "Make token" }));
     const made = await screen.findByRole("dialog", { name: "Claude" });
     expect(api.liveTokens(ana)[0]?.collections).toEqual([{ id: sales, name: "Sales" }]);
+    expect(api.callsTo("POST", /^\/api\/v1\/me\/tokens$/).at(-1)?.body).toMatchObject({
+      dataSourceIds: null,
+      collectionIds: [sales],
+    });
     await user.click(within(made).getByRole("button", { name: "Done" }));
     const row = (await screen.findByText("Claude")).closest("li");
     expect(row?.textContent).toContain("Only in Sales, and collections inside");
