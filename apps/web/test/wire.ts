@@ -59,7 +59,11 @@ const checked = Object.entries(core)
     path: new RegExp(`^${route.path.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`),
   }));
 
-/** Parse before a gate, interruption or stream can consume the request. */
+/**
+ * Parse before a gate, interruption or stream can consume the request, as
+ * the server's router does: text its database cannot hold is refused first,
+ * by its path, whatever the contract says.
+ */
 export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
   const url = new URL(String(input), "http://novi.test");
   const method = init?.method ?? "GET";
@@ -77,13 +81,32 @@ export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
     } catch {
       return invalid();
     }
-    const params = route.params?.safeParse(match.groups);
+    const segments = Object.fromEntries(
+      Object.entries(match.groups ?? {}).map(([name, text]) => [name, decodeURIComponent(text)]),
+    );
+    const params = route.params?.safeParse(segments);
     const values = Object.fromEntries(
       [...url.searchParams.keys()].map((name) => {
         const all = url.searchParams.getAll(name);
         return [name, all.length === 1 ? all[0] : all];
       }),
     );
+    const sent = [
+      ["params", route.params, segments],
+      ["query", route.query, values],
+      ["body", route.body, body],
+    ] as const;
+    for (const [part, schema, value] of sent) {
+      const issues = (schema ? core.textProblems(value, schema) : []).map((problem) => ({
+        path: [part, ...problem.path].join("."),
+        message: problem.message,
+      }));
+      const [first] = issues;
+      if (first === undefined) continue;
+      const message = `The request is not valid: ${first.message} (${first.path}).`;
+      const refused = refuse(400, "invalid-request", message, { issues });
+      return Response.json(refused.body, { status: refused.status });
+    }
     const query = route.query?.safeParse(values);
     const parsed = route.body?.safeParse(body);
     if (params?.success === false || query?.success === false || parsed?.success === false)

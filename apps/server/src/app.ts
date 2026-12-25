@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { createSyncedKindRegistry } from "@novi/connectors";
-import { isNoviError, NoviError, newId } from "@novi/core";
-import { Hono } from "hono";
+import { isNoviError, isStorable, NoviError, newId } from "@novi/core";
+import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { publicSettings, warnClosedLinks } from "./access/public-links.ts";
@@ -112,6 +112,14 @@ export interface NoviApp {
   close(step?: StopStep): Promise<void>;
 }
 
+/**
+ * A request's path as the log keeps it. One with text that is refused for
+ * the characters it holds (`isStorable`) is not repeated, there or in the
+ * answer: the request's id finds its line.
+ */
+const loggedPath = (c: Context<AppEnv>): string =>
+  isStorable(c.req.path) ? c.req.path : "(not shown: it holds a character that cannot be saved)";
+
 export function createApp(deps: AppDependencies): NoviApp {
   const clock = deps.clock ?? systemClock;
   const signIn = deps.signIn ?? createSignInRegistry();
@@ -219,7 +227,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     services.logger[level]("request", {
       requestId,
       method: c.req.method,
-      path: c.req.path,
+      path: loggedPath(c),
       status: c.res.status,
       durationMs: Math.round(performance.now() - started),
       userId: auth?.subject.userId,
@@ -279,11 +287,11 @@ export function createApp(deps: AppDependencies): NoviApp {
       if (momentary !== null) {
         services.logger.warn(
           "A request could not finish: the application database was busy, or a connection to it was lost.",
-          { requestId, path: c.req.path, error },
+          { requestId, path: loggedPath(c), error },
         );
         failure = momentary;
       } else {
-        services.logger.error("A request failed.", { requestId, path: c.req.path, error });
+        services.logger.error("A request failed.", { requestId, path: loggedPath(c), error });
         failure = new NoviError(
           "internal",
           `Something went wrong on the server. The error was logged${requestId ? ` with request id ${requestId}` : ""}.`,
