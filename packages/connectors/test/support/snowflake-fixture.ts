@@ -257,7 +257,7 @@ const CATALOG = (database: string): FixtureCatalog => ({
 
 const CUSTOMERS = ["Ann Okafor", "Bo Lindqvist", "O'Brien; DROP TABLE customers"];
 
-/** `types_demo`: a row of every type, as the API writes each, and a row of nulls. */
+/** `types_demo`: a row of every type, as the API writes each unasked (`timeIn`), and a row of nulls. */
 const TYPES: [StandInColumn, string][] = [
   [whole("small_int"), "42"],
   [whole("big_int"), "9007199254740993"],

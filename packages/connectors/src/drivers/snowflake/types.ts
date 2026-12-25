@@ -140,97 +140,83 @@ export class UnreadableValue extends Error {
   }
 }
 
-/** A moment as whole seconds and the nanoseconds after them. */
-interface Moment {
-  seconds: number;
-  /** From 0 to 999,999,999, whatever the sign of `seconds`. */
-  nanoseconds: number;
-}
-
-const NANOSECONDS = 1_000_000_000;
-/** Seconds of any year from 0 to 9999 have at most 12 digits; more digits without a point count nanoseconds. */
-const MOST_SECONDS_DIGITS = 12;
-
 /**
- * Seconds since the epoch as the API writes them, with their fraction
- * (`1616173619.000000000`). One passage of the documentation says a
- * timestamp is written in nanoseconds instead, where every example has a
- * point: text without one and too long to be seconds is read as those.
+ * How every statement asks for the times in its result, as parameters of
+ * the API ("Formatting the output of query results",
+ * docs.snowflake.com/en/developer-guide/sql-api/handling-responses): each
+ * written out, to the nanosecond, an instant with its offset, and a year
+ * before the common era with a sign (`UUUU`). The page describes what the
+ * API writes when nothing is asked in two ways, as seconds with a fraction
+ * and as nanoseconds, which near 1970 look alike; so nothing but these forms
+ * is read.
  */
-function moment(text: string): Moment | undefined {
-  const match = /^(-?)(\d+)(?:\.(\d{0,9})\d*)?$/.exec(text);
-  if (match === null) return undefined;
-  const [, sign, digits = "", fraction] = match;
-  let seconds: number;
-  let nanoseconds: number;
-  if (fraction === undefined && digits.length > MOST_SECONDS_DIGITS) {
-    seconds = Number(digits.slice(0, -9));
-    nanoseconds = Number(digits.slice(-9));
-  } else {
-    seconds = Number(digits);
-    nanoseconds = Number((fraction ?? "").padEnd(9, "0"));
-  }
-  if (sign === "-") {
-    // Counted down to the second before, so the fraction always adds.
-    return nanoseconds === 0
-      ? { seconds: 0 - seconds, nanoseconds }
-      : { seconds: -seconds - 1, nanoseconds: NANOSECONDS - nanoseconds };
-  }
-  return { seconds, nanoseconds };
-}
+export const TIME_FORMATS = {
+  date_output_format: "UUUU-MM-DD",
+  time_output_format: "HH24:MI:SS.FF9",
+  timestamp_ntz_output_format: "UUUU-MM-DD HH24:MI:SS.FF9",
+  timestamp_ltz_output_format: "UUUU-MM-DD HH24:MI:SS.FF9 TZH:TZM",
+  timestamp_tz_output_format: "UUUU-MM-DD HH24:MI:SS.FF9 TZH:TZM",
+} as const;
 
 const two = (value: number) => String(value).padStart(2, "0");
-/** A fraction of a second as text after its point, without the zeros that end it. */
-const fractionText = (nanoseconds: number): string =>
-  nanoseconds === 0 ? "" : `.${String(nanoseconds).padStart(9, "0").replace(/0+$/, "")}`;
+/** A fraction of a second, written in nine digits, after its point and without the zeros that end it. */
+const fractionText = (nanoseconds: string): string => {
+  const digits = nanoseconds.replace(/0+$/, "");
+  return digits === "" ? "" : `.${digits}`;
+};
 /** A year as ISO 8601 writes one outside 0000 to 9999: with its sign and six digits. */
 const yearText = (year: number): string =>
   year >= 0 && year <= 9999
     ? String(year).padStart(4, "0")
     : `${year < 0 ? "-" : "+"}${String(Math.abs(year)).padStart(6, "0")}`;
 
-const dayText = (date: Date): string =>
-  `${yearText(date.getUTCFullYear())}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}`;
-const clockText = (date: Date): string =>
-  `${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())}`;
-
 type Reader = (text: string) => DriverValue | undefined;
 
-/** Days since the epoch as a date. */
-const readDate: Reader = (text) => {
-  if (!/^-?\d{1,9}$/.test(text)) return undefined;
-  const date = new Date(Number(text) * 86_400_000);
-  return Number.isNaN(date.getTime()) ? undefined : dayText(date);
-};
+/** A day, by the milliseconds from the epoch to its start on UTC, and as Novi writes one. */
+function dayOf(text: string): { start: number; text: string } | undefined {
+  const match = /^(-?\d{4,6})-(\d{2})-(\d{2})$/.exec(text);
+  if (match === null) return undefined;
+  const [year, month, day] = match.slice(1).map(Number) as [number, number, number];
+  const date = new Date(0);
+  const start = date.setUTCFullYear(year, month - 1, day);
+  // A day its month does not have is none.
+  if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return undefined;
+  return { start, text: `${yearText(year)}-${two(month)}-${two(day)}` };
+}
 
-/** Seconds since midnight as a time of day. */
-const readTime: Reader = (text) => {
-  const at = moment(text);
-  if (at === undefined || at.seconds < 0 || at.seconds > 86_400) return undefined;
-  const hours = Math.floor(at.seconds / 3600);
-  const minutes = Math.floor(at.seconds / 60) % 60;
-  return `${two(hours)}:${two(minutes)}:${two(at.seconds % 60)}${fractionText(at.nanoseconds)}`;
-};
+/** A time of day, by the milliseconds after midnight, cut, and as Novi writes one. */
+function clockOf(text: string): { milliseconds: number; text: string } | undefined {
+  const match = /^((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)\.(\d{9})$/.exec(text);
+  if (match === null) return undefined;
+  const [, clock = "", nanoseconds = ""] = match;
+  const [hours, minutes, seconds] = clock.split(":").map(Number) as [number, number, number];
+  return {
+    milliseconds:
+      ((hours * 60 + minutes) * 60 + seconds) * 1000 + Number(nanoseconds.slice(0, 3)),
+    text: `${clock}${fractionText(nanoseconds)}`,
+  };
+}
 
-/** A wall-clock time, written as the seconds from the epoch to it as if it were UTC. */
+const readDate: Reader = (text) => dayOf(text)?.text;
+const readTime: Reader = (text) => clockOf(text)?.text;
+
+/** A wall-clock time: a day and a time of day, with no offset. */
 const readLocal: Reader = (text) => {
-  const at = moment(text);
-  if (at === undefined) return undefined;
-  const date = new Date(at.seconds * 1000);
-  if (Number.isNaN(date.getTime())) return undefined;
-  return `${dayText(date)} ${clockText(date)}${fractionText(at.nanoseconds)}`;
+  const [day = "", clock = "", ...more] = text.split(" ");
+  const on = dayOf(day);
+  const at = clockOf(clock);
+  if (on === undefined || at === undefined || more.length > 0) return undefined;
+  return `${on.text} ${at.text}`;
 };
 
-/** An instant, cut to the millisecond before it. */
+/** An instant, cut to the millisecond before it: a reading, and the offset it was read at. */
 const readInstant: Reader = (text) => {
-  const at = moment(text);
-  return at === undefined ? undefined : at.seconds * 1000 + Math.floor(at.nanoseconds / 1_000_000);
-};
-
-/** An instant with the offset it was stored with after it (minutes, plus 1440), which does not move it. */
-const readZoned: Reader = (text) => {
-  const match = /^(\S+) (\d{1,4})$/.exec(text);
-  return match === null ? undefined : readInstant(match[1] ?? "");
+  const match = /^(\S+) (\S+) ([+-])(\d{2}):(\d{2})$/.exec(text);
+  const on = dayOf(match?.[1] ?? "");
+  const at = clockOf(match?.[2] ?? "");
+  if (match === null || on === undefined || at === undefined) return undefined;
+  const offset = (Number(match[4]) * 60 + Number(match[5])) * 60_000;
+  return on.start + at.milliseconds - (match[3] === "-" ? -offset : offset);
 };
 
 const INFINITE: Readonly<Record<string, number>> = {
@@ -273,8 +259,7 @@ function readerFor(databaseType: string): Reader {
     case "time":
       return readTime;
     case "datetime":
-      if (databaseType.startsWith("TIMESTAMP_NTZ")) return readLocal;
-      return databaseType.startsWith("TIMESTAMP_TZ") ? readZoned : readInstant;
+      return databaseType.startsWith("TIMESTAMP_NTZ") ? readLocal : readInstant;
     case "binary":
       return readBinary;
     default:

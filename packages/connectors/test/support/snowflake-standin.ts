@@ -25,8 +25,8 @@ import { createGzip } from "node:zlib";
  *   statement has no `?` for, or a `?` without one.
  * - One statement for each `requestId`: sent again with `retry=true`, it is
  *   not run again.
- * - The session's parameters the API takes, `rows_per_resultset` honoured,
- *   and the statement's own `timeout`.
+ * - The session's parameters the API takes, `rows_per_resultset` and the
+ *   formats of times honoured, and the statement's own `timeout`.
  *
  * It runs no SQL: what a statement answers is the test's to say (`Script`).
  */
@@ -180,7 +180,7 @@ const PARAMETERS: Record<string, string> = {
   timestamp_output_format: "string",
   timestamp_tz_output_format: "string",
   timezone: "string",
-  use_cached_result: "boolean",
+  use_cached_result: "string",
 };
 const FIELDS = new Set([
   "statement",
@@ -193,6 +193,53 @@ const FIELDS = new Set([
   "parameters",
 ]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The parameter that says how a type of time is written. */
+const FORMATS: Record<string, string> = {
+  DATE: "date_output_format",
+  TIME: "time_output_format",
+  TIMESTAMP_NTZ: "timestamp_ntz_output_format",
+  TIMESTAMP_LTZ: "timestamp_ltz_output_format",
+  TIMESTAMP_TZ: "timestamp_tz_output_format",
+};
+const NANOSECONDS = 1_000_000_000n;
+
+/**
+ * A time as `format` asks for it. It is given as the API writes one that no
+ * format is asked for: a day by its count since 1970, any other by its
+ * seconds and their fraction, a `TIMESTAMP_TZ` with its offset in minutes,
+ * 1440 more, after it. An element the stand-in does not know is the test's
+ * mistake; text that is no time stays as it is.
+ */
+function timeIn(format: string, type: string, given: string): string {
+  const match = /^(-?)(\d+)(?:\.(\d{1,9}))?(?: (\d+))?$/.exec(given);
+  if (match === null) return given;
+  const [, sign, whole = "0", fraction = "", zone = "1440"] = match;
+  const unit = type === "DATE" ? 86_400n : 1n;
+  const size = BigInt(whole) * unit * NANOSECONDS + BigInt(fraction.padEnd(9, "0"));
+  const offset = Number(zone) - 1440;
+  const at = (sign === "-" ? -size : size) + BigInt(offset * 60) * NANOSECONDS;
+  const nanoseconds = ((at % NANOSECONDS) + NANOSECONDS) % NANOSECONDS;
+  const date = new Date(Number((at - nanoseconds) / NANOSECONDS) * 1000);
+  const digits = (value: number, width = 2) =>
+    `${value < 0 ? "-" : ""}${String(Math.abs(value)).padStart(width, "0")}`;
+  const elements: Record<string, string> = {
+    UUUU: digits(date.getUTCFullYear(), 4),
+    MM: digits(date.getUTCMonth() + 1),
+    DD: digits(date.getUTCDate()),
+    HH24: digits(date.getUTCHours()),
+    MI: digits(date.getUTCMinutes()),
+    SS: digits(date.getUTCSeconds()),
+    FF9: digits(Number(nanoseconds), 9),
+    TZH: `${offset < 0 ? "-" : "+"}${digits(Math.floor(Math.abs(offset) / 60))}`,
+    TZM: digits(Math.abs(offset) % 60),
+  };
+  return format.replace(/[A-Z]+\d*/g, (element) => {
+    const written = elements[element];
+    if (written === undefined) throw new Error(`The stand-in writes no ${element}.`);
+    return written;
+  });
+}
 
 /** A request the API refuses, with what it answers. */
 class Refused extends Error {
@@ -481,7 +528,24 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
     const scripted = ended(held);
     const all = "count" in scripted.rows ? scripted.rows.count : scripted.rows.length;
     const { rows } = scripted;
-    const rowAt = (at: number): Cell[] => ("count" in rows ? rows.row(at) : (rows[at] ?? []));
+    const formats = scripted.columns.map((column) => {
+      const type = column.type.toUpperCase();
+      const format = held.submitted.parameters[FORMATS[type] ?? ""];
+      return typeof format === "string" ? { format, type } : null;
+    });
+    const timed = formats.some((format) => format !== null);
+    if (timed && held.submitted.parameters.timezone !== "UTC") {
+      throw new Error("The stand-in writes instants on UTC only.");
+    }
+    const scriptedRow = (at: number): Cell[] =>
+      "count" in rows ? rows.row(at) : [...(rows[at] ?? [])];
+    const rowAt = (at: number): Cell[] =>
+      timed
+        ? scriptedRow(at).map((cell, index) => {
+            const as = formats[index];
+            return as && cell !== null ? timeIn(as.format, as.type, cell) : cell;
+          })
+        : scriptedRow(at);
     const most =
       options.ignoresRowLimit === true
         ? 0

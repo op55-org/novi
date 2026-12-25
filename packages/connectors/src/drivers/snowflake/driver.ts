@@ -43,7 +43,13 @@ import { type CatalogRow, listTables, quotedName } from "./catalog.ts";
 import { Result } from "./result.ts";
 import { readPrivateKey, Tokens } from "./sign-in.ts";
 import { Statement, type Submission } from "./statement.ts";
-import { resultTypeName, snowflakeBaseType, UnreadableValue, valueReader } from "./types.ts";
+import {
+  resultTypeName,
+  snowflakeBaseType,
+  TIME_FORMATS,
+  UnreadableValue,
+  valueReader,
+} from "./types.ts";
 
 /**
  * Snowflake over its SQL API (docs.snowflake.com/en/developer-guide/sql-api),
@@ -378,6 +384,7 @@ class SnowflakeConnection implements Connection {
       limitMs,
       parameters: {
         ...this.#context.session.settings,
+        ...TIME_FORMATS,
         // Text, as the API's reference gives it.
         multi_statement_count: "1",
         client_result_chunk_size: PARTITION_MB,

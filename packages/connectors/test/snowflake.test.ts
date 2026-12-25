@@ -234,20 +234,21 @@ describe("Snowflake's types", () => {
       ["FLOAT", "NaN", Number.NaN],
       ["BOOLEAN", "true", true],
       ["BOOLEAN", "false", false],
-      ["DATE", "18262", "2020-01-01"],
-      ["DATE", "-1", "1969-12-31"],
-      ["DATE", "2932897", "+010000-01-01"],
-      ["TIME(9)", "82919.000000000", "23:01:59"],
-      ["TIME(9)", "0.120000000", "00:00:00.12"],
-      ["TIMESTAMP_NTZ(9)", "1611871777.123456789", "2021-01-28 22:09:37.123456789"],
-      ["TIMESTAMP_NTZ(9)", "-0.500000000", "1969-12-31 23:59:59.5"],
-      ["TIMESTAMP_NTZ(9)", "-1.000000000", "1969-12-31 23:59:59"],
-      // As one passage of the documentation writes the same time: in nanoseconds.
-      ["TIMESTAMP_NTZ(9)", "1611871777123456789", "2021-01-28 22:09:37.123456789"],
-      ["TIMESTAMP_LTZ(9)", "1611871777.123999999", 1611871777123],
-      ["TIMESTAMP_LTZ(9)", "-0.000000001", -1],
-      ["TIMESTAMP_TZ(9)", "1616173619.000000000 960", 1616173619000],
-      ["TIMESTAMP_TZ(9)", "1616173619.000000000 2160", 1616173619000],
+      ["DATE", "2020-01-01", "2020-01-01"],
+      ["DATE", "0000-12-31", "0000-12-31"],
+      ["DATE", "-0044-03-15", "-000044-03-15"],
+      ["DATE", "10000-01-01", "+010000-01-01"],
+      ["TIME(9)", "23:01:59.000000000", "23:01:59"],
+      ["TIME(9)", "00:00:00.120000000", "00:00:00.12"],
+      ["TIMESTAMP_NTZ(9)", "2021-01-28 22:09:37.123456789", "2021-01-28 22:09:37.123456789"],
+      ["TIMESTAMP_NTZ(9)", "1969-12-31 23:59:59.500000000", "1969-12-31 23:59:59.5"],
+      ["TIMESTAMP_LTZ(9)", "2021-01-28 22:09:37.123999999 +00:00", 1611871777123],
+      // The first second of 1970, and the last nanosecond before it.
+      ["TIMESTAMP_LTZ(9)", "1970-01-01 00:00:01.000000000 +00:00", 1000],
+      ["TIMESTAMP_LTZ(9)", "1969-12-31 23:59:59.999999999 +00:00", -1],
+      ["TIMESTAMP_LTZ(9)", "0001-01-01 00:00:00.000000000 +00:00", Date.parse("0001-01-01")],
+      ["TIMESTAMP_TZ(9)", "2021-03-19 09:06:59.000000000 -08:00", 1616173619000],
+      ["TIMESTAMP_TZ(9)", "2021-03-19 22:36:59.000000000 +05:30", 1616173619000],
       ["BINARY(8)", "0102ff", { byteLength: 3 }],
       ["VARIANT", '{"a": 1}', '{"a": 1}'],
       ["VARCHAR(16)", "", ""],
@@ -267,6 +268,27 @@ describe("Snowflake's types", () => {
       expect(() => valueReader(type)("a person's secret"), type).toThrow(type);
       expect(() => valueReader(type)("a person's secret"), type).not.toThrow(/secret/);
       expect(() => valueReader(type)(7), type).toThrow(type);
+    }
+  });
+
+  it("of time are read in the one form they are asked for in", () => {
+    for (const [type, written] of [
+      // What the API writes unasked: seconds, and nanoseconds, and days.
+      ["TIMESTAMP_LTZ(9)", "1.000000000"],
+      ["TIMESTAMP_LTZ(9)", "1000000000"],
+      ["TIMESTAMP_NTZ(9)", "1611871777123456789"],
+      ["TIMESTAMP_TZ(9)", "1616173619.000000000 960"],
+      ["TIME(9)", "82919.000000000"],
+      ["DATE", "18262"],
+      ["DATE", "2021-02-29"],
+      ["DATE", "2021-13-01"],
+      ["TIME(9)", "24:00:00.000000000"],
+      ["TIME(9)", "10:00:00"],
+      ["TIMESTAMP_NTZ(9)", "2021-01-28 22:09:37.123456789 +00:00"],
+      ["TIMESTAMP_LTZ(9)", "2021-01-28 22:09:37.123456789"],
+      ["TIMESTAMP_LTZ(9)", "2021-01-28T22:09:37.123456789 +00:00"],
+    ] as const) {
+      expect(() => valueReader(type)(written), `${type} ${written}`).toThrow(type);
     }
   });
 });
@@ -561,6 +583,11 @@ describe("a statement sent to Snowflake", () => {
       },
       parameters: {
         timezone: "UTC",
+        date_output_format: "UUUU-MM-DD",
+        time_output_format: "HH24:MI:SS.FF9",
+        timestamp_ntz_output_format: "UUUU-MM-DD HH24:MI:SS.FF9",
+        timestamp_ltz_output_format: "UUUU-MM-DD HH24:MI:SS.FF9 TZH:TZM",
+        timestamp_tz_output_format: "UUUU-MM-DD HH24:MI:SS.FF9 TZH:TZM",
         multi_statement_count: "1",
         client_result_chunk_size: 16,
         query_tag: `novi-run-${runId}`,
