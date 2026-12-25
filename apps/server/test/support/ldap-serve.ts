@@ -6,14 +6,16 @@
  *   node test/support/ldap-serve.ts --base <Novi's address>
  *
  * It takes TLS from the start, with a certificate of its own making. For
- * each size the walkthrough runs at (`laptop`, `phone`) it holds two
+ * each size the walkthrough runs at (`laptop`, `phone`) it holds three
  * people Novi does not know yet:
  *
  * - Cleo Marsh (`cleo-<size>`), in the group `analysts`, which is in `staff`;
  * - Dana Reed (`dana-<size>`), whom the directory has locked out after too
- *   many wrong passwords, so it refuses the right one too.
+ *   many wrong passwords, so it refuses the right one too;
+ * - Erin Shaw (`erin-<size>`), whose password was just reset: the directory
+ *   takes it, and says that it must be changed.
  *
- * Both have one password. Once it listens it prints the variables the
+ * All have one password. Once it listens it prints the variables the
  * walkthrough reads, as `export NAME=value` lines, and then `ready`. The
  * certificate's lines are joined by `\n`, as the steps write a field of
  * several lines. `NOVI_TEST_LDAP_PORT` chooses its port.
@@ -68,6 +70,7 @@ const directory = await startTestDirectory({
     ...SIZES.flatMap((size) => [
       person(`cleo-${size}`, "Cleo Marsh"),
       person(`dana-${size}`, "Dana Reed"),
+      person(`erin-${size}`, "Erin Shaw"),
     ]),
     group(
       "analysts",
@@ -81,7 +84,11 @@ const directory = await startTestDirectory({
   port: Number(process.env.NOVI_TEST_LDAP_PORT) || 0,
 });
 directory.lockAfter = LOCKS_AFTER;
-for (const size of SIZES) directory.failures.set(dnOf(`dana-${size}`), LOCKS_AFTER);
+for (const size of SIZES) {
+  directory.failures.set(dnOf(`dana-${size}`), LOCKS_AFTER);
+  // The policy's `changeAfterReset`.
+  directory.policies.set(dnOf(`erin-${size}`), { error: 2 });
+}
 
 const asked = createServer((request, response) => {
   const [, name] = /^\/remove\/([\w-]+)$/.exec(request.url ?? "") ?? [];

@@ -103,6 +103,7 @@
   expect=role=textbox[name="Value of groups"]
   click=role=button[name="Save changes"]
   expect=role=button[name="Save changes"][disabled]
+  fill=role=region[name="Try it"] >> css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_PASSWORD}
   click=role=button[name="Try it"]
   expect=text=/Put them in Staff ${NOVI_WALKTHROUGH_SIZE}\./
   scroll=role=textbox[name="Value of groups"]
@@ -114,8 +115,9 @@
 
 # The sign-in page: the directory's form in place of the other ways. A
 # wrong password, someone the directory has locked out giving the right one,
-# and a name nobody has are answered in the same words. (Each answer is
-# marked once read, so the next one is not taken for it.)
+# and a name nobody has are answered in the same words, and the password is
+# typed again each time. (Each answer is marked once read, so the next one is
+# not taken for it.)
 /account
   click=role=button[name="Sign out"]
   expect=role=button[name="Continue with Example directory"]
@@ -134,6 +136,7 @@
   click=role=button[name="Sign in"]
   expect=css=[role="alert"] >> text=/^Example directory does not take that name and password\. .*ask an administrator\.$/
   shot=14-wrong-password
+  eval=(() => { if (document.querySelector('input[type="password"]').value !== "") throw new Error("The password stayed in the form once it was sent."); })()
   eval=(() => { const said = document.querySelector('[role="alert"]'); window.firstAnswer = said.textContent; said.dataset.before = ""; })()
   fill=role=textbox[name="User name"]::dana-${NOVI_WALKTHROUGH_SIZE}
   fill=css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_PASSWORD}
@@ -142,20 +145,31 @@
   eval=(() => { const said = document.querySelector('[role="alert"]'); if (said.textContent !== window.firstAnswer) throw new Error(`Another answer: ${said.textContent}`); said.dataset.before = ""; })()
   shot=15-locked-out
   fill=role=textbox[name="User name"]::nobody
+  fill=css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_PASSWORD}
   click=role=button[name="Sign in"]
   expect=css=[role="alert"]:not([data-before])
   eval=(() => { const said = document.querySelector('[role="alert"]'); if (said.textContent !== window.firstAnswer) throw new Error(`Another answer: ${said.textContent}`); said.dataset.before = ""; })()
   shot=16-no-one
 
+# Someone whose password an administrator of the directory has just set:
+# it is right, and signs them in nowhere before they change it there.
+  fill=role=textbox[name="User name"]::erin-${NOVI_WALKTHROUGH_SIZE}
+  fill=css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_PASSWORD}
+  click=role=button[name="Sign in"]
+  expect=css=[role="alert"] >> text=Example directory wants your password changed before you sign in with it. Change it there, then sign in here with the new one.
+  fits
+  shot=17-change-password
+
 # The right password: her own account, in the group hers is mapped to.
   fill=role=textbox[name="User name"]::cleo-${NOVI_WALKTHROUGH_SIZE}
+  fill=css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_PASSWORD}
   click=role=button[name="Sign in"]
   expect=role=heading[name=/^Hello, Cleo/]
   goto=/account
   expect=text=Signs in with
   expect=text=Example directory
   expect=role=region[name="Profile"] >> text="Staff ${NOVI_WALKTHROUGH_SIZE}"
-  shot=17-cleo-account
+  shot=18-cleo-account
 
 # Her entry is taken out of the directory: the password that was right
 # signs her in no more, in the words of a wrong one.
@@ -166,7 +180,7 @@
   fill=css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_PASSWORD}
   click=role=button[name="Sign in"]
   expect=css=[role="alert"] >> text=/^Example directory does not take that name and password\. .*ask an administrator\.$/
-  shot=18-gone
+  shot=19-gone
   sign-in=${NOVI_SCREENSHOT_EMAIL}::${NOVI_SCREENSHOT_PASSWORD}
 
 # Deleting it, which says whom that leaves without a way in.
@@ -175,7 +189,7 @@
   click=role=button[name="More"]
   click=role=menuitem[name="Delete provider"]
   expect=role=alertdialog >> text=This cannot be undone.
-  shot=19-delete
+  shot=20-delete
   click=role=alertdialog >> role=button[name="Delete provider"]
   expect=text=Deleted Example directory
   expect-none=role=link[name="Example directory"]
