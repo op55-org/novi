@@ -27,7 +27,7 @@ import {
   templateFromStatement,
   templateTags,
 } from "@novi/query";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -58,8 +58,10 @@ import {
   type Conflict,
   type ConflictChange,
   ConflictDialog,
+  LeaveDialog,
   useInTurn,
   useLeaveSignal,
+  useSaveMutation,
 } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
@@ -85,7 +87,12 @@ import { CollectionCrumbLink, collectionName, collectionParam } from "../collect
 import { ShareDialog } from "../collections/ShareDialog.tsx";
 import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { PAGE_KEYS } from "../dashboards/filters.ts";
-import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
+import {
+  keepStashedEditForSignIn,
+  keptUnmade,
+  returnQuestion,
+  stashedEditKey,
+} from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { type DownloadSort, downloadRun } from "../runs/index.ts";
@@ -715,9 +722,20 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       });
     }
   };
-  const saveChanges = useSaveChanges(question, sendChange, () =>
-    toast({ title: t("Saved"), tone: "success" }),
-  );
+  const saveChanges = useSaveChanges(question, sendChange, {
+    onSaved: () => toast({ title: t("Saved"), tone: "success" }),
+    onRefused: (error, sent) => {
+      if (isNoviError(error) && error.code === "conflict") {
+        void askAboutSave(sent, error);
+        return;
+      }
+      toast({
+        title: t("Novi could not save your changes"),
+        description: saveFailure(error),
+        tone: "error",
+      });
+    },
+  });
   // A save that waited for the person's choice when the page was loaded again is asked again,
   // while the draft is still the one on the revision it was sent from and someone else's is newer.
   useEffect(() => {
@@ -786,7 +804,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       },
     );
   };
-  const trash = useMutation({
+  const trash = useSaveMutation({
+    target: question?.id ?? null,
     mutationFn: (from: number) => {
       if (!question) throw new Error("There is no saved question.");
       const id = question.id;
@@ -927,6 +946,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     }
   }
 
+  const dashboardPath = (id: string) => (keptUnmade(keep, id) ? "/drafts/$id" : "/dashboard/$id");
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
   const actions = (
     <>
@@ -936,7 +956,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           icon={<ArrowLeft />}
           variant="quiet"
           onClick={() =>
-            void navigate({ to: "/dashboard/$id", params: { id: forDashboard }, search: {} })
+            void navigate({
+              to: dashboardPath(forDashboard),
+              params: { id: forDashboard },
+              search: {},
+            })
           }
         />
       ) : null}
@@ -1001,22 +1025,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               disabled={broken}
               loading={saveChanges.isPending}
               onClick={() =>
-                saveChanges.mutate(
-                  { draft: present, revision: present.revision ?? question.revision },
-                  {
-                    onError: (error, sent) => {
-                      if (isNoviError(error) && error.code === "conflict") {
-                        void askAboutSave(sent.draft, error);
-                        return;
-                      }
-                      toast({
-                        title: t("Novi could not save your changes"),
-                        description: saveFailure(error),
-                        tone: "error",
-                      });
-                    },
-                  },
-                )
+                saveChanges.mutate({
+                  draft: present,
+                  revision: present.revision ?? question.revision,
+                })
               }
             >
               {t("Save changes")}
@@ -1292,9 +1304,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             }
             setDialog(null);
             void navigate({
-              to: "/dashboard/$id",
+              to: dashboardPath(forDashboard),
               params: { id: forDashboard },
-              search: { [PAGE_KEYS.add]: id },
+              search: { [PAGE_KEYS.built]: id },
               ignoreBlocker: true,
             });
           }}
@@ -1424,20 +1436,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       {conflict?.at === "page" ? (
         <ConflictDialog key={conflict.id} open {...choiceOf(conflict)} />
       ) : null}
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to “{name}” will be lost.", {
-          name: question?.name ?? name,
-        })}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saveChanges.isSent}
+        unsaved={changed}
+        lost={t("Your changes to “{name}” will be lost.", { name: question?.name ?? name })}
       />
     </Page>
   );

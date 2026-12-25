@@ -70,7 +70,7 @@ winter: limestone, deep bay water, and the yellow of mimosa in bloom.
 | `--bay-wash` | `#E2F0F1` | `#143A41` | Selected rows, the active nav item's ground |
 | `--mimosa` | `#F2C230` | `#F5CB45` | The marker: what is selected or being edited, focus rings, the ball of the logo |
 | `--mimosa-wash` | `#FDF3CF` | `#3A3212` | The marker's ground behind text |
-| `--on-ink-accent` | `#F2C230` | `#0B5C66` | What can be pressed on a ground of `--ink` (a toast's action) |
+| `--on-ink-accent` | `#F2C230` | `#0B5C66` | What can be pressed on a ground of `--ink` (a toast's action), and its focus ring |
 | `--danger` | `#B3261E` | `#FF8A80` | Destructive actions, errors |
 | `--success` | `#1F7A4D` | `#6FD3A0` | Confirmations |
 
@@ -188,8 +188,11 @@ stairs, and Novi turns a cell of a table into a point.
   toasts sit under a dialog's overlay, and never cover a control: at the
   bottom of the window where that is clear, otherwise in the lowest band
   that holds no control (nor a bar marked `data-toast-clear`), at any size
-  and zoom. A toast never says what the page itself shows (no welcome on
+  and zoom. An action that needs the screen it was offered on goes when
+  the person leaves it; what the toast says stays. A toast never says what the page itself shows (no welcome on
   arriving).
+- **A name edited in place** reads as a title: one too long for its line
+  ends in an ellipsis, and shows from its start while nobody types in it.
 - **The line under an answer** says how many rows and when it ran; how
   long it took only when that was a second or more.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
@@ -334,7 +337,12 @@ A question is shown, and edited, as a sentence of parts:
   the list (a click, or Enter on the one the keyboard is on), what is
   checked stays checked across searches, and one "Add 3" places them in
   the order they were checked, as one step of Undo. Replacing a card's
-  question takes the one clicked.
+  question takes the one clicked. Until they are on the dashboard, Save
+  waits and a line above the cards says so; one that could not be added
+  is named there, with Retry and "Leave it out".
+- **A refused save** is said where it is mended: at the filter's setting
+  or the name, and otherwise in a line above the cards that names the card
+  or question, says why, and leads there.
 - **On a phone** a dashboard is edited in the layout a phone shows: cards
   in one column, each moved a step up or down from its menu, what is added
   going last. There is no dragging or resizing there; each card keeps its
@@ -503,7 +511,7 @@ more, a count ("4 more") that opens them all.
 ## Accessibility
 
 - Everything works from the keyboard, with a visible focus ring (2 px
-  mimosa over a 2 px surface gap).
+  mimosa, or `--on-ink-accent` on a toast, over a 2 px surface gap).
 - Controls are native elements or follow the ARIA Authoring Practices
   patterns; popovers and dialogs return focus to what opened them. When
   that is gone (its row was removed), focus goes to the dialog still open
@@ -521,6 +529,11 @@ more, a count ("4 more") that opens them all.
   out of view brings it into view before it opens.
 - A table's heading keeps the focus through the sort it asks for, also
   where the sorted answer is a new run or a table that reads on.
+- Escape closes what is on top, and that alone, from the moment it is
+  shown and whatever opened it: a dialog, a panel, the command palette, a
+  popover, a list, a menu. A toast that shows meanwhile stays; Escape puts
+  it away once nothing else is open. What floats over the page takes its
+  content's ref from `useEscape` for this.
 - A tooltip shows on hover and on focus the keyboard moved there, not on
   focus a closing menu or dialog hands back, and closes when a menu or
   dialog opens over it.

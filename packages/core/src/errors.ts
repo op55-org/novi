@@ -109,6 +109,27 @@ export class NoviError extends Error {
   }
 }
 
+/**
+ * What a schema did not take of a request's part (`where`: its body, its
+ * query, its params), as the `invalid-request` error clients show beside
+ * each field: `details.issues` names each by its path from the part
+ * (`body.name`), at most twenty.
+ */
+export function invalidRequest(error: z.ZodError, where: string): NoviError {
+  const issues = error.issues.slice(0, 20).map((issue) => ({
+    path: [where, ...issue.path.map(String)].join("."),
+    message: issue.message,
+  }));
+  const first = issues[0];
+  return new NoviError(
+    "invalid-request",
+    first
+      ? `The request is not valid: ${first.message} (${first.path}).`
+      : "The request is not valid.",
+    { details: { issues } },
+  );
+}
+
 export const isNoviError = (value: unknown): value is NoviError => value instanceof NoviError;
 
 export function httpStatus(code: ErrorCode): number {

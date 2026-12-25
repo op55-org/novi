@@ -6,6 +6,7 @@ import {
   historyTargetSchema,
   ownedQuestionInputSchema,
   parameterInputSchema,
+  queryInputSchema,
   tabInputSchema,
   visualizationInputSchema,
   visualizationSchema,
@@ -603,7 +604,7 @@ const draftOutput = z.strictObject({
 export const draftQuestionInput = z.strictObject({
   name: entityNameSchema,
   description: descriptionSchema.optional(),
-  query: querySchema,
+  query: queryInputSchema,
   visualization: visualizationInputSchema
     .optional()
     .describe(

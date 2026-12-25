@@ -7,6 +7,7 @@ import {
   nextOccurrence,
   REPORT_LIMITS,
   subscriptionRoutes as routes,
+  runRoutes,
   type SubscriptionSpec,
 } from "@novi/core";
 import { type Call, ok, partOf, refuse } from "../wire.ts";
@@ -158,9 +159,24 @@ export class FakeReports {
     }
     const values = /^\/api\/v1\/dashboards\/([^/]+)\/parameters\/([^/]+)\/values$/.exec(path);
     if (values) {
-      if (level(values[1] ?? "") === "none") return gone();
+      const id = values[1] ?? "";
+      if (level(id) === "none") return gone();
+      const filters = this.item(id).parameters;
+      const filter = filters.find((p) => p.id === values[2]);
+      if (!filter) return refuse(404, "not-found", "This dashboard has no such filter.");
+      const request = runRoutes.parameterValues.body?.parse(body);
+      const unknown = Object.keys(request?.parameters ?? {}).find(
+        (key) => !filters.some((p) => p.id === key),
+      );
+      if (unknown !== undefined)
+        return refuse(400, "invalid-request", `This dashboard has no filter "${unknown}".`);
       return ok({
-        values: [{ value: "North" }, { value: "South" }],
+        values:
+          filter.values?.source === "list"
+            ? filter.values.options
+            : filter.values
+              ? [{ value: "North" }, { value: "South" }]
+              : [],
         truncated: false,
         timedOut: false,
         someFailed: false,

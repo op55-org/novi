@@ -185,9 +185,17 @@ export interface DashboardRunnerOptions {
   onFailure?: (cardId: string, error: unknown) => void;
 }
 
+/** What cards are run on: a saved dashboard, by id, or one to be made in a collection. */
+export type RunTarget = string | { collectionId: string };
+
+const runUrl = (target: RunTarget): string =>
+  typeof target === "string"
+    ? routeUrl(runRoutes.dashboard.path, { id: target })
+    : routeUrl(runRoutes.newDashboard.path, { id: target.collectionId });
+
 /** A dashboard's card runs. One per page; `dispose` when the page goes. */
 export class DashboardRunner {
-  readonly #dashboardId: string;
+  #url: string;
   readonly #stream: Stream;
   readonly #nearBatch: number;
   readonly #onOtherRevision: ((cardId: string) => void) | undefined;
@@ -209,8 +217,8 @@ export class DashboardRunner {
   #shared: SharedFailure | null = null;
   #sharedListeners = new Set<() => void>();
 
-  constructor(dashboardId: string, options: DashboardRunnerOptions = {}) {
-    this.#dashboardId = dashboardId;
+  constructor(target: RunTarget, options: DashboardRunnerOptions = {}) {
+    this.#url = runUrl(target);
     this.#stream = options.stream ?? runStream;
     this.#nearBatch = options.nearBatch ?? 4;
     this.#onOtherRevision = options.onOtherRevision;
@@ -341,11 +349,32 @@ export class DashboardRunner {
   }
 
   /**
+   * Runs the cards on `target` from now on (another collection was chosen
+   * for a dashboard to be made): an answer had from the one before is no
+   * answer of this one, so each card is asked for again.
+   */
+  retarget(target: RunTarget): void {
+    const url = runUrl(target);
+    if (url === this.#url) return;
+    this.#url = url;
+    for (const entry of this.#entries.values()) entry.doneKey = null;
+    this.#drop();
+    this.#schedule();
+  }
+
+  /**
    * Cancels what is running: the page is leaving. Cards it was asking for
    * are asked for again if the page plans them again.
    */
   dispose(): void {
     this.#stopped = true;
+    this.#drop();
+  }
+
+  // -- Inside ------------------------------------------------------------------
+
+  /** Cancels the stream under way: what it was asked for is being asked for no more. */
+  #drop(): void {
     const batch = this.#batch;
     if (!batch) return;
     batch.controller.abort();
@@ -355,8 +384,6 @@ export class DashboardRunner {
     }
     this.#finish(batch);
   }
-
-  // -- Inside ------------------------------------------------------------------
 
   #entry(id: string): Entry {
     let entry = this.#entries.get(id);
@@ -514,7 +541,6 @@ export class DashboardRunner {
       });
     }
     const generation = this.#generation;
-    const url = routeUrl(runRoutes.dashboard.path, { id: this.#dashboardId });
     const drafted = entries.flatMap((entry) =>
       entry.route.kind === "draft" ? [entry.route.card] : [],
     );
@@ -546,7 +572,7 @@ export class DashboardRunner {
         settle(id, { run: { status: "failed", error }, failedWithStream: true });
       }
     };
-    this.#stream(url, body, {
+    this.#stream(this.#url, body, {
       signal: controller.signal,
       onEvent: (event: RunStreamEvent) => {
         if (!live()) return;

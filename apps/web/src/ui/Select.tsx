@@ -3,8 +3,15 @@ import "./input.css";
 import "./Select.css";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { Select as Primitive } from "radix-ui";
-import { type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useRef } from "react";
+import {
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { cx } from "./cx.ts";
+import { useEscape } from "./escape.ts";
 import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { movedOn } from "./returnFocus.ts";
@@ -70,6 +77,12 @@ export function Select({
   const field = useFieldControl({ id, "aria-describedby": describedBy, invalid, required });
   const container = useFloatingContainer();
   const content = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const change = (next: boolean) => {
+    setOpen(next);
+    if (!next) released.current.clear();
+  };
+  const list = useEscape(() => change(false), content);
   const held = useRef(new Map<number, AbortController>());
   const released = useRef(new Map<number, Element>());
   useEffect(() => {
@@ -114,9 +127,8 @@ export function Select({
     <Primitive.Root
       value={value ?? undefined}
       onValueChange={onValueChange}
-      onOpenChange={(open) => {
-        if (!open) released.current.clear();
-      }}
+      open={open}
+      onOpenChange={change}
       disabled={disabled}
       required={field.required}
       name={name}
@@ -134,7 +146,7 @@ export function Select({
       </Primitive.Trigger>
       <Primitive.Portal container={container}>
         <Primitive.Content
-          ref={content}
+          ref={list}
           className="ui-floating ui-select__content"
           onPointerDownCapture={(event) => {
             // A cancelled click must never consume a fresh tap.

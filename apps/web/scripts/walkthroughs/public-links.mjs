@@ -512,6 +512,7 @@ async function walk(viewport) {
     visibleContents,
     /^Filters Orders · Status, Revenue · Status, Average order · Status, Orders by month · Status, Revenue by channel · Status$/m,
   );
+  assert.match(visibleContents, /^A visitor can clear it, which takes this condition away$/m);
   assert.match(visibleContents, /Choices from orders\.status/);
   assert.match(visibleContents, /select count\(\*\) as order_count from orders/);
   await contents.getByText("order_count", { exact: true }).waitFor();

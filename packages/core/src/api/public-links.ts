@@ -166,7 +166,15 @@ const preview = confirmation.extend({
     controls: z.array(
       z.strictObject({
         parameter: parameterSchema,
-        cards: z.array(reviewedCard),
+        cards: z.array(
+          reviewedCard.extend({
+            /**
+             * Set where a visitor who clears the filter leaves the card without an answer: its
+             * SQL cannot do without the value. Elsewhere clearing takes the condition away.
+             */
+            needsValue: z.literal(true).optional(),
+          }),
+        ),
         /** What its choices come from, with the card where only that tells two apart. */
         fields: z.array(reviewedCard),
       }),

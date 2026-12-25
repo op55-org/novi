@@ -7,9 +7,14 @@ import {
   type Query,
   questionRoutes,
   type RunEvent,
+  resultRows,
   runRoutes,
+  visitorRoutes,
 } from "@novi/core";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { questions } from "../src/db/schema.ts";
+import { makeLink, sharing } from "./support/public-links.ts";
 import {
   buildSampleWorld,
   type Person,
@@ -346,6 +351,162 @@ describe("a card whose wire no longer fits", () => {
   });
 });
 
+describe("a card whose SQL compares otherwise than its filter", () => {
+  it("runs while nothing is compared, and never as its own comparison under the filter's name", async () => {
+    const status = (operator?: "not-equals") => ({
+      name: "status",
+      kind: "field-filter" as const,
+      type: "text" as const,
+      ...(operator ? { operator } : {}),
+      field: { schema: null, table: "orders", column: "status" },
+    });
+    const sql = "SELECT count(*) AS n FROM orders WHERE {{status}}";
+    const question = await save("Orders by SQL", world.native(sql, [status()]));
+    const cardId = newId();
+    const card = {
+      id: cardId,
+      questionId: question,
+      wiring: [{ parameterId: "status", target: { type: "tag", name: "status" } }],
+    };
+    const { id } = await saveDashboard(
+      world.clients.admin,
+      world.ids.shared,
+      [text("status")],
+      [card],
+    );
+    await updateQuestion(question, world.native(sql, [status("not-equals")]));
+
+    const count = async (parameters = {}) => {
+      const events = await runCards(id, [cardId], parameters);
+      const result = events.find((event) => event.type === "result")?.result;
+      return result ? Number(resultRows(result)[0]?.n) : cardOutcome(events, cardId);
+    };
+    const all = Number(world.sample.prepare("select count(*) as n from orders").get()?.n);
+    // Untouched, and cleared.
+    expect(await count()).toBe(all);
+    expect(await count({ status: null })).toBe(all);
+    expect(await count({ status: "Shipped" })).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/“Status” does not fit this card.*ask the dashboard's owner/),
+      details: { parameterId: "status" },
+    });
+    // The wire as it was is kept by a save; one made anew is refused.
+    expect((await resave(world.clients.admin, id, [text("status")], [card])).error).toBeUndefined();
+    const anew = { ...card, id: newId() };
+    expect((await resave(world.clients.admin, id, [text("status")], [anew])).error).toMatchObject({
+      code: "invalid-request",
+      details: { parameterId: "status" },
+    });
+  });
+
+  it("keeps a wire a later change made unfit, runs it where a value fits, and holds a change of it to the rule", async () => {
+    const { admin } = world.clients;
+    const status = (extra = {}) => ({
+      name: "status",
+      kind: "field-filter" as const,
+      type: "text" as const,
+      field: { schema: null, table: "orders", column: "status" },
+      ...extra,
+    });
+    const sql = "SELECT count(*) AS n FROM orders WHERE {{status}}";
+    const question = await save("Statuses", world.native(sql, [status({ multiple: true })]));
+    const cardId = newId();
+    const wire = { parameterId: "status", target: { type: "tag", name: "status" } };
+    const card = { id: cardId, questionId: question, wiring: [wire] };
+    const several = text("status", { multiple: true });
+    const { id } = await saveDashboard(admin, world.ids.shared, [several], [card]);
+    await updateQuestion(question, world.native(sql, [status()]));
+
+    const run = async (status: string[]) =>
+      cardOutcome(await runCards(id, [cardId], { status }), cardId);
+    // A save of something else about the same dashboard, the filter's name included.
+    const renamed = { ...several, name: "Order status" };
+    expect((await resave(admin, id, [renamed], [card])).error).toBeUndefined();
+    expect(await run(["Shipped"])).toBe("ok");
+    expect(await run(["Shipped", "Completed"])).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/^This card takes one value of the filter “Order status”/),
+      details: { parameterId: "status" },
+    });
+    for (const [parameters, cards] of [
+      // Made again, on a card of its own; and changed in what it asks.
+      [[renamed], [{ ...card, id: newId() }]],
+      [[{ ...renamed, operator: "contains" }], [card]],
+    ] as const) {
+      expect((await resave(admin, id, [...parameters], [...cards])).error).toMatchObject({
+        code: "invalid-request",
+        details: { parameterId: "status" },
+      });
+    }
+    // Let it take one value, and the wire fits again.
+    expect((await resave(admin, id, [text("status")], [{ ...card, id: newId() }])).error).toBe(
+      undefined,
+    );
+  });
+});
+
+describe("a SQL variable no value fits", () => {
+  const period = "2025-01-01~2025-01-31";
+  const created = { schema: null, table: "orders", column: "created_at" };
+  const when = { name: "x", type: "date-range" as const, default: [period] };
+  const cases: [string, Extract<Query, { type: "native" }>["tags"][number], string, RegExp][] = [
+    [
+      "numbers with a comparison of text",
+      {
+        name: "x",
+        kind: "field-filter",
+        type: "number",
+        operator: "contains",
+        default: 1,
+        field: { ...created, column: "id" },
+      },
+      "operator",
+      /^X cannot compare values this way/,
+    ],
+    [
+      "a period with less than",
+      { ...when, kind: "field-filter", operator: "less-than", field: created },
+      "operator",
+      /^X cannot compare values this way/,
+    ],
+    [
+      "a period as a plain value",
+      { ...when, kind: "value" },
+      "type",
+      /^X cannot take a range of dates as a value/,
+    ],
+  ];
+
+  it.each(cases)("is refused by a save, a wire, and a run: %s", async (_, tag, place, said) => {
+    const { admin, analyst } = world.clients;
+    const sql = "SELECT count(*) AS n FROM orders WHERE {{x}}";
+    const query = world.native(sql, [tag]);
+    const body = { name: "Unfit", collectionId: world.ids.shared, query };
+    const refusal = await admin.fails(questionRoutes.create, { body }, "invalid-request");
+    expect(refusal.details).toMatchObject({
+      issues: [{ path: `body.query.tags.0.${place}`, message: expect.stringMatching(said) }],
+    });
+
+    // One stored before opens, and says the same at its first run and to a filter.
+    const plain = { name: "x", kind: "value" as const, type: "text" as const };
+    const id = await save("Stored unfit", world.native(sql, [plain]));
+    await world.server.services.db.update(questions).set({ query }).where(eq(questions.id, id));
+    expect((await analyst.ok(questionRoutes.get, { params: { id } })).query).toEqual(query);
+    expect(await runError(analyst, runRoutes.question, { params: { id }, body: {} })).toMatchObject(
+      { message: expect.stringMatching(said) },
+    );
+    const filter = { id: "f", name: "Filter", slug: "f", type: tag.type };
+    const card = {
+      questionId: id,
+      wiring: [{ parameterId: "f", target: { type: "tag", name: "x" } }],
+    };
+    expect((await saveDashboard(admin, world.ids.shared, [filter], [card])).error).toMatchObject({
+      code: "invalid-request",
+      details: { parameterId: "f" },
+    });
+  });
+});
+
 describe("a filter that needs a value", () => {
   it("fails the cards wired to it, naming it, until it has one; others run", async () => {
     const wired = newId();
@@ -365,14 +526,89 @@ describe("a filter that needs a value", () => {
         { id: other, questionId: world.ids.questions.plainOrders, wiring: [] },
       ],
     );
-    const events = await runCards(id, [wired, other]);
-    expect(cardOutcome(events, wired)).toMatchObject({
-      code: "invalid-request",
-      message: "Status needs a value.",
-      details: { parameterId: "status" },
-    });
-    expect(cardOutcome(events, other)).toBe("ok");
+    // Blanks are no value either, one by itself or a list of them.
+    for (const values of [{}, { status: null }, { status: " " }, { status: ["", " "] }]) {
+      const events = await runCards(id, [wired, other], values);
+      expect(cardOutcome(events, wired), JSON.stringify(values)).toMatchObject({
+        code: "invalid-request",
+        message: "Status needs a value.",
+        details: { parameterId: "status" },
+      });
+      expect(cardOutcome(events, other)).toBe("ok");
+    }
     expect(cardOutcome(await runCards(id, [wired], { status: "Shipped" }), wired)).toBe("ok");
+  });
+
+  it("is not opened by a range with neither end, asked by someone signed in or a visitor", async () => {
+    const { admin } = world.clients;
+    const cardId = newId();
+    const range = (from: string | null, to: string | null) => ({
+      type: "absolute" as const,
+      from,
+      to,
+    });
+    const { id } = await saveDashboard(
+      admin,
+      world.ids.shared,
+      [
+        {
+          id: "period",
+          name: "Period",
+          slug: "period",
+          type: "date-range",
+          required: true,
+          default: range("2000-01-01", null),
+        },
+      ],
+      [
+        {
+          id: cardId,
+          questionId: world.ids.questions.plainOrders,
+          wiring: [
+            {
+              parameterId: "period",
+              target: { type: "column", stage: 0, column: col("created_at") },
+            },
+          ],
+        },
+      ],
+    );
+    await sharing(admin);
+    const link = await makeLink(admin, { kind: "dashboard", id });
+    const visitor = world.server.client();
+    const page = await visitor.ok(visitorRoutes.page, {}, link.options);
+    const visited = (period: ReturnType<typeof range>) =>
+      visitor.call(
+        visitorRoutes.run,
+        {
+          body: {
+            publicationId: page.publicationId,
+            cardId: page.cards[0]?.id ?? "",
+            parameters: { period },
+          },
+        },
+        link.options,
+      );
+
+    for (const period of [range(null, null), range("", " ")]) {
+      expect(cardOutcome(await runCards(id, [cardId], { period }), cardId)).toMatchObject({
+        code: "invalid-query",
+        message: "Period: Choose at least one end of the range.",
+        details: { parameterId: "period" },
+      });
+      expect(await visited(period)).toMatchObject({
+        status: 400,
+        body: {
+          error: {
+            code: "invalid-request",
+            message: "Choose a question and filter values from this page.",
+          },
+        },
+      });
+    }
+    const since = range("2001-01-01", null);
+    expect(cardOutcome(await runCards(id, [cardId], { period: since }), cardId)).toBe("ok");
+    expect((await visited(since)).status).toBe(200);
   });
 
   it("of a SQL question's tag fails the question, naming the tag, unless it has a default", async () => {
@@ -388,16 +624,18 @@ describe("a filter that needs a value", () => {
       "Orders of a required status",
       world.native("SELECT count(*) AS n FROM orders WHERE {{status}}", [tag]),
     );
-    expect(
-      await runError(world.clients.analyst, runRoutes.question, {
-        params: { id: question },
-        body: {},
-      }),
-    ).toMatchObject({
-      code: "invalid-request",
-      message: "Status needs a value.",
-      details: { tag: "status" },
-    });
+    for (const body of [{}, { parameters: { status: [""] } }]) {
+      expect(
+        await runError(world.clients.analyst, runRoutes.question, {
+          params: { id: question },
+          body,
+        }),
+      ).toMatchObject({
+        code: "invalid-request",
+        message: "Status needs a value.",
+        details: { tag: "status" },
+      });
+    }
     // Wired to a dashboard filter, the refusal names the filter too.
     const cardId = newId();
     const { id } = await saveDashboard(

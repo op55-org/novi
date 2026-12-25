@@ -9,11 +9,11 @@ import {
   isNoviError,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { apiKey, apiQuery, call, useListParts } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
-import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   AdvancedOptions,
@@ -111,9 +111,8 @@ function complete(held: HeldSettings): held is AgentSettings {
 function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const leaving = useLeaveSignal();
-  const once = useOneAtATime<"save">();
-  const saving = once.isPending("save");
+  const navigate = useNavigate();
+  const { run, saving, leave } = useFormSave();
   const [base, setBase] = useState(saved);
   const [draft, setDraft] = useState<HeldSettings>(saved.settings);
   const [tried, setTried] = useState(false);
@@ -130,37 +129,45 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
     queryClient.setQueryData(key, read);
     return queryClient.getQueryData(key) ?? read;
   };
-  const save = (from: AgentSettingsRead, sent: AgentSettings) =>
-    once.run("save", async () => {
-      setError(null);
-      const signal = leaving();
-      try {
-        const next = await call(
-          agentAdminRoutes.updateSettings,
-          { body: { revision: from.revision, settings: sent } },
-          { signal },
-        );
-        const now = cache(next);
-        setBase(now);
-        // What was sent is saved; what changed since it was sent stays a change.
-        setDraft((current) => keepFieldChangesSince<HeldSettings>(sent, current, now.settings));
-        void queryClient.invalidateQueries({ queryKey: apiKey(agentAdminRoutes.tokens) });
-        toast({ tone: "success", title: t("Saved") });
-      } catch (caught) {
-        if (isAbort(caught)) return;
-        if (isNoviError(caught) && caught.code === "conflict") {
-          const now = await call(agentAdminRoutes.settings, undefined, { signal }).catch(
-            () => null,
-          );
-          if (signal.aborted) return;
-          if (now) {
-            setTheirs(cache(now));
-            return;
+  const open = () => void navigate({ to: "/admin/agents" });
+  const save = (from: AgentSettingsRead, sent: AgentSettings) => {
+    setError(null);
+    return run(
+      () =>
+        call(agentAdminRoutes.updateSettings, {
+          body: { revision: from.revision, settings: sent },
+        }),
+      {
+        take: (next) => {
+          const now = cache(next);
+          setBase(now);
+          // What was sent is saved; what changed since it was sent stays a change.
+          setDraft((current) => keepFieldChangesSince<HeldSettings>(sent, current, now.settings));
+          void queryClient.invalidateQueries({ queryKey: apiKey(agentAdminRoutes.tokens) });
+        },
+        saved: () => toast({ tone: "success", title: t("Saved") }),
+        failed: async (caught, signal) => {
+          if (isNoviError(caught) && caught.code === "conflict") {
+            const now = await call(agentAdminRoutes.settings, undefined, { signal }).catch(
+              () => null,
+            );
+            if (signal.aborted) return;
+            if (now) {
+              setTheirs(cache(now));
+              return;
+            }
           }
-        }
-        setError(caught);
-      }
-    });
+          setError(caught);
+        },
+        left: {
+          saved: () => t("Saved the settings for agents"),
+          open,
+          failed: t("Novi could not save the settings for agents"),
+          back: open,
+        },
+      },
+    );
+  };
 
   const server =
     isNoviError(error) && error.code === "invalid-request"
@@ -338,18 +345,12 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
           if (theirs) setBase(theirs);
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to the settings will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saving}
+        unsaved={dirty}
+        lost={t("Your changes to the settings will be lost.")}
+        onLeave={leave}
       />
     </form>
   );

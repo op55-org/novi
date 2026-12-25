@@ -135,6 +135,25 @@ it("only shows the current name search and next delivery, even after a late answ
   await user.keyboard("{Escape}");
   expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
 });
+it("offers a fixed list by label without asking for dashboard or field values", async () => {
+  const { api, user, item } = example();
+  api.reports.item(item.id).parameters = [
+    {
+      name: "Status",
+      slug: "status",
+      id: "status",
+      type: "text",
+      values: { source: "list", options: [{ value: "Paid", label: "Paid orders" }] },
+    },
+  ];
+  openTab(api, "/account");
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await user.click(await button("Status"));
+  await user.click(await screen.findByRole("radio", { name: "Paid orders" }));
+  await user.click(await button("Apply"));
+  expect(api.callsTo("POST", /\/values$/)).toHaveLength(0);
+  expect(api.callsTo("GET", /\/values/)).toHaveLength(0);
+});
 it("says when a person who sent ten reports by hand may send again", async () => {
   const { api, user, row, admin } = example();
   api.reports.byHand.set(
@@ -168,18 +187,20 @@ it("says that a report which is due goes with the saved changes, whatever the sc
   await waitFor(() => expect(screen.queryByText(/due now/)).toBeNull());
   expect(screen.getByText(/Next delivery .*UTC/)).toBeTruthy();
 });
-it("offers saved dashboard choices using the other draft values when editing", async () => {
+it("offers dashboard choices using only the other filters still available when editing", async () => {
   const { api, user, item, row } = example();
   api.reports.item(item.id).parameters = areaAndZone();
-  row.spec.parameters = { Area: "South", Zone: "North" };
+  row.spec.parameters = { Area: "South", Zone: "North", Plan: "Free" };
   openTab(api, "/account");
   await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(/Unavailable filter.*Plan.*Free/);
   await user.click(await screen.findByRole("button", { name: /Area/ }));
-  await waitFor(() =>
-    expect(api.callsTo("POST", /parameters\/Area\/values$/)[0]?.body).toMatchObject({
-      parameters: { Zone: "North" },
-    }),
-  );
+  await waitFor(() => expect(api.callsTo("POST", /parameters\/Area\/values$/)).toHaveLength(1));
+  expect(api.callsTo("POST", /parameters\/Area\/values$/)[0]?.body?.parameters).toEqual({
+    Zone: "North",
+  });
+  await screen.findByRole("radio", { name: "North" });
+  expect(row.spec.parameters).toEqual({ Area: "South", Zone: "North", Plan: "Free" });
 });
 it("says when delivery needs setup in the item menu", async () => {
   const { api, user, item } = example();

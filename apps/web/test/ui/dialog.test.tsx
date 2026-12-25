@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { useLayoutEffect, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Drawer } from "../../src/features/dashboards/Drawer.tsx";
 import { ConfirmDialog, Dialog } from "../../src/ui/Dialog.tsx";
 import { watchCoverage } from "../../src/ui/floating.tsx";
+import { createToaster, ToastProvider } from "../../src/ui/Toast.tsx";
 import { TooltipProvider } from "../../src/ui/Tooltip.tsx";
 
 /**
@@ -99,6 +100,149 @@ describe("a confirmation whose action is on its way", () => {
     expect(closes).toEqual([]);
     finish();
     await waitFor(() => expect(closes).toEqual([false]));
+  });
+});
+
+describe("Escape in a dialog while toasts show", () => {
+  const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  // `act` ends what React has left to do before a test goes on; these press keys before that.
+  beforeEach(() => {
+    environment.IS_REACT_ACT_ENVIRONMENT = false;
+  });
+  afterEach(() => {
+    environment.IS_REACT_ACT_ENVIRONMENT = true;
+  });
+  const failure = (title: string) => ({ title, tone: "error" as const });
+  const pressEscape = () =>
+    (document.activeElement ?? document.body).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+
+  /** Runs `then` as soon as it is on the page, before React goes on. */
+  function Shown({ then }: { then: () => void }) {
+    useLayoutEffect(() => queueMicrotask(then), [then]);
+    return null;
+  }
+
+  it.each(["dialog", "alertdialog"] as const)(
+    "closes a %s a toast opened, pressed as soon as it is shown",
+    async (role) => {
+      const toaster = createToaster();
+      const closes: boolean[] = [];
+      let shown = 0;
+      const press = () => {
+        shown++;
+        pressEscape();
+      };
+      let ask: () => void = () => undefined;
+      function Page() {
+        const [open, setOpen] = useState(false);
+        ask = () => setOpen(true);
+        const props = {
+          open,
+          onOpenChange: (next: boolean) => {
+            closes.push(next);
+            setOpen(next);
+          },
+          title: "Leave without saving?",
+          description: "Your changes will be lost.",
+          children: <Shown then={press} />,
+        };
+        return role === "dialog" ? (
+          <Dialog {...props} />
+        ) : (
+          <ConfirmDialog {...props} confirmLabel="Leave" onConfirm={async () => undefined} />
+        );
+      }
+      render(
+        <TooltipProvider>
+          <ToastProvider toaster={toaster}>
+            <Page />
+          </ToastProvider>
+        </TooltipProvider>,
+      );
+      toaster.show(failure("Novi could not read the filters"), 0);
+      toaster.show(
+        {
+          ...failure("Novi could not save the dashboard"),
+          // The router asks before leaving once the press is over.
+          action: { label: "Open it", onAction: () => window.setTimeout(ask, 0) },
+        },
+        0,
+      );
+      const opener = await screen.findByRole("button", { name: "Open it" });
+      opener.focus();
+      opener.click();
+      await waitFor(() => expect(shown).toBe(1));
+      await waitFor(() => expect(screen.queryByRole(role)).toBeNull());
+      expect(closes).toEqual([false]);
+      expect(screen.getByText("Novi could not read the filters")).toBeTruthy();
+    },
+  );
+
+  it("closes the dialog and leaves a toast that came after it, which the next press puts away", async () => {
+    const toaster = createToaster();
+    const closes: boolean[] = [];
+    render(
+      <TooltipProvider>
+        <ToastProvider toaster={toaster}>
+          <Held held={false} closes={closes} />
+        </ToastProvider>
+      </TooltipProvider>,
+    );
+    toaster.show(failure("Novi could not save “Sales”"), 0);
+    await screen.findByText("Novi could not save “Sales”");
+    const settled = () => new Promise((done) => window.setTimeout(done, 50));
+    await settled();
+    pressEscape();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(closes).toEqual([false]);
+    expect(screen.getByText("Novi could not save “Sales”")).toBeTruthy();
+    await settled();
+    pressEscape();
+    await waitFor(() => expect(screen.queryByText("Novi could not save “Sales”")).toBeNull());
+  });
+
+  it("closes the dialog once, pressed while the keyboard is still in the toast", async () => {
+    const toaster = createToaster();
+    const closes: boolean[] = [];
+    render(
+      <TooltipProvider>
+        <ToastProvider toaster={toaster}>
+          <Held held={false} closes={closes} />
+        </ToastProvider>
+      </TooltipProvider>,
+    );
+    toaster.show(failure("Novi could not save “Sales”"), 0);
+    // Hidden from assistive technology, as all the page is under a dialog.
+    const dismiss = await screen.findByRole("button", { name: "Dismiss", hidden: true });
+    await new Promise((done) => window.setTimeout(done, 50));
+    dismiss.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(closes).toEqual([false]);
+    expect(screen.getByText("Novi could not save “Sales”")).toBeTruthy();
+  });
+
+  it("does nothing while the dialog holds, and leaves the toast", async () => {
+    const toaster = createToaster();
+    const closes: boolean[] = [];
+    render(
+      <TooltipProvider>
+        <ToastProvider toaster={toaster}>
+          <Held held closes={closes} />
+        </ToastProvider>
+      </TooltipProvider>,
+    );
+    toaster.show(failure("Novi could not save “Sales”"), 0);
+    await screen.findByText("Novi could not save “Sales”");
+    await new Promise((done) => window.setTimeout(done, 50));
+    pressEscape();
+    await new Promise((done) => window.setTimeout(done, 50));
+    expect(closes).toEqual([]);
+    expect(screen.getByRole("dialog", { name: "Save question" })).toBeTruthy();
+    expect(screen.getByText("Novi could not save “Sales”")).toBeTruthy();
   });
 });
 

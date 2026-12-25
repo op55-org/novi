@@ -275,7 +275,7 @@ export function filterDestination(target: ParameterTarget, query?: ResolvedQuery
 
 /** Only target-backed controls that list values request a field from the source. */
 export function listsTargets(parameter: Parameter) {
-  return parameter.values?.source === "targets" && filterOptions(parameter).list;
+  return filterOptions(parameter).targets;
 }
 
 /** A list reads one stage of a builder, or the field bound to a SQL filter.

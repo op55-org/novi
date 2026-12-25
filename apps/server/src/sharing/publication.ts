@@ -26,9 +26,11 @@ import {
   linkDestinations,
   listsTargets,
   outputColumns,
+  outsideList,
   queryWords,
   sameExpr,
   templateTags,
+  visitorMayAsk,
 } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import { publishable } from "../access/public-links.ts";
@@ -90,11 +92,11 @@ export function publicationChoices(document: Document) {
 type ChoiceField = { path: string; source: string };
 type CardName = PublicPreview["omitted"][number];
 type ChoiceFields = Map<string, ChoiceField & { card: CardName }>;
-type WireReview = { label: string; fields: Map<string, ChoiceField> };
+type WireReview = { label: string; fields: Map<string, ChoiceField>; needsValue: boolean };
 
 /** What a review says beyond the copy itself, gathered while the copy is made. */
 export interface ReviewContext {
-  /** What each wire filters and lists, by its `wireKey`. */
+  /** What each wire filters and lists, and whether its card runs without a value, by its `wireKey`. */
   wires: ReadonlyMap<string, WireReview>;
   /** Each card's place on the publisher's dashboard, which also holds the cards left out. */
   places: ReadonlyMap<string, number> | null;
@@ -200,6 +202,7 @@ export function reviewQueries(
     context?.wires.get(wireKey(cardId, parameterId, target)) ?? {
       label: filterDestination(target).label,
       fields: new Map<string, ChoiceField>(),
+      needsValue: false,
     };
   const cards = layout.cards.filter((card) => card.kind === "question");
   const omitted = [...(context?.omitted ?? [])];
@@ -236,17 +239,29 @@ export function reviewQueries(
   };
   const controls = layout.parameters.map((parameter) => ({
     parameter,
-    cards: [] as CardName[],
+    cards: [] as PublicPreview["contents"]["controls"][number]["cards"],
     fields: new Map<string, ChoiceField & { card: CardName }>(),
   }));
   const byId = new Map(controls.map((control) => [control.parameter.id, control]));
   for (const card of cards) {
     const name = nameOf(card.id);
-    for (const { parameterId, target } of card.wiring ?? []) {
+    const wiring = card.wiring ?? [];
+    // A card a filter reaches twice has no answer when either place needs the value.
+    const needing = new Set(
+      wiring.flatMap(({ parameterId, target }) =>
+        wire(card.id, parameterId, target).needsValue ? [parameterId] : [],
+      ),
+    );
+    for (const { parameterId, target } of wiring) {
       const control = byId.get(parameterId);
       if (!control) continue;
       const { label, fields } = wire(card.id, parameterId, target);
-      control.cards.push({ ...name, text: cardWords(name.text, label) });
+      const needsValue = !control.parameter.required && needing.has(parameterId);
+      control.cards.push({
+        ...name,
+        text: cardWords(name.text, label),
+        ...(needsValue ? { needsValue } : {}),
+      });
       for (const [id, field] of fields) {
         if (!control.fields.has(id)) control.fields.set(id, { ...field, card: name });
       }
@@ -392,6 +407,8 @@ export async function publication(
     throw new NoviError("unsupported", "Update Novi to publish this dashboard.");
   const questionParameters: Publication["questionParameters"] = [];
   const required = new Map<string, Publication["questionParameters"]>();
+  /** The variables each SQL question cannot run without. */
+  const needs = new Map<string, ReadonlySet<string>>();
   const remembered: Candidate["remembered"] = {};
   const reviewKeys = new Map<string, StoredColumns>();
   const inputs: Candidate["inputs"] = {};
@@ -415,7 +432,8 @@ export async function publication(
     if (native === "list") return;
     const { label, direct } = filterDestination(target, graph.root.resolved);
     const names = new Map<string, ChoiceField>();
-    wires.set(wireKey(cardId, parameter.id, target), { label, fields: names });
+    const needsValue = target.type === "tag" && needs.get(questionId)?.has(target.name) === true;
+    wires.set(wireKey(cardId, parameter.id, target), { label, fields: names, needsValue });
     if (!listsTargets(parameter)) return;
     const role = direct ? null : [questionId, targetKey(target)];
     for (const { fields } of publishedFields(graph, { target })) {
@@ -463,6 +481,7 @@ export async function publication(
         }
         return parameter;
       });
+      needs.set(q.id, new Set(parameters.filter((p) => p.required).map((p) => p.id)));
       const missing = parameters.filter((p) => p.required && !hasValue(p.default));
       if (missing.length) required.set(q.id, missing);
     }
@@ -611,6 +630,17 @@ export async function publication(
     ...document,
     contentHash: digestOf(publicationChoices(document)),
   });
+  // A visit starts from every default. One its comparison cannot use closes the page as it opens,
+  // and one its list lacks could never be chosen again.
+  const { parameters } = publishedLayout({ copy, publicationId: target.id });
+  const refused = parameters.find(
+    (p) => p.default !== undefined && (!visitorMayAsk(p, p.default) || outsideList(p, p.default)),
+  );
+  if (refused)
+    throw new NoviError(
+      "invalid-request",
+      `${board ? "The filter" : "The variable"} “${refused.name}” starts with a value it cannot take. Choose another default or clear it, save, then share again.`,
+    );
   const bytes = JSON.stringify(copy);
   if (Buffer.byteLength(bytes) > 8 * 1024 * 1024)
     throw new NoviError(
