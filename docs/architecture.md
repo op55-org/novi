@@ -1399,12 +1399,14 @@ such tables for both directions.
   the report zone. The result carries the zone, and charts and tables write
   times in it, so two people in different places see the same bars.
 - Filters of time in the web app (a dashboard's date range, the question
-  builder's calendar) are shown in the zone the answers are in (before
-  one has come, the builder takes the query's, else the data source's, else
-  the instance's, as the server will). A range of instants, brushed on a
-  chart or made by a drill, shows as its days there, an end at midnight as
-  the last day it includes; it is kept as it is until a day is changed, and
-  then becomes those whole days, which the server reads in the report zone.
+  builder's calendar) are shown in the zone the answers are in. An
+  answer says it for the question it answers and no other: before that
+  one has come, the builder takes the query's, else the data source's,
+  else the instance's, as the server will, and says no time until it
+  knows which. A range of instants, brushed on a chart or made by a
+  drill, shows as its days there, an end at midnight as the last day it
+  includes; it is kept as it is until a day is changed, and then becomes
+  those whole days, which the server reads in the report zone.
 - A question's sentence says a filter's times on the same clock wherever it
   is told: on the page, in its history, to an agent, and in the review of a
   public link. A row policy belongs to no question, so its times are said

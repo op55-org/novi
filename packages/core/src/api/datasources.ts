@@ -254,8 +254,9 @@ export const datasourceSummarySchema = z.strictObject({
   /** False when its engine is not available on this server. */
   engineAvailable: z.boolean(),
   /**
-   * Its own zone, which dates and times without one are read in and its
-   * questions report in; null for the instance's.
+   * Its own zone: dates and times stored without one are read in it, and
+   * its questions report in it. Null for none, when those are read as UTC
+   * and its questions report in the instance's.
    */
   timeZone: z.string().nullable(),
   access: z.strictObject({

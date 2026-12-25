@@ -87,7 +87,7 @@ import { ShareDialog } from "../collections/ShareDialog.tsx";
 import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { PAGE_KEYS } from "../dashboards/filters.ts";
 import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
-import { useReportZone } from "../filters/index.ts";
+import { useInstanceZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { type DownloadSort, downloadRun } from "../runs/index.ts";
 import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
@@ -131,7 +131,7 @@ import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { PastQuestion } from "./PastQuestion.tsx";
 import { ResultArea } from "./result/ResultArea.tsx";
-import { type RunRequest, useQuestionRun } from "./runs.ts";
+import { answersRequest, type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
 import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
 import { useSqlSources } from "./sql/source.ts";
@@ -513,16 +513,21 @@ export function QuestionEditor({
     }
   });
   // Dates and times in filters are the report's, the zone its answers are in: the one the
-  // question names, else its data source's, else the instance's, before an answer as after it.
-  const timeZone = useReportZone(
-    structured?.options?.timeZone ?? snapshot.result?.timeZone,
-    metadata?.datasource?.timeZone ?? undefined,
-  );
+  // question names, else its data source's, else the instance's. An answer says it for the
+  // question it answers and no other, so one on screen from before a change lends it nothing.
+  // Undefined until the page knows it: no time is said before.
+  const instanceZone = useInstanceZone();
+  const settledZone =
+    structured?.options?.timeZone ??
+    (native ? sql.source : metadata?.datasource)?.timeZone ??
+    instanceZone;
+  const answeredZone = answersRequest(snapshot, request) ? snapshot.result?.timeZone : undefined;
+  const timeZone = settledZone && (answeredZone ?? settledZone);
 
   // -- Names and saving --
   const parts = useMemo(
     () =>
-      structured && metadata
+      structured && metadata && timeZone
         ? sentence(structured, metadata.provider, { supports: metadata.supports, timeZone })
         : [],
     [structured, metadata, timeZone],
@@ -1123,7 +1128,7 @@ export function QuestionEditor({
     );
   }
 
-  const sentenceView = native ? null : metadata && structured ? (
+  const sentenceView = native ? null : metadata && structured && timeZone ? (
     <QuestionSentence
       query={structured}
       metadata={metadata}
@@ -1168,7 +1173,7 @@ export function QuestionEditor({
   }
 
   const sqlBody =
-    native && sql.source ? (
+    native && sql.source && timeZone ? (
       <SqlWorkspace
         query={native}
         onQuery={onSql}
@@ -1187,7 +1192,7 @@ export function QuestionEditor({
         onDownload={downloadRequest}
         timeZone={timeZone}
       />
-    ) : native && sql.loaded ? (
+    ) : native && sql.loaded && !sql.source ? (
       <EmptyState
         size="compact"
         title={t("This data source is not available")}

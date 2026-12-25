@@ -11,6 +11,7 @@ export {
   RelativePeriod,
   rangeDays,
   samePeriod,
+  useInstanceZone,
   useReportZone,
 } from "./time.tsx";
 export {
