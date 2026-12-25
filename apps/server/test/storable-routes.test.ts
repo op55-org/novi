@@ -239,6 +239,33 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
         },
       });
 
+    it("answers a body of the largest size with a refusal of a few pages", async () => {
+      const key = "k".repeat(4_000);
+      const deep = (text: string) => {
+        let value: unknown = text;
+        for (let at = 0; at < 20; at++) value = { [key]: value };
+        return value;
+      };
+      const many = <T>(count: number, make: (at: number) => T) =>
+        Array.from({ length: count }, (_, at) => make(at));
+      for (const [body, says] of [
+        [many(50, () => deep("a\0")), "cannot be saved"],
+        [{ name: "Named", more: many(50, () => deep("a\0")) }, "cannot be saved"],
+        // What the schema itself says names each key it does not know.
+        [Object.fromEntries(many(1_000, (at) => [`${at}${key}`, 1])), "nrecognized"],
+      ] as const) {
+        const sent = JSON.stringify(body);
+        expect(sent.length).toBeGreaterThan(4_000_000);
+        expect(sent.length).toBeLessThan(4 * 1024 * 1024);
+        const response = await ask(groupRoutes.create.path, { method: "POST", body: sent });
+        const answer = await response.text();
+        expect(response.status).toBe(400);
+        expect(answer).toContain(says);
+        expect(answer).toMatch(/… \(cut, [\d,]+ characters in full\)/);
+        expect(answer.length).toBeLessThan(50_000);
+      }
+    }, 60_000);
+
     it("refuses a body whose bytes are not UTF-8, which would become other text", async () => {
       const latin1 = Buffer.from(`{"name":"Caf\xe9","description":"${MARK}"}`, "latin1");
       const halfway = Buffer.from('{"name":"Café"}', "utf8").subarray(0, 13);

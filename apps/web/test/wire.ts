@@ -61,10 +61,7 @@ const checked = Object.entries(core)
 
 /** The refusal of text, by its path, as the server's router words it. */
 function refused(problems: readonly core.TextProblem[], where?: string): Response {
-  const issues = problems.map((problem) => ({
-    path: [...(where === undefined ? [] : [where]), ...problem.path].join("."),
-    message: problem.message,
-  }));
+  const issues = core.listedIssues(problems, { within: where });
   const message = `The request is not valid: ${issues[0]?.message} (${issues[0]?.path}).`;
   return Response.json(refuse(400, "invalid-request", message, { issues }).body, { status: 400 });
 }

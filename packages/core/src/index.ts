@@ -9,6 +9,7 @@ export * from "./errors.ts";
 export * from "./expr.ts";
 export * from "./form.ts";
 export * from "./ids.ts";
+export * from "./issues.ts";
 export * from "./keys.ts";
 export { linkDestination } from "./link-destination.ts";
 export * from "./metadata.ts";

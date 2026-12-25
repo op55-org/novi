@@ -5,6 +5,7 @@ import {
   type ErrorCode,
   isNoviError,
   type Json,
+  listedIssues,
   NoviError,
   type ToolRefusal,
   textProblems,
@@ -270,10 +271,7 @@ const invalidInput = (
   problems: readonly { path: readonly PropertyKey[]; message: string }[],
 ): NoviError =>
   refuse("invalid-request", "The input is not valid. data.problems says where.", {
-    issues: problems.slice(0, 20).map((problem) => ({
-      path: problem.path.map(String).join(".") || "(input)",
-      message: problem.message,
-    })),
+    issues: listedIssues(problems, { whole: "(input)" }),
   });
 
 /** What a call needs besides the tool's name and input. */

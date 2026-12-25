@@ -2,6 +2,7 @@ import {
   dashboardDocumentSchema,
   entityNameSchema,
   isNoviError,
+  listedIssues,
   NoviError,
   publishDraftInput,
   publishDraftOutput,
@@ -39,12 +40,7 @@ function requireNames(parsed: { success: boolean; error?: z.ZodError }): void {
   throw refuse(
     "invalid-request",
     "This draft holds something Novi does not save any more, such as a name with characters a name cannot hold. Make a new draft. data.problems says where.",
-    {
-      issues: (parsed.error?.issues ?? []).slice(0, 20).map((issue) => ({
-        path: issue.path.map(String).join(".") || "(draft)",
-        message: issue.message,
-      })),
-    },
+    { issues: listedIssues(parsed.error?.issues ?? [], { whole: "(draft)" }) },
   );
 }
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ISSUES_LISTED } from "./issues.ts";
 
 /**
  * Text Novi's own database can hold: one rule for all text that comes from
@@ -146,9 +147,6 @@ export interface TextProblem {
   message: string;
 }
 
-/** The most problems listed: they are shown beside fields, and one is enough to refuse. */
-const LISTED = 20;
-
 /**
  * The most keys in a path. No contract takes text so deep, so what is
  * deeper is held to the whole rule, and named by what holds it: a request
@@ -189,7 +187,7 @@ function pathOf(part: Part): (string | number)[] {
 export function textProblems(value: unknown, schema?: z.ZodType): TextProblem[] {
   const problems: TextProblem[] = [];
   const parts: Part[] = [{ value, key: "", parent: null, depth: 0 }];
-  while (problems.length < LISTED) {
+  while (problems.length < ISSUES_LISTED) {
     const part = parts.pop();
     if (part === undefined) break;
     const inside = { parent: part, depth: part.depth + 1 };

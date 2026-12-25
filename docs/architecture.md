@@ -302,6 +302,9 @@ it and a new route, field, or tool has it:
   `details.issues` ("body.description") and what to do. It never repeats
   the text, and the text is not logged: a request's path that holds some
   is left out of the log.
+- Every refusal of a request lists at most 20 places (`listedIssues` in
+  `core`), each path and message cut at 1,000 characters and saying so, so
+  an answer does not grow with what was sent.
 - A request whose bytes are not UTF-8 is refused as such: a body by its one
   reader (`http/body.ts`), an address before its path or query is decoded
   (`addressProblem` in `core`), by the parameter that holds them. Read

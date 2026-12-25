@@ -1,6 +1,8 @@
 import {
+  addressProblem,
   type BaseMap,
   type Json,
+  listedIssues,
   NoviError,
   type RouteContract,
   type RouteRequest,
@@ -164,17 +166,14 @@ export function invalidRequest(
   problems: readonly { path: readonly PropertyKey[]; message: string }[],
   where?: string,
 ): NoviError {
-  const issues = problems.slice(0, 20).map((problem) => ({
-    path: [...(where === undefined ? [] : [where]), ...problem.path.map(String)].join("."),
-    message: problem.message,
-  }));
+  const issues = listedIssues(problems, { within: where });
   const first = issues[0];
   return new NoviError(
     "invalid-request",
     first
       ? `The request is not valid: ${first.message} (${first.path}).`
       : "The request is not valid.",
-    { details: { issues: issues as Json } },
+    { details: { issues } },
   );
 }
 
