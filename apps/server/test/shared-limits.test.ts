@@ -558,6 +558,55 @@ describe("a place no server holds, owed to two servers", () => {
   });
 });
 
+describe("the signals servers send each other of a source's places", () => {
+  it.each(CLUSTER_DATABASES)(
+    "end once nothing changes, however often each looks again (%s)",
+    async (database) => {
+      cluster = await startCluster({
+        database,
+        servers: 2,
+        statementLimit: 2,
+        delayMs: 10,
+        signals: "bus",
+        timing: { heartbeatMs: 100, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 },
+        runLimits: { perUser: 50, queueWaitMs: 60_000 },
+      });
+      const on = cluster;
+      const sent = on.servers.map(({ signals }) => vi.spyOn(signals, "publish"));
+      const signals = () =>
+        sent.flatMap(({ mock }) => mock.calls).filter(([channel]) => channel === "novi_shares")
+          .length;
+      /** How many are sent while each server's heartbeat divides the source anew five times. */
+      const atRest = async () => {
+        // What the last change caused is over within a heartbeat or two.
+        await renewedBy(on, 2);
+        const before = signals();
+        await renewedBy(on, 5);
+        return signals() - before;
+      };
+      const gates = gated(on);
+      // Each server runs a statement on one of the two places, and a third run waits.
+      const first = run(on, 0, "analyst", on.native("select 'first' as n"));
+      await waitFor(() => on.source.running === 1);
+      const second = run(on, 1, "analyst", on.native("select 'second' as n"));
+      await waitFor(() => on.source.running === 2);
+      const third = run(on, 1, "analyst", on.native("select 'third' as n"));
+      await waitFor(async () => (await wantedBy(on, 1)) === 2);
+      expect((await shares(on)).map((row) => row.held)).toEqual([1, 1]);
+      // It was said that a run waits; that it still does is not said again.
+      expect(signals()).toBeGreaterThan(0);
+      expect(await atRest()).toBe(0);
+      // Nor is it once every place was given back.
+      gates.openAll();
+      for (const answer of await Promise.all([first, second, third])) {
+        expect(answer.error).toBeNull();
+      }
+      await waitFor(async () => (await shares(on)).length === 0);
+      expect(await atRest()).toBe(0);
+    },
+  );
+});
+
 describe("the source's lock", () => {
   it("keeps two servers' rebalances from both taking the last place", async () => {
     cluster = await startCluster({
