@@ -243,10 +243,11 @@ describe("charts made to be wrong", () => {
         ),
       ),
     );
-    // Read every way: by the line's order, by what it hands Herceg, and by its clicks.
+    // Read every way: by what it hands Herceg, by its clicks, by its points, and by the line's order.
     expect(faultsOf(mutant, "line", result, {})).toEqual([
       expect.stringContaining("line hands Herceg 3 rows the result does not hold"),
       expect.stringContaining("3 clicks on line stand for other rows than they are drawn from"),
+      expect.stringContaining("3 values have no point on the line"),
       "the line's values follow another order than the rows' along the axis",
     ]);
   });

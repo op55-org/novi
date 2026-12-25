@@ -1,6 +1,6 @@
 import { type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
-import { renderToSVG, rule } from "herceg";
+import { table as asTable, category, renderToSVG, rule } from "herceg";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import {
@@ -46,6 +46,8 @@ import {
 } from "./drawn.ts";
 import { edgedDrawingFaults, isEdged } from "./edges.ts";
 import { handed } from "./handed.ts";
+import { crowdedBars } from "./lanes.ts";
+import { layerFaults, lineRows } from "./layers.ts";
 import {
   changeOf,
   digitsOf,
@@ -61,7 +63,6 @@ import {
   barsByPlace,
   colorOf,
   colorScaleOf,
-  crowdedColumn,
   cutFaults,
   type DataMark,
   hasColumn,
@@ -252,9 +253,13 @@ function placePixels(
   result: ResultSet,
   field: string,
   along: "x" | "y",
+  table?: HercegTable,
 ): Map<string, number> | undefined {
   const cached = PLACED.get(options)?.get(`${along}:${field}`);
   if (cached !== undefined) return cached ?? undefined;
+  if (table !== undefined && categorical(table, field)) {
+    return namePixels(options, table, field, along);
+  }
   const values = [...new Set([...numbersOf(result, field)].filter(Number.isFinite))].sort(
     (a, b) => a - b,
   );
@@ -267,6 +272,42 @@ function placePixels(
   own.set(`${along}:${field}`, out);
   PLACED.set(options, own);
   return out ?? undefined;
+}
+
+/** Where each name of a category axis stands: a rule at each, told apart by a color of its own. */
+function namePixels(
+  options: ChartConfig,
+  table: HercegTable,
+  field: string,
+  along: "x" | "y",
+): Map<string, number> {
+  const { codes, dictionary } = table.categories(field);
+  const names = [...new Set(codes)].flatMap((code) => dictionary[code] ?? []);
+  const stroke = (index: number) => `#${(0xfe0000 + index).toString(16)}`;
+  // A rule at a name reads it from a table.
+  const rules = names.map((name, index) => {
+    const style = { stroke: stroke(index), strokeWidth: 1, pick: false };
+    const own = asTable({ name: category([name]) });
+    return along === "x" ? rule(own, { x: "name", ...style }) : rule(own, { y: "name", ...style });
+  });
+  const svg = renderToSVG({ ...options, ...SIZE, marks: [...options.marks, ...rules] });
+  const at = new Map(
+    [...svg.matchAll(/<line([^>]*)\/>/g)].flatMap(([, own = ""]) => {
+      const color = /stroke="([^"]+)"/.exec(own)?.[1];
+      const pixel = new RegExp(`\\s${along}1="([^"]+)"`).exec(own)?.[1];
+      return color === undefined || pixel === undefined ? [] : [[color, Number(pixel)] as const];
+    }),
+  );
+  const out = new Map(
+    names.flatMap((name, index) => {
+      const pixel = at.get(stroke(index));
+      return pixel === undefined ? [] : [[name, pixel] as const];
+    }),
+  );
+  const own = PLACED.get(options) ?? new Map<string, Map<string, number> | null>();
+  own.set(`${along}:${field}`, out);
+  PLACED.set(options, own);
+  return out;
 }
 
 /** The places read of each chart's options, by axis and field: each drawing is probed once. */
@@ -739,12 +780,13 @@ function barFaults(
     const side = horizontal ? "x" : valueSide(mark.spec.axis, options);
     sides.set(side, [...(sides.get(side) ?? []), mark]);
   }
+  const slots = marks.reduce((sum, mark) => sum + slotsOf(mark), 0);
   for (const [side, own] of sides) {
     const colors = new Set(own.flatMap((mark) => [...colorsOf(mark, options)]));
     const ofSide = (list: readonly Box[]) =>
       sides.size === 1 ? list : list.filter((box) => colors.has(box.fill.toLowerCase()));
     const mine = ofSide(boxes);
-    const lengths = barValues(read, mine, own, side, options, result);
+    const lengths = barValues(read, mine, own, slots, side, options, result);
     faults.push(...lengths);
     // Each row's bar where the axis names its place, once the lengths are the values'.
     if (lengths.length === 0) {
@@ -878,52 +920,20 @@ function barLengths(
 }
 
 /**
- * Places' pixels on a linear axis past the tenth of a pixel SVG writes a
- * rule's: the line through every place read, where each lies within that
- * rounding of it; else the pixels as read. A column's edge a place's pixel
- * reads at is then on the side Herceg's arithmetic puts it.
+ * Unstacked bars along a number or time axis whose places crowd, held to
+ * their rows place by place (`crowdedBars`); undefined where no place does.
  */
-function exactPixels(read: ReadonlyMap<string, number>): Map<string, number> {
-  const points = [...read].map(([key, pixel]) => ({ key, value: Number(key), pixel }));
-  if (points.length < 3 || points.some((point) => !Number.isFinite(point.value))) {
-    return new Map(read);
-  }
-  const n = points.length;
-  const meanValue = points.reduce((sum, point) => sum + point.value, 0) / n;
-  const meanPixel = points.reduce((sum, point) => sum + point.pixel, 0) / n;
-  let spread = 0;
-  let together = 0;
-  for (const point of points) {
-    spread += (point.value - meanValue) ** 2;
-    together += (point.value - meanValue) * (point.pixel - meanPixel);
-  }
-  if (spread === 0) return new Map(read);
-  const slope = together / spread;
-  const fitted = points.map((point) => ({
-    ...point,
-    at: meanPixel + slope * (point.value - meanValue),
-  }));
-  // Each read is within a twentieth of a pixel of the true place, and the
-  // line a little more of it: a curve (a logarithmic axis) is far more.
-  return fitted.every((point) => Math.abs(point.at - point.pixel) <= 0.075)
-    ? new Map(fitted.map((point) => [point.key, point.at]))
-    : new Map(read);
-}
-
-/**
- * What unstacked bars along a number or time axis draw where places crowd
- * (`crowdedColumn`): in each column, each series' lane reaches from zero
- * to the nearest end of its rows there, then, lighter, on to the farthest,
- * on each side of zero (Herceg's guide, "Marks", Bars); a place standing
- * apart, its own bar. Undefined where no column holds two places.
- */
-function laneSpans(
+function crowdedFaults(
   read: DrawingRead,
+  boxes: readonly Box[],
   marks: readonly DataMark[],
+  slots: number,
   options: ChartConfig,
   result: ResultSet,
   horizontal: boolean,
-): { low: number; high: number }[] | undefined {
+  map: (pixel: number) => number,
+  seen: (value: number) => number,
+): string[] | undefined {
   const first = marks[0];
   const plot = read.plots[0];
   if (first === undefined || plot === undefined || marks.some(({ spec }) => stacks(spec))) {
@@ -932,60 +942,38 @@ function laneSpans(
   const along = horizontal ? "y" : "x";
   const position = fieldOf(first.spec, along);
   if (position === undefined || categorical(first.table, position)) return undefined;
-  const probed = placePixels(options, result, position, along);
-  if (probed === undefined) return undefined;
-  const pixels = exactPixels(probed);
-  const slots = marks.reduce((sum, mark) => sum + slotsOf(mark), 0);
-  const columnOf = crowdedColumn(
-    [...pixels.values()],
+  const pixels = placePixels(options, result, position, along);
+  if (pixels === undefined) return undefined;
+  const unit = Math.abs(map(ROUNDING) - map(0));
+  const placed = marks.flatMap((mark) => placedOf(mark, options, result));
+  const found = crowdedBars({
+    boxes,
+    placed,
+    pixels,
     slots,
-    horizontal ? plot.y0 : plot.x0,
-    horizontal ? plot.y1 : plot.x1,
-  );
-  // Bars rise from zero, also where an end set for the value axis leaves
-  // zero out of view: a lane's ends are measured from there.
-  const root = 0;
-  const lanes = new Map<string, { near: number; far: number; sign: number }>();
-  const out: { low: number; high: number }[] = [];
-  let shared = false;
-  marks.forEach((mark, index) => {
-    const series = seriesField(mark.spec);
-    for (const own of placedOf(mark, options, result)) {
-      const pixel = pixels.get(own.at);
-      const column = pixel === undefined ? undefined : columnOf(pixel)?.column;
-      if (column === undefined) {
-        out.push(own);
-        continue;
-      }
-      const key = series === undefined ? "" : keyOf(rowValue(result, series, own.row));
-      // A bar at its root is on the side its tip does not pass the root in
-      // pixels: with the values up a page, those that run right of it.
-      const sign = own.value > root || (own.value === root && !horizontal) ? 1 : -1;
-      const lane = JSON.stringify([column, index, own.field, key, sign]);
-      const size = Math.abs(own.value - root);
-      const found = lanes.get(lane);
-      if (found === undefined) lanes.set(lane, { near: size, far: size, sign });
-      else {
-        shared = true;
-        found.near = Math.min(found.near, size);
-        found.far = Math.max(found.far, size);
-      }
-    }
+    plot,
+    horizontal,
+    map,
+    seen,
+    unit,
   });
-  if (!shared) return undefined;
-  for (const { near, far, sign } of lanes.values()) {
-    const span = (from: number, to: number) =>
-      sign > 0 ? { low: root + from, high: root + to } : { low: root - to, high: root - from };
-    out.push(span(0, near));
-    if (far > near) out.push(span(near, far));
+  if (found === undefined) return undefined;
+  const { missing, extra } = found;
+  const list = (values: readonly number[]) => values.slice(0, 3).map(short).join(", ");
+  if (missing.length > 0) {
+    return [
+      `${missing.length} values have no bar of their length (${list(missing)}); ` +
+        `bars stand for ${list(extra) || "nothing else"}`,
+    ];
   }
-  return out;
+  return extra.length > 0 ? [`${extra.length} bars stand for no row there (${list(extra)})`] : [];
 }
 
 function barValues(
   read: DrawingRead,
-  boxes: readonly { x0: number; y0: number; x1: number; y1: number; plot: Rect }[],
+  boxes: readonly Box[],
   marks: readonly DataMark[],
+  slots: number,
   side: AxisSide,
   options: ChartConfig,
   result: ResultSet,
@@ -1020,11 +1008,10 @@ function barValues(
   const lengthsOf = (spans: readonly { low: number; high: number }[]) =>
     [...binned, ...spans.map((own) => seen(own.high) - seen(own.low))].filter((value) => value > 0);
   const bars = marks.filter(({ spec }) => spec.type === "bar");
-  // Crowded places sharing a column are drawn as one lane a series.
-  const expected = lengthsOf(
-    laneSpans(read, bars, options, result, horizontal) ??
-      bars.flatMap((mark) => placedOf(mark, options, result)),
-  );
+  // Crowded places are drawn in columns, which rows can share.
+  const crowded = crowdedFaults(read, boxes, bars, slots, options, result, horizontal, map, seen);
+  if (crowded !== undefined) return crowded;
+  const expected = lengthsOf(bars.flatMap((mark) => placedOf(mark, options, result)));
   // Bars shorter than Herceg's rounding may or may not show.
   const visible = expected.filter((value) => value >= unit);
   const doubtful = expected.length - visible.length;
@@ -1070,7 +1057,7 @@ function barValues(
 function runPoints(
   read: DrawingRead,
   colors: ReadonlySet<string> | undefined,
-): { points: [number, number][]; plot: Rect; stroke: string }[] {
+): { points: [number, number][]; written: [number, number][]; plot: Rect; stroke: string }[] {
   return read.runs
     .filter((run) => colors === undefined || colors.has(run.stroke.toLowerCase()))
     .map((run) => {
@@ -1082,7 +1069,9 @@ function runPoints(
         }
         points.push(point);
       }
-      return { points, plot: run.plot, stroke: run.stroke };
+      // A place alone is a line of no length; of a longer one, every point as written.
+      const written = points.length === 1 ? points : run.points;
+      return { points, written, plot: run.plot, stroke: run.stroke };
     });
 }
 
@@ -1124,35 +1113,41 @@ function lineFaults(
     // measure of a row filled in for a missing period, which stands for no row.
     const expected = placedOf(mark, options, result)
       .filter((own) => !log || own.value > 0)
-      .map((own) => ({ value: own.value, color: own.color }));
-    expected.push(...filledPoints(mark, options));
+      .map((own): { at: string | undefined; value: number; color: string | undefined } => ({
+        at: own.at,
+        value: own.value,
+        color: own.color,
+      }));
+    expected.push(...filledPoints(mark, options).map((own) => ({ ...own, at: undefined })));
     const points = runs.flatMap((run) => run.points);
     if (expected.length > 0 && points.length === 0) {
       faults.push(`no line is drawn for ${expected.length} values`);
       continue;
     }
     if (map === undefined) continue;
-    // Herceg reduces a line to its plot's pixels: past one point a pixel,
-    // each point drawn is a value, but not every value has a point.
-    const plot = runs[0]?.plot;
-    const reduced = plot !== undefined && expected.length > (plot.x1 - plot.x0) / 2;
     const unit = Math.abs(map(ROUNDING) - map(0));
     const tolerance = (value: number) => unit * 2 + Math.abs(value) * 0.005;
-    // Each series' line, told by its color, against its own rows' values.
+    const pixels =
+      position === undefined ? undefined : placePixels(options, result, position, "x", table);
+    if (pixels === undefined) {
+      faults.push("a line's places cannot be read");
+      continue;
+    }
+    // Each series' line, told by its color, against its own rows' values at their places.
     const byColor = expected.every((own) => own.color !== undefined);
     const colors = new Set(byColor ? expected.map((own) => own.color) : [undefined]);
     for (const color of colors) {
-      const drawn = runs
-        .filter((run) => color === undefined || run.stroke.toLowerCase() === color)
-        .flatMap((run) => run.points.map(([, y]) => map(y)));
-      const own = expected.filter((each) => color === undefined || each.color === color);
-      const { drawn: extra, expected: missing } = unmatched(
-        drawn,
-        own.map((each) => each.value),
+      const { missing, extra } = lineRows({
+        runs: runs
+          .filter((run) => color === undefined || run.stroke.toLowerCase() === color)
+          .map((run) => run.written),
+        placed: expected.filter((each) => color === undefined || each.color === color),
+        pixels,
+        map,
         tolerance,
-      );
+      });
       const of = color === undefined ? "the line" : `the line of ${color}`;
-      if (missing.length > 0 && !reduced) {
+      if (missing.length > 0) {
         faults.push(
           `${missing.length} values have no point on ${of} (${missing.slice(0, 3).map(short).join(", ")})`,
         );
@@ -1167,7 +1162,7 @@ function lineFaults(
     if (position !== undefined && !categorical(table, position) && filled === 0) {
       const order = lineOrder(mark, result);
       const series = fieldOf(spec, "series");
-      if (order && series === undefined && values.length === 1 && !stepped && !reduced) {
+      if (order && series === undefined && values.length === 1 && !stepped) {
         const sequence = [...points].sort((a, b) => a[0] - b[0]).map(([, y]) => map(y));
         const wrong = order.findIndex(
           (value, index) => Math.abs((sequence[index] ?? Number.NaN) - value) > tolerance(value),
@@ -1256,28 +1251,6 @@ function pairScaleFaults(
 
 // Areas.
 
-/**
- * The colors of each value field's pairs where a mark stacks pairs: each
- * measure's stack stands apart, by the suite's own rule for pairs, and a
- * pair's color is looked up as Herceg names it, by its measure and its
- * series value as the result holds it ("revenue, North"); undefined where
- * the mark stacks no pairs.
- */
-function stacksApart(
-  spec: Spec,
-  options: ChartConfig,
-  result: ResultSet,
-): Set<string>[] | undefined {
-  const stacked = spec.stack !== undefined && spec.stack !== false && spec.stack !== null;
-  const series = seriesField(spec);
-  if (!stacked || pairedBy(spec) === undefined || series === undefined) return undefined;
-  const { map } = colorScaleOf(options);
-  const keys = keysInOrder(result, series);
-  return valueFields(spec).map(
-    (field) => new Set(keys.flatMap((key) => map.get(pairKey(field, key)) ?? [])),
-  );
-}
-
 function areaFaults(
   read: DrawingRead,
   marks: readonly DataMark[],
@@ -1323,148 +1296,57 @@ function areaFaults(
       .map((own) => ({ value: seen(own.high) - seen(own.low), color: own.color }))
       .filter((own) => own.value !== 0);
     const unit = Math.abs(map(ROUNDING) - map(0));
-    // Each area's thickness at each place it has, in its color.
-    const drawn: { value: number; color: string }[] = [];
     const outside = polygons.some((polygon) =>
       polygon.points.some(
         ([, y]) => y < polygon.plot.y0 - ROUNDING || y > polygon.plot.y1 + ROUNDING,
       ),
     );
     if (outside && !cutOff) faults.push("an area passes the plot's edge, and no issue says so");
-    for (const polygon of polygons) {
-      for (const [, top, bottom] of edgesOf(polygon.points)) {
-        drawn.push({
-          value: Math.abs(seen(map(top)) - seen(map(bottom))),
-          color: polygon.fill.toLowerCase(),
-        });
-      }
+    const { position } = alongOf(spec);
+    const pixels =
+      position === undefined ? undefined : placePixels(options, result, position, "x", mark.table);
+    if (pixels === undefined) {
+      if (expected.length > 0) faults.push("an area's places cannot be read");
+      continue;
     }
-    // A place alone between gaps: a mark at its layer's top, standing on
-    // the layer beneath, which may be another's mark or an area's edge.
-    const alone = runPoints(read, colors).filter((run) => run.points.length === 1);
-    const edgesAt = (x: number, among?: ReadonlySet<string>): number[] =>
-      polygons
-        .filter((polygon) => among === undefined || among.has(polygon.fill.toLowerCase()))
-        .flatMap((polygon) =>
-          edgesOf(polygon.points)
-            .filter(([at]) => Math.abs(at - x) < 0.5)
-            .flatMap(([, top, bottom]) => [map(top), map(bottom)]),
-        );
-    // Pairs stacked: each value field's layers stand on a stack of their
-    // own, told by the pairs' colors.
-    const stacks = stacksApart(spec, options, result);
-    const tops = new Map<number, { value: number; color: string }[]>();
-    for (const run of alone) {
-      const [x, y] = run.points[0] ?? [0, 0];
-      const key = Math.round(x * 2) / 2;
-      tops.set(key, [...(tops.get(key) ?? []), { value: map(y), color: run.stroke.toLowerCase() }]);
-    }
-    const stacked = spec.stack !== undefined && spec.stack !== false;
-    for (const [x, values] of tops) {
-      if (!stacked) {
-        drawn.push(
-          ...values.map((own) => ({ ...own, value: Math.abs(seen(own.value) - seen(0)) })),
-        );
-        continue;
-      }
-      // Layers stand on one another as drawn, past the plot's edges too;
-      // each is read as far as the plot shows it.
-      for (const among of stacks ?? [undefined]) {
-        const own = values.filter((each) => among === undefined || among.has(each.color));
-        const bounds = [0, ...own.map((each) => each.value), ...edgesAt(x, among)];
-        for (const { value, color } of own) {
-          // The nearest bound between it and zero.
-          const base = bounds
-            .filter((bound) =>
-              value >= 0 ? bound >= 0 && bound < value : bound <= 0 && bound > value,
-            )
-            .reduce((best, bound) => (Math.abs(bound) > Math.abs(best) ? bound : best), 0);
-          drawn.push({ value: Math.abs(seen(value) - seen(base)), color });
-        }
-      }
-    }
-    const reduced = expected.length > (plot.x1 - plot.x0) / 2;
     const stepped = typeof spec.curve === "string" && spec.curve.startsWith("step");
-    // Herceg writes an area's points to a tenth of a pixel: a thickness is
-    // read within three tenths. Under a pixel, a value may be drawn as no
-    // area at all, and a near miss there is let be.
-    const thin = unit * 2;
-    // Each series' area, told by its color, against its own rows' values.
-    const byColor = expected.every((own) => own.color !== undefined);
-    const groups = new Set(byColor ? expected.map((own) => own.color) : [undefined]);
-    for (const color of groups) {
-      // An area of no thickness at a place (a layer an axis' end cuts
-      // away) stands for nothing, as a value of none is not looked for.
-      const { drawn: extras, expected: missing } = unmatched(
-        drawn
-          .filter((own) => (color === undefined || own.color === color) && own.value !== 0)
-          .map((own) => own.value),
-        expected
-          .filter((own) => color === undefined || own.color === color)
-          .map((own) => own.value),
-        (value) => unit * 0.6 + Math.abs(value) * 0.005,
+    const { missing, extra } = layerFaults({
+      outlines: polygons.map(({ points, fill }) => ({ points, fill: fill.toLowerCase() })),
+      alone: runPoints(read, colors).flatMap((run) => {
+        const [at, ...others] = run.points;
+        return at === undefined || others.length > 0
+          ? []
+          : [{ at, stroke: run.stroke.toLowerCase() }];
+      }),
+      placed: placedOf(mark, options, result),
+      stacked: stacks(spec),
+      pixels,
+      map,
+      seen,
+      // Herceg writes an area's points to a tenth of a pixel: a thickness is
+      // read within three tenths. Under a pixel, a value may be drawn as no
+      // area at all, and a near miss there is let be.
+      tolerance: (value) => unit * 0.6 + Math.abs(value) * 0.005,
+      thin: unit * 2,
+    });
+    const of = (color: string | undefined) => (color === undefined ? "" : ` of ${color}`);
+    for (const color of new Set(missing.map((own) => own.color))) {
+      const lost = missing
+        .filter((own) => own.color === color)
+        .map((own) => seen(own.high) - seen(own.low));
+      faults.push(
+        `${lost.length} values have no area${of(color)} of their thickness (${lost.slice(0, 3).map(short).join(", ")})`,
       );
-      // Values too thin to see may be left out; the matching chooses which.
-      const doubtful = expected.filter(
-        (own) => (color === undefined || own.color === color) && own.value < thin,
-      ).length;
-      const lost = missing.length - doubtful > 0 ? missing.filter((value) => value >= thin) : [];
-      const extra = extras.filter((value) => value >= thin);
-      const of = color === undefined ? "" : ` of ${color}`;
-      if (lost.length > 0 && !reduced) {
-        faults.push(
-          `${lost.length} values have no area${of} of their thickness (${lost.slice(0, 3).map(short).join(", ")})`,
-        );
-      } else if (extra.length > 0 && !stepped) {
-        faults.push(
-          `areas${of} are drawn ${extra.slice(0, 3).map(short).join(", ")} thick, standing for no value`,
-        );
-      }
+    }
+    if (missing.length > 0 || stepped) continue;
+    for (const color of new Set(extra.map((own) => own.color))) {
+      const thick = extra.filter((own) => own.color === color).map((own) => own.value);
+      faults.push(
+        `areas${of(color)} are drawn ${thick.slice(0, 3).map(short).join(", ")} thick, standing for no value`,
+      );
     }
   }
   return faults;
-}
-
-/**
- * An area's polygon read as its two edges: its points left to right, then
- * back right to left (the right end upright between them). At each place
- * of the upper edge, the edge's height there and the lower edge's, which
- * runs straight between its own places.
- */
-function edgesOf(points: readonly [number, number][]): [number, number, number][] {
-  let turn = 0;
-  while (
-    turn + 1 < points.length &&
-    (points[turn + 1]?.[0] ?? 0) > (points[turn]?.[0] ?? 0) + 0.05
-  ) {
-    turn++;
-  }
-  const upper = points.slice(0, turn + 1);
-  const lower = points.slice(turn + 1).reverse();
-  if (lower.length === 0) return [];
-  const at = (x: number): number => {
-    const first = lower[0] ?? [0, 0];
-    if (x <= first[0]) return first[1];
-    for (let index = 1; index < lower.length; index++) {
-      const [x1, y1] = lower[index] ?? [0, 0];
-      const [x0, y0] = lower[index - 1] ?? [0, 0];
-      // At a point of the edge, its own place: interpolated, a point far
-      // past the plot at the other end would round it away.
-      if (x <= x1 + 0.05) {
-        return x1 === x0 || x >= x1 - 0.05 ? y1 : y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
-      }
-    }
-    return lower.at(-1)?.[1] ?? first[1];
-  };
-  const out: [number, number, number][] = [];
-  const seen = new Set<number>();
-  for (const [x, y] of upper) {
-    const key = Math.round(x * 2);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push([x, y, at(x)]);
-  }
-  return out;
 }
 
 // Candles.

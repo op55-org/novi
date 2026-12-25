@@ -271,8 +271,10 @@ A question is shown, and edited, as a sentence of parts:
 - Under 720 CSS pixels wide or 480 high (a phone, a laptop at 200% zoom)
   the prompts fold into Add, the sentence is set at title size, and a
   sentence longer than three lines shows them, fading, with **Show all**.
-- **Data from another table** is a table or a saved question of the same
-  data source. Through a foreign key the pair is the key's and the join
+- **Data from another table** is a table or a saved question, of the same
+  data source or of another
+  ([Questions over several data sources](architecture.md#questions-over-several-data-sources)).
+  Through a foreign key the pair is the key's and the join
   is added at once; otherwise a column of each is paired, the second
   offered by the first's type. Which rows stay is asked in words: "Every
   row of Orders" (the default), "Only rows that match in both", and
@@ -295,9 +297,10 @@ A question is shown, and edited, as a sentence of parts:
 - **Saved questions** are offered beside tables wherever data is chosen.
   One in SQL whose columns are not known until it runs says so, and opens
   to be run first.
-- **View the SQL** shows what the sentence compiles to. Planned: **Convert
-  to SQL** turns the question into a SQL question; that cannot be turned
-  back.
+- **View the SQL** shows what the sentence compiles to. **Edit as SQL**,
+  beside it for whoever may write SQL on that data source, opens a new SQL
+  question of the statement; it no longer follows the sentence, and the
+  dialog says so.
 
 ## Dashboards
 

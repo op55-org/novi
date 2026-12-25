@@ -16,8 +16,9 @@ layers finished one at a time.
 | 4. SQL | Write SQL with parameters, chart it, and use it on dashboards. |
 | 5. Share safely | Invite people, make groups, grant content and data access, write row policies, and turn on OpenID Connect. |
 | 6. Breadth | The rest of the chart types; MySQL; joins, custom columns, and questions built on questions in the builder; joins of a table or saved question of another data source, combined on the server under a cap ([Questions over several data sources](architecture.md#questions-over-several-data-sources)); drill-through and cross-filtering; time ranges and auto-refresh. |
-| 7. Warehouses | Connect ClickHouse, Amazon Redshift, and InfluxDB, and work on tables of billions of rows: the first-release rules of [Large data](architecture.md#large-data), proved as it describes, and a table that reads on past its row limit, sorted and totalled in the database, and grouped there once the table has a control to choose the groups ([Large tables](architecture.md#large-tables)). |
+| 7. Warehouses | Connect ClickHouse, Amazon Redshift, and InfluxDB, and work on tables of billions of rows: the first-release rules of [Large data](architecture.md#large-data), proved as it describes, and a table that reads on past its row limit, sorted and totalled in the database, and grouped there ([Large tables](architecture.md#large-tables)). |
 | 8. Run it | Docker image, compose file, AWS templates, backup and restore, the data model and settings screens. |
+| 9. Send and publish | Send a question or a dashboard by email on a schedule ([Subscriptions](architecture.md#subscriptions)), and publish one at an address anyone can open ([Public links](architecture.md#public-links)). |
 
 ## After the first release
 
@@ -30,7 +31,7 @@ layers finished one at a time.
 | Semantic layer | Models (curated tables built from questions) and metrics (named aggregations) reusable in the builder. |
 | Large tables | Groups by a time's bucket or a number's bin, including a pivot's keys, several keys down a pivot and measures computed again from their input rows ([Large tables](architecture.md#large-tables)). Also drills on rows read on; reading on in a combined question's table, a public link, and a signed embed; filtering in a table's headers. |
 | Sharing | Signed embedding in other sites, PDF and PNG export of dashboards. |
-| Subscriptions and alerts | Dashboards by email or Slack on a schedule; alerts when a question's result crosses a threshold. |
+| Subscriptions and alerts | Reports to Slack; alerts when a question's result crosses a threshold. |
 | Identity | SAML, LDAP, proxy-header sign-in, SCIM provisioning, API keys. |
 | Content | Verified content; search across the text of SQL questions (names and descriptions are searched today). |
 | Operations | Usage analytics dashboards; dashboards and questions as files for version control. |
