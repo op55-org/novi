@@ -6,6 +6,7 @@ import {
   type FilterValue,
   type Fingerprint,
   isNoviError,
+  isStorable,
   type NamedExpr,
   type ResultSet,
   type StructuredQuery,
@@ -286,7 +287,11 @@ function exact(result: ResultSet, name: string): number | null {
   return typeof found === "number" && Number.isFinite(found) ? found : null;
 }
 
-/** Every distinct value of a field of a table read whole, sorted; null if there are more than kept. */
+/**
+ * Every distinct value of a field of a table read whole, sorted; null if
+ * there are more than kept, or if one is text Novi's database cannot hold
+ * (many engines' text may hold U+0000), which would make the list not whole.
+ */
 async function listValues(
   env: RunEnvironment,
   datasourceId: string,
@@ -308,7 +313,7 @@ async function listValues(
     timeoutMs: QUERY_TIMEOUT_MS,
   });
   if (result.truncated) return null;
-  return valuesOf(result)
-    .map((value) => value.value)
-    .sort(compareValues);
+  const listed = valuesOf(result).map((value) => value.value);
+  if (listed.some((value) => typeof value === "string" && !isStorable(value))) return null;
+  return listed.sort(compareValues);
 }

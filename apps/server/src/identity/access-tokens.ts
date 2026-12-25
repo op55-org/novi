@@ -474,14 +474,20 @@ export async function touchAccessToken(
     .where(eq(accessTokens.id, row.id));
 }
 
-/** A client's name as it gave it, made fit to keep and show: printable, trimmed, bounded. */
+/**
+ * A client's name as it gave it, made fit to keep and show: printable,
+ * trimmed, bounded. It says of itself what it likes on every request, with
+ * no one there to ask for another.
+ */
 export function clientName(name: unknown, version: unknown): string | null {
   if (typeof name !== "string") return null;
   const clean = (text: string) =>
     text
-      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
+      .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, "")
       .trim()
-      .slice(0, 80);
+      .slice(0, 80)
+      // The cut may have gone through a character.
+      .replace(/\p{Cs}$/u, "");
   const base = clean(name);
   if (base === "") return null;
   const suffix = typeof version === "string" ? clean(version).slice(0, 30) : "";

@@ -1,5 +1,6 @@
 import {
   isNoviError,
+  isStorable,
   NoviError,
   newId,
   type SignInFailure,
@@ -245,6 +246,22 @@ function toldAs(failure: SignInFailure, byAddress: boolean): SignInFailure {
     : failure;
 }
 
+/**
+ * Who a provider says signed in, whatever its implementation. An answer
+ * whose subject Novi's database cannot hold is not one to look up or keep:
+ * it is refused as any other that is malformed.
+ */
+async function identityFrom(
+  services: Services,
+  implementation: RedirectProvider,
+  row: ProviderRow,
+  attempt: Parameters<RedirectProvider["complete"]>[2],
+): ReturnType<RedirectProvider["complete"]> {
+  const identity = await implementation.complete(services, configOf(services, row), attempt);
+  if (!isStorable(identity.subject)) throw new SignInError("invalid-response", "malformed");
+  return identity;
+}
+
 /** Where a trial's callback sends the administrator back to: the provider's page. */
 const trialPage = (providerId: string) => `/admin/sign-in/${providerId}`;
 
@@ -272,10 +289,10 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
   // Nothing is counted until this browser's cookie matches a live attempt: before that, a
   // callback costs a lookup, and one a page elsewhere sends counts nowhere it could fill.
-  const [provider] = await services.db
-    .select()
-    .from(signInProviders)
-    .where(eq(signInProviders.slug, slug));
+  // No provider has a name the database cannot hold; anyone may ask for one.
+  const [provider] = isStorable(slug)
+    ? await services.db.select().from(signInProviders).where(eq(signInProviders.slug, slug))
+    : [];
   if (!provider) return fail("unavailable", null, failedAt("unavailable", null, null));
   providerId = provider.id;
   const state = query.get("state");
@@ -334,7 +351,7 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
   let signedIn: SignedIn | Refused;
   try {
-    const identity = await implementation.complete(services, configOf(services, provider), {
+    const identity = await identityFrom(services, implementation, provider, {
       callbackUrl: new URL(`${callbackUrl(services, provider.slug)}${url.search}`),
       state,
       nonce: consumed.nonce,
@@ -509,7 +526,7 @@ export async function completeTrial(
   });
   let identity: Parameters<typeof planSignIn>[2];
   try {
-    identity = await implementation.complete(services, configOf(services, row), {
+    identity = await identityFrom(services, implementation, row, {
       callbackUrl: new URL(`${callbackUrl(services, row.slug)}?${params}`),
       state,
       nonce: attempt.nonce,

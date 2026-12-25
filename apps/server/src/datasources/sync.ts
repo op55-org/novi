@@ -1,5 +1,12 @@
 import type { IntrospectedColumn, IntrospectedTable } from "@novi/connectors";
-import { type FieldEdit, isNoviError, newId, type SyncProgress, type TableEdit } from "@novi/core";
+import {
+  type FieldEdit,
+  isNoviError,
+  isStorable,
+  newId,
+  type SyncProgress,
+  type TableEdit,
+} from "@novi/core";
 import { and, eq, or, sql } from "drizzle-orm";
 import { inIds, inTexts, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -97,6 +104,48 @@ type FieldRow = typeof fields.$inferSelect;
 const edited = <T extends string>(list: readonly string[], property: T) => list.includes(property);
 const tableKey = (schema: string | null, name: string) => JSON.stringify([schema, name]);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * A listing's page as Novi's tables can hold it (`isStorable`). A table
+ * whose name holds text they cannot is left out, and so is a column whose
+ * name or type does: no statement could name one either, since every
+ * dialect refuses to write such a name. A comment that does is left out
+ * alone. `without` counts the tables and columns left out.
+ */
+function storablePage(page: readonly IntrospectedTable[]): {
+  tables: IntrospectedTable[];
+  without: number;
+} {
+  const kept = (text: string | null) => (text !== null && isStorable(text) ? text : null);
+  const names = (...texts: (string | null)[]) =>
+    texts.every((text) => text === null || isStorable(text));
+  // What a key's columns say is of the first ones: past one left out, nothing is.
+  const leading = (key: string[]) => {
+    const end = key.findIndex((name) => !isStorable(name));
+    return end < 0 ? key : key.slice(0, end);
+  };
+  let without = 0;
+  const tables: IntrospectedTable[] = [];
+  for (const table of page) {
+    if (!names(table.schema, table.name)) {
+      without += 1;
+      continue;
+    }
+    const columns = table.columns.filter((column) => names(column.name, column.databaseType));
+    without += table.columns.length - columns.length;
+    tables.push({
+      ...table,
+      description: kept(table.description),
+      columns: columns.map((column) => ({ ...column, description: kept(column.description) })),
+      foreignKeys: table.foreignKeys.filter(({ column, references }) =>
+        names(column, references.schema, references.table, references.column),
+      ),
+      partitionKey: leading(table.partitionKey),
+      sortKey: leading(table.sortKey),
+    });
+  }
+  return { tables, without };
+}
 
 /** Whether a table's round is other than `round` (it was not read in this round). */
 const notReadIn = (round: number) =>
@@ -525,7 +574,14 @@ export async function syncDatasource(
       ...(signal ? { signal } : {}),
     });
     let timeUp = false;
-    for await (const batch of listing) {
+    for await (const listedPage of listing) {
+      const { tables: batch, without } = storablePage(listedPage);
+      if (without > 0) {
+        services.logger.warn(
+          "A sync left out tables or columns whose names or types hold characters Novi cannot save.",
+          { datasourceId, count: without },
+        );
+      }
       // Out of time, and the listing goes on: this pass ends here. (A listing that ends instead is complete.)
       if (timeUp) {
         stoppedBy = "time-limit";
