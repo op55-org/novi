@@ -19,12 +19,10 @@ import {
 } from "./panel.ts";
 import { ownValue, recordByName } from "./records.ts";
 
-/** What is said where a column a picker lacks was chosen among those it holds (`SettingsReader.member`). */
+/** What a column a picker lacks and the one read in its place are called (`SettingsReader.moved`). */
 export interface MemberMoved {
-  /** In English, with the column chosen as `{column}` and the one read in its place as `{instead}`. */
-  message: string;
-  /** What the chart calls a column of the result, before those of one name are told apart. */
-  title: (column: string) => string;
+  column: string;
+  instead: string;
 }
 
 /**
@@ -173,40 +171,38 @@ export class SettingsReader {
   /**
    * One of `names`, the columns a picker holds, stored by name
    * (`MemberControl`): the stored one while the picker holds it, else the
-   * first, or null where it holds none. A stored name it no longer holds
-   * is said where `used`, since what was set for that column is then read
-   * for another; where nothing reads the setting it is passed over. `says`
-   * is what is said, naming both columns.
+   * first, or null where it holds none. What was set for a column it no
+   * longer holds is then read for another, which `moved` names for the
+   * drawing to say, where it draws it so.
    */
-  member(key: string, names: readonly string[], used: boolean, says?: MemberMoved): string | null {
+  member(key: string, names: readonly string[]): string | null {
     const value = this.stored[key];
     const first = names[0] ?? null;
     if (value === undefined || value === null) return first;
     if (typeof value !== "string") return this.wrong(key, first);
-    if (names.includes(value)) return value;
-    if (used && first !== null && says !== undefined) {
-      const { column, instead } = this.apartNames(names, value, first, says.title);
-      this.issues.push({ key, column: value, message: says.message, values: { column, instead } });
-    } else if (used) this.unfit(key, value);
-    return first;
+    return names.includes(value) ? value : first;
   }
 
   /**
-   * What a column a picker lacks and the one read in its place are called:
-   * the names the chart gives what the picker holds, in its order, and after
-   * them the result's other measures, so no two are one name.
+   * The names of a column stored for `member` that the picker lacks and of
+   * the one read in its place; null where it holds the one stored, or
+   * none. They are the names the chart gives what the picker holds, in its
+   * order, and after them the result's other measures, so no two are one
+   * name. `title` is what the chart calls a column of the result.
    */
-  private apartNames(
-    held: readonly string[],
-    column: string,
-    instead: string,
+  moved(
+    key: string,
+    names: readonly string[],
     title: (column: string) => string,
-  ): { column: string; instead: string } {
+  ): MemberMoved | null {
+    const column = this.stored[key];
+    const [instead] = names;
+    if (typeof column !== "string" || instead === undefined || names.includes(column)) return null;
     const others = this.columns.filter(isMeasure).map(({ name }) => name);
-    const names = measureNames([...new Set([...held, ...others, column])], (name) =>
+    const apart = measureNames([...new Set([...names, ...others, column])], (name) =>
       columnNamed(this.columns, name) === undefined ? (savedName(this, name) ?? name) : title(name),
     );
-    return { column: names.get(column) ?? column, instead: names.get(instead) ?? instead };
+    return { column: apart.get(column) ?? column, instead: apart.get(instead) ?? instead };
   }
 
   /**
@@ -470,15 +466,17 @@ export interface GoalSettings {
    * axis, where a goal is that axis'.
    */
   goalFor: string | null;
+  /** A goal set for a measure the chart does not draw, and the one it reads on, by name (`SettingsReader.moved`). */
+  goalMoved: MemberMoved | null;
 }
 
 /**
  * A chart's goal. `measures` are the chart's, in its order, `title` is
  * what it calls one of the result's, and `apart` says whether they can read
  * on different axes; where they cannot, the goal is for no one of them. A
- * goal set for a measure the chart does not draw is said to be drawn for
- * another, on every chart: it stays set for that measure, and is drawn for
- * it again once the chart draws it.
+ * goal set for a measure the chart does not draw reads on another, on
+ * every chart: it stays set for that measure, and is drawn for it again
+ * once the chart draws it. `goalOf` says so, where it draws the goal.
  */
 export function readGoal(
   reader: SettingsReader,
@@ -487,11 +485,14 @@ export function readGoal(
   apart = false,
 ): GoalSettings {
   const goal = reader.number("goal", null);
-  const goalFor = reader.member("goalFor", measures, goal !== null, {
-    message: "The goal was set for {column}; it is drawn for {instead}.",
-    title,
-  });
-  return { goal, goalLabel: reader.text("goalLabel", "Goal"), goalFor: apart ? goalFor : null };
+  const goalFor = reader.member("goalFor", measures);
+  const goalMoved = reader.moved("goalFor", measures, title);
+  return {
+    goal,
+    goalLabel: reader.text("goalLabel", "Goal"),
+    goalFor: apart ? goalFor : null,
+    goalMoved,
+  };
 }
 
 // Shared panel sections.

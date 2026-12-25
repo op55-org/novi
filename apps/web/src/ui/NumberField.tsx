@@ -1,5 +1,4 @@
 import "./input.css";
-import { numberLiteral } from "@novi/query";
 import {
   type InputHTMLAttributes,
   type KeyboardEvent,
@@ -27,9 +26,11 @@ export interface NumberFieldProps
    */
   onValueChange: (value: number | null) => void;
   /**
-   * Called as an edit begins. What it returns puts back all that was there
-   * before the edit, in place of `onValueChange` with the value alone: for
-   * a page that holds more than the number, such as whether it was chosen.
+   * Called before the page is given the first number of an edit, and again
+   * where an entry that was no number is mended: the page may have changed
+   * while it waited. What it returns puts the number back as it was then,
+   * in place of `onValueChange` with the value alone: for a page that holds
+   * more than the number, such as whether it was chosen.
    */
   hold?: () => () => void;
   /**
@@ -54,8 +55,12 @@ const write = (value: number | null) => (value === null ? "" : String(value));
 /** What is typed, read whole: a number, null for nothing, or why it is no number. */
 type Entry = { value: number | null } | { problem: Problem };
 
-/** `unfinished` is a number's beginning ("-", "1e"); `digits`, more of them than a double holds. */
-type Problem = "unfinished" | "number" | "whole" | "digits";
+/**
+ * `unfinished` is a number's beginning ("-", "1e"); `digits`, more of them
+ * than a double holds; `size`, further from zero or closer to it than one
+ * goes, or so close that it holds fewer digits.
+ */
+type Problem = "unfinished" | "number" | "whole" | "digits" | "size";
 
 const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
 const BEGINNING = /^[-+]?(\.?|(\d+\.?\d*|\.\d+)e[-+]?)$/i;
@@ -69,7 +74,12 @@ function read(text: string, integer: boolean): Entry {
   if (integer) return readWhole(typed);
   if (!NUMBER.test(typed)) return { problem: BEGINNING.test(typed) ? "unfinished" : "number" };
   const value = Number(typed);
-  return holds(value, typed) ? { value } : { problem: "digits" };
+  // What is kept is what was typed, or nothing is: never the nearest number a double has.
+  if (!Number.isFinite(value)) return { problem: "size" };
+  if (decimal(String(value)) !== decimal(typed)) {
+    return { problem: Math.abs(value) < LEAST_WHOLE ? "size" : "digits" };
+  }
+  return { value };
 }
 
 /** A count is its digits and nothing else: `1e3` and `1.` are no way people write one. */
@@ -81,19 +91,23 @@ function readWhole(typed: string): Entry {
   return Number.isSafeInteger(value) ? { value } : { problem: "digits" };
 }
 
-/** Whether a number is the one written, digit for digit: a double holds any 15. */
-function holds(value: number, typed: string): boolean {
-  const [mantissa = ""] = typed.toLowerCase().split("e");
-  const digits = mantissa.replace(/[-+.]/g, "").replace(/^0+|0+$/g, "");
-  if (!Number.isFinite(value) || (value === 0 && digits !== "")) return false;
-  if (digits.length <= 15) return true;
-  const exact = mantissa.length === typed.length ? numberLiteral(typed) : undefined;
-  return exact !== undefined && exact.as === undefined;
+/** The least number a double holds with all its digits; below it they run out one by one. */
+const LEAST_WHOLE = 2 ** -1022;
+
+/** A number's digits and the place of the last, however it is written: 1e3, 1000.0, and +1000 alike. */
+function decimal(written: string): string {
+  const [mantissa = "", exponent = "0"] = written.toLowerCase().split("e");
+  const [whole = "", fraction = ""] = mantissa.replace(/^[-+]/, "").split(".");
+  const digits = `${whole}${fraction}`.replace(/^0+/, "");
+  const kept = digits.replace(/0+$/, "");
+  if (kept === "") return "0";
+  return `${kept}e${Number(exponent) - fraction.length + digits.length - kept.length}`;
 }
 
 /** What to type in place of an entry that was not taken, which is still in the field to mend. */
 function problemText(problem: Problem, integer: boolean): string {
   if (problem === "digits") return t("This has too many digits to keep. Type up to 15.");
+  if (problem === "size") return t("This is too large, or too close to zero, to keep.");
   if (problem === "whole") return t("Type a whole number, like 1000.");
   return integer
     ? t("Type the number with digits only, like 1000.")
@@ -224,12 +238,13 @@ export function NumberField({
   };
 
   const changeTo = (text: string) => {
-    if (edit === null) putBack.current = hold?.() ?? null;
     const before = edit ?? { text, from: value, given: false, done: false };
     const next = read(text, integer);
     const taken = "value" in next && !finished;
-    if (taken) give(next.value);
-    else if ("problem" in next) restore(before);
+    if (taken) {
+      if (!before.given) putBack.current = hold?.() ?? null;
+      give(next.value);
+    } else if ("problem" in next) restore(before);
     setEdit({ text, from: before.from, given: taken, done: false });
   };
 

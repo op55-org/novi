@@ -1,4 +1,4 @@
-import type { ResultSet } from "@novi/core";
+import { NoviError, type ResultSet } from "@novi/core";
 import {
   builtinVisualizations,
   createVisualizationRegistry,
@@ -64,6 +64,7 @@ const drawnAs = (id: string, change: (drawing: Drawing) => Drawing) =>
 const fail = (): never => {
   throw new Error(INTERNAL);
 };
+const fits: VisualizationDefinition["suitability"] = () => ({ fits: true, score: 1 });
 
 function chartOf(drawing: Drawing) {
   if (drawing.kind !== "chart") throw new Error("Not a chart");
@@ -72,9 +73,18 @@ function chartOf(drawing: Drawing) {
   return { drawing, table: info.table };
 }
 
+/** One that throws as it is asked whether it fits a result of more than two rows. */
+const asks: VisualizationDefinition = {
+  ...changed("bar", (own) => own),
+  suitability: (columns, stats) =>
+    stats.rowCount > 2 ? fail() : { fits: true, score: columns.length },
+};
+
 /** Each way a drawing fails, the visualization that fails so, and what an error of it holds. */
 const WAYS: Record<string, { broken: VisualizationDefinition; holds: string }> = {
   "loading what draws it": { broken: changed("bar", fail), holds: INTERNAL },
+  "loading it, at once": { broken: { ...asks, suitability: fits, load: fail }, holds: INTERNAL },
+  "being asked whether it fits": { broken: asks, holds: INTERNAL },
   "making the drawing": { broken: drawnAs("bar", fail), holds: INTERNAL },
   "a chart Herceg refuses": {
     broken: drawnAs("bar", (drawing) => {
@@ -196,7 +206,7 @@ describe("a drawing that fails", () => {
       expect(alert.textContent).toContain(holds);
     });
 
-    if (way !== "loading what draws it") {
+    if (!way.startsWith("loading")) {
       it("is drawn again once its result can be", async () => {
         // A page keeps its visualizations: with others, all of it would be drawn from the start.
         const kept = withBroken(broken);
@@ -210,6 +220,68 @@ describe("a drawing that fails", () => {
         );
       });
     }
+  });
+});
+
+/** What refuses a result in a definition's own words, and what a visitor reads instead. */
+const REFUSALS: Record<string, { broken: VisualizationDefinition; reads: string }> = {
+  "thrown as the drawing is made": {
+    broken: drawnAs("bar", () => {
+      throw new NoviError("unsupported", INTERNAL);
+    }),
+    reads: "Bar does not fit these results",
+  },
+  "thrown as a column that is gone": {
+    broken: drawnAs("bar", () => {
+      const stale = [{ key: "y", label: INTERNAL, column: "internal_margin", reason: "gone" }];
+      throw new NoviError("unsupported", INTERNAL, { details: { stale } });
+    }),
+    reads: "This chart cannot be drawn from the latest results",
+  },
+  "given as why it does not fit": {
+    broken: { ...asks, suitability: () => ({ fits: false, reason: INTERNAL }) },
+    reads: "Bar does not fit these results",
+  },
+};
+
+describe("a visualization that refuses a result in its own words", () => {
+  useBoxes();
+  const written = useConsoleRecorder();
+
+  describe.each(Object.entries(REFUSALS))("%s", (_, { broken, reads }) => {
+    it.each(["published", "unsaid"] as const)("tells a visitor Novi's: %s", async (root) => {
+      const { container } = render(cards(broken, root, many()));
+      const failing = screen.getByRole("region", { name: "Failing" });
+      expect(await within(failing).findByText(reads)).toBeTruthy();
+      expect(container.ownerDocument.documentElement.outerHTML).not.toContain("internal");
+      expect(written.messages.join("\n")).not.toContain("internal");
+    });
+
+    it("tells whoever is signed in its own", async () => {
+      render(cards(broken, "app", many()));
+      const failing = screen.getByRole("region", { name: "Failing" });
+      expect(await within(failing).findByText(INTERNAL)).toBeTruthy();
+    });
+  });
+});
+
+describe("a visualization that cannot say whether it fits", () => {
+  useBoxes();
+  useConsoleRecorder();
+
+  it("is not chosen, and keeps no other from being chosen or offered", async () => {
+    const Page = ROOTS.published;
+    const run: VisualizationRun = { status: "done", result: many() };
+    const { container } = render(
+      <Page visualizations={withBroken(asks)}>
+        <Visualization run={run} type="auto" settings={{}} label="Automatic" />
+        <Visualization run={run} type="scatter" settings={{}} label="Misfit" />
+      </Page>,
+    );
+    expect(await screen.findByRole("figure", { name: /^Automatic/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^Show as / })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(container.innerHTML).not.toContain("internal");
   });
 });
 

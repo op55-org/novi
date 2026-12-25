@@ -141,6 +141,26 @@ describe("the registry", () => {
     }
   });
 
+  it("takes a visualization that throws as it is asked for one that does not fit, and no other", () => {
+    const table = registry.get("table");
+    if (table === undefined) throw new Error("No table");
+    const throws = (): never => {
+      throw new Error("internal");
+    };
+    const broken = { ...table, id: "broken", suitability: throws };
+    const own = createVisualizationRegistry([broken, ...registry.list()]);
+    const result = fixtures.revenueByCategory();
+    const stats = resultStats(result);
+    const ranked = own.ranked(result.columns, stats);
+    const others = ranked.filter((entry) => entry.definition.id !== "broken");
+    expect(others).toEqual(registry.ranked(result.columns, stats));
+    expect(ranked.find((entry) => entry.definition.id === "broken")?.suitability).toEqual({
+      fits: false,
+      reason: "It could not check whether it fits these results.",
+    });
+    expect(own.automatic(result.columns, stats)).toBe(registry.automatic(result.columns, stats));
+  });
+
   it("refuses a second visualization of the same id, and the id auto", () => {
     const own = createVisualizationRegistry();
     const [table] = builtinVisualizations();

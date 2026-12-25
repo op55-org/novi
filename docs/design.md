@@ -478,15 +478,16 @@ When a list fails, Retry returns focus to the search. A changed form says
 to reopen it, and a request limit says how long to wait. Names can still
 be typed in each case.
 
-A number field takes a plain number: digits, a point, a sign, an
-exponent, and no more digits than can be kept. One that takes whole
-numbers takes digits and a sign, so not `1e3` or `1.5`. Blanks around a
-number are dropped. Any other entry changes
-nothing, `600K`, `$600,000`, and `1 000` included: the page keeps the value
-from before the edit, not the part of the entry that is a number. The
-entry stays in the field to be mended, also once the field is left, and a
-few words under it say what to type: "Type the number with digits only,
-like 1000." A form around it is not sent until it is mended or dropped.
+A number field takes a plain number: digits, a point, a sign, and an
+exponent, where it can be kept as written: not with too many digits, too
+large, or too close to zero. One that takes whole numbers takes digits and
+a sign, so not `1e3` or `1.5`. Blanks around a number are dropped. Any
+other entry changes nothing, `600K`, `$600,000`, and `1 000` included: the
+page keeps the value from before the edit, not the part of the entry that
+is a number. The entry stays in the field to be mended, also once the
+field is left, and a few words under it say what is wrong or what to type:
+"Type the number with digits only, like 1000." A form around it is not
+sent until it is mended or dropped.
 Escape drops the edit, a number or not, and leaves open what the field is
 in; the next closes it. What Enter finished is where the next edit begins.
 A field whose page saves each value gives it once it is finished, never a

@@ -182,6 +182,21 @@ describe("an axis with a name every object answers to", () => {
     seriesSettings: { orders: { axis: "right" }, rate: { axis: "own", title } },
   });
 
+  it.each(["bar", "area", "row"])(
+    "is not read off what every object has where measures share one: %s",
+    async (type) => {
+      // As if "orders" were such a name, and what every object answers with had an axis.
+      const answer = { value: { axis: "right" }, configurable: true, writable: true };
+      Object.defineProperty(Object.prototype, "orders", answer);
+      try {
+        const { drawing } = await draw(type, result, { y: ["revenue", "orders"] });
+        expect((drawing as ChartDrawing).options.yRight).toBeUndefined();
+      } finally {
+        Reflect.deleteProperty(Object.prototype, "orders");
+      }
+    },
+  );
+
   it.each(NAMES)("%s is drawn, and said by its name where it does not fit", async (name) => {
     const wide = (await draw("line", result, stored(name))).drawing as ChartDrawing;
     expect(decoded(render(wide, result))).toContain(`axis ${name}`);

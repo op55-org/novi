@@ -1,7 +1,7 @@
 import { setLimit } from "@novi/query";
 import type { StoredSettings } from "@novi/viz";
 import * as fixtures from "@novi/viz/fixtures";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -75,10 +75,19 @@ afterEach(() => {
 describe("a chart's goal", () => {
   useBoxes();
 
-  function open(start: StoredSettings, type = "line") {
-    const result = type === "line" ? fixtures.revenueByMonth() : fixtures.revenueByCategory();
+  const RESULTS = {
+    line: fixtures.revenueByMonth,
+    pie: fixtures.revenueByCategory,
+    gauge: fixtures.totalRevenue,
+  };
+
+  /** The settings of a chart, and what is stored of them; `change` sets some from elsewhere on the page. */
+  function open(start: StoredSettings, type: keyof typeof RESULTS = "line") {
+    const result = RESULTS[type]();
+    let change = (_: StoredSettings) => {};
     function Panel() {
       const [settings, setSettings] = useState(start);
+      change = (some) => setSettings((now) => ({ ...now, ...some }));
       return (
         <>
           <VisualizationSettings
@@ -92,12 +101,15 @@ describe("a chart's goal", () => {
       );
     }
     renderWithRegistry(<Panel />);
-    return () => JSON.parse(screen.getByTestId("stored").textContent ?? "") as StoredSettings;
+    return {
+      stored: () => JSON.parse(screen.getByTestId("stored").textContent ?? "") as StoredSettings,
+      change: (some: StoredSettings) => act(() => change(some)),
+    };
   }
 
   it.each(ENTRIES)("$typed", async (entry) => {
     const user = userEvent.setup();
-    const stored = open({ goal: 30_000 });
+    const { stored } = open({ goal: 30_000 });
     const field = await screen.findByRole<HTMLInputElement>("spinbutton", { name: /^Goal line/ });
     await enter(user, field, entry);
     await user.tab();
@@ -112,7 +124,7 @@ describe("a chart's goal", () => {
 
   it("is left automatic by an entry that is no number, as any setting that was", async () => {
     const user = userEvent.setup();
-    const stored = open({}, "pie");
+    const { stored } = open({}, "pie");
     await user.click(await screen.findByRole("button", { name: "More options" }));
     const slices = screen.getByRole<HTMLInputElement>("spinbutton", { name: /^Most slices/ });
     const before = slices.value;
@@ -124,6 +136,52 @@ describe("a chart's goal", () => {
     await user.keyboard("{Escape}");
     expect(slices.value).toBe(before);
     expect(stored()).toEqual({});
+  });
+
+  it.each([
+    ["dropped", "{Escape}"],
+    ["no number again", "K"],
+  ])(
+    "gives back the goal alone where an entry mended after another setting changed is %s",
+    async (_, key) => {
+      const user = userEvent.setup();
+      const { stored } = open({ goal: 30_000, goalLabel: "First" });
+      const goal = await screen.findByRole("spinbutton", { name: /^Goal line/ });
+      await enter(user, goal, { typed: "600K", stands: "before" });
+      await user.tab();
+      const label = screen.getByRole("textbox", { name: /^Goal label/ });
+      await user.clear(label);
+      await user.type(label, "New plan");
+      await enter(user, goal, { typed: "121", stands: 121 });
+      expect(stored()).toEqual({ goal: 121, goalLabel: "New plan" });
+      await user.keyboard(key);
+      expect(stored()).toEqual({ goal: 30_000, goalLabel: "New plan" });
+    },
+  );
+
+  it("gives back the goal alone where another setting changed while it was typed", async () => {
+    const user = userEvent.setup();
+    const { stored, change } = open({ goal: 30_000 });
+    const goal = await screen.findByRole("spinbutton", { name: /^Goal line/ });
+    await enter(user, goal, { typed: "121", stands: 121 });
+    change({ goalLabel: "New plan" });
+    await user.keyboard("{Escape}");
+    expect(stored()).toEqual({ goal: 30_000, goalLabel: "New plan" });
+  });
+
+  it("gives back one end of a dial's bands, and keeps another's", async () => {
+    const user = userEvent.setup();
+    const { stored } = open({ bands: [{ to: 10 }, { to: 20 }] }, "gauge");
+    const first = await screen.findByRole("spinbutton", { name: "Band 1 ends at" });
+    await enter(user, first, { typed: "1K", stands: "before" });
+    await enter(user, screen.getByRole("spinbutton", { name: "Band 2 ends at" }), {
+      typed: "30",
+      stands: 30,
+    });
+    await enter(user, first, { typed: "5", stands: 5 });
+    expect(stored()).toEqual({ bands: [{ to: 5 }, { to: 30 }] });
+    await user.keyboard("{Escape}");
+    expect(stored()).toEqual({ bands: [{ to: 10 }, { to: 30 }] });
   });
 });
 
