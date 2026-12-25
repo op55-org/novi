@@ -34,17 +34,28 @@ const base = at === -1 ? undefined : process.argv[at + 1];
 if (!base) throw new Error("Give --base, Novi's address.");
 const endpoint = new URL("/mcp", base);
 
-/** The app's connection, from the last time its person was sent to Novi. */
-let connection: { kept: Kept; transport: StreamableHTTPClientTransport } | null = null;
+interface Asked {
+  kept: Kept;
+  transport: StreamableHTTPClientTransport;
+}
+
+/** The app's connection, which it has until its person allows it another. */
+let connection: Asked | null = null;
+/** What its person was last sent to Novi for. */
+let asking: Asked | null = null;
 
 const clientOf = (kept: Kept) => ({
   client: new Client({ name: NAME, version: "1.0" }),
   transport: new StreamableHTTPClientTransport(endpoint, { authProvider: kept }),
 });
 
-/** Asks Novi for a way in; returns where the person is to be sent. */
+/**
+ * Asks Novi for a way in, as the app it registered as the first time;
+ * returns where the person is to be sent.
+ */
 async function begin(callback: string): Promise<URL> {
   const kept = new Kept(NAME, callback);
+  kept.info = asking?.kept.info;
   const { client, transport } = clientOf(kept);
   const refused = await client.connect(transport).then(
     () => null,
@@ -53,17 +64,18 @@ async function begin(callback: string): Promise<URL> {
   if (!(refused instanceof UnauthorizedError) || !kept.sent) {
     throw new Error("Novi did not ask for a sign-in.", { cause: refused });
   }
-  connection = { kept, transport };
+  asking = { kept, transport };
   return kept.sent;
 }
 
 /** Takes the answer Novi sent the browser back with; returns what to tell the person. */
 async function finish(answer: URLSearchParams): Promise<string> {
-  if (!connection) return "Nobody was asked.";
-  const { kept, transport } = connection;
+  if (!asking) return "Nobody was asked.";
+  const { kept, transport } = asking;
   if (answer.get("state") !== kept.lastState) return "This is the answer to another question.";
   if (answer.get("error") === "access_denied") return "You declined.";
   await transport.finishAuth(answer);
+  connection = asking;
   return `Connected to Novi for: ${kept.held?.scope}.`;
 }
 
@@ -98,7 +110,7 @@ async function draft(): Promise<URL | string> {
     return "Novi answered.";
   } catch (error) {
     if (!(error instanceof UnauthorizedError) || !kept.sent) throw error;
-    connection = { kept, transport };
+    asking = { kept, transport };
     return kept.sent;
   }
 }

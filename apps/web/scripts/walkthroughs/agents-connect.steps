@@ -81,6 +81,8 @@
   shot=08-asked-for-less
   click=role=button[name="Decline"]
   expect=text=You declined.
+  eval=setTimeout(() => location.assign("${NOVI_WALKTHROUGH_APP}/draft"))
+  expect=text=Novi answered.
 
 # The administrator sees whose it is. The apps registered by hand are beside.
 /admin/agents

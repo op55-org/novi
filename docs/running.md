@@ -2001,7 +2001,9 @@ it is connected, begins with what is new, which is not chosen, and shows
 what the app has now. **Allow** puts what they choose in place of the earlier
 connection, which ends at once. **Decline** leaves that as it was. An app
 known by a web address is the same app on every computer a person uses:
-connecting it on one disconnects it on another.
+connecting it on one disconnects it on another. An app that registers itself
+again is a new one to Novi: it is listed beside the earlier, which stays
+connected until it runs out or they disconnect it.
 
 **Account** lists the apps a person connected, with what each may do, when
 it was connected and last used, and **Disconnect** ends one at its next

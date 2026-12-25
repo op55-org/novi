@@ -6648,6 +6648,9 @@ what it had of them, whether it asked for more, for less, or for the same.
   after it drafted can publish what it drafted.
 - An app known by a document is one app wherever it runs. Connected on a
   second computer, it is disconnected on the first.
+- An app that registers itself again is another app to Novi, which has only
+  the app's own word that it is the same. The person then has a connection
+  with each, until they disconnect the earlier or it runs out.
 
 **Asking for more.** An app is told to ask for reading alone, and for the
 rest once a call needs it: its call is answered `403` with
