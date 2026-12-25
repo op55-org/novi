@@ -9,14 +9,23 @@ import {
   formatDay,
   formatLocal,
   parseTime,
-  shiftBucket,
   skippedLabelDistances,
   startOf,
   zoneOffset,
 } from "@novi/core";
+import {
+  type Buckets,
+  type Calendar,
+  type Comparison,
+  type Condition,
+  conditionOf,
+  FLIPPED,
+  throughBuckets,
+  timeBuckets,
+  timeCondition,
+} from "@novi/query";
 import type {
   CallContext,
-  Comparison,
   Compiled,
   Dialect,
   FunctionWriter,
@@ -51,79 +60,6 @@ import { join, param, raw, type Sql, sql } from "../sql.ts";
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 
-/** A bound of a range of instants (or numbers). */
-interface Bound {
-  at: number;
-  inclusive: boolean;
-}
-
-/**
- * What a comparison with a constant asks of a value: nothing matches, the
- * value equals a point, or it lies in a range whose ends may be open.
- */
-type Condition =
-  | { kind: "none" }
-  | { kind: "point"; at: number }
-  | { kind: "range"; from?: Bound | undefined; to?: Bound | undefined };
-
-/** The condition `value op constant` puts on the value. */
-function conditionOf(operator: Comparison, at: number): Condition {
-  switch (operator) {
-    case "=":
-      return { kind: "point", at };
-    case "<":
-      return { kind: "range", to: { at, inclusive: false } };
-    case "<=":
-      return { kind: "range", to: { at, inclusive: true } };
-    case ">":
-      return { kind: "range", from: { at, inclusive: false } };
-    case ">=":
-      return { kind: "range", from: { at, inclusive: true } };
-  }
-}
-
-/** Buckets of numbers or times: where the one holding a value starts, and where the next does. */
-interface Buckets {
-  start(at: number): number;
-  next(start: number): number;
-}
-
-/**
- * A condition on bucket values as one on the values put in buckets. A bucket
- * value is the start of its bucket, so `bucket >= a` holds from the first
- * bucket starting at or after `a`, and `bucket = c` only when `c` starts one.
- */
-function throughBuckets(condition: Condition, buckets: Buckets): Condition {
-  const ceil = (at: number) => {
-    const start = buckets.start(at);
-    return start === at ? at : buckets.next(start);
-  };
-  const after = (at: number) => buckets.next(buckets.start(at));
-  switch (condition.kind) {
-    case "none":
-      return condition;
-    case "point": {
-      const start = buckets.start(condition.at);
-      if (start !== condition.at) return { kind: "none" };
-      return {
-        kind: "range",
-        from: { at: start, inclusive: true },
-        to: { at: buckets.next(start), inclusive: false },
-      };
-    }
-    case "range": {
-      const from = condition.from;
-      const to = condition.to;
-      const result: Condition = { kind: "range" };
-      if (from)
-        result.from = { at: from.inclusive ? ceil(from.at) : after(from.at), inclusive: true };
-      if (to) result.to = { at: to.inclusive ? after(to.at) : ceil(to.at), inclusive: false };
-      if (result.from && result.to && result.from.at >= result.to.at) return { kind: "none" };
-      return result;
-    }
-  }
-}
-
 const FALSE = (): Sql => raw("(1 = 0)");
 /** A column that holds a value: what a comparison with a constant past its every value holds for. */
 const present = (column: Sql): Sql => sql`(${column} IS NOT NULL)`;
@@ -134,6 +70,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   const report = settings.reportTimeZone;
   const source = settings.sourceTimeZone;
   const weekStart = settings.weekStart as WeekStart;
+  const calendar: Calendar = { timeZone: report, weekStart };
 
   /** How far a skipped bucket reading can lie past its change, in the report zone (`skippedLabelDistances`). */
   let distances: readonly number[] | undefined;
@@ -280,18 +217,6 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
 
   const sortable = (value: Compiled): Compiled =>
     timeOrdered(value) ? value : { ...value, sql: toInstant(value), time: "instant" };
-
-  /** The instant a date or time constant stands for: a day is its midnight in the report zone. */
-  const instantOf = (literal: NonNullable<Compiled["literal"]>): number | null => {
-    if (typeof literal.value !== "string") return null;
-    if (literal.as !== "date" && literal.as !== "datetime") return null;
-    return parseTime(literal.value, report);
-  };
-
-  const timeBuckets = (unit: TimeUnit): Buckets => ({
-    start: (at) => startOf(at, unit, report, weekStart),
-    next: (start) => shiftBucket(start, 1, unit, report, weekStart),
-  });
 
   /**
    * Whether a column of `databaseType` may hold times finer than
@@ -623,26 +548,14 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     value: Compiled,
     constant: Compiled,
   ): Condition | undefined => {
-    const literal = constant.literal as NonNullable<Compiled["literal"]>;
-    let at = instantOf(literal);
-    if (at === null) return undefined;
-    // A date compared with an instant is compared with the instant's day (R4).
-    if (value.time === "date" && literal.as === "datetime")
-      at = startOf(at, "day", report, weekStart);
-    let condition: Condition;
-    if (literal.as === "date" && value.time !== "date" && value.type !== "date") {
-      // By the day: from its first moment to the next day's.
-      const next = shiftBucket(at, 1, "day", report, weekStart);
-      const day: Record<Comparison, Condition> = {
-        "=": { kind: "range", from: { at, inclusive: true }, to: { at: next, inclusive: false } },
-        "<": { kind: "range", to: { at, inclusive: false } },
-        "<=": { kind: "range", to: { at: next, inclusive: false } },
-        ">": { kind: "range", from: { at: next, inclusive: true } },
-        ">=": { kind: "range", from: { at, inclusive: true } },
-      };
-      condition = day[operator];
-    } else condition = conditionOf(operator, at);
-    return condition;
+    const of =
+      value.time === "date" ? "date" : value.type === "date" ? undefined : ("datetime" as const);
+    return timeCondition(
+      operator,
+      constant.literal as NonNullable<Compiled["literal"]>,
+      of,
+      calendar,
+    );
   };
 
   /**
@@ -655,7 +568,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     let zoned = byDay;
     while (subject.bucket) {
       const { unit, of } = subject.bucket;
-      const through = throughBuckets(condition, timeBuckets(unit));
+      const through = throughBuckets(condition, timeBuckets(unit, calendar));
       // A condition on buckets is one on the times in them where each bound
       // is an edge no change of the clock sends readings back across; and a
       // bucket a step before made is compared where it was made, if at all.
@@ -1002,14 +915,6 @@ function compareDecimal(a: string, b: string): number {
   const difference = at(x) - at(y);
   return difference === 0n ? 0 : difference > 0n ? 1 : -1;
 }
-
-const FLIPPED: Record<Comparison, Comparison> = {
-  "=": "=",
-  "<": ">",
-  "<=": ">=",
-  ">": "<",
-  ">=": "<=",
-};
 
 const nextDay = (day: string): string => {
   const date = new Date(0);

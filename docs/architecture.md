@@ -612,9 +612,12 @@ statement is run to find out.
 - **What holds a column** (`held.ts`) is every condition its rows meet: the
   step's own filters, a dashboard's among them, those of the steps and the
   saved questions it reads, and for a time those a later step puts on the
-  grouping. Filters joined by "or" hold it from the first of them to the
-  last. A condition that is not a comparison with constants or a relative
-  period holds nothing.
+  grouping. Each is read by the rules the compiler writes it by
+  (`conditions.ts`), so filters that keep the same rows take the same
+  unit. Filters joined by "or" hold it from the first of them to the last,
+  relative periods too: the previous 7 days or the previous 30 are the 30.
+  A condition that is not a comparison with constants or a relative period
+  holds nothing.
 - **Bins follow the filters only where they are shown**: a step's grouping
   that the steps after pass on as it is (`isShown`). A number of bins in a
   condition, in a formula, or in a grouping that a later step tests,

@@ -9,7 +9,8 @@ import type {
   TimeUnit,
 } from "@novi/core";
 import { holdsAtMost, mostBuckets, TIME_UNITS, timeUnitSchema, walkExpr } from "@novi/core";
-import { type Calendar, type Held, isAutomatic } from "./held.ts";
+import type { Calendar } from "./conditions.ts";
+import { type Held, isAutomatic } from "./held.ts";
 import { originOf } from "./origins.ts";
 import {
   type Binning,

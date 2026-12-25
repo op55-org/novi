@@ -1,6 +1,7 @@
 export * from "./automatic.ts";
 export * from "./choices.ts";
 export * from "./columns.ts";
+export * from "./conditions.ts";
 export * from "./describe.ts";
 export * from "./diagnostics.ts";
 export * from "./display.ts";

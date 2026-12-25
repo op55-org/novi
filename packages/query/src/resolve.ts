@@ -26,6 +26,7 @@ import {
   foreignKeyOf,
   tableColumn,
 } from "./columns.ts";
+import type { Calendar } from "./conditions.ts";
 import {
   type Diagnostic,
   type DiagnosticCode,
@@ -42,7 +43,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
-import { type Calendar, heldPeriod, heldRange, isAutomatic, isShown, NOT_HELD } from "./held.ts";
+import { heldPeriod, heldRange, isAutomatic, isShown, NOT_HELD } from "./held.ts";
 import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
@@ -1016,7 +1017,8 @@ class Resolver {
       timeZone: timeZone ?? query.options?.timeZone ?? "UTC",
       weekStart: weekStart ?? (query.options?.weekStart as WeekStart | undefined) ?? 1,
     };
-    const held = heldPeriod({ query, stage, expr }, grouping.name, this.metadata, calendar);
+    const of = time.type === "date" ? "date" : "datetime";
+    const held = heldPeriod({ query, stage, expr }, of, grouping.name, this.metadata, calendar);
     const known = knownTimes(time, this.stages, this.metadata);
     return {
       unit: fittingUnit(held, known, calendar),

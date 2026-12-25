@@ -19,7 +19,7 @@ const moment = (text: string) => lit(text, "datetime");
 /** What the last step's grouping by `expr` is held to, its times as text. */
 function period(query: StructuredQuery, expr: Expr = created, calendar = UTC, md = metadata) {
   const stage = query.stages.length - 1;
-  return written(heldPeriod({ query, stage, expr }, undefined, md, calendar));
+  return written(heldPeriod({ query, stage, expr }, "datetime", undefined, md, calendar));
 }
 const written = ({ from, to, lengths }: Held) => [
   from === null ? null : new Date(from).toISOString().replace(":00.000Z", "Z"),
@@ -151,10 +151,75 @@ describe("the period filters hold a time to", () => {
       null,
       "1 year",
     ]);
-    // Two of them, one or the other, may lie anywhere from each other.
-    const last = relative({ direction: "last", amount: 7 });
-    const next = relative({ direction: "next", amount: 7 });
-    expect(period(filtered(call("or", [last, next])))).toEqual([null, null]);
+  });
+
+  it("measures relative periods joined by “or” from where the first begins to where the last ends", () => {
+    const last = (amount: number, unit = "day", includeCurrent = false) =>
+      relative({ direction: "last", amount, unit, includeCurrent });
+    const next = (amount: number, unit = "day") => relative({ direction: "next", amount, unit });
+    const current = (unit: string) => relative({ direction: "current", unit });
+    const either = (...filters: Expr[]) => period(filtered(call("or", filters)));
+    // One holds the other, whichever is written first.
+    expect(either(last(7), last(30))).toEqual([null, null, "30 day"]);
+    expect(either(last(30), last(7))).toEqual([null, null, "30 day"]);
+    expect(either(last(7), last(30), last(3, "day", true))).toEqual([null, null, "31 day"]);
+    // Either side of now, now between them.
+    expect(either(last(7), next(7))).toEqual([null, null, "15 day"]);
+    // In the longer unit: seven days before today reach into the month before, and are in no other.
+    expect(either(last(7), current("month"))).toEqual([null, null, "2 month"]);
+    expect(either(last(40), current("month"))).toEqual([null, null, "3 month"]);
+    expect(either(next(2, "week"), current("year"))).toEqual([null, null, "2 year"]);
+    // Each of several that hold together, with each of the others.
+    expect(either(call("and", [last(7), last(60)]), last(30))).toEqual([
+      null,
+      null,
+      "30 day",
+      "60 day",
+    ]);
+    // A fixed period lies anywhere from now.
+    expect(either(last(7), call("=", [created, day("2026-01-01")]))).toEqual([null, null]);
+  });
+
+  it("takes comparisons that mean the same to hold the same, however their constants are written", () => {
+    const hundred = ["2025-01-02T00:00Z", "2025-04-12T00:00Z"];
+    const between = (of: "date" | "datetime", as: (day: string) => Expr) =>
+      written(
+        heldPeriod(
+          {
+            query: filtered(
+              call(">", [created, as("2025-01-01")]),
+              call("<=", [created, as("2025-04-11")]),
+            ),
+            stage: 0,
+            expr: created,
+          },
+          of,
+          undefined,
+          metadata,
+          UTC,
+        ),
+      );
+    expect(between("date", day)).toEqual(hundred);
+    // A day compared with an instant is compared with the instant's day (R4).
+    expect(between("date", (text) => moment(`${text}T12:00:00Z`))).toEqual(hundred);
+    expect(between("datetime", day)).toEqual(hundred);
+    expect(between("datetime", (text) => moment(`${text}T12:00:00Z`))).toEqual([
+      "2025-01-01T12:00:00.001Z",
+      "2025-04-11T12:00:00.001Z",
+    ]);
+    // From the middle of a month on, the months that start then: from the next.
+    const month = call("time-bucket", [created], { unit: "month" });
+    for (const from of ["2026-02-01", "2026-01-15"])
+      expect(period(filtered(call(">=", [month, day(from)])))).toEqual(["2026-02-01T00:00Z", null]);
+  });
+
+  it("holds nothing more for a condition nothing meets beside another", () => {
+    const month = call("time-bucket", [created], { unit: "month" });
+    // No month starts on the 15th.
+    const never = call("=", [month, moment("2026-01-15T00:00:00Z")]);
+    const january = call("time-range", [created, day("2026-01-01"), day("2026-02-01")]);
+    expect(period(filtered(call("or", [never, january])))).toEqual(JANUARY);
+    expect(period(filtered(call("or", [january, never])))).toEqual(JANUARY);
   });
 
   it("reads days and weeks on the report's calendar", () => {
@@ -282,6 +347,7 @@ describe("through the steps of a question", () => {
           stage: 0,
           expr: call("time-bucket", [created], { unit: "auto" }),
         },
+        "datetime",
         "d",
         metadata,
         UTC,
@@ -353,7 +419,13 @@ describe("through a saved question", () => {
 
   it("says where a question under it is not at hand", () => {
     const held = (md: ReturnType<typeof questions>) =>
-      heldPeriod({ query: on(QUESTION, {}), stage: 0, expr: created }, undefined, md, UTC);
+      heldPeriod(
+        { query: on(QUESTION, {}), stage: 0, expr: created },
+        "datetime",
+        undefined,
+        md,
+        UTC,
+      );
     expect(held(questions({ [QUESTION]: on(other) })).unread).toBe(true);
     expect(held(questions({ [QUESTION]: ordersQuery() })).unread).toBeUndefined();
     // One in SQL holds its columns to nothing Novi reads.

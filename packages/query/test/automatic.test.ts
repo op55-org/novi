@@ -36,6 +36,8 @@ import { metadata, orders, ordersQuery, people, products, QUESTION, vendors } fr
 
 const at = (text: string) => Date.parse(text);
 const HOUR = 3_600_000;
+/** A relative period this long, wherever it is from now. */
+const lasting = (amount: number, unit: TimeUnit): PeriodLength => ({ amount, unit, start: 0 });
 
 const profile = (min: number | null, max: number | null, complete?: boolean): Fingerprint => ({
   distinctCount: null,
@@ -65,7 +67,7 @@ describe("fittingUnit", () => {
   });
 
   it("keeps to them the night a zone's clock changes, and does not change its mind for it", () => {
-    const thisHour = { lengths: [{ amount: 1, unit: "hour" as const }] };
+    const thisHour = { lengths: [lasting(1, "hour")] };
     expect(unit(thisHour)).toBe("minute");
     // New York's 01:00 hour of 1 November 2026 has 120 minutes; Lord Howe Island's of 5 April, 90.
     expect(unit(thisHour, {}, "America/New_York")).toBe("hour");
@@ -97,19 +99,19 @@ describe("fittingUnit", () => {
   });
 
   it.each<[PeriodLength, TimeUnit]>([
-    [{ amount: 1, unit: "hour" }, "minute"],
-    [{ amount: 1, unit: "day" }, "hour"],
-    [{ amount: 7, unit: "day" }, "day"],
-    [{ amount: 30, unit: "day" }, "day"],
-    [{ amount: 1, unit: "quarter" }, "day"],
-    [{ amount: 100, unit: "day" }, "day"],
-    [{ amount: 101, unit: "day" }, "week"],
-    [{ amount: 12, unit: "month" }, "week"],
-    [{ amount: 22, unit: "month" }, "week"],
-    [{ amount: 24, unit: "month" }, "month"],
-    [{ amount: 100, unit: "month" }, "month"],
-    [{ amount: 101, unit: "month" }, "quarter"],
-    [{ amount: 26, unit: "year" }, "year"],
+    [lasting(1, "hour"), "minute"],
+    [lasting(1, "day"), "hour"],
+    [lasting(7, "day"), "day"],
+    [lasting(30, "day"), "day"],
+    [lasting(1, "quarter"), "day"],
+    [lasting(100, "day"), "day"],
+    [lasting(101, "day"), "week"],
+    [lasting(12, "month"), "week"],
+    [lasting(22, "month"), "week"],
+    [lasting(24, "month"), "month"],
+    [lasting(100, "month"), "month"],
+    [lasting(101, "month"), "quarter"],
+    [lasting(26, "year"), "year"],
   ])("measures a relative period by its length: %o", (length, expected) => {
     expect(unit({ lengths: [length] })).toBe(expected);
   });
@@ -164,16 +166,16 @@ describe("fittingUnit", () => {
 
   it("fits a relative period and a fixed one together: the rows lie in both", () => {
     const day = period("2026-01-15T00:00Z", "2026-01-16T00:00Z");
-    expect(unit({ ...day, lengths: [{ amount: 5, unit: "year" }] })).toBe("hour");
+    expect(unit({ ...day, lengths: [lasting(5, "year")] })).toBe("hour");
     expect(
       unit({
         ...period("2020-01-01T00:00Z", "2027-01-01T00:00Z"),
-        lengths: [{ amount: 1, unit: "day" }],
+        lengths: [lasting(1, "day")],
       }),
     ).toBe("hour");
     // How long a relative period is does not depend on what a profile read.
     const range = { min: at("2026-01-01T00:00Z"), max: at("2026-01-02T00:00Z") };
-    expect(unit({ lengths: [{ amount: 12, unit: "month" }] }, { range })).toBe("week");
+    expect(unit({ lengths: [lasting(12, "month")] }, { range })).toBe("week");
   });
 });
 

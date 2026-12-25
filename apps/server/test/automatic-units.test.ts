@@ -122,6 +122,37 @@ describe("the unit a run takes", () => {
     }
   });
 
+  it("is the same for filters that keep the same rows, however they are written", async () => {
+    const month = inTheLast(30, "day");
+    const signedUp = col("signup_date");
+    const since = (as: "date" | "datetime") => {
+      const at = (day: string) => lit(as === "date" ? day : `${day}T12:00:00Z`, as);
+      return [
+        call(">", [signedUp, at("2025-01-01")]),
+        call("<=", [signedUp, at("2025-04-11")]),
+      ];
+    };
+    const signups = (filters: Expr[]) => ({
+      ...overOrders(automatic(signedUp), { filters }),
+      source: world.table("customers").source,
+    });
+    for (const [one, other] of [
+      // Seven days or thirty are the thirty.
+      [
+        overOrders(automatic(), { filters: [month] }),
+        overOrders(automatic(), { filters: [call("or", [inTheLast(7, "day"), month])] }),
+      ],
+      // A day compared with an instant is compared with the instant's day: these are a hundred.
+      [signups(since("date")), signups(since("datetime"))],
+    ] as const) {
+      const [first, second] = [await run(one), await run(other)];
+      expect(cut(first)[0]).toBe("day");
+      expect(cut(second)).toEqual(cut(first));
+      expect(rowsOf(second)).toEqual(rowsOf(first));
+      expect(first.rowCount).toBeGreaterThan(1);
+    }
+  });
+
   it("is counted on the clock and the week of the report", async () => {
     // A hundred days in New York touch a hundred and one of UTC's.
     const days = (options: StructuredQuery["options"]) => ({
