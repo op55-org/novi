@@ -182,6 +182,8 @@ export interface ResultStore {
    * Drops from this server's memory what was kept for these questions, once
    * they were deleted for good. What the application database keeps goes
    * with the question itself, and no copy in memory is served without it.
+   * It remembers none of them: a run that kept a result for a question
+   * deleted meanwhile finds that out, and has it dropped the same way.
    */
   forgetQuestions(ids: readonly string[]): void;
   /** Ends its background work; waits for what is under way. */
@@ -206,8 +208,6 @@ export class MemoryResultStore implements ResultStore {
   readonly #maxBytes: number;
   readonly #largestBytes: number;
   readonly #entries = new Map<string, MemoryEntry>();
-  /** Questions deleted for good, for which a run still under way then keeps nothing. */
-  readonly #gone = new Set<string>();
   #bytes = 0;
 
   /** `maxBytes`: what it holds at most; `largestBytes`: the largest entry it keeps (a quarter by default). */
@@ -256,7 +256,6 @@ export class MemoryResultStore implements ResultStore {
   ): StoredEntry | null {
     const bytes = resultBytes(result) + key.length + 256;
     if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
-    if (meta.questionId !== undefined && this.#gone.has(meta.questionId)) return null;
     this.delete(key);
     const entry: StoredEntry = {
       id: meta.id,
@@ -306,9 +305,9 @@ export class MemoryResultStore implements ResultStore {
   }
 
   forgetQuestions(ids: readonly string[]): void {
-    for (const id of ids) this.#gone.add(id);
+    const gone = new Set(ids);
     for (const [key, held] of this.#entries) {
-      if (held.questionId !== undefined && this.#gone.has(held.questionId)) this.delete(key);
+      if (held.questionId !== undefined && gone.has(held.questionId)) this.delete(key);
     }
   }
 

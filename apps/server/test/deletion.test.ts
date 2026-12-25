@@ -8,6 +8,7 @@ import {
   type Query,
   questionRoutes,
   ROOT_COLLECTION_ID,
+  runRoutes,
   subscriptionRoutes,
   trashRoutes,
 } from "@novi/core";
@@ -20,6 +21,7 @@ import {
   dashboardCards,
   dashboards,
   dashboardTabs,
+  dataSources,
   deliveries,
   drafts,
   jobs,
@@ -49,6 +51,7 @@ import {
   trash,
 } from "./support/deletions.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
+import { runResult } from "./support/sample-world.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
 import {
   contradicted,
@@ -96,7 +99,10 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     if (skipped) return;
     const opened = await open();
     drop = opened.drop;
-    world = await buildWorld(opened.database ? { database: opened.database } : {});
+    world = await buildWorld({
+      rows: true,
+      ...(opened.database ? { database: opened.database } : {}),
+    });
     db = world.server.services.db;
     analystId = world.ids.analyst;
     await sharing(world.admin);
@@ -379,6 +385,51 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     },
     120_000,
   );
+
+  it.skipIf(skipped)("a result on its way when its question goes is not kept", async () => {
+    const { services, fake } = world.server;
+    const { cache } = services.pipeline;
+    const caches = (cacheTtlSeconds: number | null) =>
+      db.update(dataSources).set({ cacheTtlSeconds }).where(eq(dataSources.id, world.ids.source));
+    const answers = fake.runs;
+    if (!answers) throw new Error("The world's tables hold no rows.");
+    const kept = async (id: string) => cache.keptFor([id], services.clock.now().getTime(), db);
+    const run = (id: string) =>
+      runResult(world.analyst, runRoutes.question, { params: { id }, body: {} });
+    const stays = await question("Answered in time", world.ids.shared);
+    const goes = await question("Answered too late", world.ids.shared, world.table("customers"));
+    await caches(600);
+    try {
+      await run(stays);
+      expect(await kept(stays)).toBe(1);
+      const held = cache.memoryBytes;
+      let asked = () => {};
+      let answer = () => {};
+      const reached = new Promise<void>((resolve) => {
+        asked = resolve;
+      });
+      const free = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      fake.runs = async (...statement) => {
+        asked();
+        await free;
+        return answers(...statement);
+      };
+      const running = run(goes);
+      await reached;
+      await trash(world.server, world.analyst, "question", goes);
+      await deleteForGood(world.analyst, "question", goes);
+      answer();
+      // Who asked for it has their answer; nobody else will.
+      expect((await running).fromCache).toBe(false);
+      expect(await kept(goes)).toBe(0);
+      expect(cache.memoryBytes).toBe(held);
+    } finally {
+      fake.runs = answers;
+      await caches(null);
+    }
+  });
 
   it.skipIf(skipped)("the runs of what went stay, with nothing of it", async () => {
     const id = await question(`Ran ${newId()}`, world.ids.shared);

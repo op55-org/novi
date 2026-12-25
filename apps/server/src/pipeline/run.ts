@@ -2232,6 +2232,7 @@ async function keep(
         },
         claim?.write,
       );
+      if (entry !== null) await dropIfGone(context, meta.questionId);
       if (entry !== null || claim === null) return;
     }
     if (claim === null) return;
@@ -2255,6 +2256,24 @@ async function keep(
       { runId: context.runId, datasourceId: source.id },
     );
   }
+}
+
+/**
+ * Drops from this server's memory a result just kept for a question that was
+ * deleted for good while the run was on its way: the deletion dropped what
+ * was there before this was. Asked after it was kept, so a deletion that is
+ * not seen here yet finds it.
+ */
+async function dropIfGone(context: RunContext, questionId: string | undefined): Promise<void> {
+  if (questionId === undefined) return;
+  const { db, pipeline } = context.env.services;
+  const there = await db
+    .select({ id: questions.id })
+    .from(questions)
+    .where(eq(questions.id, questionId))
+    // Not known to be there: a result is a cache, and the run has its own.
+    .catch(() => []);
+  if (there.length === 0) pipeline.cache.forgetQuestions([questionId]);
 }
 
 /**
