@@ -2,6 +2,7 @@ import {
   binEnd,
   binRange,
   bucketEnd,
+  type ClickedGrouping,
   type ClickedValue,
   type ResultColumn,
   type ResultSet,
@@ -42,8 +43,8 @@ import { channelFields, NONE, placesOf, resultKey, tableKey } from "./prepared.t
  * What a click must stand for is the suite's own: the result's rows the
  * item stands for (those holding its values of what places it), each
  * grouping the mark reads that is the same in all of them (a range for a
- * time bucket or a bin, none for the empty group), and where it is one
- * row's, the measure it shows. A row the chart filled in stands for its
+ * time bucket or a bin, none for the empty group), and the number it shows:
+ * one row's value, or the groups it counts (`numberFault`). A row the chart filled in stands for its
  * groupings alone, and an item of rows the result does not hold (a pie's
  * "Other") for nothing. A click that stands for nothing where its rows
  * name values fails, as does one that names other values.
@@ -475,11 +476,26 @@ export function pivotClickFaults(drawing: PivotDrawing, result: ResultSet): stri
         measure: column,
       };
       const clicked = clickedValues(click, { result, drawing });
-      // A cell of one row stands for that row's value too.
-      const required =
+      // A cell of one row stands for that row's value too; one of several says their groups.
+      const of = own.map((each) =>
+        result.columns
+          .filter((one) => one.role === "dimension")
+          .map((one) => clickedOf(one, valueIn(result, one.name, each), result.timeZone)),
+      );
+      const grouped = result.columns.some((one) => one.kind !== "raw");
+      const required: ClickedValue[] =
         own.length === 1
           ? [...groupings, clickedOf(measure, valueIn(result, column, row), result.timeZone)]
-          : groupings;
+          : grouped || result.truncated
+            ? [
+                ...groupings,
+                {
+                  column,
+                  of: grouped ? of : [],
+                  ...(result.truncated ? {} : { whole: true as const }),
+                },
+              ]
+            : groupings;
       if (!sameSet(clicked, required)) {
         wrong++;
         first ??= `${written(clicked)} for ${written(required)}`;
@@ -501,7 +517,9 @@ export function tileClickFaults(drawing: TileDrawing, result: ResultSet): string
   const shows = (one: ClickedValue) =>
     "value" in one
       ? one.value === value || (one.value === null && !Number.isFinite(value))
-      : Number(one.from) <= value && (value < Number(one.to) || Number(one.from) === value);
+      : "from" in one &&
+        Number(one.from) <= value &&
+        (value < Number(one.to) || Number(one.from) === value);
   return clicked.some(shows)
     ? []
     : [`a click on the tile stands for ${written(clicked)}, not the ${value} it shows`];
@@ -858,6 +876,8 @@ function clickFault(
   held: ReturnType<typeof heldRows>,
 ): string | "nothing" | undefined {
   const { spec, table, info } = mark;
+  // What the click names, and the number it says the groups of.
+  const named = clicked.filter((value) => "value" in value || "from" in value);
   if (item.node === true) {
     return clicked.length === 0
       ? undefined
@@ -885,12 +905,15 @@ function clickFault(
   } else {
     for (const position of item.positions) for (const row of held.rows(position)) rows.add(row);
   }
-  // A country its rows write two ways is no one value of its column: a click names none.
+  // A country its rows write two ways is no one value of its column: a click
+  // names none, and says the rows of both.
   const region = spec.type === "geoshape" ? fieldOf(spec, "labelField") : undefined;
   if (region !== undefined) {
     const written = new Set([...rows].map((row) => resultKey(valueIn(result, region, row))));
     if (written.size > 1) {
-      return clicked.length === 0 ? undefined : "a country written two ways names one of them";
+      return named.length === 0
+        ? numberFault(mark, clicked, rows, result)
+        : "a country written two ways names one of them";
     }
   }
   const unheld = item.positions.length - filled.length > 0 && rows.size === 0;
@@ -898,7 +921,7 @@ function clickFault(
   // A range is where the rows' values lie, a grouping of them whatever its column.
   const measured = (value: ClickedValue) =>
     !("from" in value) && columnOf(result, value.column)?.role === "measure";
-  const groupings = clicked.filter((value) => !measured(value));
+  const groupings = named.filter((value) => !measured(value));
   if (filled.length > 0 && rows.size === 0) {
     // A row filled in: the groupings it holds, as the result holds them (a
     // period with no rows names its place); a name no row of the result
@@ -923,10 +946,14 @@ function clickFault(
       ];
     });
     if (clicked.length === 0 && want.length > 0) return "nothing";
-    const strays = clicked.filter((value) => !want.some((one) => same(one, value)));
-    return strays.length > 0 || want.some((one) => !clicked.some((value) => same(one, value)))
-      ? `a row filled in holds ${written(want)}`
-      : undefined;
+    const strays = named.filter((value) => !want.some((one) => same(one, value)));
+    if (strays.length > 0 || want.some((one) => !named.some((value) => same(one, value)))) {
+      return `a row filled in holds ${written(want)}`;
+    }
+    // Its number is of no group of the result's.
+    return clicked.every((value) => !("of" in value) || value.of?.length === 0)
+      ? undefined
+      : "a row filled in says the groups of its number";
   }
   if (
     interval === undefined &&
@@ -967,7 +994,7 @@ function clickFault(
   // A measure named is its one row's value; one shown alone is named.
   // Rows alike in every field it reads hold one value of each.
   const single = item.positions.length === 1 && (info.members ? rows.size === 1 : rows.size > 0);
-  for (const value of clicked.filter(measured)) {
+  for (const value of named.filter(measured)) {
     if (!single || ![...rows].every((row) => selects(value, row, result))) {
       return `${written([value])} is no one row's value of it`;
     }
@@ -985,7 +1012,69 @@ function clickFault(
       return `it does not name the ${only} it shows`;
     }
   }
-  return undefined;
+  return numberFault(mark, clicked, rows, result);
+}
+
+/**
+ * What is wrong with what a click says of the groups its number counts: a
+ * number of a summary's rows is of theirs, no more and no fewer, said by the
+ * values of all their groupings, unless the click names those of its one
+ * row already; and it is of every group the click's other values name
+ * (`whole`) exactly where no other row with a number holds them, of a result
+ * that was not cut. Of rows that are no groups, a number says only that
+ * others hold the same.
+ */
+function numberFault(
+  { info }: DataMark,
+  clicked: readonly ClickedValue[],
+  rows: ReadonlySet<number>,
+  result: ResultSet,
+): string | undefined {
+  const [only, ...others] = info.measures;
+  if (only === undefined || rows.size === 0) return undefined;
+  const numbers = clicked.filter((value) => "of" in value && value.of !== undefined);
+  const [number] = numbers;
+  const said = number !== undefined && "of" in number ? number : undefined;
+  if (numbers.length > 1 || (said !== undefined && !info.measures.includes(said.column))) {
+    return `it says the groups of ${written(numbers)}`;
+  }
+  // Which of several measures an item shows may not be known (`Item.shows`).
+  if (said === undefined && others.length > 0) return undefined;
+  const measure = said?.column ?? only;
+  const named = clicked.filter((value) => "value" in value || "from" in value);
+  const grouped = result.columns.some((column) => column.kind !== "raw");
+  const groupOf = (row: number) =>
+    result.columns
+      .filter((column) => column.role === "dimension")
+      .map((column) => clickedOf(column, valueIn(result, column.name, row), result.timeZone));
+  const whole =
+    !result.truncated &&
+    !Array.from({ length: result.rowCount }, (_, row) => row).some(
+      (row) =>
+        !rows.has(row) &&
+        valueIn(result, measure, row) !== null &&
+        named.every((value) => selects(value, row, result)),
+    );
+  if (!grouped) {
+    return whole === (said === undefined) || rows.size === 1
+      ? undefined
+      : "it does not say whether its rows are all that hold its values";
+  }
+  const key = (group: readonly unknown[]) =>
+    JSON.stringify(group.map((one) => JSON.stringify(one)).sort());
+  const own = new Set([...rows].map((row) => key(groupOf(row))));
+  if (said === undefined) {
+    const [row = 0] = rows;
+    const says = named.map((value) => JSON.stringify(value));
+    return own.size === 1 && groupOf(row).every((one) => says.includes(JSON.stringify(one)))
+      ? undefined
+      : `it does not say which groups its ${measure} counts`;
+  }
+  const given = new Set((said.of ?? []).map(key));
+  if (given.size !== own.size || [...own].some((group) => !given.has(group))) {
+    return `it says ${given.size} groups of the ${own.size} its ${measure} counts`;
+  }
+  return whole === (said.whole === true) ? undefined : "it says others hold its values wrongly";
 }
 
 /**
@@ -997,7 +1086,7 @@ function selects(value: ClickedValue, row: number, result: ResultSet): boolean {
   const held = valueIn(result, value.column, row);
   const own = typeof held === "number" && !Number.isFinite(held) ? null : held;
   if ("value" in value) return resultKey(own) === resultKey(value.value);
-  if (typeof own !== "number") return false;
+  if (typeof own !== "number" || !("from" in value)) return false;
   return (
     own >= Number(value.from) &&
     (own < Number(value.to) ||
@@ -1052,7 +1141,7 @@ function clickedOf(
   column: ResultColumn,
   value: string | number | boolean | null,
   timeZone: string,
-): ClickedValue {
+): ClickedGrouping {
   if (typeof value === "number" && column.unit !== undefined) {
     return { column: column.name, from: value, to: bucketEnd(value, column.unit, timeZone) };
   }
@@ -1136,7 +1225,9 @@ function written(values: readonly ClickedValue[]): string {
         .map((one) =>
           "value" in one
             ? `${one.column} ${String(one.value)}`
-            : `${one.column} ${one.from}–${one.to}`,
+            : "from" in one
+              ? `${one.column} ${one.from}–${one.to}`
+              : `${one.column} of ${one.of.length} groups`,
         )
         .join(", ");
 }

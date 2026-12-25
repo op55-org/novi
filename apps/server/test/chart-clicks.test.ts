@@ -46,7 +46,8 @@ import { describe, expect, it } from "vitest";
  * a summary stands for the source rows whose groupings, worked out here
  * from the source's values, are its own; a row of a question of rows is
  * its source row. The rows a click selects are those of the drill that
- * shows them ("See these …").
+ * shows them ("See these …"). A number that counts the rows where something
+ * holds ("sum where") stands for those of them alone.
  */
 
 const SOURCE = { schema: null, table: "facts" } as const;
@@ -402,6 +403,10 @@ function comparedRows(
   });
 }
 
+/** The rows a question's numbers count, by what it says of them (`Question.where`); every row of theirs without. */
+type Counts = (sources: readonly number[]) => number[];
+const everyRow: Counts = (sources) => [...sources];
+
 /** Whether a mark's arrows go between two rows: neither of their ends is a column of the result. */
 const comparesRows = (result: ResultSet, shape: Record<string, unknown> | undefined): boolean =>
   shape?.type === "segment" &&
@@ -467,6 +472,7 @@ function chartClicks(
   drawing: ChartDrawing,
   result: ResultSet,
   sources: (row: number) => number[],
+  counts: Counts,
 ): Clicked[] {
   const out: Clicked[] = [];
   const size = { width: CONTEXT.width, height: CONTEXT.height };
@@ -590,7 +596,8 @@ function chartClicks(
           click.values.every((value) =>
             "value" in value
               ? alike(valueIn(result, value.column, row), value.value)
-              : inRange(result, { field: value.column, closed: false, ...value } as never).includes(
+              : !("from" in value) ||
+                inRange(result, { field: value.column, closed: false, ...value } as never).includes(
                   row,
                 ),
           ),
@@ -598,7 +605,7 @@ function chartClicks(
       out.push({
         what: click.what,
         values: click.values,
-        want: [...new Set(click.rows.flatMap(sources))].sort((a, b) => a - b),
+        want: counts([...new Set(click.rows.flatMap(sources))].sort((a, b) => a - b)),
         apart: apart.flatMap(sources),
       });
     }
@@ -645,6 +652,8 @@ function pivotClicks(
   drawing: Extract<Drawing, { kind: "pivot" }>,
   result: ResultSet,
   sources: (row: number) => number[],
+  counts: Counts,
+  query: StructuredQuery,
 ): Clicked[] {
   const out: Clicked[] = [];
   const all = Array.from({ length: result.rowCount }, (_, row) => row);
@@ -655,25 +664,31 @@ function pivotClicks(
   ];
   const holding = (name: string, value: unknown) =>
     all.filter((row) => alike(valueIn(result, name, row), value));
-  const click = (what: string, own: Record<string, unknown>, rows: number[]) =>
+  const click = (what: string, own: Record<string, unknown>, want: readonly number[]) =>
     out.push({
       what,
       values: clickedValues({ kind: "pivot-cell", ...own } as never, { drawing, result }),
-      want: [...new Set(rows.flatMap(sources))].sort((a, b) => a - b),
+      want: [...new Set(want)].sort((a, b) => a - b),
       apart: [],
     });
+  // A name is every row's that holds it: a number says which of them the question kept.
+  const heading = query.stages[0]?.breakouts?.find(({ name }) => name === drawing.rows);
+  const named = (value: unknown) =>
+    ROWS.filter((source) => heading && alike(groupingOf(heading.expr, source), value)).map(
+      (source) => source.id,
+    );
   for (const down of keys(drawing.rows)) {
     const rows = holding(drawing.rows, down);
-    click(`the row named ${String(down)}`, { rows: down }, rows);
+    click(`the row named ${String(down)}`, { rows: down }, named(down));
     for (const { column: measure } of drawing.measures) {
-      click(`the total of ${String(down)}`, { rows: down, measure }, rows);
+      click(`the total of ${String(down)}`, { rows: down, measure }, counts(rows.flatMap(sources)));
       for (const across of keys(drawing.pivot)) {
         const cell = rows.filter((row) => alike(valueIn(result, drawing.pivot, row), across));
         if (cell.length === 0) continue;
         click(
           `the cell ${String(down)}, ${String(across)}`,
           { rows: down, pivot: across, measure },
-          cell,
+          counts(cell.flatMap(sources)),
         );
       }
     }
@@ -686,13 +701,14 @@ function gridClicks(
   drawing: Extract<Drawing, { kind: "grid" }>,
   result: ResultSet,
   sources: (row: number) => number[],
+  counts: Counts,
 ): Clicked[] {
   if (!result.columns.some((column) => column.kind === "aggregation")) return [];
   return result.columns.flatMap((column) =>
     Array.from({ length: result.rowCount }, (_, row) => ({
       what: `the cell of ${column.name} in row ${row}`,
       values: clickedValues({ kind: "cell", row, column: column.name }, { drawing, result }),
-      want: sources(row),
+      want: column.role === "measure" ? counts(sources(row)) : sources(row),
       apart: [],
     })),
   );
@@ -702,11 +718,19 @@ function gridClicks(
 function clicksOf(
   drawing: Drawing,
   result: ResultSet,
-  sources: (row: number) => number[],
+  { query, where }: Pick<Question, "query" | "where">,
 ): Clicked[] {
-  if (drawing.kind === "chart") return chartClicks(drawing, result, sources);
-  if (drawing.kind === "pivot") return pivotClicks(drawing, result, sources);
-  if (drawing.kind === "grid") return gridClicks(drawing, result, sources);
+  const sources = sourcesOf(query, result);
+  const counts: Counts =
+    where === undefined
+      ? everyRow
+      : (ids) =>
+          ids.filter((id) =>
+            ROWS.some((row) => row.id === id && row[where.column] === where.value),
+          );
+  if (drawing.kind === "chart") return chartClicks(drawing, result, sources, counts);
+  if (drawing.kind === "pivot") return pivotClicks(drawing, result, sources, counts, query);
+  if (drawing.kind === "grid") return gridClicks(drawing, result, sources, counts);
   // A tile of a question of rows shows one cell, whose click filters by its
   // value, as a table's cell does: it stands for no rows of its own.
   if (drawing.kind === "tile" && result.columns.some((column) => column.kind === "aggregation")) {
@@ -715,7 +739,7 @@ function clicksOf(
       {
         what: "the tile",
         values,
-        want: drawing.source ? sources(drawing.source.row) : [],
+        want: drawing.source ? counts(sources(drawing.source.row)) : [],
         apart: [],
       },
     ];
@@ -740,11 +764,32 @@ function follow(query: StructuredQuery, values: readonly ClickedValue[]): number
 }
 
 /** Questions of the source, as people ask them: by one grouping, two, a place, a time, a bin. */
-const QUESTIONS: {
+interface Question {
   name: string;
   query: StructuredQuery;
   settings?: Record<string, StoredSettings>;
-}[] = [
+  /** What a row holds to be counted by the question's number, where it does not count every one. */
+  where?: { column: "name" | "region"; value: string };
+}
+
+/** The groups of the largest amounts, so many of them. */
+const largest = (limit: number): Pick<StructuredQuery["stages"][number], "orderBy" | "limit"> => ({
+  orderBy: [{ by: { type: "output", name: "amount" }, direction: "desc" }],
+  limit,
+});
+const hour: NamedExpr = {
+  name: "at",
+  expr: call("time-bucket", [col("at")], { unit: "hour" }),
+};
+/** The sum of the amounts of rows holding a value. */
+const sumWhere = ({ column, value }: NonNullable<Question["where"]>): NamedExpr => ({
+  name: "amount",
+  expr: call("sum-if", [col("amount"), call("=", [col(column), lit(value)])]),
+});
+const CORPORATE = { column: "region", value: "Corporate" } as const;
+const LONDON = { column: "name", value: "London" } as const;
+
+const QUESTIONS: Question[] = [
   {
     name: "amount by name",
     query: question({ breakouts: [by("name")], aggregations: [sum("amount")] }),
@@ -860,13 +905,59 @@ const QUESTIONS: {
       ],
     }),
   },
+  {
+    // A number of some of its group's rows: London and Paris have others.
+    name: "the Corporate amount by name and other",
+    query: question({ breakouts: [by("name"), by("other")], aggregations: [sumWhere(CORPORATE)] }),
+    where: CORPORATE,
+  },
+  {
+    // Oslo's hours are among them, with nothing of London's to count.
+    name: "London's amount by hour",
+    query: question({ breakouts: [hour], aggregations: [sumWhere(LONDON)] }),
+    where: LONDON,
+  },
+  {
+    // A limit takes one of London's three groups: a mark of London is of the other two.
+    name: "the six largest amounts by name, region and other",
+    query: question({
+      breakouts: [by("name"), by("region"), by("other")],
+      aggregations: [sum("amount")],
+      ...largest(6),
+    }),
+  },
+  {
+    // A limit leaves Paris one of its two regions, and Oslo both of its.
+    name: "the five largest amounts by name and region",
+    query: question({
+      breakouts: [by("name"), by("region")],
+      aggregations: [sum("amount")],
+      ...largest(5),
+    }),
+    settings: { bar: { stack: "stacked" }, area: { stack: "stacked" } },
+  },
+  {
+    // Of the first day's two hours one is left: a calendar's day is of that hour alone.
+    name: "the six largest hours",
+    query: question({ breakouts: [hour], aggregations: [sum("amount")], ...largest(6) }),
+  },
+  {
+    // The same by a filter of a later stage.
+    name: "amount by hour, the hours over 1",
+    query: {
+      ...question({}),
+      stages: [
+        { breakouts: [hour], aggregations: [sum("amount")] },
+        { filters: [call(">", [col("amount"), lit(1)])] },
+      ],
+    },
+  },
 ];
 
 describe("a click on a chart, followed to the rows it selects", () => {
-  for (const { name, query, settings } of QUESTIONS) {
+  for (const { name, query, settings, where } of QUESTIONS) {
     describe(name, () => {
       const { result } = run(query);
-      const sources = sourcesOf(query, result);
       for (const definition of builtinVisualizations()) {
         if (!definition.suitability(result.columns, resultStats(result)).fits) continue;
         it(`selects exactly the rows each item of ${definition.id} stands for`, async () => {
@@ -877,7 +968,7 @@ describe("a click on a chart, followed to the rows it selects", () => {
             CONTEXT,
           );
           const wrong: string[] = [];
-          for (const click of clicksOf(drawn.drawing, result, sources)) {
+          for (const click of clicksOf(drawn.drawing, result, { query, where })) {
             const got = follow(query, click.values);
             if (got === undefined) {
               if (click.want.length > 0) wrong.push(`${click.what}: no drill shows its rows`);
@@ -903,7 +994,10 @@ describe("a click on a chart, followed to the rows it selects", () => {
  * the last stage that groups, summed over the result's rows (a later stage
  * of filters or columns passes it on).
  */
-function rowsOfGroups(query: StructuredQuery): number {
+function rowsOfGroups(query: StructuredQuery, where?: Question["where"]): number {
+  const counted = where
+    ? call("count-if", [call("=", [col(where.column), lit(where.value)])])
+    : call("count", []);
   const grouping = query.stages.findLastIndex((stage) => (stage.breakouts ?? []).length > 0);
   const counting: StructuredQuery = {
     ...query,
@@ -911,10 +1005,7 @@ function rowsOfGroups(query: StructuredQuery): number {
       index === grouping
         ? {
             ...stage,
-            aggregations: [
-              ...(stage.aggregations ?? []),
-              { name: "held", expr: call("count", []) },
-            ],
+            aggregations: [...(stage.aggregations ?? []), { name: "held", expr: counted }],
           }
         : stage,
     ),
@@ -928,10 +1019,9 @@ function rowsOfGroups(query: StructuredQuery): number {
 }
 
 describe("a drill that changes the groups, followed to the rows it groups", () => {
-  for (const { name, query, settings } of QUESTIONS) {
+  for (const { name, query, settings, where } of QUESTIONS) {
     it(`${name}: a zoom's and every split's groups hold the rows the clicked group stands for`, async () => {
       const { result } = run(query);
-      const sources = sourcesOf(query, result);
       // Each different click any visualization of the result gives, once.
       const clicks = new Map<string, Clicked>();
       for (const definition of builtinVisualizations()) {
@@ -942,7 +1032,7 @@ describe("a drill that changes the groups, followed to the rows it groups", () =
           { type: definition.id, settings: settings?.[definition.id] ?? {} },
           CONTEXT,
         );
-        for (const click of clicksOf(drawn.drawing, result, sources)) {
+        for (const click of clicksOf(drawn.drawing, result, { query, where })) {
           if (click.want.length > 0) clicks.set(JSON.stringify(click.values), click);
         }
       }
@@ -960,7 +1050,7 @@ describe("a drill that changes the groups, followed to the rows it groups", () =
               : [],
         );
         for (const regrouping of regroupings) {
-          const held = rowsOfGroups(regrouping.query);
+          const held = rowsOfGroups(regrouping.query, where);
           // Rows the chart leaves out that hold every value the click names may be among them.
           if (held < click.want.length || held > click.want.length + click.apart.length) {
             wrong.push(
@@ -982,7 +1072,7 @@ async function followed(
 ): Promise<(Clicked & { got: number[] | undefined })[]> {
   const { result } = run(query);
   const drawn = await drawVisualization(registry, result, { type, settings }, CONTEXT);
-  return clicksOf(drawn.drawing, result, sourcesOf(query, result)).map((click) => ({
+  return clicksOf(drawn.drawing, result, { query }).map((click) => ({
     ...click,
     got: follow(query, click.values),
   }));

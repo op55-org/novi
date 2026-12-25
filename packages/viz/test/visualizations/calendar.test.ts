@@ -267,8 +267,9 @@ describe("rows of one day", () => {
     const from = zonedToEpoch({ year: 2026, month: 3, day: 8 }, NEW_YORK);
     // Herceg gives a calendar's day its row, and no groups.
     const click = itemClick(info.table, { markId: "days", row: 0, groups: [] });
-    expect(clickedValues(click, { result, drawing })).toEqual([
+    expect(clickedValues(click, { result, drawing })).toMatchObject([
       { column: "at", from, to: bucketEnd(from, "day", NEW_YORK) },
+      { column: "orders", of: { length: 23 }, whole: true },
     ]);
   });
 

@@ -121,19 +121,39 @@ describe("clickedValues", () => {
     const range = { column: "hour", from: day, to: next };
     // One of its hours; several, which share the day and nothing finer.
     const one = itemClick(mark.table, { markId: "line", row: 30, groups: [] });
+    // Its number is that hour's, and other hours of the day hold others.
+    const hourAt = (row: number) => [
+      {
+        column: "hour",
+        from: resultValue(result, "hour", row),
+        to: Number(resultValue(result, "hour", row)) + 3_600_000,
+      },
+    ];
     expect(clickedValues(one, { result, drawing })).toEqual([
       range,
-      { column: "count", value: 30 },
+      { column: "count", value: 30, of: [hourAt(30)] },
     ]);
     const several = itemClick(mark.table, { markId: "line", groups: [], positions: [24, 30, 46] });
-    expect(clickedValues(several, { result, drawing })).toEqual([range]);
+    expect(clickedValues(several, { result, drawing })).toEqual([
+      range,
+      { column: "count", of: [24, 30, 46].map(hourAt) },
+    ]);
+    // All 23 of them are the day's.
+    const all = Array.from({ length: 23 }, (_, index) => index + 24);
+    const whole = itemClick(mark.table, { markId: "line", groups: [], positions: all });
+    expect(clickedValues(whole, { result, drawing })).toEqual([
+      range,
+      { column: "count", of: all.map(hourAt), whole: true },
+    ]);
     // A group Herceg names by one of its hours is the day too.
     const group = { field: "hour", value: day + 5 * 3_600_000, time: true };
     const grouped = itemClick(mark.table, { markId: "line", groups: [group], positions: [] });
     expect(clickedValues(grouped, { result, drawing })).toEqual([range]);
-    // Hours of two days share no day.
+    // Hours of two days share no day: the number says them by themselves.
     const across = itemClick(mark.table, { markId: "line", groups: [], positions: [23, 24] });
-    expect(clickedValues(across, { result, drawing })).toEqual([]);
+    expect(clickedValues(across, { result, drawing })).toEqual([
+      { column: "count", of: [hourAt(23), hourAt(24)] },
+    ]);
   });
 
   it("reads a pie slice as its category, and an Other slice as nothing", async () => {
@@ -301,6 +321,21 @@ describe("clickedValues", () => {
     ).toEqual([
       { column: "team", value: "A" },
       { column: "region", value: "East" },
+      {
+        column: "avg_total",
+        of: Array.from({ length: result.rowCount }, (_, row) => row)
+          .filter(
+            (row) =>
+              resultValue(result, "team", row) === "A" &&
+              resultValue(result, "region", row) === "East",
+          )
+          .map((row) =>
+            result.columns
+              .filter((column) => column.role === "dimension")
+              .map(({ name }) => ({ column: name, value: resultValue(result, name, row) })),
+          ),
+        whole: true,
+      },
     ]);
     expect(
       clickedValues(
@@ -332,10 +367,25 @@ describe("clickedValues", () => {
       { column: "status", value: "Paid" },
       { column: "sum_total", value: resultValue(result, "sum_total", row) },
     ]);
-    // A totals column's cell, and the cell naming the row: the row's grouping.
+    // A totals column's cell: the row's grouping, and the cells it adds. The
+    // cell naming the row: its grouping alone.
+    const statuses = Array.from({ length: result.rowCount }, (_, each) => each)
+      .filter((each) => resultValue(result, "product__category", each) === "Outdoor")
+      .map((each) => resultValue(result, "status", each));
+    expect(statuses.length).toBeGreaterThan(1);
     expect(
       clickedValues({ kind: "pivot-cell", rows: "Outdoor", measure: "sum_total" }, context),
-    ).toEqual([{ column: "product__category", value: "Outdoor" }]);
+    ).toEqual([
+      { column: "product__category", value: "Outdoor" },
+      {
+        column: "sum_total",
+        of: statuses.map((value) => [
+          { column: "product__category", value: "Outdoor" },
+          { column: "status", value },
+        ]),
+        whole: true,
+      },
+    ]);
     expect(clickedValues({ kind: "pivot-cell", rows: "Outdoor" }, context)).toEqual([
       { column: "product__category", value: "Outdoor" },
     ]);
@@ -429,7 +479,16 @@ describe("the result rows behind a mark", () => {
         expect(clickedValues(click, { result, drawing })).toEqual([
           { column: "skill", value: "Speed" },
           ...(additive
-            ? []
+            ? [
+                {
+                  column: "amount",
+                  of: [january, february].map((from, month) => [
+                    { column: "skill", value: "Speed" },
+                    { column: "at", from, to: Date.UTC(2026, month + 1, 1) },
+                  ]),
+                  whole: true,
+                },
+              ]
             : [
                 { column: "at", from: february, to: Date.UTC(2026, 2, 1) },
                 { column: "amount", value: 10 },

@@ -27,7 +27,7 @@ import { isAdditive, isDimension, isMeasure, type VizColumn } from "../../column
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { amountsOf, sumDigits } from "../../exact.ts";
 import { labelOf, valueWriter } from "../../fields.ts";
-import { IssueList, unmet } from "../../issues.ts";
+import { IssueList, tableOf, unmet } from "../../issues.ts";
 import type { PanelControl } from "../../panel.ts";
 import {
   type CommonSettings,
@@ -326,7 +326,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       Int32Array.from(read, (one) => readWords.indexOf(one)),
       readWords,
     );
-    const rows: HercegTable = table(columns, { origin: source });
+    const rows = tableOf(columns, source, kept);
     // A closing balance the steps before it do not add up to is drawn as
     // given, and both are said; one that no step comes before is only a balance.
     const carried = balances.at(-2) ?? "0";

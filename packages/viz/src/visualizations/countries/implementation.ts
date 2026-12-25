@@ -205,14 +205,6 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
           members,
           dimensions: members ? [country.name] : rowDimensions(result.columns),
           measures: [color.name],
-          // A country the result writes two ways ("UK", "United Kingdom") is no
-          // one value of its column, so a click names none.
-          click: (target) => {
-            const [row] = target.rows?.().positions ?? [];
-            const own = row === undefined ? undefined : members?.[row];
-            const names = new Set(own?.map((each) => codes[each]));
-            return names.size > 1 ? [] : undefined;
-          },
         },
       },
       truncated: result.truncated,

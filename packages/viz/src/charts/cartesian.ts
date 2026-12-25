@@ -17,7 +17,6 @@ import {
   type Format,
   line,
   type NamedYAxisOptions,
-  table,
   text,
   time,
 } from "herceg";
@@ -43,7 +42,7 @@ import type {
 } from "../contracts.ts";
 import { amountsOf, carriedAsDigits, compareDigits, ratio, sumDigits } from "../exact.ts";
 import { fieldRules, labelOf } from "../fields.ts";
-import { IssueList, keptRows, type Needed, rowsMeeting } from "../issues.ts";
+import { IssueList, keptRows, type Needed, rowsMeeting, tableOf } from "../issues.ts";
 import { measureNames, numberedName } from "../names.ts";
 import { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "../pairs.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
@@ -650,7 +649,7 @@ function filledTable(
   const places: (number | string)[] = [];
   const seriesValues: (string | null)[] = [];
   const values: number[][] = measures.map(() => []);
-  const filled: number[] = [];
+  const own: (number | undefined)[] = [];
   const each = series === null ? [null] : order;
   for (const at of positions) {
     for (const value of each) {
@@ -659,7 +658,7 @@ function filledTable(
         places.push(at);
         seriesValues.push(value);
         for (const list of values) list.push(0);
-        filled.push(1);
+        own.push(undefined);
         continue;
       }
       for (const row of rows) {
@@ -668,7 +667,7 @@ function filledTable(
         measures.forEach((measure, index) => {
           values[index]?.push(source.numbers(measure)[row] ?? Number.NaN);
         });
-        filled.push(0);
+        own.push(row);
       }
     }
   }
@@ -685,7 +684,10 @@ function filledTable(
   measures.forEach((measure, index) => {
     columns[measure] = new Float64Array(values[index] ?? []);
   });
-  return { table: table(columns, { origin: source }), filled: Uint8Array.from(filled) };
+  return {
+    table: tableOf(columns, source, own),
+    filled: Uint8Array.from(own, (row) => (row === undefined ? 1 : 0)),
+  };
 }
 
 /**

@@ -304,9 +304,16 @@ export interface SeriesInfo {
 
 /** What a chart's mark draws, so a click on one of its items can be read. */
 export interface MarkInfo {
-  /** The table the mark draws: the result's, or one reshaped from it with the same column names. */
+  /**
+   * The table the mark draws: the result's, or one reshaped from it with the
+   * same column names. A click opens the rows of the result its item is
+   * drawn from, so a table says which those are: one of the result's rows
+   * (`rowsOf`, `keptRows`, `tableOf`) does so by itself, and one whose rows
+   * combine several does by `members`. Where neither says, a click on a
+   * number of several rows opens none.
+   */
   table: HercegTable;
-  /** Original result positions for each row of a precomputed sum. */
+  /** The rows of the result each row of `table` combines: a sum's, a day's, the two an arrow goes between. */
   members?: readonly (readonly number[])[] | undefined;
   /** The result columns its items stand for: groupings first, then measures. */
   dimensions: readonly string[];

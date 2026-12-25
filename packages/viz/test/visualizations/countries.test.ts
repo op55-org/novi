@@ -179,7 +179,7 @@ describe("a map of countries", () => {
     expect(north - south).toBeCloseTo(7, 5);
   });
 
-  it("adds up the rows of one country, however each writes it, and a click on it names none of its names", async () => {
+  it("adds up the rows of one country, however each writes it, and a click on it names both its names", async () => {
     const result = byCountry([
       ["United Kingdom", 8],
       ["France", 5],
@@ -196,7 +196,13 @@ describe("a map of countries", () => {
         result,
         drawing,
       });
-    expect(click(0)).toEqual([]);
+    // No one name is its country's: the number is of the rows of all three.
+    expect(click(0)).toEqual([
+      {
+        column: "orders",
+        of: ["United Kingdom", "GB", "U.K."].map((value) => [{ column: "country", value }]),
+      },
+    ]);
     expect(click(1)).toEqual([
       { column: "country", value: "France" },
       { column: "orders", value: 5 },
@@ -218,6 +224,14 @@ describe("a map of countries", () => {
     const click = itemClick(info.table, { markId: "regions", row: 0, groups: [] });
     expect(clickedValues(click, { result, drawing })).toEqual([
       { column: "country", value: "Norway" },
+      {
+        column: "orders",
+        of: ["Paid", "Open"].map((value) => [
+          { column: "country", value: "Norway" },
+          { column: "status", value },
+        ]),
+        whole: true,
+      },
     ]);
   });
 

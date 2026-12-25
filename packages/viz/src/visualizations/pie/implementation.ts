@@ -35,7 +35,7 @@ import type {
 } from "../../contracts.ts";
 import { belowShare, compareDigits, sumDigits, writeDigits } from "../../exact.ts";
 import { formatOf } from "../../fields.ts";
-import { IssueList } from "../../issues.ts";
+import { IssueList, originalRow } from "../../issues.ts";
 import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
@@ -343,7 +343,12 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       marks: {
         pie: {
           table: slices,
-          members: reduced?.members,
+          // A table of slices holds none of the result's rows as it is.
+          members:
+            reduced?.members ??
+            (gathered
+              ? parts.map((part) => part.rows.map((row) => originalRow(rows, row)))
+              : undefined),
           dimensions: [dimension.name],
           measures: [measure.name],
           // "Other" stands for several values: a click on it names none of them.

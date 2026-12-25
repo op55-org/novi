@@ -5,7 +5,6 @@ import {
   encodedCategory,
   estimateText,
   type Format,
-  table,
   time,
 } from "herceg";
 import type { FieldRule, ValueMapping } from "herceg/fields";
@@ -13,7 +12,7 @@ import { displayOf } from "herceg/fields";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
 import type { BuildInput, Drawing, VizContext } from "../contracts.ts";
 import { formatOf, missingText, timeFormat, valueWriter } from "../fields.ts";
-import { IssueList } from "../issues.ts";
+import { IssueList, tableOf } from "../issues.ts";
 import { ownValue, recordByName } from "../records.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
@@ -602,5 +601,5 @@ export function withNames(
   });
   const missing = missingText(input.fields, column.name) ?? wordsOf(input.context)("(empty)");
   fields.push({ match: column.name, mappings: [{ value: EMPTY, text: missing }] });
-  return { table: table(columns, { origin: source }), fields, titles };
+  return { table: tableOf(columns, source), fields, titles };
 }

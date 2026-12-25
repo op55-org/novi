@@ -289,13 +289,33 @@ export function rowsOf(
   fields: readonly string[],
   added: Readonly<Record<string, ColumnInput>> = {},
 ): HercegTable {
-  const projected = table({ ...columnsOf(source, rows, fields), ...added }, { origin: source });
-  positions.set(
-    projected,
-    rows.map((row) => originalRow(source, row)),
-  );
-  return projected;
+  return tableOf({ ...columnsOf(source, rows, fields), ...added }, source, rows);
 }
+
+/**
+ * A table of a drawing's own columns, each of its rows drawn from one of
+ * the source's (`rows`; every row in its order when left out), or from none
+ * (undefined) where the chart filled it in. A click on a row then knows
+ * which row of the result it is of (`originalRow`).
+ */
+export function tableOf(
+  columns: Readonly<Record<string, ColumnInput>>,
+  source: HercegTable,
+  rows?: readonly (number | undefined)[],
+): HercegTable {
+  const made = table(columns, { origin: source });
+  positions.set(
+    made,
+    Array.from({ length: made.length }, (_, row) => {
+      const own = rows === undefined ? row : rows[row];
+      return own === undefined ? NO_ROW : originalRow(source, own);
+    }),
+  );
+  return made;
+}
+
+/** The position of a row a chart filled in. */
+const NO_ROW = -1;
 
 // A projection can discard every column distinguishing two rows. Retain
 // the positions separately so even a projection of a projection is lossless.

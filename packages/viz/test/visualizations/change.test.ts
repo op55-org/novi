@@ -565,7 +565,19 @@ describe("one number split by two values", () => {
     const info = drawing.marks.arrows;
     if (info === undefined) throw new Error("no arrows");
     const click = itemClick(info.table, { markId: "arrows", row: 0, groups: [] });
-    expect(clickedValues(click, { result, drawing })).toEqual([{ column: "team", value: "A" }]);
+    const year = (value: number) => ({
+      column: "year",
+      from: newYear(value),
+      to: newYear(value + 1),
+    });
+    expect(clickedValues(click, { result, drawing })).toEqual([
+      { column: "team", value: "A" },
+      {
+        column: "revenue",
+        of: [2025, 2026].map((value) => [{ column: "team", value: "A" }, year(value)]),
+        whole: true,
+      },
+    ]);
     // The row before first, wherever the result holds it.
     expect(info.members).toEqual([
       [2, 0],
