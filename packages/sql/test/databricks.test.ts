@@ -4,6 +4,7 @@ import { lex, resolve, templateFromStatement } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { compute, type TestTable, write } from "../../../scripts/databricks-test-decimals.ts";
 import { addExact, multiplyExact } from "../src/dialects/databricks-exact.ts";
+import type { Digits } from "../src/dialects/exact.ts";
 import { compile, databricks, tryCompile } from "../src/index.ts";
 import { raw, render } from "../src/sql.ts";
 import { relations, schemaOf, tableQuery } from "./fixtures.ts";
@@ -660,8 +661,8 @@ describe("Databricks' exact numbers", () => {
     const wide = amounts("DECIMAL(38,0)");
     const cases: [string, string, unknown[]][] = [
       [">", "(t0.`total` > CAST(:p1 AS DECIMAL(2,0)))", ["10"]],
-      [">=", "(t0.`total` > CAST(:p1 AS DECIMAL(2,0)))", ["10"]],
-      ["<", "(t0.`total` <= CAST(:p1 AS DECIMAL(2,0)))", ["10"]],
+      [">=", "(t0.`total` >= CAST(:p1 AS DECIMAL(2,0)))", ["11"]],
+      ["<", "(t0.`total` < CAST(:p1 AS DECIMAL(2,0)))", ["11"]],
       ["<=", "(t0.`total` <= CAST(:p1 AS DECIMAL(2,0)))", ["10"]],
       ["=", "(1 = 0)", []],
       ["!=", "(1 = 1)", []],
@@ -744,26 +745,40 @@ describe("Databricks' exact numbers", () => {
       ">": (order) => order > 0,
       ">=": (order) => order >= 0,
     };
-    /** What a condition of these tests' says of a stored value, its casts checked to be of constants. */
-    const says = (condition: string, constant: string, value: string): boolean => {
+    /**
+     * What a condition says where the column holds `value`, as the engine
+     * would: its sides given a common type, which has to hold every digit
+     * of each. Text it does not read is an error.
+     */
+    const says = (condition: string, params: string[], type: Digits, value: string): boolean => {
       if (condition === "(1 = 0)") return false;
       if (condition === "(1 = 1)" || condition === "(t0.`total` IS NOT NULL)") return true;
       const not = /^\((.*) IS NOT TRUE\)$/.exec(condition)?.[1];
-      if (not !== undefined) return !says(not, constant, value);
-      const bound = "CAST\\(:p1 AS DECIMAL\\(\\d+,\\d+\\)\\)";
-      const column = "t0\\.`total`";
-      const order = compareExactly(value, constant);
-      for (const [left, right, by] of [
-        [column, bound, order],
-        [bound, column, -order],
-      ] as const) {
-        const found = new RegExp(`^\\(${left} (=|<=?|>=?) ${right}\\)$`).exec(condition);
-        if (found !== null) return (compares[found[1] ?? ""] as (order: number) => boolean)(by);
+      if (not !== undefined) return !says(not, params, type, value);
+      const one = "(?:t0\\.`total`|CAST\\(:p\\d+ AS DECIMAL\\(\\d+,\\d+\\)\\)|:p\\d+)";
+      const found = new RegExp(
+        `^\\((${one}) (?:(=|<=?|>=?) (${one})|IN \\((${one}(?:, ${one})*)\\))\\)$`,
+      ).exec(condition);
+      if (found === null) throw new Error(`Not a comparison these tests read: ${condition}`);
+      const [, left = "", operator = "=", right, list] = found;
+      const types: Digits[] = [];
+      const read = (side: string): string => {
+        const [, at, precision, scale] = /:p(\d+)(?: AS DECIMAL\((\d+),(\d+)\))?/.exec(side) ?? [];
+        if (at === undefined) types.push(type);
+        else types.push({ precision: Number(precision ?? 20), scale: Number(scale ?? 0) });
+        return at === undefined ? value : (params[Number(at) - 1] ?? "");
+      };
+      const subject = read(left);
+      const others = (list?.split(/, (?=t0|CAST|:)/) ?? [right ?? ""]).map(read);
+      const whole = Math.max(...types.map(({ precision, scale }) => precision - scale));
+      if (whole + Math.max(...types.map(({ scale }) => scale)) > 38) {
+        throw new Error(`Compared in a type that does not hold every digit: ${condition}`);
       }
-      throw new Error(`Not a comparison these tests read: ${condition}`);
+      const holds = compares[operator] as (order: number) => boolean;
+      return others.some((other) => holds(compareExactly(subject, other)));
     };
     const wrong: string[] = [];
-    let checked = 0;
+    const counts = { checked: 0, refused: 0 };
     for (const [precision, scale] of [
       [38, 0],
       [38, 2],
@@ -776,30 +791,84 @@ describe("Databricks' exact numbers", () => {
       const tables = amounts(`DECIMAL(${precision},${scale})`);
       for (let n = 0; n < 12; n++) {
         const value = numberOf(precision, scale);
-        for (const constant of constants(value)) {
-          // What an exact constant may be: 38 digits in all.
-          if (constant.replace(/\D/g, "").length > 38) continue;
-          for (const [operator, holds] of Object.entries(compares)) {
-            const literal = lit(constant, "number");
-            for (const flipped of [false, true]) {
-              const sides = flipped ? [literal, col("total")] : [col("total"), literal];
-              const { where, params } = whereOf("orders", call(operator, sides), tables);
-              const order = compareExactly(value, constant);
-              const expected = holds(flipped ? -order : order);
-              checked += 1;
-              const said = says(where.replace(/^WHERE /, ""), String(params[0] ?? ""), value);
-              if (said !== expected) {
-                wrong.push(
-                  `${value} ${operator} ${constant}, flipped ${flipped}: ${where} ${params}`,
-                );
-              }
+        // What an exact constant may be: 38 digits in all.
+        const given = constants(value).filter((each) => each.replace(/\D/g, "").length <= 38);
+        const other = () => pick(random, given);
+        const shapes: [operator: string, sides: (string | null)[]][] = [];
+        for (const constant of given) {
+          for (const operator of Object.keys(compares)) {
+            shapes.push([operator, [null, constant]], [operator, [constant, null]]);
+            shapes.push([operator, [constant, other()]]);
+          }
+          shapes.push(["in", [null, constant, other()]], ["in", [constant, null, other()]]);
+          shapes.push(["in", [constant, other(), null]], ["in", [constant, other(), other()]]);
+        }
+        for (const [operator, sides] of shapes) {
+          const [subject = null, ...rest] = sides;
+          const order = (each: string | null) => compareExactly(subject ?? value, each ?? value);
+          const expected = rest.some((each) =>
+            (compares[operator === "in" ? "=" : operator] as (order: number) => boolean)(
+              order(each),
+            ),
+          );
+          const as = sides.map((side) => (side === null ? col("total") : lit(side, "number")));
+          const of = `${value} as ${precision},${scale}: ${sides.join(` ${operator} `)}`;
+          try {
+            const { where, params } = whereOf("orders", call(operator, as), tables);
+            counts.checked += 1;
+            const type = { precision, scale };
+            if (says(where.replace(/^WHERE /, ""), params.map(String), type, value) !== expected) {
+              wrong.push(`${of}: ${where} ${params}`);
             }
+          } catch (error) {
+            // A column asked about constants is always answered; another shape may have no room.
+            const one = sides.filter((side) => side === null).length === 1;
+            const covered = one && (operator !== "in" || subject === null);
+            const said = isNoviError(error) ? error.message : "";
+            if (covered || !/Compare a column with one number at a time/.test(said)) {
+              wrong.push(`${of}: ${error}`);
+            } else counts.refused += 1;
           }
         }
       }
     }
     expect(wrong).toEqual([]);
-    expect(checked).toBeGreaterThan(3000);
+    expect(counts.checked).toBeGreaterThan(5000);
+    expect(counts.refused).toBeGreaterThan(100);
+  });
+
+  it("are refused in a shape no decimal has room for, saying what to do", () => {
+    const wide = amounts("DECIMAL(38,0)");
+    const why = (filter: Expr): string => {
+      try {
+        return whereOf("orders", filter, wide).where;
+      } catch (error) {
+        if (!isNoviError(error)) throw error;
+        return error.message;
+      }
+    };
+    const nines = lit("9".repeat(38), "number");
+    for (const [filter, named] of [
+      // The number is asked about, not the column: none of these is a value the column could hold.
+      [call("in", [lit(0.5), col("total"), lit(0.5)]), "“Total”"],
+      [call("in", [lit(10.5), col("total"), lit(7)]), "“Total”"],
+      [call("in", [lit(7), lit(10.5), col("total")]), "“Total”"],
+      [call("in", [col("total"), col("total"), lit(0.5)]), "“Total”"],
+      [call(">", [nines, lit(0.1)]), "these numbers"],
+      [call("!=", [lit(0.1), nines]), "these numbers"],
+      [call("in", [nines, lit(0.1), nines]), "these numbers"],
+    ] as const) {
+      expect(why(filter)).toContain(
+        `Databricks cannot compare ${named} exactly: side by side they need more than its 38 digits. Compare a column with one number at a time, write the numbers with fewer digits,`,
+      );
+    }
+    // Numbers one decimal holds together are compared in any shape.
+    expect(why(call("in", [lit(7), col("total"), lit(8)]))).toBe(
+      "WHERE (:p1 IN (t0.`total`, :p2))",
+    );
+    expect(why(call(">", [lit(1.5), lit(0.1)]))).toBe(
+      "WHERE (CAST(:p1 AS DECIMAL(2,1)) > CAST(:p2 AS DECIMAL(2,1)))",
+    );
   });
 
   it("are put in bins of a whole width from their whole part, whatever their places", () => {
@@ -818,6 +887,24 @@ describe("Databricks' exact numbers", () => {
       );
       expect(inBin(type), type).toBe(`WHERE ((${number} >= :p1) AND (${number} < :p2))`);
     }
+    // The start of a bin is an exact number as a column is, whatever it is compared with.
+    const wide = amounts("DECIMAL(38,0)");
+    const above = whereOf("orders", call(">", [bin, lit(10.5)]), wide);
+    expect(above).toMatchObject({ where: "WHERE (FLOOR(t0.`total`) >= :p1)", params: [20] });
+    const listed = whereOf("orders", call("in", [bin, lit(20), lit(10.5)]), wide);
+    expect(listed.where).toMatch(/ IN \(CAST\(:p3 AS DECIMAL\(2,0\)\)\)\)$/);
+    expect(listed.params).toEqual([10, 20, "20"]);
+    const withPlaces = wide.map((each) => ({
+      ...each,
+      columns: each.columns.map((own) =>
+        own.name === "quantity"
+          ? { ...own, baseType: "decimal" as const, databaseType: "DECIMAL(10,2)" }
+          : own,
+      ),
+    }));
+    expect(() => whereOf("orders", call("=", [bin, col("quantity")]), withPlaces)).toThrow(
+      /cannot compare “Total” and “Quantity” exactly/,
+    );
   });
 
   it("bind exact numbers as written, up to 38 digits", () => {

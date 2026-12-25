@@ -455,23 +455,12 @@ function constantOf(value: Compiled): Constant | null {
   return { text, room: roomOf(digits), asBigint: Number.isSafeInteger(value.literal?.value) };
 }
 
-const boundExactly = (value: Compiled, { text }: Constant): Compiled => ({
+const boundExactly = (value: Compiled, text: string): Compiled => ({
   ...value,
   sql: param(text, "exact"),
   type: text.includes(".") ? "decimal" : "integer",
+  literal: { value: text, as: "number" },
 });
-
-/**
- * The largest number of `scale` places not above a constant, counted in
- * those places, and whether it is the constant itself.
- */
-function floorAt({ text }: Constant, scale: number): { units: bigint; same: boolean } {
-  const [whole = "", places = ""] = text.replace("-", "").split(".");
-  const kept = BigInt(`${whole}${places.slice(0, scale).padEnd(scale, "0")}`);
-  const same = !/[1-9]/.test(places.slice(scale));
-  if (!text.startsWith("-")) return { units: kept, same };
-  return { units: same ? -kept : -kept - 1n, same };
-}
 
 /** A count of `scale` places as plain digits. */
 function written(units: bigint, scale: number): string {
@@ -490,25 +479,29 @@ const FLIPPED: Record<Comparison, Comparison> = {
 };
 
 /**
- * `value op constant` where no decimal holds both: asked of the numbers of
- * the value's own type, which is as exact. No number of its places lies
- * between a constant and the largest of them that is not above it; one past
- * all that its type holds is above, or below, every value. `true` stands for
- * every value there is, and `false` for none.
+ * What `value op constant` asks of the numbers of the value's own type,
+ * where no decimal holds both: the number of its places next to the
+ * constant, on the side `op` leaves them on, since none lies between. Where
+ * the type holds no such number, whether it is so of every value it holds.
  */
 function withinType(
   operator: Comparison,
-  constant: Constant,
-  digits: Digits,
-): { operator: Comparison; text: string } | boolean {
-  const { units, same } = floorAt(constant, digits.scale);
-  const past = 10n ** BigInt(digits.precision);
-  const upward = operator === ">" || operator === ">=";
-  if (units >= past) return operator !== "=" && !upward;
-  if (units <= -past) return upward;
-  if (same) return { operator, text: written(units, digits.scale) };
-  if (operator === "=") return false;
-  return { operator: upward ? ">" : "<=", text: written(units, digits.scale) };
+  { text }: Constant,
+  { precision, scale }: Digits,
+): string | boolean {
+  const [whole = "", places = ""] = text.replace("-", "").split(".");
+  const size = BigInt(`${whole}${places.slice(0, scale).padEnd(scale, "0")}`);
+  const below = text.startsWith("-");
+  let units = below ? -size : size;
+  if (/[1-9]/.test(places.slice(scale))) {
+    if (operator === "=") return false;
+    const above = operator === "<" || operator === ">=";
+    if (above !== below) units += above ? 1n : -1n;
+  }
+  const past = 10n ** BigInt(precision);
+  if (units >= past) return operator.startsWith("<");
+  if (units <= -past) return operator.startsWith(">");
+  return written(units, scale);
 }
 
 type Refusal = { refused: string };
@@ -530,13 +523,16 @@ function alike(values: readonly Compiled[], verb: string, context: CallContext) 
   });
 }
 
+/** Why numbers compared in a shape no decimal has room for are refused (`comparedExactly`). */
+const besideEachOther = (context: CallContext): string =>
+  `Databricks cannot compare ${namesOf(context.call.args) || "these numbers"} exactly: side by side they need more than its ${MOST} digits. Compare a column with one number at a time, write the numbers with fewer digits, or use “As a number” on one of them to compute approximately.`;
+
 /**
  * A comparison (`operator`, or `in`) of exact numbers, exactly: constants
  * are the digits they were written with, never doubles, and the common type
- * of what is compared holds every digit of each. Where none does, a constant
- * is brought to the value's own type (`withinType`), and two columns are
- * refused. The stored value is compared as it is, so the engine can still
- * skip files by it.
+ * of what is compared holds every digit of each. Where none does, one value
+ * asked about constants is asked in its own type (`withinType`), as it is,
+ * so the engine can still skip files by it; anything else is refused.
  */
 export const comparedExactly =
   (operator: Comparison | "!=" | "in", writer: FunctionWriter): FunctionWriter =>
@@ -546,70 +542,58 @@ export const comparedExactly =
       arg.literal === undefined ? null : constantOf(arg),
     );
     const given = constants.filter((each) => each !== null);
-    // Beside a missing value a number is as it is, and one in bins is compared as a range of the
-    // number (`compareBinned`).
-    const alone = stored.length + given.length < 2;
-    if (alone || !stored.every(isExact) || stored.some(({ binned }) => binned !== undefined)) {
-      return writer(context);
-    }
+    // Beside a missing value a number is as it is.
+    if (stored.length + given.length < 2 || !stored.every(isExact)) return writer(context);
     const whole = stored.every(({ type }) => type === "integer");
     if (whole && given.every(({ asBigint }) => asBigint)) return writer(context);
 
     const values = alike(stored, "compare", context);
     if ("refused" in values) return context.unsupported(values.refused);
-    const rooms = values.map((value) => engineRoom(value, digitsOf(value) as Digits));
-    const bigints = given.some(({ asBigint }) => asBigint) ? [{ whole: 20, scale: 0 }] : [];
-    const asGiven = holds(...rooms, ...bigints, ...given.map(({ room }) => room));
-    let next = 0;
-    const args = context.args.map((arg, index): Compiled => {
-      if (arg.literal === undefined) return values[next++] as Compiled;
-      const constant = constants[index] ?? null;
-      return constant === null || (asGiven && constant.asBigint)
-        ? arg
-        : boundExactly(arg, constant);
-    });
-    if (asGiven || holds(...rooms, ...given.map(({ room }) => room))) {
+    const rooms = [
+      ...values.map((value) => engineRoom(value, digitsOf(value) as Digits)),
+      ...given.map(({ room }) => room),
+    ];
+    if (holds(...rooms)) {
+      const asGiven = holds(...rooms, { whole: 20, scale: 0 });
+      let next = 0;
+      const args = context.args.map((arg, index): Compiled => {
+        if (arg.literal === undefined) return values[next++] as Compiled;
+        const constant = constants[index] ?? null;
+        const asItIs = constant === null || (asGiven && constant.asBigint);
+        return asItIs ? arg : boundExactly(arg, constant.text);
+      });
       return writer({ ...context, args });
     }
-    if (values.length > 1) {
-      return context.unsupported(tooManyDigits("Databricks", "compare", context));
+
+    const [value] = values;
+    const constantFirst = context.args[0]?.literal !== undefined;
+    if (value === undefined || values.length > 1 || (operator === "in" && constantFirst)) {
+      return context.unsupported(besideEachOther(context));
     }
-    const digits = digitsOf(values[0] as Compiled) as Digits;
-    const equalTo = (constant: Constant) => {
-      const own = withinType("=", constant, digits);
-      return typeof own === "object" ? { ...constant, text: own.text } : null;
-    };
-    if (operator === "in") {
-      // A constant that is none of the type's numbers is no value's, and is left out.
-      const listed = args.flatMap((arg, index) => {
-        const constant = constants[index] ?? null;
-        if (constant === null) return [arg];
-        const own = equalTo(constant);
-        return own === null ? [] : [boundExactly(arg, own)];
-      });
-      return writer({ ...context, args: listed });
-    }
-    const [left, right] = args as [Compiled, Compiled];
-    const flipped = left.literal !== undefined;
-    const [value, other] = flipped ? [right, left] : [left, right];
-    const constant = given[0] as Constant;
-    const base = operator === "!=" ? "=" : operator;
-    const asked = withinType(flipped ? FLIPPED[base] : base, constant, digits);
-    if (typeof asked === "object") {
-      const bound = boundExactly(other, { ...constant, text: asked.text });
-      if (operator === "!=") return writer({ ...context, args: [value, bound] });
+    const asked = operator === "in" || operator === "!=" ? "=" : operator;
+    const digits = digitsOf(value) as Digits;
+    const own = constants.map(
+      (constant) =>
+        constant && withinType(constantFirst ? FLIPPED[asked] : asked, constant, digits),
+    );
+    const always = own.find((each) => typeof each === "boolean");
+    if (operator !== "in" && always !== undefined) {
+      // True or false of every value; missing where it is, which `!=` counts as different.
+      const every = operator === "!=" ? raw("(1 = 1)") : sql`(${value.sql} IS NOT NULL)`;
       return {
-        sql: sql`(${value.sql} ${raw(asked.operator)} ${bound.sql})`,
+        sql: always || operator === "!=" ? every : raw("(1 = 0)"),
         type: "boolean",
+        definite: true,
       };
     }
-    // True or false of every value; missing where it is, which `!=` counts as different.
-    const always = operator === "!=" ? raw("(1 = 1)") : sql`(${value.sql} IS NOT NULL)`;
-    return {
-      sql: asked || operator === "!=" ? always : raw("(1 = 0)"),
-      type: "boolean",
-      definite: true,
-    };
+    const args = context.args.flatMap((arg, index) => {
+      if (arg.literal === undefined) return [value];
+      const text = own[index] ?? null;
+      if (text === null) return [arg];
+      // A constant that is none of the type's numbers is no value's, and is left out of a list.
+      return typeof text === "string" ? [boundExactly(arg, text)] : [];
+    });
+    return writer({ ...context, args });
   };
 
 /**
