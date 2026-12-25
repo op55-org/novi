@@ -76,6 +76,7 @@ describe("Browse data", () => {
     expect(asked.map((call) => call.query?.get("buildable"))).toEqual(["true", "true"]);
 
     await user.click(screen.getByRole("button", { name: "Clear the search" }));
+    expect(document.activeElement).toBe(field);
     await waitFor(() => expect(under("Sample data")).toEqual(["Customers", "Orders"]));
     expect(under("Warehouse")).toEqual(["Events", "Orders"]);
   });
