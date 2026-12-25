@@ -3,6 +3,7 @@ import {
   call,
   col,
   datasourceRoutes,
+  lit,
   metadataRoutes,
   questionRoutes,
   runRoutes,
@@ -10,33 +11,53 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import { expect, it } from "vitest";
-import { buildSampleWorld, runResult, type SampleWorld } from "./support/sample-world.ts";
+import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
 import { tablesWithFields } from "./support/tables.ts";
 
-async function answers(world: SampleWorld, table: string, target: string, name: string) {
-  const query = (join: boolean): StructuredQuery => ({
-    ...world.table(table),
-    stages: [
-      {
-        fields: [col(name), col("id", join ? { join: "m" } : { via: [name] })],
-        joins: join
-          ? [
-              {
-                source: { type: "table", schema: null, table: target },
-                alias: "m",
-                strategy: "left",
-                on: call("=", [col(name), col(name, { join: "m" })]),
-              },
-            ]
-          : [],
-        orderBy: [{ by: col("id"), direction: "asc" }],
-      },
-    ],
-  });
+/** What a lookup shows beside the id it finds: the key unless named, of every row unless some are. */
+interface Shown {
+  column?: string;
+  rows?: readonly number[];
+}
+
+/** The rows of `table` with the id of the row of `target` that holds the same `name`, by a join or a lookup. */
+const matching = (
+  world: SampleWorld,
+  [table, target, name]: readonly [table: string, target: string, name: string],
+  join: boolean,
+  { column = name, rows }: Shown = {},
+): StructuredQuery => ({
+  ...world.table(table),
+  stages: [
+    {
+      fields: [col(column), col("id", join ? { join: "m" } : { via: [name] })],
+      joins: join
+        ? [
+            {
+              source: { type: "table", schema: null, table: target },
+              alias: "m",
+              strategy: "left",
+              on: call("=", [col(name), col(name, { join: "m" })]),
+            },
+          ]
+        : [],
+      filters: rows ? [call("in", [col("id"), ...rows.map((id) => lit(id))])] : [],
+      orderBy: [{ by: col("id"), direction: "asc" }],
+    },
+  ],
+});
+
+async function answers(
+  world: SampleWorld,
+  table: string,
+  target: string,
+  name: string,
+  shown?: Shown,
+) {
   const values = [];
   for (const join of [false, true]) {
     const answer = await runResult(world.clients.admin, runRoutes.adHoc, {
-      body: { query: query(join), fresh: true },
+      body: { query: matching(world, [table, target, name], join, shown), fresh: true },
     });
     values.push(answer.data);
   }
@@ -131,11 +152,16 @@ it("matches only values the SQLite result reader shows, including a generated ke
  CREATE VIEW v AS SELECT id,n,g FROM refs;`),
     );
     const days = [null, ...[1, 2, 3, 4].map((day) => Date.UTC(2025, 0, day)), null];
+    // Which of them the reader reads as numbers, and the rows whose values are of their
+    // column's type (an infinity is a REAL's), which alone a run may show.
     const whole = [null, null, null, "4", "9007199254740993", null];
+    const numbers: Record<string, { values: (string | number | null)[]; fit: number[] }> = {
+      n: { values: whole, fit: [4, 5] },
+      g: { values: whole, fit: [4, 5] },
+      r: { values: [null, null, null, 4, 42, null], fit: [3, 4, 5] },
+    };
     const expected = {
-      n: whole,
-      g: whole,
-      r: [null, null, null, 4, 42, null],
+      ...Object.fromEntries(Object.entries(numbers).map(([name, { values }]) => [name, values])),
       flag: [null, true, true, false, true, null],
       t: days,
       d: days,
@@ -154,13 +180,31 @@ it("matches only values the SQLite result reader shows, including a generated ke
             foreignKey: { schema: null, table: target, column: name },
           },
         });
+        const label = `${table}.${name}`;
+        const found = values.map((v, i) => (v === null ? null : i + 1));
+        const number = numbers[name];
+        if (number) {
+          // The key is compared in every row and shown only where it is a number.
+          for (const data of await answers(world, table, target, name, { column: "id" }))
+            expect.soft(data, label).toEqual([[1, 2, 3, 4, 5, 6], found]);
+          const { fit } = number;
+          for (const data of await answers(world, table, target, name, { rows: fit }))
+            expect
+              .soft(data, `${label} shown`)
+              .toEqual([fit.map((id) => values[id - 1]), fit.map((id) => found[id - 1])]);
+          continue;
+        }
         for (const data of await answers(world, table, target, name)) {
-          const label = `${table}.${name}`;
           if (name !== "t" || table === "refs") expect.soft(data[0], label).toEqual(values);
-          expect.soft(data[1], label).toEqual(values.map((v, i) => (v === null ? null : i + 1)));
+          expect.soft(data[1], label).toEqual(found);
         }
       }
     }
+    // A run that shows a number its column's type does not fit is refused, not shown as missing.
+    const refused = await runError(world.clients.admin, runRoutes.adHoc, {
+      body: { query: matching(world, ["refs", "targets", "n"], false) },
+    });
+    expect(refused.message).toMatch(/does not fit its numeric type/);
   } finally {
     await world.stop();
   }
