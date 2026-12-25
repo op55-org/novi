@@ -6,10 +6,10 @@ import {
   permissionRoutes,
   type UserDetail,
 } from "@novi/core";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
-import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import { isAbort, useLeaveSignal, useOneAtATime, useSaveMutation } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -79,7 +79,10 @@ export function GroupNameDialog({
   const [tried, setTried] = useState(false);
   // The read of the group the rename started from.
   const [from, setFrom] = useState(group);
-  const save = useMutation({
+  // Whether the save asked for last changes the name, which another group may have.
+  const [naming, setNaming] = useState(false);
+  const save = useSaveMutation({
+    target: group?.id ?? null,
     mutationFn: ({ sent, of }: { sent: GroupText; of: GroupDetail | undefined }) =>
       of
         ? call(
@@ -141,10 +144,7 @@ export function GroupNameDialog({
       : {};
   // A name was refused beside the name; a change of the description alone was only out of date.
   const taken =
-    isNoviError(save.error) &&
-    save.error.code === "conflict" &&
-    save.variables !== undefined &&
-    "name" in changesOf(save.variables.sent, save.variables.of)
+    isNoviError(save.error) && save.error.code === "conflict" && naming
       ? save.error.message
       : undefined;
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : (server.name ?? taken);
@@ -156,6 +156,7 @@ export function GroupNameDialog({
       onOpenChange(false);
       return;
     }
+    setNaming("name" in changesOf(text, from));
     void once.run("save", () => save.mutateAsync({ sent: text, of: from })).catch(() => undefined);
   };
   return (

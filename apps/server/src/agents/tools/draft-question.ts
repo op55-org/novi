@@ -1,10 +1,16 @@
-import { AUTO_VISUALIZATION, draftQuestionInput, draftQuestionOutput } from "@novi/core";
+import {
+  AUTO_VISUALIZATION,
+  checkQuestionSize,
+  draftQuestionInput,
+  draftQuestionOutput,
+  type Query,
+} from "@novi/core";
 import { outputColumns } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { draftingChecker } from "../../access/checker.ts";
 import { requireWritableCollection } from "../../content/collections.ts";
 import { querySentence } from "../../content/query-sentence.ts";
-import { checkQuestionSize, getQuestion } from "../../content/questions.ts";
+import { getQuestion, requireOwnSources } from "../../content/questions.ts";
 import { dataSources } from "../../db/schema.ts";
 import { authorizeOnly } from "../../pipeline/run.ts";
 import { scopeFor } from "../../pipeline/scope.ts";
@@ -55,6 +61,7 @@ export const draftQuestion = defineTool({
         replaces: input.replaces?.questionId,
       },
     );
+    let stored: Query | undefined;
     if (input.replaces) {
       const question = await getQuestion(services, checker, subject, input.replaces.questionId, {
         remember: false,
@@ -77,9 +84,11 @@ export const draftQuestion = defineTool({
           "The person this token acts for may not change that question, or this token may not write where it is.",
         );
       }
+      stored = question.query;
     } else {
       await requireWritableCollection(checker, input.collectionId ?? subject.personalCollectionId);
     }
+    requireOwnSources(input.query, graph, { dashboardId: null, stored });
     const draft = await saveDraft(
       context,
       {

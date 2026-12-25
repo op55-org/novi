@@ -33,6 +33,14 @@ export interface EngineDescriptor {
   types: ColumnTypes;
   /** Independent expectations for stored-column joins, including the SQL for text. */
   keys: {
+    /** Present counts (seconds, milliseconds) shown as missing, or why none can be stored. */
+    blankEpoch: [NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
+    /** A day, local time and instant read as missing, or why those cases do not exist. */
+    blankCalendar: [NonNullable<SqlParam>, NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
+    /** The physical time type where the general text fixture is not a key. */
+    clockType?: string;
+    /** Whole counts beyond the result clock that the engine still displays as a time. */
+    visibleLargeEpoch?: [number, number];
     /** The spelling the connector's catalog query reports, by column name. */
     catalog(engine: Engine, table: string): Promise<unknown[][]>;
     /** Extra catalog and result spellings with their independent fixture group. */
@@ -53,7 +61,7 @@ export interface EngineDescriptor {
     /** Any declared type can hold text under the column's collation. */
     binaryStorage?: boolean;
     /** Grouped readings which can stand for more than one stored value. */
-    changedGroups?: string[];
+    changedGroups?: (string | [BaseType, string])[];
     numbers: "exact" | "whole" | "signed" | "separate";
     /** A column whose own collation ignores case. */
     folded?: string;

@@ -13,6 +13,25 @@ export function uploadedColumn(column: FileReading["columns"][number]) {
   return { name: column.name, databaseType, ...duckdbColumnType(databaseType) };
 }
 
+// Keep the file's positions intact. The writer reads each file by name into this declaration.
+function declaration(reading: FileReading | undefined, order?: string[]): SyncedColumn[] {
+  const columns = (reading?.columns ?? []).filter((c) => !c.omit).map(stored);
+  if (!order) return columns;
+  const byName = new Map(columns.map((c) => [c.name, c]));
+  const invalid = () =>
+    new NoviError(
+      "unsupported",
+      "The column order does not match the uploaded file. Check the file again.",
+    );
+  if (order.length !== columns.length) throw invalid();
+  return order.map((name) => {
+    const column = byName.get(name);
+    if (!column) throw invalid();
+    byName.delete(name);
+    return column;
+  });
+}
+
 /** The installation's immutable files, pulled whole in the order they were added. */
 export function uploadedFiles(): SyncedKind {
   return {
@@ -25,11 +44,11 @@ export function uploadedFiles(): SyncedKind {
     scope: () => null,
     async connect(_config, context) {
       const files = context.files ?? [];
-      const tables: SyncedTable[] = files.map(({ name, inputs }) => ({
+      const tables: SyncedTable[] = files.map(({ name, inputs, columnOrder }) => ({
         name,
         key: [],
         allRows: true,
-        columns: (inputs[0]?.reading.columns ?? []).filter((c) => !c.omit).map(stored),
+        columns: declaration(inputs[0]?.reading, columnOrder),
       }));
       return {
         test: async () => ({ version: "Delimited text" }),

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   type Connection,
@@ -884,7 +885,7 @@ describe("an engine's languages", () => {
     expect(valueAt(counted.data[0] ?? [], 0)).toBe(4);
   });
 
-  it("keeps a statement's results apart from the same text in another language", () => {
+  it("keeps results apart across languages and from answers made before value checks", () => {
     const parts = {
       datasourceId: "source",
       settingsVersion: 1,
@@ -901,5 +902,8 @@ describe("an engine's languages", () => {
       decodings: null,
     };
     expect(cacheKey({ ...parts, kind: "sql" })).not.toBe(cacheKey({ ...parts, kind: "toyql" }));
+    const sql = { ...parts, kind: "sql" };
+    const prior = createHash("sha256").update(JSON.stringify(sql)).digest("hex");
+    expect(cacheKey(sql)).not.toBe(prior);
   });
 });

@@ -34,6 +34,7 @@ import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
 import { sourceFailure, useReadQuestion } from "../sources.ts";
+import { builtFor } from "../start.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
 import { MeasureFormula } from "./formulas.tsx";
@@ -542,13 +543,7 @@ export function SourceEditor({ close }: { close: () => void }) {
           variant="quiet"
           onClick={() => {
             close();
-            void navigate({
-              to: "/question/new",
-              // Other data for the same question: it goes where it was started.
-              search: ({ collection }: Record<string, unknown>) => ({
-                collection: typeof collection === "string" ? collection : undefined,
-              }),
-            });
+            void navigate({ to: "/question/new", search: builtFor });
           }}
         >
           {t("Start over with other data")}

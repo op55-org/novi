@@ -58,6 +58,26 @@ export interface DashboardEnvironment {
   observe(element: HTMLElement, id: string): () => void;
   dispatch: Dispatch<EditorAction>;
   actions: CardActions;
+  /** Whether the person may open one of the dashboard's own questions to change it. */
+  mayEdit(question: EditedQuestion): MayEdit;
+}
+
+/**
+ * Whether the person may open a question to change it, by what they may do
+ * on its data source. Editing is offered on a yes alone: while that is
+ * being asked, and where it could not be, the page does not know.
+ */
+export type MayEdit =
+  | { answer: "yes" }
+  /** What it needs that they do not have, in a line. */
+  | { answer: "no"; why: string }
+  | { answer: "asking" }
+  | { answer: "failed"; askAgain: () => void };
+
+/** What decides whether one of the dashboard's own questions can be opened to change it. */
+export interface EditedQuestion {
+  queryType: "structured" | "native";
+  datasourceId: string;
 }
 
 export const DashboardContext = createContext<DashboardEnvironment | null>(null);

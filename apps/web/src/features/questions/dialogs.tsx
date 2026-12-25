@@ -1,6 +1,7 @@
 import {
   type ChangedQuestion,
   isNoviError,
+  ownedQuestionInputSchema,
   type QueryColumn,
   type Question,
   questionRoutes,
@@ -9,11 +10,11 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import { describe as describeQuery } from "@novi/query";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { call, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { type Save, useSaveMutation, useSayEnded, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -69,6 +70,8 @@ export interface SaveDialogProps {
   collectionId: string | null | undefined;
   /** "Save" for a new question, "Save as new" for a copy of a saved one. */
   title: string;
+  /** The saved question the draft is, unchanged, when it is a copy of one: its description comes along. */
+  copyOf?: Pick<Question, "description">;
   /** Saved, while the page that asked is still there: the question, and the draft that was sent. */
   onSaved: (question: Question, sent: QuestionDraft) => void;
 }
@@ -91,6 +94,7 @@ export function SaveDialog({
   suggestedName,
   collectionId,
   title,
+  copyOf,
   onSaved,
 }: SaveDialogProps) {
   const me = useMe();
@@ -108,11 +112,12 @@ export function SaveDialog({
   const place = useShownCollection(open ? collection : null, picked);
   const waiting = collection === null || place.reading;
   const [tried, setTried] = useState(false);
+  const described = copyOf?.description ?? "";
 
   useEffect(() => {
     if (!open) return;
     setTyped(null);
-    setDescription("");
+    setDescription(described);
     setCollection(null);
     setPicked(null);
     setTried(false);
@@ -208,7 +213,7 @@ export function SaveDialog({
             {t("Cancel")}
           </Button>
           <Button type="submit" variant="primary" loading={save.busy || waiting}>
-            {t("Save")}
+            {copyOf ? t("Make a copy") : t("Save")}
           </Button>
         </DialogFooter>
       </form>
@@ -216,17 +221,22 @@ export function SaveDialog({
   );
 }
 
+/** What the dialog below asks, held to what the dashboard's save takes. */
+const namedQuestionSchema = ownedQuestionInputSchema.pick({ name: true, description: true });
+
 /**
  * Names a question that belongs to a dashboard, for the dashboard's draft:
  * nothing is saved here, so the dialog closes at once and the dashboard's
- * Save saves it. `confirm` is what the button says. It is filled with
- * `initial` once for each opening; a name that arrives later replaces only
- * one nobody typed over.
+ * Save saves it. What that save would refuse is said here, at its field.
+ * `confirm` is what the button says. It is filled with `initial` once for
+ * each opening; a name that arrives later replaces only one nobody typed
+ * over.
  */
 export function DashboardQuestionDialog({
   open,
   onOpenChange,
   title,
+  note,
   confirm,
   initial,
   onConfirm,
@@ -234,6 +244,8 @@ export function DashboardQuestionDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  /** What confirming does that the person would not expect, under the title. */
+  note?: string | undefined;
   confirm: string;
   initial: { name: string; description: string | null };
   onConfirm: (named: { name: string; description: string | null }) => void;
@@ -248,28 +260,23 @@ export function DashboardQuestionDialog({
     setDescription(initial.description ?? "");
     setTried(false);
   }, [open]);
+  const named = namedQuestionSchema.safeParse({ name, description });
+  const errorAt = (field: "name" | "description") =>
+    tried && !named.success
+      ? named.error.issues.find((issue) => issue.path[0] === field)?.message
+      : undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "") return;
-    onConfirm({ name: name.trim(), description: description.trim() || null });
+    if (named.success) onConfirm(named.data);
   };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={title}>
+    <Dialog open={open} onOpenChange={onOpenChange} title={title} description={note}>
       <form className="app-dialog-form" onSubmit={submit} noValidate>
-        <Field
-          label={t("Name")}
-          error={tried && name.trim() === "" ? t("A name is needed.") : undefined}
-          required
-        >
-          <TextField
-            value={name}
-            onChange={(event) => setTyped(event.target.value)}
-            autoFocus
-            maxLength={255}
-          />
+        <Field label={t("Name")} error={errorAt("name")} required>
+          <TextField value={name} onChange={(event) => setTyped(event.target.value)} autoFocus />
         </Field>
-        <Field label={t("Description")} optional>
+        <Field label={t("Description")} error={errorAt("description")} optional>
           <TextArea
             value={description}
             onChange={(event) => setDescription(event.target.value)}
@@ -291,7 +298,8 @@ export function DashboardQuestionDialog({
  * Saves changes to a saved question, sending the revision the draft was
  * started from (or the one the page's own saves made of it since): refused
  * when someone else saved it since. `send` sends it in turn with the
- * page's other saves of the question, and takes its answer.
+ * page's other saves of the question, and takes its answer; the save is
+ * sent (`isSent`) once its turn has come.
  */
 export function useSaveChanges(
   question: Question | null,
@@ -300,10 +308,17 @@ export function useSaveChanges(
     change: (revision: number) => Promise<ChangedQuestion>,
     sent: QuestionDraft,
   ) => Promise<unknown>,
-  onSaved: () => void,
-) {
+  {
+    onSaved,
+    onRefused,
+  }: { onSaved: () => void; onRefused: (error: Error, sent: QuestionDraft) => void },
+): Save<unknown, { draft: QuestionDraft; revision: number }> {
   const queryClient = useQueryClient();
-  return useMutation({
+  const navigate = useNavigate();
+  const say = useSayEnded();
+  const [sending, setSending] = useState(false);
+  const save = useSaveMutation({
+    target: question?.id ?? null,
     mutationFn: (input: { draft: QuestionDraft; revision: number }) => {
       if (!question) throw new Error("There is no saved question to change.");
       const body = {
@@ -313,11 +328,13 @@ export function useSaveChanges(
       };
       return send(
         input.revision,
-        (revision) =>
-          call(questionRoutes.update, {
+        (revision) => {
+          setSending(true);
+          return call(questionRoutes.update, {
             params: { id: question.id },
             body: { revision, ...body },
-          }),
+          }).finally(() => setSending(false));
+        },
         input.draft,
       );
     },
@@ -325,7 +342,24 @@ export function useSaveChanges(
       await invalidateContent(queryClient);
       onSaved();
     },
+    onError: (error, { draft }) => onRefused(error, draft),
+    onLeft: (end) => {
+      if (!question) return;
+      const { id, name } = question;
+      const open = () =>
+        void navigate({ to: "/question/$id", params: { id }, search: { q: undefined } });
+      say(
+        {
+          saved: () => t("Saved “{name}”", { name }),
+          open,
+          failed: t("Novi could not save “{name}”", { name }),
+          back: open,
+        },
+        end,
+      );
+    },
   });
+  return { ...save, isSent: save.isSent && sending };
 }
 
 /** Why saving changes failed, in words: someone else saved first, or the server's message. */

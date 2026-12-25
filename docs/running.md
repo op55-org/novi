@@ -518,6 +518,11 @@ its type or collation at the source. Have an administrator sync the data
 model, check the links and run the questions again before relying on
 their answers. **Run fresh** alone uses the types from the last sync.
 A changed type can make a lookup miss, fail or return another row.
+After a change to a folding collation, a question can attribute a
+combined count to one label until the next sync. SQLite refuses a fresh
+match that depends on the grouped column's order when the file's schema
+version changes, even for an unrelated change. Replacing the file can
+leave that version unchanged.
 
 For an indexed lookup by text, index the target column in the order
 used for matching.
@@ -1085,8 +1090,9 @@ build questions separately on **Uploaded files**. See
 [how a file becomes a table](architecture.md#uploaded-files).
 
 Check who can see the rows before replacing or appending. Anyone with
-a listed public link may see new rows. Check the names before replacing
-a file. Approval follows the name.
+a listed public link may see results from the file. Check the names before replacing
+a file. Approval follows the name. Reordering the file alone keeps the
+table's column order, including for SQL that reads columns by position.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches
@@ -1094,17 +1100,20 @@ a file. Approval follows the name.
   use them under a different name, and a filter can offer them as choices
   even on a page that shows only IDs. If the question still needs
   another missing column, the values can appear when it returns.
-- A minimum, maximum, branch or fallback can show a field’s values.
+- A calculation can reveal part or all of a field. A sum over one row
+  can show the original number. A text change can keep a name readable.
   A count, condition, match or sort can use a field without showing it.
   For example, counting trips by city can show the city and use the
   trip number only for the count.
 - Check possible SQL uses too. A file preview can only promise privacy
   when no approved output or filter can show those values.
-- Removing columns can leave a link with fewer columns or prevent a
-  question from answering at all. Check the affected questions and
+- Removing an input can stop a question even if that field never appeared
+  in its output. For example, a count of cities needs the city column.
+  A link can also lose columns from its results. Check the affected questions and
   filters before removing a table, too.
 
-Link managers see address references and output names. Other senders
+Link managers can expand calculations and renamed outputs for each
+address. A self-join can show a field under both names. Other senders
 see counts and the file’s column names. The audience notice tells them
 an administrator can identify the links.
 
@@ -1115,7 +1124,8 @@ the file, its audience is a possibility. Any column change can stop SQL
 from answering. Even an added column can make a name ambiguous in a
 join, change one side of a union, or repeat an approved name when
 `SELECT *` expands alongside an alias. File previews flag matching and
-removed names without running SQL. Use **Show all** to check the names you
+removed names without running SQL. A list shows up to six names or a
+count. Use **Show all** to check the names you
 can see. For long lists, use **Next** and **Previous** to read 20 at a
 time. Check the SQL in **Share**. If a reader changes, preview the file
 again before confirming.
@@ -1696,7 +1706,8 @@ choose any active person or group. Membership is read at sending time,
 once per active person even if groups overlap. Remove unavailable
 recipients when editing. If a tab is gone, choose another tab or the
 whole dashboard when no tabs remain. Review each unavailable filter
-before removing it. The report can include more rows without it.
+before removing it. The report can include more rows without it. Saving
+asks once when a filter that had a value is left without one.
 
 An address entered by an administrator reserves it for account sign-in
 and recovery. Reports and test messages also require use of that address
@@ -1706,8 +1717,9 @@ establishes account use. It does not prove who controls the mailbox.
 A provider's unverified address alone is insufficient. A replacement address waits
 for fresh evidence. Saving a changed address ends an outstanding
 invitation. Choose **New invitation link** on that person's page to
-issue one for the new address. A password reset or recovery link alone
-does not confirm a replacement address.
+issue one for the new address. Someone who has a password signs in again.
+The page keeps the one that applies in view after saving. A password
+reset or recovery link alone does not confirm a replacement address.
 
 When upgrading, have people with existing accounts sign in again.
 Invitation records do not store the address at issuance. If an address
@@ -1719,8 +1731,9 @@ them. Edits between recipients can appear in later copies. The relay
 and mailbox receive the recipient's address, item name and filter values, the
 owner's name, card text, inline chart pictures, table excerpts, links
 and any requested CSV. The CSV can contain all the rows they may
-download. A file over a limit is omitted with a note. Charts with labels
-outside the packaged fonts travel as text tables. Wide tables show an
+download. A file over a limit is omitted with a note. A chart whose text
+is outside the packaged fonts travels as a table that says so, with the
+chart's title, description and columns. Wide tables show an
 excerpt. Pivots repeat the row label beside each set of measures and
 keep the totals. Open the item in Novi to see omitted rows or values.
 No remote image or tracking request is needed to open the message. A forwarded copy
@@ -1728,6 +1741,7 @@ includes the data and the link to stop receiving. Losing access later
 cannot recall a copy. Opening the item in Novi requires sign-in.
 
 Use **Account → Subscriptions** for results, changes and **Send now**.
+A row names the dashboard's tab as its report does.
 Administrators can manage everyone's schedules under **Admin →
 Subscriptions**. **Stop** ends the subscription for everyone.
 **Stop receiving** affects just that person's copy, including through a
@@ -1746,21 +1760,45 @@ never in a gap. For daily, weekly and monthly schedules a skipped clock
 time moves to the first real minute after the gap. A repeated time runs
 once. A day beyond the end of the month falls on its last day.
 
+Every time promised is sent once or recorded in Activity as not sent. An
+edit that keeps the schedule keeps the time promised, even one that came
+due a moment before: it goes at the next 30-second check, as last saved.
+A new schedule first sends what was already due under the old one. A
+pause records a time that was already due as skipped. When the item or
+its owner pauses delivery, Activity names the first time passed over.
+
 Saving a different report time zone settles any time already due in the
 old zone. The next time is the first in the new zone after the save.
 A time crossed before the next 30-second check still counts, including
 when another zone change or a sending in progress crosses it.
+
+The save moves every schedule before it answers. With 50,000
+subscriptions on PostgreSQL it took from four to fifteen seconds,
+measured on a busy machine, whether or not a thousand of them were due.
+Until it ends:
+
+| What | Meanwhile |
+| --- | --- |
+| Creating, editing, pausing or stopping a subscription, and **Send now** | Waits for the save. |
+| Reports being sent | The next copy to be handed over waits, and so does recording the end of a sending. |
+| Times that come due | The save queues them, or the first check after it does. |
+| Lists, questions and dashboards | Go on. |
+
+The embedded database does one thing at a time, so there the whole server
+waits. If any part of the save fails, nothing is changed. The settings
+page keeps what was entered and shows the error, and reports keep the old
+zone and their times. Save again.
 
 | Limit | What to do |
 | --- | --- |
 | 25 subscriptions per owner | Stop an unused schedule first. |
 | 100 distinct recipients per subscription | Choose fewer people or smaller groups. |
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
-| 120 outgoing attempts per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
+| 120 places per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
 | 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
 | 5 seconds per drawing | A slow drawing ends its worker. The other parts can still go with a notice. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
-| 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces the rest. Check the relay’s own message limit. |
+| 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces it and says when the rest is left out too. Check the relay’s own message limit. |
 | 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |
 
 If no server runs at a due time, Novi catches up once when the most
@@ -1771,6 +1809,11 @@ server polled while the sending ran. Waiting for a worker uses the
 six-hour grace period. Two sendings can run on each server beside other
 background work. A sending rotates the starting recipient and waits
 for room in the next minute, within its 15 minutes.
+
+The minute counts places, not messages. A copy takes its place before
+its report is read, so a long reading holds one, and a relay sees at most
+as many messages as places were taken. A copy that is not handed to the
+relay gives its place back.
 
 Allow for up to two drawing workers per server, each with a 192 MiB
 JavaScript old-generation limit, beside the server heap. Native drawing
@@ -1786,16 +1829,30 @@ or stagger reports.
 
 An inactive owner or an item in the trash or gone pauses delivery until
 the cause ends. Five consecutive sendings that reach nobody because of
-a broken definition, a failed query or chart, a delivery fault or a
-timeout pause the subscription. Follow the advice beside the result and
-choose **Resume**. An unanswered handoff can count even if it arrived.
+a broken definition, a failed query or chart, an audience over the
+limit, a delivery fault or a timeout pause the subscription. Follow the
+advice beside the result and choose **Resume**. An unanswered handoff can
+count even if it arrived.
 
-A stop, an unconfirmed destination or lack of access never counts as a
-failure. Owners see the same totals for all three. Totals count active
+Account shows an owner the totals and what they can mend. Admin and
+Activity give administrators the whole result:
+
+| Result in Admin | What happened | What to do | Counts toward the pause |
+| --- | --- | --- | --- |
+| Could not open the item | The person may not see it, or none of its questions. | Nothing, or give them access. | No |
+| Stopped receiving | They used their link or Account. | Nothing. Only they can undo it. | No |
+| No confirmed destination | Their address has not been used to sign in. | [Confirm it](#choose-what-leaves-novi). | No |
+| The item or access to it changed while being prepared | Three readings each met a change before they were handed over. What was read is discarded. | Send again once the edits are done. | No |
+| Novi’s database was busy | The handoff met other changes to the same rows in each of three tries. Nothing went to the relay. | Send again. If it repeats, look at the load on Novi’s own database. | No |
+| This report has more than 100 recipients | Its groups grew. Nobody was read for or sent to. | The owner chooses a smaller group. | Yes |
+| No longer matches the item, a question could not run, a chart could not be drawn | Every fault met is named, whichever card had it. | Follow the advice beside the result. | Yes |
+| Not reached | The relay refused the message. | Check the relay and the address. | Yes |
+| Not confirmed | The relay never answered. The message may have arrived. | Ask the reader before sending again. | Yes |
+
+Owners see the same totals for a stop, an unconfirmed destination and lack
+of access, and nothing that tells them apart. Totals count active
 people once, so they can reveal a group's size or how much two groups
-overlap. Only Admin separates items people could not open, people who
-stopped, unconfirmed destinations, refusals, unconfirmed handoffs
-and deliveries that ran out of time. Activity records counts for the
+overlap. Activity records counts for the
 original item and requester even if the subscription changed or ended.
 
 **Sent** means the relay accepted the message. If its final reply never
@@ -1827,10 +1884,11 @@ and messages.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
    even when taking over a link without changes. Check each filter’s kind,
-   comparison, defaults and affected cards. Check whether a value is
+   comparison, defaults and where it applies on each card. A SQL field
+   filter needs the same comparison as the dashboard filter. Check whether a value is
    required or several are allowed, and read the fixed choices or the
-   fields that supply them. Matching field names include the source and,
-   if needed, the card. For SQL, check the text and each variable’s field, type,
+   fields that supply them. Look for the calculation or join path beside a
+   field and the source or card when names match. For SQL, check the text and each variable’s field, type,
    comparison and default. Check every value used for the review before
    confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
@@ -2056,6 +2114,9 @@ includes neither the job's contents nor a statement or its values.
 
 ## New versions
 
+After upgrading, sync each data source to restore links through grouped
+text fields that need evidence of the column’s collation.
+
 **Check links after upgrading.** The stored links and questions stay as
 saved. Novi checks each link when it is read. In **Administration → Data
 model**, open each source, clear the search and schema filter, and go
@@ -2081,7 +2142,14 @@ until they are replaced.
 | commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
 1. Back up ([Backups](#backups)).
-2. Start the new image in place of the old one. It brings its database up
+2. Drain running requests and stop every server of the older version before starting a migration
+   or a server of the new version. This includes upgrades that change
+   only a saved document, such as the output names reserved by a question.
+   The column reservation migration rewrites each question's array of
+   columns, including an empty array, so a run still holding the array
+   cannot replace it. Allow room for the updated rows and database log.
+   Results kept under different value checking rules are cache misses.
+3. Start the new image in place of the old one. It brings its database up
    to date at startup; when several servers start together, one does it
    and the others wait.
 

@@ -27,6 +27,8 @@ export function messageContent(report: Report): Report {
         case "table":
           return {
             ...part,
+            ...(part.title ? { title: line(part.title) } : {}),
+            ...(part.description ? { description: messageText(part.description, true) } : {}),
             lines: part.lines.map((row) => row.map(line)),
             notes: part.notes.map(line),
           };

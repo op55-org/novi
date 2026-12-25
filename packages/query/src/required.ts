@@ -72,11 +72,21 @@ export function requiredMetadata(query: Query, metadata?: MetadataProvider): Req
   for (const stage of query.stages) for (const join of stage.joins ?? []) addSource(join.source);
 
   const first = query.stages[0];
-  if (metadata && first && query.source.type === "table") {
+  if (metadata && first) {
     for (const path of viaPaths(first)) {
-      let table = metadata.table({ schema: query.source.schema, table: query.source.table });
-      for (const key of path) {
-        const reference = table?.columns.find((column) => column.name === key)?.foreignKey;
+      // A saved output may rename the field whose link the edit follows.
+      // Discover its target before checking whether the key fits.
+      const source = query.source;
+      const origin =
+        source.type === "question"
+          ? metadata.question(source.questionId)?.columns.find((c) => c.name === path[0])?.field
+          : undefined;
+      if (source.type === "question" && (!origin || origin.datasourceId !== undefined)) continue;
+      let table =
+        source.type === "table" ? metadata.table(source) : origin && metadata.table(origin);
+      for (const [index, key] of path.entries()) {
+        const name = index === 0 && origin ? origin.column : key;
+        const reference = table?.columns.find((column) => column.name === name)?.foreignKey;
         if (!reference) break;
         addTable({ schema: reference.schema, table: reference.table });
         table = metadata.table({ schema: reference.schema, table: reference.table });
@@ -90,6 +100,31 @@ export function requiredMetadata(query: Query, metadata?: MetadataProvider): Req
       datasourceId,
       tables: [...list.values()],
     })),
+  };
+}
+
+/**
+ * A query reading other questions in place of those it names, by the ids
+ * `questions` gives for them: everywhere `requiredMetadata` finds a
+ * question (its source and its joins). One it has no id for stays.
+ */
+export function withQuestions(query: Query, questions: ReadonlyMap<string, string>): Query {
+  if (query.type === "native") return query;
+  const named = <S extends Source | JoinSource>(source: S): S => {
+    const id = source.type === "question" ? questions.get(source.questionId) : undefined;
+    return id === undefined ? source : { ...source, questionId: id };
+  };
+  return {
+    ...query,
+    source: named(query.source),
+    stages: query.stages.map((stage) =>
+      stage.joins === undefined
+        ? stage
+        : {
+            ...stage,
+            joins: stage.joins.map((join) => ({ ...join, source: named(join.source) })),
+          },
+    ),
   };
 }
 

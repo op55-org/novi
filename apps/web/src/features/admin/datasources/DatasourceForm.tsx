@@ -13,22 +13,23 @@ import {
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
 import {
   type Attempt,
   type ConflictChange,
   ConflictDialog,
   isAbort,
+  LeaveDialog,
   shortValues,
   useAttempts,
+  useFormSave,
 } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { formControls } from "../../../ui/formValue.ts";
 import {
   Button,
   Combobox,
-  ConfirmDialog,
   Entries,
   Field,
   Form,
@@ -41,7 +42,6 @@ import {
   serverFieldErrors,
   TextArea,
   TextField,
-  useToast,
   validateForm,
 } from "../../../ui/index.ts";
 import { type AskForChoices, ListedChoices } from "../../../ui/ListedChoices.tsx";
@@ -78,8 +78,11 @@ import {
  * - Connect (or Save) takes one snapshot of the form; the test and the save
  *   act on it. A change to the form before the save is sent ends that
  *   attempt: the form is untested again and nothing is saved.
- * - Leaving the screen ends what was pending. A save already sent cannot be
- *   taken back; if it made a source, a toast says so, with a way to it.
+ * - Leaving with changes asks first, during a save too. It ends what was
+ *   pending. A save already sent cannot be taken back: how it ended is
+ *   said where the person went (`useFormSave`).
+ * - What changes while a save is on its way stays a change, on top of what
+ *   was saved: a source just made is then the one the form goes on changing.
  * - Only what changed is sent, so a change here keeps someone else's
  *   change to another property.
  */
@@ -88,7 +91,8 @@ export interface DatasourceFormProps {
   engine: Engine;
   /** The saved source, when changing one; absent when adding one. */
   saved?: DatasourceDetail | undefined;
-  onSaved: (detail: DatasourceDetail) => void;
+  /** `left`: whether the form holds a change made since the save was sent, to be saved yet. */
+  onSaved: (detail: DatasourceDetail, left: boolean) => void;
   /** A way out beside the buttons: back to choosing an engine. */
   cancel?: ReactNode;
 }
@@ -399,8 +403,6 @@ interface Pending {
 export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFormProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
-  const adding = saved === undefined;
   // The folders file sources may read, which the engines' answer carries (cached by the page).
   const engines = useQuery(enginesQuery());
   const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: startDraft(engine, saved) }));
@@ -408,7 +410,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   latest.current = held;
   const attempts = useAttempts();
   const pending = useRef<Pending | null>(null);
-  const [busy, setBusy] = useState<"idle" | "saving">("idle");
+  const save = useFormSave();
   const [tried, setTried] = useState(false);
   const [check, setCheck] = useState<Check>({ state: "idle" });
   const [server, setServer] = useState<ServerErrors>(NO_ERRORS);
@@ -417,18 +419,12 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     theirs: DatasourceDetail;
     changed: (string | ConflictChange)[];
   } | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
   const formRef = useRef<HTMLFormElement>(null);
   const nameId = useId();
   const resultId = useId();
 
   const { base, draft } = held;
+  const adding = base === undefined;
   const choices = useMemo(
     () =>
       choicesFor(
@@ -457,7 +453,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
 
   // Without changes, a newer read of the source is taken; with changes, the
   // draft stays on the read it started from.
-  if (saved !== undefined && base !== undefined && saved !== base && !dirty && busy === "idle") {
+  if (saved !== undefined && base !== undefined && saved !== base && !dirty && !save.saving) {
     setHeld({ base: saved, draft: startDraft(engine, saved) });
   }
 
@@ -479,7 +475,6 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     if (!current || current.sent || (current.testOnly && !settings)) return;
     attempts.end();
     pending.current = null;
-    setBusy("idle");
     setCheck({ state: "idle" });
   };
 
@@ -524,7 +519,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
           body: {
             engine: engine.id,
             settings,
-            ...(saved ? { datasourceId: saved.id } : {}),
+            ...(base ? { datasourceId: base.id } : {}),
           },
         },
         { signal: attempt.signal },
@@ -566,27 +561,10 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     });
   };
 
-  /** What was made or saved after the screen was left: said in a toast, with a way to it. */
-  const madeAfterLeaving = (detail: DatasourceDetail) =>
-    toast({
-      tone: "success",
-      title: adding
-        ? t("Connected “{name}”", { name: detail.name })
-        : t("Saved “{name}”", { name: detail.name }),
-      action: {
-        label: t("Open"),
-        onAction: () => void navigate({ to: "/admin/datasources/$id", params: { id: detail.id } }),
-      },
-    });
-
   /** A save someone else got ahead of: read what they saved, and ask. */
-  const meetConflict = async (attempt: Attempt, from: DatasourceDetail) => {
-    const theirs = await call(
-      datasourceRoutes.get,
-      { params: { id: from.id } },
-      { signal: attempt.signal },
-    );
-    if (!attempt.current()) return;
+  const meetConflict = async (signal: AbortSignal, from: DatasourceDetail) => {
+    const theirs = await call(datasourceRoutes.get, { params: { id: from.id } }, { signal });
+    if (signal.aborted) return;
     queryClient.setQueryData(
       apiQuery(datasourceRoutes.get, { params: { id: from.id } }).queryKey,
       theirs,
@@ -604,7 +582,6 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     pending.current = mine;
     const finish = () => {
       if (pending.current === mine) pending.current = null;
-      if (attempt.current()) setBusy("idle");
     };
     const from = snapshot.base;
     const sentChanges = from ? changesOf(engine, from, snapshot.draft) : null;
@@ -613,96 +590,99 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     const statements = numberOf("statementLimit", snapshot.draft);
     const testFirst = !anyway && (from === undefined || sentChanges?.settings !== undefined);
     setSaveError(null);
-    try {
-      if (testFirst && !(await runTest(attempt, settings, true))) return finish();
-      if (!attempt.current()) return finish();
+    if (testFirst && !(await runTest(attempt, settings, true))) return finish();
+    if (!attempt.current()) return finish();
 
-      let body: Update | null = null;
-      if (from && sentChanges) {
-        if (Object.keys(sentChanges).length === 0) return finish();
-        body = basedOn(sentChanges, from);
-      }
-
-      setBusy("saving");
-      mine.sent = true;
-      let detail: DatasourceDetail;
-      try {
-        detail =
-          from && body
-            ? await call(datasourceRoutes.update, { params: { id: from.id }, body })
-            : await call(datasourceRoutes.create, {
-                body: {
-                  name: snapshot.draft.name.trim(),
-                  description:
-                    snapshot.draft.description.trim() === ""
-                      ? null
-                      : snapshot.draft.description.trim(),
-                  engine: engine.id,
-                  settings,
-                  timeZone: snapshot.draft.timeZone,
-                  syncIntervalMinutes: snapshot.draft.syncIntervalMinutes,
-                  ...(typeof copyLimit === "number" ? { copyLimitGb: copyLimit } : {}),
-                  ...(typeof statements === "number" ? { statementLimit: statements } : {}),
-                  ...(snapshot.draft.cacheTtlSeconds === null
-                    ? {}
-                    : { cacheTtlSeconds: snapshot.draft.cacheTtlSeconds }),
-                  profiling: snapshot.draft.profiling,
-                  access: snapshot.draft.access,
-                  // Every schema unless some are chosen.
-                  ...(engine.capabilities.schemas && schemasOf(snapshot.draft)
-                    ? { schemas: schemasOf(snapshot.draft) }
-                    : {}),
-                },
-              });
-      } catch (error) {
-        if (!mounted.current || !attempt.current()) return finish();
-        if (from && isNoviError(error) && error.code === "conflict") {
-          setCheck({ state: "idle" });
-          await meetConflict(attempt, from);
-          return finish();
-        }
-        setSaveError(error);
-        setServer(serverErrors(error, engine.form));
-        return finish();
-      }
-
-      void invalidateDatasources(queryClient);
-      if (!mounted.current) {
-        madeAfterLeaving(detail);
-        return finish();
-      }
-      // The answer is to what was sent: changes made since stay changes, on top of it.
-      setHeld((current) => {
-        const next = startDraft(engine, detail);
-        return {
-          base: detail,
-          draft:
-            current.draft === snapshot.draft
-              ? next
-              : rebaseDraft(snapshot.draft, current.draft, next),
-        };
-      });
-      setTried(false);
-      setCheck({ state: "idle" });
-      finish();
-      if (latest.current.draft === snapshot.draft) unsaved.current = false;
-      onSaved(detail);
-    } catch (error) {
-      if (attempt.current() && !isAbort(error)) setSaveError(error);
-      finish();
+    let body: Update | null = null;
+    if (from && sentChanges) {
+      if (Object.keys(sentChanges).length === 0) return finish();
+      body = basedOn(sentChanges, from);
     }
+
+    mine.sent = true;
+    const name = snapshot.draft.name.trim();
+    const description = snapshot.draft.description.trim();
+    const open = (id: string) => void navigate({ to: "/admin/datasources/$id", params: { id } });
+    await save.run(
+      () =>
+        from && body
+          ? call(datasourceRoutes.update, { params: { id: from.id }, body })
+          : call(datasourceRoutes.create, {
+              body: {
+                name,
+                description: description === "" ? null : description,
+                engine: engine.id,
+                settings,
+                timeZone: snapshot.draft.timeZone,
+                syncIntervalMinutes: snapshot.draft.syncIntervalMinutes,
+                ...(typeof copyLimit === "number" ? { copyLimitGb: copyLimit } : {}),
+                ...(typeof statements === "number" ? { statementLimit: statements } : {}),
+                ...(snapshot.draft.cacheTtlSeconds === null
+                  ? {}
+                  : { cacheTtlSeconds: snapshot.draft.cacheTtlSeconds }),
+                profiling: snapshot.draft.profiling,
+                access: snapshot.draft.access,
+                // Every schema unless some are chosen.
+                ...(engine.capabilities.schemas && schemasOf(snapshot.draft)
+                  ? { schemas: schemasOf(snapshot.draft) }
+                  : {}),
+              },
+            }),
+      {
+        take: (detail) => {
+          void invalidateDatasources(queryClient);
+          // The answer is to what was sent: changes made since stay changes, on top of it.
+          const onto = (current: Draft) => {
+            const next = startDraft(engine, detail);
+            return current === snapshot.draft ? next : rebaseDraft(snapshot.draft, current, next);
+          };
+          setHeld((current) => ({ base: detail, draft: onto(current.draft) }));
+          setTried(false);
+          setCheck({ state: "idle" });
+          unsaved.current =
+            Object.keys(changesOf(engine, detail, onto(latest.current.draft))).length > 0;
+        },
+        saved: (detail) => onSaved(detail, unsaved.current),
+        failed: async (error, signal) => {
+          if (from && isNoviError(error) && error.code === "conflict") {
+            setCheck({ state: "idle" });
+            try {
+              await meetConflict(signal, from);
+            } catch (unread) {
+              if (!isAbort(unread)) setSaveError(unread);
+            }
+            return;
+          }
+          setSaveError(error);
+          setServer(serverErrors(error, engine.form));
+        },
+        left: from
+          ? {
+              saved: (detail) => t("Saved “{name}”", { name: detail.name }),
+              open: (detail) => open(detail.id),
+              failed: t("Novi could not save “{name}”", { name: from.name }),
+              back: () => open(from.id),
+            }
+          : {
+              saved: (detail) => t("Connected “{name}”", { name: detail.name }),
+              open: (detail) => open(detail.id),
+              failed: t("Novi could not connect “{name}”", { name }),
+            },
+      },
+    );
+    finish();
   };
 
   // Read when someone leaves, which can be before the screen draws again after a save.
   const unsaved = useRef(false);
-  unsaved.current = dirty && busy !== "saving";
+  unsaved.current = dirty;
   const blocker = useBlocker({
     shouldBlockFn: () => unsaved.current,
     enableBeforeUnload: () => unsaved.current,
     withResolver: true,
   });
 
-  const saving = busy !== "idle" || (check.state === "testing" && check.whileSaving);
+  const saving = save.saving || (check.state === "testing" && check.whileSaving);
 
   return (
     <form ref={formRef} className="ds-form" onSubmit={(event) => void submit(event)} noValidate>
@@ -750,11 +730,11 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         onChange={changeSettings}
         secrets={secrets}
         errors={settingErrors}
-        disabled={busy === "saving"}
+        disabled={save.saving}
         advanced={
           <AdvancedSettings
             choices={choices}
-            disabled={busy === "saving"}
+            disabled={save.saving}
             engine={engine}
             draft={draft}
             change={change}
@@ -770,6 +750,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
             value={draft.access}
             onValueChange={(value) => change({ access: value as InitialAccess })}
             options={accessChoices()}
+            disabled={save.saving}
           />
         ) : null}
       </Form>
@@ -777,7 +758,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       <div className="ds-form__result" id={resultId}>
         <CheckResult
           check={check}
-          saving={busy === "saving"}
+          saving={save.saving}
           saveError={saveError}
           adding={adding}
           onSaveAnyway={() => void submit(undefined, true)}
@@ -821,16 +802,15 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         }}
       />
 
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open) blocker.reset?.();
+      <LeaveDialog
+        blocker={blocker}
+        sent={save.saving}
+        unsaved={dirty}
+        lost={t("What you typed in this form will be lost.")}
+        onLeave={() => {
+          changed(true);
+          save.leave();
         }}
-        title={t("Leave without saving?")}
-        description={t("What you typed in this form will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => blocker.proceed?.()}
       />
     </form>
   );

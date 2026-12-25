@@ -26,8 +26,10 @@ import {
   trashCollection,
   updateCollection,
 } from "./collections.ts";
+import { copyDashboard } from "./copies.ts";
 import {
   createDashboard,
+  createDashboardWith,
   getDashboard,
   moveDashboard,
   saveDashboard,
@@ -101,7 +103,7 @@ export function registerContentRoutes(router: Router, services: Services): void 
   // A save from an agent's draft finishes it in the save's transaction (`finishedByPage`).
   router.route(questionRoutes.create, async ({ subject, actor, body: { draftId, ...body } }) =>
     createQuestion(services, accessFor(services, subject), actor, body, {
-      within: finishedByPage(services, subject, "question", draftId),
+      draft: finishedByPage(services, subject, "question", draftId),
     }),
   );
   router.route(questionRoutes.get, async ({ subject, params }) =>
@@ -114,7 +116,7 @@ export function registerContentRoutes(router: Router, services: Services): void 
     questionRoutes.update,
     async ({ subject, actor, params, body: { draftId, ...body } }) =>
       updateQuestion(services, accessFor(services, subject), actor, params.id, body, {
-        within: finishedByPage(services, subject, "question", draftId),
+        draft: finishedByPage(services, subject, "question", draftId),
       }),
   );
   router.route(questionRoutes.move, async ({ subject, actor, params, body }) =>
@@ -141,9 +143,14 @@ export function registerContentRoutes(router: Router, services: Services): void 
     ),
   );
 
-  router.route(dashboardRoutes.create, async ({ subject, actor, body }) =>
-    createDashboard(services, accessFor(services, subject), actor, body),
-  );
+  router.route(dashboardRoutes.create, async ({ subject, actor, body }) => {
+    const checker = accessFor(services, subject);
+    if (!("cards" in body)) return createDashboard(services, checker, actor, body);
+    const { draftId, ...document } = body;
+    return createDashboardWith(services, checker, actor, document, {
+      draft: finishedByPage(services, subject, "dashboard", draftId),
+    });
+  });
   router.route(dashboardRoutes.get, async ({ subject, params }) =>
     getDashboard(services, accessFor(services, subject), subject, params.id),
   );
@@ -151,8 +158,11 @@ export function registerContentRoutes(router: Router, services: Services): void 
     dashboardRoutes.save,
     async ({ subject, actor, params, body: { draftId, ...document } }) =>
       saveDashboard(services, accessFor(services, subject), actor, params.id, document, {
-        within: finishedByPage(services, subject, "dashboard", draftId),
+        draft: finishedByPage(services, subject, "dashboard", draftId),
       }),
+  );
+  router.route(dashboardRoutes.copy, async ({ subject, actor, params, body }) =>
+    copyDashboard(services, accessFor(services, subject), actor, params.id, body),
   );
   for (const [kind, routes] of [
     ["collection", collectionRoutes],

@@ -58,6 +58,8 @@ const row = z.strictObject({
   revision,
   item: historyTargetSchema,
   name: z.string(),
+  /** The dashboard's tab it sends, where the reader may open the dashboard and it still has the tab. */
+  tab: z.string().nullable(),
   owner: label,
   schedule: scheduleSchema,
   recipients: z.int(),

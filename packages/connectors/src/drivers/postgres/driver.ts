@@ -251,13 +251,17 @@ WHERE c.relnamespace = $1::oid
 ORDER BY c.relname
 LIMIT $3`;
 
+// Catalogs without the determinism flag supply no proof. Looking it
+// up on the row also lets those servers describe their columns.
 const COLUMNS = `
 SELECT a.attrelid::int8 AS rel, a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type,
        COALESCE(base.oid, t.oid)::int8 AS type_oid,
        COALESCE(base.typcategory, t.typcategory) AS category,
+       (pg_catalog.to_jsonb(coll)->>'collisdeterministic')::boolean AS exact_grouping,
        a.attnotnull AS not_null, col_description(a.attrelid, a.attnum) AS description
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+LEFT JOIN pg_catalog.pg_collation coll ON coll.oid = a.attcollation
 LEFT JOIN pg_catalog.pg_type base ON t.typtype = 'd' AND base.oid = t.typbasetype
 WHERE a.attrelid = ANY($1::oid[]) AND a.attnum > 0 AND NOT a.attisdropped
 ORDER BY a.attrelid, a.attnum`;
@@ -330,6 +334,7 @@ async function describeRelations(
       name: String(row.name),
       databaseType: String(row.type),
       baseType: postgresBaseType(oid, String(row.category)),
+      ...(row.exact_grouping === true ? { exactGrouping: true as const } : {}),
       temporalStorage: postgresTemporalStorage(oid),
       nullable: row.not_null !== true,
       primaryKey: primary.has(`${String(row.rel)}\u0000${String(row.name)}`),

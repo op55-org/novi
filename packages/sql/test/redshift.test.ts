@@ -51,12 +51,16 @@ describe("Redshift statements", () => {
     expect(request.text).toContain("CAST($2 AS DECIMAL(3, 1))");
     expect(request.text).toContain("CAST($3 AS DOUBLE PRECISION)");
     expect(request.text).toContain("CAST($4 AS TIMESTAMPTZ)");
-    expect(request.text).toContain("CAST($5 AS BIGINT), CAST($6 AS BIGINT)");
+    expect(request.text).toContain("CAST(CAST($5 AS VARCHAR(65535)) AS timestamptz)");
+    expect(request.text).toContain("CAST(CAST($6 AS VARCHAR(65535)) AS INTERVAL)");
+    expect(request.text).toContain("CAST($7 AS BIGINT), CAST($8 AS BIGINT)");
     expect(request.params).toEqual([
       "paid'); DROP TABLE orders; --",
       "10.5",
       1e300,
       "2026-01-15 10:00:00.000+00",
+      "275760-09-13T00:00:00.000Z",
+      "1 millisecond",
       1,
       2,
     ]);

@@ -70,7 +70,7 @@ winter: limestone, deep bay water, and the yellow of mimosa in bloom.
 | `--bay-wash` | `#E2F0F1` | `#143A41` | Selected rows, the active nav item's ground |
 | `--mimosa` | `#F2C230` | `#F5CB45` | The marker: what is selected or being edited, focus rings, the ball of the logo |
 | `--mimosa-wash` | `#FDF3CF` | `#3A3212` | The marker's ground behind text |
-| `--on-ink-accent` | `#F2C230` | `#0B5C66` | What can be pressed on a ground of `--ink` (a toast's action) |
+| `--on-ink-accent` | `#F2C230` | `#0B5C66` | What can be pressed on a ground of `--ink` (a toast's action), and its focus ring |
 | `--danger` | `#B3261E` | `#FF8A80` | Destructive actions, errors |
 | `--success` | `#1F7A4D` | `#6FD3A0` | Confirmations |
 
@@ -193,8 +193,11 @@ stairs, and Novi turns a cell of a table into a point.
   toasts sit under a dialog's overlay, and never cover a control: at the
   bottom of the window where that is clear, otherwise in the lowest band
   that holds no control (nor a bar marked `data-toast-clear`), at any size
-  and zoom. A toast never says what the page itself shows (no welcome on
+  and zoom. An action that needs the screen it was offered on goes when
+  the person leaves it; what the toast says stays. A toast never says what the page itself shows (no welcome on
   arriving).
+- **A name edited in place** reads as a title: one too long for its line
+  ends in an ellipsis, and shows from its start while nobody types in it.
 - **The line under an answer** says how many rows and when it ran; how
   long it took only when that was a second or more.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
@@ -324,6 +327,28 @@ A question is shown, and edited, as a sentence of parts:
   final size before any answer; a card's menu appears on hover or focus,
   and how old a cached answer is shows there too. An empty dashboard says
   "Nothing here yet." and offers "Add a question".
+- **Its description** is on the page, under its name, as it was written.
+  In the editor it is a field in the same place, part of the draft as the
+  name is; where there is none, **Add** offers one.
+- **The page's menu** does what the dashboard's row in its collection
+  does: **Move**, **Move to trash** (which goes to its collection, with
+  Undo), and **Make a copy**, which asks what a new dashboard asks, with
+  the name and description filled in, and opens the copy. Whoever may see
+  a dashboard may copy it, into their own items where they may not add to
+  its collection. Where cards are left out of a copy
+  ([which](architecture.md#dashboards)), one sentence under the dialog's
+  title says how many and why ("2 cards will not be copied: you can't see
+  them, or they are built on a question that is not copied."), and the
+  message that it was made says how many were. A saved question's menu has
+  the same **Make a copy** for whoever may build on its data; with unsaved
+  changes, "Save as new" beside them does that. Each is asked of the
+  dashboard as it was when its dialog opened: when someone else saved it
+  since, the dialog says so, names the dashboard as it is now and keeps
+  what was typed, the page shows theirs, and pressing again is asked of
+  that. An answer that comes after its dialog closed changes nothing in the
+  next one.
+- **In the trash**, the page says so in one line, with **Restore** for
+  whoever may take it out; it is then the page it was.
 - **Expand**, first in a card's menu, shows the answer on screen at the
   window's size inside the dashboard: with the dashboard's filters (said
   under its title), as a chart or a table, with its download (its rows,
@@ -350,7 +375,23 @@ A question is shown, and edited, as a sentence of parts:
   the list (a click, or Enter on the one the keyboard is on), what is
   checked stays checked across searches, and one "Add 3" places them in
   the order they were checked, as one step of Undo. Replacing a card's
-  question takes the one clicked.
+  question takes the one clicked. Until they are on the dashboard, Save
+  waits and a line above the cards says so; one that could not be added
+  is named there, with Retry and "Leave it out".
+- **"Edit question"**, in the menu of a card that shows one of the
+  dashboard's own questions, opens it where it was made: the builder, or
+  the SQL editor. For someone who may not write SQL on its data source,
+  the menu says so in a line in its place; the rest of the menu is as for
+  any card. The entry is there only once the page knows they may: until
+  then a line says it is being checked, and where it could not be, a line
+  says that, with **Check again**. It stays the dashboard's through a drill, other data, and SQL,
+  so the builder says which one it changes beside "Apply to dashboard"
+  (Changes “By status”); the SQL editor has its name as the heading.
+  Applying it names the filters that will stop filtering it, because the
+  variable or column they were wired to is gone or is of another type.
+- **A refused save** is said where it is mended: at the filter's setting
+  or the name, and otherwise in a line above the cards that names the card
+  or question, says why, and leads there.
 - **On a phone** a dashboard is edited in the layout a phone shows: cards
   in one column, each moved a step up or down from its menu, what is added
   going last. There is no dragging or resizing there; each card keeps its
@@ -362,6 +403,22 @@ A question is shown, and edited, as a sentence of parts:
   asks only its kind; it is named and wired at once, and its settings show
   card by card the column it filters, "Not filtered", or "No matching
   column".
+- **A filter's choices**, in its settings, come from the values of its
+  columns, from a list of its own, or from whatever is typed (any day, any
+  period, yes or no, for the kinds that pick rather than type). The
+  columns are offered only where the filter's control lists values. A list
+  of its own is edited under that choice: a line for each choice, with its
+  value, a label beside it, and a menu that moves it or removes it; the
+  last line is empty and becomes a choice as it is typed in, and Enter
+  goes to the next. A new list starts with the filter's default in it, and
+  one left for another source is there again on coming back, for as long
+  as the dashboard is being edited. What is wrong
+  with a choice is said at its line once the person leaves it; where the
+  filter must have a value and its list has none, the last line asks for
+  one or another source. A day that is not finished is a choice without a
+  value. None of these can be saved. A default
+  the list does not hold is said at Default and has to be changed before
+  saving; one the columns do not hold now is said there too, and stays.
 - **Full screen** shows the dashboard without the app around it; its
   filters, menus, dialogs, and messages open there.
 - **Share** is in the header while viewing, as on a saved question's
@@ -523,7 +580,10 @@ from before the refusal is out of date and cannot be used.
 
 When a saved question supplies columns for another, a failed read says
 why and offers Retry in the editor or the affected card’s menu. Other
-cards keep their own choices.
+cards keep their own choices. A lost column reads as missing with its
+label when known. If two choices share a label, the editor includes
+their positions in the source (“amount, 1st” and “amount, 2nd”). Even
+a single matching choice needs the person to select it.
 
 A list read a part at a time is never drawn as empty because a part
 failed: a first part that failed is the Error state, and a later one says
@@ -544,21 +604,27 @@ more, a count ("4 more") that opens them all.
 ## Accessibility
 
 - Everything works from the keyboard, with a visible focus ring (2 px
-  mimosa over a 2 px surface gap).
+  mimosa, or `--on-ink-accent` on a toast, over a 2 px surface gap).
 - Controls are native elements or follow the ARIA Authoring Practices
-  patterns; popovers return focus to what opened them.
+  patterns; popovers and dialogs return focus to what opened them. When
+  that is gone (its row was removed), focus goes to the dialog still open
+  over the page, or else to the page's main area.
 - A select, and a combobox whose list is searched, are told alike, as the
   practices' select-only combobox: named by their label, their value the
   chosen option's label (the placeholder while nothing is chosen),
   expanded while their popup is open, and naming that popup then. The
   search inside a combobox's popup is a combobox of its own, named apart.
-  Holding a select’s scroll arrow only scrolls. A key or second touch
-  during the hold cannot turn its release into a choice.
+  Holding a select’s scroll arrow only scrolls. Each press ends on its
+  own release or cancellation, even outside the list. A key, second touch
+  or closing and reopening the list cannot turn the hold into a choice.
 - What is focused or scrolled to comes to rest below the top bar and any
   bar that stays in view, never under them; a menu whose control is partly
   out of view brings it into view before it opens.
 - A table's heading keeps the focus through the sort it asks for, also
   where the sorted answer is a new run or a table that reads on.
+- Escape closes the dialog on top from the moment it is shown, whatever
+  opened it. A toast that shows meanwhile stays; Escape puts it away once
+  no dialog is open.
 - A tooltip shows on hover and on focus the keyboard moved there, not on
   focus a closing menu or dialog hands back, and closes when a menu or
   dialog opens over it.

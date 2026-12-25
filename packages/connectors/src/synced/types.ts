@@ -333,7 +333,7 @@ export interface ServiceResponse {
  */
 export interface SyncedContext {
   /** The installation's confirmed inputs for a kind managed by file uploads. */
-  files?: { name: string; inputs: DelimitedInput[] }[];
+  files?: { name: string; inputs: DelimitedInput[]; columnOrder?: string[] | undefined }[];
   /**
    * Sends one request to the service: to an address the operator's host
    * rules allow (checked on the address it resolves to), over `https` (plain

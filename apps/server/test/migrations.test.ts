@@ -121,6 +121,47 @@ async function postgresBefore(url: string, tag: string | null) {
   return { url: target.toString(), query };
 }
 
+it("breaks an in-flight comparison against an old layout without losing its columns", async () => {
+  const { client, upgrade } = await databaseBefore("0042_question_column_reservations");
+  const saved = {
+    name: "amount",
+    displayName: "amount",
+    baseType: "integer",
+    kind: "raw",
+    role: "measure",
+  };
+  const retiredNames = ["a".repeat(64)];
+  const full = Array.from({ length: 4097 }, (_, i) => i.toString(16).padStart(64, "0"));
+  const layouts = [[], [saved], [{ ...saved, retiredNames }], [{ ...saved, retiredNames: full }]];
+  for (const columns of layouts) {
+    await client.query(
+      `INSERT INTO questions (id, collection_id, name, sort_key, query_type, query, visualization,
+         result_columns, revision, created_at, updated_at)
+       VALUES (gen_random_uuid(), $1, 'Sales', 'sales', 'native', '{}', '{}', $2::jsonb, 1, now(), now())`,
+      [ROOT_COLLECTION_ID, JSON.stringify(columns)],
+    );
+  }
+  await upgrade();
+  for (const columns of layouts) {
+    const late = await client.query(
+      "UPDATE questions SET result_columns='[]' WHERE revision=1 AND result_columns=$1::jsonb RETURNING id",
+      [JSON.stringify(columns)],
+    );
+    expect(late.rows).toEqual([]);
+  }
+  const { rows } = await client.query<{ result_columns: unknown }>(
+    "SELECT result_columns FROM questions",
+  );
+  expect(rows.map((r) => r.result_columns)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ columns: [], pending: false, retiredNames: [] }),
+      expect.objectContaining({ columns: [saved], pending: false, retiredNames: [] }),
+      expect.objectContaining({ columns: [saved], pending: false, retiredNames }),
+      expect.objectContaining({ columns: [saved], pending: false, retiredNames: null }),
+    ]),
+  );
+});
+
 describe("encryption saved before verified was every engine's default", () => {
   it("keeps the choice each source was saved with", async () => {
     const { client, upgrade } = await databaseBefore("0010_saved_tls");

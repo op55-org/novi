@@ -36,6 +36,22 @@ export const en: Catalog = {
     one: "A question built on it will stop running when the dashboard is saved.",
     other: "{count} questions built on it will stop running when the dashboard is saved.",
   },
+  "{count} cards will not be copied: you can't see them, or they are built on a question that is not copied.":
+    {
+      one: "{count} card will not be copied: you can't see it, or it is built on a question that is not copied.",
+      other:
+        "{count} cards will not be copied: you can't see them, or they are built on a question that is not copied.",
+    },
+  "{count} cards were not copied: you can't see them, or they are built on a question that was not copied.":
+    {
+      one: "{count} card was not copied: you can't see it, or it is built on a question that was not copied.",
+      other:
+        "{count} cards were not copied: you can't see them, or they are built on a question that was not copied.",
+    },
+  "Adding {count} questions. You can save when they are on the dashboard.": {
+    one: "Adding the question. You can save when it is on the dashboard.",
+    other: "Adding {count} questions. You can save when they are on the dashboard.",
+  },
   "{count} more": { one: "{count} more", other: "{count} more" },
   "Revoke your {count} tokens for agents too": {
     one: "Revoke your token for agents too",

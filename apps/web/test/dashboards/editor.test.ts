@@ -1,5 +1,7 @@
-import { type Dashboard, dashboardDocumentSchema } from "@novi/core";
+import { type Dashboard, dashboardDocumentSchema, type Parameter } from "@novi/core";
+import { controlParameter } from "@novi/query";
 import { describe, expect, it } from "vitest";
+import { KeptWork } from "../../src/app/keep.ts";
 import { documentOf, draftOf } from "../../src/features/dashboards/document.ts";
 import {
   type EditorAction,
@@ -9,6 +11,7 @@ import {
   isDirty,
   restoredEditor,
 } from "../../src/features/dashboards/editor.ts";
+import { peekStashedEdit, stashEdit } from "../../src/features/dashboards/stash.ts";
 import {
   columnTarget,
   dashboard,
@@ -406,6 +409,134 @@ describe("filters", () => {
     expect(next.present.parameters).toEqual([channel, { ...status, required: true }]);
   });
 
+  it("drops the list and multiple selection when changing a number to More than", () => {
+    const amount = parameter("Amount", "number", {
+      multiple: true,
+      values: { source: "targets" },
+      default: [2, 3],
+    });
+    const state = initialEditor(dashboard({ parameters: [amount] }));
+    const next = run(state, {
+      type: "change-parameter",
+      id: amount.id,
+      change: { operator: "greater-than", default: undefined },
+    });
+    const changed = next.present.parameters[0];
+    expect(changed?.operator).toBe("greater-than");
+    expect(changed?.multiple).toBeUndefined();
+    expect(changed?.values).toBeUndefined();
+    expect(run(next, { type: "undo" }).present.parameters).toEqual([amount]);
+  });
+
+  it("keeps a filter's own list while its choices come from elsewhere, through undo and other changes", () => {
+    const values = { source: "list" as const, options: [{ value: "York", label: "York branch" }] };
+    const filter = parameter("Area", "text", { values });
+    const state = initialEditor(dashboard({ parameters: [filter] }));
+    const change = (change: Partial<Parameter>): EditorAction => ({
+      type: "change-parameter",
+      id: filter.id,
+      change,
+    });
+    const typed = run(state, change({ values: undefined }));
+    expect(typed.present.parameters[0]).not.toHaveProperty("values");
+    const left = (each: EditorState) => each.present.setAside?.[filter.id]?.list;
+    // Another source, another comparison, and a step back and forth: it is still there.
+    const elsewhere = run(typed, change({ values: { source: "targets" } }));
+    const compared = run(elsewhere, change({ operator: "contains" }));
+    const stepped = run(compared, { type: "undo" }, { type: "undo" }, { type: "redo" });
+    for (const each of [typed, elsewhere, compared, stepped]) expect(left(each)).toEqual(values);
+    expect(JSON.stringify(documentOf(compared.present, 1))).not.toContain("York");
+    const back = run(stepped, change({ values: left(stepped) }));
+    expect(back.present.parameters).toEqual([filter]);
+    expect(isDirty(back)).toBe(false);
+    expect(left(back)).toBeUndefined();
+    // Kept in the tab, and put on someone else's save, it is there too.
+    const keep = new KeptWork();
+    const { revision, saved: base, present: draft } = typed;
+    const board = dashboard({ parameters: [filter] });
+    stashEdit(keep, board.id, { revision, base, draft, tabId: null });
+    const kept = peekStashedEdit(keep, board.id);
+    if (!kept) throw new Error("The changes are kept.");
+    const theirs = { ...board, name: "Theirs", revision: 2 };
+    expect(left(restoredEditor(kept, theirs))).toEqual(values);
+    // Emptied, there is nothing to come back to.
+    const emptied = run(state, change({ values: { source: "list", options: [] } }));
+    expect(left(run(emptied, change({ values: undefined })))).toBeUndefined();
+  });
+
+  it.each<[string, Parameter, Parameter["operator"]]>([
+    [
+      "a number's choices from the data, and several",
+      parameter("Amount", "number", { multiple: true, values: { source: "targets" } }),
+      "greater-than",
+    ],
+    [
+      "text's choices from the data",
+      parameter("Area", "text", { values: { source: "targets" } }),
+      "contains",
+    ],
+    [
+      "a list of its own",
+      parameter("Area", "text", {
+        values: { source: "list", options: [{ value: "York", label: "York branch" }] },
+      }),
+      "contains",
+    ],
+  ])("has %s again once its comparison is changed back", (_name, filter, operator) => {
+    const state = initialEditor(dashboard({ parameters: [filter] }));
+    const compare = (operator: Parameter["operator"]): EditorAction => ({
+      type: "change-parameter",
+      id: filter.id,
+      change: { operator, default: undefined },
+    });
+    const away = run(state, compare(operator));
+    expect(isDirty(away)).toBe(true);
+    // Neither shown nor saved meanwhile, but for a list, which restricts every comparison.
+    const [sent] = documentOf(away.present, 1).parameters;
+    expect(sent).toEqual(controlParameter({ ...filter, operator }));
+    expect(JSON.stringify(documentOf(away.present, 1))).not.toContain("setAside");
+
+    const renamed = run(away, { type: "change-parameter", id: filter.id, change: { name: "Any" } });
+    const undone = run(away, { type: "undo" }, { type: "redo" });
+    for (const kept of [away, undone]) {
+      const back = run(kept, compare(undefined));
+      expect(back.present.parameters).toEqual([filter]);
+      expect(isDirty(back)).toBe(false);
+    }
+    expect(run(renamed, compare(undefined)).present.parameters).toEqual([
+      { ...filter, name: "Any" },
+    ]);
+    // A choice made while a setting is used is the one it has.
+    const one = run(away, compare(undefined), {
+      type: "change-parameter",
+      id: filter.id,
+      change: { multiple: false },
+    });
+    expect(
+      run(one, compare(operator), compare(undefined)).present.parameters[0],
+    ).not.toHaveProperty("multiple");
+  });
+
+  it("has a filter's choices again after a reload and someone else's save", () => {
+    const filter = parameter("Area", "text", { values: { source: "targets" } });
+    const board = dashboard({ parameters: [filter] });
+    const compare = (operator: Parameter["operator"]): EditorAction => ({
+      type: "change-parameter",
+      id: filter.id,
+      change: { operator, default: undefined },
+    });
+    const away = run(initialEditor(board), compare("contains"));
+    const keep = new KeptWork();
+    const { revision, saved: base, present: draft } = away;
+    stashEdit(keep, board.id, { revision, base, draft, tabId: null });
+    const kept = peekStashedEdit(keep, board.id);
+    if (!kept) throw new Error("The changes are kept.");
+    const theirs = { ...board, name: "Theirs", revision: 2 };
+    const back = run(restoredEditor(kept, theirs), compare(undefined));
+    expect(back.present.parameters).toEqual([filter]);
+    expect(isDirty(back)).toBe(false);
+  });
+
   it("merges typing a filter's name into one step", () => {
     const status = parameter("Status", "text");
     const state = initialEditor(dashboard({ parameters: [status] }));
@@ -629,6 +760,43 @@ describe("the dashboard's own questions", () => {
     expect(changed.present.cards[0]).toMatchObject({ question: { name: "Every week" } });
     expect(changed.saved.cards[0]).toMatchObject({ question: read });
     expect(run(changed, { type: "undo" }).present.cards[0]).toMatchObject({ question: read });
+  });
+});
+
+describe("what a new dashboard starts with", () => {
+  const [here, there] = [id(), id()];
+  const unmade = () => {
+    const read = { ...dashboard({ name: "Shop", description: "Ours" }), revision: 0 };
+    const state = initialEditor(read);
+    return { ...state, present: { ...state.present, creatingIn: here } };
+  };
+
+  it("changes the name, description and collection in one step, and nothing when they are the same", () => {
+    const state = unmade();
+    const start = { name: "Shop", description: "Ours", creatingIn: here };
+    expect(run(state, { type: "describe", ...start })).toBe(state);
+    const chosen = { name: "Shop, weekly", description: null, creatingIn: there };
+    const next = run(state, { type: "describe", ...chosen });
+    expect(next.present).toMatchObject(chosen);
+    expect(next.past).toHaveLength(1);
+    const undone = run(next, { type: "undo" });
+    expect(undone.present).toMatchObject(start);
+    expect(run(undone, { type: "redo" }).present).toMatchObject(chosen);
+    const moved = run(state, { type: "describe", ...start, creatingIn: there });
+    expect(moved.present).toMatchObject({ ...start, creatingIn: there });
+    expect(run(moved, { type: "undo" }).present).toMatchObject(start);
+  });
+
+  it("is where it was made once saved, and no change of the dashboard there is", () => {
+    const state = unmade();
+    const sent = state.present;
+    const made = { ...dashboard({ name: "Shop", description: "Ours" }), revision: 1 };
+    const typed = run(state, { type: "rename", name: "Shop, weekly" });
+    const next = run(typed, { type: "saved", dashboard: made, sent });
+    expect(next.present.name).toBe("Shop, weekly");
+    for (const draft of [next.present, next.saved, ...next.past])
+      expect(draft).not.toHaveProperty("creatingIn");
+    expect(isDirty(run(next, { type: "undo" }))).toBe(false);
   });
 });
 

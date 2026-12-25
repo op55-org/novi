@@ -7,6 +7,7 @@ import {
   formatDay,
   formatLocal,
   parseTime,
+  readableCalendar,
   readsTwice,
   resolveDateRange,
   shiftBucket,
@@ -50,6 +51,13 @@ describe("readsTwice", () => {
     }
     expect(readsTwice(utc("2026-11-01T05:30:00Z"), "UTC")).toBe(false);
   });
+});
+
+it.each(["UTC", NY, KOLKATA])("bounds the wall readings the collector can read in %s", (zone) => {
+  const [first, last] = readableCalendar(zone);
+  const read = (wall: number) => zonedToEpoch(zonedParts(wall, "UTC"), zone);
+  for (const wall of [first, last]) expect(Math.abs(read(wall))).toBeLessThanOrEqual(8.64e15);
+  for (const wall of [first - 1, last + 1]) expect(Math.abs(read(wall)) <= 8.64e15).toBe(false);
 });
 
 describe("zonedParts and zonedToEpoch", () => {

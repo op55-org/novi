@@ -1,6 +1,6 @@
 import "./filterbar.css";
 import type { Parameter, ParameterValue, ParameterValues } from "@novi/core";
-import { hasValue, sameExpr } from "@novi/query";
+import { hasValue, parameterValuesFor } from "@novi/query";
 import {
   ChevronDown,
   ChevronLeft,
@@ -59,7 +59,7 @@ export function FilterBar(props: FilterBarProps) {
   const changed = parameters.some(
     (parameter) =>
       Object.hasOwn(values, parameter.id) &&
-      !sameExpr(values[parameter.id], parameter.default ?? null),
+      !parameterValuesFor(parameter).same(values[parameter.id], parameter.default ?? null),
   );
   if (parameters.length === 0 && !editing) return null;
 
@@ -164,7 +164,11 @@ function FilterChip({
 /** What the address keeps for a value chosen: the default is left out, so the link stays short. */
 function applied(parameter: Parameter, value: ParameterValue): ParameterValue | undefined {
   const fallback = parameter.default ?? null;
-  if (sameExpr(value, fallback) || (!hasValue(value) && !hasValue(fallback))) return undefined;
+  if (
+    parameterValuesFor(parameter).same(value, fallback) ||
+    (!hasValue(value) && !hasValue(fallback))
+  )
+    return undefined;
   return value;
 }
 

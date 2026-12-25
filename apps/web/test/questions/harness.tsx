@@ -16,7 +16,15 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { idSchema, NoviError, querySchema, questionRoutes, viewSortSchema } from "@novi/core";
+import {
+  idSchema,
+  invalidRequest,
+  NoviError,
+  queryInputSchema,
+  querySchema,
+  questionRoutes,
+  viewSortSchema,
+} from "@novi/core";
 import {
   compareVersions,
   extraStatement,
@@ -832,6 +840,13 @@ export class FakeQuestionApi {
     }
     if (known !== null && body.draftId !== undefined && !idSchema.safeParse(body.draftId).success) {
       return refuse(400, "invalid-request", "The request is not valid: draftId (body).");
+    }
+    if (known !== null && body.query !== undefined) {
+      const { error } = queryInputSchema.safeParse(body.query);
+      if (error) {
+        const { code, message, details } = invalidRequest(error, "body.query");
+        return refuse(400, code, message, details);
+      }
     }
     if (route === "POST /api/v1/questions") return this.create(body);
     const dependents = /^GET \/api\/v1\/questions\/([^/]+)\/dependents$/.exec(route);

@@ -1,4 +1,4 @@
-import { type FieldOrigin, parseTime } from "@novi/core";
+import { type FieldOrigin, parseTime, RESULT_READERS } from "@novi/core";
 import {
   type Diagnostic,
   type DiagnosticCode,
@@ -31,6 +31,32 @@ export function storedColumn(value: Compiled): Sql {
   return value.storedText?.column ?? value.storedRead?.column ?? value.stored?.column ?? value.sql;
 }
 
+/** A configured reader can hide a stored value on either side.
+ * Keep equality on the original columns and test visibility separately. */
+export function storedPresence(
+  dialect: Dialect,
+  settings: TimeSettings,
+  value: Sql,
+  field: JoinColumn,
+  side: "reference" | "target",
+  reference?: JoinColumn,
+): Sql | undefined {
+  const storage = field.temporalStorage;
+  const configured =
+    storage === "iso-text" || storage === "epoch-ms" || storage === "epoch-seconds";
+  const check = dialect.keyPresent?.(value, field, settings, side, reference);
+  if (check || !configured) return check;
+  const read = dialect.time.read(value, storage, {
+    type: field.baseType === "date" ? "date" : "datetime",
+    sourceZone: settings.sourceTimeZone,
+  });
+  if (storage === "iso-text") return sql`${read.sql} IS NOT NULL`;
+  // An engine can have either a narrower clock than the result
+  // reader or a wider one. Require a date on both calendars.
+  const limit = param(RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000), "number");
+  return sql`(${value} BETWEEN -${limit} AND ${limit} AND ${read.sql} IS NOT NULL)`;
+}
+
 /** Shared by everything compiled into one statement. */
 export class Statement {
   readonly dialect: Dialect;
@@ -59,12 +85,11 @@ export class Statement {
     origin?: FieldOrigin,
   ): Sql {
     let equal = this.equality(field, key, left, right, path);
-    const present = this.dialect.keyPresent;
-    if (present) {
-      const zone = this.settings.sourceTimeZone;
-      for (const check of [present(left, field, zone), present(right, key, zone)]) {
-        if (check) equal = sql`(${equal} AND ${check})`;
-      }
+    for (const check of [
+      storedPresence(this.dialect, this.settings, left, field, "reference"),
+      storedPresence(this.dialect, this.settings, right, key, "target", field),
+    ]) {
+      if (check) equal = sql`((${equal}) AND ${check})`;
     }
     const guard = this.dialect.keyGuard?.(left, right, field, key, origin);
     return guard ? sql`(${equal} AND ${guard})` : equal;

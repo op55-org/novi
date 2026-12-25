@@ -140,7 +140,8 @@
   border-radius: var(--radius-control);
 }
 
-.ui-button:disabled,
+/* Names the variant to outweigh its colors under the pointer, which is still there after a save. */
+.ui-button[data-variant]:disabled,
 .ui-button[aria-disabled="true"]:not([aria-busy="true"]) {
   background: var(--stone-2);
   border-color: transparent;

@@ -9,7 +9,7 @@ import {
   type PublicPreview,
   type QueryColumn,
 } from "@novi/core";
-import { hasValue, sameExpr } from "@novi/query";
+import { reviewValuesError, sameExpr } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { StoredColumns } from "../db/result-columns.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -45,19 +45,8 @@ export function requestOutputs(
     if (query.type === "native" && !sameExpr(observed?.get(id)?.query, query))
       needed.queries.set(id, { query, name, keys: reviewKeys.get(id) ?? resultColumns });
   }
-  if (
-    reviewInputs.some(({ id, parameters }) =>
-      parameters.some((p) => !hasValue(values?.[id]?.[p.id])),
-    )
-  )
-    throw new NoviError("invalid-request", "Choose values to review the SQL.", {
-      details: { reviewInputs },
-    });
-  for (const [id, supplied] of Object.entries(values ?? {})) {
-    const parameters = inputs.get(id);
-    if (!parameters || Object.keys(supplied).some((key) => !parameters.some((p) => p.id === key)))
-      throw new NoviError("conflict", "The variables changed. Review the page again.");
-  }
+  const error = reviewValuesError(reviewInputs, values);
+  if (error) throw error;
   if (!needed.queries.size) return;
   if (observed) throw new NoviError("conflict", "The SQL changed. Review the page again.");
   throw needed;
@@ -75,7 +64,7 @@ async function observe(
   services: Services,
   subject: UserSubject,
   query: NativeQuery,
-  reviewKeys: StoredColumns,
+  reviewKeys: { id: string; columns: StoredColumns },
   signal: AbortSignal,
   values: ParameterValues,
 ): Promise<Observation> {
@@ -138,7 +127,14 @@ export async function withOutputs<T>(
     const observed: NativeOutputs = new Map();
     for (const [id, { query, name, keys }] of error.queries) {
       signal.throwIfAborted();
-      const result = await observe(services, subject, query, keys, signal, values?.[id] ?? {});
+      const result = await observe(
+        services,
+        subject,
+        query,
+        { id, columns: keys },
+        signal,
+        values?.[id] ?? {},
+      );
       if (result.kind === "interrupted") throw result.error;
       if (result.kind === "failed")
         throw new NoviError(

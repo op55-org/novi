@@ -28,7 +28,8 @@ import type { Actor, Services } from "../services.ts";
 import { cardQuestions, draftCards, loadDashboard, saveDashboard } from "./dashboards.ts";
 import { dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
 import { querySentence } from "./query-sentence.ts";
-import { canSeeQuestion, loadQuestion, updateQuestion, type WithinChange } from "./questions.ts";
+import { canSeeQuestion, loadQuestion, updateQuestion } from "./questions.ts";
+import type { WithinChange } from "./save.ts";
 
 type Snapshot = DashboardSnapshot | QuestionSnapshot;
 const unavailable = () =>

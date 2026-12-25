@@ -1143,6 +1143,27 @@ export function describeConformance(
       await context.annotate(`${Math.round(kept / 1024)} kB kept after a run`, "room");
     });
 
+    it("reads every leading U+FEFF in text, including a mark before a long value", async (context) => {
+      if (!engine.driver.capabilities.binds) {
+        context.skip(`${engine.driver.displayName} cannot bind the text fixture`);
+        return;
+      }
+      const text = `SELECT ${engine.param(1, "text")} AS code`;
+      for (const bytes of [
+        "4742",
+        "efbbbf4742",
+        "efbbbfefbbbf4742",
+        "47efbbbf42",
+        `efbbbf${"41".repeat(30)}`,
+      ]) {
+        const value = Buffer.from(bytes, "hex").toString("utf8");
+        const result = await rowsOf(await run(connection, text, [value], ["text"]));
+        const read = at(result.columns[0]?.data, 0);
+        expect.soft(typeof read).toBe("string");
+        expect.soft(Buffer.from(String(read)).toString("hex")).toBe(bytes);
+      }
+    });
+
     it("binds parameters as values, never as SQL", async (context) => {
       if (!engine.driver.capabilities.binds) {
         const error = await failure(

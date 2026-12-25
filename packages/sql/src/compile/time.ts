@@ -481,7 +481,11 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
    */
   const storedCondition = (condition: Condition, value: Compiled): Sql | undefined => {
     const read = value.storedRead;
-    if (value.stored === undefined || read?.present === undefined || condition.kind === "none") {
+    if (
+      value.stored === undefined ||
+      (!read?.present && !value.stored.present) ||
+      condition.kind === "none"
+    ) {
       return undefined;
     }
     const compare = (operator: Comparison, at: number) =>
@@ -514,7 +518,18 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       }
     }
     const dates = value.stored.storage === "date";
-    if (!dates || read.presentBetween?.(from, to) !== true) parts.push(read.present);
+    if (read?.present && !(dates && read.presentBetween?.(from, to))) parts.push(read.present);
+    // A typed calendar can prove presence from a pair of bounds alone.
+    // Open bounds and dynamically typed columns still need the reader.
+    const bounded =
+      t.readableWithinCalendar &&
+      from &&
+      to &&
+      /^\d{4}-/.test(from) &&
+      /^\d{4}-/.test(to) &&
+      from >= "0001" &&
+      to >= "0001";
+    if (value.stored.present && !bounded) parts.push(value.stored.present);
     return parts.length === 1 ? (parts[0] as Sql) : sql`(${join(parts, " AND ")})`;
   };
 

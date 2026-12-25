@@ -26,7 +26,14 @@ import type { Compiled, Dialect, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
 import { nativeFragment } from "../native/render.ts";
 import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
-import { bounded, type ColumnReader, ExprCompiler, Statement, storedColumn } from "./expr.ts";
+import {
+  bounded,
+  type ColumnReader,
+  ExprCompiler,
+  Statement,
+  storedColumn,
+  storedPresence,
+} from "./expr.ts";
 import { splitGroups } from "./groups.ts";
 import { intoQuestion, withFiltersMoved } from "./move.ts";
 import {
@@ -83,6 +90,8 @@ const INPUT_TABLE = /^i[1-9][0-9]{0,3}$/;
 
 /** What statements need beyond the dialect and times. */
 export interface StatementOptions {
+  /** Checks of the final outputs used as stored keys in a combined question. */
+  transferChecks?: readonly (string | undefined)[] | undefined;
   /** The row policy of a table, with user attributes already replaced by constants. */
   rowPolicy?: ((table: TableRef) => Expr | undefined) | undefined;
   /** Saved questions the query reads, by id. */
@@ -358,6 +367,16 @@ export class QueryCompiler {
    * to milliseconds). Keep the stored column beside its displayed value
    * only where a later stage or an outer question needs it for a join. */
   private readonly projectedKeys = new Set<string>();
+  private readonly groupedKeys = new Set<string>();
+  /** The source must still have the collation used to permit each grouped key. */
+  readonly groupingRevisions = new Set<string>();
+
+  private projectKey(column: QueryColumn) {
+    const key = projection(column);
+    if (!key) return;
+    this.projectedKeys.add(key);
+    if (column.kind === "breakout") this.groupedKeys.add(key);
+  }
 
   constructor(statement: Statement, options: StatementOptions) {
     this.statement = statement;
@@ -377,14 +396,19 @@ export class QueryCompiler {
   ): CompiledSelect {
     const questions = this.options.questions ?? {};
     const stages = withFiltersMoved(resolved, extra, questions);
+    if (final && this.options.transferChecks) {
+      stages.at(-1)?.outputs.forEach(({ column }, index) => {
+        const name = this.options.transferChecks?.[index];
+        if (name && this.statement.dialect.transferChecks?.[name]?.project) this.projectKey(column);
+      });
+    }
     for (const stage of stages) {
       const references = new Map<string, ScopeColumn>();
       for (const join of stage.joins) columnsRead(join.on, references);
       for (const via of stage.via) references.set(columnKey(via.key), via.key);
       for (const column of references.values()) {
         if (column.read.type !== "position") continue;
-        const key = projection(column.read.description);
-        if (key) this.projectedKeys.add(key);
+        this.projectKey(column.read.description);
       }
     }
     // Filters of the first stage that move into the saved question it reads.
@@ -619,6 +643,12 @@ export class QueryCompiler {
   private storedColumn(reference: Sql, column: ScopeColumn): Compiled {
     if (column.read.type !== "table") return { sql: raw("NULL"), type: column.baseType };
     const info = column.read.info;
+    if (
+      typeof info.exactGrouping === "string" &&
+      column.field &&
+      this.groupedKeys.has(storedField(column.field))
+    )
+      this.groupingRevisions.add(info.exactGrouping);
     const databaseType = info.databaseType ?? undefined;
     if (column.baseType === "string" && databaseType !== undefined) {
       const text = this.storedText(reference, databaseType);
@@ -645,7 +675,19 @@ export class QueryCompiler {
       sql: read.sql,
       type: column.baseType,
       time: read.time,
-      stored: { storage, column: reference },
+      stored: {
+        storage,
+        column: reference,
+        present: this.statement.dialect.time.ordered.has(storage)
+          ? storedPresence(
+              this.statement.dialect,
+              this.statement.settings,
+              reference,
+              info,
+              "reference",
+            )
+          : undefined,
+      },
       databaseType,
       storedRead: through,
     };
@@ -1228,7 +1270,10 @@ export class QueryCompiler {
     const writeSelect = () => {
       const outputs = compiled.map((value, index) => {
         const shown = final ? dialect.output(value) : value.sql;
-        return sql`${shown} AS ${raw(outputAliases[index] as string)}`;
+        const check = final ? this.options.transferChecks?.[index] : undefined;
+        const project = check ? dialect.transferChecks?.[check]?.project : undefined;
+        const output = project ? project(shown, value.keyValue ?? storedColumn(value)) : shown;
+        return sql`${output} AS ${raw(outputAliases[index] as string)}`;
       });
       const all = join([...outputs, ...select], ", ");
       clauses[0] = distinct ? sql`SELECT DISTINCT ${all}` : sql`SELECT ${all}`;

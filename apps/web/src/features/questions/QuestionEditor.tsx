@@ -27,11 +27,12 @@ import {
   templateFromStatement,
   templateTags,
 } from "@novi/query";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Code,
+  Copy,
   Ellipsis,
   FolderInput,
   History as HistoryIcon,
@@ -54,13 +55,15 @@ import {
   useState,
 } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
-import { useKeptWork, useShownKept, useUnkeptWork } from "../../app/keep.ts";
+import { type KeptWork, useKeptWork, useShownKept, useUnkeptWork } from "../../app/keep.ts";
 import {
   type Conflict,
   type ConflictChange,
   ConflictDialog,
+  LeaveDialog,
   useInTurn,
   useLeaveSignal,
+  useSaveMutation,
 } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
@@ -86,7 +89,14 @@ import { CollectionCrumbLink, collectionName, collectionParam } from "../collect
 import { ShareDialog } from "../collections/ShareDialog.tsx";
 import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { PAGE_KEYS } from "../dashboards/filters.ts";
-import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
+import {
+  keepStashedEditForSignIn,
+  keptUnmade,
+  peekStashedEdit,
+  returnQuestion,
+  stashedEditKey,
+} from "../dashboards/stash.ts";
+import { filtersLost } from "../dashboards/wiring.ts";
 import { useInstanceZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { type DownloadSort, downloadRun } from "../runs/index.ts";
@@ -450,11 +460,12 @@ export function QuestionEditor({
         search: {
           q: draftAddress(keep, draftOf(next)),
           dashboard: forDashboard,
+          owned: owned?.id,
           collection: startedIn,
         },
       });
     },
-    [navigate, forDashboard, startedIn, keep],
+    [navigate, forDashboard, owned?.id, startedIn, keep],
   );
 
   // -- Running --
@@ -541,7 +552,7 @@ export function QuestionEditor({
       ? t("New {language} query", { language: language.displayName })
       : t("New query")
     : t("New question");
-  const name = question?.name ?? (suggestedName || newName);
+  const name = question?.name ?? owned?.name ?? (suggestedName || newName);
   // Every row of what a request runs: the saved question by its route, a draft as a query, with
   // the values of a SQL question's tags, in the order its table on screen reads on in.
   const downloadRequest = useCallback(
@@ -588,7 +599,9 @@ export function QuestionEditor({
     | "add-to-dashboard"
     | null
   >(null);
-  covered.current = dialog !== null || blocker.status === "blocked";
+  // The saved question a copy is being made of, as the page showed it when it was asked for.
+  const [copying, setCopying] = useState<{ question: Question; draft: QuestionDraft } | null>(null);
+  covered.current = dialog !== null || copying !== null || blocker.status === "blocked";
   const leaving = useLeaveSignal();
   // Every save of the question goes in turn (its name or description, Save changes, a move, the
   // trash), each on
@@ -761,9 +774,20 @@ export function QuestionEditor({
       });
     }
   };
-  const saveChanges = useSaveChanges(question, sendChange, () =>
-    toast({ title: t("Saved"), tone: "success" }),
-  );
+  const saveChanges = useSaveChanges(question, sendChange, {
+    onSaved: () => toast({ title: t("Saved"), tone: "success" }),
+    onRefused: (error, sent) => {
+      if (isNoviError(error) && error.code === "conflict") {
+        void askAboutSave(sent, error);
+        return;
+      }
+      toast({
+        title: t("Novi could not save your changes"),
+        description: saveFailure(error),
+        tone: "error",
+      });
+    },
+  });
   // A save that waited for the person's choice when the page was loaded again is asked again,
   // while the draft is still the one on the revision it was sent from and someone else's is newer.
   useEffect(() => {
@@ -838,7 +862,8 @@ export function QuestionEditor({
       },
     );
   };
-  const trash = useMutation({
+  const trash = useSaveMutation({
+    target: question?.id ?? null,
     mutationFn: (from: number) => {
       if (!question) throw new Error("There is no saved question.");
       const id = question.id;
@@ -856,7 +881,8 @@ export function QuestionEditor({
    * is read again, so what the page says next (it may be out already) is
    * what the server has.
    */
-  const restore = useMutation({
+  const restore = useSaveMutation({
+    target: question?.id ?? null,
     mutationFn: ({ id, revision }: Pick<Question, "id" | "name" | "revision">) =>
       sendChange(revision, (at) =>
         call(questionRoutes.restore, { params: { id }, body: { revision: at } }),
@@ -995,16 +1021,25 @@ export function QuestionEditor({
       onSelect: () => setDescribing("asked"),
     });
   }
-  if (question?.actions.move || question?.actions.trash) {
+  // With changes, "Save as new" beside them saves the copy; it needs what making a question does.
+  const copies = placed && !question.archived && !changed && canQuery && ready && !broken;
+  if (copies || question?.actions.move || question?.actions.trash) {
     if (moreEntries.length > 0) moreEntries.push({ kind: "separator" });
-    if (question.actions.move) {
+    if (question?.actions.move) {
       moreEntries.push({
         label: t("Move"),
         icon: <FolderInput aria-hidden />,
         onSelect: () => setDialog("move"),
       });
     }
-    if (question.actions.trash) {
+    if (question && saved && copies) {
+      moreEntries.push({
+        label: t("Make a copy"),
+        icon: <Copy aria-hidden />,
+        onSelect: () => setCopying({ question, draft: saved }),
+      });
+    }
+    if (question?.actions.trash) {
       moreEntries.push({
         label: t("Move to trash"),
         icon: <Trash2 aria-hidden />,
@@ -1014,7 +1049,9 @@ export function QuestionEditor({
     }
   }
 
+  const dashboardPath = (id: string) => (keptUnmade(keep, id) ? "/drafts/$id" : "/dashboard/$id");
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
+  const changesId = useId();
   const actions = (
     <>
       {forDashboard ? (
@@ -1023,7 +1060,11 @@ export function QuestionEditor({
           icon={<ArrowLeft />}
           variant="quiet"
           onClick={() =>
-            void navigate({ to: "/dashboard/$id", params: { id: forDashboard }, search: {} })
+            void navigate({
+              to: dashboardPath(forDashboard),
+              params: { id: forDashboard },
+              search: {},
+            })
           }
         />
       ) : null}
@@ -1060,12 +1101,20 @@ export function QuestionEditor({
           entries={moreEntries}
         />
       ) : null}
+      {owned && !native ? (
+        // A drill or other data makes it read as another question: which of the dashboard's
+        // Apply changes is said beside it. The SQL page has its name as its heading.
+        <span className="question-page__changes" id={changesId}>
+          {t("Changes “{name}”", { name: owned.name })}
+        </span>
+      ) : null}
       {question === null ? (
         canQuery && ready ? (
           <Button
             // On a SQL query, Run is the filled button: saving comes after.
             variant={native ? "secondary" : "primary"}
             disabled={broken}
+            aria-describedby={owned && !native ? changesId : undefined}
             onClick={() => setDialog(forDashboard ? "dashboard" : "save")}
           >
             {forDashboard ? (owned ? t("Apply to dashboard") : t("Add to dashboard")) : t("Save")}
@@ -1088,22 +1137,10 @@ export function QuestionEditor({
               disabled={broken}
               loading={saveChanges.isPending}
               onClick={() =>
-                saveChanges.mutate(
-                  { draft: present, revision: present.revision ?? question.revision },
-                  {
-                    onError: (error, sent) => {
-                      if (isNoviError(error) && error.code === "conflict") {
-                        void askAboutSave(sent.draft, error);
-                        return;
-                      }
-                      toast({
-                        title: t("Novi could not save your changes"),
-                        description: saveFailure(error),
-                        tone: "error",
-                      });
-                    },
-                  },
-                )
+                saveChanges.mutate({
+                  draft: present,
+                  revision: present.revision ?? question.revision,
+                })
               }
             >
               {t("Save changes")}
@@ -1222,13 +1259,13 @@ export function QuestionEditor({
         {question === null && native ? (
           <header className="question-page__header">
             <div className="question-page__titles">
-              <h1 className="question-title">{newName}</h1>
+              <h1 className="question-title">{owned?.name ?? newName}</h1>
             </div>
             <div className="question-page__actions">{actions}</div>
           </header>
         ) : question === null ? (
           <header className="question-page__header">
-            <h1 className="visually-hidden">{t("New question")}</h1>
+            <h1 className="visually-hidden">{owned?.name ?? t("New question")}</h1>
             {sentenceView}
             <div className="question-page__actions">{actions}</div>
           </header>
@@ -1388,11 +1425,36 @@ export function QuestionEditor({
           }}
         />
       ) : null}
+      {copying ? (
+        <SaveDialog
+          open
+          onOpenChange={(open) => (open ? undefined : setCopying(null))}
+          draft={copying.draft}
+          suggestedName={t("{name} (copy)", { name: copying.question.name })}
+          // Beside the one copied, or in the person's own items where they may not add to that.
+          collectionId={copying.question.actions.edit ? copying.question.collectionId : null}
+          title={t("Copy “{name}”", { name: copying.question.name })}
+          copyOf={copying.question}
+          onSaved={(created) => {
+            toast({ tone: "success", title: t("Created “{name}”", { name: created.name }) });
+            void navigate({
+              to: "/question/$id",
+              params: { id: created.id },
+              search: { q: undefined },
+            });
+          }}
+        />
+      ) : null}
       {forDashboard && ready ? (
         <DashboardQuestionDialog
           open={dialog === "dashboard"}
           onOpenChange={(open) => setDialog(open ? "dashboard" : null)}
           title={owned ? t("Apply to dashboard") : t("Add to dashboard")}
+          note={
+            owned && dialog === "dashboard"
+              ? lostWords(keep, forDashboard, { id: owned.id, query }, metadata)
+              : undefined
+          }
           confirm={owned ? t("Apply") : t("Add")}
           initial={owned ?? { name: suggestedName, description: null }}
           onConfirm={(named) => {
@@ -1416,9 +1478,9 @@ export function QuestionEditor({
             }
             setDialog(null);
             void navigate({
-              to: "/dashboard/$id",
+              to: dashboardPath(forDashboard),
               params: { id: forDashboard },
-              search: { [PAGE_KEYS.add]: id },
+              search: { [PAGE_KEYS.built]: id },
               ignoreBlocker: true,
             });
           }}
@@ -1454,6 +1516,7 @@ export function QuestionEditor({
                         visualization: present.visualization,
                       }),
                       dashboard: forDashboard,
+                      owned: owned?.id,
                       collection: startedIn,
                     },
                   });
@@ -1549,20 +1612,11 @@ export function QuestionEditor({
       {conflict?.at === "page" ? (
         <ConflictDialog key={conflict.id} open {...choiceOf(conflict)} />
       ) : null}
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to “{name}” will be lost.", {
-          name: question?.name ?? name,
-        })}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saveChanges.isSent}
+        unsaved={changed}
+        lost={t("Your changes to “{name}” will be lost.", { name: question?.name ?? name })}
       />
     </Page>
   );
@@ -1577,6 +1631,29 @@ export function UnkeptLine() {
     <p className="question-page__line" role="status">
       {t("This browser is not keeping your changes. Save before you close or reload this tab.")}
     </p>
+  );
+}
+
+/**
+ * Applied to its dashboard, a question keeps the filters that still fit it
+ * (`filtersLost`): the others are named, for whoever is about to apply it.
+ */
+function lostWords(
+  keep: KeptWork,
+  dashboardId: string,
+  question: Pick<OwnedQuestion, "id" | "query">,
+  metadata: QuestionMetadata | undefined,
+): string | undefined {
+  const kept = peekStashedEdit(keep, dashboardId);
+  const lost = kept ? filtersLost(kept.draft, question, metadata) : [];
+  if (lost.length === 0) return undefined;
+  return t(
+    "{filters} will stop filtering this question: the variable or column is gone, or is of another type.",
+    {
+      filters: new Intl.ListFormat(locale(), { type: "conjunction" }).format(
+        lost.map(({ name }) => t("“{name}”", { name })),
+      ),
+    },
   );
 }
 

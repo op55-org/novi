@@ -14,6 +14,8 @@ export interface PanelContext {
   resources?: VizResources;
   settingHelp?: PanelState["settingHelp"];
   result: ResultSet;
+  /** Includes output positions from the full result for repeated headings. */
+  labels: ReadonlyMap<string, string>;
   /** The result's statistics: what a picker offers may depend on its values. */
   stats: ResultStats;
   /** The visualization's panel: what its pickers offer depends on one another (`offeredColumns`). */

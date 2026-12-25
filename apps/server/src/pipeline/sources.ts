@@ -12,7 +12,6 @@ import {
 import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import { MAX_DEPTH } from "../db/question-reads.ts";
-import { knownColumns } from "../db/result-columns.ts";
 import { dataSources } from "../db/schema.ts";
 import { inspectAccess, lowestLevel } from "./authorize.ts";
 import type {
@@ -22,6 +21,7 @@ import type {
   SourceTableRef,
   TableScope,
 } from "./metadata.ts";
+import { availableColumns, builderConflict } from "./native-names.ts";
 import type { QueryScope } from "./scope.ts";
 
 /**
@@ -362,16 +362,26 @@ async function resolveNode(
       row,
       combined: false,
       resolved: null,
-      columns: knownColumns(row.resultColumns),
+      columns: availableColumns(row),
       reads: { tables: [], questions: [], bound: true },
     };
   }
   const resolved = await metadata.resolve(query, columns, "all", options, others);
+  const outputs = outputColumns(resolved);
+  const conflict = builderConflict(row, outputs);
+  // Authorize all the underlying reads before reporting the invalid name.
+  if (conflict)
+    resolved.diagnostics.push({
+      severity: "error",
+      path: "stages",
+      code: "invalid-name",
+      message: conflict,
+    });
   return {
     row,
     combined: isCombined({ datasourceId: query.datasourceId, root: resolved, questions: planned }),
     resolved,
-    columns: outputColumns(resolved),
+    columns: conflict ? [] : outputs,
     reads: readsOf(resolved, query.datasourceId),
   };
 }

@@ -1,6 +1,7 @@
 import type { Json, TimeUnit, ZonedParts } from "@novi/core";
 import { isDateOnly, parseTime, readsTwice, startOf, zonedParts, zoneOffset } from "@novi/core";
 import { arity } from "./functions/registry.ts";
+import { columnHint, generatedName, missingLabel } from "./names.ts";
 import type { ResolvedCall, ResolvedExpr, ScopeColumn } from "./resolved.ts";
 
 /**
@@ -13,6 +14,7 @@ export const PLACEHOLDER = "…";
 
 /** `created_at` as "Created at". */
 export function humanize(name: string): string {
+  if (generatedName(name)) return columnHint(name) ?? "Column";
   const words = name
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[_\-.]+/g, " ")
@@ -23,8 +25,62 @@ export function humanize(name: string): string {
 }
 
 /** "Product → Category" for a column reached through a join or a foreign key. */
-export function columnLabel(column: Pick<ScopeColumn, "displayName" | "prefix">): string {
-  return column.prefix ? `${column.prefix} → ${column.displayName}` : column.displayName;
+export function columnLabel(
+  column: Pick<ScopeColumn, "displayName" | "prefix" | "choiceLabel">,
+): string {
+  const label = column.choiceLabel ?? column.displayName;
+  return column.prefix ? `${column.prefix} → ${label}` : label;
+}
+
+function ordinal(position: number): string {
+  const end = position % 100;
+  const suffix = end >= 11 && end <= 13 ? "th" : (["th", "st", "nd", "rd"][position % 10] ?? "th");
+  return `${position}${suffix}`;
+}
+
+/** Distinguish matching headings by position in the complete source,
+ * before a picker filters its choices or a preview sorts its list. */
+export function choiceLabels(
+  columns: readonly { name: string; displayName: string }[],
+): ReadonlyMap<string, string> {
+  const labels = new Map<string, string>();
+  const taken = new Set<string>();
+  const repeats = new Set<string>();
+  for (const { name, displayName } of columns) {
+    labels.set(name, displayName);
+    if (taken.has(displayName)) repeats.add(displayName);
+    taken.add(displayName);
+  }
+  if (!repeats.size) return labels;
+  for (const [index, column] of columns.entries()) {
+    if (!repeats.has(column.displayName)) continue;
+    const base = `${column.displayName}, ${ordinal(index + 1)}`;
+    let label = base;
+    for (let n = 2; taken.has(label); n++) label = `${base} (${n})`;
+    taken.add(label);
+    labels.set(column.name, label);
+  }
+  return labels;
+}
+
+/** Preserve the headings used for files and for matching a missing column. */
+export function distinguishChoices(columns: ScopeColumn[]): void {
+  const labels = choiceLabels(columns);
+  for (const column of columns) {
+    const label = labels.get(column.name);
+    if (label !== undefined && label !== column.displayName) column.choiceLabel = label;
+  }
+}
+
+/** Offer a single matching label without changing the saved reference. */
+export function missingChoice(name: string, columns: Iterable<ScopeColumn>): string {
+  const hint = columnHint(name);
+  if (!hint) return "A column is missing. Choose a column again.";
+  for (const column of columns) {
+    if (column.displayName === hint && !column.choiceLabel)
+      return `“${hint}” is missing. Choose the current “${columnLabel(column)}” if it is the column you meant.`;
+  }
+  return `“${hint}” is missing. Choose a replacement.`;
 }
 
 /** "Product" for a foreign key named "Product ID". */
@@ -332,7 +388,7 @@ export function exprText(expr: ResolvedExpr, options: TextOptions = { quote: tru
     case "attribute":
       return `the user's ${humanize(expr.name).toLowerCase()}`;
     case "invalid":
-      return invalidText(expr.expr);
+      return expr.displayName ?? invalidText(expr.expr);
     case "call":
       return callText(expr, options);
   }
@@ -356,7 +412,8 @@ function callText(call: ResolvedCall, options: TextOptions): string {
 }
 
 function invalidText(expr: { type: string; name?: string; fn?: string }): string {
-  if (typeof expr.name === "string") return humanize(expr.name);
+  if (typeof expr.name === "string")
+    return generatedName(expr.name) ? missingLabel(expr.name) : humanize(expr.name);
   if (typeof expr.fn === "string") return expr.fn;
   return "?";
 }

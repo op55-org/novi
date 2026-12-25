@@ -1,6 +1,7 @@
 import type { ResultSet } from "@novi/core";
 import {
   type PivotDrawing,
+  PivotHeadingMismatch,
   pivotAggregates,
   ReadingPivotModel,
   type ReadingState,
@@ -55,7 +56,24 @@ export function pivotSession(
   );
   const views: (() => () => void)[] = [];
   let hide: (() => void) | undefined;
-  return {
+  // What becomes of each reading is told here, once for the card and its expanded view.
+  const axes = JSON.stringify([reads.key, shape]);
+  let drew: string | undefined;
+  let telling: ReturnType<typeof setTimeout> | undefined;
+  const tell = () => {
+    if (model.status.error instanceof PivotHeadingMismatch)
+      latest.current.view?.lost(axes, result.runId);
+    if (telling !== undefined || drew === result.runId) return;
+    // The grid asks for its next block after its listeners hear of this one.
+    telling = setTimeout(() => {
+      telling = undefined;
+      const { total, loading, starting, error } = model.status;
+      if (!session.users || total === null || loading > 0 || starting || error) return;
+      drew = result.runId;
+      latest.current.view?.drew(axes, result.runId);
+    });
+  };
+  const session = {
     settings,
     latest,
     source,
@@ -88,4 +106,6 @@ export function pivotSession(
       };
     },
   };
+  model.subscribe(tell);
+  return session;
 }

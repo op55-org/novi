@@ -1,6 +1,4 @@
 import type { BaseType, TemporalStorage } from "@novi/core";
-import { SQLITE_FUNCTIONS } from "@novi/core/engine";
-import type { DriverValue } from "../../types.ts";
 
 /**
  * The base type of a SQLite column from its declared type. Dates, times,
@@ -26,26 +24,4 @@ export function sqliteColumnType(declared: string | null | undefined): {
   if (type.includes("BLOB")) return { baseType: "binary", temporalStorage: null };
   if (/REAL|FLOA|DOUB/.test(type)) return { baseType: "float", temporalStorage: null };
   return { baseType: "decimal", temporalStorage: null };
-}
-
-/**
- * The base type of an expression column, which SQLite gives no type, from
- * the values in the first rows: integers, numbers, text, or bytes when all
- * agree; `unknown` when they are mixed or all missing.
- */
-export function inferredType(values: readonly DriverValue[]): BaseType {
-  let type: BaseType | null = null;
-  for (const value of values) {
-    if (value === null) continue;
-    const own = SQLITE_FUNCTIONS.valueType(value);
-    if (type === null) type = own;
-    else if (type !== own) {
-      if ((type === "integer" && own === "float") || (type === "float" && own === "integer")) {
-        type = "float";
-      } else {
-        return "unknown";
-      }
-    }
-  }
-  return type ?? "unknown";
 }

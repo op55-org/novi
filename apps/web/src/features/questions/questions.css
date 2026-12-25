@@ -73,6 +73,13 @@
   margin-left: auto;
 }
 
+/* Which of a dashboard's own questions Apply changes, beside it. */
+.question-page__changes {
+  min-width: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
 /* What the page says of itself: work held in memory alone, a question that could not be read
    again. A line at the end of the actions, under the save buttons. */
 .question-page__line {

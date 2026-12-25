@@ -427,6 +427,9 @@ export type Query = z.infer<typeof querySchema>;
 // Dashboard parameters
 // ---------------------------------------------------------------------------
 
+/** The most choices a filter's own list holds. */
+export const PARAMETER_LIST_LIMIT = 1000;
+
 /**
  * A value people choose on a dashboard: a filter in its bar. It is wired to
  * each card through a target.
@@ -441,7 +444,7 @@ export const parameterSchema = z.strictObject({
     .regex(/^[a-z0-9_-]+$/)
     .max(64),
   type: parameterTypeSchema,
-  /** `equals` (or `between` for a date range) when absent. */
+  /** `equals` (or `between` for a date range) when absent; which its type takes: `PARAMETER_COMPARISONS`. */
   operator: parameterOperatorSchema.optional(),
   multiple: z.boolean().optional(),
   required: z.boolean().optional(),
@@ -464,7 +467,7 @@ export const parameterSchema = z.strictObject({
               label: z.string().optional(),
             }),
           )
-          .max(1000),
+          .max(PARAMETER_LIST_LIMIT),
       }),
     ])
     .optional(),
@@ -528,6 +531,17 @@ export const parameterTargetSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("tag"), name: z.string().min(1).max(64) }),
 ]);
 export type ParameterTarget = z.infer<typeof parameterTargetSchema>;
+
+/** A target as one string: the same for the same tag, or the same column at the same step. */
+export function targetKey(target: ParameterTarget): string {
+  if (target.type === "tag") return JSON.stringify(["tag", target.name]);
+  const column = target.column;
+  return JSON.stringify(
+    column.type === "custom"
+      ? ["custom", target.stage, column.name]
+      : ["column", target.stage, column.name, column.join ?? null, column.via ?? null],
+  );
+}
 
 /** "order_status" as a person reads it: "Order status". */
 export function humanName(name: string): string {

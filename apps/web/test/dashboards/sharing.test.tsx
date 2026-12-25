@@ -220,7 +220,7 @@ describe("sharing a dashboard", () => {
     api.board = { ...api.board, revision: 2 };
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     expect(
-      await within(dialog).findByText("Someone changed this dashboard since you opened it."),
+      await within(dialog).findByText(/^Someone saved this dashboard since you opened it\./),
     ).toBeTruthy();
     expect(api.board.collectionId).toBe(MINE);
   });
