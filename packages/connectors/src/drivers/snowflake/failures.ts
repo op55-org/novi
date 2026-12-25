@@ -172,11 +172,22 @@ const TROUBLES: readonly { trouble: Trouble; codes: readonly string[]; words: Re
 ];
 
 /** A code decides before any words do: words may be quoted from the statement. */
-const troubleOf = (answer: Status): Trouble | undefined =>
+const troubleOf = (answer: Pick<Status, "code" | "message">): Trouble | undefined =>
   (
     TROUBLES.find((each) => answer.code !== null && each.codes.includes(answer.code)) ??
     TROUBLES.find((each) => each.words.test(answer.message.slice(0, 300)))
   )?.trouble;
+
+/** Whether a statement of Novi's own failed because the role may not see what it names. */
+export function notPermitted(error: unknown): boolean {
+  if (!(error instanceof NoviError) || error.code !== "query-failed") return false;
+  const { databaseCode: code, databaseMessage: message } = error.details ?? {};
+  const trouble = troubleOf({
+    code: typeof code === "string" ? code : null,
+    message: typeof message === "string" ? message : "",
+  });
+  return trouble === "not-allowed" || trouble === "missing";
+}
 
 /** Whether a code is one Novi has words for. */
 export const isTrouble = (code: string): boolean =>

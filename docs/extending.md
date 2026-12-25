@@ -1620,8 +1620,8 @@ answers:
 | How is a large result sent? | In partitions of one JSON document each, all but the first compressed | Read by a scanner that keeps one row at a time (`answer.ts`), up to the run's own limit of rows |
 | Can an answer of status 200 be wrong? | It names the statement, a code, and the rows of each partition | All three are checked, and nothing may be given twice or follow the end (`result.ts`): a mismatch is a refusal, not a result |
 | What does a name without quotes mean? | The name in capitals | `identifierCase: "upper"`, so completion and `{{table}}` write quotes where a name needs them |
-| Are names compared alike everywhere? | The API's `role`, `warehouse`, and `database` are case-sensitive, where `USE` is not | The form lists them; the connection test says how they are written |
-| Can a setting change what quotes mean? | `QUOTED_IDENTIFIERS_IGNORE_CASE` | Seen in the connection test by a column's own name, and refused |
+| Are names compared alike everywhere? | The API's `role`, `warehouse`, and `database` are case-sensitive, where `USE` is not | The form lists them; a connection is refused until its session is seen to have the ones it names |
+| Can a setting change what quotes mean? | `QUOTED_IDENTIFIERS_IGNORE_CASE` | Seen by a column's own name before a connection is used, and refused |
 | Does the role bound all a statement can read? | Not the results of the user's own earlier statements, kept for 24 hours (`RESULT_SCAN`) | A user for each reach, documented; a statement naming it is refused as a first lock |
 | Do strings end where others' do? | A backslash escapes; `$$…$$` has no tag, so `$a$ … $a$` is no string | Declared; a tagged dollar quote and `//` are refused, since Novi and Snowflake could read them differently |
 | Can one statement hold another that writes? | `->>` pipes one into the next; `WITH … AS PROCEDURE … CALL` | Both refused |
@@ -1633,6 +1633,8 @@ answers:
 | Does a collation change answers? | A column may have one that sets aside case, accents, or blanks; many text functions then refuse it; and the catalog does not say which have one (`COLLATION_NAME` is "not applicable") | Every text column is read through `COLLATE(column, '')` (`storedRead`), so no row policy lets through a value it does not name |
 | Are keys enforced? | In hybrid tables only | `primaryKey` there, `declaredPrimaryKey` elsewhere |
 | Does listing tables cost anything? | `INFORMATION_SCHEMA` needs a running warehouse and refuses unselective queries; `SHOW` needs none, and stops at 10,000 rows without a word | Views by schema and page; `SHOW` for keys, left out where it may have stopped; the cost documented |
+| How is a listing known to be whole? | An answer may say it holds only part (`391908`) | Refused, as is a page that does not follow the last: what a sync does not see it takes to be gone |
+| What is a foreign key of several columns? | A row for each column, numbered within the key | No link: one of its columns alone joins rows the key keeps apart |
 | What does a warehouse bill? | Time, a minute at least | `billsByRead: false`; the bounds are the warehouse's own, documented |
 
 An engine whose SQL cannot write (InfluxDB's query API) loads the tests'

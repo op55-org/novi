@@ -1019,8 +1019,11 @@ ALTER USER NOVI ADD KEY PAIR NOVI_KEY PUBLIC_KEY = 'MIIBIjANBgkqh...';
   so keep the server's clock right.
 - To change the key, add the new one to the user, paste it into the form,
   then remove the old one.
-- The user must not have `QUOTED_IDENTIFIERS_IGNORE_CASE` on. The
-  connection test says so if it does.
+- The user must not have `QUOTED_IDENTIFIERS_IGNORE_CASE` on: `"id"` and
+  `"ID"` would be one column. Novi asks Snowflake which role, warehouse,
+  and database a statement runs with, and how it reads quoted names,
+  before it uses a connection and every ten minutes after, and runs
+  nothing where the answer is not what the settings say.
 
 **Reaching Snowflake.** Novi's server connects to
 `<account identifier>.snowflakecomputing.com` on port 443, with
@@ -1039,7 +1042,7 @@ statement reads.
 | A question, a dashboard, a refresh | The warehouse runs until it has been idle for `AUTO_SUSPEND` seconds. |
 | A sync of the data model | The same: Snowflake answers its `INFORMATION_SCHEMA` only with a warehouse running. Two statements for each hundred tables and one for the schemas. |
 | Profiling | Reads every table it may. Turn it off for the data source to avoid it. |
-| Testing the connection, a table's keys, the names a form offers | No warehouse. |
+| Testing the connection, the check of its session, a table's keys, the names a form offers | No warehouse. |
 
 Bound it with a small warehouse of Novi's own, a short `AUTO_SUSPEND`, and
 a resource monitor that stops it:
@@ -1072,9 +1075,15 @@ shown as its JSON. A missing value inside an array is written
 length.
 
 **Keys.** Snowflake enforces the primary and foreign keys of hybrid
-tables only. Those of other tables are shown as declared. A schema with
-10,000 columns or more in its keys is listed without them, since
+tables only. Those of other tables are shown as declared. A foreign key
+of several columns is not offered as a link: matched by one of its
+columns, a row would meet every row that differs in the others. A schema
+with 10,000 columns or more in its keys is listed without them, since
 Snowflake shows no more and does not say which it left out.
+
+**A sync takes the whole list of tables or none of it.** An answer that
+holds only part of the catalog, or whose pages do not follow one another,
+fails the sync, and the tables Novi knew stay as they were.
 
 **Finding Novi's statements.** Each runs with its query tag set to
 `novi-run-<run id>`: `QUERY_TAG` in the query history. Novi's own

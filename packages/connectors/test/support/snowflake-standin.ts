@@ -113,6 +113,14 @@ export interface StandInOptions {
   fault?: (arrived: Arrived) => Fault | undefined | Promise<Fault | undefined>;
   /** Changes an answer's text before it is sent, for answers the API would not give; rows come in pieces. */
   rewrite?: (text: string, arrived: Arrived) => string;
+  /** What a session says of itself other than what its statement was sent with. */
+  session?: Partial<Record<"role" | "warehouse" | "database", Cell>>;
+  /**
+   * Answers the question of what a session is (`CURRENT_ROLE()`, …) apart
+   * from the rest: neither it nor its requests are in `requests` and
+   * `statements`, or given to `fault` and `rewrite`.
+   */
+  sessionsApart?: boolean;
   /** Sends every row a statement has, past the `rows_per_resultset` it was sent with. */
   ignoresRowLimit?: boolean;
   /** Milliseconds since the epoch, by the service's clock. */
@@ -214,6 +222,14 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
   const now = options.now ?? Date.now;
   const requests: Arrived[] = [];
   const statements: Held[] = [];
+  /** Statements that ask what the session is, where they are kept apart. */
+  const sessions: Held[] = [];
+  const asksSession = (statement: string) => /\bCURRENT_VERSION\(\)/.test(statement);
+  /** Whether a request is about one of those. */
+  const isApart = ({ path, body }: Arrived): boolean =>
+    options.sessionsApart === true &&
+    (asksSession(body) || sessions.some((each) => path.includes(each.handle)));
+  const everyHeld = () => [...statements, ...sessions];
   const sockets = new Map<Socket, number>();
   let connections = 0;
 
@@ -324,14 +340,20 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
         },
       };
     }
-    if (/\bCURRENT_VERSION\(\)/.test(submitted.statement)) {
-      const may = (given: string | undefined, all: readonly string[] | undefined) =>
-        given !== undefined && (all === undefined || all.includes(given)) ? given : null;
+    if (asksSession(submitted.statement)) {
+      const may = (given: string | undefined, allowed: readonly string[] | undefined) =>
+        given !== undefined && (allowed === undefined || allowed.includes(given)) ? given : null;
+      const session: Record<string, Cell> = {
+        version: "9.40.1",
+        role: submitted.role ?? "PUBLIC",
+        warehouse: may(submitted.warehouse, warehouses),
+        database: may(submitted.database, databases),
+        ...options.session,
+      };
+      const names = [...submitted.statement.matchAll(/CURRENT_(\w+)\(\) AS "(\w+)"/g)];
       return {
-        columns: ["version", "warehouse", "database"].map((name) => ({ name, type: "TEXT" })),
-        rows: [
-          ["9.40.1", may(submitted.warehouse, warehouses), may(submitted.database, databases)],
-        ],
+        columns: names.map((match) => ({ name: match[2] ?? "", type: "TEXT" })),
+        rows: [names.map((match) => session[(match[1] ?? "").toLowerCase()] ?? null)],
       };
     }
     return (
@@ -373,7 +395,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
     if (arrived.query.get("async") !== "true") {
       throw new Error("The stand-in answers statements submitted with async=true only.");
     }
-    const again = statements.find((each) => each.requestId === requestId);
+    const again = everyHeld().find((each) => each.requestId === requestId);
     if (again !== undefined && arrived.query.get("retry") === "true") return running(again);
     const submitted = submittedOf(arrived.body);
     const scripted = scriptedFor(submitted);
@@ -387,7 +409,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
       state: "running",
       timers: [],
     };
-    statements.push(held);
+    (isApart(arrived) ? sessions : statements).push(held);
     const end = (state: State, after: number) => {
       if (!Number.isFinite(after)) return;
       const timer = setTimeout(() => {
@@ -404,7 +426,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
   };
 
   const heldOf = (handle: string): Held => {
-    const held = statements.find((each) => each.handle === handle);
+    const held = everyHeld().find((each) => each.handle === handle);
     if (held !== undefined) return held;
     throw new Refused(422, "000709", `Statement ${handle} not found`, {
       sqlState: "02000",
@@ -484,7 +506,8 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
     out.on("error", () => undefined);
     const write = async (text: string) => {
       if (out.destroyed || response.destroyed) return false;
-      const rewritten = options.rewrite === undefined ? text : options.rewrite(text, arrived);
+      const { rewrite } = options;
+      const rewritten = rewrite === undefined || isApart(arrived) ? text : rewrite(text, arrived);
       if (out.write(rewritten)) return true;
       await new Promise<void>((resolve) => {
         const go = () => {
@@ -539,7 +562,8 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
   const answer = async (arrived: Arrived, response: ServerResponse): Promise<void> => {
     const send = (status: number, body: unknown, headers: Record<string, string> = {}) => {
       const given = typeof body === "string" ? body : JSON.stringify(body ?? {});
-      const text = options.rewrite === undefined ? given : options.rewrite(given, arrived);
+      const { rewrite } = options;
+      const text = rewrite === undefined || isApart(arrived) ? given : rewrite(given, arrived);
       response.writeHead(status, {
         "Content-Type": "application/json",
         "Content-Length": Buffer.byteLength(text),
@@ -547,7 +571,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
       });
       response.end(text);
     };
-    const fault = await options.fault?.(arrived);
+    const fault = isApart(arrived) ? undefined : await options.fault?.(arrived);
     if (fault === "hold") return;
     if (fault === "reset") {
       response.socket?.resetAndDestroy();
@@ -609,7 +633,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
         body: Buffer.concat(pieces).toString("utf8"),
         connection: sockets.get(request.socket) ?? 0,
       };
-      requests.push(arrived);
+      if (!isApart(arrived)) requests.push(arrived);
       answer(arrived, response).catch((error: unknown) => {
         // A mistake of the test's: said where the driver's error will show it.
         const message = error instanceof Error ? error.message : String(error);
@@ -641,7 +665,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
     connections: () => sockets.size,
     close: () =>
       new Promise((resolve) => {
-        for (const held of statements) for (const timer of held.timers) clearTimeout(timer);
+        for (const held of everyHeld()) for (const timer of held.timers) clearTimeout(timer);
         for (const socket of sockets.keys()) socket.destroy();
         server.close(() => resolve());
       }),

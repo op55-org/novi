@@ -1,10 +1,11 @@
-import { NoviError } from "@novi/core";
+import { unavailable } from "../../errors.ts";
 import type {
   IntrospectedColumn,
   IntrospectedTable,
   IntrospectOptions,
   SqlParam,
 } from "../../types.ts";
+import { notPermitted } from "./failures.ts";
 import { catalogTypeName, snowflakeBaseType, snowflakeTemporalStorage } from "./types.ts";
 
 /**
@@ -15,12 +16,23 @@ import { catalogTypeName, snowflakeBaseType, snowflakeTemporalStorage } from "./
  * query whose filters are not selective enough: each reads one schema, and a
  * page of its tables. The `SHOW` commands run without a warehouse, once for
  * each schema.
+ *
+ * What is listed replaces what Novi knew, and what is not listed is taken to
+ * be gone. So a listing is whole or it fails: `Ask` gives every row or
+ * rejects, and a page that does not go on from the one before is refused.
  */
 
 /** A row of Novi's own statements: values by column name, as the API writes them. */
 export type CatalogRow = Readonly<Record<string, string | null>>;
-/** Runs one statement of Novi's own and gives all its rows. */
-export type Ask = (text: string, params?: readonly SqlParam[]) => Promise<CatalogRow[]>;
+/**
+ * Runs one statement of Novi's own and gives all its rows, each with a value
+ * for every one of `columns`; rejects where it cannot.
+ */
+export type Ask = (
+  text: string,
+  params: readonly SqlParam[],
+  columns: readonly string[],
+) => Promise<CatalogRow[]>;
 
 const PAGE_SIZE = 100;
 /** `SHOW` gives at most this many rows, and says nothing of those it leaves out. */
@@ -50,6 +62,30 @@ WHERE TABLE_SCHEMA = CAST(? AS VARCHAR)
   AND TABLE_NAME >= CAST(? AS VARCHAR) AND TABLE_NAME <= CAST(? AS VARCHAR)
 ORDER BY TABLE_NAME, ORDINAL_POSITION`;
 
+/** The names a statement gives its columns (`… AS "name"`), as its answer has to. */
+const namesOf = (statement: string): string[] =>
+  [...statement.matchAll(/ AS "([a-z]+)"/g)].map((match) => match[1] ?? "");
+const SCHEMA_NAMES = namesOf(SCHEMAS);
+const TABLE_NAMES = namesOf(TABLES);
+const COLUMN_NAMES = namesOf(COLUMNS);
+
+/** The refusal of a listing Snowflake did not give as it documents: none of it is used. */
+const notWhole = (): Error =>
+  unavailable(
+    "Snowflake's catalog did not list its tables one after another, so Novi used none of the list. Sync again; if it happens again, report it.",
+  );
+
+/** Text as Snowflake orders it: by its UTF-8 bytes. */
+const comesAfter = (one: string, other: string): boolean =>
+  Buffer.compare(Buffer.from(one), Buffer.from(other)) > 0;
+
+/** A name the catalog has to give. */
+function given(row: CatalogRow, column: string): string {
+  const name = row[column];
+  if (typeof name !== "string" || name === "") throw notWhole();
+  return name;
+}
+
 /** The keys a schema's tables declare, by table. */
 interface Keys {
   primary: Map<string, Set<string>>;
@@ -64,23 +100,32 @@ export async function* listTables(
 ): AsyncIterable<IntrospectedTable[]> {
   const { after } = options;
   const wanted = options.schemas === undefined ? null : new Set(options.schemas);
-  const schemas = (await ask(SCHEMAS, [after?.schema ?? ""]))
-    .map((row) => row.name ?? "")
-    .filter((name) => name !== "" && name !== INFORMATION_SCHEMA);
+  const schemas = (await ask(SCHEMAS, [after?.schema ?? ""], SCHEMA_NAMES))
+    .map((row) => given(row, "name"))
+    .filter((name) => name !== INFORMATION_SCHEMA);
+  schemas.forEach((name, index) => {
+    const before = schemas[index - 1];
+    if (before !== undefined && !comesAfter(name, before)) throw notWhole();
+  });
   for (const schema of schemas) {
     if (wanted !== null && !wanted.has(schema)) continue;
     let last = schema === after?.schema ? after.name : "";
     let keys: Keys | null = null;
     for (;;) {
-      const listed = await ask(TABLES, [schema, last]);
-      const first = listed[0]?.name;
-      const end = listed[listed.length - 1]?.name;
-      if (typeof first !== "string" || typeof end !== "string") break;
-      const columns = await ask(COLUMNS, [schema, first, end]);
+      const listed = await ask(TABLES, [schema, last], TABLE_NAMES);
+      const [first] = listed;
+      if (first === undefined) break;
+      // Each comes after the one before, those of the last page included: the columns of a page
+      // are asked for by its first and last names, and the next page by the last.
+      for (const row of listed) {
+        const name = given(row, "name");
+        if (!comesAfter(name, last)) throw notWhole();
+        last = name;
+      }
+      const columns = await ask(COLUMNS, [schema, given(first, "name"), last], COLUMN_NAMES);
       keys ??= await declaredKeys(ask, database, schema);
       yield pageOf(schema, listed, columns, keys);
       if (listed.length < PAGE_SIZE) break;
-      last = end;
     }
   }
 }
@@ -93,13 +138,13 @@ function pageOf(
 ): IntrospectedTable[] {
   const byTable = new Map<string, CatalogRow[]>();
   for (const column of columns) {
-    const table = column.table ?? "";
+    const table = given(column, "table");
     const own = byTable.get(table);
     if (own === undefined) byTable.set(table, [column]);
     else own.push(column);
   }
   return listed.map((row) => {
-    const name = row.name ?? "";
+    const name = given(row, "name");
     // Hybrid tables enforce the keys they declare; no other kind does.
     const enforced = row.hybrid === "YES";
     const primary = keys.primary.get(name);
@@ -157,7 +202,7 @@ function columnOf(
     fraction: row.fraction ?? null,
   });
   return {
-    name: row.name ?? "",
+    name: given(row, "name"),
     databaseType,
     baseType: snowflakeBaseType(databaseType),
     temporalStorage: snowflakeTemporalStorage(databaseType),
@@ -194,39 +239,59 @@ export function clusteredBy(key: string | null, columns: ReadonlySet<string>): s
  * The keys the tables of `schema` declare. A schema with more than
  * `SHOWN_ROWS` columns in its keys is listed without them: which were left
  * out is not said, and a table must not be shown with part of its key. What
- * the role may not ask for is left out too. The columns `SHOW IMPORTED
- * KEYS` gives have no page of their own in the documentation: a row without
- * them names no key.
+ * the role may not ask for is left out too.
  */
 async function declaredKeys(ask: Ask, database: string, schema: string): Promise<Keys> {
-  const shown = async (what: "PRIMARY" | "IMPORTED"): Promise<CatalogRow[]> => {
+  const shown = async (
+    what: "PRIMARY" | "IMPORTED",
+    columns: readonly string[],
+  ): Promise<CatalogRow[]> => {
     try {
-      const rows = await ask(`SHOW ${what} KEYS IN SCHEMA ${quotedName(schema)}`);
+      const rows = await ask(`SHOW ${what} KEYS IN SCHEMA ${quotedName(schema)}`, [], columns);
       return rows.length < SHOWN_ROWS ? rows : [];
     } catch (error) {
-      // Refused: the tables are listed all the same. Anything else ends the listing.
-      if (error instanceof NoviError && error.code === "query-failed") return [];
+      // The tables are listed all the same. Anything but a refusal ends the listing.
+      if (notPermitted(error)) return [];
       throw error;
     }
   };
-  const keys: Keys = { primary: new Map(), foreign: new Map() };
-  for (const row of await shown("PRIMARY")) {
-    const { table_name: table, column_name: column } = row;
-    if (!table || !column) continue;
-    const columns = keys.primary.get(table);
-    if (columns === undefined) keys.primary.set(table, new Set([column]));
-    else columns.add(column);
+  const primary: Keys["primary"] = new Map();
+  for (const row of await shown("PRIMARY", ["table_name", "column_name"])) {
+    const table = given(row, "table_name");
+    const own = primary.get(table) ?? new Set();
+    primary.set(table, own.add(given(row, "column_name")));
   }
-  for (const row of await shown("IMPORTED")) {
+  return { primary, foreign: links(await shown("IMPORTED", []), database) };
+}
+
+/**
+ * The foreign keys among the rows of `SHOW IMPORTED KEYS`, one for each
+ * column of each, by table. A key of several columns is none of these: a
+ * link holds one column, and one column of such a key matches the rows of
+ * every other value of the rest. The columns of these rows have no page of
+ * their own in the documentation, so a row that does not say which key it is
+ * of, and that it is the key's first column, is no link either.
+ */
+function links(rows: readonly CatalogRow[], database: string): Keys["foreign"] {
+  const byKey = new Map<string, CatalogRow[]>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.fk_table_name, row.fk_name]);
+    const own = byKey.get(key);
+    if (own === undefined) byKey.set(key, [row]);
+    else own.push(row);
+  }
+  const foreign: Keys["foreign"] = new Map();
+  for (const [row, ...more] of byKey.values()) {
+    if (row === undefined || more.length > 0 || !row.fk_name || row.key_sequence !== "1") continue;
     const { fk_table_name: table, fk_column_name: column } = row;
-    const { pk_schema_name: toSchema, pk_table_name: toTable, pk_column_name: toColumn } = row;
-    if (!table || !column || !toSchema || !toTable || !toColumn) continue;
+    const { pk_schema_name: schema, pk_table_name: to, pk_column_name: references } = row;
+    if (!table || !column || !schema || !to || !references) continue;
     // A table of another database is not one of this data source's.
-    if (row.pk_database_name !== undefined && row.pk_database_name !== database) continue;
-    const key = { column, schema: toSchema, table: toTable, references: toColumn };
-    const own = keys.foreign.get(table);
-    if (own === undefined) keys.foreign.set(table, [key]);
+    if (row.pk_database_name !== database) continue;
+    const key = { column, schema, table: to, references };
+    const own = foreign.get(table);
+    if (own === undefined) foreign.set(table, [key]);
     else own.push(key);
   }
-  return keys;
+  return foreign;
 }

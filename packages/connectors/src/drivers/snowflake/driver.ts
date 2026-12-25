@@ -37,6 +37,7 @@ import type {
   SqlParam,
   StopOutcome,
 } from "../../types.ts";
+import { unreadableAnswer } from "./answer.ts";
 import { Api, closed, hostOf } from "./api.ts";
 import { type CatalogRow, listTables, quotedName } from "./catalog.ts";
 import { Result } from "./result.ts";
@@ -57,10 +58,19 @@ import { resultTypeName, snowflakeBaseType, UnreadableValue, valueReader } from 
 const ROWS_PER_BATCH = 2000;
 /** The longest row of a statement of Novi's own (the catalog, the connection test). */
 const OWN_ROW_BYTES = 16 * 1024 * 1024;
+/** The most of all the rows of one, in characters: they are held together. */
+const OWN_ROWS_LENGTH = 64 * 1024 * 1024;
 /** Their time limit: a suspended warehouse has to start first. */
 const OWN_LIMIT_MS = 120_000;
 /** How long the names a form offers are waited for. */
 const CHOICES_LIMIT_MS = 8000;
+/** How long a session that was seen to be the one the settings name is taken to be so. */
+const SESSION_MS = 600_000;
+/** What a statement runs as. The names of its columns show how quoted names are read. */
+const SESSION = {
+  text: `SELECT CURRENT_VERSION() AS "version", CURRENT_ROLE() AS "role", CURRENT_WAREHOUSE() AS "warehouse", CURRENT_DATABASE() AS "database"`,
+  columns: ["version", "role", "warehouse", "database"],
+};
 /** How long closing waits for the requests that stop what still runs. */
 const CLOSING_MS = 5000;
 /** The size of a partition Snowflake makes a result of, in megabytes: its least. */
@@ -247,7 +257,8 @@ export function snowflakeDriver(options: SnowflakeOptions = {}): Driver {
       heldSecret(connection.mark);
       try {
         const needle = search.toLowerCase();
-        const names = (await connection.rows(text, [], { signal, limitMs: CHOICES_LIMIT_MS }))
+        const asked = { signal, limitMs: CHOICES_LIMIT_MS, anywhere: true } as const;
+        const names = (await connection.rows(text, [], ["name"], asked))
           .map((row) => row.name ?? "")
           .filter((name) => name !== "" && name.toLowerCase().includes(needle))
           .filter((name) => list !== "schemas" || name !== "INFORMATION_SCHEMA");
@@ -308,6 +319,8 @@ class SnowflakeConnection implements Connection {
    * memory.
    */
   readonly #slots: ResourcePool<symbol>;
+  /** The session as it was last seen, or is being asked for, and until when that holds (`#session`). */
+  #seen: { version: Promise<string>; until: number } | null = null;
   #closed = false;
 
   constructor(settings: Settings, context: ConnectContext, options: SnowflakeOptions) {
@@ -373,11 +386,17 @@ class SnowflakeConnection implements Connection {
     };
   }
 
-  /** Every row of a statement of Novi's own, by column name. */
+  /**
+   * Every row of a statement of Novi's own, by column name, each of
+   * `columns` among them. It runs once the session was seen to be the one
+   * the settings name, unless it may run in any (`anywhere`): the question
+   * of which it is, and what a form lists before there are settings.
+   */
   async rows(
     text: string,
-    params: readonly SqlParam[] = [],
-    options: { signal?: AbortSignal | undefined; limitMs?: number } = {},
+    params: readonly SqlParam[],
+    columns: readonly string[],
+    options: { signal?: AbortSignal | undefined; limitMs?: number; anywhere?: true } = {},
   ): Promise<CatalogRow[]> {
     checkSession(this.#context.session);
     if (this.#closed) throw closed();
@@ -388,15 +407,18 @@ class SnowflakeConnection implements Connection {
       timeoutMs: limitMs,
     });
     control.throwIfStopped();
-    const statement = new Statement(
-      this.#api,
-      this.#submission(text, params, control.engineLimit(), { query_tag: "novi" }),
-    );
-    this.#running.add(statement);
-    control.onStop(() => void statement.stop());
+    let statement: Statement | null = null;
     let read = false;
     try {
-      const rows = await untilStopped(allRows(statement), control);
+      if (options.anywhere !== true) await untilStopped(this.#session(), control);
+      const sent = new Statement(
+        this.#api,
+        this.#submission(text, params, control.engineLimit(), { query_tag: "novi" }),
+      );
+      statement = sent;
+      this.#running.add(sent);
+      control.onStop(() => void sent.stop());
+      const rows = await untilStopped(allRows(sent, columns), control);
       read = true;
       return rows;
     } catch (error) {
@@ -408,21 +430,43 @@ class SnowflakeConnection implements Connection {
       throw control.settle(this.#translate(error, text));
     } finally {
       control.dispose();
-      if (!read) void statement.stop();
-      this.#running.delete(statement);
+      if (statement !== null) {
+        if (!read) void statement.stop();
+        this.#running.delete(statement);
+      }
     }
   }
 
-  async test(): Promise<{ version: string }> {
+  /**
+   * Snowflake's version, once a session has been seen to be the one the
+   * settings name. The SQL API has no session that lasts: each statement
+   * says the role, warehouse, and database it runs with, and the user's
+   * parameters are read anew for it. So the session is checked before the
+   * connection is used and again every `SESSION_MS`, once for all the runs
+   * that wait for it.
+   */
+  #session(): Promise<string> {
+    const now = performance.now();
+    if (this.#seen === null || now >= this.#seen.until) {
+      const asked = { version: this.#askSession(), until: now + SESSION_MS };
+      this.#seen = asked;
+      asked.version.catch(() => {
+        // Asked again by whoever needs it next.
+        if (this.#seen === asked) this.#seen = null;
+      });
+    }
+    return this.#seen.version;
+  }
+
+  /** Asks who and where a statement runs as, and refuses any but what the settings name. */
+  async #askSession(): Promise<string> {
     const { database, warehouse, role } = this.#settings;
     let row: CatalogRow | undefined;
     try {
-      [row] = await this.rows(
-        `SELECT CURRENT_VERSION() AS "version", CURRENT_WAREHOUSE() AS "warehouse", CURRENT_DATABASE() AS "database"`,
-      );
+      [row] = await this.rows(SESSION.text, [], SESSION.columns, { anywhere: true });
     } catch (error) {
       // A setting Snowflake refuses with the statement (a role or database that is not there).
-      if (error instanceof NoviError && error.code === "query-failed") {
+      if (error instanceof NoviError && error.code === "query-failed" && error.details) {
         throw new NoviError(
           "datasource-unavailable",
           "Snowflake refused these settings. Check that the role, the warehouse, and the database exist, written as Snowflake shows them, and that the user has the role.",
@@ -431,26 +475,29 @@ class SnowflakeConnection implements Connection {
       }
       throw error;
     }
-    if (row?.version === undefined && row?.VERSION !== undefined) {
-      throw unavailable(
-        "This user reads quoted names as if they had no quotes, so Novi could mistake one column for another. Ask a Snowflake administrator to set QUOTED_IDENTIFIERS_IGNORE_CASE to FALSE for the user.",
-      );
-    }
     const who = role === undefined ? "this user" : `the role ${role}`;
-    const missing = (what: string, name: string | undefined) =>
-      unavailable(
-        `There is no ${what} named ${name}, or ${who} may not use it. Write its name as Snowflake shows it, which is in capitals unless it was made in quotes.`,
+    const check = (what: string, name: string | undefined, by: string) => {
+      if (name === undefined || row?.[what] === name) return;
+      throw unavailable(
+        `There is no ${what} named ${name}, or ${by} may not use it. Write its name as Snowflake shows it, which is in capitals unless it was made in quotes.`,
       );
-    if (!row?.warehouse) throw missing("warehouse", warehouse);
-    if (!row.database) throw missing("database", database);
+    };
+    check("role", role, "this user");
+    check("warehouse", warehouse, who);
+    check("database", database, who);
     // Shown to people: only where it reads as a version (`10.15.100`).
-    const version = /^\d{1,5}(?:\.\d{1,8}){1,3}$/.exec(row.version ?? "")?.[0];
-    return { version: version === undefined ? "Snowflake" : `Snowflake ${version}` };
+    const version = /^\d{1,5}(?:\.\d{1,8}){1,3}$/.exec(row?.version ?? "")?.[0];
+    return version === undefined ? "Snowflake" : `Snowflake ${version}`;
+  }
+
+  async test(): Promise<{ version: string }> {
+    this.#seen = null;
+    return { version: await this.#session() };
   }
 
   introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
     return listTables(
-      (text, params) => this.rows(text, params, { signal: options.signal }),
+      (text, params, columns) => this.rows(text, params, columns, { signal: options.signal }),
       this.#settings.database ?? "",
       options,
     );
@@ -479,6 +526,12 @@ class SnowflakeConnection implements Connection {
         () => this.#slots.acquire(control),
         (unused) => this.#slots.release(unused, true),
       );
+      try {
+        await untilStopped(this.#session(), control);
+      } catch (error) {
+        this.#slots.release(slot, true);
+        throw error;
+      }
     } catch (error) {
       control.dispose();
       throw control.settle(this.#translate(error));
@@ -610,16 +663,37 @@ class SnowflakeConnection implements Connection {
   }
 }
 
-/** Reads every row of a statement of Novi's own, by column name. */
-async function allRows(statement: Statement): Promise<CatalogRow[]> {
+/**
+ * Reads every row of a statement of Novi's own, by column name. What it
+ * gives is whole: an answer without one of `columns`, one Snowflake says
+ * holds only part of the rows, and one too large to hold are refused.
+ */
+async function allRows(
+  statement: Statement,
+  columns: readonly string[],
+): Promise<CatalogRow[]> {
   const result = await Result.open(statement, await statement.run());
   const names = result.description.columns.map((column) => column.name);
+  const missing = columns.find((name) => !names.includes(name));
+  if (missing !== undefined) {
+    if (!names.includes(missing.toUpperCase())) throw unreadableAnswer();
+    throw unavailable(
+      "This user reads quoted names as if they had no quotes, so Novi could mistake one column for another. Ask a Snowflake administrator to set QUOTED_IDENTIFIERS_IGNORE_CASE to FALSE for the user.",
+    );
+  }
   const rows: CatalogRow[] = [];
   for (;;) {
     const row = await result.row(OWN_ROW_BYTES);
-    if (row === null) return rows;
-    if (row === TOO_LONG || row === NO_ROOM) {
-      throw unavailable("Snowflake's catalog holds an entry too large to read.");
+    if (row === null) {
+      if (result.end?.complete === true) return rows;
+      throw unavailable(
+        "Snowflake answered with only part of what Novi asked its catalog for, so Novi used none of it. Try again.",
+      );
+    }
+    if (row === TOO_LONG || row === NO_ROOM || result.given > OWN_ROWS_LENGTH) {
+      throw unavailable(
+        "Snowflake's catalog holds more in one answer than Novi reads. Shorten the comments of the largest tables, or let the role see fewer of them.",
+      );
     }
     rows.push(
       Object.fromEntries(

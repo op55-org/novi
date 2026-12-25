@@ -43,6 +43,7 @@ import {
   type Arrived,
   type Cell,
   type Fault,
+  type Script,
   type Scripted,
   type StandIn,
   type StandInOptions,
@@ -78,9 +79,14 @@ afterEach(async () => {
   for (const each of open.splice(0).reverse()) await each.close();
 });
 
-/** A stand-in for the account of `SETTINGS`. */
+/**
+ * A stand-in for the account of `SETTINGS`. The question a connection asks
+ * before its first statement, of what its session is, is answered apart: a
+ * test of it says otherwise (`SEEN`).
+ */
 async function standIn(options: Partial<StandInOptions> = {}): Promise<StandIn> {
   const started = await startStandIn({
+    sessionsApart: true,
     account: SETTINGS.account,
     user: SETTINGS.user,
     publicKeys: [PUBLIC],
@@ -90,6 +96,9 @@ async function standIn(options: Partial<StandInOptions> = {}): Promise<StandIn> 
   open.push(started);
   return started;
 }
+
+/** The question of the session among the other requests. */
+const SEEN = { sessionsApart: false };
 
 async function connect(
   to: StandIn,
@@ -1165,7 +1174,7 @@ describe("what Snowflake refuses", () => {
     ["the account", { account: "other-account" }, /account identifier is not/],
     ["the key", { publicKeys: [] as KeyObject[] }, /does not match a public key novi has/],
   ])("of the sign-in is said: %s", async (_what, options, message) => {
-    const service = await standIn(options);
+    const service = await standIn({ ...SEEN, ...options });
     const error = await failure((await connect(service)).test());
     expect(error).toMatchObject({
       code: "datasource-unavailable",
@@ -1260,7 +1269,7 @@ describe("a token that comes back", () => {
     return catalogAnswer(CATALOG, submitted);
   };
   /** All that Novi gives of an account, each kind of work once. */
-  const everything = async (service: StandIn): Promise<string[]> => {
+  const everything = async (service: StandIn, tested: StandIn): Promise<string[]> => {
     const connection = await connect(service);
     const read = async (text: string) => {
       const handle = await run(connection, text);
@@ -1269,7 +1278,7 @@ describe("a token that comes back", () => {
     };
     const stops: Promise<StopOutcome>[] = [];
     return Promise.all([
-      outcome(() => connection.test()),
+      outcome(async () => (await connect(tested)).test()),
       outcome(() => read("SELECT 1")),
       outcome(() => read("SELECT 3")),
       outcome(async () => {
@@ -1300,16 +1309,15 @@ describe("a token that comes back", () => {
   it("in any field of any answer reaches no error, no name, no row, and no reason", async () => {
     let most = 0;
     const holding = async (at: number) => {
-      const service = await standIn({
-        script,
-        rewrite: (text, arrived) => {
-          const seen = { texts: 0 };
-          const written = replaced(JSON.parse(text), at, tokenOf(arrived), seen);
-          most = Math.max(most, seen.texts);
-          return JSON.stringify(written);
-        },
-      });
-      const given = await everything(service);
+      const rewrite = (text: string, arrived: Arrived) => {
+        const seen = { texts: 0 };
+        const written = replaced(JSON.parse(text), at, tokenOf(arrived), seen);
+        most = Math.max(most, seen.texts);
+        return JSON.stringify(written);
+      };
+      // The session apart: a run whose session is refused would show nothing of the rest.
+      const service = await standIn({ script, rewrite });
+      const given = await everything(service, await standIn({ ...SEEN, rewrite }));
       const token = tokenOf(service.requests[0] as Arrived);
       expect(token.length).toBeGreaterThan(400);
       for (const each of given) expect(each, `text ${at}`).not.toContain(token.slice(0, 200));
@@ -1362,7 +1370,8 @@ describe("a token that comes back", () => {
       ["10.15.100 for someone", "Snowflake"],
       ["", "Snowflake"],
     ] as const) {
-      const service = await standIn({ rewrite: (text) => text.replace("9.40.1", given) });
+      const rewrite = (text: string) => text.replace("9.40.1", given);
+      const service = await standIn({ ...SEEN, rewrite });
       expect(await (await connect(service)).test()).toEqual({ version });
     }
   });
@@ -1506,7 +1515,7 @@ describe("reaching Snowflake", () => {
       code: "datasource-unavailable",
       message: expect.stringMatching(/not signed by an authority Novi trusts.*CA certificate/),
     });
-    const other = await standIn({ tls: elsewhere });
+    const other = await standIn({ ...SEEN, tls: elsewhere });
     const wrong = await failure(
       (await connect(other, { caCertificate: elsewhere.cert }, given)).test(),
     );
@@ -1516,7 +1525,11 @@ describe("reaching Snowflake", () => {
   });
 });
 
-describe("testing a connection to Snowflake", () => {
+/** The first page of a listing. */
+const firstPage = (connection: Connection) =>
+  connection.introspect()[Symbol.asyncIterator]().next();
+
+describe("the session of a connection to Snowflake", () => {
   it("names the warehouse, the database, or the role that cannot be used", async () => {
     const service = await standIn({
       warehouses: ["NOVI_WH"],
@@ -1540,14 +1553,72 @@ describe("testing a connection to Snowflake", () => {
 
   it("refuses a user whose quoted names are read as if they had no quotes", async () => {
     const service = await standIn({
-      rewrite: (text) => text.replace('"name":"version"', '"name":"VERSION"'),
+      ...SEEN,
+      rewrite: (text) =>
+        text.replace(/"name":"([a-z]+)"/g, (_, name) => `"name":"${name.toUpperCase()}"`),
     });
-    const error = await failure((await connect(service)).test());
-    expect(error.message).toMatch(/QUOTED_IDENTIFIERS_IGNORE_CASE/);
+    const connection = await connect(service);
+    for (const work of [connection.test(), run(connection, "SELECT 1"), firstPage(connection)]) {
+      expect((await failure(work)).message).toMatch(/QUOTED_IDENTIFIERS_IGNORE_CASE/);
+    }
+  });
+
+  it("holds every session to the role, the warehouse, and the database it names", async () => {
+    const cases: [StandInOptions["session"], FormValue, RegExp][] = [
+      [{ role: "PUBLIC" }, {}, /no role named NOVI_READER, or this user may not use it/],
+      [{ warehouse: "OTHER_WH" }, {}, /no warehouse named NOVI_WH, or the role NOVI_READER/],
+      [{ warehouse: null }, { role: undefined }, /no warehouse named NOVI_WH, or this user/],
+      [{ database: "OTHER" }, {}, /no database named SHOP/],
+      [{ database: null }, {}, /no database named SHOP/],
+    ];
+    for (const [session, settings, message] of cases) {
+      const service = await standIn({ ...SEEN, script: () => NUMBERS(1), session });
+      const connection = await connect(service, settings);
+      // Not the test alone: nothing runs, and nothing is listed, in another session.
+      const works = [
+        () => connection.test(),
+        () => run(connection, "SELECT 1"),
+        () => firstPage(connection),
+      ];
+      for (const work of works) {
+        const error = await failure(work());
+        expect(error).toMatchObject({
+          code: "datasource-unavailable",
+          message: expect.stringMatching(message),
+        });
+      }
+      const asked = service.statements.map((each) => each.submitted.statement);
+      expect(asked.every((text) => text.includes("CURRENT_ROLE()"))).toBe(true);
+    }
+    // A role the settings do not name is the user's own, whichever it is.
+    const service = await standIn({ session: { role: "ANYONE" }, script: () => NUMBERS(1) });
+    const connection = await connect(service, { role: undefined });
+    expect(await rowsOf(await run(connection, "SELECT 1"))).toEqual([[0]]);
+  });
+
+  it("asks what the session is once for the runs that wait for it, and again after a refusal", async () => {
+    let refuse = true;
+    const service = await standIn({
+      ...SEEN,
+      script: () => NUMBERS(1),
+      fault: (arrived) =>
+        refuse && isSubmission(arrived) ? { status: 403, body: { code: "390999" } } : undefined,
+    });
+    const connection = await connect(service);
+    expect((await failure(run(connection, "SELECT 1"))).code).toBe("datasource-unavailable");
+    expect(service.statements).toHaveLength(0);
+    refuse = false;
+    const both = [run(connection, "SELECT 1"), run(connection, "SELECT 2")];
+    for (const handle of await Promise.all(both)) await rowsOf(handle);
+    await rowsOf(await run(connection, "SELECT 3"));
+    const asked = service.statements.map((each) => each.submitted.statement);
+    expect(asked.filter((text) => text.includes("CURRENT_ROLE()"))).toHaveLength(1);
+    expect(asked[0]).toContain("CURRENT_ROLE()");
+    expect(asked).toHaveLength(4);
   });
 
   it("refuses a setting the SQL API does not take", async () => {
-    const service = await standIn();
+    const service = await standIn(SEEN);
     const connection = await connect(
       service,
       {},
@@ -1589,7 +1660,7 @@ describe("listing Snowflake's tables", () => {
           { name: "DOC", type: "VARIANT" },
         ],
         primaryKey: ["ID"],
-        references: [["ID", "BIG", "T0001", "ID"]],
+        foreignKeys: [{ columns: ["ID"], schema: "BIG", table: "T0001", to: ["ID"] }],
       }),
       table("SALES", "LIVE", { hybrid: true, primaryKey: ["ID"] }),
       table("SALES", "SEEN", { type: "VIEW" }),
@@ -1712,6 +1783,179 @@ describe("listing Snowflake's tables", () => {
     });
     const pages = await listed(await connect(refused), { schemas: ["SALES"] });
     expect(names(pages)).toHaveLength(5);
+  });
+
+  /** The statements of a listing, by what each reads. */
+  const READS = {
+    schemas: "INFORMATION_SCHEMA.SCHEMATA",
+    tables: "INFORMATION_SCHEMA.TABLES",
+    columns: "INFORMATION_SCHEMA.COLUMNS",
+    keys: "SHOW PRIMARY KEYS",
+    links: "SHOW IMPORTED KEYS",
+  };
+  const SALES = { ...CATALOG, schemas: ["SALES"] };
+  /** How a listing ends, and what it had given by then. */
+  const outcomeOf = async (connection: Connection) => {
+    const given: string[] = [];
+    try {
+      for await (const page of connection.introspect()) given.push(...page.map(({ name }) => name));
+      return { given, code: null };
+    } catch (error) {
+      return { given, code: (error as NoviError).code };
+    }
+  };
+
+  it("fails, giving nothing, where any answer holds only part of what was asked", async () => {
+    for (const [what, read] of Object.entries(READS)) {
+      const handles = new Set<string>();
+      const started: StandIn = await service(
+        {
+          rewrite: (text, arrived) => {
+            const about = started.statements.find((each) => arrived.path.includes(each.handle));
+            if (about?.submitted.statement.includes(read)) handles.add(about.handle);
+            return handles.has(about?.handle ?? "") ? text.replace('"090001"', '"391908"') : text;
+          },
+        },
+        SALES,
+      );
+      const { given, code } = await outcomeOf(await connect(started));
+      expect({ what, given, code }).toEqual({ what, given: [], code: "datasource-unavailable" });
+      expect(handles.size).toBe(1);
+    }
+  });
+
+  it("fails where a column it asked for is not in the answer", async () => {
+    for (const [what, name] of [
+      ["schemas", "name"],
+      ["tables", "hybrid"],
+      ["columns", "type"],
+      ["keys", "column_name"],
+    ] as const) {
+      const started = await service(
+        {
+          script: (submitted) => {
+            const answer = catalogAnswer(SALES, submitted);
+            if (!submitted.statement.includes(READS[what]) || !answer || "refusal" in answer) {
+              return answer;
+            }
+            const columns = answer.columns.map((column) =>
+              column.name === name ? { ...column, name: "SOMETHING" } : column,
+            );
+            return { ...answer, columns };
+          },
+        },
+        SALES,
+      );
+      const { given, code } = await outcomeOf(await connect(started));
+      expect({ what, given, code }).toEqual({ what, given: [], code: "query-failed" });
+    }
+  });
+
+  it("fails where a page does not go on from the last, or is out of order", async () => {
+    const paged = (change: (rows: readonly Cell[][], page: number) => Cell[][]) => {
+      let page = 0;
+      return service({
+        script: (submitted) => {
+          const [schema, after] = submitted.bindings;
+          const tables = submitted.statement.includes(READS.tables) && schema?.value === "BIG";
+          // Whatever it is asked to go on after, a page from the start.
+          const answer = catalogAnswer(
+            CATALOG,
+            tables && after !== undefined
+              ? { ...submitted, bindings: [schema, { type: "TEXT", value: "" }] }
+              : submitted,
+          );
+          if (!tables || !answer || "refusal" in answer || "count" in answer.rows) return answer;
+          return { ...answer, rows: change(answer.rows, page++) };
+        },
+      });
+    };
+    const first = Array.from({ length: 100 }, (_, index) => `T${String(index).padStart(4, "0")}`);
+    // The same page again: without an end, were it believed.
+    expect(await outcomeOf(await connect(await paged((rows) => [...rows])))).toEqual({
+      given: first,
+      code: "datasource-unavailable",
+    });
+    const turned = await paged((rows) => [...rows].reverse());
+    expect(await outcomeOf(await connect(turned))).toEqual({
+      given: [],
+      code: "datasource-unavailable",
+    });
+    const twice = await paged((rows) => rows.slice(0, 3).flatMap((row) => [row, row]));
+    expect((await outcomeOf(await connect(twice))).code).toBe("datasource-unavailable");
+  });
+
+  it("fails where its keys could not be read, unless the role may not", async () => {
+    const started = await service({
+      script: (submitted) =>
+        submitted.statement.startsWith("SHOW")
+          ? { refusal: { code: "300002", sqlState: "XX000", message: "Internal error" } }
+          : catalogAnswer(SALES, submitted),
+    });
+    expect(await outcomeOf(await connect(started))).toEqual({ given: [], code: "query-failed" });
+  });
+
+  it("holds no more of one answer than its bound", async () => {
+    // Each under the most of one row, and together past the most of an answer.
+    const wide = "x".repeat(15_000_000);
+    const started = await standIn({
+      script: () => ({
+        columns: [{ name: "name", type: "TEXT" }],
+        rows: { count: 6, row: (index) => [`${index}${wide}`] },
+      }),
+    });
+    const error = await failure(firstPage(await connect(started)));
+    expect(error).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/more in one answer than Novi reads/),
+    });
+  }, 30_000);
+
+  it("offers a key of one column as a link, and none of a key of several", async () => {
+    const column = (name: string) => ({ name, type: "NUMBER", precision: 38, scale: 0 });
+    const catalog: FixtureCatalog = {
+      database: "SHOP",
+      schemas: ["SALES"],
+      tables: [
+        table("SALES", "ORDERS", {
+          hybrid: true,
+          columns: ["TENANT", "CUSTOMER", "SELLER", "BUYER"].map(column),
+          foreignKeys: [
+            {
+              columns: ["TENANT", "CUSTOMER"],
+              schema: "SALES",
+              table: "CUSTOMERS",
+              to: ["TENANT", "ID"],
+            },
+            // Two keys to one table are two links.
+            { columns: ["SELLER"], schema: "SALES", table: "PEOPLE", to: ["ID"] },
+            { columns: ["BUYER"], schema: "SALES", table: "PEOPLE", to: ["ID"] },
+          ],
+        }),
+      ],
+    };
+    const links = async (script: Script) => {
+      const [page] = await listed(await connect(await standIn({ script })));
+      return page?.[0]?.foreignKeys.map((key) => `${key.column} to ${key.references.table}`);
+    };
+    expect(await links((submitted) => catalogAnswer(catalog, submitted))).toEqual([
+      "SELLER to PEOPLE",
+      "BUYER to PEOPLE",
+    ]);
+    // Rows that do not say which key each is of could be parts of one.
+    for (const unsaid of ["fk_name", "key_sequence"]) {
+      const without: Script = (submitted) => {
+        const answer = catalogAnswer(catalog, submitted);
+        if (!submitted.statement.includes(READS.links) || !answer || "refusal" in answer) {
+          return answer;
+        }
+        const columns = answer.columns.map((each) =>
+          each.name === unsaid ? { ...each, name: "other" } : each,
+        );
+        return { ...answer, columns };
+      };
+      expect(await links(without)).toEqual([]);
+    }
   });
 
   it("stops at Snowflake when it is stopped", async () => {

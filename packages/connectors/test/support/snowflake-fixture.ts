@@ -30,8 +30,15 @@ export interface FixtureTable {
   hybrid?: boolean;
   columns: FixtureColumn[];
   primaryKey?: string[];
-  /** Columns that refer to another's, each `[column, schema, table, column]`. */
-  references?: [string, string, string, string][];
+  foreignKeys?: FixtureKey[];
+}
+
+/** A foreign key: its columns, and those of the other table they refer to, in the same order. */
+export interface FixtureKey {
+  columns: string[];
+  schema: string;
+  table: string;
+  to: string[];
 }
 
 export interface FixtureCatalog {
@@ -85,6 +92,7 @@ const KEY_COLUMNS = {
     "fk_table_name",
     "fk_column_name",
     "key_sequence",
+    "fk_name",
   ],
 };
 
@@ -160,17 +168,21 @@ export function catalogAnswer(
               column,
               String(index + 1),
             ])
-          : (table.references ?? []).map(([column, schema, to, key], index) => [
-              database,
-              schema,
-              to,
-              key,
-              database,
-              table.schema,
-              table.name,
-              column,
-              String(index + 1),
-            ]),
+          : (table.foreignKeys ?? []).flatMap((key, at) =>
+              // A row for each column of a key, counted from 1 in it.
+              key.columns.map((column, index) => [
+                database,
+                key.schema,
+                key.table,
+                key.to[index] ?? null,
+                database,
+                table.schema,
+                table.name,
+                column,
+                String(index + 1),
+                `SYS_CONSTRAINT_${table.name}_${at}`,
+              ]),
+            ),
       ),
     };
   }
@@ -214,7 +226,9 @@ const CATALOG = (database: string): FixtureCatalog => ({
       rows: 3,
       columns: orderColumns,
       primaryKey: ["id"],
-      references: [["customer_id", SCHEMA, "customers", "id"]],
+      foreignKeys: [
+        { columns: ["customer_id"], schema: SCHEMA, table: "customers", to: ["id"] },
+      ],
     },
     { schema: SCHEMA, name: "big_orders", type: "VIEW", columns: orderColumns },
     { schema: SCHEMA, name: "types_demo", rows: 2, columns: [id] },
