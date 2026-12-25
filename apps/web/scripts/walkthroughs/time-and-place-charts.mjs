@@ -399,6 +399,31 @@ async function press(page, figure, key, before) {
   return (await told()).trim();
 }
 
+/**
+ * That a tap on something drawn opens its menu and leaves it open: the
+ * browser sends a mouse's press and click after the finger lifts, which
+ * must neither close it nor choose from it. Taps over the chart until one
+ * does; the words of the menu, empty where none stayed.
+ */
+async function tap(page, figure) {
+  await figure.scrollIntoViewIfNeeded();
+  const box = await figure.boundingBox();
+  assert.ok(box);
+  const menu = page.getByRole("menu", { name: "Explore this value" });
+  for (let down = 1; down < 12; down++) {
+    for (let across = 1; across < 8; across++) {
+      await page.touchscreen.tap(
+        box.x + (box.width * across) / 8,
+        box.y + (box.height * ((down * 5) % 12)) / 12,
+      );
+      // Longer than the browser waits to send what follows a tap.
+      await page.waitForTimeout(400);
+      if ((await menu.count()) > 0) return (await menu.textContent()) ?? "";
+    }
+  }
+  return "";
+}
+
 async function download(page, name, format) {
   await page.getByRole("button", { name: "Download", exact: true }).click();
   const [file] = await Promise.all([
@@ -628,6 +653,11 @@ try {
       const words = await read(await figureIn(phone.page.locator(".question-result").first()));
       checkCard(`${chart.title}, phone`, chart, words);
       await shot(phone.page, `phone-question-${chart.key.toLowerCase()}`);
+      const area = phone.page.locator(".question-result").first();
+      const menu = await tap(phone.page, await figureIn(area));
+      console.log(`  tapped: ${JSON.stringify(menu)}`);
+      if (menu === "") fault(`${chart.title}, tapped`, "no menu stays open");
+      await shot(phone.page, `phone-tapped-${chart.key.toLowerCase()}`);
     });
   }
   await walkBoard(phone.page, "phone");
