@@ -266,15 +266,16 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
 
   /**
    * The unit leaving it to Novi comes to: the one the answer on screen
-   * took, else the one a run would take, where the page holds all that
-   * decides it, else none. Shown beside the choice, not in the words a
-   * search reads: typing "Month" finds the month.
+   * took, for the very grouping it was asked, else the one a run would
+   * take, where the page holds all that decides it, else none. Shown beside
+   * the choice, not in the words a search reads: typing "Month" finds the
+   * month.
    */
   const automaticUnitOf = (expr: Expr) => {
     if (!isAutomatic(expr)) return undefined;
     const { provider } = env.metadata;
     const answered =
-      at && current && isAutomatic(current.expr)
+      at && current && sameExpr(current.expr, expr)
         ? unitsTaken(resolve(env.query, provider, env.context), env.answer)(at)
         : undefined;
     return answered ?? unitNow(env.query, { stage, index: at?.index }, expr, provider, env.context);

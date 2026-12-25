@@ -322,8 +322,10 @@ export interface QuestionInfo {
    */
   query?: Query | undefined;
   /**
-   * Whether `columns` are those it was last saved or run with, not worked
-   * out now: a grouping it leaves to Novi may have taken another unit since.
+   * Whether `columns` were worked out for the question by itself, when it
+   * was read, and not in the question that reads it: a grouping it leaves
+   * to Novi may take another unit there, on another calendar or by a
+   * profile made since.
    */
   remembered?: boolean | undefined;
 }

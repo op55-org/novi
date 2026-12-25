@@ -686,6 +686,29 @@ describe("a saved question's column", () => {
     };
     expect(known(query, questions(true))[0]).toBeUndefined();
     expect(known(query, questions())[0]).toBe("month");
+    // Nor where the question passes its grouping through steps of its own, or reads it from another.
+    const steps: StructuredQuery = {
+      ...own,
+      stages: [
+        ...own.stages,
+        { filters: [call(">", [col("count"), lit(1)])] },
+        { breakouts: [{ name: "at", expr: col("at") }] },
+      ],
+    };
+    const reads: StructuredQuery = {
+      ...ordersQuery({}),
+      source: { type: "question", questionId: DEEPER },
+    };
+    const hours = columnsOf(own, metadata).map((column) =>
+      column.unit === undefined ? column : { ...column, unit: "hour" as const },
+    );
+    for (const [saved, under] of [
+      [steps, {}],
+      [reads, { [DEEPER]: { query: own, columns: hours, remembered: true } }],
+    ] as const) {
+      const info = { [QUESTION]: { query: saved, columns: hours, remembered: true }, ...under };
+      expect(known(query, info)[0]).toBeUndefined();
+    }
   });
 
   it("is still resolved, and run, in the unit it can hold at most", () => {

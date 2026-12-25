@@ -62,8 +62,9 @@ export interface Held {
    */
   lengths: readonly PeriodLength[];
   /**
-   * Whether the column comes from a saved question whose filters were not
-   * at hand (`QuestionInfo.query`), which may hold it closer.
+   * Whether the column comes from a saved question that was not all at
+   * hand: its filters (`QuestionInfo.query`), which may hold it closer, or
+   * the unit its own automatic grouping takes here (`remembered`).
    */
   unread?: true | undefined;
 }
@@ -328,38 +329,41 @@ export interface ColumnPlace {
   expr: Expr;
 }
 
+/** The saved questions gone through to a place, and whether its question's columns are remembered (`QuestionInfo`). */
+interface Through {
+  questions: readonly string[];
+  remembered: boolean;
+}
+
 /**
  * Where a step's column comes from: the step before, or the saved question
- * it is read from; `unread` where what that question holds it to, or the
- * unit it cut it in, is not at hand.
+ * it is read from; `unread` where what that question asks is not at hand.
  */
 function sourceOf(
   { query, stage, expr }: ColumnPlace,
   metadata: MetadataProvider,
-  questions: readonly string[],
-): { place: ColumnPlace; questions: readonly string[] } | "unread" | undefined {
+  through: Through,
+): { place: ColumnPlace; through: Through } | "unread" | undefined {
   if (expr.type !== "column" || expr.via !== undefined) return undefined;
-  const at = (of: StructuredQuery, index: number) => {
+  const at = (of: StructuredQuery, index: number, by: Through) => {
     const from = of.stages[index];
     const output = from && outputExpr(from, expr.name);
-    return output && { query: of, stage: index, expr: output };
+    return output && { place: { query: of, stage: index, expr: output }, through: by };
   };
-  if (expr.join === undefined && stage > 0) {
-    const place = at(query, stage - 1);
-    return place && { place, questions };
-  }
+  if (expr.join === undefined && stage > 0) return at(query, stage - 1, through);
   const source =
     expr.join === undefined
       ? query.source
       : query.stages[stage]?.joins?.find((join) => join.alias === expr.join)?.source;
-  if (source?.type !== "question" || questions.includes(source.questionId)) return undefined;
+  if (source?.type !== "question" || through.questions.includes(source.questionId))
+    return undefined;
   const info = metadata.question(source.questionId);
-  const question = info?.query;
-  if (question === undefined) return "unread";
-  if (question.type !== "structured") return undefined;
-  const place = at(question, question.stages.length - 1);
-  if (info?.remembered && place && isAutomatic(place.expr)) return "unread";
-  return place && { place, questions: [...questions, source.questionId] };
+  if (info?.query === undefined) return "unread";
+  if (info.query.type !== "structured") return undefined;
+  return at(info.query, info.query.stages.length - 1, {
+    questions: [...through.questions, source.questionId],
+    remembered: info.remembered === true,
+  });
 }
 
 /** What the filters of a column's step, and of what the step reads, hold it to. */
@@ -367,7 +371,7 @@ function heldAt(
   place: ColumnPlace,
   metadata: MetadataProvider,
   reading: Reading,
-  questions: readonly string[] = [],
+  through: Through = { questions: [], remembered: false },
 ): Held {
   const stage = place.query.stages[place.stage];
   if (stage === undefined) return NOT_HELD;
@@ -375,9 +379,12 @@ function heldAt(
   const own = (stage.filters ?? [])
     .map((filter) => heldByFilter(filter, bucketOf(stage, column), reading))
     .reduce(both, NOT_HELD);
-  const source = sourceOf({ ...place, expr: column }, metadata, questions);
-  if (source === "unread") return { ...own, unread: true };
-  return source ? both(own, heldAt(source.place, metadata, reading, source.questions)) : own;
+  const source = sourceOf({ ...place, expr: column }, metadata, through);
+  // A saved question's own automatic grouping, wherever in it the column comes from, cuts the
+  // times in a unit that is only remembered.
+  if (source === "unread" || (through.remembered && isAutomatic(place.expr)))
+    return { ...own, unread: true };
+  return source ? both(own, heldAt(source.place, metadata, reading, source.through)) : own;
 }
 
 /** How an expression of `stage` reads `column`: null as it is, or the unit of its buckets; undefined where it does not. */

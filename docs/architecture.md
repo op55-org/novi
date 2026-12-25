@@ -641,9 +641,11 @@ statement is run to find out.
   own run does (`columnsFor`), and no run stores what it chose.
 - A run holds all of this. A page may not: it reads the questions and the
   tables under the one shown, but not a table the person may not see, nor
-  the unit an automatic grouping of a saved question takes now. There the
-  unit is a guess (`isCertain`), and the page says none until the answer
-  does.
+  the unit an automatic grouping of a saved question takes in this one,
+  through whichever steps its column comes. There the unit is a guess
+  (`isCertain`), and the page says none until the answer does. The unit an
+  answer took is said of the grouping it was asked, and of no other the
+  person is about to choose.
 - Points are counted on the report's clock and week, as buckets are (R3),
   through a change of the clock too: an hour it reads again after another
   is counted with it (`holdsAtMost`). A relative period does not say which

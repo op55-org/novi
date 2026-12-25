@@ -252,6 +252,27 @@ describe("an automatic grouping on the page", () => {
     await waitFor(() => expect(unitRun(api)).toEqual(["auto", "week"]));
   });
 
+  it("does not say of another column the unit the answer took of this one", async () => {
+    const api = answering();
+    const later = {
+      name: "later",
+      displayName: "Later",
+      expr: call("time-add", [col("created_at"), lit(1)], { unit: "day" }),
+    };
+    const [asked] = over(MARCH).stages;
+    open(api, { ...ordersQuery(), stages: [{ ...asked, custom: [later] }] });
+    const user = userEvent.setup();
+    await user.click(await grouping("Created at: Automatic (Day)"));
+    const popover = await screen.findByRole("dialog", { name: "Grouping" });
+    await user.click(within(popover).getByRole("button", { name: "Back" }));
+    await user.click(within(popover).getByRole("option", { name: /^Later/ }));
+    // Nothing holds a time computed from another, so it is by month, as its answer is.
+    const offered = within(popover).getByRole("option", { name: /^Automatic/ });
+    expect(offered.textContent).toBe("AutomaticSuggestedMonth");
+    await user.click(offered);
+    await grouping("Later: Automatic (Month)");
+  });
+
   it("draws the answer's unit, and a click on it stands for that bucket", async () => {
     const api = answering();
     open(api, over(MARCH));
