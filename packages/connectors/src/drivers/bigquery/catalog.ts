@@ -5,6 +5,7 @@ import { ServiceError } from "./failures.ts";
 import { countOf, type JsonObject, listOf, objectOf, textOf, UnreadableAnswer } from "./json.ts";
 import { CATALOG_SOCKETS, pathOf, type Rest } from "./rest.ts";
 import { type Dataset, datasetOf, readTable, schemaName } from "./tables.ts";
+import { PageTokens } from "./tokens.ts";
 
 /**
  * The tables there are to read (`datasets.list`, `tables.list`,
@@ -207,7 +208,7 @@ export class Catalog {
     maxResults: string,
     signal?: AbortSignal,
   ): AsyncGenerator<JsonObject[]> {
-    const given = new Set<string>();
+    const tokens = new PageTokens();
     let pageToken: string | undefined;
     let listed = 0;
     do {
@@ -224,12 +225,8 @@ export class Catalog {
       const items = listOf(page[list]).map(objectOf);
       listed += items.length;
       pageToken = textOf(page.nextPageToken);
-      if (pageToken !== undefined) {
-        if (given.has(pageToken)) {
-          throw new UnreadableAnswer("A page of a listing leads back to one before it.");
-        }
-        given.add(pageToken);
-      } else if (listed === 0 && (countOf(page.totalItems) ?? 0) > 0) {
+      if (pageToken !== undefined) tokens.take(pageToken);
+      else if (listed === 0 && (countOf(page.totalItems) ?? 0) > 0) {
         throw new UnreadableAnswer("A listing says there are items, and lists none.");
       }
       yield items;

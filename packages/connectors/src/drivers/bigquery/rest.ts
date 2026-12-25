@@ -16,7 +16,7 @@ import type { ConnectContext } from "../../types.ts";
 import { type Scope, type ServiceAccount, type TokenAnswer, Tokens, tokenRequest } from "./auth.ts";
 import { isBusy, readRefusal, ServiceError } from "./failures.ts";
 import { TOKEN_HOST, TOKEN_PATH } from "./hosts.ts";
-import { type JsonObject, objectOf, SaidBack, UnreadableAnswer } from "./json.ts";
+import { answerOf, type JsonObject, objectOf, SaidBack, UnreadableAnswer } from "./json.ts";
 import { SILENCE_MS, StalledAnswer, whileItComes } from "./silence.ts";
 
 /**
@@ -477,5 +477,5 @@ async function readObject(response: http.IncomingMessage, token?: string): Promi
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new UnreadableAnswer("The answer is not an object.");
   }
-  return value as JsonObject;
+  return answerOf(value);
 }

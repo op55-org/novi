@@ -7,6 +7,7 @@ import { placeIn, readableBytes } from "../src/drivers/bigquery/failures.ts";
 import { UnreadableAnswer } from "../src/drivers/bigquery/json.ts";
 import { Rest } from "../src/drivers/bigquery/rest.ts";
 import { PageReader } from "../src/drivers/bigquery/rows.ts";
+import { PageTokens } from "../src/drivers/bigquery/tokens.ts";
 import {
   baseTypeOf,
   queryParameters,
@@ -1092,6 +1093,99 @@ describe("a statement's rows", () => {
     expect((await read(connection, "SELECT n")).rows).toHaveLength(2000);
   }, 30_000);
 
+  it("end with an error where a mark between two parts is missing, or a value ends early", async () => {
+    const connection = await connect({ location: "US" });
+    service.answers("SELECT n", numbers(1500));
+    service.projects["novi-test"] = {
+      sales: { tables: { orders: { schema: [{ name: "id", type: "INTEGER" }] } } },
+    };
+    const isLater = (seen: Seen) => isPage(seen) && seen.query.pageToken !== undefined;
+    const isList = (seen: Seen) => seen.path.endsWith("/datasets");
+    const without = (mark: string, changed: string) => (text: string) => {
+      expect(text).toContain(mark);
+      return text.replace(mark, changed);
+    };
+    const wrong: [(seen: Seen) => boolean, (text: string) => string][] = [
+      ...[isPage, isLater].flatMap((page): (typeof wrong)[number][] => [
+        [page, without(',"jobReference"', '"jobReference"')],
+        [page, without(',"rows"', '"rows"')],
+        [page, without('},{"f"', '}{"f"')],
+        [page, without('],"totalBytesProcessed"', ']"totalBytesProcessed"')],
+        [page, without('"cacheHit":false', '"cacheHit":')],
+        [page, without('"cacheHit":false', '"cacheHit":fal')],
+        [page, without('"cacheHit":false', '"error":"denied" "cacheHit":false')],
+        [page, (text) => text.slice(0, -1)],
+        [page, (text) => `${text}{}`],
+        // Within its last row, and within the value of it.
+        [page, (text) => text.slice(0, text.lastIndexOf('"}]}'))],
+        [page, (text) => text.slice(0, text.lastIndexOf("}]}"))],
+      ]),
+      [isStart, without(',"jobReference"', '"jobReference"')],
+      [isStart, (text) => text.slice(0, -1)],
+    ];
+    for (const [asked, rewrite] of wrong) {
+      service.next(asked, { rewrite });
+      const error = await failure(read(connection, "SELECT n"));
+      expect({ rewrite: String(rewrite), code: error.code }).toEqual({
+        rewrite: String(rewrite),
+        code: "datasource-unavailable",
+      });
+    }
+    for (const rewrite of [
+      without(',"datasets"', '"datasets"'),
+      (text: string) => text.slice(0, -1),
+    ]) {
+      service.next(isList, { rewrite });
+      const listing = async () => {
+        for await (const _ of connection.introspect()) {
+          // Read everything.
+        }
+      };
+      expect(await failure(listing())).toMatchObject({ code: "datasource-unavailable" });
+    }
+    expect((await read(connection, "SELECT n")).rows).toHaveLength(1500);
+  }, 60_000);
+
+  it("are not read out of an answer that holds an error, whatever its form", async () => {
+    const connection = await connect({ location: "US" });
+    service.answers("SELECT n", numbers(3));
+    const errors: JsonObject[] = [
+      { error: "denied" },
+      { error: 403 },
+      { error: false },
+      { error: [] },
+      { error: { code: 403, message: "Denied" } },
+    ];
+    for (const asked of [isStart, isPage, isPlan]) {
+      for (const error of errors) {
+        const asBefore = service.alters((body, seen) => {
+          if (asked(seen)) Object.assign(body, error);
+        });
+        const describeOnly = asked === isPlan;
+        const work = connection.run(
+          { kind: "sql", text: "SELECT n", params: [], kinds: [], describeOnly },
+          options(),
+        );
+        // It comes before the rows, or after them, where they had begun.
+        const refused = await failure(
+          work.then(async ({ batches }) => {
+            for await (const _ of batches) {
+              // Read everything.
+            }
+          }),
+        );
+        expect({ error, code: refused.code }).toEqual({ error, code: "datasource-unavailable" });
+        asBefore();
+      }
+    }
+    // None, and one that is null, are the same.
+    const nothing = service.alters((body) => {
+      body.error = null;
+    });
+    expect((await read(connection, "SELECT n")).rows).toHaveLength(3);
+    nothing();
+  });
+
   it("end with an error where an answer stops coming, and give up the statement's place", async () => {
     // One place, so what comes after shows that it was given up.
     const connection = await connect({ maxConnections: 1 });
@@ -1203,6 +1297,19 @@ describe("every page of a result", () => {
       "a job that still runs": (body) => {
         body.jobComplete = false;
       },
+      "an end that is none": (body) => {
+        body.jobComplete = "true";
+      },
+      "a column more": (body) => {
+        const { fields } = body.schema as { fields: JsonObject[] };
+        body.schema = { fields: [...fields, { name: "more", type: "INTEGER" }] };
+      },
+      "warnings that are text": (body) => {
+        body.errors = "none";
+      },
+      "warnings that are none": (body) => {
+        body.errors = ["a warning"];
+      },
       "rows that are none": (body) => {
         body.rows = "none";
       },
@@ -1215,11 +1322,12 @@ describe("every page of a result", () => {
     };
     for (const rowsFirst of [false, true]) {
       service.rowsFirst = rowsFirst;
-      const pages = rowsFirst ? 4 : 3;
+      // Each is passed over for what comes after its rows, and then asked for again.
+      const pages = rowsFirst ? 6 : 3;
       for (const [name, change] of Object.entries(changes)) {
         for (let page = 0; page < pages; page++) {
-          // Passed over for what comes after its rows, the first is not read as rows.
-          if (rowsFirst && page === 0 && /too few|cell of another type/.test(name)) continue;
+          // Its rows are not read then.
+          if (rowsFirst && page % 2 === 0 && /too few|cell of another type/.test(name)) continue;
           const outcome = await changed(page, change);
           expect({ rowsFirst, name, page, outcome }).toEqual({
             rowsFirst,
@@ -1229,7 +1337,10 @@ describe("every page of a result", () => {
           });
         }
       }
-      expect(await changed(0, () => undefined)).toEqual({ rows: 2500, end: { complete: true } });
+      const warned = (body: JsonObject) => {
+        body.errors = [{ reason: "invalid", message: "A warning, and rows all the same." }];
+      };
+      expect(await changed(0, warned)).toEqual({ rows: 2500, end: { complete: true } });
     }
     // Whatever a page called its job, no other is asked to stop.
     const own = new Set(service.jobs);
@@ -1239,6 +1350,93 @@ describe("every page of a result", () => {
       expect(query.location).toBe("EU");
     }
   }, 120_000);
+
+  it("gives no row before an answer for it said whose it is, and under which columns", async () => {
+    const connection = await connect({ location: "EU" });
+    service.answers("SELECT n", numbers(2500));
+    const others: Record<string, (body: JsonObject) => void> = {
+      job: reference({ jobId: "another" }),
+      columns: (body) => {
+        body.schema = { fields: [{ name: "changed", type: "INTEGER" }] };
+      },
+    };
+    // What says so comes before the rows, or after them: whichever of the two is wrong.
+    for (const early of [["schema", "jobReference"], ["schema"], ["jobReference"], []]) {
+      for (const [name, change] of Object.entries(others)) {
+        service.next((seen) => isPage(seen) && seen.query.pageToken !== undefined, {
+          rewrite: (text) => {
+            const body = JSON.parse(text) as JsonObject;
+            change(body);
+            const { rows, ...rest } = body;
+            const before = Object.fromEntries(early.map((member) => [member, rest[member]]));
+            return JSON.stringify({ ...before, rows, ...rest });
+          },
+        });
+        const handle = await connection.run(
+          { kind: "sql", text: "SELECT n", params: [], kinds: [] },
+          options(),
+        );
+        let rows = 0;
+        const reading = async () => {
+          for await (const batch of handle.batches) rows += batch.length;
+        };
+        const { code } = await failure(reading());
+        expect({ early, name, code, rows }).toEqual({
+          early,
+          name,
+          code: "datasource-unavailable",
+          rows: 1000,
+        });
+      }
+    }
+  });
+
+  it("is of the statement asked about, or nothing of it is read, counted, or taken as its end", async () => {
+    const other = { projectId: "novi-test", jobId: "another", location: "EU" };
+    const schema = { fields: [{ name: "n", type: "INTEGER" }] };
+    const rows = [{ f: [{ v: "7" }] }];
+    const said = { kind: "k", totalRows: "1", totalBytesProcessed: "5", jobComplete: true };
+    const wrong: JsonObject[] = [
+      { ...said, jobReference: other, schema, rows },
+      { ...said, rows, jobReference: other, schema },
+      { ...said, jobReference: other, schema, totalRows: "0" },
+      { ...said, schema, rows },
+      // It has rows of a statement that it says still runs, before them or after.
+      { ...said, jobReference: "own", schema, rows, jobComplete: false },
+      { kind: "k", jobReference: "own", schema, rows, totalRows: "1", jobComplete: false },
+    ];
+    service.answers("SELECT slow", { runsFor: Number.POSITIVE_INFINITY, bytesProcessed: 9 });
+    for (const body of wrong) {
+      const connection = await connect({ location: "EU" });
+      service.seen.length = 0;
+      const own = () => ({ ...other, jobId: jobIn(started()[0]).jobReference?.jobId ?? "" });
+      service.next(isPage, {
+        rewrite: () =>
+          JSON.stringify({
+            ...body,
+            ...(body.jobReference === "own" ? { jobReference: own() } : {}),
+          }),
+      });
+      const reads: RunRead[] = [];
+      const stopped = stops();
+      const handed: DriverValue[][] = [];
+      const work = connection
+        .run(
+          { kind: "sql", text: "SELECT slow", params: [], kinds: [] },
+          options({ reportRead: (one) => reads.push(one), ...stopped }),
+        )
+        .then(async ({ batches }) => {
+          for await (const batch of batches) handed.push(...batch);
+        });
+      expect(await failure(work)).toMatchObject({ code: "datasource-unavailable" });
+      expect(handed).toEqual([]);
+      // It runs on until it is stopped, which its own end confirms, and its own count is the one told.
+      expect(await Promise.all(stopped.sent)).toEqual([{ confirmed: true }]);
+      expect(service.seen.filter(isCancel)).toHaveLength(1);
+      expect(service.runs(own().jobId)).toBe(false);
+      expect(reads.map(({ bytes }) => bytes)).toEqual([9]);
+    }
+  });
 
   it("is named by a token of its own, and asked for once", async () => {
     let first: JsonObject[string];
@@ -1256,6 +1454,19 @@ describe("every page of a result", () => {
       expect(service.seen.filter(isPage)).toHaveLength(page + 1);
       asBefore();
     }
+  });
+
+  it("is followed by no more than Novi follows, whatever each is named", async () => {
+    const tokens = new PageTokens(3);
+    expect(["a", "b", "c"].map((token) => tokens.take(token))).toEqual(["a", "b", "c"]);
+    expect(() => tokens.take("a")).toThrow(/names itself, or one before it/);
+    expect(() => tokens.take("d")).toThrow(/more pages than Novi follows/);
+    expect(() => new PageTokens().take("x".repeat(8193))).toThrow(UnreadableAnswer);
+    expect(new PageTokens().take("x".repeat(8192))).toHaveLength(8192);
+    const long = (body: JsonObject) => {
+      body.pageToken = "x".repeat(1_000_000);
+    };
+    expect(await changed(0, long)).toMatch(refused);
   });
 
   it("holds no more than one says there are, and no fewer", async () => {
@@ -1312,6 +1523,15 @@ describe("a page of rows", () => {
       '{"rows":[,{}]}',
       '{"rows":[{},,{}]}',
       '{"rows":[{}],,"a":1}',
+      '{"rows":[{}]"a":1}',
+      '{"a":1"rows":[{}]}',
+      '{"rows":[{}],"a":}',
+      '{"rows":[{}],"a":[1}',
+      '{"rows":[{}],"a":"b}',
+      '{"rows":[{}],"a" 1}',
+      '{"rows":[{"f":[{"v":"1"}',
+      '{"rows":[{"f":[{"v":"1',
+      '{"rows":[{}],"rows":[{}]}',
       '{"a":1',
       '{"a":1} x',
       "<html>",
@@ -2462,6 +2682,7 @@ describe("listing tables", () => {
     };
     const connection = await connect();
     const one = { projectId: "novi-test", datasetId: "a", tableId: "t1" };
+    const long = "x".repeat(1_000_000);
     const wrong: Record<string, (body: JsonObject, list: "datasets" | "tables") => void> = {
       "nothing at all": (body) => {
         for (const name of Object.keys(body)) delete body[name];
@@ -2487,6 +2708,12 @@ describe("listing tables", () => {
       },
       "a token that is none": (body) => {
         body.nextPageToken = 5;
+      },
+      "a token no address holds": (body) => {
+        body.nextPageToken = long;
+      },
+      "an error beside it": (body) => {
+        body.error = "denied";
       },
       "the page before it": (body) => {
         body.nextPageToken = "again";

@@ -30,6 +30,17 @@ export function objectOf(value: unknown): JsonObject {
   return value as JsonObject;
 }
 
+/**
+ * A whole answer's members. One that holds an `error`, of whatever form, is
+ * refused: the reference gives an answer that went well none, so what else
+ * it says is not to be read as if it had.
+ */
+export function answerOf(value: unknown): JsonObject {
+  const answer = objectOf(value);
+  if (!isAbsent(answer.error)) throw new UnreadableAnswer("The answer holds an error.");
+  return answer;
+}
+
 /** A list's items; none for one that is not there. */
 export function listOf(value: unknown): unknown[] {
   if (isAbsent(value)) return [];

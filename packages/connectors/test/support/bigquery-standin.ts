@@ -96,8 +96,8 @@ export interface StandInDataset {
 
 /** What it does with a request instead of answering it well. */
 export interface Instead {
-  /** Does what the request asks all the same, and says nothing of it. */
-  accepts?: true;
+  /** Does what the request asks all the same, and says nothing of it: at once, or so many milliseconds later. */
+  accepts?: true | number;
   status?: number;
   headers?: Record<string, string>;
   body?: string;
@@ -107,6 +107,8 @@ export interface Instead {
   close?: true | number;
   /** Sends this many bytes of the right answer, and then nothing more. */
   stall?: number;
+  /** Sends the right answer as this makes of its text. */
+  rewrite?: (text: string) => string;
   /** Goes on sending blanks before the right answer, one every so many milliseconds, for ever. */
   drip?: number;
 }
@@ -340,8 +342,9 @@ export class BigqueryStandIn {
     if (instead !== undefined) {
       instead.times -= 1;
       if (instead.times === 0) this.#instead = this.#instead.filter((each) => each !== instead);
-      const { accepts, after, close, stall, drip, status, headers, body } = instead.what;
-      if (accepts) this.#answer(seen);
+      const { accepts, after, close, stall, drip, rewrite, status, headers, body } = instead.what;
+      if (accepts === true) this.#answer(seen);
+      else if (accepts !== undefined) setTimeout(() => this.#answer(seen), accepts).unref();
       if (after !== undefined) await new Promise((resolve) => setTimeout(resolve, after));
       if (close === true) {
         request.socket.destroy();
@@ -363,6 +366,11 @@ export class BigqueryStandIn {
         response.write(whole.slice(0, part), () => {
           if (stall === undefined) request.socket.destroy();
         });
+        return;
+      }
+      if (rewrite !== undefined) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(rewrite(JSON.stringify(this.#answer(seen).body)));
         return;
       }
       if (status !== undefined || body !== undefined) {

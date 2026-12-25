@@ -3,7 +3,16 @@ import type { RunRoom } from "../../room.ts";
 import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { RunOptions, StopOutcome } from "../../types.ts";
 import { ServiceError } from "./failures.ts";
-import { countOf, flagOf, type JsonObject, objectOf, textOf, UnreadableAnswer } from "./json.ts";
+import {
+  answerOf,
+  countOf,
+  flagOf,
+  type JsonObject,
+  listOf,
+  objectOf,
+  textOf,
+  UnreadableAnswer,
+} from "./json.ts";
 import {
   type Lane,
   mayPass,
@@ -168,8 +177,8 @@ export class JobRun {
           graceMs: GRACE_MS,
           until: this.#deadline,
         });
-        this.#state = "there";
         this.#hold(answer.jobReference);
+        this.#state = "there";
         return;
       } catch (error) {
         if (error instanceof ServiceError && error.reason === "duplicate") {
@@ -231,20 +240,16 @@ export class JobRun {
   }
 
   /**
-   * Waits until the job has ended, and opens the first page of its results.
-   * Between one question and the next no connection is held. A job that
-   * failed rejects with its failure.
+   * Waits for results, and opens their first page: the job has ended once
+   * `check` holds the page to be its own. Between one question and the next
+   * no connection is held. A job that failed rejects with its failure.
    */
   async results(query: Record<string, string>, room: RunRoom): Promise<Opened> {
     let hold = FIRST_ANSWER_MS;
     for (let wait = FIRST_POLL_MS; ; wait = nextWait(wait)) {
       try {
         const opened = await this.page({ timeoutMs: String(hold), ...query }, room);
-        if (opened !== null) {
-          this.#state = "ended";
-          void this.#tell();
-          return opened;
-        }
+        if (opened !== null) return opened;
       } catch (error) {
         // How a job that failed answers, or a refusal of the question: the job's own state says which.
         if (error instanceof ServiceError) await this.told();
@@ -270,7 +275,7 @@ export class JobRun {
     const page = new PageReader(stream, room, token);
     this.#page = page;
     await page.open();
-    const around = objectOf(page.envelope());
+    const around = answerOf(page.envelope());
     if (page.inRows) return { around, page };
     this.#page = null;
     if (flagOf(around.jobComplete) === false) {
@@ -283,13 +288,24 @@ export class JobRun {
     return { around, page: null };
   }
 
-  /** Checks what an answer with results says of itself; `whole` once all of it was read, and nothing may be missing. */
+  /**
+   * Checks what an answer with results says of itself; `whole` once all of
+   * it was read, and nothing may be missing. One that names this job says
+   * that it has ended: rows and their columns are "present only when the
+   * query completes successfully" (`jobs.getQueryResults`).
+   */
   check(around: JsonObject, whole: boolean): void {
     if (whole || around.jobReference !== undefined) this.#hold(around.jobReference);
-    if (whole || around.jobComplete !== undefined) {
-      if (flagOf(around.jobComplete) !== true) {
-        throw new UnreadableAnswer("The answer has rows of a job it does not say has ended.");
-      }
+    // Warnings, which do not mean that it failed; a list of anything else is no answer of BigQuery's.
+    for (const warning of listOf(around.errors)) objectOf(warning);
+    if ((whole || around.jobComplete !== undefined) && around.jobComplete !== true) {
+      // It says two things of its end: only the job's own state is taken for it now.
+      if (this.#state === "ended") this.#state = "there";
+      throw new UnreadableAnswer("The answer has rows of a job it does not say has ended.");
+    }
+    if (around.jobReference !== undefined && this.#state !== "ended") {
+      this.#state = "ended";
+      void this.#tell();
     }
   }
 
@@ -342,7 +358,10 @@ export class JobRun {
       again: "safe",
     });
     this.#hold(about.jobReference);
-    const state = textOf(objectOf(about.status).state);
+    const status = objectOf(about.status);
+    const state = textOf(status.state);
+    // How it failed is asked for with its results; one that says so in no form there is says nothing.
+    objectOf(status.errorResult);
     if (state !== "DONE") {
       if (state !== "PENDING" && state !== "RUNNING") {
         throw new UnreadableAnswer("The job is in no state there is.");

@@ -394,7 +394,7 @@ class BigqueryConnection implements Connection {
           maximumBytesBilled: String(this.#settings.mostBilled),
         },
       });
-      await job.results({}, unboundedRoom());
+      await ResultPages.open(job, {}, unboundedRoom());
     } catch (error) {
       if (job.signal.aborted && !this.#closed) {
         throw unavailable(
