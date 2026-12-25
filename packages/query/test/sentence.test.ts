@@ -397,6 +397,20 @@ describe("a time in a filter's words", () => {
     expect(resolvedSentence(resolved)).toContain("March 5, 2026 at 14:30");
   });
 
+  it("tells the two ends of a range apart in the hour a clock shows twice", () => {
+    const range = call("time-range", [
+      col("created_at"),
+      lit("2026-11-01T05:55:00.000Z", "datetime"),
+      lit("2026-11-01T06:05:00.000Z", "datetime"),
+    ]);
+    const said = sentence(ordersQuery({ filters: [range] }), metadata, {
+      timeZone: "America/New_York",
+    }).find((part) => part.kind === "filter");
+    expect(said?.text).toBe(
+      "Created at is from November 1, 2026 at 01:55 (UTC−4) up to November 1, 2026 at 01:05 (UTC−5)",
+    );
+  });
+
   it("is the same on the drill menu and in the sentence, on the report's clock", () => {
     const rows = ordersQuery({ fields: [col("id"), col("created_at")] });
     const timeZone = "America/New_York";
