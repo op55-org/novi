@@ -557,7 +557,7 @@ distinct.
 SQLite keeps a value of another kind than its column's declared type, such
 as text or a fraction in an `INTEGER` column. In a SQL question, and in a
 question built on one, such a value in a number's column refuses the run,
-because the rows, a file and SQLite's own sums would each read it
+because the rows, a file and SQLite's own sums can each read it
 differently, and the SQL can convert it. In a question on tables and views
 alone, and for a flag, a date or a time anywhere, a value that cannot be
 read as its column's type is shown as missing, and the result says so.
