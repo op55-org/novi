@@ -178,6 +178,13 @@ function Editor({
   const available = Object.fromEntries(
     Object.entries(spec.parameters).filter(([id]) => filterIds.has(id)),
   );
+  // A report keeps something for every filter: neither a value nor a default is how one starts.
+  const started = (data?.filters ?? []).filter(
+    (p) => !hasValue(available[p.id]) && !hasValue(p.default),
+  );
+  const given = Object.fromEntries(
+    Object.entries(available).filter(([id]) => !started.some((p) => p.id === id)),
+  );
   const channel = spec.channel || data?.channels[0]?.id || "";
   const change = (patch: Partial<SubscriptionSpec>) =>
     setSpec((before) => ({ ...before, ...patch }));
@@ -291,7 +298,7 @@ function Editor({
             {data.filters.length ? (
               <FilterBar
                 parameters={data.filters}
-                values={available}
+                values={given}
                 onChange={(p, v) =>
                   change({
                     parameters: {

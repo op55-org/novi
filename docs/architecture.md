@@ -1380,7 +1380,7 @@ Values are sent by parameter id:
 | In the values | Means |
 | --- | --- |
 | absent | The parameter's default; with none, no filter (a native tag falls back on its own default). |
-| `null`, blank text, or a list of nothing else | Cleared: no filter, even when there is a default. |
+| `null`, blank text, or a list of nothing else | Cleared: no filter, even when there is a default, the parameter's or a native tag's own. |
 | a value | That value. A number whose digits a double would change stays exact. |
 
 A run is refused, never answered unfiltered, when a `required` parameter
@@ -7404,7 +7404,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written
-  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`~tab`,
+  `last-30-day` or `2026-01-01~2026-01-31`. A filter is absent until
+  someone sets it, and again after Reset: one cleared stays in the address
+  as cleared, since a card's SQL may have a default of its own, which
+  stands for an absent filter. The filter bar keeps the two apart for every
+  page it is on. The page's own keys (`~tab`,
   `~refresh`, `~add`, `~built`, `~expand`) begin with `~`, which a slug
   (`[a-z0-9_-]`) never holds, so they never meet a filter whatever it is
   called; an older address's `tab` and `refresh` are read where no filter

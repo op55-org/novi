@@ -321,13 +321,13 @@ describe("filtering a dashboard", () => {
     run = await nextRun(api, 5);
     expect(run?.parameters).toMatchObject({ gift: true });
 
-    // Cleared: the value goes, and so does the filter from the address.
+    // Cleared: the value goes, and the address says that it did, which a reload keeps.
     await user.click(chip("Status"));
     await user.click(within(popover()).getByRole("button", { name: "Clear" }));
     run = await nextRun(api, 6);
     expect(run?.cardIds).toEqual([ORDERS, BY_STATUS].sort());
-    expect(run?.parameters).not.toHaveProperty("status");
-    expect(search()).not.toHaveProperty("status");
+    expect(run?.parameters.status).toBeNull();
+    expect(search().status).toBe("");
 
     // Reset: every filter back to its default; By status had none left to change.
     await user.click(screen.getByRole("button", { name: "Reset filters" }));

@@ -15,8 +15,8 @@ import { t } from "../../i18n/index.ts";
  *
  * | In the address | Means |
  * | --- | --- |
- * | absent | The filter's default (none: not filtered) |
- * | empty text | Cleared, though it has a default |
+ * | absent | The filter's default; with none, a card's SQL may have its own |
+ * | empty text | Cleared, whatever has a default |
  * | a value | That value: text, a number, a list of either, true or false, a day, or a range (below) |
  *
  * A number is kept as the text it was written as wherever a double would
@@ -128,8 +128,8 @@ export function readValues(
 }
 
 /**
- * The address's search with a filter set: its value, or its default
- * (`undefined`, which leaves it out).
+ * The address's search with a filter set: its value, null for one cleared,
+ * or its default (`undefined`, which alone leaves it out).
  */
 export function writeValue(
   search: Readonly<Record<string, unknown>>,
@@ -142,9 +142,8 @@ export function writeValue(
     delete report[parameter.id];
     next["~values"] = report;
   }
-  if (value === undefined || (!hasValue(value) && !hasValue(parameter.default ?? null))) {
-    delete next[parameter.slug];
-  } else next[parameter.slug] = encodeValue(parameter, value);
+  if (value === undefined) delete next[parameter.slug];
+  else next[parameter.slug] = encodeValue(parameter, value);
   return next;
 }
 

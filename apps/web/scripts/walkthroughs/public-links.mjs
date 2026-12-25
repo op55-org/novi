@@ -618,6 +618,104 @@ async function walk(viewport) {
   ]);
   await shot(page, "review-places");
   await button(shelfReview, "Cancel").click();
+  // SQL with a default of its own answers by it while nothing was given for its filter, at the
+  // start and after Reset, and not once the visitor clears the filter.
+  const looks = [];
+  for (const [title, text, required] of [
+    ["Matching", "select count(*) as found from orders where 1 = 1 [[and id = {{order}}]]"],
+    ["Chosen", "select {{order}} as chosen", true],
+  ]) {
+    const tag = { name: "order", kind: "value", type: "number", default: 2 };
+    const { id } = await send("questions", {
+      name: title,
+      collectionId,
+      query: {
+        type: "native",
+        version: 1,
+        datasourceId,
+        language: "sql",
+        text,
+        tags: [required ? { ...tag, required } : tag],
+      },
+    });
+    looks.push({
+      id: randomUUID(),
+      questionId: id,
+      kind: "question",
+      tabId: null,
+      x: 8 * looks.length,
+      y: 0,
+      w: 8,
+      h: 4,
+      wiring: [{ parameterId: "order", target: { type: "tag", name: "order" } }],
+    });
+  }
+  const lookup = await send("dashboards", { name: "Order lookup", collectionId });
+  const orderChoices = [
+    { value: 0, label: "Zero" },
+    { value: 2, label: "Two" },
+  ];
+  await send(
+    `dashboards/${lookup.id}`,
+    {
+      revision: lookup.revision,
+      name: "Order lookup",
+      description: null,
+      tabs: [],
+      questions: [],
+      parameters: [
+        {
+          name: "Order",
+          id: "order",
+          slug: "order",
+          type: "number",
+          values: { source: "list", options: orderChoices },
+        },
+      ],
+      cards: looks,
+    },
+    "PUT",
+  );
+  const looked = { kind: "dashboard", id: lookup.id };
+  const lookReview = await send("public-links/preview", looked);
+  const lookLink = await send("public-links", {
+    target: looked,
+    revision: lookReview.revision,
+    seal: lookReview.seal,
+    label: "Lookup",
+    ends: null,
+    lifetime: 60,
+  });
+  await view.goto(`/public#${lookLink.token}`);
+  await heading("Order lookup");
+  const answers = (matching, chosen) =>
+    view.waitForFunction(
+      (expected) => {
+        const shown = [...document.querySelectorAll(".dash-card")].map((card) => card.textContent);
+        return expected.every((text, i) => new RegExp(text).test(shown[i]));
+      },
+      [matching, chosen],
+    );
+  const orderFilter = async (choose) => {
+    await openFilters();
+    await view.getByRole("button", { name: /^Order/ }).click();
+    await choose();
+    if (phone) await view.keyboard.press("Escape");
+  };
+  await answers("Matching1\\D", "Chosen2\\D");
+  await orderFilter(async () => {
+    await view.getByText("Zero", { exact: true }).last().click();
+    if (await button(view, "Apply").isVisible()) await button(view, "Apply").click();
+  });
+  await answers("Matching0\\D", "Chosen0\\D");
+  await orderFilter(() => button(view, "Clear").click());
+  await answers("Matching\\d\\d,\\d{3}\\D", "cannot be shown");
+  await shot(view, "cleared");
+  await openFilters();
+  await button(view, "Reset filters").click();
+  if (phone) await view.keyboard.press("Escape");
+  await answers("Matching1\\D", "Chosen2\\D");
+  await send(`public-links/${lookLink.id}/stop`, { linkRevision: 1 });
   // The same address sees fresh rows and only the fields reviewed for it.
   const tableName = `Dispatches${viewport.width}`;
   const upload = async (text, action, expected) => {
