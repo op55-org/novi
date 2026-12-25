@@ -975,7 +975,12 @@ In short:
   not unique is `sortKey`.
 - **The main time column is one the engine keeps the table by**: `mainTime`
   names the date or date and time a table is partitioned by, or else
-  sorted by; `timeOfKeys(columns, partitionKey, sortKey)` finds it. It is
+  sorted by; `timeOfKeys(columns, partitionKey, sortKey)` finds it. Where
+  a part of a key is an expression, give the columns it names
+  (`[["at"], "site"]`), read as the engine writes them: whole names, in
+  the key's order, and no word of the engine's own that a column is also
+  called (`EXTRACT(YEAR FROM placed)` names `placed`, not `year`). A part
+  that names two times is passed over. It is
   null where the engine keeps the table by no time or does not say: never
   a guess from a column's name, since a large table opens on a recent
   period of it ([Large data](architecture.md#large-data)) and a filter on

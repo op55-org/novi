@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { BATCH_BYTES, ByteMeter, READ_SLACK } from "../src/batch-bytes.ts";
 import { MARIADB_SERVER } from "../src/drivers/mariadb/driver.ts";
 import { MYSQL_SERVER } from "../src/drivers/mysql/driver.ts";
-import { partitionColumns } from "../src/drivers/mysql-family/catalog.ts";
+import { partitionParts } from "../src/drivers/mysql-family/catalog.ts";
 import {
   checkServer,
   GATE_SQL_MODE,
@@ -55,20 +55,30 @@ const config = (port: number) => ({
 
 describe("the columns a table is partitioned by", () => {
   it.each([
-    ["to_days(`at`)", ["at"]],
-    ["`region`,`at`", ["region", "at"]],
-    // An older server writes the expression as it was typed.
-    ["TO_DAYS(At)", ["at"]],
-    ["unix_timestamp ( at )", ["at"]],
-    ["year(`odd``name`)", ["odd`name"]],
-    ["(`id` + `id` DIV 2)", ["id"]],
-    // A function is not the column of its name.
-    ["year(`at`)", ["at"]],
-    ["", []],
-  ])("are read from %j", (expression, columns) => {
-    expect(partitionColumns(expression, ["id", "at", "region", "year", "odd`name"])).toEqual(
-      columns,
-    );
+    ["to_days(`at`)", [["at"]]],
+    ["`region`,`at`", [["region"], ["at"]]],
+    ["year(`odd``name`)", [["odd`name"]]],
+    ["(`id` + `id` DIV 2)", [["id"]]],
+    ["datediff(`at`,`ended`)", [["at", "ended"]]],
+    // A function is not the column of its name, nor is a unit of time, beside a quoted name.
+    ["year(`at`)", [["at"]]],
+    ["extract(year from `at`)", [["at"]]],
+    ["extract(year from `year`)", [["year"]]],
+    ["to_days(`day`)", [["day"]]],
+    // Nor is text.
+    ["if(`region` = 'year, at',1,2)", [["region"]]],
+    // An older server may write the expression as it was typed.
+    ["TO_DAYS(At)", [["at"]]],
+    ["unix_timestamp ( at )", [["at"]]],
+    ["region, at", [["region"], ["at"]]],
+    ["year(at)", [["at"]]],
+    // The unit, or the column of that name: a word that could be either names none for certain.
+    ["EXTRACT(YEAR FROM at)", [[]]],
+    ["to_days(day)", [[]]],
+    ["", [[]]],
+  ])("are read from %j", (expression, parts) => {
+    const names = ["id", "at", "ended", "region", "year", "day", "odd`name"];
+    expect(partitionParts(expression, names)).toEqual(parts);
   });
 });
 

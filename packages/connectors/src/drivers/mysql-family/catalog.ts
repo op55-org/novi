@@ -44,20 +44,52 @@ function perTable(
 }
 
 /**
- * The columns a partition expression names, in its order, each once: the
- * server writes it as "to_days(`at`)", or as "`region`,`at`" for a table
- * partitioned by columns, and an older one may write names without quotes.
+ * Text and numbers, which name nothing, before a quoted name, a word (with
+ * the parenthesis that makes it a function's name), and the signs that part
+ * a key.
  */
-export function partitionColumns(expression: string, names: readonly string[]): string[] {
+const PARTITION_TOKENS =
+  /'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`((?:[^`]|``)+)`|\d[\w.]*|([\p{L}_$][\p{L}\p{N}_$]*)(\s*\()?|[(),]/gsu;
+
+/** Words of the server's own that stand in an expression where a column's name may: `extract(year from at)`. */
+const GRAMMAR = new Set(
+  `and between case div else end false from in interval is like mod not null or then true when xor
+   microsecond second minute hour day week month quarter year
+   second_microsecond minute_microsecond minute_second hour_microsecond hour_second hour_minute
+   day_microsecond day_second day_minute day_hour year_month`.split(/\s+/),
+);
+
+/**
+ * The columns each part of a partition key names, the parts in the key's
+ * order and the columns in the part's. The server writes a key as
+ * "to_days(`at`)", or as "`region`,`at`" for a table partitioned by
+ * columns, and quotes every column's name: a word it leaves bare beside one
+ * is its own ("extract(year from `at`)"). An older server may write the
+ * expression as it was typed, without quotes: a bare word is then the
+ * column of that name, and a part with one that may as well be the
+ * server's word is not read.
+ */
+export function partitionParts(expression: string, names: readonly string[]): string[][] {
   const byName = new Map(names.map((name) => [name.toLowerCase(), name]));
-  const found = new Set<string>();
-  // A word before a parenthesis is a function's name.
-  const parts = /`((?:[^`]|``)+)`|([\p{L}_$][\p{L}\p{N}_$]*)(?![\p{L}\p{N}_$]|\s*\()/gu;
-  for (const [, quoted, word] of expression.matchAll(parts)) {
-    const name = byName.get((quoted?.replaceAll("``", "`") ?? word ?? "").toLowerCase());
-    if (name !== undefined) found.add(name);
+  const tokens = [...expression.matchAll(PARTITION_TOKENS)];
+  const quotes = tokens.some(([, quoted]) => quoted !== undefined);
+  const parts: { columns: Set<string>; unclear: boolean }[] = [
+    { columns: new Set(), unclear: false },
+  ];
+  let depth = 0;
+  for (const [token, quoted, word, call] of tokens) {
+    if (token === "(" || call !== undefined) depth++;
+    else if (token === ")") depth--;
+    else if (token === "," && depth === 0) parts.push({ columns: new Set(), unclear: false });
+    const part = parts.at(-1);
+    // A word before a parenthesis is a function's name.
+    const bare = quotes || call !== undefined ? undefined : word;
+    const name = byName.get((quoted?.replaceAll("``", "`") ?? bare ?? "").toLowerCase());
+    if (part === undefined || name === undefined) continue;
+    if (bare !== undefined && GRAMMAR.has(bare.toLowerCase())) part.unclear = true;
+    part.columns.add(name);
   }
-  return [...found];
+  return parts.map(({ columns, unclear }) => (unclear ? [] : [...columns]));
 }
 
 const text = (value: unknown): string | null =>
@@ -256,8 +288,9 @@ async function readPage(
     const table = tableOf(name);
     if (table === undefined) continue;
     const columns = table.columns.map((column) => column.name);
-    table.partitionKey = partitionColumns(text(expression) ?? "", columns);
-    table.mainTime = timeOfKeys(table.columns, table.partitionKey);
+    const parts = partitionParts(text(expression) ?? "", columns);
+    table.partitionKey = [...new Set(parts.flat())];
+    table.mainTime = timeOfKeys(table.columns, parts);
   }
 
   // How many rows each table's engine says it has, its partitions' together. The keys opened

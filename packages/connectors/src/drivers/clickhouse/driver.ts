@@ -69,6 +69,7 @@ import {
   type SqlParam,
   type StopOutcome,
 } from "../../types.ts";
+import { keyParts } from "./keys.ts";
 import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader } from "./types.ts";
 
 /**
@@ -877,14 +878,14 @@ class ClickHouseConnection implements Connection {
       const expressions = keys.get(key) as { partition: string; sorting: string };
       const names = new Set(table.columns.map((column) => column.name));
       table.sortKey = sortColumns(expressions.sorting, names);
-      // A key's columns, in the order its expression names them.
-      const inOrder = (columns: string[] | undefined, expression: string) =>
-        (columns ?? []).sort((a, b) => expression.indexOf(a) - expression.indexOf(b));
-      table.partitionKey = inOrder(partitioned.get(key), expressions.partition);
+      // Which columns a key is of is the server's word; in what order, its expression's.
+      const inPartition = new Set(partitioned.get(key));
+      const partition = keyParts(expressions.partition, inPartition);
+      table.partitionKey = [...new Set([...partition.flat(), ...inPartition])];
       // A time the key reads through a function (toStartOfHour(at)) keeps the rows by it too:
       // `sortKey` ends before such a part, whose order is the function's.
-      const sortTimes = inOrder(sorted.get(key), expressions.sorting);
-      table.mainTime = timeOfKeys(table.columns, table.partitionKey, sortTimes);
+      const sorting = keyParts(expressions.sorting, new Set(sorted.get(key)));
+      table.mainTime = timeOfKeys(table.columns, partition, sorting);
     }
     return result;
   }
