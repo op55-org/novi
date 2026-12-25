@@ -54,10 +54,20 @@ export interface DashboardDraft {
    * puts it in the trash.
    */
   questions: OwnedQuestion[];
+  /**
+   * What each filter was set to that its comparison now does not use, by
+   * filter id: not shown and not saved, and the filter's again once a
+   * comparison uses it (`changeFilter`). It is of this draft, so undo, a
+   * reload and building a question keep it.
+   */
+  setAside?: Record<string, SetAside> | undefined;
 }
 
+/** The settings of a filter that a comparison may have no use for. */
+export type SetAside = Pick<Parameter, "values" | "multiple">;
+
 /** The document the editor starts from. A dashboard being made has no revision yet (zero locally). */
-export type DashboardRead = Pick<Dashboard, keyof DashboardDraft | "revision">;
+export type DashboardRead = Pick<Dashboard, Exclude<keyof DashboardDraft, "setAside"> | "revision">;
 
 /** The draft of a dashboard as the server sent it: a dashboard, or an agent's draft of one. */
 export function draftOf(

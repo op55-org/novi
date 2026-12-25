@@ -1,5 +1,7 @@
-import { type Dashboard, dashboardDocumentSchema } from "@novi/core";
+import { type Dashboard, dashboardDocumentSchema, type Parameter } from "@novi/core";
+import { controlParameter } from "@novi/query";
 import { describe, expect, it } from "vitest";
+import { KeptWork } from "../../src/app/keep.ts";
 import { documentOf, draftOf } from "../../src/features/dashboards/document.ts";
 import {
   type EditorAction,
@@ -9,6 +11,7 @@ import {
   isDirty,
   restoredEditor,
 } from "../../src/features/dashboards/editor.ts";
+import { peekStashedEdit, stashEdit } from "../../src/features/dashboards/stash.ts";
 import {
   columnTarget,
   dashboard,
@@ -423,6 +426,79 @@ describe("filters", () => {
     expect(changed?.multiple).toBeUndefined();
     expect(changed?.values).toBeUndefined();
     expect(run(next, { type: "undo" }).present.parameters).toEqual([amount]);
+  });
+
+  it.each<[string, Parameter, Parameter["operator"]]>([
+    [
+      "a number's choices from the data, and several",
+      parameter("Amount", "number", { multiple: true, values: { source: "targets" } }),
+      "greater-than",
+    ],
+    [
+      "text's choices from the data",
+      parameter("Area", "text", { values: { source: "targets" } }),
+      "contains",
+    ],
+    [
+      "a list of its own",
+      parameter("Area", "text", {
+        values: { source: "list", options: [{ value: "York", label: "York branch" }] },
+      }),
+      "contains",
+    ],
+  ])("has %s again once its comparison is changed back", (_name, filter, operator) => {
+    const state = initialEditor(dashboard({ parameters: [filter] }));
+    const compare = (operator: Parameter["operator"]): EditorAction => ({
+      type: "change-parameter",
+      id: filter.id,
+      change: { operator, default: undefined },
+    });
+    const away = run(state, compare(operator));
+    expect(isDirty(away)).toBe(true);
+    // Neither shown nor saved meanwhile, but for a list, which restricts every comparison.
+    const [sent] = documentOf(away.present, 1).parameters;
+    expect(sent).toEqual(controlParameter({ ...filter, operator }));
+    expect(JSON.stringify(documentOf(away.present, 1))).not.toContain("setAside");
+
+    const renamed = run(away, { type: "change-parameter", id: filter.id, change: { name: "Any" } });
+    const undone = run(away, { type: "undo" }, { type: "redo" });
+    for (const kept of [away, undone]) {
+      const back = run(kept, compare(undefined));
+      expect(back.present.parameters).toEqual([filter]);
+      expect(isDirty(back)).toBe(false);
+    }
+    expect(run(renamed, compare(undefined)).present.parameters).toEqual([
+      { ...filter, name: "Any" },
+    ]);
+    // A choice made while a setting is used is the one it has.
+    const one = run(away, compare(undefined), {
+      type: "change-parameter",
+      id: filter.id,
+      change: { multiple: false },
+    });
+    expect(run(one, compare(operator), compare(undefined)).present.parameters[0]).not.toHaveProperty(
+      "multiple",
+    );
+  });
+
+  it("has a filter's choices again after a reload and someone else's save", () => {
+    const filter = parameter("Area", "text", { values: { source: "targets" } });
+    const board = dashboard({ parameters: [filter] });
+    const compare = (operator: Parameter["operator"]): EditorAction => ({
+      type: "change-parameter",
+      id: filter.id,
+      change: { operator, default: undefined },
+    });
+    const away = run(initialEditor(board), compare("contains"));
+    const keep = new KeptWork();
+    const { revision, saved: base, present: draft } = away;
+    stashEdit(keep, board.id, { revision, base, draft, tabId: null });
+    const kept = peekStashedEdit(keep, board.id);
+    if (!kept) throw new Error("The changes are kept.");
+    const theirs = { ...board, name: "Theirs", revision: 2 };
+    const back = run(restoredEditor(kept, theirs), compare(undefined));
+    expect(back.present.parameters).toEqual([filter]);
+    expect(isDirty(back)).toBe(false);
   });
 
   it("merges typing a filter's name into one step", () => {

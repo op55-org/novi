@@ -14,6 +14,7 @@ import {
   type DashboardRead,
   type DraftCard,
   draftOf,
+  type SetAside,
   sameDraft,
 } from "./document.ts";
 import {
@@ -535,14 +536,12 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       return step(state, { ...draft, parameters: [...draft.parameters, action.parameter], cards });
     }
     case "change-parameter": {
-      const parameters = draft.parameters.map((parameter) =>
-        parameter.id === action.id ? cleanParameter({ ...parameter, ...action.change }) : parameter,
-      );
+      const next = changeFilter(draft, action.id, action.change);
       // Accepting a default as it is changes nothing, and is no step of undo.
-      if (sameExpr(parameters, draft.parameters)) return state;
+      if (sameExpr(next.parameters, draft.parameters)) return state;
       return step(
         state,
-        { ...draft, parameters },
+        next,
         action.merge === undefined ? undefined : `parameter:${action.id}:${action.merge}`,
       );
     }
@@ -644,6 +643,35 @@ function cleanOverrides(overrides: CardOverrides): CardOverrides {
   if (title) next.title = title;
   if (overrides.visualization) next.visualization = overrides.visualization;
   return next;
+}
+
+/**
+ * The draft with a filter changed. A setting the filter's comparison does
+ * not use (choices read from the data, several values) is set aside, and
+ * is the filter's again when a comparison uses it, so a comparison changed
+ * away and back loses nothing.
+ */
+export function changeFilter(
+  draft: DashboardDraft,
+  id: string,
+  change: Partial<Omit<Parameter, "id" | "type">>,
+): DashboardDraft {
+  const { [id]: before, ...setAside } = draft.setAside ?? {};
+  const parameters = draft.parameters.map((parameter) => {
+    if (parameter.id !== id) return parameter;
+    const whole = { ...before, ...parameter, ...change };
+    const next = cleanParameter(whole);
+    const unused: SetAside = {
+      ...(whole.values && !next.values ? { values: whole.values } : {}),
+      ...(whole.multiple && !next.multiple ? { multiple: true } : {}),
+    };
+    if (Object.keys(unused).length > 0) setAside[id] = unused;
+    return next;
+  });
+  const { setAside: _setAside, ...rest } = draft;
+  return Object.keys(setAside).length > 0
+    ? { ...rest, parameters, setAside }
+    : { ...rest, parameters };
 }
 
 /** A parameter without settings given as nothing. */

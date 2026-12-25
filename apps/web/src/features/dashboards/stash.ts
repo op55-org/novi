@@ -264,6 +264,9 @@ const keptDraftSchema = z.object({
     ]),
   ),
   questions: z.array(ownedQuestionSchema),
+  setAside: z
+    .record(z.string(), parameterSchema.pick({ values: true, multiple: true }))
+    .optional(),
 });
 
 /** A draft as kept: the document being edited and each question card's question. */
