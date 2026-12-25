@@ -3,6 +3,7 @@ import type { Readable } from "node:stream";
 import { NoviError } from "@novi/core";
 import { READ_SLACK } from "../../batch-bytes.ts";
 import { NO_ROOM, TOO_LONG } from "../../lines.ts";
+import { ReadPast } from "../../read-past.ts";
 import type { RunRoom } from "../../room.ts";
 import type { ApiColumn } from "./types.ts";
 
@@ -13,15 +14,13 @@ import type { ApiColumn } from "./types.ts";
  * megabytes, so it is never built whole: a row's bytes are kept, parsed, and
  * dropped before the next row's are read.
  *
- * Every part of it is parsed, those nothing is made of too: one that was only
- * passed over could take what follows it along, a code that says the
- * statement failed among it. What is not the API's shape is refused.
+ * What nothing is made of is passed over as exactly one JSON value
+ * (`ReadPast`): one whose end was guessed at could take what follows it
+ * along, a code that says the statement failed among it. What is not the
+ * API's shape is refused.
  */
 
-/**
- * The most bytes of an answer's description (some tens of thousands of
- * columns), and of a row that comes before it.
- */
+/** The most bytes of an answer's description: some tens of thousands of columns. */
 const DESCRIPTION_BYTES = 8 * 1024 * 1024;
 
 const QUOTE = 0x22;
@@ -200,13 +199,15 @@ export class AnswerReader {
     }
     for (;;) {
       const name = await this.#name();
-      if (name === "data" && (await this.#peek()) === OPEN_ARRAY) {
+      if (
+        name === "data" &&
+        (described || this.description !== null) &&
+        (await this.#peek()) === OPEN_ARRAY
+      ) {
         this.#offset++;
-        if (described || this.description !== null) {
-          return { description: this.description, rows: true };
-        }
-        await this.#passRows();
-      } else await this.#member(name);
+        return { description: this.description, rows: true };
+      }
+      await this.#member(name);
       const next = await this.#peek();
       this.#offset++;
       if (next === CLOSE_OBJECT) {
@@ -217,20 +218,6 @@ export class AnswerReader {
     }
   }
 
-  /** Reads rows that come before what describes them, to their end, and gives none of them. */
-  async #passRows(): Promise<void> {
-    let next = await this.#peek();
-    while (next !== CLOSE_ARRAY) {
-      if (!Array.isArray(await this.#parsed(DESCRIPTION_BYTES))) throw unreadableAnswer();
-      next = await this.#peek();
-      if (next === CLOSE_ARRAY) break;
-      await this.#expect(COMMA);
-      // A comma has a row after it.
-      if ((await this.#peek()) !== OPEN_ARRAY) throw unreadableAnswer();
-    }
-    this.#offset++;
-  }
-
   /**
    * The next row's values; null once the rows have ended and the answer
    * with them; `TOO_LONG` for a row of more than `limit` bytes and `NO_ROOM`
@@ -239,21 +226,9 @@ export class AnswerReader {
    * room's refusal.
    */
   async row(limit: number): Promise<unknown[] | null | typeof TOO_LONG | typeof NO_ROOM> {
-    let next = await this.#peek();
-    if (next === CLOSE_ARRAY) {
-      this.#offset++;
-      await this.#rest();
-      return null;
-    }
-    if (this.#between) {
-      if (next !== COMMA) throw unreadableAnswer();
-      this.#offset++;
-      next = await this.#peek();
-    }
-    if (next !== OPEN_ARRAY) throw unreadableAnswer();
+    if (!(await this.#toRow())) return null;
     const text = await this.#value(limit);
     if (typeof text !== "string") return text;
-    this.#between = true;
     this.given += text.length;
     this.digest?.update(text);
     const row = parse(text);
@@ -261,16 +236,27 @@ export class AnswerReader {
     return row;
   }
 
-  /**
-   * Reads the rows that are left and what follows them, and keeps none of
-   * it. A row longer than `limit` bytes is no part of an answer read so.
-   */
-  async toEnd(limit: number): Promise<void> {
-    for (;;) {
-      const row = await this.row(limit);
-      if (row === null) return;
-      if (row === TOO_LONG || row === NO_ROOM) throw unreadableAnswer();
+  /** Reads past the rows that are left, keeping nothing of them, to the end of the answer. */
+  async toEnd(): Promise<void> {
+    while (await this.#toRow()) await this.#pass();
+  }
+
+  /** Goes to where the next row starts; false once the rows have ended, and the answer with them. */
+  async #toRow(): Promise<boolean> {
+    let next = await this.#peek();
+    if (next === CLOSE_ARRAY) {
+      this.#offset++;
+      await this.#rest();
+      return false;
     }
+    if (this.#between) {
+      if (next !== COMMA) throw unreadableAnswer();
+      this.#offset++;
+      next = await this.#peek();
+    }
+    if (next !== OPEN_ARRAY) throw unreadableAnswer();
+    this.#between = true;
+    return true;
   }
 
   /** Reads what follows the rows, to the end of the answer. */
@@ -306,8 +292,7 @@ export class AnswerReader {
       this.description = readDescription(parse(text));
     } else if (name === "code") this.code = textOf(await this.#parsed());
     else if (name === "statementHandle") this.handle = textOf(await this.#parsed());
-    // Nothing is made of the others, but each has to be there, and whole.
-    else await this.#parsed();
+    else await this.#pass();
   }
 
   /**
@@ -355,17 +340,35 @@ export class AnswerReader {
     return typeof text === "string" ? text : null;
   }
 
-  /** The next value, of at most `limit` bytes: exactly one, as JSON writes it. */
-  async #parsed(limit = READ_SLACK): Promise<unknown> {
-    const text = await this.#text(limit);
+  /** The next value, a small one: exactly one, as JSON writes it. */
+  async #parsed(): Promise<unknown> {
+    const text = await this.#text(READ_SLACK);
     if (text === null) throw unreadableAnswer();
     return parse(text);
+  }
+
+  /** Passes over the next value, of any size, keeping nothing of it. */
+  async #pass(): Promise<void> {
+    await this.#peek();
+    const past = new ReadPast(unreadableAnswer);
+    for (;;) {
+      if (this.#piece !== null) {
+        const end = past.read(this.#piece, this.#offset);
+        if (end !== null) {
+          this.#offset = end;
+          return;
+        }
+        this.#piece = null;
+      }
+      if (this.#done) throw endedEarly();
+      await this.#readOn();
+    }
   }
 
   /**
    * The JSON value that starts at the next byte, as text. Brackets are
    * counted outside strings, and text the JSON grammar does not allow is
-   * left for the parser to refuse, which reads every value.
+   * left for the parser to refuse, which reads every value kept.
    */
   async #value(limit: number): Promise<string | typeof TOO_LONG | typeof NO_ROOM> {
     let depth = 0;

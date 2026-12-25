@@ -550,7 +550,6 @@ describe("an answer of the SQL API", () => {
       // Rows that come before what describes them, and are asked for again.
       `{"data":[["1"] ["2"]],${described}}`,
       `{"data":[["1"],],${described}}`,
-      `{"data":[["1"],"${"x".repeat(20)}"],${described}}`,
       `{"data":[["1" "2"]],${described}}`,
       // Something else than the text the API gives.
       `{"code":604,${described},${rows}}`,
@@ -562,6 +561,24 @@ describe("an answer of the SQL API", () => {
         const error = await failure(answer.head().then(() => rowsIn(answer)));
         expect(error.message, text).toMatch(/cannot read/);
       }
+    }
+  });
+
+  it("is read past to its end without keeping any of it", async () => {
+    const long = "x".repeat(4 * READ_SLACK);
+    const text = `{"message":"${long}","resultSetMetaData":{"numRows":2,"rowType":[]},"data":[["${long}"],["\\"]"]],"code":"090001","statementHandle":"01b2"}`;
+    const room = new RecordingRoom(2 * READ_SLACK);
+    const answer = reader(text, 1000, room);
+    expect((await answer.head()).rows).toBe(true);
+    await answer.toEnd();
+    expect(answer).toMatchObject({ code: "090001", handle: "01b2", held: 0 });
+    expect(room.peak).toBeLessThan(READ_SLACK);
+    // Held to be JSON all the same.
+    for (const wrong of ['["1" "2"]', "[1}", '["\\x"]', '["1"] "code":"000604"']) {
+      const described = '"resultSetMetaData":{"numRows":1,"rowType":[]}';
+      const bad = reader(`{${described},"data":[${wrong}]}`, 7);
+      await bad.head();
+      expect((await failure(bad.toEnd())).message, wrong).toMatch(/cannot read/);
     }
   });
 

@@ -23,8 +23,6 @@ const POLL_GROWTH = 1.5;
 const LONGEST_POLL_MS = 2000;
 /** How long the requests of one attempt to stop a statement may take in all. */
 const STOP_MS = 30_000;
-/** The longest row of an answer that is read only for what it says of its statement. */
-const PASSED_ROW_BYTES = 16 * 1024 * 1024;
 /** The longest time limit the API takes for a statement: seven days, in seconds. */
 const MOST_SECONDS = 604_800;
 
@@ -318,10 +316,11 @@ export class Statement {
       return false;
     }
     // Its rows, which only a statement that ended has, or a page of a proxy's. Snowflake writes
-    // whose they are, and how the statement ended, after them.
+    // whose they are, and how the statement ended, after them: none is kept, since no room is
+    // counted for them.
     const reader = new AnswerReader(bodyOf(response), this.mark);
     try {
-      if ((await reader.head()).rows) await reader.toEnd(PASSED_ROW_BYTES);
+      if ((await reader.head()).rows) await reader.toEnd();
       return reader.handle === this.#handle && reader.code !== null && saysHowItEnded(reader.code);
     } catch {
       return false;
