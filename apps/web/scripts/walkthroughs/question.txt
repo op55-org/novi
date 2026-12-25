@@ -74,6 +74,8 @@
   shot=14-save
   click=role=dialog >> role=button[name="Save"]
   expect=role=textbox[name="Question name"]
+  # What the dialog was opened from is gone: the keyboard is on the page.
+  expect-focus=css=main
   expect=css=.viz-chart
   wait=600
   shot=15-saved

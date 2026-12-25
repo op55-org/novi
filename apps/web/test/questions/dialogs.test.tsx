@@ -74,6 +74,28 @@ describe("a new question's save, sent from its dialog", () => {
     expect(api.created).toHaveLength(1);
   });
 
+  it("holds the keyboard while it is on its way, and leaves it on the page of the question it made", async () => {
+    const api = shop();
+    const tab = openQuestion(api, ORDERS);
+    const user = userEvent.setup();
+    await limitTo(user, "10");
+    const { created, dialog } = await sendSave(user, api);
+    const name = within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const sent = name.value;
+    await user.click(name);
+    // What is typed after it was sent is not what was confirmed.
+    await user.keyboard(" too");
+    expect(document.activeElement).toBe(name);
+    created.end();
+    await waitFor(() => expect(tab.app.location().pathname).toMatch(/^\/question\/[0-9a-f-]{36}$/));
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+    expect(api.created.map((each) => each.name)).toEqual([sent]);
+    await user.keyboard("more");
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  });
+
   it("acts on what was sent: what changed after it was sent stays a change of the new question", async () => {
     const api = shop();
     const tab = openQuestion(api, ORDERS);

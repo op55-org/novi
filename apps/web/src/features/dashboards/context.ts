@@ -58,6 +58,8 @@ export interface DashboardEnvironment {
   observe(element: HTMLElement, id: string): () => void;
   dispatch: Dispatch<EditorAction>;
   actions: CardActions;
+  /** The text cards being written, by id: each says so, and one named here opens for it. */
+  writing: Set<string>;
 }
 
 export const DashboardContext = createContext<DashboardEnvironment | null>(null);

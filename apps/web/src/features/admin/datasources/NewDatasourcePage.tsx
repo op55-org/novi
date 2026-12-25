@@ -1,7 +1,8 @@
 import type { Engine } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { useRef } from "react";
+import { ofSameThing } from "../../../app/shell/keyboard.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
@@ -109,6 +110,7 @@ function EnginePicker({ engines }: { engines: Engine[] }) {
 }
 
 function NewDatasourceForm({ engine }: { engine: Engine }) {
+  const router = useRouter();
   const navigate = useNavigate();
   const toast = useToast();
   const made = useRef(false);
@@ -123,7 +125,13 @@ function NewDatasourceForm({ engine }: { engine: Engine }) {
         });
         made.current = true;
         // What was changed while it was being connected is saved here first.
-        if (!left) void navigate({ to: "/admin/datasources/$id", params: { id: detail.id } });
+        if (!left) {
+          void navigate({
+            to: "/admin/datasources/$id",
+            params: { id: detail.id },
+            ...ofSameThing(router),
+          });
+        }
       }}
       cancel={
         <ButtonLink to="/admin/datasources/new" search={{}} variant="quiet">

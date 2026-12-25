@@ -1,9 +1,12 @@
 import { createContext, useContext } from "react";
+import type { Keyboard } from "./keyboard.ts";
 
 /** What pages and the shell's parts share. */
 export interface ShellContextValue {
   /** Where a page's breadcrumbs are drawn, in the header. */
   crumbsTarget: HTMLElement | null;
+  /** Where the keyboard is as one page goes and the next comes. */
+  keyboard: Keyboard;
   /** Each explicit New command starts a separate file, even at the same URL. */
   uploadStart: number;
   newUpload: () => void;

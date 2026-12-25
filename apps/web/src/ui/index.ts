@@ -59,7 +59,7 @@ export {
   PopoverTrigger,
 } from "./Popover.tsx";
 export { RadioGroup } from "./RadioGroup.tsx";
-export { useReturnFocus } from "./returnFocus.ts";
+export { movedOn, useReturnFocus } from "./returnFocus.ts";
 export { SegmentedControl } from "./SegmentedControl.tsx";
 export { Select, type SelectOption } from "./Select.tsx";
 export { Loading, Skeleton, SkeletonText, useDelay } from "./Skeleton.tsx";

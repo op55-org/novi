@@ -74,6 +74,7 @@ import {
   useSayEnded,
 } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
+import { ofSameThing } from "../../app/shell/keyboard.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
@@ -195,6 +196,7 @@ import { cardShape, phoneHeight } from "./shape.ts";
 import {
   clearReturnedQuestion,
   clearStashedEdit,
+  type Panel,
   peekReturnedQuestion,
   peekStashedEdit,
   type ReturnedQuestion,
@@ -220,7 +222,6 @@ const EditGrid = lazy(loadEditGrid);
 const REFRESH_MINUTES = [0, 1, 5, 15, 60] as const;
 
 type Picker = { mode: "add" } | { mode: "replace"; cardId: string } | null;
-type Panel = { kind: "filter"; id: string } | { kind: "visualization"; cardId: string } | null;
 
 /**
  * A click on a card's answer, whose menu is open. What it offers is worked
@@ -285,6 +286,7 @@ interface DashboardViewProps {
 /** A dashboard and its editor, including the first save from a draft. */
 export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   const leaving = useLeaveSignal();
+  const router = useRouter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -640,7 +642,10 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   const nameError = nameProblem ?? refusals.find((each) => each.part.kind === "name")?.message;
   // The dialog that asks what a new dashboard starts with, open again on the one being edited.
   const [starting, setStarting] = useState(false);
-  const [panel, setPanel] = useState<Panel>(null);
+  const [panel, setPanel] = useState<Panel | null>(stash?.panel ?? null);
+  const latestPanel = useRef(panel);
+  latestPanel.current = panel;
+  const [writing] = useState(() => new Set(stash?.writing));
   const [picker, setPicker] = useState<Picker>(null);
   const [linking, setLinking] = useState(false);
   const [conflict, setConflict] = useState(asking);
@@ -1220,6 +1225,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       draft: next.present,
       tabId: latestTab.current,
       confirmed: keptChoices(waits),
+      ...(latestPanel.current ? { panel: latestPanel.current } : {}),
+      writing: [...writing],
     });
     if (kept && peekStashedEdit(keep, id)) return true;
     clearStashedEdit(keep, id);
@@ -1227,7 +1234,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   };
   useEffect(() => {
     if (handedOver.current) handOver(handedOver.current);
-  }, [state.present, placing.waiting]);
+  }, [state.present, placing.waiting, panel]);
 
   const say = useSayEnded();
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
@@ -1277,7 +1284,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           params: { id: saved.id },
           search: (previous: DashboardSearch) =>
             tab && tab !== tabs[0]?.id ? withPageValue(previous, "tab", tab, parameters) : previous,
-          replace: true,
+          ...ofSameThing(router),
           ignoreBlocker: true,
         });
       }
@@ -1706,7 +1713,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   };
 
   // -- A card's answer at the window's size, named in the address so Back closes it --
-  const router = useRouter();
   const expanding = pageValue(search, "expand", draft.parameters);
   const expandedId = typeof expanding === "string" ? expanding : null;
   // The card this page opened, which Back leaves; one opened from an address is closed in place.
@@ -1804,8 +1810,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       observe: tracker.observe,
       dispatch,
       actions,
+      writing,
     }),
-    [dashboard.id, phone, runner, tracker, actions],
+    [dashboard.id, phone, runner, tracker, actions, writing],
   );
 
   const onPlace = useCallback((id: string, box: Box) => {

@@ -1,3 +1,4 @@
+import type { Dashboard } from "@novi/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -30,7 +31,7 @@ const collectionId = dashboard().collectionId;
 const ORDERS = QUESTIONS.orders.question;
 
 /** The editor of a dashboard not made yet, with a note and a card of orders. */
-async function start() {
+async function start(draft: Partial<Pick<Dashboard, "parameters" | "cards">> = {}) {
   const api = new FakeDashboardApi();
   const [shared] = api.collections;
   if (!shared) throw new Error("The shop has a collection.");
@@ -52,6 +53,7 @@ async function start() {
     replaces: null,
     questions: [],
     expiresAt: "2027-12-31T00:00:00.000Z",
+    ...draft,
   });
   const app = openDashboard(api, `/drafts/${key}`);
   const user = userEvent.setup();
@@ -114,6 +116,74 @@ describe("a first save", () => {
     await screen.findByRole("button", { name: "Edit" });
     expect(api.board).toMatchObject({ name: "Shop, January", revision: 2 });
   });
+
+  it.each<{ what: string; field: () => HTMLElement; open?: string[]; begins: string }>([
+    { what: "its name", field: nameField, begins: "Shop" },
+    {
+      what: "a filter's name, in its panel",
+      field: () =>
+        within(screen.getByRole("dialog", { name: /^Region/ })).getByRole("textbox", {
+          name: "Name",
+        }),
+      open: ["Region"],
+      begins: "Region",
+    },
+    {
+      what: "a heading",
+      field: () => screen.getByRole("textbox", { name: "Heading" }),
+      begins: "Hours",
+    },
+    {
+      what: "a text",
+      field: () => screen.getByRole("textbox", { name: "Text, in Markdown" }),
+      open: ["Options for Text", "Edit text"],
+      begins: "Open **daily**",
+    },
+  ])(
+    "answered while someone types $what leaves them typing it",
+    async ({ field, open, begins }) => {
+      const { api, app, user } = await start({
+        parameters: [parameter("Region", "text")],
+        cards: [
+          { id: id(), tabId: null, x: 0, y: 0, w: 8, h: 2, kind: "heading", text: "Hours" },
+          textCard("Open **daily**", { x: 0, y: 2, w: 8, h: 4 }),
+          questionCard(shownOf(ORDERS), { x: 8, y: 0, w: 8, h: 4 }, { questionId: ORDERS.id }),
+        ],
+      });
+      for (const name of open ?? []) {
+        const control = await waitFor(() => {
+          const found = [
+            ...screen.queryAllByRole("button", { name: new RegExp(`^${name}`) }),
+            ...screen.queryAllByRole("menuitem", { name }),
+          ][0];
+          if (!found) throw new Error(`Nothing named ${name}.`);
+          return found;
+        });
+        await user.click(control);
+      }
+      const typedIn = () => field() as HTMLInputElement | HTMLTextAreaElement;
+      await waitFor(() => expect(typedIn().value).toBe(begins));
+      api.savesGate.close();
+      await user.click(save());
+      await waitFor(() => expect(api.callsTo("POST", /\/dashboards$/)).toHaveLength(1));
+      const before = typedIn();
+      await user.click(before);
+      before.setSelectionRange(begins.length, begins.length);
+      await user.keyboard(", ja");
+      // The caret stands inside what was typed as the answer comes.
+      before.setSelectionRange(begins.length + 2, begins.length + 2);
+      api.savesGate.release();
+      await waitFor(() => expect(before.isConnected).toBe(false));
+      expect(app.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+      await waitFor(() => expect(document.activeElement).toBe(typedIn()));
+      expect(typedIn().selectionStart).toBe(begins.length + 2);
+      await user.keyboard("in ");
+      expect(typedIn().value).toBe(`${begins}, in ja`);
+      expect(document.activeElement).toBe(typedIn());
+      await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+      expect(api.board.revision).toBe(1);
+    },
+  );
 
   it("does not bring back a person who chose to leave while its answer was on the way", async () => {
     const { api, app, user } = await start();
