@@ -5,8 +5,13 @@ other.
 
 | They need | It decides | An administrator gives it in |
 | --- | --- | --- |
-| To open its collection | Whether they can open the question or dashboard | [Permissions, on collections](../admin/permissions.md#collections) |
-| To see the data it reads | Whether it answers, and with which rows | [Permissions, on data](../admin/permissions.md#data) |
+| To open its collection | Whether they can find what is in it, and open a dashboard | [Permissions, on collections](../admin/permissions.md#collections) |
+| To see the data it reads | Whether a question is listed there, opens, and answers, and with which rows | [Permissions, on data](../admin/permissions.md#data) |
+
+**A dashboard and a question differ.** Whoever may open its collection opens
+a dashboard: a card on data they may not see says so, and the others answer.
+A question they may not see the data of is not listed for them at all, and
+its link opens nothing.
 
 A question runs as the person looking at it. So two people can see
 different numbers on one dashboard, and both be right: each sees the
@@ -18,7 +23,7 @@ can open everything and see all rows.
 | Kept in | Who can open it |
 | --- | --- |
 | **My items** | You and administrators. Novi says **Only you**, which leaves administrators out. |
-| A shared collection | The groups that may see it. Its page names them. |
+| A shared collection | The groups that may see it. Its page names them. For a question, those of them who may see its data. |
 | A draft an [agent](../account/agents.md) saved for you | You alone, until you save it or the agent publishes it. |
 
 ## How it reaches them

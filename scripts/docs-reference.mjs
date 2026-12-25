@@ -20,8 +20,12 @@ const from = (path) => import(join(root, path));
 const MARK =
   "<!-- Written by `pnpm docs:reference` from the code. Change what it is written from, not this page. -->";
 
-/** Text inside a table's cell. */
-const cell = (text) => text.replaceAll("|", "\\|").replaceAll("\n", " ");
+/** Text inside a table's cell; outside code, a `<` is the character and never opens a tag. */
+const cell = (text) =>
+  text
+    .replaceAll("|", "\\|")
+    .replaceAll("\n", " ")
+    .replace(/(`[^`]*`)|</g, (_, code) => code ?? "&lt;");
 const table = (heads, rows) =>
   [heads, heads.map(() => "---"), ...rows]
     .map((row) => `| ${row.map(cell).join(" | ")} |`)

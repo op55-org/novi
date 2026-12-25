@@ -68,9 +68,9 @@ const ROWS = 40;
 
 /**
  * An answer of a shape: `groups` values of each grouping, or `rows` rows
- * that share as many categories; with numbers that do not add up
- * (`averaged`: averages in a summary, percentages in rows), or one below
- * zero (`negative`).
+ * that share as many categories and half as many times (each row of its
+ * own with `unique`); with numbers that do not add up (`averaged`: averages
+ * in a summary, percentages in rows), or one below zero (`negative`).
  */
 export function answerOf(shape, { makeResult, periods }, change = {}) {
   const groups = change.groups ?? GROUPS;
@@ -97,10 +97,14 @@ export function answerOf(shape, { makeResult, periods }, change = {}) {
     return CATEGORY_NAMES(index);
   };
   const grouped = parts.filter((part) => part.many && !shape.rows);
-  // Rows repeat their categories, as orders do; each kept time is its own.
+  // Rows repeat their categories and times, as orders do.
+  const shared = (name, row) => {
+    if (change.unique) return row;
+    return name === "category" ? row % groups : name === "month" ? Math.floor(row / 2) : row;
+  };
   const rows = shape.rows
     ? Array.from({ length: count }, (_, row) =>
-        parts.map(({ name }) => value(name, name === "category" ? row % groups : row)),
+        parts.map(({ name }) => value(name, shared(name, row))),
       )
     : grouped.length === 0
       ? [parts.map(({ name }) => value(name, 0))]
@@ -168,8 +172,8 @@ const MANY = 100;
  * accepts holds one of them), null where it draws any. Each comes with
  * what this chart needs of an answer of that shape, found by changing one
  * thing about it and asking again: the fewest and the most rows, or values
- * of its groupings, that it draws, and whether its numbers have to add up
- * or be zero or more. So what is said of one shape is never said of
+ * of its groupings, that it draws, whether rows may share a category or a
+ * time, and whether its numbers have to add up or be zero or more. So what is said of one shape is never said of
  * another. Fails where the chart's own example is of no shape found:
  * `SHAPES` then lacks one the page has to name.
  */
@@ -178,7 +182,10 @@ export async function drawn(definition, tools) {
     const result = answerOf(shape, tools, change);
     return definition.suitability(result.columns, tools.resultStats(result)).fits;
   };
-  const accepted = SHAPES.filter((shape) => fits(shape));
+  // Rows that repeat a category or a time are the common case; a chart may take only the other.
+  const usual = (shape) =>
+    [{}, ...(shape.rows ? [{ unique: true }] : [])].find((change) => fits(shape, change));
+  const accepted = SHAPES.filter((shape) => usual(shape) !== undefined);
   const smallest = accepted.filter(
     (shape) => !accepted.some((other) => other !== shape && holds(shape, other)),
   );
@@ -189,37 +196,42 @@ export async function drawn(definition, tools) {
     );
   }
   if (accepted.length === SHAPES.length) return null;
-  return smallest.map((shape) => ({ words: shape.words, needs: needsOf(shape, fits) }));
+  return smallest.map((shape) => ({ words: shape.words, needs: needsOf(shape, fits, usual(shape)) }));
 }
 
-/** What a chart needs of an answer of one shape, in words. */
-function needsOf(shape, fits) {
+/** What a chart needs of an answer of one shape, in words; `usual` is what it draws of that shape. */
+function needsOf(shape, fitsWith, usual) {
+  const fits = (change) => fitsWith(shape, { ...usual, ...change });
   const needs = [];
   const groupings = shape.of.filter((part) => PARTS[part].many);
   const [grouping] = groupings;
-  if (grouping !== undefined && (!shape.rows || grouping === "category")) {
+  const ownRow = `one row for each ${grouping === "month" ? "time" : "category"}`;
+  if (usual.unique) needs.push(ownRow);
+  if (grouping !== undefined && !shape.rows) {
     // With three groupings or more, a hundred values of each would be a million rows.
-    const most = groupings.length > 2 ? 20 : MANY;
-    const range = rangeOf(
-      (groups) => fits(shape, { groups, ...(shape.rows ? { rows: Math.max(ROWS, groups) } : {}) }),
-      GROUPS,
-      most,
-    );
+    const range = rangeOf((groups) => fits({ groups }), GROUPS, groupings.length > 2 ? 20 : MANY);
     needs.push(...rangeWords(range, groupings.length > 1 ? "of each" : COUNTED[grouping]));
-    // Fewer rows than that hold fewer categories, which is said already.
-    if (shape.rows) {
-      const rows = rangeOf((count) => fits(shape, { rows: count }), ROWS, MANY);
-      if (rows.least > range.least) needs.push(...rangeWords(rows, "rows"));
-    }
   } else if (shape.rows) {
-    const rows = rangeOf((count) => fits(shape, { rows: count }), ROWS, MANY);
-    needs.push(...rangeWords(rows, "rows"));
+    const rows = rangeOf((count) => fits({ rows: count }), ROWS, MANY);
+    const shared = grouping === "category" && !usual.unique;
+    const range = shared
+      ? rangeOf((groups) => fits({ groups, rows: Math.max(ROWS, groups) }), GROUPS, MANY)
+      : { least: 1, most: null };
+    needs.push(...rangeWords(range, COUNTED.category));
+    // Fewer rows than that hold fewer categories, which is said already.
+    if (rows.least > range.least || rows.most !== null) needs.push(...rangeWords(rows, "rows"));
   }
   const numbers = shape.of.filter((part) => PARTS[part].measure && part !== "text");
-  if (numbers.some((part) => PARTS[part].column.additive) && !fits(shape, { averaged: true })) {
-    needs.push(numbers.length > 1 ? "numbers that add up" : "a number that adds up");
+  if (numbers.some((part) => PARTS[part].column.additive) && !fits({ averaged: true })) {
+    const addsUp = numbers.length > 1 ? "numbers that add up" : "a number that adds up";
+    // What is drawn as a sum of the rows that share a place takes any number where none do.
+    const alone =
+      grouping !== undefined &&
+      shape.rows &&
+      [ROWS, GROUPS].some((rows) => fits({ averaged: true, unique: true, rows }));
+    needs.push(alone ? `${addsUp} or ${ownRow}` : addsUp);
   }
-  if (numbers.length > 0 && !fits(shape, { negative: true })) needs.push("none below zero");
+  if (numbers.length > 0 && !fits({ negative: true })) needs.push("none below zero");
   return needs;
 }
 

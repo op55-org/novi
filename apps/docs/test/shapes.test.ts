@@ -119,6 +119,36 @@ it("tries rows with the categories they share apart from how many there are", as
   });
 });
 
+it("says where rows may not share a time, or only where their numbers add up", async () => {
+  const own = (rows: unknown[][], at: number) =>
+    new Set(rows.map((row) => row[at])).size === rows.length;
+  const times = (columns: Column[], { rows }: Result): Fit => {
+    const at = columns.findIndex(({ baseType }) => baseType === "datetime");
+    return at !== -1 && numbers(columns).length > 0 && own(rows, at)
+      ? { fits: true }
+      : { fits: false, reason: "Needs one row for each time." };
+  };
+  const time = { name: "at", baseType: "datetime", role: "dimension", kind: "raw" };
+  expect(await read(times, [time, { ...NUMBER, kind: "raw" }])).toEqual({
+    "Rows with a time and a number": ["one row for each time"],
+  });
+
+  const steps = (columns: Column[], { rows }: Result): Fit => {
+    const at = columns.findIndex(({ name }) => name === "category");
+    const adds = numbers(columns).some(({ semanticType }) => semanticType !== "percentage");
+    return !summed(columns) && at !== -1 && numbers(columns).length > 0 && (adds || own(rows, at))
+      ? { fits: true }
+      : { fits: false, reason: "Needs one row for each step." };
+  };
+  const raw = [
+    { ...NAMES, kind: "raw" },
+    { ...NUMBER, kind: "raw" },
+  ];
+  expect(await read(steps, raw)).toEqual({
+    "Rows with a number and a category": ["a number that adds up or one row for each category"],
+  });
+});
+
 it("says of a chart that draws anything that it does", async () => {
   expect(await read(() => ({ fits: true }), [NUMBER])).toBeNull();
 });

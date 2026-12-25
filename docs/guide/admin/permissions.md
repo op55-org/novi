@@ -16,7 +16,7 @@ middle are the choice:
 | Choice | Lets the group |
 | --- | --- |
 | **cannot see anything** | Nothing of this data. |
-| **can see saved questions** | See the answers of saved questions and dashboards that use it, and download them. On a dashboard, change its filters and pick from their values: every value of the filtered column on a card they may see. |
+| **can see saved questions** | See the answers of saved questions and dashboards that use it, and download them. On a dashboard, change its filters and pick from the values they list, also of a column no card shows: [what a filter lists](../dashboards/filters.md#what-a-filter-lists). |
 | **can build questions** | Also ask their own, of every column, and look into a value. |
 | **can build questions and write SQL** | Also write SQL. It is for a whole data source, since SQL can read any table there. |
 
@@ -74,13 +74,14 @@ SQL and seeing the answers of saved SQL are lost at different points:
 | The same, but one table or schema **cannot see anything** | No | No |
 | The same, but one table with limited rows | No | No |
 | **can build questions** or **can see saved questions**, with nothing less inside | No | Yes |
+| **can see saved questions** on each table, one by one, and **cannot see anything** on the data source | No | No |
+| Two groups that give every table between them, and neither the whole source | No | No |
 
 **To keep a table from a group, choose cannot see anything for it.** With
 **can see saved questions**, the group still reads whatever saved SQL takes
 from that table, in any collection it may open.
 
-One group has to give this by itself: two that cover the source between them
-do not. "Different access to a table takes away SQL", under a sentence, is
+So it takes the whole data source, from one group by itself. "Different access to a table takes away SQL", under a sentence, is
 about writing it. Whether a person still sees saved SQL is the first line of
 [One person](#check-one-person). The choice itself stays: take the exception
 away, and the group can write SQL again.

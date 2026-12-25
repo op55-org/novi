@@ -6,7 +6,9 @@ import {
   collectionRoutes,
   type DataGrant,
   dashboardRoutes,
+  draftRoutes,
   datasourceRoutes,
+  EVERYONE_GROUP_ID,
   type Expr,
   lit,
   newId,
@@ -35,9 +37,9 @@ import { tablesWithFields } from "./support/tables.ts";
 
 /**
  * What the guide says of who sees what, and of the zone a day is counted
- * in, done on the server. Where a page has a table of cases, each row of it
- * is one case here, by its words: a row changed or added without its case
- * fails.
+ * in, done on the server. Where a page has a table of cases, its rows are
+ * written out here whole, each beside what is then done: a cell changed, or
+ * a row added, moved, or taken out, fails until its case is looked at.
  */
 
 /** The rows of the table under a heading of a page of the guide, as cells of Markdown. */
@@ -85,12 +87,13 @@ const grant = (
 const onTable = (name: string, level: DataGrant["level"], rowPolicy?: Expr) =>
   grant({ kind: "table", tableId: tables[name] ?? "" }, level, rowPolicy ? { rowPolicy } : {});
 
-/** Gives the group of `regional` these grants and no others, as saving the page does. */
+/** Gives the groups of `regional`, their own and Everyone, these grants and no others, as saving the page does. */
 async function give(...grants: DataGrant[]): Promise<void> {
   const { admin } = world.clients;
   const params = { id: world.ids.source };
   const held = await admin.ok(permissionRoutes.data, { params });
-  const others = held.grants.filter((each) => each.groupId !== world.ids.regionalGroup);
+  const theirs = [world.ids.regionalGroup, EVERYONE_GROUP_ID];
+  const others = held.grants.filter((each) => !theirs.includes(each.groupId));
   await admin.ok(permissionRoutes.replaceData, {
     params,
     body: { revision: held.revision, grants: [...others, ...grants] },
@@ -110,144 +113,228 @@ const countBy = (table: string, column: string) => ({
   ],
 });
 
-describe("admin/permissions.md, SQL", () => {
-  const WHOLE = "**can build questions and write SQL**, with nothing less inside";
-  const source = { kind: "source" } as const;
-  const sql = () => grant(source, "query", { native: true });
-  const CASES: Record<string, () => DataGrant[][]> = {
-    [WHOLE]: () => [[sql()]],
-    "The same, but one table or schema **can build questions**": () => [
-      [sql(), onTable("orders", "query")],
-    ],
-    "The same, but one table or schema **can see saved questions**": () => [
-      [sql(), onTable("orders", "view")],
-    ],
-    "The same, but one table or schema **cannot see anything**": () => [
-      [sql(), onTable("orders", "none")],
-    ],
-    "The same, but one table with limited rows": () => [
-      [sql(), onTable("orders", "query", call("=", [col("status"), lit("Completed")]))],
-    ],
-    "**can build questions** or **can see saved questions**, with nothing less inside": () => [
-      [grant(source, "query")],
-      [grant(source, "view")],
-    ],
+/**
+ * Saves a dashboard whose one card counts orders, those of one status where
+ * it is given, with a filter on a column the card does not show; answers its id.
+ */
+async function countFilteredBy(column: string, via?: string, status?: string): Promise<string> {
+  const { admin } = world.clients;
+  const collectionId = world.ids.shared;
+  const name = `Orders, by ${column}`;
+  const stage = {
+    ...(status ? { filters: [call("=", [col("status"), lit(status)])] } : {}),
+    aggregations: [{ name: "count", expr: call("count", []) }],
   };
-  const rows = tableUnder("admin/permissions.md", "SQL", "The group's access");
+  const question = await admin.ok(questionRoutes.create, {
+    body: { name, collectionId, query: { ...world.table("orders"), stages: [stage] } },
+  });
+  const { id, revision } = await admin.ok(dashboardRoutes.create, { body: { name, collectionId } });
+  const target = {
+    type: "column" as const,
+    stage: 0,
+    column: via ? col(column, { via: [via] }) : col(column),
+  };
+  const values = { source: "targets" as const };
+  const place = { id: newId(), tabId: null, x: 0, y: 0, w: 4, h: 4 };
+  await admin.ok(dashboardRoutes.save, {
+    params: { id },
+    body: {
+      revision,
+      name,
+      description: null,
+      tabs: [],
+      parameters: [{ id: column, name: column, slug: column, type: "text", values }],
+      cards: [
+        {
+          ...place,
+          kind: "question",
+          questionId: question.id,
+          wiring: [{ parameterId: column, target }],
+        },
+      ],
+    },
+  });
+  return id;
+}
 
-  it("has a case for each row", () => {
-    expect(rows.map(([access]) => access)).toEqual(Object.keys(CASES));
+/** What a filter of such a dashboard lists to someone. */
+const listed = async (who: TestClient, id: string, parameterId: string, search?: string) =>
+  await who.ok(runRoutes.parameterValues, {
+    params: { id, parameterId },
+    body: search === undefined ? {} : { search },
   });
 
-  it.each(rows)("%s: writes %s, sees %s", async (access = "", writes = "", sees = "") => {
-    for (const grants of CASES[access]?.() ?? []) {
-      await give(...grants);
-      const { regional } = world.clients;
+describe("admin/permissions.md, SQL", () => {
+  const source = { kind: "source" } as const;
+  const sql = () => grant(source, "query", { native: true });
+  const everyone = { groupId: EVERYONE_GROUP_ID };
+  interface Case {
+    row: [access: string, writes: string, sees: string];
+    writes: boolean;
+    sees: boolean;
+    /** The grants the row speaks of: each set is tried. */
+    grants: () => DataGrant[][];
+  }
+  const CASES: Case[] = [
+    {
+      row: ["**can build questions and write SQL**, with nothing less inside", "Yes", "Yes"],
+      writes: true,
+      sees: true,
+      grants: () => [[sql()]],
+    },
+    {
+      row: ["The same, but one table or schema **can build questions**", "Yes", "Yes"],
+      writes: true,
+      sees: true,
+      grants: () => [[sql(), onTable("orders", "query")]],
+    },
+    {
+      row: [
+        "The same, but one table or schema **can see saved questions**",
+        "No",
+        "Yes, of that table too",
+      ],
+      writes: false,
+      sees: true,
+      grants: () => [[sql(), onTable("orders", "view")]],
+    },
+    {
+      row: ["The same, but one table or schema **cannot see anything**", "No", "No"],
+      writes: false,
+      sees: false,
+      grants: () => [[sql(), onTable("orders", "none")]],
+    },
+    {
+      row: ["The same, but one table with limited rows", "No", "No"],
+      writes: false,
+      sees: false,
+      grants: () => [
+        [sql(), onTable("orders", "query", call("=", [col("status"), lit("Completed")]))],
+      ],
+    },
+    {
+      row: [
+        "**can build questions** or **can see saved questions**, with nothing less inside",
+        "No",
+        "Yes",
+      ],
+      writes: false,
+      sees: true,
+      grants: () => [[grant(source, "query")], [grant(source, "view")]],
+    },
+    {
+      row: [
+        "**can see saved questions** on each table, one by one, and **cannot see anything** on the data source",
+        "No",
+        "No",
+      ],
+      writes: false,
+      sees: false,
+      grants: () => [Object.keys(tables).map((name) => onTable(name, "view"))],
+    },
+    {
+      row: ["Two groups that give every table between them, and neither the whole source", "No", "No"],
+      writes: false,
+      sees: false,
+      grants: () => [
+        [
+          grant(source, "view"),
+          onTable("orders", "none"),
+          { ...onTable("orders", "view"), ...everyone },
+        ],
+      ],
+    },
+  ];
+
+  it("is the table the page has", () => {
+    expect(tableUnder("admin/permissions.md", "SQL", "The group's access")).toEqual(
+      CASES.map(({ row }) => row),
+    );
+  });
+
+  it.each(CASES)("$row", async ({ writes, sees, grants }) => {
+    const { regional } = world.clients;
+    const id = world.ids.questions.native;
+    for (const given of grants()) {
+      await give(...given);
       const written = { body: { query: world.native("SELECT count(*) AS n FROM orders") } };
-      if (writes === "Yes") {
+      if (writes) {
         expect((await runResult(regional, runRoutes.adHoc, written)).rowCount).toBe(1);
       } else {
         expect((await runError(regional, runRoutes.adHoc, written)).code).toBe("forbidden");
       }
-      // Saved SQL that reads Orders, the table that differs.
-      const id = world.ids.questions.native;
-      if (sees.startsWith("Yes")) {
+      // Saved SQL that reads Orders, the table that differs: running it, and opening it.
+      if (sees) {
         expect((await rowsOf(regional, id)).length).toBeGreaterThan(0);
+        await regional.ok(questionRoutes.get, { params: { id } });
       } else {
         expect((await runError(regional, runRoutes.question, saved(id))).code).toBe("forbidden");
+        await regional.fails(questionRoutes.get, { params: { id } }, "forbidden");
       }
       // A schema's own access counts as a table's: the sample has no schemas to try it on.
-      const [whole, ...less] = grants;
-      if (whole === undefined || less.some((each) => each.rowPolicy !== undefined)) continue;
+      const [whole, ...less] = given;
+      if (whole?.scope.kind !== "source" || less.some((each) => each.rowPolicy !== undefined)) {
+        continue;
+      }
       const schema = { kind: "schema", schema: "payroll" } as const;
       const access = resolveGroupSourceAccess(
         [whole, ...less.map((each) => ({ ...each, scope: schema }))],
         world.ids.regionalGroup,
         world.ids.source,
       );
-      expect([access.native, access.level !== "none"]).toEqual([
-        writes === "Yes",
-        sees.startsWith("Yes"),
-      ]);
+      expect([access.native, access.level !== "none"]).toEqual([writes, sees]);
     }
   });
 });
 
 describe("admin/permissions.md, Data", () => {
-  // What each choice adds to the one before it, by the words of its row.
-  const CASES: Record<string, { level: DataGrant["level"]; native?: boolean; may: string[] }> = {
-    "**cannot see anything**": { level: "none", may: [] },
-    "**can see saved questions**": { level: "view", may: ["saved", "file", "filter"] },
-    "**can build questions**": {
-      level: "query",
-      may: ["saved", "file", "filter", "own", "values"],
+  interface Case {
+    row: [choice: string, lets: string];
+    level: DataGrant["level"];
+    native?: boolean;
+    may: string[];
+  }
+  const VIEW = ["saved", "file", "filter"];
+  const CASES: Case[] = [
+    { row: ["**cannot see anything**", "Nothing of this data."], level: "none", may: [] },
+    {
+      row: [
+        "**can see saved questions**",
+        "See the answers of saved questions and dashboards that use it, and download them. On a dashboard, change its filters and pick from the values they list, also of a column no card shows: [what a filter lists](../dashboards/filters.md#what-a-filter-lists).",
+      ],
+      level: "view",
+      may: VIEW,
     },
-    "**can build questions and write SQL**": {
+    {
+      row: [
+        "**can build questions**",
+        "Also ask their own, of every column, and look into a value.",
+      ],
+      level: "query",
+      may: [...VIEW, "own", "values"],
+    },
+    {
+      row: [
+        "**can build questions and write SQL**",
+        "Also write SQL. It is for a whole data source, since SQL can read any table there.",
+      ],
       level: "query",
       native: true,
-      may: ["saved", "file", "filter", "own", "values", "sql"],
+      may: [...VIEW, "own", "values", "sql"],
     },
-  };
-  const rows = tableUnder("admin/permissions.md", "Data", "Choice");
+  ];
   let filtered = "";
-
   beforeAll(async () => {
-    // A count of orders, filtered by a column it does not show.
-    const { admin } = world.clients;
-    const name = "Filtered count";
-    const orders = await admin.ok(questionRoutes.create, {
-      body: {
-        name,
-        collectionId: world.ids.shared,
-        query: {
-          ...world.table("orders"),
-          stages: [{ aggregations: [{ name: "count", expr: call("count", []) }] }],
-        },
-      },
-    });
-    const made = await admin.ok(dashboardRoutes.create, {
-      body: { name, collectionId: world.ids.shared },
-    });
-    filtered = made.id;
-    const target = { type: "column" as const, stage: 0, column: col("channel") };
-    await admin.ok(dashboardRoutes.save, {
-      params: { id: made.id },
-      body: {
-        revision: made.revision,
-        name,
-        description: null,
-        tabs: [],
-        parameters: [
-          {
-            id: "channel",
-            name: "Channel",
-            slug: "channel",
-            type: "text",
-            values: { source: "targets" },
-          },
-        ],
-        cards: [
-          {
-            id: newId(),
-            tabId: null,
-            kind: "question",
-            questionId: orders.id,
-            x: 0,
-            y: 0,
-            w: 4,
-            h: 4,
-            wiring: [{ parameterId: "channel", target }],
-          },
-        ],
-      },
-    });
+    filtered = await countFilteredBy("channel");
   });
 
-  it("has a case for each choice", () => {
-    expect(rows.map(([choice]) => choice)).toEqual(Object.keys(CASES));
+  it("is the table the page has", () => {
+    expect(tableUnder("admin/permissions.md", "Data", "Choice")).toEqual(
+      CASES.map(({ row }) => row),
+    );
   });
 
-  it.each(Object.entries(CASES))("%s", async (_choice, { level, native, may }) => {
+  it.each(CASES)("$row.0", async ({ level, native, may }) => {
     const { admin, regional } = world.clients;
     const id = world.ids.questions.byStatus;
     const { revision } = await admin.ok(questionRoutes.get, { params: { id } });
@@ -264,17 +351,17 @@ describe("admin/permissions.md, Data", () => {
         return file.status === 200;
       },
       filter: async () => {
-        const listed = await regional.call(runRoutes.parameterValues, {
+        const choices = await regional.call(runRoutes.parameterValues, {
           params: { id: filtered, parameterId: "channel" },
           body: {},
         });
-        if (listed.status !== 200) return false;
+        if (choices.status !== 200) return false;
         const all = resultRows(
           await runResult(admin, runRoutes.adHoc, {
             body: { query: countBy("orders", "channel") },
           }),
         );
-        const values = (listed.body as { values: { value: unknown }[] }).values;
+        const values = (choices.body as { values: { value: unknown }[] }).values;
         expect(values.map(({ value }) => value).sort()).toEqual(
           all.map(({ channel }) => channel).sort(),
         );
@@ -293,17 +380,71 @@ describe("admin/permissions.md, Data", () => {
   });
 });
 
-describe("admin/permissions.md, Limit the rows", () => {
-  const rows = tableUnder("admin/permissions.md", "Limit the rows", "The person's `country` is");
-  const VALUES: Record<string, string | string[] | undefined> = {
-    Germany: "Germany",
-    "Germany and France": ["Germany", "France"],
-    "Not set": undefined,
-  };
-
-  it.each(rows)("%s: is shows %s, is not shows %s", async (words = "", is = "", isNot = "") => {
+describe("dashboards/filters.md, what a filter lists", () => {
+  it("is what the question reads, and no more than the person may", async () => {
     const { admin, regional } = world.clients;
-    const value = VALUES[words];
+    await give(grant({ kind: "source" }, "view"));
+    const valuesOf = async (id: string, parameterId: string, search?: string) =>
+      (await listed(regional, id, parameterId, search)).values.map(({ value }) => value);
+
+    const every = await countFilteredBy("status");
+    expect((await valuesOf(every, "status")).length).toBeGreaterThan(1);
+    const completed = await countFilteredBy("status", undefined, "Completed");
+    expect(await valuesOf(completed, "status")).toEqual(["Completed"]);
+    expect(await valuesOf(completed, "status", "Cancel")).toEqual([]);
+
+    const names = await countFilteredBy("name", "customer_id");
+    expect((await listed(regional, names, "name")).truncated).toBe(true);
+
+    const countries = await countFilteredBy("country", "customer_id");
+    expect((await valuesOf(countries, "country")).length).toBeGreaterThan(1);
+    const { user } = await regional.me();
+    await changePerson(admin, user.id, { attributes: { country: "Germany" } });
+    await give(
+      grant({ kind: "source" }, "view"),
+      onTable("customers", "view", call("=", [col("country"), attr("country")])),
+    );
+    expect(await valuesOf(countries, "country")).toEqual(["Germany"]);
+  });
+});
+
+describe("admin/permissions.md, Limit the rows", () => {
+  type Shown = "any" | "none" | "nothing";
+  interface Case {
+    row: [value: string, is: string, isNot: string];
+    value: string | string[] | undefined;
+    is: Shown;
+    isNot: Shown;
+  }
+  const CASES: Case[] = [
+    {
+      row: ["Germany", "Germany's rows", "Every row but Germany's"],
+      value: "Germany",
+      is: "any",
+      isNot: "none",
+    },
+    {
+      row: ["Germany and France", "Rows of any of them", "Rows of none of them"],
+      value: ["Germany", "France"],
+      is: "any",
+      isNot: "none",
+    },
+    {
+      row: ["Not set", "No rows", "No rows"],
+      value: undefined,
+      is: "nothing",
+      isNot: "nothing",
+    },
+  ];
+
+  it("is the table the page has", () => {
+    expect(
+      tableUnder("admin/permissions.md", "Limit the rows", "The person's `country` is"),
+    ).toEqual(CASES.map(({ row }) => row));
+  });
+
+  it.each(CASES)("$row", async ({ row: [words], value, is, isNot }) => {
+    const { admin, regional } = world.clients;
     const mine = [value ?? []].flat();
     const { user } = await regional.me();
     await changePerson(admin, user.id, {
@@ -317,17 +458,17 @@ describe("admin/permissions.md, Limit the rows", () => {
       },
     });
     const all = (await rowsOf(admin, question.id)).map((row) => row.country);
-    for (const [operator, says] of [
+    for (const [operator, shown] of [
       ["=", is],
       ["!=", isNot],
     ] as const) {
       await give(onTable("customers", "view", call(operator, [col("country"), attr("country")])));
       const seen = (await rowsOf(regional, question.id)).map((row) => row.country);
       const expected =
-        says === "No rows"
+        shown === "nothing"
           ? []
-          : all.filter((country) => mine.includes(String(country)) === (operator === "="));
-      expect(seen.sort(), `${operator} says "${says}"`).toEqual(expected.sort());
+          : all.filter((country) => mine.includes(String(country)) === (shown === "any"));
+      expect(seen.sort(), operator).toEqual(expected.sort());
     }
   });
 });
@@ -397,26 +538,37 @@ describe("who can open it", () => {
     const own = await analyst.ok(collectionRoutes.create, {
       body: { name: "Own", parentId: user.personalCollectionId },
     });
-    const CASES: Record<string, { limit: string[] | null; into: string[]; not: string[] }> = {
-      "No collection": {
+    interface Case {
+      row: [keptTo: string, into: string];
+      limit: string[] | null;
+      into: string[];
+      not: string[];
+    }
+    const CASES: Case[] = [
+      {
+        row: ["No collection", "**My items**, and the collections in it."],
         limit: null,
         into: [user.personalCollectionId, own.id],
         not: [world.ids.shared, inside.id],
       },
-      "A collection": {
+      {
+        row: [
+          "A collection",
+          "That one and every collection inside it, also those made later, where you may edit. In a shared one, [others see it](../share/who-sees-what.md), and those inside can be open to more people than the one you chose.",
+        ],
         limit: [world.ids.shared],
         into: [world.ids.shared, inside.id],
         not: [user.personalCollectionId, world.ids.finance],
       },
-    };
+    ];
     const rows = tableUnder(
       "account/agents.md",
       "What it makes",
       "Under **Advanced options**, you keep it to",
     );
-    expect(rows.map(([keptTo]) => keptTo)).toEqual(Object.keys(CASES));
+    expect(rows).toEqual(CASES.map(({ row }) => row));
 
-    for (const { limit, into, not } of Object.values(CASES)) {
+    for (const { limit, into, not } of CASES) {
       const token = await makeToken(
         analyst,
         ["drafts:write", "content:publish"],
@@ -450,6 +602,81 @@ describe("who can open it", () => {
       } finally {
         await agent.close();
       }
+    }
+  });
+});
+
+describe("account/agents.md, what it makes", () => {
+  it("is the table the page has", () => {
+    expect(tableUnder("account/agents.md", "What it makes", "With")).toEqual([
+      [
+        "**Save drafts for me to open**",
+        "Leaves you a draft, and a link to it. The link opens it as unsaved changes.",
+        "You alone, until you save it. Not even administrators.",
+      ],
+      [
+        "**Publish its drafts** as well",
+        "Also saves a draft as a question or dashboard, without waiting for you. It can make a new one, or [replace one](#what-it-cannot-replace).",
+        "At once: a dashboard, everyone who may see the collection; a question, those of them who may also see the data it reads.",
+      ],
+    ]);
+  });
+
+  it("is seen by those, and replaces no question written in SQL", async () => {
+    const { admin, analyst, viewer, contentOnly } = world.clients;
+    await turnOnAgents(admin, { results: "rows" });
+    const collectionId = world.ids.shared;
+    const token = await makeToken(
+      analyst,
+      ["data:read", "data:sql", "drafts:write", "content:publish"],
+      { collectionIds: [collectionId] },
+    );
+    const agent = await connect(world.server, token.secret);
+    const use = async (name: string, args: Record<string, unknown>) =>
+      structured(await agent.callTool({ name, arguments: args })) as {
+        draft?: { id: string };
+        published?: { id: string };
+        error?: { code: string };
+      };
+    try {
+      const query = countBy("orders", "channel");
+      const question = await use("draft_question", { name: "By channel", collectionId, query });
+      const drafted = question.draft?.id ?? "";
+      for (const who of [admin, viewer]) {
+        await who.fails(draftRoutes.get, { params: { id: drafted } }, "not-found");
+      }
+      const change = "Counts orders.";
+      const id =
+        (await use("publish_draft", { draftId: drafted, change })).published?.id ?? "missing";
+      const names = async (who: TestClient) =>
+        (await who.ok(collectionRoutes.items, { params: { id: collectionId }, query: {} })).items;
+      expect((await names(viewer)).some((item) => item.id === id)).toBe(true);
+      await viewer.ok(questionRoutes.get, { params: { id } });
+      // Someone who may see the collection and not the data.
+      expect((await names(contentOnly)).some((item) => item.id === id)).toBe(false);
+      await contentOnly.fails(questionRoutes.get, { params: { id } }, "forbidden");
+      expect((await runError(contentOnly, runRoutes.question, saved(id))).code).toBe("forbidden");
+
+      const place = { id: newId(), tabId: null, x: 0, y: 0, w: 4, h: 4 };
+      const cards = [{ ...place, kind: "question", questionId: id }];
+      const board = await use("draft_dashboard", { name: "Channels", collectionId, cards });
+      const made = await use("publish_draft", { draftId: board.draft?.id, change });
+      const dashboard = made.published?.id ?? "missing";
+      expect((await names(contentOnly)).some((item) => item.id === dashboard)).toBe(true);
+      await contentOnly.ok(dashboardRoutes.get, { params: { id: dashboard } });
+
+      // Its person may change saved SQL; the agent may not replace it.
+      const params = { id: world.ids.questions.native };
+      const sql = await analyst.ok(questionRoutes.get, { params });
+      expect(sql.canEditQuery).toBe(true);
+      const refused = await use("draft_question", {
+        name: sql.name,
+        query,
+        replaces: { questionId: params.id, revision: sql.revision },
+      });
+      expect(refused.error?.code).toBe("unsupported");
+    } finally {
+      await agent.close();
     }
   });
 });

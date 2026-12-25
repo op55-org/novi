@@ -35,12 +35,26 @@ A filter sits above the cards and narrows every card it is connected to.
 **No matching column** beside a question means nothing in it fits the
 filter. That card shows the same whatever is chosen.
 
+## What a filter lists
+
+**A filter can show values that no card does.** Whoever may see a card can
+read the values of the column a filter is on there, such as customers' names
+behind a total. Before you add one, think of who opens the dashboard.
+
+| Filter | Lists |
+| --- | --- |
+| On a column | Its values in the rows the question reads: within the question's own filters up to the step the column is on, the other filters as they are set now, and the person's [limited rows](../admin/permissions.md#limit-the-rows). |
+| On a [field filter](../sql/variables.md) of a question in SQL | The field's values. The SQL around it and the other filters do not narrow them. |
+| On another variable of a question in SQL | Nothing: people type a value. |
+| Of dates, or yes or no | Nothing from the data. |
+
+A long list is shown in part, and typing searches the rest. A question of
+completed orders lists Completed alone under Status, and one of all orders
+lists every status. The other filters protect nothing: whoever opens the
+dashboard can clear them.
+
 ## Good to know
 
-- **A filter shows its column's values.** Whoever may see a card can read
-  the list of the column a filter is on there, also a column the card does
-  not show, such as customers' names behind a total. Their
-  [limited rows](../admin/permissions.md#limit-the-rows) hold in it.
 - **SQL needs a variable.** A question in SQL takes a filter through one
   of its [variables](../sql/variables.md) of the same kind.
 - **A question built on another keeps what is underneath.** It is filtered

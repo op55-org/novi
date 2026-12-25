@@ -27,7 +27,7 @@ examples of what each chart is chosen for.
 | Chart | Draws, at the least | Chosen by itself for |
 | --- | --- | --- |
 | **Number** | One number; rows with a number. | Revenue this year; Delivered on time |
-| **Trend** | A number by month or another unit of time (2 or more periods); rows with a time and a number (2 or more rows). |  |
+| **Trend** | A number by month or another unit of time (2 or more periods); rows with a time and a number (one row for each time, 2 or more rows). |  |
 | **Gauge** | One number; rows with a number. |  |
 | **Progress** | One number; rows with a number. |  |
 
@@ -35,19 +35,19 @@ examples of what each chart is chosen for.
 
 | Chart | Draws, at the least | Chosen by itself for |
 | --- | --- | --- |
-| **Line** | A number by a category (2 or more categories); a number by month or another unit of time (2 or more periods); a number by bins (2 or more bins); rows with a time and a number (2 or more rows). | Revenue by month; Revenue by month and category; Revenue and orders by month; Euro to dollar, by week |
-| **Area** | A number by a category (2 or more categories); a number by month or another unit of time (2 or more periods); a number by bins (2 or more bins); rows with a time and a number (2 or more rows). |  |
-| **Bar** | A number by a category; a number by month or another unit of time; a number by bins. | Orders by status; From revenue to profit; Revenue by category; Checkout; Orders from each channel to each category; Revenue by category and year |
-| **Row** | A number by a category. | Revenue by product |
+| **Line** | A number by a category (2 or more categories); a number by month or another unit of time (2 or more periods); a number by bins (2 or more bins); rows with a number and a category (one row for each category, 2 or more rows); rows with a time and a number (one row for each time, 2 or more rows). | Revenue by month; Revenue by month and category; Revenue and orders by month; Euro to dollar, by week |
+| **Area** | A number by a category (2 or more categories); a number by month or another unit of time (2 or more periods); a number by bins (2 or more bins); rows with a number and a category (one row for each category, 2 or more rows); rows with a time and a number (one row for each time, 2 or more rows). |  |
+| **Bar** | A number by a category; a number by month or another unit of time; a number by bins; rows with a number and a category (one row for each category). | Orders by status; From revenue to profit; Revenue by category; Checkout; Orders from each channel to each category; Revenue by category and year |
+| **Row** | A number by a category; rows with a number and a category (one row for each category). | Revenue by product |
 | **Combo** | Two numbers by a category; two numbers by time. |  |
-| **Waterfall** | A number by a category (a number that adds up); a number by month or another unit of time (a number that adds up); a number by bins (a number that adds up); rows with a time and a number (a number that adds up). |  |
+| **Waterfall** | A number by a category (a number that adds up); a number by month or another unit of time (a number that adds up); a number by bins (a number that adds up); rows with a number and a category (one row for each category, a number that adds up); rows with a time and a number (one row for each time, a number that adds up). |  |
 
 ## Part of a whole
 
 | Chart | Draws, at the least | Chosen by itself for |
 | --- | --- | --- |
 | **Pie** | A number by a category (2 or more categories, a number that adds up, none below zero); rows with a number and a category (2 or more categories, a number that adds up, none below zero). |  |
-| **Funnel** | A number by a category (none below zero); rows with a number and a category (a number that adds up, none below zero). |  |
+| **Funnel** | A number by a category (none below zero); rows with a number and a category (a number that adds up or one row for each category, none below zero). |  |
 | **Treemap** | A number by a category (a number that adds up, none below zero); rows with a number and a category (a number that adds up, none below zero). |  |
 | **Sunburst** | A number by two categories (a number that adds up, none below zero). |  |
 

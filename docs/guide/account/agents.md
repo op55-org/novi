@@ -31,7 +31,7 @@ agent's work before you do.
 | With | The agent | Who sees it |
 | --- | --- | --- |
 | **Save drafts for me to open** | Leaves you a draft, and a link to it. The link opens it as unsaved changes. | You alone, until you save it. Not even administrators. |
-| **Publish its drafts** as well | Also saves a draft as a question or dashboard, without waiting for you. It can make a new one, or replace one there that you may edit, unless someone changed that since the draft was begun. | Everyone who may see the collection, at once. |
+| **Publish its drafts** as well | Also saves a draft as a question or dashboard, without waiting for you. It can make a new one, or [replace one](#what-it-cannot-replace). | At once: a dashboard, everyone who may see the collection; a question, those of them who may also see the data it reads. |
 
 Where a token that can publish does so:
 
@@ -42,6 +42,17 @@ Where a token that can publish does so:
 
 To undo a change you did not want, go back to an
 [earlier version](../share/history.md).
+
+### What it cannot replace
+
+An agent replaces only what you may edit, where it publishes. Even with every
+ability checked, it never replaces:
+
+- **A saved question written in SQL.** It can draft a new question instead.
+- **A question that belongs to a dashboard.** That is saved with its
+  dashboard, so the agent drafts the dashboard.
+- **Anything changed since its draft was begun.** It has to read it again and
+  make a new draft.
 
 **Account** lists your drafts under **Drafts from agents**, the newest first,
 until each is saved, discarded, or expired. Opening one leaves it there.
