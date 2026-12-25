@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
-import { type Json, NoviError, newId } from "@novi/core";
+import { type Json, NoviError, newId, quotable } from "@novi/core";
 import { and, asc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
 import { inTexts } from "../db/arrays.ts";
 import type { Database, Executor, Readiness } from "../db/database.ts";
@@ -408,7 +408,8 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
 
     const message =
       failure instanceof RunEnded || failure instanceof NoviError || failure instanceof WouldRepeat
-        ? failure.message
+        ? // It may quote a service's words, which must not keep the job from being recorded.
+          quotable(failure.message)
         : "The job failed; the server log has details.";
     const retry = attempt < job.maxAttempts && !(failure instanceof WouldRepeat);
     logger.warn("A background job failed.", {

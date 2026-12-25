@@ -294,7 +294,8 @@ it and a new route, field, or tool has it:
 | A sign-in provider's answer | A subject that cannot be saved is a malformed answer; a claim that cannot is no attribute |
 | A data source's listing | [Sync](#sync) leaves out a table or column whose name cannot be saved, and tells the administrator |
 | A data source's values | A field's [profile](#sync) lists no values when one cannot be saved |
-| An engine's or a service's error | Quoted with U+FFFD in place of what cannot be saved (`quotable`), so the failure can be told and kept |
+| A synced source's service | Its names never reach Novi's database: the copy names its tables and columns itself, and the record of how far a sync is says the copy's names. Where a sync goes on from is checked when the service gives it |
+| An engine's or a service's error | Quoted with U+FFFD in place of what cannot be saved (`quotable`), so the failure can be told and kept, on the source and in its job |
 
 - A refusal is `invalid-request`, with the text's place in
   `details.issues` ("body.description") and what to do. It never repeats
