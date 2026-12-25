@@ -128,12 +128,7 @@ export function SearchField({
 }) {
   return (
     <div className="people-search">
-      <SearchInput
-        value={value}
-        onValueChange={onChange}
-        aria-label={label}
-        placeholder={label}
-      />
+      <SearchInput value={value} onValueChange={onChange} aria-label={label} placeholder={label} />
       {count ? (
         <p className="people-search__count" aria-live="polite">
           {count}
