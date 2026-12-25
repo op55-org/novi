@@ -283,7 +283,15 @@ function Comparison({
       />
     );
   } else if (input?.editor === "date-range") {
-    editor = <DateRange input={input} onChange={setInput} timeZone={timeZone} />;
+    // "Is within" stops at an instant it names; "is between" includes it.
+    editor = (
+      <DateRange
+        input={input}
+        onChange={setInput}
+        timeZone={timeZone}
+        inclusiveEnd={operator !== "time-range"}
+      />
+    );
   } else if (input?.editor === "relative") {
     editor = (
       <RelativePeriod period={input.period} onChange={(period) => setInput({ ...input, period })} />
