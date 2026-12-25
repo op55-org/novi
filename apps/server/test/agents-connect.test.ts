@@ -1055,8 +1055,9 @@ describe("what a person may be asked for", () => {
     scopes: AgentScope[],
     name: string,
     args: Record<string, unknown>,
+    limits: { dataSourceIds?: string[] } = {},
   ): Promise<string | null> {
-    const choices = { scopes };
+    const choices = { scopes, ...limits };
     const held = await connectApp(world.server, world.clients[person], {
       clientId: known,
       choices,
@@ -1140,6 +1141,12 @@ describe("what a person may be asked for", () => {
     ["no rows they may not see", "contentOnly", [], "run_query", table, null],
   ])("is what the call needs: %s", async (_, person, scopes, name, args, told) => {
     expect(await toldToAsk(person, scopes, name, args())).toBe(told);
+  });
+
+  it("is no SQL on a data source the app was kept from", async () => {
+    const elsewhere = { dataSourceIds: [newId()] };
+    const told = await toldToAsk("analyst", ["data:read"], "run_query", byHand(), elsewhere);
+    expect(told).toBeNull();
   });
 
   it("is no SQL where results may hold no rows", async () => {

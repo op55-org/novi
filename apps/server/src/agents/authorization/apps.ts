@@ -290,27 +290,27 @@ export async function registerItself(
 /**
  * Deletes the apps nobody registered by hand that nobody has had connected
  * for a day, with what is left of their ended tokens. Run by the pruning
- * job. An app is held before it is judged for good: one someone is allowing
+ * job. An app is held before it is judged: one someone is allowing
  * at this moment is passed over, and whoever allows it after finds it gone
  * (`keepApp`), so no code is given for an app that goes with it.
  */
 export async function pruneApps(services: Pick<Services, "db" | "clock">): Promise<void> {
   const cutoff = new Date(services.clock.now().getTime() - UNUSED_APP_MS);
   await transaction(services.db, async (tx) => {
-    const gone = and(
-      inTexts(agentClients.kind, ["document", "dynamic"]),
-      lt(agentClients.createdAt, cutoff),
-      unusedSince(tx, cutoff),
-    );
     const held = await tx
       .select({ id: agentClients.id })
       .from(agentClients)
-      .where(gone)
+      .where(
+        and(
+          inTexts(agentClients.kind, ["document", "dynamic"]),
+          lt(agentClients.createdAt, cutoff),
+        ),
+      )
       .for("update", { skipLocked: true });
     if (held.length === 0) return;
     const ids = held.map((row) => row.id);
-    // Read again now they are held: a code written before they were is seen by this statement.
-    await tx.delete(agentClients).where(and(inIds(agentClients.id, ids), gone));
+    // Judged by a statement of its own, which sees every code written before they were held.
+    await tx.delete(agentClients).where(and(inIds(agentClients.id, ids), unusedSince(tx, cutoff)));
   });
 }
 

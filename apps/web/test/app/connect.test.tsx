@@ -1,5 +1,5 @@
-import { connectRoutes } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { connectRoutes, datasourceRoutes } from "@novi/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goAway } from "../../src/features/auth/away.ts";
@@ -196,6 +196,28 @@ describe("what a person allows", () => {
     await user.click(allow());
     await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
     expect(answers(api).map((each) => each?.dataSourceIds)).toEqual([null]);
+  });
+
+  it("stays the data source they chose when it is gone since, which it says", async () => {
+    const { user, api, tab } = asked({}, (novi) => {
+      novi.addSource("Shop");
+      novi.addSource("Weather");
+    });
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    const sources = screen.getByRole("combobox", { name: "Data sources" });
+    await user.click(sources);
+    await user.click(await screen.findByRole("option", { name: "Weather" }));
+    const chosen = api.sources.find((source) => source.name === "Weather");
+    api.sources = api.sources.filter((source) => source !== chosen);
+    await act(() =>
+      tab.app.queryClient().invalidateQueries({ queryKey: ["api", datasourceRoutes.list.path] }),
+    );
+    await waitFor(() => expect(sources.textContent).toBe("A data source you no longer see"));
+    // Never every one of them instead.
+    await user.type(screen.getByLabelText("Your password"), "correct horse");
+    await user.click(allow());
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    expect(answers(api).map((each) => each?.dataSourceIds)).toEqual([[chosen?.id]]);
   });
 
   it("says that the data sources are loading", async () => {
