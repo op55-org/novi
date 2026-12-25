@@ -101,6 +101,12 @@
     "page": "admin/data-sources"
   },
   {
+    "name": "new-data-source",
+    "route": "/admin/datasources/new",
+    "page": "admin/data-sources",
+    "anchor": "connect-one"
+  },
+  {
     "name": "data-source",
     "route": "/admin/datasources/$id",
     "page": "admin/data-sources",
@@ -154,7 +160,7 @@
     "name": "new-sign-in-provider",
     "route": "/admin/sign-in/new",
     "page": "admin/single-sign-on",
-    "anchor": "common-providers"
+    "anchor": "setting-up-a-provider"
   },
   {
     "name": "sign-in-provider",
@@ -195,10 +201,18 @@
     "anchor": "limit-the-rows"
   },
   {
+    "name": "upload-permissions",
+    "route": "/admin/permissions",
+    "at": "Who can upload files",
+    "page": "admin/permissions",
+    "anchor": "files-people-upload"
+  },
+  {
     "name": "read-only-account",
     "route": "/admin/datasources/new",
     "at": "the connection settings, beside the account's password",
-    "page": "admin/data-sources"
+    "page": "admin/data-sources",
+    "anchor": "connect-one"
   },
   {
     "name": "remove-data-source",
@@ -222,6 +236,12 @@
     "anchor": "street-maps"
   },
   {
+    "name": "share",
+    "route": "/question/$id",
+    "at": "Share, on a question or a dashboard",
+    "page": "share/who-sees-what"
+  },
+  {
     "name": "public-link",
     "route": "/dashboard/$id",
     "at": "Share, Public links",
@@ -237,6 +257,7 @@
     "name": "replace-rows",
     "route": "/upload",
     "at": "the preview of Replace rows and Add rows",
-    "page": "connect/uploaded-files"
+    "page": "questions/upload-a-file",
+    "anchor": "change-it-later"
   }
 ]

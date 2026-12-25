@@ -121,6 +121,19 @@ describe("the pages", () => {
     expect(problems(broken, pages)).toEqual([`docs/guide.md: there is no ${gone} to link to.`]);
   });
 
+  it("refuses a link to a heading that a file of the repository does not have", () => {
+    const linking = (anchor: string) => ({
+      "README.md": "# Novi\n\n## Layout\n",
+      "src/a.ts": "",
+      "docs/guide.md": `# Guide\n\n[a](../README.md#${anchor}), and [b](../src/a.ts#L3).\n`,
+    });
+    const one = [{ path: "guide", file: "guide.md" }];
+    expect(problems(linking("layout"), one)).toEqual([]);
+    expect(problems(linking("lay-out"), one)).toEqual([
+      "docs/guide.md: there is no ../README.md#lay-out to link to.",
+    ]);
+  });
+
   it("are named in the sidebar in words, no two alike in one group", () => {
     const names = sidebar().map((group) => group.items.map((item) => "text" in item && item.text));
     expect(names.flat().filter((name) => !name || /^[a-z]|\/|`/.test(name))).toEqual([]);
@@ -288,7 +301,7 @@ describe("the screens of the app", () => {
     return found;
   };
 
-  it("each have a page that explains them, of their own or of the screen above", () => {
+  it("each have a page that explains them, of their own or of the list they are in", () => {
     // One that is listed here needs a line in apps/docs/screens.json.
     const without = routes().filter((route) => !screenOf(route) && route !== "/auth");
     expect(without).toEqual([]);
@@ -304,6 +317,9 @@ describe("the screens of the app", () => {
     ["/", "home"],
     ["/nowhere", undefined],
     ["/question", undefined],
+    // A new screen under one that has a page is not explained by it.
+    ["/admin/groups/import", undefined],
+    ["/admin/$id/history", undefined],
   ])("are explained at %s by the page of %s", (route, name) => {
     expect(screenOf(route)?.name).toBe(name);
   });

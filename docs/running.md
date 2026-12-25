@@ -1630,6 +1630,8 @@ checks and who gets in.
    providers get `oidc-2` and on).
 2. At the provider: register a web application (a confidential client,
    with a secret) whose redirect address is exactly that callback address.
+   [Common providers](#common-providers) says what each calls these, and how
+   it sends groups.
 3. In Novi: a name people will recognize ("Continue with Acme ID"), the
    **Issuer**, the **Client ID**, and the **Client secret**. The **Scopes**,
    under **Advanced options**, are `openid email profile` unless the provider

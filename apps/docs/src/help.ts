@@ -5,11 +5,11 @@ import { fileOf } from "./stage.ts";
 
 /**
  * The screens of the app and the page that explains each
- * (`apps/docs/screens.json`), but for those the page of the screen above
- * them explains too. The site answers `help/<name>.html` for each
- * by sending the reader to that page, so the app needs only the site's
- * address and a screen's name, and a page can move without the app being
- * built again.
+ * (`apps/docs/screens.json`), but for one of the things a screen lists,
+ * which that screen's page explains too. The site answers
+ * `help/<name>.html` for each by sending the reader to that page, so the
+ * app needs only the site's address and a screen's name, and a page can
+ * move without the app being built again.
  */
 
 export interface Screen {
@@ -30,16 +30,16 @@ export const SCREENS: Screen[] = JSON.parse(
 ) as Screen[];
 
 /**
- * The screen whose page explains an address of the app: its own, or the
- * nearest above it that has one, as a group's explains `/admin/groups/$id`.
- * The first page stands above nothing.
+ * The screen whose page explains an address of the app: its own or, for one
+ * of the things a screen lists (`/admin/groups/$id`), that screen's. An
+ * address that ends in a word is a screen of its own kind, which no other
+ * explains.
  */
 export function screenOf(route: string): Screen | undefined {
-  for (let at = route; at !== ""; at = at.slice(0, at.lastIndexOf("/"))) {
+  for (let at = route; ; at = at.slice(0, at.lastIndexOf("/"))) {
     const screen = SCREENS.find((each) => each.route === at && each.at === undefined);
-    if (screen !== undefined) return screen;
+    if (screen !== undefined || !/\/\$\w+$/.test(at)) return screen;
   }
-  return undefined;
 }
 
 /** The files that send a reader from a screen's name to its page, by their path in the site. */

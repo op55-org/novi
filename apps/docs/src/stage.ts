@@ -219,7 +219,7 @@ export function stage(options: StageOptions): StagedPage[] {
           ? link.words
           : `${words}(${toPage(place.path, place.anchor)})`;
       }
-      if (!existsSync(join(docs, file))) {
+      if (!isThere(join(docs, file), anchor)) {
         problems.push(`docs/${source.file}: there is no ${link.target} to link to.`);
         return original;
       }
@@ -241,6 +241,14 @@ export function stage(options: StageOptions): StagedPage[] {
   });
   if (problems.length > 0) throw new DocsError(problems);
   return staged;
+}
+
+/** Whether a file the site does not publish is in the repository, with the heading a link names in it. */
+function isThere(path: string, anchor: string | undefined): boolean {
+  if (!existsSync(path)) return false;
+  // Only a document's headings are known here; the lines of another file are not looked for.
+  if (anchor === undefined || extname(path) !== ".md") return true;
+  return headings(readFileSync(path, "utf8")).some((heading) => heading.slug === anchor);
 }
 
 /** A link to a file of the repository, which the site does not publish. */
