@@ -1622,7 +1622,7 @@ What Databricks' documentation taught, none of it run against a warehouse:
 | --- | --- | --- |
 | Can a statement ask for its settings? | No: the API takes none, and an administrator may have set the session's zone and `ANSI_MODE` | The SQL depends on neither: instants are compared and counted, never converted; whole numbers are decimals; casts are `TRY_CAST` |
 | How is a name written? | Catalog, schema, table | `NativeSyntax.catalogs`: a schema is `catalog.schema`, each part quoted apart, and completion offers both |
-| What happens past a decimal's digits? | Not documented for sums and products, whose type has at most 38; an overflow is an error, or missing where `ANSI_MODE` is off | Refused before it runs where the type of a result with places would pass 38 (`databricks-exact.ts`); an overflow raised as an error either way (`RAISE_ERROR`) |
+| What happens past a decimal's digits? | Not documented for sums and products, whose type has at most 38; an overflow is an error, or missing where `ANSI_MODE` is off | The operands of `+`, `-`, and `*` give up digits before the point, never after it, until the type of the result has room (`TRY_CAST`, missing in either mode for a value that does not fit), and the statement raises the error for what went missing (`RAISE_ERROR`). Refused before it runs where a factor would keep fewer than 8 (`databricks-exact.ts`) |
 | Does comparing round? | A common type past 38 digits drops places | The constant brought to the column's own places, or two columns refused; the column never cast to a type it may not fit |
 | Do whole numbers wrap? | Where `ANSI_MODE` is off | Computed as decimals |
 | Is a doubled quote a quote? | No: two strings joined; a backslash escapes, but in raw strings (`r'…'`) | No constant of Novi's holds either; `NativeSyntax.rawStrings` |
@@ -1751,8 +1751,10 @@ Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 PGlite with stand-ins; its conformance suite is skipped without one.
 Databricks runs on a warehouse named by `NOVI_TEST_DATABRICKS_URL`
 ([Connecting Databricks](running.md#databricks)); without one, its suites
-are skipped, its SQL is asserted as text, and its driver runs on a
-stand-in for its API (`packages/connectors/test/support/databricks-standin.ts`).
+are skipped, its SQL is asserted as text, its driver runs on a
+stand-in for its API (`packages/connectors/test/support/databricks-standin.ts`),
+and what its sums and products give is worked out from the reference, with
+`ANSI_MODE` on and off (`scripts/databricks-test-decimals.ts`).
 A live suite works in somebody's account: both of Databricks' ask
 `scripts/databricks-test-warehouse.ts` for their schema, which makes one
 nobody else can have and drops only that. A package's tests may import

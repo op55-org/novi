@@ -41,9 +41,9 @@ function namesIn(exprs: readonly ResolvedExpr[]): string[] {
   return [...new Set(names)];
 }
 
-/** Names joined as a person lists them: “A”, “A and B”, “A, B, and C”. */
-function listed(names: readonly string[]): string {
-  const quoted = names.map((name) => `“${name}”`);
+/** What expressions read, as a person lists it: “A”, “A” and “B”, “A”, “B”, and “C”; empty where they read nothing. */
+export function namesOf(exprs: readonly ResolvedExpr[]): string {
+  const quoted = namesIn(exprs).map((name) => `“${name}”`);
   if (quoted.length <= 2) return quoted.join(" and ");
   return `${quoted.slice(0, -1).join(", ")}, and ${quoted.at(-1)}`;
 }
@@ -54,8 +54,7 @@ function listed(names: readonly string[]): string {
  * server computes exactly; and what a person can do about it.
  */
 export function tooManyDigits(engine: string, verb: string, context: CallContext): string {
-  const names = namesIn(context.call.args);
-  const what = names.length === 0 ? "these numbers" : listed(names);
+  const what = namesOf(context.call.args) || "these numbers";
   return `${engine} cannot ${verb} ${what} exactly: together they are declared with more digits than it computes exactly. ${verb === "total" ? "Ask an administrator for a column type with fewer digits" : `${verb[0]?.toUpperCase()}${verb.slice(1)} fewer of them in one step, or ask an administrator for column types with fewer digits`}, or use “As a number” on one of them to compute approximately.`;
 }
 

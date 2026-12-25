@@ -1115,11 +1115,24 @@ offset. One written without is the clock of the session's zone, which the
 result does not name: Novi refuses it. Select it as text instead,
 `date_format(ordered_at, "yyyy-MM-dd'T'HH:mm:ssXXX")`.
 
-**Numbers.** A decimal holds 38 digits. Novi adds, multiplies, compares,
-and chooses between decimal columns where one decimal holds every digit of
-the result, and refuses otherwise, naming the columns: two of
-`DECIMAL(38, 18)` cannot be added. Declare columns with the digits they
-need (`DECIMAL(18, 2)`), or use **As a number** to compute approximately.
+**Numbers.** A decimal holds 38 digits, so columns declared with that many
+leave a sum or a product no room. Novi then keeps every digit after the
+point, and limits what stands before it:
+
+| Question | Each value may be up to |
+| --- | --- |
+| `DECIMAL(38, 18)` + or − `DECIMAL(38, 18)` | 19 digits before the point |
+| `DECIMAL(38, 18)` × `DECIMAL(10, 2)` | 9 digits before the point in the first, 8 in the second |
+| `DECIMAL(38, 18)` × `DECIMAL(38, 18)` | Refused: 36 digits after the point leave no room |
+
+A question that meets a larger value fails, and says that a number is past
+the largest; no value is ever rounded or left out. A product is refused
+where it would leave a column fewer than 8 digits before the point: use
+**Round** on the column with the most digits after the point, in a custom
+column, and multiply that. Columns whose digits do not fit one decimal
+together cannot be compared or chosen between either. Declare columns with
+the digits they need (`DECIMAL(18, 2)`), or use **As a number** to compute
+approximately.
 
 **Text** compares by its bytes. A column of another collation (`STRING
 COLLATE UTF8_LCASE`) is read the same way, so `a` and `A` differ there

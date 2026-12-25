@@ -1,7 +1,7 @@
 import { plainDecimal } from "@novi/core";
 import type { CallContext, Comparison, Compiled, FunctionWriter } from "../dialect.ts";
 import { join, param, raw, type Sql, sql } from "../sql.ts";
-import { type Digits, literalDigits, tooManyDigits, WIDTH_UNKNOWN } from "./exact.ts";
+import { type Digits, literalDigits, namesOf, tooManyDigits, WIDTH_UNKNOWN } from "./exact.ts";
 
 /**
  * Exact numbers on Databricks. A decimal holds 38 digits. Two compared, or
@@ -9,15 +9,21 @@ import { type Digits, literalDigits, tooManyDigits, WIDTH_UNKNOWN } from "./exac
  * places and rounds without an error ("SQL data type rules"); what a sum or
  * a product then keeps is not documented. So what is written here has a type
  * that holds every digit of its result, or none at all: it is refused before
- * it runs, naming its columns. A stored value is never cast to a type it may
- * not fit, which would fail for it, or make it missing.
+ * it runs, naming its columns.
+ *
+ * A sum, a difference, or a product is given that type by narrowing its
+ * operands (`narrowed`): they give up digits before the point, and never one
+ * after it, so no value is changed. One that needs a digit given up is past
+ * what the question can compute, and says so. What is compared, or chosen
+ * between, is not narrowed: a filter would fail for a number that it only
+ * had to leave out.
  *
  * Whole numbers are computed as decimals, since their own types wrap past
  * their range where `ANSI_MODE` is off, which a statement cannot ask. They
  * have no places to lose, so only a result past 38 digits is wrong, which
- * depends on the values: the engine fails for it with the mode on, and makes
- * it missing with it off, where the statement raises the error itself
- * (`orPast`).
+ * depends on the values. The engine fails for one with the mode on, and
+ * makes it missing with it off, where the statement raises the error itself
+ * (`orPast`), as it does for a value that was narrowed.
  */
 
 /** The most digits a decimal has. */
@@ -25,6 +31,15 @@ const MOST = 38;
 
 /** Digits of a whole number computed here, or of a type that is not known. */
 const ANY_WHOLE: Digits = { precision: MOST, scale: 0 };
+
+/**
+ * The digits before the point each factor of a narrowed product keeps, at
+ * least, where its type has them. With fewer, ordinary amounts would be past
+ * them; with more, two columns of 18 places (what Spark gives a decimal
+ * nobody declared) could not be multiplied once one was rounded to two, the
+ * way on that the refusal names.
+ */
+const KEPT_WHOLE = 8;
 
 /** The digits of each whole-number type, by its names. */
 const WHOLE_TYPES: Readonly<Record<string, number>> = {
@@ -85,6 +100,8 @@ const castTo = (value: Sql, digits: Digits): Sql =>
 interface Operand {
   sql: Sql;
   digits: Digits;
+  /** Whether it is a constant, whose digits before the point are all its own: narrowed, it would never fit. */
+  constant?: boolean;
 }
 
 /** What two operands give, and whether some values of theirs give more than 38 digits. */
@@ -101,7 +118,7 @@ function operand(value: Compiled): Operand | null {
   if (digits === null) return null;
   const constant = constantText(value);
   // Bound as its own digits, whose type is then as narrow as they are.
-  if (constant !== undefined) return { sql: param(constant, "exact"), digits };
+  if (constant !== undefined) return { sql: param(constant, "exact"), digits, constant: true };
   if (value.type === "integer" && !isDecimalType(value.databaseType)) {
     return { sql: castTo(value.sql, digits), digits };
   }
@@ -150,46 +167,111 @@ function allPresent(values: readonly Compiled[]): Sql {
 }
 
 /**
+ * `value` with at most `whole` digits before the point, every place kept. A
+ * value with more is missing in either mode (`TRY_CAST`), which `orPast`
+ * makes the error of a number past 38 digits.
+ */
+function narrowed(value: Operand, whole: number): Operand {
+  if (wholeOf(value.digits) <= whole) return value;
+  const digits = { precision: whole + value.digits.scale, scale: value.digits.scale };
+  return { sql: sql`TRY_CAST(${value.sql} AS ${raw(decimalType(digits))})`, digits };
+}
+
+/**
  * The sum or difference of two decimals, every place kept: its type has the
- * most whole digits of the two, one for a carry, and the most places. Null
- * where a decimal with places would need more than 38 digits for it.
+ * most whole digits of the two, one for a carry, and the most places. Where
+ * that passes 38 digits, both are narrowed to what is left before the point,
+ * a digit less than the largest sum such a decimal holds. Null where nothing
+ * is left, or a constant does not fit there.
  */
 export function addExact(a: Operand, b: Operand, operator: "+" | "-"): Computed | null {
   const scale = Math.max(a.digits.scale, b.digits.scale);
   const natural = Math.max(wholeOf(a.digits), wholeOf(b.digits)) + 1 + scale;
-  if (natural > MOST && scale > 0) return null;
+  const op = raw(` ${operator} `);
+  if (natural <= MOST || scale === 0) {
+    return {
+      sql: sql`(${a.sql}${op}${b.sql})`,
+      digits: { precision: Math.min(MOST, natural), scale },
+      past: natural > MOST,
+    };
+  }
+  const left = MOST - 1 - scale;
+  const fits = (each: Operand) => !each.constant || wholeOf(each.digits) <= left;
+  if (left < 1 || !fits(a) || !fits(b)) return null;
   return {
-    sql: sql`(${a.sql}${raw(` ${operator} `)}${b.sql})`,
-    digits: { precision: Math.min(MOST, natural), scale },
-    past: natural > MOST,
+    sql: sql`(${narrowed(a, left).sql}${op}${narrowed(b, left).sql})`,
+    digits: { precision: MOST, scale },
+    past: true,
   };
 }
 
+/** The digits before the point a factor cannot do without. */
+const leastWhole = ({ digits, constant }: Operand): number =>
+  constant ? wholeOf(digits) : Math.min(KEPT_WHOLE, wholeOf(digits));
+
 /**
  * The product of two decimals, every place kept: its type has the digits of
- * both and one more, and the places of both. Null where a decimal with
- * places would need more than 38 digits for it.
+ * both and one more, and the places of both. Where that passes 38 digits,
+ * the factors share what is left before the point: the one with fewer keeps
+ * all of its own where the other can do with the rest, and else about half.
+ * Null where that is less than either cannot do without.
  */
 export function multiplyExact(a: Operand, b: Operand): Computed | null {
   const scale = a.digits.scale + b.digits.scale;
   const digits = a.digits.precision + b.digits.precision;
-  if (digits + 1 > MOST && scale > 0) return null;
+  if (digits + 1 <= MOST || scale === 0) {
+    return {
+      sql: sql`(${a.sql} * ${b.sql})`,
+      digits: { precision: Math.min(MOST, digits + 1), scale },
+      // The digit more is the type's: no product has more than its factors have together.
+      past: digits > MOST,
+    };
+  }
+  const left = MOST - 1 - scale;
+  const [small, large] = wholeOf(a.digits) <= wholeOf(b.digits) ? [a, b] : [b, a];
+  const most = left - leastWhole(large);
+  if (most < leastWhole(small)) return null;
+  const own = wholeOf(small.digits);
+  const kept =
+    own <= most ? own : Math.max(leastWhole(small), Math.min(most, Math.floor(left / 2)));
+  const [first, second] = [a, b].map((each) =>
+    narrowed(each, each === small ? kept : left - kept),
+  ) as [Operand, Operand];
   return {
-    sql: sql`(${a.sql} * ${b.sql})`,
-    digits: { precision: Math.min(MOST, digits + 1), scale },
-    // The digit more is the type's: no product has more than its factors have together.
-    past: digits > MOST,
+    sql: sql`(${first.sql} * ${second.sql})`,
+    digits: { precision: first.digits.precision + second.digits.precision + 1, scale },
+    past: true,
   };
 }
 
-const VERBS = { "+": "add", "-": "subtract", "*": "multiply" } as const;
+/**
+ * Why a product is refused: its places are those of its factors together,
+ * and leave too few digits before the point. Names the factor with the most.
+ */
+function tooManyPlaces(operands: readonly Operand[], context: CallContext): string {
+  const exprs = context.call.args;
+  const widest = operands.reduce(
+    (most, { digits }, index) =>
+      digits.scale > (operands[most] as Operand).digits.scale ? index : most,
+    0,
+  );
+  const { digits, constant } = operands[widest] as Operand;
+  const what = namesOf(exprs) || "these numbers";
+  const where = constant ? "a constant" : namesOf(exprs.slice(widest, widest + 1)) || "one of them";
+  const fewer = constant
+    ? "Write it with fewer digits"
+    : "Use “Round” on it first, in a custom column, or ask an administrator for a column with fewer digits after the point";
+  return `Databricks cannot multiply ${what} exactly: a product keeps every digit after the point, and there are ${digits.scale} of them in ${where}. ${fewer}, or use “As a number” on one of them to compute approximately.`;
+}
+
+const VERBS = { "+": "add", "-": "subtract" } as const;
 
 /**
  * `+`, `-`, and `*`: exact numbers as above, one step after another;
  * a result that is a double, or a number with one, with every operand a
  * double (`double`), so nothing on the way is a decimal of the engine's
- * choosing. A product or sum whose digits no decimal holds is refused
- * before it runs, saying so.
+ * choosing. A product or sum whose places no decimal has room for is
+ * refused before it runs, saying so.
  */
 export function exactArithmetic(
   double: (value: Compiled) => Sql,
@@ -223,7 +305,11 @@ export function exactArithmetic(
         const next =
           operator === "*" ? multiplyExact(result, each) : addExact(result, each, operator);
         if (next === null) {
-          return context.unsupported(tooManyDigits("Databricks", VERBS[operator], context));
+          return context.unsupported(
+            operator === "*"
+              ? tooManyPlaces(operands, context)
+              : tooManyDigits("Databricks", VERBS[operator], context),
+          );
         }
         result = { ...next, past: result.past || each.past || next.past };
       }
