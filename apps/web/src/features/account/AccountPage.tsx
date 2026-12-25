@@ -219,6 +219,7 @@ function PasswordForm() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (change.busy) return;
     setTried(true);
     if (current === "" || next.length < 8) return;
     const body = { currentPassword: current, newPassword: next, revokeTokens };
@@ -227,10 +228,7 @@ function PasswordForm() {
     void change.run(() => call(meRoutes.changePassword, { body }), {
       done: (updated) => {
         rememberMe(queryClient, updated);
-        setCurrent("");
-        setNext("");
         setRevokeTokens(true);
-        setTried(false);
         changed(revoking);
       },
       left: (end) => {
@@ -240,6 +238,10 @@ function PasswordForm() {
         } else sayFailed(t("Novi could not change your password"), end.error);
       },
     });
+    // The fields' until they are sent: refused, both are typed again.
+    setCurrent("");
+    setNext("");
+    setTried(false);
   };
 
   return (

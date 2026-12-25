@@ -1,8 +1,11 @@
 import {
   type AccessToken,
   type AgentScope,
+  authRoutes,
   datasourceRoutes,
   isNoviError,
+  type Me,
+  type ProviderShape,
   SIGN_IN_AGAIN,
   type TokenPolicy,
   tokenRoutes,
@@ -11,7 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Copy, KeyRound, LogIn } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
+import { apiKey, apiQuery, authStatusQuery, call, useMe } from "../../api/index.ts";
 import { useSayFailed, useSubmit } from "../../app/saving.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -35,6 +38,8 @@ import {
   TextField,
   useToast,
 } from "../../ui/index.ts";
+import { CredentialsForm } from "../auth/CredentialsForm.tsx";
+import { useRememberMe } from "../auth/session.ts";
 import { useStartProvider } from "../auth/startProvider.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 
@@ -262,8 +267,9 @@ const CHOSEN: { scope: AgentScope; label: () => string; needs?: AgentScope; rows
  * what it is limited to and how long it lives. A token outlasts the
  * session it is made in, so the person shows it is them: their password,
  * when they may sign in with one; otherwise the server asks for a recent
- * sign-in, and the dialog offers to sign in again through their provider,
- * which brings them back to it. Once made, it is shown once, with Copy and
+ * sign-in, and the dialog offers to sign in again through their provider:
+ * one they are sent to brings them back to it, and any other leaves what
+ * is typed here as it is. Once made, it is shown once, with Copy and
  * the address agents connect to. While it is being made the dialog holds,
  * so the token is not lost to a closed dialog.
  */
@@ -282,7 +288,12 @@ function NewTokenDialog({
   const me = useMe();
   const sayFailed = useSayFailed();
   const make = useSubmit();
-  const start = useStartProvider(BACK_TO_NEW_TOKEN);
+  /** Signing in again, whatever the provider's way: one at a time, ended with the dialog. */
+  const again = useSubmit();
+  const start = useStartProvider(again, BACK_TO_NEW_TOKEN);
+  const rememberMe = useRememberMe();
+  /** Whether the dialog asks for the name and password their provider checks. */
+  const [asking, setAsking] = useState(false);
   const needsPassword = me.signIn.password;
   const provider = me.signIn.sessionProvider ?? me.signIn.providers[0] ?? null;
   const [name, setName] = useState("");
@@ -295,6 +306,7 @@ function NewTokenDialog({
   const [tried, setTried] = useState(false);
   const [made, setMade] = useState<{ secret: string; name: string } | null>(null);
   const sources = useQuery({ ...apiQuery(datasourceRoutes.list), enabled: open && made === null });
+  const status = useQuery({ ...authStatusQuery(), enabled: open && asking });
 
   useEffect(() => {
     if (!open) return;
@@ -307,10 +319,12 @@ function NewTokenDialog({
     setDays(policy.tokenDefaultDays);
     setTried(false);
     setMade(null);
+    setAsking(false);
   }, [open]);
 
   const close = () => {
     make.end();
+    again.end();
     setMade(null);
     onOpenChange(false);
   };
@@ -346,6 +360,7 @@ function NewTokenDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (make.busy) return;
     setTried(true);
     if (name.trim() === "" || (oneCollection && collectionId === null)) return;
     if (needsPassword && password === "") return;
@@ -373,6 +388,27 @@ function NewTokenDialog({
         } else sayFailed(t("Novi could not make “{name}”", { name: body.name }), end.error);
       },
     });
+    // The field's until it is sent: refused, it is typed again.
+    setPassword("");
+    setTried(false);
+  };
+
+  /** Signed in again: the form is as they left it, to be sent once more. */
+  const signedInAgain = (person: Me) => {
+    make.end();
+    setAsking(false);
+    rememberMe(person);
+  };
+  const signInThrough = ({ id, shape }: { id: string; shape: ProviderShape | null }) => {
+    if (shape === "redirect") start.go(id);
+    else if (shape === "credentials") setAsking(true);
+    else {
+      void again.run(
+        ({ signal }) =>
+          call(authRoutes.continueThrough, { params: { id }, body: { asked: true } }, { signal }),
+        { done: signedInAgain },
+      );
+    }
   };
 
   const copy = async (text: string) => {
@@ -397,6 +433,48 @@ function NewTokenDialog({
     })),
   ];
   const address = new URL("/mcp", window.location.origin).toString();
+
+  if (asking && provider && made === null) {
+    const method = status.data?.methods.find((each) => each.id === provider.id);
+    const label = method?.prompt?.name ?? t("User name");
+    return (
+      <Dialog
+        open={open}
+        onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+        title={t("Sign in with {name}", { name: provider.name })}
+      >
+        <CredentialsForm
+          name={{ label, missing: t("{label} is needed.", { label }) }}
+          busy={again.busy}
+          error={again.error}
+          onSend={(typed) => {
+            if (again.busy) return false;
+            void again.run(
+              ({ signal }) =>
+                call(
+                  authRoutes.signInThrough,
+                  { params: { id: provider.id }, body: typed },
+                  { signal },
+                ),
+              { done: signedInAgain },
+            );
+            return true;
+          }}
+          beside={
+            <Button
+              variant="quiet"
+              onClick={() => {
+                again.end();
+                setAsking(false);
+              }}
+            >
+              {t("Back")}
+            </Button>
+          }
+        />
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog
@@ -501,16 +579,16 @@ function NewTokenDialog({
           {signInAgain ? (
             <div className="account__sign-in-again" role="alert">
               <p>{refusal.message}</p>
-              {provider ? (
+              {provider?.shape ? (
                 <Button
                   icon={<LogIn />}
-                  loading={start.going === provider.id}
-                  onClick={() => start.go(provider.id)}
+                  loading={start.leaving !== null || again.busy}
+                  onClick={() => signInThrough(provider)}
                 >
                   {t("Continue with {name}", { name: provider.name })}
                 </Button>
               ) : null}
-              <DialogError error={start.error} />
+              <DialogError error={again.error} />
             </div>
           ) : (
             <DialogError

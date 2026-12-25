@@ -84,7 +84,8 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
 | `NOVI_DB_PASSWORD` | The password of Novi's own database. Letters and digits (`openssl rand -hex 24`). |
 | `NOVI_SECRET_KEY` | The key that encrypts data source passwords (`openssl rand -base64 32`). Keep a copy somewhere safe. |
 | `NOVI_ALLOWED_HOSTS` | Optional: the only hosts data sources may connect to. |
-| `NOVI_TRUSTED_PROXIES` | Optional: the proxy in front of Novi. |
+| `NOVI_TRUSTED_PROXIES` | Optional: the [proxy in front of Novi](#behind-a-proxy). |
+| `NOVI_SIGN_IN_PROXIES` | Optional: a [proxy that signs people in](#behind-a-proxy-that-signs-people-in), and nothing else. |
 | `NOVI_PUBLISH` | Where Novi is published: `127.0.0.1:3000` by default, for a proxy on the same machine. |
 
 - `NOVI_SITE_URL` must be exactly what is in the browser's address bar.
@@ -259,7 +260,7 @@ that address only:
 | An email relay | Any host | Yes | Yes | SMTP can be unprotected only on this machine |
 | A database data source | Any host | Yes | Yes | (not HTTP) |
 | A synced source's service (Azure DevOps, DynamoDB) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
-| A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` |
+| A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true`. A directory (LDAP) can be unencrypted anywhere, where an administrator chooses so. |
 
 A public address is one IANA's special-purpose registries do not mark
 "not globally reachable": private networks, this machine, documentation,
@@ -1557,14 +1558,22 @@ a sync of a large table spends read units: choose a small one first.
 
 ## Single sign-on
 
-People can sign in through an OpenID Connect provider (Okta, Microsoft
-Entra ID, Google, Keycloak, Auth0, and any other that follows the
-standard). [Architecture: Sign-in](architecture.md#sign-in) says what Novi
-checks and who gets in.
+People can sign in with an account they have elsewhere:
+
+| Through | For |
+| --- | --- |
+| [OpenID Connect](#setting-up-a-provider) | Okta, Microsoft Entra ID, Google, Keycloak, Auth0, and any other that follows the standard |
+| [A directory (LDAP)](#a-directory-ldap) | Active Directory, OpenLDAP, FreeIPA, 389 Directory Server: people type their name and password on Novi's own page |
+| [A proxy header](#behind-a-proxy-that-signs-people-in) | A proxy in front of Novi that has already signed people in |
+
+Where OpenID Connect is to be had, choose it: people's passwords then
+never pass through Novi, and the provider's own second step protects them.
+[Architecture: Sign-in](architecture.md#sign-in) says what Novi checks and
+who gets in.
 
 ### Setting up a provider
 
-1. In Novi: **Admin → Sign-in → Add a provider**. Copy the **callback
+1. In Novi: **Admin → Sign-in → Add a provider → OpenID Connect**. Copy the **callback
    address** at the top (`<NOVI_SITE_URL>/auth/oidc/callback`; later
    providers get `oidc-2` and on).
 2. At the provider: register a web application (a confidential client,
@@ -1590,6 +1599,205 @@ checks and who gets in.
 
 Signing out of Novi does not sign anyone out of the provider.
 
+### A directory (LDAP)
+
+1. In the directory: make an account for Novi that can only read people
+   (the attributes below) and groups, with a password that does not
+   expire unnoticed. Novi finds people as this account; it needs no right
+   to anyone's password.
+2. In Novi: **Admin → Sign-in → Add a provider → LDAP**, with a name
+   people will recognize and the settings below. **Check** connects,
+   signs in as Novi's account, and looks for someone who could sign in.
+3. **Who gets an account** is as for
+   [every provider](#setting-up-a-provider). A directory does not say
+   whether an address is verified, so for "people with a verified address
+   at these domains", and to join the accounts people have here, turn on
+   **Addresses at these domains are the provider's own**. That trusts
+   whoever can change the address of an entry in the directory: where
+   people can change their own, leave it off.
+4. **Try it** with a name and a password: Novi shows the claims, the
+   groups among them, and what it would do. Map groups from there: a
+   group is its whole distinguished name
+   (`cn=analysts,ou=groups,dc=example,dc=com`).
+5. **Turn on**. The sign-in page asks for a name and a password under the
+   provider's name.
+
+| Setting | Holds |
+| --- | --- |
+| Server | The host's name, as its certificate has it. One server; for several, a name that leads to whichever is up, and that each one's certificate holds. |
+| Connection security | **TLS from the start** (port 636), or **Require STARTTLS** (port 389, encrypted before anything is sent). **Not encrypted** lets anyone on the network between read everyone's password. |
+| CA certificate | Under Advanced options: the certificate of the authority that signed the server's, when it is your own. Empty trusts the usual public ones. |
+| Find people as | Novi's account and its password. **No one (anonymous)** only where the directory lets anyone search. |
+| Search base | Where people are. Only entries under it can sign in. |
+| People sign in with | The attributes a typed name may be the value of, up to five. Each name must be one person's: a name two entries have signs neither in. |
+| Identified by | The id that stays a person's when their name or address changes. It does not change while anyone signs in through the provider. |
+| Only entries matching | Under Advanced options: a filter that narrows who can sign in, such as `(objectClass=person)`. |
+| Name attribute, Email attribute | Under Advanced options: `cn` and `mail` unless yours are others. |
+| Wrong passwords in a row | Under Advanced options: 4. See [below](#wrong-passwords). |
+| Read groups from | **The person's entry** (`memberOf`), or **Groups that list the person**, found under a search base of their own. **Include the groups those groups are in** follows them up. A person in more than 1,000 is refused: narrow the search base. |
+
+| Directory | People sign in with | Identified by | Groups |
+| --- | --- | --- | --- |
+| Active Directory | `sAMAccountName, userPrincipalName` | `objectGUID` | `memberOf`, which holds neither a person's primary group (Domain Users) nor the groups their groups are in: turn on the nested ones if you map those. Another domain of the forest is another provider. |
+| OpenLDAP | `uid` | `entryUUID` | `memberOf` where the server keeps it (its memberof overlay); otherwise the groups that list the person, by `member`, `uniqueMember`, or `memberUid`. |
+| FreeIPA | `uid` | `ipaUniqueID` | `memberOf`, which holds nested groups already. |
+| 389 Directory Server | `uid` | `nsUniqueId` | `memberOf` where its MemberOf plug-in is on; otherwise the groups that list the person. |
+
+These are the directories' documented attributes; **Check** and **Try it**
+say what yours gives.
+
+#### Wrong passwords
+
+A directory usually locks an account after some wrong passwords in a row,
+everywhere the account is used. So that nobody can lock people out of it
+from Novi's sign-in page, Novi stops first: after **Wrong passwords in a
+row** for one person, however their name was typed, it sends none of
+theirs on until 30 minutes have gone by without one. Until then their right
+password is answered as a wrong one. The activity log notes it, for
+someone who has an account here.
+
+- Set it below the directory's own number, by one or two, since people
+  also mistype elsewhere.
+- Have the directory forget wrong passwords within 30 minutes (Active
+  Directory's "Reset account lockout counter after"). One that keeps them
+  longer, or until a right one, can still be filled a few at a time by
+  someone who comes back every half hour.
+- The number is each provider's own. The 30 minutes are the same for all.
+
+Someone the directory itself has locked reads the same answer as after a
+wrong password, for as long as it keeps them locked: it asks them to wait
+half an hour, and then to ask an administrator. Look at their account in
+the directory, and unlock it there. What follows depends on how the
+directory answers for a locked account:
+
+| Its answer | **Try it** says | Once unlocked, the right password |
+| --- | --- | --- |
+| Says that the account is locked, or refuses it by a rule (389 Directory Server; OpenLDAP's ppolicy overlay with `ppolicy_use_lockout`) | The directory refused them without judging the password | Signs them in at once: Novi counted nothing meanwhile. |
+| The same as for a wrong password (Active Directory; OpenLDAP without that setting) | The directory did not take the password | Signs them in at once, unless their tries used up **Wrong passwords in a row**. Then it does 30 minutes after the last one Novi sent on. |
+
+#### Passwords to change
+
+Novi signs no one in with a password the directory says must be changed
+first, one an administrator has just reset or one that has expired, and
+tells them to change it in the directory. It hears so from directories
+that answer the password policy control (OpenLDAP's ppolicy overlay, 389
+Directory Server). Active Directory refuses such a password as it does a
+wrong one, so there the sign-in page says that the name or the password is
+not right.
+
+The same goes for the account Novi finds people as: give it a password
+that does not expire, or renew it in both places in time.
+
+#### When it does not work
+
+The sign-in page says only that the name or the password is not right.
+**Check** and **Try it** say why:
+
+| What it says is about | Look at |
+| --- | --- |
+| The certificate | The server's name, which must be one the certificate has; your own authority's certificate under Advanced options. |
+| No answer with TLS | The port, and which of the two kinds of encryption the directory takes there. |
+| Passwords over an encrypted connection only | Connection security. |
+| A host Novi may not connect to | `NOVI_ALLOWED_HOSTS`, which must hold the directory's host too. |
+| Another server it sends Novi to | A referral, which Novi does not follow: enter that server. |
+| An id Novi's account cannot read | "Identified by", and what Novi's account may read. |
+
+A directory that is down stops sign-in through it and nothing else.
+People already signed in go on; keep an administrator with a password, or
+the [recovery command](#locked-out).
+
+### Behind a proxy that signs people in
+
+A proxy that signs people in itself, and names each one in a header of the
+requests it passes on, can sign them in to Novi. **All of this must be true
+of your network first, or anyone can sign in as anyone:**
+
+1. **The proxy removes each header you name in Novi from every request it
+   receives** (the person's, and those with their email, name, and groups),
+   on every path, before it adds its own. Novi cannot see whether it does.
+   (nginx's
+   [`proxy_set_header`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
+   replaces what a visitor sent, where it applies: a `location` with
+   directives of its own does not inherit them.) Where anything on the way
+   takes a dash and an underscore in a header's name for the same, both
+   spellings must go: Novi takes them for two headers, and reads the one
+   named.
+2. **`NOVI_SIGN_IN_PROXIES` lists that proxy's own addresses and nothing
+   else**, separated by commas. Novi believes the header from every one of
+   them: another program on that machine, another container on that
+   network, or a load balancer that passes on what it is sent could name
+   anyone. A small network can be listed where the proxies have it to
+   themselves (`10.0.4.0/28`); one wider than a `/24`, or a `/64` for
+   IPv6, stops the server at start. In Docker, give the proxy's container
+   an address of its own.
+3. **The address Novi sees is the proxy's.** Something in between that
+   makes connections from the proxy's address, such as a gateway every
+   container's traffic comes through, makes everyone the proxy.
+4. **The connection from the proxy to Novi is one nobody else can read or
+   write to.**
+5. **Novi's port is open to the proxy alone.** A request that comes
+   another way is not believed, but it does reach Novi.
+
+`NOVI_SIGN_IN_PROXIES` and [`NOVI_TRUSTED_PROXIES`](#behind-a-proxy) say
+different things, and neither stands in for the other:
+
+| Setting | Novi takes the word of an address on it for |
+| --- | --- |
+| `NOVI_SIGN_IN_PROXIES` | Who a person is |
+| `NOVI_TRUSTED_PROXIES` | Which address a person comes from (`X-Forwarded-For`), and nothing more |
+
+A proxy that signs people in usually belongs on both: on the first alone,
+everyone behind it shares its address in the sign-in limits and the
+activity log.
+
+**Emptying `NOVI_SIGN_IN_PROXIES` shuts out everyone who comes in only
+through the proxy, administrators among them.** Once the server has
+started with it empty, their sessions end and their
+[tokens](#when-a-token-stops) are refused, until it lists the proxy again.
+Novi refuses a change made on its own pages that would leave no
+administrator who can sign in; this one it cannot refuse.
+
+- **Before you empty it**, see that an administrator can sign in another
+  way: through another provider, or with a password while
+  [single sign-on is not required](#requiring-single-sign-on).
+- **If no administrator can**, list the proxy again and restart, or make a
+  link with the [recovery command](#locked-out). It signs its person in as
+  an administrator, to turn on another provider or stop requiring single
+  sign-on.
+
+With addresses on the list, but not the proxy's, no one comes in through
+it either, and their sessions end too. Novi cannot tell: it goes on
+counting the provider as their way in, so their tokens work, and the
+recovery command makes no one an administrator. Run it for someone who is
+one.
+
+Then:
+
+1. Have the proxy send the person's name or address in a header of its
+   own (`X-Acme-User`, say): once, as one name without blanks or commas,
+   on **every** request of theirs, those under `/api/` included. The name
+   must stay the person's, and never become someone else's.
+2. In Novi: **Admin → Sign-in → Add a provider → Proxy header**, with the
+   header's name; and, where the proxy sends them, the headers with the
+   person's email, full name, and groups (one header, separated by commas
+   unless you choose otherwise). Nothing is filled in for you.
+3. **Who gets an account** is as for
+   [every provider](#setting-up-a-provider). The proxy does not say
+   whether an address is verified: **Addresses at these domains are the
+   provider's own** takes them as so.
+4. Open Novi through the proxy and **Try it**: it reads the request you
+   make and shows who the proxy says you are. Then **Turn on**.
+
+| | |
+| --- | --- |
+| Signing in | By opening Novi. There is nothing to press. |
+| Without `NOVI_SIGN_IN_PROXIES` | It cannot be turned on. One that is on signs no one in, and Novi does not count it as anyone's way in. |
+| How long | While each request names the same person, and at most "Sign in again after". A request that names someone else, or no one, ends the session: someone the proxy no longer lets in is out at once. |
+| Signing out | Of Novi, in that browser, until they press "Continue with" the provider. It does not sign them out of the proxy: on a shared computer, sign out there. |
+| Other ways in | Go on beside it: passwords, other providers. Leave them reachable for an administrator, or keep to the [recovery command](#locked-out). |
+| Agents | Use [their tokens](#agents) as ever; the header stands in for none. A proxy that asks everyone to sign in must let requests to `/mcp` with a bearer token through. |
+| Public links, and unsubscribing | Are for people who may not sign in: the proxy must let `/public`, `/assets/`, `/api/v1/public/`, and `/unsubscribe` through for them to work. |
+
 ### What an administrator relies on
 
 - **Removing someone at the provider takes effect at their next sign-in
@@ -1610,10 +1818,13 @@ Signing out of Novi does not sign anyone out of the provider.
   sign in, and says what to do first; so do deactivating someone, taking
   them out of Administrators, and requiring single sign-on.
 - A provider's **issuer and client ID** do not change while anyone signs
-  in through it: the same subject at another issuer is someone else. For
-  another issuer, or another app registration, add a new provider and
-  connect people there (joining by verified address does it at their
-  first sign-in).
+  in through it: the same subject at another issuer is someone else. Nor
+  do a directory's **Identified by** and a proxy's header with the
+  person's name. For another one, add a new provider and connect people
+  there (joining by verified address does it at their first sign-in).
+- **Changing where a stored secret goes asks for it again**: the client
+  secret when the issuer changes, the password of Novi's account when a
+  directory's server, port, security, or CA certificate does.
 - An address the provider gave **unverified** is shown so on the People
   screen. It is a label, not the account's: an invitation for that
   address, or someone signing in with it verified, gets an account of
@@ -1622,12 +1833,13 @@ Signing out of Novi does not sign anyone out of the provider.
 
 ### What the server must reach
 
-Novi's server, not the browser, reads the provider's discovery document,
-its keys, and its token and user information endpoints.
+Novi's server, not the browser, reads an OpenID Connect provider's
+discovery document, its keys, and its token and user information
+endpoints, and connects to a directory.
 
 | Setting | Effect |
 | --- | --- |
-| `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere). **Check** names a host the rules refuse. |
+| `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere; a directory's). **Check** names a host the rules refuse. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at `localhost` or a loopback address over plain `http`, for trying a provider on the same machine; a name that resolves to a loopback address is refused. Anywhere else the issuer is `https`. |
 
 A provider that redirects its discovery document elsewhere is refused:
@@ -2033,7 +2245,7 @@ last used, and revokes any of them.
 Under **Advanced options**: one data source, one collection (and what it
 holds), and how long it lasts. Making it asks for the person's password;
 someone who signs in only through a provider must have signed in within
-the last 10 minutes, and is sent through the provider and back if not. The
+the last 10 minutes, and signs in through it again if not. The
 token is shown once, with the server's address; copy it then. **Revoke**
 ends it at the agent's next request.
 
@@ -2045,7 +2257,7 @@ sign in at all.
 | What happens to its person | Their tokens |
 | --- | --- |
 | Deactivated | Revoked, and stay so if they are reactivated. |
-| No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
+| No way left to sign in: no password, and no identity at a provider that works (turned off, deleted, **Disconnect**, or a proxy while [`NOVI_SIGN_IN_PROXIES` is empty](#behind-a-proxy-that-signs-people-in)) | Refused while that lasts. |
 | **Disconnect from** a provider, on their page | Revoked, and stay so when they sign in again. |
 | An administrator ends their sessions: **Sign out everywhere** on their page, or turning off or deleting the provider a session began through | Refused until they sign in again. |
 | They sign out everywhere themselves, change their password, or set one from a reset or invitation link | Revoked, unless they uncheck **Revoke your tokens for agents too**. The audit event says how many were revoked and how many were left live. |
@@ -2088,7 +2300,9 @@ terminates TLS in front of it.
   have no prefix.
 - Set `NOVI_TRUSTED_PROXIES` to the proxy's address, so sign-in limits
   count each person's own address and not the proxy's. Keep it narrow:
-  anything at a trusted address can claim to be any address.
+  anything at a trusted address can claim to be any address. It signs no
+  one in: a proxy that does is listed
+  [by itself](#behind-a-proxy-that-signs-people-in).
 - Publish Novi's own port only where the proxy can reach it, so nothing
   goes around the proxy.
 - Limit open connections per client address at the proxy. Novi sets no
@@ -2234,10 +2448,10 @@ other link and password sign-in: it signs the person in once, to fix the
 provider or stop requiring single sign-on.
 
 When no active administrator can sign in (none has a password they may
-use, nor an identity at a provider that is on), the command also makes
-its person an administrator, says so, and records it in the audit log.
-Run it for the person who should fix things, whoever they are; their
-password is set when they open the link.
+use, nor an identity at a provider that is on and that this server can
+use), the command also makes its person an administrator, says so, and
+records it in the audit log. Run it for the person who should fix things,
+whoever they are; their password is set when they open the link.
 
 ```sh
 # PostgreSQL mode: beside the running server

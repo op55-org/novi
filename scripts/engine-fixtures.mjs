@@ -47,10 +47,12 @@ const registered = registry.list().map((engine) => ({
   })),
 }));
 const kinds = builtinSignInProviders()
-  .filter((provider) => provider.shape === "redirect")
+  .filter((provider) => provider.shape !== "password")
   .map((provider) => ({
     type: provider.type,
     displayName: provider.displayName,
+    shape: provider.shape,
+    ...(provider.shape === "credentials" ? { prompt: { name: provider.nameLabel } } : {}),
     form: provider.form,
   }));
 

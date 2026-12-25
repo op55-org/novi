@@ -17,7 +17,7 @@ is planned and in what order.
 | Charts | Table, pivot, number, trend, progress, gauge, line, area, bar, row, combined, waterfall, scatter, histogram, box plot, candlestick, heat map, pie, funnel, radar, Sankey, sunburst, treemap, and map. A click on a chart opens the rows behind it. |
 | Dashboards | Cards on a grid with tabs, text, and filters wired to cards. A click on a card sets a filter; a dashboard can refresh by itself. |
 | Sharing | A question or a dashboard can be sent by email on a schedule, and published at an address anyone can open. |
-| Access | People, groups, and collections. Access to content by collection and to data by table, with row policies that say which rows a group may read. Sign-in by password or OpenID Connect. |
+| Access | People, groups, and collections. Access to content by collection and to data by table, with row policies that say which rows a group may read. Sign-in by password, OpenID Connect, a directory (LDAP), or a trusted proxy's header. |
 | Agents | An MCP endpoint (`/mcp`) with personal access tokens. An agent reads what its person may read, and what it makes arrives as a draft the person opens and saves. |
 | Large data | Every result is bounded, each data source has a limit on statements at once that several servers share, and results are cached and shared. A table past its row limit reads on from the database as it is scrolled, sorted and totalled there. |
 
