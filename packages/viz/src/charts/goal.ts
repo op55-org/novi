@@ -1,6 +1,6 @@
 import { type ChartMark, custom, estimateText, rule, table } from "herceg";
 import type { VizColumn } from "../columns.ts";
-import type { BuildInput, DrawnLine } from "../contracts.ts";
+import type { BuildInput, DrawnLine, SettingIssue } from "../contracts.ts";
 import { formatOf, valueWriter } from "../fields.ts";
 import type { IssueList } from "../issues.ts";
 import type { GoalSettings } from "../settings.ts";
@@ -10,7 +10,7 @@ import { shareText } from "./single.ts";
 
 /**
  * A chart's goal: whether its axis can show it, what is said of it, and
- * the line. Every chart that draws a goal draws it with `goalOf`, so the
+ * the line. Every chart that draws a goal draws it with `goalOf`, so its
  * label, the chart's description, the keyboard's reading, a picture's
  * description, and a report's text say one thing, and none of them speaks
  * of a line that is not there.
@@ -35,12 +35,14 @@ export interface GoalAxis {
   shares?: readonly [number, number] | undefined;
 }
 
-/** What a chart draws of its goal, and says of it. */
+/** What a chart draws of its goal, and says of it: nothing of one it does not draw. */
 export interface Goal {
   /** The line, for the chart's marks. */
   mark: ChartMark;
   /** What is said of it, for the drawing's `lines`. */
   line: DrawnLine;
+  /** That it was set for a measure the chart does not draw, for the drawing's `settingIssues`. */
+  moved: SettingIssue[];
 }
 
 /** Where a goal's label goes along its line, and how it keeps off other text. */
@@ -106,30 +108,36 @@ export function goalOf(
   if (!shows(axis, value)) {
     const column = (owner ?? axis.measures[0])?.name ?? "";
     issues.add("goal-outside", column, input.result.rowCount, {
-      words: { goal: name, value: text },
+      // One set for a measure that is not here is not this one's either.
+      words: { goal: settings.goalMoved === null ? name : title, value: text },
     });
     return undefined;
   }
   const words = say("{goal}: {value}", { goal: name, value: text });
-  // Its own name is written on it in full where it says more and has room to.
-  const full =
-    name !== title &&
-    label !== "" &&
-    settings.labels !== true &&
-    !isSmall(input.context) &&
-    estimateText(words, LABEL_FONT) <= input.context.width / 2;
-  // Herceg describes a rule by its value as the axis writes it, and takes no other words for it.
-  // Where that is not how the goal's measure writes it (a share beside counts, a stack's shares),
-  // the line is a mark of Novi's own, which says the goal's words. Its label keeps off nothing, so
-  // it is left out among values. A rule that took a description would do for both.
-  const ruled = text === written;
-  const shown = ruled || settings.labels !== true ? (full ? words : label) : "";
-  const line: DrawnLine = {
-    id: GOAL,
-    label: shown,
-    words,
-    described: !ruled || full || name === title,
-  };
+  // Among several measures it is written whose it is, where there is room: with its value, which
+  // is left out among the values written on the marks.
+  const whole = settings.labels === true ? name : words;
+  const fits =
+    !isSmall(input.context) && estimateText(whole, LABEL_FONT) <= input.context.width / 2;
+  const longest = name !== title && label !== "" && fits ? whole : label;
+  // Herceg describes a rule by its label and its value as the axis writes it, and takes no other
+  // words for it: a rule is drawn where that says the goal's name and value, each once. Elsewhere
+  // (a name cut to "Goal", a value on the label too, a share beside counts) the line is a mark of
+  // Novi's own, described by the goal's words. Its label keeps off nothing, so it is left out among
+  // values. A rule that took a description would do for both.
+  const ruled = text === written && longest === name;
+  const shown = ruled || settings.labels !== true ? longest : "";
+  const line: DrawnLine = { id: GOAL, label: shown, words };
+  const moved: SettingIssue[] =
+    settings.goalMoved === null
+      ? []
+      : [
+          {
+            key: "goalFor",
+            message: "The goal was set for {column}; it is drawn for {instead}.",
+            values: { ...settings.goalMoved },
+          },
+        ];
   const along = axis.along ?? "y";
   const side = axis.side === "left" ? {} : { axis: axis.side };
   if (ruled) {
@@ -140,11 +148,11 @@ export function goalOf(
       dash: "--",
       contributeDomain: true,
       pick: false,
-      ...(shown === "" ? {} : { label: { ...placed, text: shown, style: LABEL_STYLE } }),
+      label: { ...placed, text: shown, style: LABEL_STYLE },
     });
-    return { mark, line };
+    return { mark, line, moved };
   }
-  return { mark: ownLine(value, along, side, shown, `${words}.`), line };
+  return { mark: ownLine(value, along, side, shown, `${words}.`), line, moved };
 }
 
 /** The line and its label as a rule draws them, described in words of its own. */

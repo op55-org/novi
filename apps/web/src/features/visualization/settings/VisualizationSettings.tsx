@@ -106,7 +106,7 @@ export function VisualizationSettings({
         (control) => control.kind === "per-series" || ("requires" in control && control.requires),
       ),
     ) ?? false;
-  const drawing = useMemo(() => {
+  const example = useMemo(() => {
     if (!needsDrawing || ready === null || result === undefined || drawn === null) return;
     if (module.status !== "ready") return;
     const outcome = module.value.draw(
@@ -117,10 +117,10 @@ export function VisualizationSettings({
       { ...SERIES_CONTEXT, ...resources, timeZone: result.timeZone, locale: locale() },
       statsOf(result),
     );
-    return outcome.status === "drawn" && outcome.drawn.drawing.kind === "chart"
-      ? outcome.drawn.drawing
-      : undefined;
+    return outcome.status === "drawn" ? outcome.drawn : undefined;
   }, [needsDrawing, ready, result, drawn, settings, module, resources]);
+
+  const drawing = example?.drawing.kind === "chart" ? example.drawing : undefined;
 
   if (implementation.status === "failed") {
     return (
@@ -197,10 +197,12 @@ export function VisualizationSettings({
       };
     },
   };
+  // Drawing decides some of them, such as whose goal is drawn.
+  const issues = example?.issues ?? resolved.issues;
   return (
     <div className={["viz-panel", className].filter(Boolean).join(" ")}>
-      {resolved.issues.length > 0 ? <Issues issues={resolved.issues} /> : null}
-      <Sections implementation={ready} context={context} issues={resolved.issues} />
+      {issues.length > 0 ? <Issues issues={issues} /> : null}
+      <Sections implementation={ready} context={context} issues={issues} />
     </div>
   );
 }

@@ -4898,20 +4898,25 @@ says how.
   drawn for the first, a notice names both (one the chart draws by the
   name the chart gives it), and it is drawn for its own again once the
   chart draws that. Every chart with a goal draws it with
-  `goalOf` (`charts/goal.ts`), which decides the rest:
+  `goalOf` (`charts/goal.ts`), which decides the rest and gives all that
+  is said of it with the line, so nothing speaks of one that is not drawn:
   - *Whether it is drawn.* The axis must be able to show it: a
     logarithmic one has no zero or below, the ends a person set hold
     still, and a stack to 100% shows shares of its places. An end left
     open grows to hold the goal. One the axis cannot show is not drawn or
-    described as drawn, and a notice says so with its value: "Goal
+    described as drawn, and one notice says so with its value: "Goal
     (1,500,000) is outside what the chart shows."
   - *What is said of it*, once, in the drawing's `lines`: its name, whose
     it is where the chart draws several measures, and its value in that
     measure's format, a share on a stack to 100% ("Goal for Conversion:
     15.0%"). The line's label says it all where there is room, and the
-    goal's name alone where there is not. The chart's description, the
-    keyboard's reading of a place (`i`), a picture's description, and a
-    report's text say it whole.
+    goal's name alone where there is not. Where values are written on the
+    marks it leaves out the value ("Goal for Conversion"), and there is no
+    label where only Novi's own line, which keeps off no other text, can
+    say the goal: on a stack to 100%, beside another format, or without
+    room for the measure. The chart's description, the keyboard's reading
+    of a place (`i`), a picture's description, and a report's text say it
+    whole, once.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts

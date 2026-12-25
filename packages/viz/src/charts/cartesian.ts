@@ -1486,7 +1486,7 @@ export function buildCartesian(
       const id = "spec" in mark ? mark.spec.id : undefined;
       return typeof id === "string" && drawn.info[id] === undefined ? [id] : [];
     }),
-    ...(goal ? { lines: [goal.line] } : {}),
+    ...(goal ? { lines: [goal.line], settingIssues: goal.moved } : {}),
     // Brushing a time axis selects a range of periods.
     ...(timeX && kind !== "row" ? { brush: x.name } : {}),
     truncated: result.truncated,

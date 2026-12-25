@@ -17,7 +17,6 @@ import { IssueList } from "./issues.ts";
 import { savedName } from "./names.ts";
 import {
   GONE,
-  linesText,
   noticesOf,
   noticeTexts,
   SHARED,
@@ -149,7 +148,13 @@ export function drawWith(
   }
   if (losses.issues.length)
     drawing = { ...drawing, issues: [...(drawing.issues ?? []), ...losses.issues] };
-  const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
+  const found = drawing.kind === "chart" ? (drawing.settingIssues ?? []) : [];
+  const { panel } = implementation;
+  const issues = [
+    ...resolved.issues,
+    ...writeSettingIssues(found, { panel, columns: result.columns, stored: settings, say }),
+  ];
+  const changed = issues.filter((issue) => issue.reason !== "dropped");
   const notices = noticesOf(drawing, changed, result, say);
   const reading = "reading" in drawing ? drawing.reading : undefined;
   const readingNotices =
@@ -191,7 +196,7 @@ export function drawWith(
   return {
     type,
     settings: resolved.settings,
-    issues: resolved.issues,
+    issues,
     changed,
     notices,
     ...(readingNotices ? { readingNotices } : {}),
@@ -201,20 +206,13 @@ export function drawWith(
 }
 
 /**
- * A drawing whose own description says its lines, where their marks do not
- * say as much, and ends with what it says of itself: a chart's is its text
- * alternative, and its exports'.
+ * A drawing whose own description ends with what it says of itself: a
+ * chart's is its text alternative, and its exports'.
  */
 function described(drawing: Drawing, notices: readonly Notice[]): Drawing {
-  if (drawing.kind !== "chart") return drawing;
-  const lines = (drawing.lines ?? []).filter((line) => !line.described);
-  if (notices.length === 0 && lines.length === 0) return drawing;
+  if (drawing.kind !== "chart" || notices.length === 0) return drawing;
   const own = drawing.options.description;
-  const description = [
-    typeof own === "string" ? own.trim() : "",
-    ...linesText(lines),
-    ...noticeTexts(notices),
-  ]
+  const description = [typeof own === "string" ? own.trim() : "", ...noticeTexts(notices)]
     .filter((text) => text !== "")
     .join(" ");
   return { ...drawing, options: { ...drawing.options, description } };
