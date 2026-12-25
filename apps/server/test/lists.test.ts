@@ -607,6 +607,15 @@ describe("the tables a picker offers, and tables read by name", () => {
     }
   });
 
+  it("refuses words that hold a NUL, as no name can, and says what to do", async () => {
+    for (const route of [searchRoutes.tables, searchRoutes.collections, searchRoutes.search]) {
+      for (const q of ["q\0r", "\0"]) {
+        const refused = await world.admin.fails(route, { query: { q } }, "invalid-request");
+        expect(refused.message).toContain("Take it out and search again");
+      }
+    }
+  });
+
   it("goes on only under the words, and for the person, a cursor was given for", async () => {
     const { nextCursor } = await world.admin.ok(searchRoutes.tables, {
       query: { q: "e", limit: 1 },
