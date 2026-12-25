@@ -163,6 +163,40 @@ describe("integers", () => {
     },
   );
 
+  const LARGEST = BigInt(Number.MAX_VALUE);
+  it.each([
+    ["400 nines as text", "9".repeat(400)],
+    ["400 nines as text, below zero", `-${"9".repeat(400)}`],
+    ["PostgreSQL's digits of 1e999", `1${"0".repeat(999)}`],
+    ["PostgreSQL's digits of -1e999", `-1${"0".repeat(999)}`],
+    ["a thousand digits and a fraction", `1${"0".repeat(999)}.25`],
+    ["the first whole number that rounds past the largest double", String(LARGEST + 2n ** 970n)],
+    ["the same number as a bigint", LARGEST + 2n ** 970n],
+  ] as [string, DriverValue][])("turns %s into null and says so", async (_name, value) => {
+    for (const values of [
+      [3n, value],
+      [value, 3n],
+    ]) {
+      const result = await one("integer", values);
+      expect(result.encoding).toBe("f64");
+      expect(result.data).toEqual(values.map((each) => (each === 3n ? 3 : null)));
+      expect(result.nonFinite).toBe(true);
+      expect(result.lossy).toBeUndefined();
+    }
+  });
+
+  it("keeps the digits of every whole number up to the largest double", async () => {
+    const digits = [LARGEST, -LARGEST, LARGEST - 1n, 10n ** 38n + 1n].map(String);
+    for (const given of [digits, digits.map(BigInt)]) {
+      const result = await one("integer", [3n, ...given]);
+      expect(result).toEqual({
+        ...column("integer"),
+        encoding: "string",
+        data: ["3", ...digits],
+      });
+    }
+  });
+
   it("turns text that is not a number into null and marks the column lossy", async () => {
     const result = await one("integer", ["abc", 7]);
     expect(result.data).toEqual([null, 7]);
@@ -219,6 +253,22 @@ describe("floats and decimals", () => {
       expect(result.lossy).toBeUndefined();
     }
   });
+
+  it.each([
+    ["1e999", `1${"0".repeat(999)}`],
+    ["-1e999", `-1${"0".repeat(999)}`],
+    [
+      "a number with a thousand digits on each side of its point",
+      `${"9".repeat(1000)}.${"9".repeat(1000)}`,
+    ],
+  ])("turns %s, written in full, into null and says so", async (_name, text) => {
+    for (const type of ["float", "decimal"] as const) {
+      const result = await one(type, [text, "1.5"]);
+      expect(result.data).toEqual([null, 1.5]);
+      expect(result.nonFinite).toBe(true);
+      expect(result.lossy).toBeUndefined();
+    }
+  });
 });
 
 describe("long text in a number column", () => {
@@ -230,10 +280,23 @@ describe("long text in a number column", () => {
     const integers = await one("integer", [`${digits}x`, digits]);
     expect(performance.now() - started).toBeLessThan(500);
     expect(floats.data).toEqual([null, null, null]);
-    expect(floats.lossy).toBe(true);
+    expect([floats.lossy, floats.nonFinite]).toEqual([true, true]);
     expect(integers.data).toEqual([null, null]);
+    expect([integers.lossy, integers.nonFinite]).toEqual([true, true]);
     expect(decimals.data).toEqual([1e-301]);
     expect(decimals.lossy).toBeUndefined();
+  });
+
+  it.each([
+    ["no number", `${"9".repeat(1000)}x`],
+    ["a fraction a double could hold", `0.${"3".repeat(1000)}`],
+    ["a small number after a thousand zeros", `${"0".repeat(1000)}7`],
+  ])("says nothing of a number too large for %s", async (_name, text) => {
+    for (const type of ["integer", "float", "decimal"] as const) {
+      const result = await one(type, [text]);
+      expect(result.data).toEqual([null]);
+      expect([result.lossy, result.nonFinite]).toEqual([true, undefined]);
+    }
   });
 });
 

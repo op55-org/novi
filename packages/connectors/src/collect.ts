@@ -78,8 +78,9 @@ export interface CollectedColumn {
    */
   lossy?: true;
   /**
-   * Set when a value that is not finite became null: a number that is not one or is infinite, an
-   * engine's infinite date, and a date or time outside the epoch milliseconds a result holds.
+   * Set when a value that is not finite became null: a number that is not one, is infinite, or is
+   * past the largest double, an engine's infinite date, and a date or time outside the epoch
+   * milliseconds a result holds.
    */
   nonFinite?: true;
 }
@@ -372,16 +373,19 @@ function readWhole(value: Exclude<DriverValue, null>): number | string | null {
   }
   if (typeof value === "boolean") return value ? 1 : 0;
   if (typeof value !== "string") return null;
-  const text = numberText(value) ?? "";
+  const text = numberText(value);
+  if (text === null) return namesPastRange(value) ? Number.POSITIVE_INFINITY : null;
   if (INTEGER_TEXT.test(text)) return wholeOf(BigInt(text));
   // With a point or an exponent it is a double as written, past 2^53 too.
   if (NUMBER_TEXT.test(text)) return Number(text);
   return NON_FINITE_TEXT.test(text) ? Number.NaN : null;
 }
 
-/** A whole number as a double up to 2^53, and as its digits past it. */
+/** A whole number as a double up to 2^53, and as its digits past it; past the largest double, infinite. */
 function wholeOf(value: bigint): number | string {
-  return value <= EXACT_LIMIT_BIG && value >= -EXACT_LIMIT_BIG ? Number(value) : value.toString();
+  const number = Number(value);
+  if (value <= EXACT_LIMIT_BIG && value >= -EXACT_LIMIT_BIG) return number;
+  return Number.isFinite(number) ? value.toString() : number;
 }
 
 /**
@@ -392,6 +396,16 @@ function digitsOf(value: number | string | null): string | null {
   if (typeof value !== "number") return value;
   if (Number.isInteger(value)) return BigInt(value).toString();
   return plainDecimal(String(value)) ?? null;
+}
+
+/**
+ * Whether text too long to be read (`numberText`) names a number past the
+ * largest double: PostgreSQL writes each of the thousand digits of `1e999`.
+ * Takes time in proportion to the text's length, as counting its bytes does.
+ */
+function namesPastRange(value: string): boolean {
+  const text = value.trim();
+  return NUMBER_TEXT.test(text) && !Number.isFinite(Number(text));
 }
 
 /** A float or decimal column, as doubles; `lossy` when a decimal had more digits than a double holds. */
@@ -424,8 +438,10 @@ class NumberBuilder implements Builder {
     } else if (typeof value === "boolean") {
       number = value ? 1 : 0;
     } else if (typeof value === "string") {
-      const text = numberText(value) ?? "";
-      if (NUMBER_TEXT.test(text)) {
+      const text = numberText(value);
+      if (text === null) {
+        if (namesPastRange(value)) number = Number.POSITIVE_INFINITY;
+      } else if (NUMBER_TEXT.test(text)) {
         number = Number(text);
         if (this.#decimal || INTEGER_TEXT.test(text)) {
           if (Number.isFinite(number) && losesDigits(text, number)) this.#lossy = true;

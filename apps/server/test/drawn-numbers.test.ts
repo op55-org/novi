@@ -139,3 +139,17 @@ describe("numbers written with an exponent, beside whole numbers", () => {
     }
   });
 });
+
+describe("a number too large to hold", () => {
+  it.each([
+    ["400 digits", "9".repeat(400)],
+    ["a thousand digits", `1${"0".repeat(999)}`],
+    ["an exponent", "-1e999"],
+  ])("is left out of a table and a chart, which say so: %s", async (_name, text) => {
+    const result = await answer([text], true);
+    expect(await cells(result)).toEqual(["3", ""]);
+    const { drawn, said } = await points(result);
+    expect(drawn).toBe(1);
+    expect(said).toContain("Some n values are infinite or cannot be shown, and appear as missing.");
+  });
+});
