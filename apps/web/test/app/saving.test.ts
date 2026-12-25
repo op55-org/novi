@@ -138,6 +138,22 @@ describe("a save answered after its thing left the screen", () => {
   });
 });
 
+it("ended as the person chose to leave, its answer does nothing, and the next one is a save again", async () => {
+  const { client, requests, said, button } = saver();
+  act(() => button.result.current.mutate());
+  await waitFor(() => expect(requests).toHaveLength(1));
+  act(() => button.result.current.end());
+  await act(async () => requests[0]?.answer.resolve("a1"));
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(said).toEqual([]);
+  expect(button.result.current).toMatchObject({ isPending: false, isSent: false });
+  // The page they chose never came: this one goes on.
+  act(() => button.result.current.mutate());
+  await waitFor(() => expect(requests).toHaveLength(2));
+  await act(async () => requests[1]?.answer.resolve("a2"));
+  await waitFor(() => expect(said).toEqual(["A saved as a2"]));
+});
+
 it("a failed save's error is of its thing alone", async () => {
   const { requests, said, button } = saver();
   act(() => button.result.current.mutate());

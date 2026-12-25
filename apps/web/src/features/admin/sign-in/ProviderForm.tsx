@@ -122,6 +122,8 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
       mounted.current = false;
     };
   }, []);
+  // The person chose to leave: the page can stay on screen while the one they chose loads.
+  const left = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const resultId = useId();
 
@@ -230,6 +232,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     if (sent && Object.keys(sent).length === 0) return;
     const attempt = saves.start();
     sending.current = attempt;
+    left.current = false;
     setSaving(true);
     setSaveError(null);
     try {
@@ -260,7 +263,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
       setTried(false);
       unsaved.current =
         Object.keys(changesOf(spec, provider, onto(latest.current.draft))).length > 0;
-      onSaved(provider, unsaved.current);
+      if (!left.current) onSaved(provider, unsaved.current);
     } catch (error) {
       if (!attempt.current() || isAbort(error)) return;
       if (from && isNoviError(error) && error.code === "conflict") {
@@ -419,6 +422,9 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         sent={saving}
         unsaved={dirty}
         lost={t("What you typed in this form will be lost.")}
+        onLeave={() => {
+          left.current = true;
+        }}
       />
     </>
   );

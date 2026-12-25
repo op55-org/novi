@@ -1228,6 +1228,36 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     arrivalWaits ? returnedQuestionKey(dashboard.id) : null,
   ]);
 
+  // The first save's answer takes the person to the dashboard's own address. This page stays on
+  // screen, and takes edits, until that one shows: whatever is changed here after it was sent is
+  // kept for that one, on top of the first revision, through every change until then.
+  const handedOver = useRef<{ type: "saved"; dashboard: Dashboard; sent: DashboardDraft } | null>(
+    null,
+  );
+  /** Keeps what is not saved for the dashboard's own page. False when it cannot be read back there. */
+  const handOver = (action: NonNullable<typeof handedOver.current>): boolean => {
+    const { id } = action.dashboard;
+    const waits = latestWaiting.current;
+    if (waits.length === 0 && sameDraft(latestState.current.present, action.sent)) {
+      clearStashedEdit(keep, id);
+      return true;
+    }
+    const next = editorReducer(latestState.current, action);
+    const kept = stashEdit(keep, id, {
+      revision: next.revision,
+      base: next.saved,
+      draft: next.present,
+      tabId: latestTab.current,
+      confirmed: keptChoices(waits),
+    });
+    if (kept && peekStashedEdit(keep, id)) return true;
+    clearStashedEdit(keep, id);
+    return false;
+  };
+  useEffect(() => {
+    if (handedOver.current) handOver(handedOver.current);
+  }, [state.present, placing.waiting]);
+
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
   const save = useSaveMutation({
     target: dashboard.id,
@@ -1254,28 +1284,19 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       clearStashedEdit(keep, dashboard.id);
       queryClient.setQueryData(apiKey(dashboardRoutes.get, { params: { id: saved.id } }), saved);
       // Changes made since, and questions confirmed since that are not on it yet, are not saved.
-      const waits = latestWaiting.current;
-      const left = waits.length > 0 || !sameDraft(latestState.current.present, sent.draft);
+      const left =
+        latestWaiting.current.length > 0 || !sameDraft(latestState.current.present, sent.draft);
       const action = { type: "saved" as const, dashboard: saved, sent: sent.draft };
       if (creating) {
         void invalidateContent(queryClient);
-        // Take edits made in flight onto the first revision before moving to its permanent address.
-        if (left) {
-          const next = editorReducer(latestState.current, action);
-          const kept = stashEdit(keep, saved.id, {
-            revision: next.revision,
-            base: next.saved,
-            draft: next.present,
-            tabId: latestTab.current,
-            confirmed: keptChoices(waits),
-          });
-          // What cannot be read back there stays on screen, to copy.
-          if (!kept || !peekStashedEdit(keep, saved.id)) {
-            clearStashedEdit(keep, saved.id);
-            setFinished({ why: "left-behind", id: saved.id });
-            return;
-          }
-        } else toast({ title: t("Saved"), tone: "success" });
+        handedOver.current = action;
+        // What cannot be read back there stays on screen, to copy.
+        if (!handOver(action)) {
+          handedOver.current = null;
+          setFinished({ why: "left-behind", id: saved.id });
+          return;
+        }
+        if (!left) toast({ title: t("Saved"), tone: "success" });
         const tab = latestTab.current;
         const { tabs, parameters } = latestState.current.present;
         return navigate({
@@ -2591,6 +2612,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         unsaved={editing && dirty}
         lost={t("Your changes to “{name}” will be lost.", { name: draft.name })}
         onLeave={() => {
+          save.end();
           endPlacing(true);
           // Changes brought here that what waited held in the tab: they are left too.
           if (!released.current) clearStashedEdit(keep, dashboard.id);

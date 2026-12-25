@@ -85,7 +85,8 @@ describe("a first save", () => {
     await waitFor(() =>
       expect(app.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
     );
-    await waitFor(() => expect(nameField().value).toHaveLength(256));
+    await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+    expect(nameField().value).toHaveLength(256);
     expect(api.board.name).toBe("Shop");
     expect(screen.queryByText(/saved already/)).toBeNull();
     expect(save().hasAttribute("disabled")).toBe(true);
@@ -94,6 +95,42 @@ describe("a first save", () => {
     await screen.findByRole("button", { name: "Edit" });
     expect(api.board).toMatchObject({ name: "January", revision: 2 });
     expect(api.callsTo("POST", /\/dashboards$/)).toHaveLength(1);
+  });
+
+  it("keeps what is typed while the saved dashboard's own page opens", async () => {
+    const { api, app, user } = await start();
+    // Its address is taken before its page shows: this is typed in between.
+    const stop = app.router.history.subscribe(({ location }) => {
+      if (!location.pathname.startsWith("/dashboard/")) return;
+      stop();
+      fireEvent.change(nameField(), { target: { value: "Shop, January" } });
+    });
+    await user.click(save());
+    await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+    await waitFor(() => expect(nameField().value).toBe("Shop, January"));
+    expect(api.board.name).toBe("Shop");
+    await user.click(save());
+    await screen.findByRole("button", { name: "Edit" });
+    expect(api.board).toMatchObject({ name: "Shop, January", revision: 2 });
+  });
+
+  it("does not bring back a person who chose to leave while its answer was on the way", async () => {
+    const { api, app, user } = await start();
+    api.savesGate.close();
+    await user.click(save());
+    await waitFor(() => expect(api.callsTo("POST", /\/dashboards$/)).toHaveLength(1));
+    void app.router.navigate({ to: "/account" });
+    const leave = within(await screen.findByRole("alertdialog", { name: "Leave while saving?" }));
+    // The answer comes once they said so, before the page they chose is shown.
+    const stop = app.router.history.subscribe(() => {
+      stop();
+      api.savesGate.release();
+    });
+    await user.click(leave.getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+    await screen.findByRole("heading", { name: "Account", level: 1 });
+    expect(app.router.state.location.pathname).toBe("/account");
+    expect(api.board.name).toBe("Shop");
   });
 
   it("refused for a place in the trash, offers another on the same edit and previews it there", async () => {
@@ -135,7 +172,7 @@ describe("a first save", () => {
     expect(nameField().value).toBe("Q1");
     await user.click(screen.getByRole("button", { name: "Add" }));
     await user.click(await screen.findByRole("menuitem", { name: "New question" }));
-    await waitFor(() => expect(app.router.state.location.pathname).toBe("/question/new"));
+    await screen.findByRole("heading", { name: "New question", level: 1 });
     await act(() => app.router.navigate({ to: "/drafts/$id", params: { id: key }, search: {} }));
     await screen.findByRole("region", { name: "Orders" });
     await user.click(save());
