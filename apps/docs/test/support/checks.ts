@@ -74,32 +74,40 @@ const isBlank = (word: string) => /[<{$]|\.\.\./.test(word);
 /** What is wrong with one `pnpm …`, or null. */
 function pnpmFault(words: readonly string[]): string | null {
   let at = 1;
-  let from: Package = top;
+  /** Where it runs: at the root, in the package a filter names, or in each package with `-r`. */
+  let from: readonly Package[] = [top];
   while (words[at]?.startsWith("-")) {
-    if (words[at] === "-r") return null;
-    if (words[at] === "--filter") {
+    if ((words[at] === "-r" || words[at] === "--recursive") && from[0] === top) {
+      from = [...packages.values()];
+    } else if (words[at] === "--filter") {
       const name = words[++at] ?? "";
       if (isBlank(name)) return null;
       const found = packages.get(name) ?? packages.get(`@novi/${name}`);
       if (found === undefined) return `no package ${name}`;
-      from = found;
+      from = [found];
     }
     at++;
   }
   const command = words[at] ?? "";
   if (command === "exec") {
+    // It stops at the first package where it fails: every one it runs in has to have the program.
     const program = words[at + 1] ?? "";
-    const there = [from.folder, "."].some((folder) =>
-      isFile(join(folder, "node_modules/.bin", program)),
-    );
-    if (program === "" || !there) return `no program ${program} in ${from.folder}`;
-    const gone = words
-      .slice(at + 2)
-      .find((word) => /^(?:src|test)\/.*\.\w+$/.test(word) && !isFile(join(from.folder, word)));
-    return gone === undefined ? null : `no file ${gone} in ${from.folder}`;
+    const files = words.slice(at + 2).filter((word) => /^(?:src|test)\/.*\.\w+$/.test(word));
+    for (const { folder } of from) {
+      const there = [folder, "."].some((each) => isFile(join(each, "node_modules/.bin", program)));
+      if (program === "" || !(there || PROGRAMS.has(program))) {
+        return `no program ${program} in ${folder}`;
+      }
+      const gone = files.find((file) => !isFile(join(folder, file)));
+      if (gone !== undefined) return `no file ${gone} in ${folder}`;
+    }
+    return null;
   }
-  if (command === "" || PNPM.has(command) || from.scripts.includes(command)) return null;
-  return `no command ${command}`;
+  // With `-r` it runs in the packages that have it: one is enough.
+  const known = command === "" || PNPM.has(command);
+  return known || from.some(({ scripts }) => scripts.includes(command))
+    ? null
+    : `no command ${command}`;
 }
 
 /** What is wrong with one `node …`, or null: the script it runs is there. */

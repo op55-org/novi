@@ -2,7 +2,7 @@
 
 To ask questions of a spreadsheet, save it as CSV and upload it. It becomes
 a table like any other. You need a group that
-[may upload](../../running.md#uploaded-files).
+[may upload](../../running.md#uploaded-files), or to be an administrator.
 
 1. Choose **New**, then **Upload a file**.
 2. Choose the file, or drop it on the page. It is delimited text in UTF-8,
@@ -27,8 +27,14 @@ ask questions of it, an administrator can allow it.
 
 ## Change it later
 
-On the page where you upload, **Manage my uploaded tables** lists yours.
-Choose one, then:
+First find the table:
+
+| You are | It is |
+| --- | --- |
+| An administrator | In **Browse data**, under Uploaded files. Choose **Manage** beside it. You can manage everyone's. |
+| Anyone else | On the page where you upload, under **Manage my uploaded tables**, which lists yours. Where you may also ask questions of it, **Browse data** has **Manage** beside it too. |
+
+Then:
 
 | Choice | Does |
 | --- | --- |

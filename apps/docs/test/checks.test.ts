@@ -49,6 +49,17 @@ describe("a command", () => {
       "pnpm --filter @novi/docs exec vitest run test/checks.test.ts",
       "pnpm --filter @novi/docs exec vitest run test/check.test.ts",
     ],
+    [
+      "a program of pnpm exec in every package",
+      "pnpm -r exec vitest run",
+      "pnpm -r exec no-such-program",
+    ],
+    [
+      "a program that only some packages have",
+      "pnpm -r exec vitest run",
+      "pnpm --recursive exec rspress build",
+    ],
+    ["a command no package has", "pnpm -r typecheck", "pnpm -r typechecks"],
     ["a script", "node scripts/docs-reference.mjs", "node scripts/docs-references.mjs"],
   ])("with %s that does not exist is refused", (_what, right, wrong) => {
     expect(commandFaults(block(right))).toEqual([]);
