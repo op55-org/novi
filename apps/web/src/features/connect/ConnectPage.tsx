@@ -254,7 +254,7 @@ function Question({
             ? t("Let an app use Novi as you?")
             : more.length > 0
               ? t("Let a connected app do more?")
-              : t("Keep this app connected?")}
+              : t("Connect this app again?")}
         </h1>
         {connected === null ? <p className="auth__lead">{reading}</p> : null}
       </div>

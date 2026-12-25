@@ -76,7 +76,7 @@
 /account
   eval=setTimeout(() => location.assign("${NOVI_WALKTHROUGH_APP}"))
   click=role=link[name="Connect Novi"]
-  expect=role=heading[name="Keep this app connected?"]
+  expect=role=heading[name="Connect this app again?"]
   expect=css=dt:has-text("It will lose") + dd:has-text("Saves drafts")
   shot=08-asked-for-less
   click=role=button[name="Decline"]

@@ -496,7 +496,7 @@ describe("an app that is connected already", () => {
 
   it("asking for less, is said to lose the rest", async () => {
     const { user, api, ana } = askedAgain({ scopes: PUBLISHES }, DRAFTS);
-    await screen.findByRole("heading", { name: "Keep this app connected?" });
+    await screen.findByRole("heading", { name: "Connect this app again?" });
     expect(screen.queryByRole("group", { name: "It now asks to" })).toBeNull();
     expect(fact("It has now")).toBe("Saves drafts · Publishes");
     expect(fact("It will lose")).toBe("Publishes");
@@ -508,7 +508,7 @@ describe("an app that is connected already", () => {
 
   it("asking for the same again, is one connection still, on their account too", async () => {
     const { user, api, ana, tab } = askedAgain({ scopes: ["content:read"] }, ["content:read"]);
-    await screen.findByRole("heading", { name: "Keep this app connected?" });
+    await screen.findByRole("heading", { name: "Connect this app again?" });
     expect(fact("It has now")).toBe("Reads");
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     await allowIt(user);
@@ -563,7 +563,7 @@ describe("an app that is connected already", () => {
         ],
       };
     });
-    await screen.findByRole("heading", { name: "Keep this app connected?" });
+    await screen.findByRole("heading", { name: "Connect this app again?" });
     await user.click(screen.getByRole("button", { name: "Advanced options" }));
     const sources = screen.getByRole("combobox", { name: "Data sources" });
     expect(sources.textContent).toBe("Shop, A data source you no longer see");
@@ -627,7 +627,7 @@ describe("an app that is connected already", () => {
 
     // Read again, it shows the connection the first tab gave: nothing is new now.
     await user.click(other.page().getByRole("button", { name: "Reload" }));
-    await other.page().findByRole("heading", { name: "Keep this app connected?" });
+    await other.page().findByRole("heading", { name: "Connect this app again?" });
     expect(other.page().getByText("It has now").nextElementSibling?.textContent).toBe(
       "Saves drafts · Publishes",
     );
