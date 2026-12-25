@@ -31,6 +31,8 @@
   wait=300
   shot=04-own-list
   eval=(() => { const drawer = document.querySelector(".dash-drawer"); if (drawer.scrollWidth > drawer.clientWidth + 1) throw new Error("The settings scroll sideways."); })()
+  # A finger finds every control of the settings.
+  eval=(() => { const controls = [...document.querySelectorAll(".dash-drawer :is(button, .ui-input, .ui-choice)")]; if (controls.length < 10) throw new Error("The settings have no controls."); const small = controls.map((control) => [control, control.getBoundingClientRect()]).filter(([, box]) => box.width < 43.9 || box.height < 43.9).map(([control, box]) => `“${control.getAttribute("aria-label") ?? control.textContent}” is ${box.width} by ${box.height}`); if (small.length > 0) throw new Error(small.join(", ")); })()
   click=role=dialog[name="Status"] >> role=button[name="Close"]
   # Saved, then edited and left at once: the message that it was saved covers none of the dialog's buttons.
   click=role=button[name="Save" s]
