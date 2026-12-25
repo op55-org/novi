@@ -18,59 +18,39 @@
 
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { z } from "zod";
 import { freePort, startBuild, startDesk } from "./own-build-run.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const SERVER = join(ROOT, "apps/server");
 const WEB = join(ROOT, "apps/web");
 
-/** What the build's package depends on: Novi's packages, and what its own files import. */
-const DEPENDENCIES = [
-  "@novi/connectors",
-  "@novi/core",
-  "@novi/query",
-  "@novi/server",
-  "@novi/sql",
-  "@novi/viz",
-  "@novi/web",
-  "@vitejs/plugin-react",
-  "herceg",
-  "vite",
-  "zod",
-];
-
-/** Where a dependency is installed in this repository. */
-async function installed(name: string): Promise<string> {
-  if (name === "@novi/server") return SERVER;
-  if (name === "@novi/web") return WEB;
-  const places = [SERVER, WEB].map((app) => join(app, "node_modules", name));
-  const place = places.find((path) => existsSync(path));
-  if (place === undefined) throw new Error(`${name} is not installed.`);
-  return realpath(place);
-}
+/** The build's `package.json`, as the guide prints it: what it depends on, each in Novi's checkout. */
+const PACKAGE = join(SERVER, "test/support/own-build-package.json");
+const manifest = z.object({ dependencies: z.record(z.string(), z.string()) });
 
 /** Makes the build's package under `place`, its web app built; returns its folder. */
 async function makeBuild(place: string): Promise<string> {
   const folder = join(place, "ours");
   await cp(join(WEB, "test/own-build"), folder, { recursive: true });
   await cp(join(SERVER, "test/support/own-build"), folder, { recursive: true });
-  await writeFile(join(folder, "package.json"), '{ "name": "ours", "type": "module" }\n');
-  for (const name of DEPENDENCIES) {
+  await cp(PACKAGE, join(folder, "package.json"));
+  // As `pnpm install` there does, with this checkout for the one beside the build.
+  const { dependencies } = manifest.parse(JSON.parse(await readFile(PACKAGE, "utf8")));
+  for (const [name, address] of Object.entries(dependencies)) {
     const link = join(folder, "node_modules", name);
     await mkdir(dirname(link), { recursive: true });
-    await symlink(await installed(name), link);
+    await symlink(await realpath(address.replace(/^link:\.\.\/Novi\//, () => ROOT)), link);
   }
-  // Into `web/`, which its `main.ts` serves, in place of the page that stands in there.
-  await promisify(execFile)(
-    process.execPath,
-    ["node_modules/vite/bin/vite.js", "build", "--outDir", "web", "--emptyOutDir"],
-    { cwd: folder, env: { ...process.env, NODE_ENV: "production" } },
-  );
+  // Into the folder its `main.ts` serves, in place of the page that stands in there.
+  await promisify(execFile)(process.execPath, ["node_modules/vite/bin/vite.js", "build"], {
+    cwd: folder,
+    env: { ...process.env, NODE_ENV: "production" },
+  });
   return folder;
 }
 

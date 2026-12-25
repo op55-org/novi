@@ -9,5 +9,5 @@ const assets = dirname(createRequire(import.meta.url).resolve("@novi/web/assets/
 export default defineConfig({
   plugins: [react()],
   publicDir: assets,
-  build: { rolldownOptions: { input: ["index.html", "public.html"] } },
+  build: { outDir: "web", rolldownOptions: { input: ["index.html", "public.html"] } },
 });

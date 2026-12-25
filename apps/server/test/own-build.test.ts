@@ -358,7 +358,7 @@ describe("the guide to extending Novi", () => {
       .split(/\n(?=## )/)
       .filter((section) => !/^## Adding a (chart type|data source engine)\n/.test(section))
       .flatMap((section) => [
-        ...section.matchAll(/(?:<!-- held by (\S+) -->\n)?```tsx?\n([\s\S]*?)```/g),
+        ...section.matchAll(/(?:<!-- held by (\S+) -->\n)?```(?:tsx?|json)\n([\s\S]*?)```/g),
       ]);
     expect(blocks.length).toBeGreaterThan(5);
     for (const [, path, code = ""] of blocks) {

@@ -54,7 +54,35 @@ await startNovi({
 });
 ```
 
-Run with `node`, it serves, and takes the commands and the environment
+The folder it is in is a package, which depends on Novi's packages and on
+what its own files import. Novi's are not on npm: it takes them, and the
+one copy of the others that they use, from a checkout of Novi beside it in
+which `pnpm install` has run:
+
+<!-- held by apps/server/test/support/own-build-package.json -->
+```json
+{
+  "name": "ours",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@novi/connectors": "link:../Novi/packages/connectors",
+    "@novi/core": "link:../Novi/packages/core",
+    "@novi/query": "link:../Novi/packages/query",
+    "@novi/server": "link:../Novi/apps/server",
+    "@novi/sql": "link:../Novi/packages/sql",
+    "@novi/viz": "link:../Novi/packages/viz",
+    "@novi/web": "link:../Novi/apps/web",
+    "@vitejs/plugin-react": "link:../Novi/apps/web/node_modules/@vitejs/plugin-react",
+    "herceg": "link:../Novi/apps/web/node_modules/herceg",
+    "vite": "link:../Novi/apps/web/node_modules/vite",
+    "zod": "link:../Novi/apps/web/node_modules/zod"
+  }
+}
+```
+
+After `pnpm install` here too, and once [its web app](#the-web-app-of-a-build)
+is built, `node main.ts` serves, and takes the commands and the environment
 variables Novi's own entry point does ([Running Novi](running.md)).
 
 | Option | Holds | Left out | How a part is written |
@@ -101,7 +129,7 @@ around it holds it to what is on the left; the rest is its author's.
 
 Charts are drawn in the browser, and functions are offered, checked, and
 named there, so a build with either has a web app of its own: Novi's,
-started by entries of the build's. It is a folder:
+started by entries of the build's, in the same folder:
 
 | File | Holds |
 | --- | --- |
@@ -160,7 +188,7 @@ const assets = dirname(createRequire(import.meta.url).resolve("@novi/web/assets/
 export default defineConfig({
   plugins: [react()],
   publicDir: assets,
-  build: { rolldownOptions: { input: ["index.html", "public.html"] } },
+  build: { outDir: "web", rolldownOptions: { input: ["index.html", "public.html"] } },
 });
 ```
 
@@ -170,8 +198,8 @@ makes a schema: it keeps zod from trying to compile its parsers, which the
 refuses. A page that tries works all the same, and the browser reports the
 refusal in its console each time the page is loaded.
 
-`vite build` in the folder writes `dist`, which the server is given as
-`webDist`. Give the web app every function the server has: to an app that
+`pnpm vite build` in the folder writes `web/`, which `main.ts` gives the
+server as `webDist`. Give the web app every function the server has: to an app that
 does not know one, a question that calls it has a mistake in it.
 
 ### What proves it
