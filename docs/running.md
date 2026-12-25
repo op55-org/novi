@@ -1904,8 +1904,9 @@ or enough room for its answer, the visitor sees **Busy** and can retry.
 
 An idle page does not check for changes. If a visitor requests a card or
 filter list after the copy changes, the page loads the current copy once
-and keeps choices that still fit. If it cannot load or changes again,
-choose **Reload**. A closed address replaces the page with a message.
+and keeps choices that still fit. The copy on screen stays meanwhile,
+dimmed, and takes no clicks. If the current copy cannot load or changes
+again, choose **Reload**. A closed address replaces the page with a message.
 
 ## Agents
 
