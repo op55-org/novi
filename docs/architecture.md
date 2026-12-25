@@ -1102,7 +1102,8 @@ builder compose the same key.
 A chart names its columns as the answer on screen did. A draft of a
 saved question names the question it is of (`draftOf` on
 `POST /api/v1/queries/run`), and its answer has the names a run would
-give once that question is saved with this SQL. A save checks every
+give once that question is saved with this SQL. A past version of a
+question is shown as such a draft. A save checks every
 column chosen for a part of the chart against the question as the save
 leaves it (`content/chart-choices.ts`), a dashboard card's own chart
 among them, and stores the name the column has there:
