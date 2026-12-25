@@ -24,9 +24,9 @@ export const SYNC_POLL_MS = 2000;
  */
 export const SYNC_PASS_POLL_MS = 5000;
 
-/** Whether a sync is waiting or running. */
+/** Whether a sync is waiting or running, one asked for that no server has begun yet included. */
 export function isSyncing(sync: SyncState | undefined): boolean {
-  return sync?.status === "pending" || sync?.status === "running";
+  return sync?.status === "pending" || sync?.status === "running" || sync?.queued === true;
 }
 
 /**

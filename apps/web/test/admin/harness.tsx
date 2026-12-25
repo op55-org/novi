@@ -304,7 +304,8 @@ export class FakeNovi {
           "Only the sync of a data source Novi copies can be stopped.",
         );
       }
-      if (detail.sync.status === "pending" || detail.sync.status === "running") {
+      const { status, queued } = detail.sync;
+      if (status === "pending" || status === "running" || queued) {
         this.syncSteps = [
           {
             ...detail.sync,
@@ -358,8 +359,8 @@ export class FakeNovi {
       }
       if (method === "POST" && source[2] === "/sync") {
         this.syncSteps = ["running", "ok"];
-        const next = { ...detail, sync: { ...detail.sync, status: "pending" as const } };
-        this.sources.set(id, next);
+        // Where the source stands is the last sync's until a server begins this one.
+        this.sources.set(id, { ...detail, sync: { ...detail.sync, queued: true } });
         return ok({ jobId: newId(), status: "queued" });
       }
     }
@@ -446,11 +447,11 @@ export class FakeNovi {
    * continued by the server, it moves one step each time it is read.
    */
   private advanceSync(detail: DatasourceDetail): DatasourceDetail {
-    const { status, progress } = detail.sync;
+    const { status, progress, queued } = detail.sync;
     const continues =
       status === "incomplete" &&
       (progress?.stoppedBy === "time-limit" || progress?.stoppedBy === "stopped");
-    if (status !== "pending" && status !== "running" && !continues) return detail;
+    if (status !== "pending" && status !== "running" && !continues && !queued) return detail;
     const step = this.syncSteps.shift() ?? "ok";
     const sync: DatasourceDetail["sync"] =
       typeof step === "string"

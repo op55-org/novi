@@ -93,6 +93,49 @@ describe("a data source Novi copies", () => {
     expect(await screen.findByRole("button", { name: "Sync now" })).toBeTruthy();
   }, 20_000);
 
+  it("says that a sync waits for a server to begin it, and follows it until it ends", async () => {
+    const api = new FakeNovi();
+    const stopped = {
+      status: "incomplete" as const,
+      startedAt: NOW,
+      lastSyncedAt: NOW,
+      lastError: "Stopped. Questions read the copy before until it finishes.",
+      progress: { tables: 3, schemas: 0, through: null, stoppedBy: "requested" as const, rows: 40 },
+      queued: true,
+    };
+    const source = copied(api, { sync: stopped });
+    // It waits for longer than one answer: another server has the copy half made.
+    api.syncSteps = [stopped, stopped, "running", "ok"];
+    openApp(`/admin/datasources/${source.id}`, api);
+    expect(await screen.findByText("Waiting to sync")).toBeTruthy();
+    expect(screen.queryByText("Sync stopped")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop sync" })).toBeTruthy();
+    expect(await screen.findByText("Syncing", {}, { timeout: 12_000 })).toBeTruthy();
+    expect(await screen.findByText(/^Synced/, {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Sync now" })).toBeTruthy();
+  }, 30_000);
+
+  it("keeps the reason of a failed sync on screen while its next attempt waits", async () => {
+    const api = new FakeNovi();
+    const failed = {
+      status: "failed" as const,
+      startedAt: NOW,
+      lastSyncedAt: NOW,
+      lastError: "The service refused the token.",
+      progress: null,
+      queued: true,
+    };
+    const source = copied(api, { sync: failed });
+    api.syncSteps = [failed, "ok"];
+    openApp(`/admin/datasources/${source.id}`, api);
+    expect(await screen.findByText("Sync failed")).toBeTruthy();
+    expect(
+      screen.getByText(/The service refused the token\..*Another sync is waiting/),
+    ).toBeTruthy();
+    expect(await screen.findByText(/^Synced/, {}, { timeout: 8000 })).toBeTruthy();
+  }, 15_000);
+
   it("is not offered a time zone, nor a sync more often than its service allows", async () => {
     const user = userEvent.setup();
     const api = new FakeNovi();
