@@ -1016,6 +1016,11 @@ Choose **The workspace** where the storage cannot be reached, or where
 Databricks turned links off for it. A result is then cut at 24 MB as
 Databricks counts it, and says that it was.
 
+Either way Databricks is told how many rows to stop at, and how many
+bytes: somewhat over four times what the question may read, since it
+counts them its own way. Novi counts what it reads itself, and cuts there.
+Neither bounds how long the warehouse runs.
+
 **Tables.** Sync reads `system.information_schema`, which shows the
 account the tables it may use, of every kind (tables, views, materialized
 views, streaming and foreign tables). A schema is named by its catalog
@@ -1024,9 +1029,10 @@ listed. Primary and foreign keys are declared, never enforced, and shown
 so; a table's partition columns are recorded, and the columns it is
 clustered by are not there to read, nor is a count of rows. A schema
 whose name and catalog's name are longer than 254 characters together is
-left out: Novi holds the two as one name. Sync asks for
-the schemas, for their tables' names forty schemas at a time, and for the
-columns and keys of 500 tables at a time: about 400 statements for
+left out: Novi holds the two as one name. Where catalogs are named, a
+schema of another cannot be chosen. Sync asks for the schemas, for their
+tables' names forty schemas at a time, both 5,000 names at a time, and for
+the columns and keys of 500 tables at a time: about 420 statements for
 100,000 tables. One that stopped goes on from where it was.
 
 **What it costs.** A warehouse bills for the time it runs, whatever a

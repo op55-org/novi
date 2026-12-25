@@ -51,6 +51,14 @@ export type Disposition = "INLINE" | "EXTERNAL_LINKS";
  * cut a little before.
  */
 const INLINE_BYTES = 24 * 1024 * 1024;
+/**
+ * The most the service is asked to make of a result for a run that may read
+ * `bytes` of it. It counts its own form of the values ("`byte_limit`"),
+ * which may be larger than what Novi counts, so it is given far more: Novi's
+ * count cuts the rows, and this keeps a result nobody will read from being
+ * written whole.
+ */
+const ceilingOf = (bytes: number): number => 4 * bytes + 16 * 1024 * 1024;
 
 /** How long to wait before asking for a statement's state: at first a moment, then longer. */
 const FIRST_POLL_MS = 100;
@@ -92,6 +100,8 @@ export interface StatementRequest {
   disposition: Disposition;
   /** The most rows of the result; every one when absent. */
   rows?: number | undefined;
+  /** What the run may read of it, in bytes; all of it when absent. */
+  bytes?: number | undefined;
 }
 
 /**
@@ -303,7 +313,11 @@ export class ServiceStatement {
   }
 
   async #start(signal: AbortSignal): Promise<void> {
-    const { text: statement, warehouse, params, kinds, disposition, rows } = this.#request;
+    const { text: statement, warehouse, params, kinds, disposition, rows, bytes } = this.#request;
+    const most = Math.min(
+      disposition === "INLINE" ? INLINE_BYTES : Number.POSITIVE_INFINITY,
+      bytes === undefined ? Number.POSITIVE_INFINITY : ceilingOf(bytes),
+    );
     const body = {
       // On a line of its own, so that the lines an error names are the query's, one further down.
       statement: `${this.#lead}\n${statement}`,
@@ -312,7 +326,8 @@ export class ServiceStatement {
       format: "JSON_ARRAY",
       wait_timeout: "0s",
       ...(rows === undefined ? {} : { row_limit: Math.max(1, rows) }),
-      ...(disposition === "INLINE" ? { byte_limit: INLINE_BYTES } : {}),
+      // Without one the service's own holds, 100 GiB in cloud storage.
+      ...(Number.isSafeInteger(most) ? { byte_limit: most } : {}),
       ...(params.length === 0 ? {} : { parameters: parameters(params, kinds) }),
     };
     let taken = false;

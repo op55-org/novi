@@ -68,8 +68,9 @@ import { type Credentials, pause, Workspace, type WorkspaceSettings } from "./wo
  */
 
 const ROWS_PER_BATCH = 2000;
-/** The longest row of a statement of Novi's own that is read. */
+/** The longest row of a statement of Novi's own that is read, and the most of all its rows, as text. */
 const OWN_ROW_BYTES = 4 * 1024 * 1024;
+const OWN_ANSWER_BYTES = 32 * 1024 * 1024;
 /** How long the connection test may take: less than the server waits for one, so that it says why. */
 const TEST_MS = 25_000;
 /** How long one statement of a listing may take, a stopped warehouse's start included. */
@@ -256,7 +257,7 @@ function readSettings(config: FormValue): Settings {
     );
   }
   const catalogs = (textSetting(config, "catalogs") ?? "")
-    .split(/[\r\n,]/)
+    .split(/\r?\n/)
     // Unity Catalog keeps names in lower case.
     .map((name) => name.trim().toLowerCase())
     .filter((name) => name !== "");
@@ -295,9 +296,9 @@ export function databricksDriver(): Driver {
       // Nothing of the API keeps a statement from writing: the account's grants do.
       readOnly: "none",
       binds: true,
-      // The API takes a limit on rows (`row_limit`), and one on bytes as the
-      // service counts them, which Novi's count cannot be told from. The
-      // time limit is the warehouse's (`STATEMENT_TIMEOUT`).
+      // The API takes a limit on rows (`row_limit`), and one on bytes, which
+      // the service counts in its own way (`ceilingOf`). The time limit is
+      // the warehouse's (`STATEMENT_TIMEOUT`).
       limits: { time: false, rows: true, bytes: false, read: false },
       // Warehouses bill by the time they run.
       billsByRead: false,
@@ -360,7 +361,13 @@ class DatabricksConnection implements Connection {
   async #ask(
     text: string,
     params: readonly SqlParam[],
-    limit: { ms: number; signal?: AbortSignal | undefined; disposition?: Disposition },
+    limit: {
+      ms: number;
+      signal?: AbortSignal | undefined;
+      disposition?: Disposition;
+      /** The most rows it gives; every one when absent. */
+      rows?: number | undefined;
+    },
   ): Promise<CatalogRows> {
     if (this.#closed) throw closed();
     const controller = new AbortController();
@@ -377,6 +384,7 @@ class DatabricksConnection implements Connection {
       params,
       kinds: [],
       disposition: limit.disposition ?? "INLINE",
+      rows: limit.rows,
     });
     let state: State = "PENDING";
     let result: Result | undefined;
@@ -386,13 +394,20 @@ class DatabricksConnection implements Connection {
         state = seen;
       });
       const rows: (string | null)[][] = [];
+      let { truncated } = result.manifest;
+      let held = 0;
       for (;;) {
         const row = await result.row(OWN_ROW_BYTES);
         if (row === null) break;
         if (typeof row !== "string") throw unreadable();
+        held += row.length;
+        if (held > OWN_ANSWER_BYTES && rows.length > 0) {
+          truncated = true;
+          break;
+        }
         rows.push(readRow(row, result.manifest.columns.length));
       }
-      return { rows, truncated: result.manifest.truncated };
+      return { rows, truncated };
     } catch (error) {
       if (limit.signal?.aborted) {
         throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
@@ -452,7 +467,8 @@ class DatabricksConnection implements Connection {
 
   introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
     return listTables(
-      (text, params, signal) => this.#ask(text, params, { ms: LISTING_MS, signal }),
+      (text, params, rows) =>
+        this.#ask(text, params, { ms: LISTING_MS, signal: options.signal, rows }),
       this.#settings.catalogs,
       options,
     );
@@ -497,6 +513,7 @@ class DatabricksConnection implements Connection {
           kinds: Array.isArray(request.kinds) ? (request.kinds as ParamKind[]) : [],
           disposition: this.#settings.disposition,
           rows: options.maxRows,
+          bytes: options.maxBytes,
         },
         room,
       ),

@@ -1,16 +1,18 @@
 import { identifierSchema, NoviError } from "@novi/core";
-import { unavailable } from "../../errors.ts";
+import { invalidSetting } from "../../errors.ts";
 import type { IntrospectedTable, IntrospectOptions, SqlParam } from "../../types.ts";
 import { databricksBaseType, databricksTemporalStorage, databricksType } from "./types.ts";
 
 /**
  * The tables of Unity Catalog, from `system.information_schema`, which
  * holds every catalog's and shows an account only what it may see
- * ("Information schema"). A `LIMIT` saves the warehouse nothing there and a
- * filter on the catalog and schema does (the page's notes), so each
- * statement names the schemas it reads: their tables' names first, then
- * the columns and keys of some tables at a time. Tables outside Unity
- * Catalog (`hive_metastore`) are not in it.
+ * ("Information schema"). A filter on the catalog and schema saves the
+ * warehouse work there (the page's notes), so each statement names the
+ * schemas it reads: their tables' names first, then the columns and keys of
+ * some tables at a time. Names are read a page at a time in order, each from
+ * after the last of the page before, so what is held of them does not grow
+ * with the metastore. Tables outside Unity Catalog (`hive_metastore`) are
+ * not in it.
  */
 
 /** Rows of a statement of Novi's own, and whether the service cut them. */
@@ -19,13 +21,15 @@ export interface CatalogRows {
   truncated: boolean;
 }
 
-/** Runs one statement of Novi's own over the information schema. */
+/** Runs one statement of Novi's own over the information schema, for `rows` rows at most. */
 export type AskCatalog = (
   text: string,
   params: readonly SqlParam[],
-  signal: AbortSignal | undefined,
+  rows?: number,
 ) => Promise<CatalogRows>;
 
+/** Names, of schemas or of tables, that one answer gives at most. */
+const NAMES_AT_ONCE = 5000;
 /** Schemas whose tables' names are asked for at once. */
 const SCHEMAS_AT_ONCE = 40;
 /** Tables whose columns and keys are asked for at once. */
@@ -54,6 +58,14 @@ const KINDS: Readonly<Record<string, IntrospectedTable["kind"]>> = {
 const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const bySchema = (a: SchemaName, b: SchemaName): number =>
   byBytes(a.catalog, b.catalog) || byBytes(a.schema, b.schema);
+
+/** The last name of a page there may be more after; undefined where it was the last page. */
+function lastOf<T>({ rows, truncated }: CatalogRows, read: (row: (string | null)[]) => T) {
+  const last = rows[rows.length - 1];
+  if (!truncated && rows.length < NAMES_AT_ONCE) return undefined;
+  if (last === undefined) throw tooLarge();
+  return read(last);
+}
 
 /** A schema as Novi names it: its catalog and itself (`NativeSyntax.catalogs`). No name of the two holds a dot ("Names"). */
 const joined = ({ catalog, schema }: SchemaName): string => `${catalog}.${schema}`;
@@ -90,72 +102,98 @@ export async function* listTables(
   catalogs: readonly string[],
   options: IntrospectOptions,
 ): AsyncGenerator<IntrospectedTable[]> {
-  const { signal } = options;
   const after = options.after?.schema == null ? undefined : apart(options.after.schema);
-  const schemas = (await schemasOf(ask, catalogs, options)).filter(
-    (each) => after === undefined || bySchema(each, after) >= 0,
-  );
-  for (let at = 0; at < schemas.length; ) {
-    // Schemas of one catalog, so that the filter names it.
-    const some: SchemaName[] = [];
-    while (at < schemas.length && some.length < SCHEMAS_AT_ONCE) {
-      const next = schemas[at] as SchemaName;
-      if (some[0] !== undefined && some[0].catalog !== next.catalog) break;
-      some.push(next);
-      at += 1;
-    }
-    const first = some[0];
-    let from: TableName | undefined =
-      after !== undefined && first !== undefined && bySchema(first, after) === 0
-        ? { ...after, name: options.after?.name ?? "" }
-        : undefined;
-    for (;;) {
-      const { rows, truncated } = await tablesIn(ask, some, from, signal);
-      const tables = rows.map(readTable);
-      for (let page = 0; page < tables.length; page += TABLES_AT_ONCE) {
-        const listed = tables.slice(page, page + TABLES_AT_ONCE);
-        await describeTables(ask, listed, signal);
-        yield listed.map(({ table }) => table);
+  for await (const schemas of schemasOf(ask, catalogs, options.schemas, after)) {
+    for (let at = 0; at < schemas.length; ) {
+      // Schemas of one catalog, so that the filter names it.
+      const some: SchemaName[] = [];
+      while (at < schemas.length && some.length < SCHEMAS_AT_ONCE) {
+        const next = schemas[at] as SchemaName;
+        if (some[0] !== undefined && some[0].catalog !== next.catalog) break;
+        some.push(next);
+        at += 1;
       }
-      const last = tables[tables.length - 1];
-      if (!truncated) break;
-      if (last === undefined) throw tooLarge();
-      from = last.of;
+      const first = some[0];
+      let from: TableName | undefined =
+        after !== undefined && first !== undefined && bySchema(first, after) === 0
+          ? { ...after, name: options.after?.name ?? "" }
+          : undefined;
+      do {
+        const answer = await tablesIn(ask, some, from);
+        const tables = answer.rows.map(readTable);
+        for (let page = 0; page < tables.length; page += TABLES_AT_ONCE) {
+          const listed = tables.slice(page, page + TABLES_AT_ONCE);
+          await describeTables(ask, listed);
+          yield listed.map(({ table }) => table);
+        }
+        from = lastOf(answer, (row) => readTable(row).of);
+      } while (from !== undefined);
     }
   }
 }
 
-/** The schemas to list, in order. */
-async function schemasOf(
+/** The schemas to list from `after` on, in order, a page at a time. */
+async function* schemasOf(
   ask: AskCatalog,
   catalogs: readonly string[],
-  options: IntrospectOptions,
-): Promise<SchemaName[]> {
-  if (options.schemas !== undefined) {
-    const named = options.schemas.flatMap((name) => apart(name) ?? []);
-    return named.sort(bySchema);
+  chosen: readonly string[] | undefined,
+  after: SchemaName | undefined,
+): AsyncGenerator<SchemaName[]> {
+  if (chosen !== undefined) {
+    const named = chosen.map((name) => chosenSchema(name, catalogs)).sort(bySchema);
+    yield named.filter((each) => after === undefined || bySchema(each, after) >= 0);
+    return;
   }
-  const values = new Values();
-  const within =
-    catalogs.length > 0
-      ? `catalog_name IN (${values.list(catalogs)})`
-      : `catalog_name NOT IN (${values.list(NOT_LISTED)})`;
-  const { rows, truncated } = await ask(
-    `SELECT catalog_name, schema_name
+  let from = after;
+  // The schema a listing stopped in is read on in; after a page, its last was read.
+  let than = ">=";
+  do {
+    const values = new Values();
+    const within =
+      catalogs.length > 0
+        ? `catalog_name IN (${values.list(catalogs)})`
+        : `catalog_name NOT IN (${values.list(NOT_LISTED)})`;
+    let rest = "";
+    if (from !== undefined) {
+      const [catalog, schema] = [values.add(from.catalog), values.add(from.schema)];
+      rest = `
+  AND (catalog_name > ${catalog} OR (catalog_name = ${catalog} AND schema_name ${than} ${schema}))`;
+    }
+    const answer = await ask(
+      `SELECT catalog_name, schema_name
 FROM system.information_schema.schemata
-WHERE ${within} AND schema_name <> 'information_schema'`,
-    values.params,
-    options.signal,
-  );
-  if (truncated) {
-    throw unavailable(
-      "This workspace shows Novi more schemas than it can list. Name the catalogs to read in the data source's settings.",
+WHERE ${within} AND schema_name <> 'information_schema'${rest}
+ORDER BY catalog_name, schema_name`,
+      values.params,
+      NAMES_AT_ONCE,
+    );
+    yield answer.rows
+      .map(readSchema)
+      .filter((each) => each.catalog !== "" && each.schema !== "" && nameable(each));
+    from = lastOf(answer, readSchema);
+    than = ">";
+  } while (from !== undefined);
+}
+
+const readSchema = ([catalog, schema]: readonly (string | null)[]): SchemaName => ({
+  catalog: catalog ?? "",
+  schema: schema ?? "",
+});
+
+/** A schema an administrator chose, which must be in the catalogs the data source reads. */
+function chosenSchema(name: string, catalogs: readonly string[]): SchemaName {
+  const schema = apart(name);
+  if (schema === undefined) {
+    throw invalidSetting(
+      `Databricks' schemas are named by their catalog and themselves, such as main.sales, which “${name}” is not. Choose the schemas again.`,
     );
   }
-  return rows
-    .map(([catalog, schema]) => ({ catalog: catalog ?? "", schema: schema ?? "" }))
-    .filter((each) => each.catalog !== "" && each.schema !== "" && nameable(each))
-    .sort(bySchema);
+  if (catalogs.length > 0 && !catalogs.includes(schema.catalog.toLowerCase())) {
+    throw invalidSetting(
+      `The schema “${name}” is not in the catalogs this data source reads (${catalogs.join(", ")}). Choose other schemas, or add its catalog in the data source's settings.`,
+    );
+  }
+  return schema;
 }
 
 /** The tables of some schemas of one catalog, in order, from after `from`. */
@@ -163,7 +201,6 @@ function tablesIn(
   ask: AskCatalog,
   schemas: readonly SchemaName[],
   from: TableName | undefined,
-  signal: AbortSignal | undefined,
 ): Promise<CatalogRows> {
   const values = new Values();
   const catalog = values.add(schemas[0]?.catalog ?? "");
@@ -180,7 +217,7 @@ FROM system.information_schema.tables
 WHERE table_catalog = ${catalog} AND table_schema IN (${names})${rest}
 ORDER BY table_schema, table_name`,
     values.params,
-    signal,
+    NAMES_AT_ONCE,
   );
 }
 
@@ -230,11 +267,7 @@ function onPage(tables: readonly ListedTable[], values: Values, of = ""): string
  * Fills in the columns and keys of a page of tables of one catalog. Where
  * they are more than one answer holds, each half is asked for by itself.
  */
-async function describeTables(
-  ask: AskCatalog,
-  tables: readonly ListedTable[],
-  signal: AbortSignal | undefined,
-): Promise<void> {
+async function describeTables(ask: AskCatalog, tables: readonly ListedTable[]): Promise<void> {
   const byName = new Map(tables.map(({ table }) => [`${table.schema}.${table.name}`, table]));
   const columns = new Values();
   const described = await ask(
@@ -243,7 +276,6 @@ FROM system.information_schema.columns
 WHERE ${onPage(tables, columns)}
 ORDER BY table_schema, table_name, ordinal_position`,
     columns.params,
-    signal,
   );
   const keys = new Values();
   const declared = described.truncated
@@ -260,13 +292,12 @@ LEFT JOIN system.information_schema.key_column_usage AS u
 WHERE ${onPage(tables, keys, "c.")} AND c.constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY')
 ORDER BY c.table_schema, c.table_name, c.constraint_name, k.ordinal_position`,
         keys.params,
-        signal,
       );
   if (declared.truncated) {
     if (tables.length < 2) throw tooLarge();
     const half = Math.ceil(tables.length / 2);
-    await describeTables(ask, tables.slice(0, half), signal);
-    await describeTables(ask, tables.slice(half), signal);
+    await describeTables(ask, tables.slice(0, half));
+    await describeTables(ask, tables.slice(half));
     return;
   }
   const partitions = new Map<IntrospectedTable, [index: number, name: string][]>();

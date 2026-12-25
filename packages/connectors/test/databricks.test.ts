@@ -10,6 +10,7 @@ import {
 } from "@novi/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { READ_SLACK } from "../src/batch-bytes.ts";
+import { type AskCatalog, listTables } from "../src/drivers/databricks/catalog.ts";
 import {
   databricksBaseType,
   databricksReader,
@@ -733,6 +734,21 @@ describe("a Databricks result", () => {
       }
       standin.rewrite = undefined;
       expect((await rowsOf(connection)).rows).toEqual([[1], [2]]);
+    }
+  });
+
+  it("is asked for with a ceiling the service holds, well past what the run reads", async () => {
+    const mib = 1024 * 1024;
+    for (const [results, maxBytes, ceiling] of [
+      ["storage", 4096, 16 * mib + 4 * 4096],
+      ["storage", undefined, undefined],
+      ["workspace", 4096, 16 * mib + 4 * 4096],
+      // Past 25 MiB the service would fail the statement.
+      ["workspace", 100 * mib, 24 * mib],
+      ["workspace", undefined, 24 * mib],
+    ] as const) {
+      await rowsOf(await connect({ results }), "SELECT 1", { maxBytes });
+      expect(standin.statements.at(-1)?.byteLimit, `${results} ${maxBytes}`).toBe(ceiling);
     }
   });
 
@@ -1495,6 +1511,14 @@ describe("what Databricks repeats of a credential", () => {
   }, 20_000);
 });
 
+/** What a statement was sent with, beside its text and its values. */
+const SENT: Omit<SentStatement, "text" | "parameters"> = {
+  id: "",
+  disposition: "INLINE",
+  rowLimit: undefined,
+  byteLimit: undefined,
+};
+
 /** Unity Catalog's information schema, on SQLite: the listing's statements run on it as they are written. */
 class InformationSchema {
   readonly #database = new DatabaseSync(":memory:");
@@ -1699,12 +1723,74 @@ describe("Databricks' tables", () => {
       "main.a.t1099",
       "main.b.last",
     ]);
-    expect(names(await listed(connection, { schemas: ["main.b", "dev.a", "nowhere"] }))).toEqual([
+    const chosen = ["main.b", "dev.a", "main.nothing_here"];
+    expect(names(await listed(connection, { schemas: chosen }))).toEqual([
       "dev.a.one",
       "main.b.last",
     ]);
-    const some = await connect({ catalogs: "Samples\n dev \n" });
+    const some = await connect({ catalogs: "Samples\r\n dev \n" });
     expect(names(await listed(some))).toEqual(["dev.a.one", "samples.tpch.orders"]);
+    // A name may hold a comma: only a line ends one.
+    standin.statements.length = 0;
+    await listed(await connect({ catalogs: "sales,us\nmain" }));
+    expect(standin.statements[0]?.parameters.map(({ value }) => value)).toEqual([
+      "sales,us",
+      "main",
+    ]);
+  });
+
+  it("are not read of a schema outside the catalogs named, nor of one without a catalog", async () => {
+    const connection = await connect({ catalogs: "main" });
+    for (const [schemas, message] of [
+      [
+        ["main.a", "dev.sales"],
+        /“dev\.sales” is not in the catalogs this data source reads \(main\)/,
+      ],
+      [["sales"], /named by their catalog and themselves.*“sales” is not/],
+    ] as const) {
+      expect(await failure(listed(connection, { schemas }))).toMatchObject({
+        code: "invalid-request",
+        message: expect.stringMatching(message),
+      });
+    }
+    expect(standin.statements).toEqual([]);
+  });
+
+  it("have their names read in pages of a fixed size, the next once one is listed", async () => {
+    const schema = new InformationSchema();
+    const name = (n: number) => String(n).padStart(6, "0");
+    const many = (count: number, row: (n: number) => (string | number | null)[]) =>
+      Array.from({ length: count }, (_, n) => row(n));
+    schema.add("schemata", ...many(5001, (n) => ["main", `s${name(n)}`]));
+    schema.add(
+      "tables",
+      ...many(12_000, (n) => ["main", "s000000", `t${name(n)}`, "MANAGED", null]),
+      ["main", "s005000", "last", "MANAGED", null],
+    );
+    // The statements themselves, answered here: thousands of them would wait long on the stand-in.
+    const held: number[] = [];
+    const ask: AskCatalog = async (text, params, most = Number.POSITIVE_INFINITY) => {
+      const parameters = params.map((value, at) => ({ name: `p${at + 1}`, value: String(value) }));
+      const { rows = [] } = schema.answer({ ...SENT, text, parameters });
+      held.push(Math.min(rows.length, most));
+      return {
+        rows: rows.slice(0, most).map((row) => [...row]),
+        truncated: rows.length > most,
+      };
+    };
+    const pages = listTables(ask, [], {});
+    const first = await pages.next();
+    expect(first.value).toHaveLength(500);
+    // The schemas' names, the tables' names, and what describes the first 500.
+    expect(held).toEqual([5000, 5000, 0, 0]);
+    let count = 500;
+    let last: string | undefined;
+    for await (const page of pages) {
+      count += page.length;
+      last = names(page).at(-1);
+    }
+    expect({ count, last }).toEqual({ count: 12_001, last: "main.s005000.last" });
+    expect(Math.max(...held)).toBe(5000);
   });
 
   it("are left out where the catalog's and the schema's names are too long to be one", async () => {
