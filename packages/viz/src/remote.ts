@@ -34,7 +34,7 @@ import {
   GridSourceError,
   type GridSourceErrorCode,
   type GroupPath,
-  type PivotWindow,
+  type PivotRequest,
   type RemoteGridModelOptions,
   type RemoteGridRow,
   type RemotePivotModelOptions,
@@ -54,9 +54,9 @@ import { recordByName } from "./records.ts";
 import {
   checkPivotPage,
   openPivot,
+  type PivotBlock,
   type PivotReading,
-  pivotFlags,
-  pivotPage,
+  pivotBlock,
 } from "./remote-pivot.ts";
 import { FALSE_LABEL, rawKey, TRUE_LABEL, visibleKey } from "./table.ts";
 
@@ -120,7 +120,7 @@ export interface TableSourceOptions {
   /** The answer's columns, as the result the row limit cut describes them. */
   columns: readonly ResultColumn[];
   read: WindowReader;
-  /** Named sole-value aggregates, one for each measure whose values cannot be added. */
+  /** Named sole-value aggregates, one for each measure whose values cannot be added (`pivotAggregates`). */
   only?: readonly GridNamedAggregate[] | undefined;
   /** Exact keys are labels even where the first few numbers fit a double. */
   pivotKeys?: readonly string[] | undefined;
@@ -165,10 +165,8 @@ export interface TableSource extends GridSource {
    * that handed a reading to the page (`restart`) reads again.
    */
   freshen(): void;
-  /** Membership and disagreement bits of a loaded pivot cell. */
-  flags?(row: number, across: string | number | null): number | undefined;
-  /** Whether a loaded pivot cell stands for just one record, for a drill. */
-  single?(row: number, across: string | number | null): boolean | undefined;
+  /** A pivot's window (`pivot`), and which of its cells stand for one record. */
+  pivotBlock(request: PivotRequest, signal: AbortSignal): Promise<PivotBlock>;
   /**
    * How many rows the answer holds by the engine's statistics, as the
    * latest reading's windows say; null where none is known. What the table
@@ -403,7 +401,7 @@ interface Reading {
   maxSkip: number;
   pivot?: PivotReading;
   /** The last block while the grid takes a shorter length after a stop. */
-  tail?: PivotWindow;
+  tail?: PivotBlock;
   stop?: string;
 }
 
@@ -463,14 +461,27 @@ export class ReadingRefused extends GridSourceError {
 }
 
 /**
+ * The statement of a window is larger than the engine takes, in the
+ * server's words. Asking again is refused again, so a page that has rows
+ * of the answer draws those.
+ */
+export class ReadingTooLarge extends GridSourceError {
+  constructor(message: string) {
+    super("unsupported-query", message);
+    this.name = "ReadingTooLarge";
+  }
+}
+
+/**
  * An expired reading ends the snapshot. A window its engine cannot reach
- * is refused on its own, in the reading's words. The code decides every
- * other refusal (`REFUSALS`).
+ * is refused on its own, in the reading's words, and one whose statement
+ * is too large as such. The code decides every other refusal (`REFUSALS`).
  */
 function sourceError(error: unknown): unknown {
   if (!isNoviError(error)) return error;
   if (error.details?.reading === "expired") return refuse("snapshot-expired", error.message);
   if (error.details?.reading === "too-far") return refuse("window-refused", error.message);
+  if (error.details?.reading === "too-large") return new ReadingTooLarge(error.message);
   switch (REFUSALS[error.code]) {
     case "ends":
       return new ReadingRefused(error.message);
@@ -507,6 +518,8 @@ export function tableSource(options: TableSourceOptions): TableSource {
   };
   const byName = new Map(options.columns.map((column) => [column.name, column]));
   const readings = new Map<string, Reading>();
+  /** The pivot's measures whose amounts go with their digits (`PivotReading.exact`), from the answer's own. */
+  const exact = new Set(options.columns.filter(carriedAsDigits).map(({ name }) => name));
   let made = 0;
   let latest: Reading | null = null;
   let freshen = options.fresh === true;
@@ -568,7 +581,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
           ...prior,
           pivot,
           list: { total: prior.count, places: new Map() },
-          counts: new Map(),
+          digits: undefined,
         };
       }
     }
@@ -747,68 +760,66 @@ export function tableSource(options: TableSourceOptions): TableSource {
     return { results, groups, got, total };
   };
 
+  const readPivot = async (request: PivotRequest, signal: AbortSignal): Promise<PivotBlock> => {
+    let started: string | undefined;
+    try {
+      if (
+        !Number.isSafeInteger(request.offset) ||
+        request.offset < 0 ||
+        !Number.isSafeInteger(request.limit) ||
+        request.limit <= 0
+      )
+        throw refuse("invalid-query", "Choose a valid window of rows.");
+      let query: typeof request.query;
+      try {
+        query = validateGridQuery(request.query, schema);
+      } catch {
+        throw refuse("invalid-query", "This pivot cannot be read with these settings.");
+      }
+      const view = viewOfQuery(query, undefined, byName);
+      if (!view.pivot) throw refuse("invalid-query", "Choose a pivot.");
+      const [snapshot, reading] = opened(request.snapshot, view.pivot);
+      if (request.snapshot === null) started = snapshot;
+      reading.pivot ??= await openPivot(view.pivot, schema, exact, (window) =>
+        ask(reading, view, window, signal),
+      );
+      const held = reading.pivot;
+      const tail = reading.tail;
+      if (tail && tail.window.offset === request.offset && request.limit >= tail.window.length) {
+        delete reading.tail;
+        return { ...tail, window: { ...tail.window, snapshot, revision: request.revision } };
+      }
+      const remaining = () =>
+        Math.min(request.limit, Math.max(0, held.list.total - request.offset));
+      const { results, got } = await page(
+        reading,
+        view,
+        held.list,
+        reading.stop ? { offset: request.offset, limit: remaining() } : request,
+        { part: "pivot", keys: held.keys },
+        signal,
+      );
+      // Another request can have met a stop while this block was in flight.
+      if (reading.stop && request.offset >= held.list.total)
+        return pivotBlock(request, snapshot, held, []);
+      if (got !== remaining())
+        throw refuse("snapshot-expired", "The rows of this pivot changed. Refresh the table.");
+      const block = pivotBlock(request, snapshot, held, results);
+      if (request.snapshot !== null && reading.stop && request.offset + got === held.list.total)
+        reading.tail = block;
+      return block;
+    } catch (error) {
+      // The grid can only release a snapshot it received.
+      if (started !== undefined) readings.delete(started);
+      if (signal.aborted) throw signal.reason;
+      throw ending(error);
+    }
+  };
+
   return {
     schema,
-    flags: (row, across) => pivotFlags(latest?.pivot, row, across),
-    single: (row, across) => {
-      const flags = pivotFlags(latest?.pivot, row, across);
-      return flags === undefined ? undefined : (flags & 3) === 1;
-    },
-    async pivot(request, signal) {
-      let started: string | undefined;
-      try {
-        if (
-          !Number.isSafeInteger(request.offset) ||
-          request.offset < 0 ||
-          !Number.isSafeInteger(request.limit) ||
-          request.limit <= 0
-        )
-          throw refuse("invalid-query", "Choose a valid window of rows.");
-        let query: typeof request.query;
-        try {
-          query = validateGridQuery(request.query, schema);
-        } catch {
-          throw refuse("invalid-query", "This pivot cannot be read with these settings.");
-        }
-        const view = viewOfQuery(query, undefined, byName);
-        if (!view.pivot) throw refuse("invalid-query", "Choose a pivot.");
-        const [snapshot, reading] = opened(request.snapshot, view.pivot);
-        if (request.snapshot === null) started = snapshot;
-        reading.pivot ??= await openPivot(view.pivot, schema, (window) =>
-          ask(reading, view, window, signal),
-        );
-        const held = reading.pivot;
-        const tail = reading.tail;
-        if (tail && tail.offset === request.offset && request.limit >= tail.length) {
-          delete reading.tail;
-          return { ...tail, snapshot, revision: request.revision };
-        }
-        const remaining = () =>
-          Math.min(request.limit, Math.max(0, held.list.total - request.offset));
-        const { results, got } = await page(
-          reading,
-          view,
-          held.list,
-          reading.stop ? { offset: request.offset, limit: remaining() } : request,
-          { part: "pivot", keys: held.keys },
-          signal,
-        );
-        // Another request can have met a stop while this block was in flight.
-        if (reading.stop && request.offset >= held.list.total)
-          return pivotPage(request, snapshot, held, []);
-        if (got !== remaining())
-          throw refuse("snapshot-expired", "The rows of this pivot changed. Refresh the table.");
-        const block = pivotPage(request, snapshot, held, results);
-        if (request.snapshot !== null && reading.stop && request.offset + got === held.list.total)
-          reading.tail = block;
-        return block;
-      } catch (error) {
-        // The grid can only release a snapshot it received.
-        if (started !== undefined) readings.delete(started);
-        if (signal.aborted) throw signal.reason;
-        throw ending(error);
-      }
-    },
+    pivotBlock: readPivot,
+    pivot: async (request, signal) => (await readPivot(request, signal)).window,
     freshen() {
       freshen = true;
       ended = false;
@@ -1256,6 +1267,22 @@ export function remoteCellClick(
   return { kind: "row", values, column: at.column };
 }
 
+/**
+ * The measures the source computes by name, whose values cannot be added.
+ * Each is of its column's own kind. A text is a label, and so is yes or no,
+ * which the grid has no kind for. The model's field rules write them, as
+ * they write the same column of the bounded pivot.
+ */
+export function pivotAggregates(
+  drawing: PivotDrawing,
+  result: Pick<ResultSet, "columns">,
+): GridNamedAggregate[] {
+  return (drawing.apart ?? []).flatMap(({ column: name }) => {
+    const column = result.columns.find((each) => each.name === name);
+    return column ? [{ name, kind: remoteFieldKind(column) }] : [];
+  });
+}
+
 /** The same groupings, measures, labels, widths and formats as the bounded drawing. */
 export function remotePivotModelOptions(
   drawing: PivotDrawing,
@@ -1280,7 +1307,10 @@ export function remotePivotModelOptions(
         ...(options.sort?.length ? { sort: options.sort } : {}),
       },
     },
-    fields: remoteFieldRules(drawing.sourceFields ?? drawing.fields, source.schema.fields),
+    fields: [
+      ...remoteFieldRules(drawing.sourceFields ?? drawing.fields, source.schema.fields),
+      ...(drawing.apart ?? []).map(({ column, several }) => ({ match: column, several })),
+    ],
     rowColumns: {
       [drawing.rows]: drawing.rowsWidth === undefined ? {} : { width: drawing.rowsWidth },
     },

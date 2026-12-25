@@ -1,5 +1,6 @@
 import "./settings.css";
 import type { ResultSet } from "@novi/core";
+import { choiceLabels } from "@novi/query";
 import {
   isNewerThan,
   orderedSections,
@@ -156,6 +157,7 @@ export function VisualizationSettings({
   const context: PanelContext = {
     resources,
     result,
+    labels: choiceLabels(result.columns),
     stats: statsOf(result),
     panel: ready.panel,
     stored: settings,
@@ -535,11 +537,12 @@ function PerColumn({
       <ul className="viz-entries" aria-labelledby={namedBy ?? labelId}>
         {columns.map((column) => {
           const base = [control.key, column.name];
+          const label = context.labels.get(column.name) ?? column.displayName;
           const title = resolvedAt(context.resolved, [...base, "title"]);
           return (
             <Entry
               key={column.name}
-              title={typeof title === "string" && title.trim() !== "" ? title : column.displayName}
+              title={typeof title === "string" && title.trim() !== "" ? title : label}
               changed={isChanged(context.stored, base)}
             >
               {control.controls.map((sub) =>
@@ -558,7 +561,7 @@ function PerColumn({
                     control={sub}
                     path={[...base, sub.key]}
                     context={context}
-                    placeholder={sub.key === "title" ? column.displayName : undefined}
+                    placeholder={sub.key === "title" ? label : undefined}
                   />
                 ),
               )}

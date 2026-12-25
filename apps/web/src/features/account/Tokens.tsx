@@ -12,7 +12,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Copy, KeyRound, LogIn } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { useSayFailed, useSubmit } from "../../app/saving.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -280,6 +280,7 @@ function NewTokenDialog({
 }) {
   const toast = useToast();
   const me = useMe();
+  const sayFailed = useSayFailed();
   const make = useSubmit();
   const start = useStartProvider(BACK_TO_NEW_TOKEN);
   const needsPassword = me.signIn.password;
@@ -361,13 +362,15 @@ function NewTokenDialog({
         setMade({ secret: answer.secret, name: answer.token.name });
         onMade();
       },
-      doneAfterLeaving: (answer) => {
-        onMade();
-        toast({
-          tone: "error",
-          title: t("“{name}” was made but not shown", { name: answer.token.name }),
-          description: t("Revoke it and make another."),
-        });
+      left: (end) => {
+        if ("result" in end) {
+          onMade();
+          toast({
+            tone: "error",
+            title: t("“{name}” was made but not shown", { name: end.result.token.name }),
+            description: t("Revoke it and make another."),
+          });
+        } else sayFailed(t("Novi could not make “{name}”", { name: body.name }), end.error);
       },
     });
   };

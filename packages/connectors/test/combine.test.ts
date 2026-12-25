@@ -1,6 +1,7 @@
 import type { ColumnDecoding } from "@novi/core";
 import { isNoviError } from "@novi/core";
 import { describe, expect, it } from "vitest";
+import { ByteMeter } from "../src/batch-bytes.ts";
 import {
   type CombiningDatabase,
   type DriverValue,
@@ -17,6 +18,7 @@ import {
   type RunEnd,
   type RunHandle,
   sqliteDriver,
+  transportBytes,
   valueBytes,
 } from "../src/index.ts";
 import { csv, context as duckdbContext } from "./engines/duckdb.ts";
@@ -130,6 +132,22 @@ describe("keeping an input", () => {
     expect(plainDecimal("-12.500e1")).toBe("-125");
     expect(plainDecimal("0012.0100")).toBe("12.01");
     expect(plainDecimal("e5")).toBeUndefined();
+  });
+
+  it("keeps a decimal of a database's longest at the cost of its length, zeroes inside or not", () => {
+    // PostgreSQL keeps 16,383 digits after the point.
+    const zeroes = `0.1${"0".repeat(16_381)}1`;
+    expect(plainDecimal(zeroes)).toBe(zeroes);
+    const least = (text: string) =>
+      Math.min(
+        ...Array.from({ length: 5 }, () => {
+          const start = performance.now();
+          plainDecimal(text);
+          return performance.now() - start;
+        }),
+      );
+    // Work that starts again at each zero is thousands of times that of other digits.
+    expect(least(zeroes) / least(`0.${"1".repeat(16_383)}`)).toBeLessThan(50);
   });
 
   it("keeps doubles, and what is not finite as missing", async () => {
@@ -874,4 +892,137 @@ describe("inputs from drivers, kept and combined", { timeout: 30_000 }, () => {
       await connection.close();
     }
   });
+});
+
+it("checks only key values on the read, with the same byte cap and a fresh verdict per column", async () => {
+  let calls = 0;
+  const transferChecks = {
+    sample: {
+      accepts(value: unknown) {
+        calls++;
+        return value !== "bad";
+      },
+    },
+  };
+  const read = (keys: boolean, maxBytes: number) => {
+    const decoding: ColumnDecoding = {
+      baseType: "string",
+      ...(keys ? { transferCheck: "sample" } : {}),
+    };
+    const { handle } = handleOf(
+      [
+        ["c0", "t"],
+        ["c1", "t"],
+      ],
+      [
+        [
+          ["ok", "bad"],
+          [null, "ok"],
+        ],
+      ],
+    );
+    return keep(handle, options([decoding, decoding], { transferChecks, maxBytes }));
+  };
+  const plain = await read(false, 1000);
+  expect(calls).toBe(0);
+  expect(plain.columns.map((c) => c.transferCheck)).toEqual([undefined, undefined]);
+  const checked = await read(true, 1000);
+  expect(checked.columns.map((c) => c.transferCheck)).toEqual(["sample", undefined]);
+  expect(calls).toBe(3);
+  for (const keys of [true, false]) expect((await read(keys, 1)).ended).toBe("bytes");
+});
+
+it("charges a person's limit for their text alone, where a driver counts a marker beside it", async () => {
+  const transferChecks = {
+    tagged: {
+      accepts: (v: unknown) => typeof v === "string" && v.startsWith("v"),
+      marker: { bytes: 1, remove: (v: string) => v.slice(1) },
+    },
+  };
+  // One value, and many that take a driver's whole limit between them.
+  for (const [value, count, limit] of [
+    ["界".repeat(32), 1, 99],
+    [`${"界".repeat(340)}x`, 1024, 1024 * 1024],
+  ] as const) {
+    for (const checked of [false, true]) {
+      for (const maxBytes of [limit - 1, limit]) {
+        const read = options(
+          [{ baseType: "string", ...(checked ? { transferCheck: "tagged" } : {}) }],
+          { maxRows: count, maxBytes, transferChecks },
+        );
+        // A driver measures the rows as they arrive, marker and all.
+        const bound = transportBytes(read);
+        const meter = new ByteMeter(bound);
+        meter.begin();
+        const rows: DriverValue[][] = [];
+        for (let row = 0; row < count; row++) {
+          rows.push([checked ? `v${value}` : value]);
+          if (!meter.add(rows[row] as DriverValue[])) break;
+        }
+        const kept = await keep(handleOf([["code", "text"]], [rows]).handle, read);
+        const key = JSON.stringify({ count, checked, maxBytes });
+        expect.soft(kept.ended, key).toBe(maxBytes === limit ? "all" : "bytes");
+        expect.soft(kept.bytes, key).toBe(maxBytes === limit ? limit : limit - limit / count);
+        expect
+          .soft(
+            kept.columns[0]?.values.every((v) => v === value),
+            key,
+          )
+          .toBe(true);
+        // What it may hold beside the person's bytes is what the rows asked for can be marked with.
+        expect.soft(bound, key).toBe(maxBytes + (checked ? count + 1 : 0));
+      }
+    }
+  }
+});
+
+it("says a column held no value only where no row had one, readable or not", async () => {
+  const transferChecks = {
+    day: {
+      accepts: (value: unknown) =>
+        typeof value === "string" &&
+        value.endsWith(" 00:00:00") && { value: value.slice(0, 10), spelling: " 00:00:00" },
+    },
+  };
+  const read = async (...values: (string | null)[]) => {
+    const { handle } = handleOf([["day", "DATE"]], [values.map((value) => [value])]);
+    const kept = await keep(
+      handle,
+      options([{ baseType: "date", transferCheck: "day" }], { transferChecks }),
+    );
+    const column = kept.columns[0];
+    return {
+      empty: column?.empty,
+      spelling: column?.spelling,
+      lossy: column?.lossy,
+      transferCheck: column?.transferCheck,
+    };
+  };
+  const checked = { lossy: false, transferCheck: "day" };
+  const nothing = { ...checked, empty: true, spelling: undefined };
+  expect(await read()).toEqual(nothing);
+  expect(await read(null, null)).toEqual(nothing);
+  expect(await read(null, "2024-01-01 00:00:00")).toEqual({
+    ...checked,
+    empty: undefined,
+    spelling: " 00:00:00",
+  });
+  // A value the check would not take was there all the same.
+  expect(await read(null, "2024-01-01")).toEqual({
+    empty: undefined,
+    spelling: undefined,
+    lossy: true,
+    transferCheck: undefined,
+  });
+});
+
+it("withholds a transfer check if conversion drops a present time", async () => {
+  const { handle } = handleOf([["c0", "t"]], [[[Date.UTC(10000, 0, 1)]]]);
+  const kept = await keep(
+    handle,
+    options([{ baseType: "datetime", transferCheck: "count" }], {
+      transferChecks: { count: { accepts: Number.isSafeInteger } },
+    }),
+  );
+  expect(kept.columns[0]?.transferCheck).toBeUndefined();
 });

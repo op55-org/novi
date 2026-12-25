@@ -15,18 +15,20 @@ export const mariadb = mysqlFamily({
   keyTypes: [
     {
       baseType: "integer",
+      keepsKeyOnTransfer: true,
       pattern: "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?(?: unsigned)?",
       group: "number",
     },
     { baseType: "decimal", pattern: "decimal\\(\\d+,\\s*\\d+\\)(?: unsigned)?", group: "number" },
     {
       baseType: "string",
+      keepsKeyOnTransfer: true,
       pattern:
         "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text)(?: character set \\w+ collate \\w+)?",
       group: "text",
       text: true,
     },
-    { baseType: "date", pattern: "date", group: "day" },
+    { baseType: "date", keepsKeyOnTransfer: true, pattern: "date", group: "day" },
     {
       baseType: "datetime",
       pattern: "(?:timestamp|datetime)(?:\\(\\d\\))?",

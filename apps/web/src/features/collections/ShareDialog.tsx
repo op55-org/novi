@@ -1,9 +1,10 @@
 import type { CollectionNode, MovePreview } from "@novi/core";
 import { collectionRoutes, publicLinkRoutes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
-import { type Conflict, SavingDialog, useSubmit } from "../../app/saving.tsx";
+import { type Conflict, SavingDialog, useSayEnded, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -17,7 +18,7 @@ import {
 import { isShared, readersSentence } from "./audience.ts";
 import { CollectionPicker, type PickedCollection } from "./CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "./dialogs.tsx";
-import { collectionName } from "./items.tsx";
+import { collectionName, collectionParam } from "./items.tsx";
 import { PublicLinks } from "./PublicLinks.tsx";
 import { losesWords, ThereLines, useMovePreview } from "./preview.tsx";
 
@@ -76,6 +77,8 @@ export function ShareDialog({
 }: ShareDialogProps) {
   const me = useMe();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const say = useSayEnded();
   const move = useSubmit();
   const allowed = useQuery({
     ...apiQuery(publicLinkRoutes.allowed),
@@ -146,6 +149,24 @@ export function ShareDialog({
           setMovedTo(where);
           setTarget(null);
           setChosen(new Map());
+        },
+        left: (end) => {
+          void invalidateContent(queryClient);
+          say(
+            {
+              saved: () =>
+                to === here
+                  ? t("Moved the questions of “{name}”", { name })
+                  : t("Moved “{name}”", { name }),
+              open: (where) =>
+                void navigate({ to: "/collection/$id", params: { id: collectionParam(where) } }),
+              failed:
+                to === here
+                  ? t("Novi could not move the questions of “{name}”", { name })
+                  : t("Novi could not move “{name}”", { name }),
+            },
+            end,
+          );
         },
       },
     );

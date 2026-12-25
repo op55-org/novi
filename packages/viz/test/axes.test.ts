@@ -853,6 +853,18 @@ describe("a measure on its own axis", () => {
       set: "Sales (2)",
       drawn: "Sales",
     },
+    {
+      name: "a lost column of a SQL question, by its label",
+      stored: { y: ["rate", "revenue"], goalFor: `__novi_${"a".repeat(32)}_${"b".repeat(32)}_fee` },
+      set: "fee",
+      drawn: "Conversion",
+    },
+    {
+      name: "a lost column of a SQL question without a label",
+      stored: { y: ["rate", "revenue"], goalFor: `__novi_${"a".repeat(64)}` },
+      set: "Missing column",
+      drawn: "Conversion",
+    },
   ];
   it.each(moved)(
     "names measures in the notice of a goal drawn for another as the chart does: $name",

@@ -1,5 +1,6 @@
 import {
   COLUMN_SETTINGS_KEY,
+  columnHint,
   type Json,
   SERIES_SETTINGS_KEY,
   type SeriesAxis,
@@ -200,7 +201,9 @@ export class SettingsReader {
     if (typeof column !== "string" || instead === undefined || names.includes(column)) return null;
     const others = this.columns.filter(isMeasure).map(({ name }) => name);
     const apart = measureNames([...new Set([...names, ...others, column])], (name) =>
-      columnNamed(this.columns, name) === undefined ? (savedName(this, name) ?? name) : title(name),
+      columnNamed(this.columns, name) === undefined
+        ? (savedName(this, name) ?? columnHint(name) ?? "Missing column")
+        : title(name),
     );
     return { column: apart.get(column) ?? column, instead: apart.get(instead) ?? instead };
   }

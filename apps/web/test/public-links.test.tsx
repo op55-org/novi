@@ -4,11 +4,15 @@ import {
   linkReference,
   publicLinkRoutes as manage,
   newId,
+  type Parameter,
+  type ParameterValue,
+  type ParameterValues,
   type PublicLink,
   type PublicPage,
   type PublicPreview,
   visitorRoutes as visit,
 } from "@novi/core";
+import { reviewValuesError, sameExpr, visitorMayAsk } from "@novi/query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +21,7 @@ import { operatorsOf } from "../src/features/dashboards/filterbar/words.ts";
 import { PublicView } from "../src/features/public/PublicView.tsx";
 import { FakeNovi, me, openApp } from "./admin/harness.tsx";
 import { column, resultOf } from "./dashboards/harness.tsx";
+import reviewRequests from "./public-review-requests.json" with { type: "json" };
 import { ordersQuery } from "./questions/fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./questions/harness.tsx";
 import { useBoxes } from "./visualization/harness.tsx";
@@ -45,8 +50,8 @@ const preview = {
           default: "North",
           values: { source: "targets" },
         },
-        cards: [name],
-        fields: ["orders.region"],
+        cards: [{ text: `${name} · Region` }],
+        fields: [{ text: "orders.region" }],
       },
       {
         parameter: {
@@ -112,6 +117,8 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   let sequence = Math.max(0, ...links.map((l) => Number.parseInt(l.reference.slice(1), 36)));
   const state = {
     controls: manage.preview.response.parse(preview).contents.controls,
+    cards: [] as PublicPreview["contents"]["cards"],
+    omitted: [] as PublicPreview["omitted"],
     actor: me().user.id,
     revision: 1,
     seal: preview.seal,
@@ -127,7 +134,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
         {
           name: "Region",
           id: "region",
-          type: "text",
+          type: "text" as const,
           slug: "region",
           required: true,
           get multiple() {
@@ -137,7 +144,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       ],
     },
   ];
-  const reviewed = new Map<string, string>();
+  const reviewed = new Map<string, unknown>();
   const wire = new Wire(({ method, path, body, query }) => {
     if (admin && path === manage.settings.path)
       return ok({ version: 1, revision: 1, enabled: true, origins: [] });
@@ -152,28 +159,31 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     const link = links.find(
       (l) => l.state !== "stopped" && (l.id === body?.linkId || path.includes(l.id)),
     );
-    const binding = (values: unknown) =>
-      JSON.stringify([
-        state.actor,
-        target,
-        state.seal,
-        state.revision,
-        state.controls,
-        link?.id,
-        link?.revision,
-        values,
-      ]);
+    const inputs = state.required ? reviewInputs : [];
+    const binding = (values: unknown) => [
+      state.actor,
+      target,
+      state.seal,
+      inputs,
+      state.controls,
+      state.cards,
+      state.omitted,
+      link?.id,
+      link?.revision,
+      values ?? {},
+    ];
     if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
       if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
       const values = manage.preview.body?.parse(body).reviewValues;
-      if (state.required && !values?.[target.id]?.region)
-        return refuse(400, "invalid-request", "Choose values to review the SQL.", { reviewInputs });
+      const error = reviewValuesError(inputs, values);
+      if (error) return refuse(error.status, error.code, error.message, error.details);
       const bound = newId().replaceAll("-", "").repeat(2);
-      reviewed.set(bound, binding(values));
+      reviewed.set(bound, structuredClone(binding(values)));
       return ok(
         manage.preview.response.parse({
           ...preview,
-          contents: { ...preview.contents, controls: state.controls },
+          contents: { ...preview.contents, controls: state.controls, cards: state.cards },
+          omitted: state.omitted,
           reviewValues: values,
           revision: state.revision,
           seal: bound,
@@ -189,10 +199,14 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       link.revision++;
       return ok({ ok: true });
     }
+    const values = manage.preview.body?.parse({
+      ...target,
+      reviewValues: body?.reviewValues,
+    }).reviewValues;
+    const error = reviewValuesError(inputs, values);
+    if (error) return refuse(error.status, error.code, error.message, error.details);
     const valid =
-      typeof body?.seal === "string" &&
-      body.revision === state.revision &&
-      reviewed.get(body.seal) === binding(body.reviewValues);
+      typeof body?.seal === "string" && sameExpr(reviewed.get(body.seal), binding(values));
     if (!valid || !body || JSON.stringify(body.target) !== JSON.stringify(target))
       return refuse(409, "conflict", "Review the changed question.");
     if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
@@ -254,6 +268,65 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
 }
 describe("public links in Share", () => {
   useBoxes(1200, 800);
+  it("matches the server's SQL review requests and accepts the same content after an edit is reverted", async () => {
+    const { wire, state } = await share(true, [], true);
+    state.required = true;
+    const post = (path: string, body: unknown) =>
+      wire.fetch(path, { method: "POST", body: JSON.stringify(body) });
+    for (const { values, status, afterRevert } of reviewRequests) {
+      const reviewValues = { [target.id]: values };
+      const reply = await post(manage.preview.path, { ...target, reviewValues });
+      expect.soft(reply.status, JSON.stringify(values)).toBe(status);
+      if (!afterRevert) continue;
+      const { seal, revision } = manage.preview.response.parse(await reply.json());
+      const before = state.seal;
+      state.seal = "b".repeat(64);
+      state.revision++;
+      const confirm = () =>
+        post(manage.make.path, {
+          target,
+          seal,
+          revision,
+          reviewValues,
+          ends: null,
+          label: "Review",
+          lifetime: 60,
+        });
+      expect((await confirm()).status).toBe(409);
+      state.seal = before;
+      state.revision++;
+      expect((await confirm()).status).toBe(afterRevert);
+    }
+  });
+  it("checks the current SQL inputs on confirmation, including a change of required mode", async () => {
+    const { wire, state } = await share(true, [], true);
+    const post = (path: string, body: unknown) =>
+      wire.fetch(path, { method: "POST", body: JSON.stringify(body) });
+    const review = await post(manage.preview.path, target);
+    const { seal, revision } = manage.preview.response.parse(await review.json());
+    state.required = true;
+    expect(
+      (
+        await post(manage.make.path, {
+          target,
+          seal,
+          revision,
+          ends: null,
+          label: "Review",
+          lifetime: 60,
+        })
+      ).status,
+    ).toBe(400);
+    state.required = false;
+    expect(
+      (
+        await post(manage.preview.path, {
+          ...target,
+          reviewValues: { [target.id]: { extra: "York" } },
+        })
+      ).status,
+    ).toBe(409);
+  });
   it("stops an observation and binds the values of the completed review to creation", async () => {
     const { wire, state } = await share();
     state.required = true;
@@ -287,11 +360,36 @@ describe("public links in Share", () => {
     const { state } = await share();
     const controls: PublicPreview["contents"]["controls"] = [];
     const expected: string[] = [];
-    for (const type of ["text", "number", "date"] as const) {
+    expect(operatorsOf("text").map((op) => [op.value, op.label])).toEqual([
+      ["equals", "Is"],
+      ["not-equals", "Is not"],
+      ["contains", "Contains"],
+      ["starts-with", "Starts with"],
+    ]);
+    expect(operatorsOf("number").map((op) => [op.value, op.label])).toEqual([
+      ["equals", "Equal to"],
+      ["not-equals", "Not equal to"],
+      ["between", "Between"],
+      ["greater-than", "More than"],
+      ["less-than", "Less than"],
+    ]);
+    expect(operatorsOf("date").map((op) => [op.value, op.label])).toEqual([
+      ["equals", "On"],
+      ["not-equals", "Not on"],
+      ["between", "Between"],
+      ["greater-than", "After"],
+      ["less-than", "Before"],
+    ]);
+    expect(operatorsOf("boolean").map((op) => [op.value, op.label])).toEqual([
+      ["equals", "Is"],
+      ["not-equals", "Is not"],
+    ]);
+    expect(operatorsOf("date-range")).toEqual([]);
+    for (const type of ["text", "number", "date", "boolean"] as const) {
       for (const { value: operator, label } of operatorsOf(type)) {
         const id = `${type}-${operator}`;
         const parameter = { id, slug: id, name: id, type, operator };
-        controls.push({ parameter, cards: [name], fields: [] });
+        controls.push({ parameter, cards: [{ text: name }], fields: [] });
         expected.push(label);
       }
     }
@@ -308,8 +406,8 @@ describe("public links in Share", () => {
           default: ["Leeds", "Truro"],
           values: { source: "targets" },
         },
-        cards: [name],
-        fields: ["orders.city"],
+        cards: [{ text: name }],
+        fields: [{ text: "orders.city" }],
       });
     }
     state.controls = controls;
@@ -334,6 +432,170 @@ describe("public links in Share", () => {
           .map((item) => item.textContent),
       ).toEqual(["Leeds", "Truro"]);
   });
+  it("marks a card's place beside its words, in the filter, at its query and where it is left out", async () => {
+    const { state } = await share();
+    const parameter = { id: "area", slug: "area", name: "Area", type: "text" as const };
+    const review = async (cards: PublicPreview["omitted"]) => {
+      state.controls = [{ parameter, cards, fields: cards }];
+      fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+      const summary = await screen.findByText("What this link shows");
+      const contents = summary.closest("details");
+      if (!contents) throw Error("Missing contents");
+      const filters = within(contents).getByText(/^Filters/);
+      const marks = (part: Element) =>
+        Array.from(part.querySelectorAll(".ui-badge"), (mark) => mark.textContent);
+      const heads = Array.from(contents.querySelectorAll("strong"));
+      const result = {
+        filters: { words: filters.textContent, marks: marks(filters) },
+        queries: heads.map((head) => ({ words: head.textContent, marks: marks(head) })),
+        omitted: screen.queryAllByText("Stock", { selector: ".sharing__change li" }).map(marks),
+      };
+      click("Cancel");
+      await waitFor(() => expect(screen.queryByText("What this link shows")).toBeNull());
+      return result;
+    };
+    state.cards = [
+      { text: "Stock", place: 1, questionId: target.id },
+      { text: "Stock (card 1)", questionId: target.id },
+    ];
+    state.omitted = [{ text: "Stock", place: 2 }];
+    const first = await review([{ text: "Stock · origin", place: 1 }]);
+    const third = await review([{ text: "Stock (card 1) · origin" }]);
+    expect(first).toEqual({
+      filters: { words: "Filters Stock · origin Card 1", marks: ["Card 1"] },
+      queries: [
+        { words: "Stock Card 1", marks: ["Card 1"] },
+        { words: "Stock (card 1)", marks: [] },
+      ],
+      omitted: [["Card 2"]],
+    });
+    expect(third.filters).toEqual({ words: "Filters Stock (card 1) · origin", marks: [] });
+    // A title that spells the mark is still a title.
+    const spelled = await review([{ text: "Stock · origin Card 1" }]);
+    expect(spelled.filters).toEqual({ words: first.filters.words, marks: [] });
+  });
+  it("advertises only the settings the comparison offers in the filter bar", async () => {
+    const { state } = await share();
+    const quantity = (id: string, values: Parameter["values"]) => ({
+      parameter: {
+        id,
+        slug: id,
+        name: "Quantity",
+        type: "number" as const,
+        operator: "greater-than" as const,
+        multiple: true,
+        values,
+      },
+      cards: [{ text: "Orders · Quantity" }],
+      fields: [{ text: "orders.qty" }],
+    });
+    // A number to pass is typed, so no values are read for it; a fixed list restricts it all the same.
+    state.controls = [
+      quantity("typed", { source: "targets" }),
+      quantity("listed", { source: "list", options: [{ value: 3 }] }),
+    ];
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const controls = [...(summary.closest("details")?.querySelectorAll(".sharing__label") ?? [])]
+      .map((each) => each.textContent ?? "")
+      .filter((text) => text.startsWith("Quantity"));
+    expect(controls).toHaveLength(2);
+    for (const text of controls) {
+      expect(text).toContain("More than");
+      expect(text).not.toMatch(/Multiple values|Choices from/);
+    }
+    expect(controls[0]).toContain("No list of choices");
+    expect(controls[1]).toContain("Fixed choices3");
+  });
+  it("says of each control a visitor can clear what clearing it does, listed or not", async () => {
+    const { state } = await share();
+    const list = { source: "list" as const, options: [{ value: "York" }] };
+    const city = { text: "Orders · City" };
+    const region = { text: "Orders by SQL · {{region}}", needsValue: true as const };
+    type Reviewed = (typeof state.controls)[number]["cards"];
+    const kinds: [name: string, change: Partial<Parameter>, cards?: Reviewed][] = [
+      ["Typed", {}],
+      ["Listed", { values: list }],
+      ["Read from the data", { values: { source: "targets" } }],
+      ["With a default", { values: list, default: "York", required: false }],
+      ["Required", { required: true }],
+      ["Required from a list", { values: list, required: true }],
+      ["Needed by one card", {}, [city, region]],
+      ["Needed by its card", {}, [region]],
+      ["On no card", {}, []],
+    ];
+    state.controls = kinds.map(([name, change, cards = [city]], i) => ({
+      parameter: { id: `c${i}`, slug: `c${i}`, name, type: "text", ...change },
+      cards,
+      fields: [{ text: "orders.city" }],
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const said = kinds.map(([name]) => {
+      const heading = within(summary.closest("details") as HTMLElement).getByText(
+        (text, element) => element?.tagName === "B" && text.startsWith(`${name} · `),
+      );
+      const control = heading.closest<HTMLElement>(".sharing__label");
+      if (!control) throw Error("Missing control");
+      return [
+        name,
+        / · Required( · |$)/.test(heading.textContent ?? ""),
+        within(control).queryByText(/^A visitor can clear it/)?.textContent ?? null,
+      ];
+    });
+    const goes = "A visitor can clear it, which takes this condition away";
+    expect(said).toEqual([
+      ["Typed", false, goes],
+      ["Listed", false, goes],
+      ["Read from the data", false, goes],
+      ["With a default", false, goes],
+      ["Required", true, null],
+      ["Required from a list", true, null],
+      [
+        "Needed by one card",
+        false,
+        `${goes}, but there is then no answer from Orders by SQL · {{region}}`,
+      ],
+      [
+        "Needed by its card",
+        false,
+        "A visitor can clear it, but the cards it filters then have no answer",
+      ],
+      ["On no card", false, null],
+    ]);
+  });
+  it("shows one period in words and several choices as a list, however each is stored", async () => {
+    const { state } = await share();
+    const kinds: Partial<Parameter>[] = [
+      { type: "date-range", default: ["2025-01-01~2025-01-31"] },
+      { type: "date-range", operator: "equals", default: "2025-01-01~2025-01-31" },
+      { type: "number", operator: "between", default: [1, 4] },
+      { type: "text", default: ["York"] },
+      { type: "text", multiple: true, default: ["York"] },
+      { type: "text", multiple: true, default: "York" },
+    ];
+    state.controls = kinds.map((change, i) => ({
+      parameter: { id: `c${i}`, slug: `c${i}`, name: `F${i}`, type: "text", ...change },
+      cards: [{ text: "Orders" }],
+      fields: [],
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const shown = kinds.map((_, i) => {
+      const heading = within(summary.closest("details") as HTMLElement).getByText(
+        (text, element) => element?.tagName === "B" && text.startsWith(`F${i} · `),
+      );
+      const value = heading.nextElementSibling;
+      const items = Array.from(value?.querySelectorAll("li") ?? [], (item) => item.textContent);
+      return items.length ? items : value?.textContent;
+    });
+    const period = "Default · Jan 1, 2025 – Jan 31, 2025";
+    const range = "Default · 1 – 4";
+    expect(shown).toEqual([period, period, range, "Default · York", ["York"], ["York"]]);
+  });
   it("shows filter defaults, targets, fields and fixed choices in the contents", async () => {
     await share();
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
@@ -342,7 +604,7 @@ describe("public links in Share", () => {
     const contents = summary.closest("details");
     if (!contents) throw Error("Missing contents");
     expect(contents.textContent).toMatch(
-      /Area · Category or text.*Default · North.*Filters Monthly orders.*Choices from orders.region/,
+      /Area · Category or text.*Default · North.*Filters Monthly orders · Region.*Choices from orders.region/,
     );
     expect(contents.textContent).toContain("On its way · Sent");
     const list = within(contents).getByRole("list", { name: "Default for Status" });
@@ -379,7 +641,7 @@ describe("public links in Share", () => {
     ).toEqual(values);
   });
 
-  it.each(["content", "address", "publisher", "comparison"])(
+  it.each(["content", "address", "publisher", "comparison", "input definition"])(
     "expires a required-value review after a change of %s",
     async (change) => {
       const link = { ...example };
@@ -397,6 +659,7 @@ describe("public links in Share", () => {
       if (change === "content") state.seal = "b".repeat(64);
       if (change === "address") link.revision++;
       if (change === "publisher") state.actor = newId();
+      if (change === "input definition") state.multiple = true;
       if (change === "comparison" && state.controls[0])
         state.controls[0].parameter.operator = "not-equals";
       const publish = await post(manage.takeOver.path.replace(":id", link.id), {
@@ -801,6 +1064,17 @@ function visitor(state: { page: PublicPage } = { page }) {
     if (path === visit.page.path) return ok(state.page);
     if (body?.publicationId !== state.page.publicationId)
       return refuse(409, "conflict", "The page changed.");
+    // As the server, before either route: each value is one its published filter takes.
+    const values = Object.entries((body.parameters ?? {}) as ParameterValues);
+    for (const [id, value] of values) {
+      const parameter = state.page.parameters.find((p) => p.id === id);
+      if (!parameter || !visitorMayAsk(parameter, value))
+        return refuse(
+          400,
+          "invalid-request",
+          "Choose a question and filter values from this page.",
+        );
+    }
     if (
       path === visit.values.path &&
       state.page.parameters.some((p) => p.id === body.filterId && p.values)
@@ -814,23 +1088,14 @@ function visitor(state: { page: PublicPage } = { page }) {
     if (
       path === visit.run.path &&
       state.page.cards.some((c) => c.id === body.cardId && c.kind === "question")
-    ) {
-      const params = body.parameters;
-      if (
-        !params ||
-        typeof params !== "object" ||
-        Object.keys(params).some((k) => k !== "total") ||
-        ("total" in params && typeof params.total !== "string")
-      )
-        return refuse(400, "invalid-request", "Choose a value.");
+    )
       return ok({
         type: "result",
         result: resultOf(
           [column("count", "Count", "aggregation", "integer")],
-          [["total" in params ? 17 : 29]],
+          [[values.some(([id]) => id === "total") ? 17 : 29]],
         ),
       });
-    }
     return refuse(404, "not-found", CLOSED_LINK);
   });
   vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => {
@@ -945,6 +1210,46 @@ describe("a visitor", () => {
       parameters: {},
     });
     expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
+  });
+
+  it("offers a fixed list for More than, and lets a choice go once the list no longer holds it", async () => {
+    const total = (...options: number[]) => ({
+      ...page,
+      publicationId: newId(),
+      parameters: page.parameters.map((p) => ({
+        ...p,
+        values: { source: "list" as const, options: options.map((value) => ({ value })) },
+      })),
+    });
+    const state = { page: total(10, 50, 100) };
+    const wire = visitor(state);
+    const sent = () => wire.callsTo("POST", /run$/).map((call) => call.body?.parameters);
+    render(<PublicView token={token} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^Total/ }));
+    expect(await screen.findAllByRole("radio")).toHaveLength(3);
+    expect(screen.queryByRole("textbox", { name: "Total" })).toBeNull();
+    await user.click(screen.getByRole("radio", { name: "50" }));
+    await user.click(button("Apply"));
+    await waitFor(() => expect(sent()).toEqual([{}, { total: 50 }]));
+
+    // Republished without the choice being taken: it goes, and nothing asks the new page for it.
+    state.page = total(10, 50);
+    await user.click(screen.getByRole("button", { name: /^Total/ }));
+    await user.click(await screen.findByRole("radio", { name: "100" }));
+    await user.click(button("Apply"));
+    await waitFor(() => expect(sent()).toEqual([{}, { total: 50 }, { total: 100 }, {}]));
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: /^Total/ }).textContent).not.toContain("100");
+
+    const ask = async (value: ParameterValue) => {
+      const { publicationId } = state.page;
+      const body = JSON.stringify({ publicationId, cardId, parameters: { total: value } });
+      const headers = { "x-novi-link": token };
+      return (await fetch(visit.run.path, { method: "POST", headers, body })).status;
+    };
+    expect(await ask(100)).toBe(400);
+    expect(await ask("50.0")).toBe(200);
   });
 
   it("offers Reload when the replacement document fails, then respects revocation", async () => {

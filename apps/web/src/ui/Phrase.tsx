@@ -1,11 +1,10 @@
 import "./Phrase.css";
 import { Plus, Trash2 } from "lucide-react";
-import { Popover as Primitive } from "radix-ui";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
 import { cx } from "./cx.ts";
-import { PopoverContent } from "./Popover.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "./Popover.tsx";
 import { Tooltip } from "./Tooltip.tsx";
 
 export interface SentenceProps {
@@ -108,8 +107,8 @@ export function Phrase({
   const api: PhraseEditorApi = { close: () => setOpen(false) };
 
   return (
-    <Primitive.Root open={open} onOpenChange={setOpen}>
-      <Primitive.Trigger asChild>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         {/* biome-ignore lint/a11y/useSemanticElements: a button cannot break across lines, and a phrase must wrap like text. */}
         <span
           role="button"
@@ -129,7 +128,7 @@ export function Phrase({
         >
           {children}
         </span>
-      </Primitive.Trigger>
+      </PopoverTrigger>
       <span id={hintId} hidden>
         {onRemove
           ? t("{kind}. Press Enter to change it, Delete to remove it.", { kind })
@@ -158,7 +157,7 @@ export function Phrase({
           ) : null}
         </div>
       </PopoverContent>
-    </Primitive.Root>
+    </Popover>
   );
 }
 
@@ -189,17 +188,17 @@ export function PhraseAdd({ label, children, editor, title, className }: PhraseA
     </button>
   );
   return (
-    <Primitive.Root open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={setOpen}>
       {children ? (
-        <Primitive.Trigger asChild>{button}</Primitive.Trigger>
+        <PopoverTrigger asChild>{button}</PopoverTrigger>
       ) : (
         <Tooltip content={label}>
-          <Primitive.Trigger asChild>{button}</Primitive.Trigger>
+          <PopoverTrigger asChild>{button}</PopoverTrigger>
         </Tooltip>
       )}
       <PopoverContent className="ui-phrase__editor" aria-label={title ?? label}>
         {typeof editor === "function" ? editor({ close: () => setOpen(false) }) : editor}
       </PopoverContent>
-    </Primitive.Root>
+    </Popover>
   );
 }

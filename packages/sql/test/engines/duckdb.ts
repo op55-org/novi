@@ -5,7 +5,7 @@ import {
 } from "@duckdb/node-api";
 import { duckdb, type SqlParam } from "../../src/index.ts";
 import { compared, explain, type PlanShape, texts } from "../plans.ts";
-import { LOUD_UUID, MOODS, quote, UUIDS } from "./common.ts";
+import { infinities, LOUD_UUID, MOODS, quote, UUIDS } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -67,7 +67,24 @@ async function open(): Promise<Engine> {
       const reader = await prepared.runAndReadAll();
       prepared.destroySync();
       const kinds = reader.columnTypes().map((type) => String(type));
-      return reader.getRowsJS().map((row) =>
+      // DuckDB can return a timestamp outside the JS Date range.
+      // Read it as text as the source driver does, so the result reader
+      // gets to decide whether the value is present.
+      let rows: unknown[][];
+      try {
+        rows = reader.getRowsJS();
+      } catch (error) {
+        if (!(error instanceof Error && error.message.includes("out of range for JS Date")))
+          throw error;
+        rows = reader
+          .getRows()
+          .map((row) =>
+            row.map((value) =>
+              typeof value === "object" && value !== null ? String(value) : value,
+            ),
+          );
+      }
+      return rows.map((row) =>
         row.map((value, index) => {
           const kind = kinds[index] ?? "";
           if (value instanceof Date) {
@@ -98,6 +115,17 @@ export const DUCKDB: EngineDescriptor = {
   schema: "main",
   instances: [{ name: "duckdb", open }],
   keys: {
+    blankCalendar: ["300000-01-01", "290000-01-01 00:00:00", "290000-01-01 00:00:00+00"],
+    blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
+    blankEnds: infinities([
+      ["DATE", "date"],
+      ["TIMESTAMP", "local"],
+      ["TIMESTAMP_S", "local"],
+      ["TIMESTAMP_MS", "local"],
+      ["TIMESTAMP_NS", "local"],
+      ["TIMESTAMPTZ", "instant"],
+    ]),
+    changedGroups: ["VARCHAR"],
     catalog: (engine, table) => engine.raw(`DESCRIBE ${engine.dialect.quoteIdentifier(table)}`, []),
     spellings: [
       ["datetime", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"],
@@ -193,7 +221,7 @@ export const DUCKDB: EngineDescriptor = {
     costs: {
       "count by day": {
         states: 2,
-        why: "a date may be infinite, which reads as missing: the days are grouped as stored, then each group read once and the infinite ones counted together",
+        why: "a date may be infinite, or lie past the last day a result shows, and reads as blank: the days are grouped as stored, then each group read once and those counted with the missing ones",
       },
       "first rows by a double kept in order": {
         aim: 1.6,

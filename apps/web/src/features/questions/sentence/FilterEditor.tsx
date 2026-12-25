@@ -462,7 +462,7 @@ function TimeFilter(props: ColumnFilterProps) {
   const [range, setRange] = useState<Extract<FilterInput, { editor: "date-range" }>>(
     readRange ?? { editor: "date-range", from: null, to: null },
   );
-  // A range is kept as it was read (a drill's instants, say) until a day is changed.
+  // Kept as it was read (a drill's instants, say) until a day is changed; then the other end is.
   const [changedDays, setChangedDays] = useState(false);
   const [period, setPeriod] = useState<RelativeOptions>(
     readPeriod ?? { direction: "last", amount: 3, unit: "month", includeCurrent: false },
@@ -484,7 +484,11 @@ function TimeFilter(props: ColumnFilterProps) {
     }
     const from = range.from?.trim() || null;
     const to = range.to?.trim() || null;
-    if (from && to && between) apply(build(typed, between.fn, { editor: "date-range", from, to }));
+    // "Is within" stays so: "is between" would let through the instant an untouched end stops at.
+    if (within && reading?.operator === within.fn && (from || to))
+      apply(build(typed, within.fn, { editor: "date-range", from, to }));
+    else if (from && to && between)
+      apply(build(typed, between.fn, { editor: "date-range", from, to }));
     else if (from && atLeast) apply(build(typed, atLeast.fn, { editor: "date", value: from }));
     else if (to && atMost) apply(build(typed, atMost.fn, { editor: "date", value: to }));
     else setError(t("Choose a first day, a last day, or both."));

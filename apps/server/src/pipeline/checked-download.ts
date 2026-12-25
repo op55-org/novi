@@ -38,6 +38,7 @@ export async function checkedDownload(
   const path = join(tmpdir(), `novi-download-${id}`);
   const binding = (i: number) => ({ entity: "download", id, field: String(i) });
   let file: FileHandle | undefined;
+  let linked = false;
   const sizes: number[] = [];
   let end: RunEnd;
   try {
@@ -45,9 +46,11 @@ export async function checkedDownload(
       throw unavailable();
     });
     file = opened;
+    linked = true;
     await unlink(path).catch(() => {
       throw unavailable();
     });
+    linked = false;
     let count = 0;
     let bytes = 0;
     // The driver is asked for one extra row. A batch ending exactly at
@@ -106,6 +109,9 @@ export async function checkedDownload(
   } catch (error) {
     await rows.return?.().catch(() => undefined);
     await file?.close().catch(() => undefined);
+    // Some filesystems refuse to remove an open file. Retry only the
+    // entry this request created and never wrote to.
+    if (linked) await unlink(path).catch(() => undefined);
     throw error;
   }
 }

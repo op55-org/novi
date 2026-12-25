@@ -1,4 +1,4 @@
-import { type BaseType, call, col, metadataFrom } from "@novi/core";
+import { type BaseType, call, col, metadataFrom, type TemporalStorage } from "@novi/core";
 import { resolve } from "@novi/query";
 import { compile } from "../src/index.ts";
 import type { Engine } from "./engines.ts";
@@ -12,9 +12,13 @@ export function lookup(
   type: string,
   explicit = false,
   target: { base: BaseType; type: string } = { base, type },
+  temporalStorage: TemporalStorage | null = null,
 ) {
   const { schema, types } = engine.descriptor;
   const ref = info("ref", base, type);
+  ref.temporalStorage = temporalStorage;
+  const code = info("code", target.base, target.type);
+  code.temporalStorage = temporalStorage;
   ref.foreignKey = { schema, table: "targets", column: "code" };
   const metadata = metadataFrom([
     {
@@ -27,7 +31,7 @@ export function lookup(
       schema,
       name: "targets",
       displayName: "Targets",
-      columns: [info("code", target.base, target.type), info("label", "integer", types.integer)],
+      columns: [code, info("label", "integer", types.integer)],
     },
   ]);
   const query = tableQuery(engine.id, "refs", {

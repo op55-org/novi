@@ -321,32 +321,32 @@ function Chosen({
   const kept = reads?.view ?? ownView;
   const keptVersion = useSyncExternalStore(kept.subscribe, kept.version);
   const pageOrder = orderKey(headerSort?.sorted ?? []);
+  // What would read on, which can be another drawing than the one of the answer's own rows.
+  const drawn =
+    outcome?.status === "drawn" ? (outcome.drawn.readingDrawing ?? outcome.drawn.drawing) : null;
   const cutDrawing =
     reads !== undefined &&
     state.kind === "draw" &&
-    outcome?.status === "drawn" &&
-    "reading" in outcome.drawn.drawing &&
-    outcome.drawn.drawing.reading &&
-    outcome.drawn.drawing.truncated
-      ? outcome.drawn.drawing.reading
+    drawn !== null &&
+    "reading" in drawn &&
+    drawn.reading &&
+    drawn.truncated
+      ? drawn.reading
       : null;
   const cutResult = cutDrawing && state.kind === "draw" ? state.result : null;
-  const drawn = outcome?.status === "drawn" ? outcome.drawn.drawing : null;
-  let readsOn = cutDrawing?.allowed;
-  if (
-    readsOn === true &&
-    reads &&
-    drawn?.kind === "pivot" &&
-    cutResult &&
-    kept.bounded(JSON.stringify([reads.key, pivotViewShape(drawn)]), cutResult.runId)
-  ) {
-    const name =
-      cutResult.columns.find((column) => column.name === drawn.pivot)?.displayName ?? drawn.pivot;
-    readsOn = {
-      code: "pivot-heading",
-      message: t("A value of “{name}” cannot be read exactly.", { name }),
-    };
-  }
+  const bounded =
+    cutDrawing?.allowed === true && reads && drawn?.kind === "pivot" && cutResult
+      ? kept.bounded(JSON.stringify([reads.key, pivotViewShape(drawn)]), cutResult.runId)
+      : null;
+  const readsOn = bounded
+    ? {
+        code: bounded.why,
+        message:
+          bounded.why === "too-large"
+            ? bounded.message
+            : t("The other rows could not be read this time."),
+      }
+    : cutDrawing?.allowed;
   // As the view was last kept or chosen, over the page's order, of columns the answer has.
   const sortedFirst = useMemo(() => {
     const view = cutDrawing === null ? null : kept.current();
@@ -388,7 +388,8 @@ function Chosen({
     latestOnReading.current?.(isReading);
   }, [isReading]);
 
-  const drawnKind = outcome?.status === "drawn" ? outcome.drawn.drawing.kind : undefined;
+  const drawnKind =
+    outcome?.status === "drawn" ? (isReading ? drawn : outcome.drawn.drawing)?.kind : undefined;
   const drawnType = state.kind === "draw" ? state.type : undefined;
   const latestOnRender = useRef(onRender);
   latestOnRender.current = onRender;

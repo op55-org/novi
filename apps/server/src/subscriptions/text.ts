@@ -11,6 +11,9 @@ export function messageText(value: string, multiline = false) {
   );
 }
 
+/** Whether two names read the same in a message. */
+export const sameLine = (a: string, b: string) => messageText(a).trim() === messageText(b).trim();
+
 /** Apply the same rules before any channel sees a report. Attachments retain their original bytes. */
 export function messageContent(report: Report): Report {
   const line = (value: string) => messageText(value);
@@ -27,6 +30,8 @@ export function messageContent(report: Report): Report {
         case "table":
           return {
             ...part,
+            ...(part.title ? { title: line(part.title) } : {}),
+            ...(part.description ? { description: messageText(part.description, true) } : {}),
             lines: part.lines.map((row) => row.map(line)),
             notes: part.notes.map(line),
           };

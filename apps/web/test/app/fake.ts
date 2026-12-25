@@ -126,7 +126,7 @@ export class FakeBrowserNovi {
   /** Content grants: a collection's id, then each person's level there. */
   grants = new Map<string, Map<string, Level>>();
   /** Whose the browser's session cookie is; null when no one is signed in. */
-  reports = new FakeReports();
+  reports = new FakeReports(this);
   signedIn: string | null = null;
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();
@@ -540,9 +540,9 @@ export class FakeBrowserNovi {
       name: row.name,
       description: null,
       collectionId: row.collectionId,
-      parameters: this.reports.parameters.get(row.id) ?? [],
-      tabs: this.reports.tabs.get(row.id) ?? [],
-      cards: [],
+      parameters: this.reports.item(row.id).parameters,
+      tabs: this.reports.item(row.id).tabs,
+      cards: this.reports.item(row.id).cards,
       questions: [],
       revision: row.revision,
       archived: row.archived,
@@ -575,7 +575,7 @@ export class FakeBrowserNovi {
         datasourceId: SOURCE_ID,
         language: "sql",
         text: "select 1",
-        tags: [],
+        tags: this.reports.item(row.id).tags,
       },
       visualization: { type: "table", settings: {} },
       resultColumns: [],

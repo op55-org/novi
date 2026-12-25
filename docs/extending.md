@@ -10,6 +10,14 @@ that prove it works.
 - [Adding a channel](#adding-a-channel)
 - [Adding a tool for agents](#adding-a-tool-for-agents)
 
+## Changing a stored document
+
+Give each stored form a version and refuse unknown versions. A change
+to the form also needs a migration in `apps/server/drizzle` and its
+journal, even when no table changes. The migration identifies which
+servers can safely read and write the database. Test the upgrade from
+a saved document and check that an older server refuses to write.
+
 ## Adding a chart type
 
 A chart type is a **visualization**: a definition the picker reads at once,
@@ -848,7 +856,7 @@ outside the repository needs no import by source path:
 | Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
-| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
+| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `strayValue`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
 | Limits | `DEFAULT_STATEMENT_LIMIT` |
 
 A dialect is built from `@novi/sql`'s entry point, and the server for a
@@ -933,6 +941,11 @@ In short:
   warehouse's queue). `statementLimitPerServer` is true only where each
   server reads its own copy of the data (a synced source's), so the limit
   holds on each server instead of being divided among them.
+- **A change in what a value reads as is a new revision.** Raise
+  `readingRevision` (1 where left out) with any change that makes a stored
+  value arrive as another text, number, time, or type, or as missing where
+  it was not. Saved results are known by it, so none read the old way is
+  served, or joined with values read the new way.
 - **Limits are stated, and the engine enforces what it can**, never
   cutting a result short of what Novi's own limit keeps. Novi's measure is
   what cuts a result; an engine's limit is a backstop that fails the run
@@ -1113,6 +1126,13 @@ and Redshift's class 53 (but too many connections), ClickHouse's 241 and
 243, the MySQL family's 1021, 1037, 1038, 1041, and 1114, DuckDB's and
 InfluxDB's messages.
 
+An engine that lets a column hold values of another kind than its
+declared type can refuse an answer over one with `strayValue`, where the
+request says that the text is a person's own (`RunRequest.byHand`). The
+driver gives the column's place, its label and the two kinds; the server
+words the refusal with what the person can do in the SQL. In a statement
+Novi compiled, hand the value over as it is.
+
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words
 where a wrong value does harm; settings most people never change are
@@ -1182,19 +1202,31 @@ covers. What most often needs care:
   ranges of the stored column), truncation and arithmetic in a zone, and
   `instantAs` when a column of a type without a zone holds instants and an
   instant must be bound as its reading to compare with it as stored.
+  Opt into `time.readableWithinCalendar` only if every ordered storage
+  reads every value between two bounds in years 1 through 9999.
+  Open ranges still check whether the reader can display the value,
+  and so do counts and groups ("Times that show blank" in
+  [Time](architecture.md#time)): write the check so the engine works its
+  constants out once, not for each row.
+  The shared tests allow the declared presence checks beside the bounds
+  and require the bounds themselves to compare the bare column.
 - **Columns of SQL questions** (`nativeColumns`). Set `reference` to
   `qualified` when the engine reads the table alias and quoted column
   separately. Use `unqualified` when the engine reads a qualification
   as part of a name and refuses an unknown quoted word. Check both
   `x` and `d0.x` together with `c0` and `c1`. Give quoted names that
-  the engine treats alike the same `key`. Declare names a subquery can
-  make up for a duplicate (`synthetic`), whether even unused duplicates
-  require a column list (`uniqueRequired`), and any case where that list
-  cannot safely rename the outputs (`canPosition`). An engine that adds
+  the engine treats alike the same `key`. Given the folded output keys,
+  `shadowed` returns those the engine could give to duplicates when
+  renaming a subquery. Set `uniqueRequired` if the engine rejects a
+  subquery with any duplicates. Both limitations refuse affected reads
+  by name. Use `canPosition` for limits on reading by position. An engine that adds
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling.
+  An engine that keeps the rows of a common table expression named twice
+  gives in `again` the words that have it read each time instead.
   The compiler reserves aliases across all the embedded SQL, folding
-  case and applying `key`. It accounts for SQL Unicode escapes and, when
+  case and applying `key`. Match the compiled outputs by position. Even
+  `c0` can have a prefix. The compiler accounts for SQL Unicode escapes and, when
   `identifierBackslash` is set, hex escapes in quoted identifiers.
   Use the alias fragment passed to `describe`
   for any derived table it needs. A driver must preserve the statement's
@@ -1206,15 +1238,28 @@ covers. What most often needs care:
   `describeOnly` and stop there. The pipeline compares full descriptions
   before and after running. A saved display label without a recorded
   name must match the description in its place. The compiler quotes it
-  by name if unique. Blank or repeated outputs need a checked column
-  list. Positional keys retire when their layout changes or the SQL is
-  edited. They stay reserved for the life of the question. Drivers return
-  the source labels exactly, regardless of reserved keys.
+  by name if unique and nonblank, even beside blank or repeated outputs.
+  Whitespace alone counts as blank. A blank or repeated output requires
+  a position in a checked list with the same SQL and ordered layout.
+  A key belongs to one output for the life of the question. A
+  missing or ambiguous name retires its key, as does a SQL or layout
+  change for a position. A name that stays single can change owners
+  without detection, as can two positions with identical labels and
+  kinds in an unchanged layout. Keep the question's generation and its
+  reservations across edits, restores and changes to a builder. Only
+  a direct selection of the same table field can reclaim its reserved
+  name. A chart's columns are checked against the question when it is
+  saved and carried to the keys they have there. Past
+  4,096 reserved names every ordinary name is reserved, and SQL can
+  still issue keys in a fresh generation. Drivers return the source
+  labels exactly, regardless of reserved keys.
   Declare `compatible` only for database types
   of one base type that compute and decode alike. If a type is unknown
   or unenforced, provide `checkValue` to check the value at its first
   use in SQL. It receives the database type too, so it can pass through
-  values that need no check. Bind the expected kind and identify the source and column
+  values that need no check. The compiler calls it for a column of
+  unknown kind only where something is computed from the column, and it
+  must then refuse every value present. Bind the expected kind and identify the source and column
   by compiler indices. Check the engine's own `names` in the compiler
   tests and exercise changed names and kinds in the server's table of
   paths (`sql-columns-engines.test.ts`).
@@ -1402,6 +1447,8 @@ on every engine, or its default is never wrong, only slower:
 | `bindList` | Each choice bound as its own value | Never wrong: more parameters |
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
+| `keyAbsent` | The first groups by a time read every row | Never wrong: slower on a large table. Where given, it must be true exactly where the time reads as missing and false elsewhere: `postgres.test.ts` shows how to hold it to every limit. An engine that keeps the rows of a common table expression read twice needs `nativeColumns.again` beside it |
+| A driver's `readingRevision` | 1 | Never wrong until a release changes what a value reads as, which must raise it |
 
 ### Stored column comparisons
 
@@ -1418,8 +1465,88 @@ app's tests use the engine's declarations.
 
 Declare `losesKeyOnGrouping` for a type whose displayed value can
 merge distinct keys, such as nanoseconds read as milliseconds or an
-integer read as true or false. Test an identity alias and repeated
-groupings through saved questions as well as a direct match.
+integer read as true or false. This includes DISTINCT. For text, prove
+that grouping uses exact equality from the declared collation or from
+the dialect's grouping expression. If this depends on the column, set
+`losesKeyOnGrouping` to `"collation"` and report `exactGrouping: true`
+on each introspected column whose own collation proves it. No proof
+ends the link. Sync keeps this alongside the field's other catalog
+details. After an upgrade, those details can lack evidence until the
+next sync. When the driver already reads a schema revision for each
+statement, it can report that revision as a string in `exactGrouping`
+and check `groupingRevisions` before running a statement that relies on
+it. Set `Combiner.exactTextGrouping` only for input tables whose
+text always groups exactly. Test A, a and B with three labels
+under a folding collation. Group by the code alone with a count, then
+repeat the grouping through a saved question. Check the counts and
+that no lookup, join suggestion or drill attributes a merged count to
+one label. Repeat with a deterministic order and compare the groups
+and counts with and without a lookup. Test an identity alias and a
+direct match as controls. Change just the collation, sync again and
+check that the column follows the changed declaration.
+
+Set `keepsKeyOnTransfer` to true if storage, decoding and loading always
+preserve equality. Leave it out or use false when they cannot. For a
+conditional guarantee, give the name of a check in the dialect's
+`transferChecks`. Use `timeChecks` by storage for configured times.
+Use the same check name for two time readers only when they encode a
+stored key the same way.
+
+The collector calls `accepts` for each non-null value of each requested
+key on the ordinary read. If decoding itself can merge two keys, supply
+`project` to preserve the evidence in that output of the same statement.
+If that adds to the text, declare it as the check's `marker`: the most
+UTF-8 bytes it adds to one value and how to `remove` it. A person's byte
+limit is then charged for their text alone. If equality depends on a
+single representation, `accepts` can return the value to keep and a
+`spelling` identifying its format. Each present value on both sides
+must use that same spelling. A side with no present value has none to
+compare, which the keeper records itself. Preserve nulls. Test a
+genuine replacement character, invalid bytes that decode alike and an
+embedded zero. For dynamic SQL outputs supply `nativeColumns.checkValue`
+and `checkedTransfer`, preserving bytes until they have been checked.
+A combining engine supplies `Combiner.inputType` for the estimate and
+reports physical types on loading.
+
+SQLite accepts a day as `YYYY-MM-DD` or with a fixed ` 00:00:00` or
+`T00:00:00` suffix. For an ISO instant it accepts a date followed by
+`T` or a space, hours, minutes and seconds, optionally one to three
+fractional digits, then `Z`, a signed `HH:MM` offset or no offset.
+Both inputs must agree on the separator, number of digits and offset
+or source zone. A local time skipped by a clock change is refused.
+Values written differently can describe the same instant.
+
+Test both directions directly, through a saved target, through a saved
+combined question, in a subsequent join on its answer and back to
+the first source. Change which column is the key, change one value
+between loads and compare the byte cap and the number of checks with
+and without a key.
+
+The compiler tests configured ISO and epoch readings with `time.read`
+and the result clock's limits. The target's `keyPresent` also receives
+the checked reference. A dialect can omit a redundant check only when
+its equality and the two readings prove the target is present. SQLite
+does this for plain integers, since numeric equality preserves finiteness
+and equal text has identical bytes. Use `keyPresent` when the engine needs
+a different test or can do it directly on the stored column. Reuse
+the limits and parsers in `RESULT_READERS`. For times, `readableCalendar` gives the first and
+last millisecond a zone can read. Check both columns unless stored equality alone
+guarantees identical readings. Test the projected value beside its
+label in both directions, including malformed text, an out-of-range
+number and each storage choice on the same physical type. The shared
+`key-readers.test.ts` exercises each descriptor. Supply `keys.blankEpoch`
+where non-null counts can produce a blank, in seconds and milliseconds.
+Use `keys.blankCalendar` for missing days, local times and instants the
+source can store. Both entries are required. Where an engine cannot
+store such a value, supply the reason as a string. Name in
+`keys.blankEnds` each type of time that keeps two such values, as either
+infinity. The shared
+`presence.test.ts` holds every filter, list, count, and group of these
+values to the rows the engine shows. If the usual text fixture is not a
+time key, supply its declared type in `keys.clockType`.
+Set `keys.visibleLargeEpoch` if the engine returns a visible time even
+for counts beyond the result calendar. Adjacent counts must match only
+themselves, even when the engine displays the same time for both.
 
 Use `keyGuard` to check live types where the engine can do so cheaply.
 Check its plan with both a single reference and a large join. For
@@ -2168,7 +2295,8 @@ the registry.
 - Declare a core `FormSpec`. Use secret controls for credentials. Include
   every field capable of changing the destination or account in
   `resetOn`. The settings service encrypts secrets, supplies unchanged
-  ones and refuses to move them to a different destination.
+  ones and refuses to move them to a different destination. It asks for
+  one again by its label in the form.
 - In `check`, parse the whole form, apply defaults and refuse invalid
   combinations with an actionable `NoviError`. Return only the declared
   fields. The successful test saves exactly that configuration.
@@ -2182,6 +2310,17 @@ the registry.
   Use the outbound module for every connection, including upgrades.
   Honor the signal, bound silence and total time, and verify the
   original host on a secured socket.
+- A sending may declare `budget`, the room one message has. The report
+  reader calls it with the address of the item for each copy, and gives the
+  counter it returns each part in reading order as soon as it is read. A
+  counter that answers false ends the reading: the part is replaced by an
+  `omitted` one, with `rest` set when more was to follow, and no later
+  question runs or is drawn. Charge what your format makes of a part, and
+  leave room for what surrounds the parts. Without a budget, every part is
+  read and `send` has to deal with the size.
+- A chart that cannot be drawn arrives as a `table` with the chart's own
+  `title` and `description`. Show them with it: they may be all that
+  tells two charts apart.
 - Report text arrives through `messageText` in `subscriptions/text.ts`.
   Use it for text the channel adds too. It removes C0 controls except
   tabs and intentional line feeds, DEL and C1. It turns carriage returns,
@@ -2190,7 +2329,10 @@ the registry.
   text for the destination format after this step. Write the parsed
   address and isolate the label's writing direction from its destination.
 - Return after acceptance. Translate failures to safe messages and a
-  fixed failure kind. Keep addresses, secrets, protocol replies and
+  fixed failure kind. Give the kind `unknown` when the message may have
+  been taken without an answer, also when the signal ended the wait: any
+  other failure lets a server that takes the sending over send the copy
+  again. Keep addresses, secrets, protocol replies and
   bodies out of logs. Test against a local stand-in with refusal, time
   limit, cancellation, credential changes and a repeated delivery.
 

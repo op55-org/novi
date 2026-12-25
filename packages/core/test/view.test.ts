@@ -3,6 +3,7 @@ import {
   TABLE_VIEW_VERSION,
   tableViewSchema,
   VIEW_WINDOW_MAX_ROWS,
+  viewAggregates,
   viewWindowAnswerSchema,
   viewWindowSchema,
 } from "../src/index.ts";
@@ -100,6 +101,23 @@ describe("a window", () => {
     };
     expect(viewWindowAnswerSchema.parse(answer)).toEqual(answer);
   });
+});
+
+it("takes the one value of any column a view sorts, whatever its name can carry", () => {
+  const of = (baseType: Parameters<typeof viewAggregates>[1]["baseType"], name = "c") =>
+    viewAggregates("only", { baseType, name, kind: "raw" });
+  for (const type of [
+    "string",
+    "boolean",
+    "integer",
+    "decimal",
+    "float",
+    "date",
+    "datetime",
+  ] as const)
+    expect(of(type), type).toBe(true);
+  for (const type of ["json", "unknown"] as const) expect(of(type), type).toBe(false);
+  expect(of("string", "")).toBe(false);
 });
 
 it("reads a bounded pivot alongside existing views and refuses unknown groupings, totals and windows", () => {

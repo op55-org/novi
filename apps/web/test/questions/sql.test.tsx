@@ -132,6 +132,7 @@ describe("a new SQL query", () => {
     await user.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(api.runs).toHaveLength(1));
     expect(lastRun(api)?.sql).toMatchObject({ text: "SELECT id, total FROM orders", tags: [] });
+    expect(lastRun(api)?.draftOf).toBeUndefined();
     expect(await within(await answer()).findByText("120")).toBeDefined();
     // The answer is a table first.
     expect(within(await answer()).getByRole("grid")).toBeDefined();
@@ -703,6 +704,8 @@ describe("a saved SQL question", () => {
     expect(lastRun(api)).toMatchObject({
       questionId: null,
       sql: { text: `${byStatus().text} LIMIT 10` },
+      // Its columns then have the names a chart saved over the question finds them by.
+      draftOf: ID,
     });
   });
 

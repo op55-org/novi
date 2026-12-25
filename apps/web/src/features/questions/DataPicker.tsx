@@ -89,7 +89,7 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
         empty={nothing}
         onChoose={(option) => {
           if (option.kind === "question") {
-            // SQL whose columns are not known yet is opened, to be run first.
+            // One whose columns cannot be read is opened: SQL to be run first, a builder to be copied.
             if (!option.question.columnsKnown) {
               void navigate({ to: "/question/$id", params: { id: option.question.id } });
               return;
