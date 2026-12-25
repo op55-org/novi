@@ -7259,9 +7259,9 @@ those.
   default) while its name stays in the text. Their controls are the
   dashboard filter bar's, above the answer. A value is sent exactly: a
   tag left alone takes its default on the server, and one cleared is sent
-  as cleared. A run refused for a tag's value opens its control, once any
-  dialog of the page is closed: it takes focus, so it never opens over
-  what is being typed.
+  as cleared. A run refused for a tag's value opens its control, once
+  nothing lies over the page: it takes focus, so it never opens over a
+  dialog or the search while something is typed there.
 - **The draft** takes the text when typing rests (300 ms; the first
   change after a rest at once, so the page shows it has changes before
   anything is clicked), when it runs, and when focus leaves the editor;

@@ -2,7 +2,7 @@ import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { datasourceRoutes, type NativeQuery, type Question, querySchema } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
@@ -115,6 +115,40 @@ function shop() {
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+describe("a SQL question on a phone", () => {
+  type Happy = typeof window & {
+    happyDOM?: { setViewport(viewport: { width: number; height: number }): void };
+  };
+  useBoxes(390, 844);
+
+  it("goes on to the next value the SQL needs in the sheet its controls are in", async () => {
+    (window as Happy).happyDOM?.setViewport({ width: 390, height: 844 });
+    try {
+      const api = shop();
+      api.questions.set(
+        ID,
+        savedQuestion(ID, "Large orders", {
+          ...byStatus(),
+          text: "SELECT id, total FROM orders WHERE status = {{status}} AND total > {{least}}",
+          tags: [
+            { name: "status", kind: "value", type: "text", required: true },
+            { name: "least", kind: "value", type: "number", required: true },
+          ],
+        }),
+      );
+      openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      const status = within(await screen.findByRole("dialog", { name: "Status" }));
+      await user.type(status.getByRole("combobox"), "paid{Enter}");
+      await user.click(status.getByRole("button", { name: "Apply" }));
+      expect(await screen.findByRole("dialog", { name: "Least" })).toBeDefined();
+      expect(lastRun(api)?.parameters).toEqual({ status: "paid" });
+    } finally {
+      (window as Happy).happyDOM?.setViewport({ width: 1024, height: 768 });
+    }
+  });
+});
 
 describe("a new SQL query", () => {
   useBoxes(1200, 800);
@@ -403,7 +437,18 @@ describe("a new SQL query", () => {
     expect(await within(await answer()).findByText("120")).toBeDefined();
   });
 
-  it("opens a tag's control only after the dialog being typed in is closed", async () => {
+  it.each([
+    {
+      over: "a dialog",
+      open: () => screen.getByRole("button", { name: "Save" }).click(),
+      field: () => screen.findByRole<HTMLInputElement>("textbox", { name: "Name" }),
+    },
+    {
+      over: "the search",
+      open: () => void fireEvent.keyDown(document.body, { key: "k", metaKey: true }),
+      field: () => screen.findByRole<HTMLInputElement>("combobox"),
+    },
+  ])("opens a tag's control once $over typed in is closed", async ({ open, field }) => {
     const api = shop();
     openQuestion(api, NEW_SQL);
     // The fake refuses at once what it does not run; its refusal comes late here.
@@ -419,24 +464,24 @@ describe("a new SQL query", () => {
     await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
     await user.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(api.runs).toHaveLength(1));
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    const save = within(await screen.findByRole("dialog", { name: "Save question" }));
-    const name = save.getByRole<HTMLInputElement>("textbox", { name: "Name" });
-    await user.type(name, "Paid ");
+    act(open);
+    const typed = await field();
+    await user.type(typed, "Paid ");
 
-    // The refusal comes while the name is typed: the rest of it goes where it began.
+    // The refusal comes in the middle of the words: the rest goes where they began.
     late.release();
     await screen.findByText(/needs a value\./);
     await user.keyboard("orders");
-    expect(name.value).toBe("Paid orders");
+    expect(typed.value).toBe("Paid orders");
     expect(screen.queryByRole("dialog", { name: "Status" })).toBeNull();
 
-    await user.click(save.getByRole("button", { name: "Cancel" }));
-    expect(await screen.findByRole("dialog", { name: "Status" })).toBeDefined();
-    // Once for each refusal: opening and closing another dialog does not ask again.
     await user.keyboard("{Escape}");
-    await user.click(await screen.findByRole("button", { name: "Save" }));
-    await screen.findByRole("dialog", { name: "Save question" });
+    expect(await screen.findByRole("dialog", { name: "Status" })).toBeDefined();
+    // Once for each refusal: opening and closing something else does not ask again.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(open);
+    await field();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

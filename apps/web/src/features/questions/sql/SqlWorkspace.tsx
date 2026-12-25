@@ -26,6 +26,7 @@ import {
 } from "react";
 import { PHONE, useMediaQuery } from "../../../app/media.ts";
 import { t } from "../../../i18n/index.ts";
+import { upperLayer, watchCoverage } from "../../../ui/floating.tsx";
 import {
   Button,
   Dialog,
@@ -97,8 +98,6 @@ export interface SqlWorkspaceProps {
   onDownload: (request: RunRequest, format: DownloadFormat, sort?: DownloadSort) => void;
   /** The report's zone, the one answers are in. */
   timeZone: string;
-  /** Whether a dialog of the page is open over the workspace: nothing here opens or takes focus. */
-  covered: boolean;
 }
 
 /**
@@ -138,7 +137,6 @@ export function SqlWorkspace({
   label,
   onDownload,
   timeZone,
-  covered,
 }: SqlWorkspaceProps) {
   const phone = useMediaQuery(PHONE);
   const languages = languagesOf(source);
@@ -332,13 +330,11 @@ export function SqlWorkspace({
   }, [tags, found]);
   // A run refused for a tag's value opens that tag's control: a required tag the request
   // left without one (`details.tag`), or a tag the text cannot run without (a diagnostic). It
-  // opens once for each refusal, and waits for a dialog over the page to close: opening takes
-  // focus, and the rest of what is being typed there would go into the control.
+  // takes focus, so it waits until nothing lies over the page: opened under a dialog or the
+  // search, it would take the rest of what is being typed there.
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
-  const answered = useRef<unknown>(undefined);
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (covered || answered.current === failure) return;
-    answered.current = failure;
     if (!isNoviError(failure)) return;
     const details = failure.details ?? {};
     const diagnostics = Array.isArray(details.diagnostics) ? details.diagnostics : [];
@@ -351,8 +347,21 @@ export function SqlWorkspace({
       }),
     ];
     const tag = named.find((name) => tags.some((candidate) => candidate.name === name));
-    if (tag !== undefined) setOpened((before) => ({ id: tag, nonce: (before?.nonce ?? 0) + 1 }));
-  }, [failure, covered]);
+    if (tag === undefined || !root.current) return;
+    let waits = true;
+    const open = () => {
+      waits = false;
+      setOpened((before) => ({ id: tag, nonce: (before?.nonce ?? 0) + 1 }));
+    };
+    // On a phone the controls are a sheet over the page: it goes on to the tag by itself.
+    if (upperLayer(document)?.querySelector(".dash-sheet")) {
+      open();
+      return;
+    }
+    return watchCoverage(root.current, (covered) => {
+      if (waits && !covered) open();
+    });
+  }, [failure]);
   const sourceFor = useValuesSources(source.id, tags);
   const current = answersRequest(snapshot, request);
 
@@ -481,7 +490,7 @@ export function SqlWorkspace({
   if (language === undefined && languages.length > 0) {
     const mayChoose = source.access.canWriteNative;
     return (
-      <div className="sql-workspace">
+      <div className="sql-workspace" ref={root}>
         <p className="sql-workspace__notice">
           {mayChoose
             ? t(
@@ -527,7 +536,7 @@ export function SqlWorkspace({
   // Someone who may see the question and not write its SQL: its controls and its answer.
   if (!editable) {
     return (
-      <div className="sql-workspace">
+      <div className="sql-workspace" ref={root}>
         {filterBar}
         {asSaved ? (
           answer
@@ -539,7 +548,7 @@ export function SqlWorkspace({
   }
 
   return (
-    <div className="sql-workspace">
+    <div className="sql-workspace" ref={root}>
       <div className="sql-workspace__bar">
         {writable.length > 1 ? (
           <Select
