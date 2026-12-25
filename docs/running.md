@@ -562,6 +562,24 @@ differently, and the SQL can convert it. In a question on tables and views
 alone, and for a flag, a date or a time anywhere, a value that cannot be
 read as its column's type is shown as missing, and the result says so.
 
+A type name that says nothing of its values, such as `STRING`, `UUID` or
+`EURO`, is no declaration. In a table, a sync types the column by what its
+first 10,000 rows hold:
+
+| The rows hold | The column is |
+| --- | --- |
+| Any text that is not blank | Text |
+| Numbers, blank cells | A number |
+| Nothing but binary values | Binary |
+| Nothing | What the last sync made of it; a number at first |
+
+Text that comes only after those rows is shown as missing. When a column
+turns from a number to text, a question that adds it up is refused until
+it is changed.
+
+A view is not read: its column is typed as the table's column it shows, a
+`UNION`'s as the one its first `SELECT` shows.
+
 ### DuckDB
 
 A DuckDB database file, data files, or both. Novi opens everything

@@ -15,12 +15,14 @@ import type {
 import { columnCollations } from "../column-collations.ts";
 import { readSettings } from "./driver.ts";
 import { checkSqliteStatement, wholeText } from "./statement.ts";
-import { declaresKind, sqliteColumnType } from "./types.ts";
+import { declaresKind, heldType, saysNothing, sqliteColumnType } from "./types.ts";
 
 const BATCH_SIZE = 2000;
 const BUSY_TIMEOUT_MS = 5000;
 /** Tables described per page of `introspect`. */
 const PAGE_SIZE = 100;
+/** Rows of a table read for what its columns hold, where their declared types do not say. */
+const HELD_ROWS = 10_000;
 
 export default serveDriver(() => ({
   async connect(config, context) {
@@ -36,6 +38,8 @@ export default serveDriver(() => ({
     }
   },
 }));
+
+const quoteName = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
 function translate(error: unknown): unknown {
   if (error instanceof NoviError) return error;
@@ -98,6 +102,11 @@ function bindable(
   });
 }
 
+/** What the values of a column are: text where any is. */
+type Held = "text" | "number" | "binary" | "nothing";
+/** Of one listing: what the columns of each table hold, read once however many views show them. */
+type HeldByTable = Map<string, Map<string, Held>>;
+
 /** What SQLite describes of one table or view. */
 interface Table {
   name: string;
@@ -109,6 +118,8 @@ interface Table {
     notNull: boolean;
     /** Its place in the primary key from 1, or 0. */
     primaryKey: number;
+    /** What it was found to hold, where its declared type does not say. */
+    held: Held | undefined;
   }[];
   foreignKeys: { column: string; table: string; references: string | null }[];
 }
@@ -145,6 +156,66 @@ function open(path: string, context: ConnectContext): Connection {
     db.prepare(sql).all(...params) as unknown as unknown[][];
 
   /**
+   * What the columns of a table hold whose declared types say nothing of
+   * their values, from its first `HELD_ROWS` rows. A blank cell, which an
+   * import leaves in a column of numbers too, tells nothing. A table that
+   * cannot be read (a generated column calls a function Novi does not have)
+   * tells nothing either: its listing does not depend on its rows.
+   */
+  const heldIn = (table: string, known: HeldByTable): Map<string, Held> => {
+    const prior = known.get(table);
+    if (prior) return prior;
+    const names = all("SELECT name, type FROM pragma_table_xinfo(?)", table)
+      .filter((column) => saysNothing(String(column[1] ?? "")))
+      .map((column) => String(column[0]));
+    let found: unknown[] | undefined;
+    if (names.length > 0) {
+      const columns = names.map(quoteName);
+      const kinds = columns.map(
+        (column) => `max(CASE typeof(${column}) WHEN 'null' THEN 0 WHEN 'blob' THEN 1
+          WHEN 'text' THEN CASE WHEN trim(substr(${column}, 1, 100)) = '' THEN 0 ELSE 3 END ELSE 2 END)`,
+      );
+      try {
+        [found] = all(
+          `SELECT ${kinds.join(", ")} FROM (SELECT ${columns.join(", ")} FROM ${quoteName(table)} LIMIT ${HELD_ROWS})`,
+        );
+      } catch {
+        found = undefined;
+      }
+    }
+    const held = new Map(
+      names.map((name, index): [string, Held] => [
+        name,
+        (["nothing", "binary", "number", "text"] as const)[Number(found?.[index] ?? 0)] ??
+          "nothing",
+      ]),
+    );
+    known.set(table, held);
+    return held;
+  };
+
+  /**
+   * The same of a view's columns that show a table's as they are. A view is
+   * never read: it can compute anything. SQLite traces a UNION's column to
+   * its first SELECT. One it traces to no table, or of a view it cannot
+   * prepare here, keeps the type its declaration gives.
+   */
+  const heldThrough = (view: string, known: HeldByTable): Map<string, Held> => {
+    const held = new Map<string, Held>();
+    let shown: StatementColumnMetadata[];
+    try {
+      shown = db.prepare(`SELECT * FROM ${quoteName(view)} LIMIT 0`).columns();
+    } catch {
+      return held;
+    }
+    for (const { name, table, column } of shown) {
+      const kind = table && column ? heldIn(table, known).get(column) : undefined;
+      if (kind) held.set(name, kind);
+    }
+    return held;
+  };
+
+  /**
    * A table or view the listing gave, with its kind: looked up by name alone,
    * so describing one costs the same however many the file holds. Null when
    * it is gone since it was listed.
@@ -153,6 +224,7 @@ function open(path: string, context: ConnectContext): Connection {
     name: string,
     type: string,
     estimates: Map<string, number>,
+    known: HeldByTable,
   ): Table | null => {
     if (type !== "table" && type !== "view" && type !== "virtual") return null;
     const columnsOf = all(
@@ -160,6 +232,13 @@ function open(path: string, context: ConnectContext): Connection {
       name,
     );
     if (columnsOf.length === 0) return null;
+    const asks = columnsOf.some((column) => saysNothing(String(column[1] ?? "")));
+    const held =
+      !asks || type === "virtual"
+        ? undefined
+        : type === "view"
+          ? heldThrough(name, known)
+          : heldIn(name, known);
     const keys = all(
       'SELECT id, seq, "table", "from", "to" FROM pragma_foreign_key_list(?) ORDER BY id, seq',
       name,
@@ -190,6 +269,7 @@ function open(path: string, context: ConnectContext): Connection {
           declaredType: String(column[1] ?? ""),
           notNull: Number(column[2]) === 1,
           primaryKey: Number(column[3]),
+          held: held?.get(String(column[0])),
         })),
       foreignKeys,
     };
@@ -238,10 +318,11 @@ function open(path: string, context: ConnectContext): Connection {
         }));
 
         const estimates = rowEstimates();
+        const known: HeldByTable = new Map();
         let page: IntrospectedTable[] = [];
         for (const { name, kind, ddl, revision } of tables) {
           if (signal?.aborted) throw stoppedError("cancelled");
-          const table = describeTable(name, kind, estimates);
+          const table = describeTable(name, kind, estimates, known);
           if (table) page.push(introspected(table, ddl, revision));
           if (page.length === PAGE_SIZE) {
             yield page;
@@ -404,16 +485,19 @@ function introspected(table: Table, ddl: unknown, revision: string): Introspecte
     description: null,
     rowEstimate: table.rowEstimate,
     columns: table.columns.map((column, position) => {
-      const type = sqliteColumnType(column.declaredType);
+      const type = heldType(column.held) ?? sqliteColumnType(column.declaredType);
       const order = collations.get(column.name);
       return {
         name: column.name,
         databaseType: column.declaredType,
+        // Values show the type of a held column; the catalog proves nothing of it.
         ...(type.baseType === "string" &&
+        column.held === undefined &&
         (order === null || (order !== undefined && /^binary$/i.test(order)))
           ? { exactGrouping: revision }
           : {}),
         baseType: type.baseType,
+        ...(column.held === "nothing" ? { typeAssumed: true as const } : {}),
         temporalStorage: type.temporalStorage,
         nullable: !column.notNull && !(rowId && column.primaryKey > 0),
         primaryKey: column.primaryKey > 0 && enforced,

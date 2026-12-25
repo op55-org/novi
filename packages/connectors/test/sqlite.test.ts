@@ -243,6 +243,53 @@ describe("SQLite specifics", () => {
     }
   });
 
+  it("types a table's column by what it holds where its declared type does not say", async () => {
+    const dir = mkdtempSync(join(root, "held-"));
+    const file = join(dir, "things.sqlite");
+    const writer = new DatabaseSync(file);
+    writer.exec(`CREATE TABLE things (id UUID, "a ""name""" STRING, price EURO, raw UUID, none POINT,
+        spot POINT, due INTEGER, cost MONEY, plain);
+      INSERT INTO things VALUES ('a-1', 'x', 1.5, x'01', NULL, '(1,2)', 'late', 'free', 'p'),
+        (7, 3, '', NULL, '  ', NULL, 2, 4, 5);
+      CREATE VIEW shown AS SELECT id AS label, price, price * 2 AS twice, none FROM things;
+      CREATE VIEW both AS SELECT id FROM things UNION ALL SELECT id FROM things;
+      CREATE TABLE long (at_end STRING, past STRING);
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= 10000)
+        INSERT INTO long SELECT iif(i = 10000, 'x', i), iif(i > 10000, 'x', i) FROM n`);
+    writer.close();
+    const connection = await sqliteDriver().connect({ path: file, maxConnections: 1 }, context);
+    try {
+      const types: Record<string, Record<string, string>> = {};
+      for await (const page of connection.introspect())
+        for (const { name, columns } of page)
+          types[name] = Object.fromEntries(
+            columns.map((column) => {
+              expect(column.exactGrouping).toBeUndefined();
+              return [column.name, `${column.baseType}${column.typeAssumed ? ", assumed" : ""}`];
+            }),
+          );
+      expect(types).toEqual({
+        things: {
+          id: "string",
+          'a "name"': "string",
+          price: "decimal",
+          raw: "binary",
+          none: "integer, assumed",
+          spot: "string",
+          due: "integer",
+          cost: "decimal",
+          plain: "unknown",
+        },
+        shown: { label: "string", price: "decimal", twice: "unknown", none: "integer, assumed" },
+        both: { id: "string" },
+        long: { at_end: "string", past: "decimal" },
+      });
+    } finally {
+      await connection.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("types expressions from their values", async () => {
     const result = await run(
       "SELECT count(*) AS n, avg(total) AS mean, 'x' || 1 AS text, NULL AS missing FROM orders",

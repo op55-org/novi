@@ -981,6 +981,10 @@ In short:
   enforces it; a key it only declares is `declaredPrimaryKey`, and a
   foreign key it does not check has `enforced: false`; a sort key that is
   not unique is `sortKey`.
+- **A type read from values says when there were none**: a driver whose
+  engine's declared type tells nothing may look at a bounded number of
+  rows, and sets `typeAssumed` on a column that held no value. A sync then
+  keeps the type it knew.
 - **No connection is left behind**, and none returns to the pool with
   session state.
 - **Every connection goes through the `ConnectContext`**: `resolveHost`

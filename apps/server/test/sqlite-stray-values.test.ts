@@ -111,8 +111,8 @@ describe("a question on tables and views alone", () => {
       ["id", "integer", [1, 2], false],
       ["due", "integer", [5, null], true],
       ["hours", "integer", [2, 9.99], false],
-      ["code", "decimal", [null, null], true],
-      ["ref", "decimal", [null, null], true],
+      ["code", "string", ["A1", "B2"], false],
+      ["ref", "string", ["f00d-1", "f00d-2"], false],
     ]);
     expect((await file(visits)).status).toBe(200);
     const marks = await save("Marks", over("marks", { fields: [col("n")] }));

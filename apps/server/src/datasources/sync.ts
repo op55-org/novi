@@ -1,5 +1,12 @@
 import type { IntrospectedColumn, IntrospectedTable } from "@novi/connectors";
-import { type FieldEdit, isNoviError, newId, type SyncProgress, type TableEdit } from "@novi/core";
+import {
+  baseTypeSchema,
+  type FieldEdit,
+  isNoviError,
+  newId,
+  type SyncProgress,
+  type TableEdit,
+} from "@novi/core";
 import { and, eq, or, sql } from "drizzle-orm";
 import { inIds, inTexts, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -252,9 +259,16 @@ function applyColumns(
           enforced: reference.enforced,
         }
       : null;
+    const prior = byName.get(column.name);
+    // No value told the driver this type, so the one read when there were some stands.
+    const known = baseTypeSchema.safeParse(prior?.baseType);
+    const baseType =
+      column.typeAssumed && prior?.databaseType === column.databaseType && known.success
+        ? known.data
+        : column.baseType;
     const inferred = inferSemanticType({
       name: column.name,
-      baseType: column.baseType,
+      baseType,
       // A key the engine only declares still names its rows.
       primaryKey: column.primaryKey || column.declaredPrimaryKey,
       foreignKey: reference !== undefined,
@@ -265,7 +279,6 @@ function applyColumns(
       temporalStorage: column.temporalStorage,
       foreignKey: reference ? { ...reference.references, enforced: reference.enforced } : null,
     };
-    const prior = byName.get(column.name);
     if (!prior) {
       changed = true;
       inserts.push(newField(now, tableId, column, inferred, foreignKey, found));
@@ -275,7 +288,7 @@ function applyColumns(
     const own = prior.edited;
     const next: Partial<FieldRow> = {
       databaseType: column.databaseType,
-      baseType: column.baseType,
+      baseType,
       nullable: column.nullable,
       primaryKey: column.primaryKey,
       declaredPrimaryKey: column.declaredPrimaryKey,

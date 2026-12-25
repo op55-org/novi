@@ -1233,9 +1233,9 @@ even unused duplicates can prevent the engine from reading the rows.
   kinds, including a fraction alongside a wide integer, travel as text
   of unknown kind. A direct file writes each value by its own kind.
   A builder checks against the kind saved from the SQL question's
-  answer, even when it reads past that answer's limit. A sync still
-  lists a table's `UUID` column as the number SQLite's affinity makes of
-  it, so a question on the table alone shows its text as missing.
+  answer, even when it reads past that answer's limit. A table's column
+  of such a type is typed by a sync, from its values
+  ([what it reads](running.md#sqlite)).
 - A builder that only selects a column of no one kind, groups by it,
   sorts by it, or counts where it is present passes each value as it is,
   text such as `0008` included, on screen and in files. The first use that

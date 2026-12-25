@@ -395,6 +395,12 @@ export interface IntrospectedColumn {
   /** The catalog proves that grouping this text column preserves exact equality. */
   exactGrouping?: ColumnInfo["exactGrouping"];
   baseType: BaseType;
+  /**
+   * Set where the driver reads the type from the column's values and found
+   * none: `baseType` is then what it takes such a column for. A sync keeps
+   * the type it knew while the column is declared as it was.
+   */
+  typeAssumed?: true;
   /** For temporal columns, how the time is stored. */
   temporalStorage: TemporalStorage | null;
   nullable: boolean;
