@@ -40,6 +40,7 @@ export {
   keptInstant,
   plainDecimal,
 } from "./keep.ts";
+export { engineText } from "./message.ts";
 export {
   isLoopbackAddress,
   isLoopbackName,
