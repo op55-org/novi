@@ -27,6 +27,7 @@ const refused: [name: string, certificates: string][] = [
     "one and a piece of the next in one block",
     pemOf(btoa(atob(joined(CERTIFICATE, NEXT_CERTIFICATE)).slice(0, -5))),
   ],
+  ["one with a sign among it", pemOf(base64Of(CERTIFICATE).replace(/^.{4}/, "$&*"))],
   ["one without its end", pemOf(btoa(atob(base64Of(CERTIFICATE)).slice(0, -1)))],
   [
     "a private key beside one",

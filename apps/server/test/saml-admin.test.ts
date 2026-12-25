@@ -313,6 +313,8 @@ describe("Check", () => {
       ["one and a line break's byte", bytes(one, Buffer.from("\n"))],
       ["one without its last byte", bytes(one.subarray(0, -1))],
       ["one and a character over", `${bytes(one).replace(/=+$/, "")}AAAAA`],
+      // Decoding passes over it, so the bytes are the certificate's own.
+      ["one with a sign among it that is no base64", bytes(one).replace(/^.{40}/, "$&*")],
       ["the text of one, encoded again", bytes(Buffer.from(whole))],
     ];
     const fields = [
