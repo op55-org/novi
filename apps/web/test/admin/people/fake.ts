@@ -86,6 +86,8 @@ export interface Theirs {
   items?: Partial<DeletionAccount>;
   subscriptions?: RemovalPreview["subscriptions"];
   publicLinks?: RemovalPreview["publicLinks"];
+  /** How often any of it changed: the server sees each change in a revision, whatever is counted. */
+  changes?: number;
 }
 
 interface Group {
@@ -947,7 +949,7 @@ export class FakePeopleNovi {
       subscriptions: theirs?.subscriptions ?? none,
       publicLinks: theirs?.publicLinks ?? none,
     };
-    const sealed = JSON.stringify([person.id, person.revision, account]);
+    const sealed = JSON.stringify([person.id, person.revision, theirs?.changes ?? 0, account]);
     const seal = this.seals.get(sealed) ?? `seal-${this.seals.size + 1}`;
     this.seals.set(sealed, seal);
     if (!confirmed) return ok({ ...account, revision: person.revision, seal });

@@ -200,6 +200,27 @@ describe("what was confirmed is what is done", () => {
     await screen.findByText("Removed Mia Horvat for good");
   });
 
+  it("removes nobody when one of their items was renamed since, though as many would go", async () => {
+    const user = userEvent.setup();
+    const items = { inside: { collections: 0, dashboards: 0, questions: 1 } };
+    const { api, mia } = office({ items });
+    openApp("/admin/people", api);
+    const dialog = await askInList(user);
+    await user.click(await within(dialog).findByRole("radio", { name: "Delete them for good" }));
+    await ready(dialog);
+    api.theirs.set(mia.id, { items, changes: 1 });
+    await user.click(confirmIn(dialog));
+    await within(dialog).findByText(/changed since you looked, so nobody was removed/);
+    expect(api.people.has(mia.id)).toBe(true);
+    await ready(dialog);
+    await user.click(confirmIn(dialog));
+    await screen.findByText("Removed Mia Horvat for good");
+    expect(api.callsTo("POST", REMOVE).map((call) => call.body?.seal)).toEqual([
+      "seal-1",
+      "seal-2",
+    ]);
+  });
+
   it("removes nobody who was reactivated since", async () => {
     const user = userEvent.setup();
     const { api, mia } = office();

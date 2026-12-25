@@ -97,6 +97,13 @@ export interface DeletionPlan {
   closedDrafts: string[];
   tokens: string[];
   heldBy: { questions: string[]; links: string[] };
+  /**
+   * Everything it deletes or changes as it is now: each thing, dashboard
+   * that loses cards, subscription, and open link at its revision, and each
+   * card by its id. A plan made of the same ids after one of them changed is
+   * another plan.
+   */
+  asFound: string[];
 }
 
 const uuids = (ids: readonly string[]): SQL => sql`${sql.param([...ids])}::uuid[]`;
@@ -109,7 +116,8 @@ async function idsOf(executor: Executor, statement: SQL): Promise<string[]> {
 /**
  * Works out what deleting one thing takes and what holds it, as `executor`
  * sees it. With `lock`, in a transaction that holds the tree's lock alone,
- * the rows deleted or changed are locked before what refers to them is read.
+ * the rows deleted or changed are locked before what refers to them is read,
+ * and before their revisions are.
  */
 export async function planDeletion(
   executor: Executor,
@@ -192,7 +200,7 @@ export async function planDeletion(
   const subscriptionIds = await idsOf(
     executor,
     sql`select id::text as id from subscriptions
-      where (spec->'item'->>'id') = any(${texts(items)}) order by id`,
+      where (spec->'item'->>'id') = any(${texts(items)}) order by id ${held}`,
   );
   const links = rowsOf(
     await executor.execute(sql`
@@ -202,7 +210,7 @@ export async function planDeletion(
       where l.target_id = any(${uuids(items)}) or exists (
         select 1 from jsonb_array_elements(l.copy->'questions') as c(question)
         where c.question->>'id' = any(${texts(questionIds)}))
-      order by l.id`),
+      order by l.id ${lock ? sql`for update of l` : sql``}`),
   );
   const linksThat = (test: (row: Record<string, unknown>) => boolean) =>
     links.filter(test).map((row) => String(row.id));
@@ -214,6 +222,7 @@ export async function planDeletion(
         or published_id = any(${uuids(items)})
       order by id`),
   );
+  const openLinks = linksThat((row) => row.own === true && row.open === true);
   return {
     collections: collectionIds,
     dashboards: dashboardIds,
@@ -222,7 +231,7 @@ export async function planDeletion(
     leftOff: leftOff.length,
     losing,
     subscriptions: subscriptionIds,
-    openLinks: linksThat((row) => row.own === true && row.open === true),
+    openLinks,
     closedLinks: linksThat((row) => row.open !== true),
     openDrafts: draftRows.filter((row) => row.open === true).map((row) => String(row.id)),
     closedDrafts: draftRows.filter((row) => row.open !== true).map((row) => String(row.id)),
@@ -236,7 +245,33 @@ export async function planDeletion(
       ),
       links: linksThat((row) => row.own !== true && row.open === true),
     },
+    asFound: [
+      ...(await revisionsOf(executor, "collections", collectionIds)),
+      ...(await revisionsOf(executor, "dashboards", [...dashboardIds, ...losing])),
+      ...(await revisionsOf(executor, "questions", questionIds)),
+      ...(await revisionsOf(executor, "subscriptions", subscriptionIds)),
+      ...(await revisionsOf(executor, "public_links", openLinks)),
+      ...(await idsOf(
+        executor,
+        sql`select id::text as id from dashboard_cards
+          where question_id = any(${uuids(questionIds)}) order by id`,
+      )),
+    ],
   };
+}
+
+/** Rows of one table by id and revision, as they are now, for a seal. */
+export async function revisionsOf(
+  executor: Executor,
+  table: "collections" | "dashboards" | "questions" | "subscriptions" | "public_links",
+  ids: readonly string[],
+): Promise<string[]> {
+  if (ids.length === 0) return [];
+  return idsOf(
+    executor,
+    sql`select id::text || ' ' || revision as id from ${sql.identifier(table)}
+      where id = any(${uuids(ids)}) order by ${sql.identifier(table)}.id`,
+  );
 }
 
 /** Whether something that stays needs what the plan would delete. */
@@ -245,8 +280,9 @@ export const isHeld = (plan: DeletionPlan): boolean =>
 
 /**
  * What a plan takes, as a seal: a keyed digest of everything it would
- * delete or change, for this person and this thing at this revision, so a
- * confirmation holds only while the plan is the one shown.
+ * delete or change, each as it is now, for this person and this thing at
+ * this revision, so a confirmation holds only while the plan is the one
+ * shown. Kept results are left out: they come and go by themselves.
  */
 export function sealOf(
   services: Pick<Services, "secrets">,
@@ -268,6 +304,7 @@ export function sealOf(
       plan.openLinks,
       plan.openDrafts,
       plan.tokens,
+      plan.asFound,
     ]),
   );
 }

@@ -20,6 +20,7 @@ import {
   heldRefusal,
   isHeld,
   planDeletion,
+  revisionsOf,
   sealOf,
 } from "../content/deletion.ts";
 import { listedColumns, visibleItems } from "../content/items.ts";
@@ -94,25 +95,35 @@ interface RunningAs {
   subscriptions: string[];
   openLinks: string[];
   closedLinks: string[];
+  /** The subscriptions and the open links, each at its revision. */
+  asFound: string[];
 }
 
-async function readRunningAs(executor: Executor, id: string): Promise<RunningAs> {
+/** With `lock`, no other change to one of them is under way until the transaction ends. */
+async function readRunningAs(executor: Executor, id: string, lock = false): Promise<RunningAs> {
+  const held = lock ? sql`for update` : sql``;
   const made = rowsOf(
     await executor.execute(
-      sql`select id::text as id from subscriptions where owner_id = ${id}::uuid order by id`,
+      sql`select id::text as id from subscriptions where owner_id = ${id}::uuid order by id ${held}`,
     ),
   );
   const links = rowsOf(
     await executor.execute(sql`
       select id::text as id, stopped_at is null and (ends is null or ends > ${today}) as open
-      from public_links where maker_id = ${id}::uuid order by id`),
+      from public_links where maker_id = ${id}::uuid order by id ${held}`),
   );
   const linksThat = (open: boolean) =>
     links.filter((row) => (row.open === true) === open).map((row) => String(row.id));
+  const subscriptions = made.map((row) => String(row.id));
+  const openLinks = linksThat(true);
   return {
-    subscriptions: made.map((row) => String(row.id)),
-    openLinks: linksThat(true),
+    subscriptions,
+    openLinks,
     closedLinks: linksThat(false),
+    asFound: [
+      ...(await revisionsOf(executor, "subscriptions", subscriptions)),
+      ...(await revisionsOf(executor, "public_links", openLinks)),
+    ],
   };
 }
 
@@ -142,12 +153,7 @@ const sealFor = (
   theirs: RunningAs,
   plan: DeletionPlan,
 ): string =>
-  sealOf(
-    services,
-    checker,
-    ["person", person.id, person.revision, ...theirs.subscriptions, ...theirs.openLinks],
-    plan,
-  );
+  sealOf(services, checker, ["person", person.id, person.revision, ...theirs.asFound], plan);
 
 /** Subscriptions counted, and the first by the name of what each sends, where the reader may see it. */
 async function countedSubscriptions(
@@ -239,7 +245,7 @@ export async function removePerson(
     await takeTree(tx, "exclusive");
     const decide = accessFor({ db: tx }, subject);
     const now = services.clock.now();
-    const theirs = await readRunningAs(tx, id);
+    const theirs = await readRunningAs(tx, id, true);
     const plan = await planItems(tx, person, theirs, now, true);
     if (sealFor(services, decide, person, theirs, plan) !== input.seal) throw changed(person.name);
     // Before any is ended: what is recorded of a sending names whoever asked for it.

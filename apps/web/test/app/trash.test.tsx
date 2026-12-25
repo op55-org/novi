@@ -195,6 +195,22 @@ describe("what was confirmed is what is deleted", () => {
     ]);
   });
 
+  it("deletes nothing when what goes with it changed, though as much would go", async () => {
+    const user = userEvent.setup();
+    const { api, weekly } = office();
+    api.dependents.set(weekly, { subscriptions: 1 });
+    const tab = openTab(api, "/trash");
+    const dialog = await ask(user, tab, "Weekly totals");
+    await ready(dialog);
+    api.dependents.set(weekly, { subscriptions: 1, changes: 1 });
+    await user.click(confirmIn(dialog));
+    await within(dialog).findByText(/changed since you looked, so nothing was deleted/);
+    expect(api.things.has(weekly)).toBe(true);
+    await ready(dialog);
+    await user.click(confirmIn(dialog));
+    await screen.findByText("Deleted “Weekly totals” for good");
+  });
+
   it("deletes nothing under a name it no longer has, and names it as it is now", async () => {
     const user = userEvent.setup();
     const { api, weekly } = office();

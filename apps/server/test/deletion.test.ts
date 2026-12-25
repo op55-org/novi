@@ -8,6 +8,7 @@ import {
   type Query,
   questionRoutes,
   ROOT_COLLECTION_ID,
+  subscriptionRoutes,
 } from "@novi/core";
 import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -28,7 +29,7 @@ import {
   subscriptions,
 } from "../src/db/schema.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
-import { addOwnedQuestion } from "./support/dashboards.ts";
+import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import {
   confirmDeletion,
   DATABASES,
@@ -496,6 +497,48 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       status: 404,
       body: { error: { message: "There is no such question, or you do not have access to it." } },
     });
+  });
+
+  it.skipIf(skipped)("a change to what goes with it, by the same ids, is refused too", async () => {
+    const id = await question(`Watched ${newId()}`, world.ids.shared);
+    const board = await dashboard("Shows it", world.ids.shared);
+    await showOn(world.analyst, board, id);
+    const subscription = await subscribe(db, {
+      ownerId: world.ids.viewer,
+      item: { kind: "question", id },
+      people: [world.ids.viewer],
+      now: world.server.clock.now(),
+    });
+    await trash(world.server, world.analyst, "question", id);
+    const refuses = async (change: () => Promise<unknown>) => {
+      const shown = await previewOf(world.analyst, "question", id);
+      await change();
+      const refused = await confirmDeletion(world.analyst, "question", id, shown);
+      expect(refused).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+      expect(await db.select().from(questions).where(eq(questions.id, id))).toHaveLength(1);
+    };
+    // The dashboard that would lose its card was saved.
+    await refuses(async () =>
+      world.analyst.ok(dashboardRoutes.save, {
+        params: { id: board },
+        body: {
+          ...documentOf(await world.analyst.ok(dashboardRoutes.get, { params: { id: board } })),
+          name: "Shows it still",
+        },
+      }),
+    );
+    // Its card is another card.
+    await refuses(() =>
+      db.update(dashboardCards).set({ id: newId() }).where(eq(dashboardCards.questionId, id)),
+    );
+    // The subscription that would end is another one than was counted.
+    await refuses(() =>
+      world.viewer.ok(subscriptionRoutes.change, {
+        params: { id: subscription },
+        body: { revision: 1, action: "pause" },
+      }),
+    );
+    await deleteForGood(world.analyst, "question", id);
   });
 
   it.skipIf(skipped)("a deletion that fails midway leaves everything", async () => {

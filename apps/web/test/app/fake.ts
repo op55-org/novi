@@ -134,7 +134,7 @@ export class FakeBrowserNovi {
    * as the server would find it from what the fake does not keep; what a
    * collection holds is counted from the fake's own.
    */
-  dependents = new Map<string, Partial<Omit<DeletionAccount, "inside">>>();
+  dependents = new Map<string, Partial<Omit<DeletionAccount, "inside">> & { changes?: number }>();
   /** How many days the trash keeps things for, as the settings say it. */
   trashKeptDays: number | null = null;
   /** The seals given, by the account each is of. */
@@ -1211,6 +1211,7 @@ export class FakeBrowserNovi {
       ? [...this.things.values()].filter((each) => within(each.collectionId))
       : [];
     const none = { count: 0, named: [] };
+    const { changes = 0, ...dependents } = this.dependents.get(id) ?? {};
     const account: DeletionAccount = {
       inside: {
         collections: folders.length,
@@ -1225,9 +1226,18 @@ export class FakeBrowserNovi {
       tokens: 0,
       versions: 1,
       heldBy: { questions: none, publicLinks: none },
-      ...this.dependents.get(id),
+      ...dependents,
     };
-    const sealed = JSON.stringify([who, id, row.revision, things.map((each) => each.id), account]);
+    // Each thing that goes at its revision, as the server seals it, not only which they are.
+    const sealed = JSON.stringify([
+      who,
+      id,
+      row.revision,
+      folders.map((each) => [each, this.collections.get(each)?.revision]),
+      things.map((each) => [each.id, each.revision]),
+      changes,
+      account,
+    ]);
     const seal = this.seals.get(sealed) ?? `seal-${this.seals.size + 1}`;
     this.seals.set(sealed, seal);
     if (!confirmed) return ok({ ...account, revision: row.revision, seal });

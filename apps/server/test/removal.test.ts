@@ -138,8 +138,25 @@ describe("who may remove whom", () => {
       body: { name: "Put among theirs", collectionId: personalCollectionId, query: world.orders() },
     });
     expect((await confirmRemoval(world.admin, id, shown, to)).status).toBe(409);
+    // Renamed since: the same question by its id, and not the one that was shown.
+    const listed = await preview(world.admin, id);
+    expect(listed.items.inside.questions).toBe(1);
+    const { db } = world.server.services;
+    const [theirs] = await db
+      .select({ id: questions.id, revision: questions.revision })
+      .from(questions)
+      .where(eq(questions.collectionId, personalCollectionId));
+    if (!theirs) throw new Error("Nothing among theirs.");
+    await world.admin.ok(questionRoutes.update, {
+      params: { id: theirs.id },
+      body: { name: "Renamed among theirs", revision: theirs.revision },
+    });
+    for (const items of [{ do: "delete" }, to] as const) {
+      expect((await confirmRemoval(world.admin, id, listed, items)).status).toBe(409);
+    }
+    expect(await db.select().from(questions).where(eq(questions.id, theirs.id))).toHaveLength(1);
     const again = await preview(world.admin, id);
-    expect(again.items.inside.questions).toBe(1);
+    expect(again.items.inside).toEqual(listed.items.inside);
     // Reactivated: not the person who was shown.
     await changePerson(world.admin, id, { active: true });
     expect((await confirmRemoval(world.admin, id, again, to)).status).toBe(409);
