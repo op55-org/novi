@@ -132,6 +132,22 @@ describe("keeping an input", () => {
     expect(plainDecimal("e5")).toBeUndefined();
   });
 
+  it("keeps a decimal of a database's longest at the cost of its length, zeroes inside or not", () => {
+    // PostgreSQL keeps 16,383 digits after the point.
+    const zeroes = `0.1${"0".repeat(16_381)}1`;
+    expect(plainDecimal(zeroes)).toBe(zeroes);
+    const least = (text: string) =>
+      Math.min(
+        ...Array.from({ length: 5 }, () => {
+          const start = performance.now();
+          plainDecimal(text);
+          return performance.now() - start;
+        }),
+      );
+    // Work that starts again at each zero is thousands of times that of other digits.
+    expect(least(zeroes) / least(`0.${"1".repeat(16_383)}`)).toBeLessThan(50);
+  });
+
   it("keeps doubles, and what is not finite as missing", async () => {
     const column = await keptOf({ baseType: "float" }, [0.1, "2.5", Number.NaN, "Infinity", "x"]);
     expect(column.values).toEqual([0.1, 2.5, null, null, null]);

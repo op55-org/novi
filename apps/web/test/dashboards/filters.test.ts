@@ -118,11 +118,13 @@ describe("filters in the address", () => {
     expect(decodeValue(total, [1, 2])).toBeUndefined();
   });
 
-  it("clears a filter that has a default, and drops one that has none", () => {
+  it("keeps a filter that was cleared as cleared, and leaves one out only for its default", () => {
     const withDefault = parameter("Status", "text", { default: "Paid" });
     expect(writeValue({}, withDefault, null)).toEqual({ status: "" });
     expect(readValues([withDefault], { status: "" })).toEqual({ [withDefault.id]: null });
-    expect(writeValue({ status: "Paid" }, status, null)).toEqual({});
+    // A card's SQL may have a default where the filter has none.
+    expect(writeValue({ status: "Paid" }, status, null)).toEqual({ status: "" });
+    expect(readValues([status], { status: "" })).toEqual({ [status.id]: null });
     expect(writeValue({ status: "Paid" }, withDefault, undefined)).toEqual({});
   });
 

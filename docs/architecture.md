@@ -1360,7 +1360,8 @@ loses a connection, by a change to a question it reads.
 | --- | --- |
 | A save that leaves the wire and what its filter asks as they were | Keeps it |
 | A save that changes either, or makes the wire on another card | Refused, naming the filter |
-| A run without a value for the filter | Runs: nothing is compared |
+| A run, its step or tag gone from the question | Refused, naming the filter, whether the filter has a value or not |
+| Any other run without a value for the filter | Runs: nothing is compared |
 | A run with a value the tag still takes: one, of a filter that may ask for several | Runs |
 | A run with any other value | Refused, naming the filter. It never runs the SQL's own comparison under the dashboard's name for it |
 | A public link made or replaced | Leaves the card out, and the review lists it |
@@ -1380,15 +1381,17 @@ Values are sent by parameter id:
 | In the values | Means |
 | --- | --- |
 | absent | The parameter's default; with none, no filter (a native tag falls back on its own default). |
-| `null`, blank text, or a list of nothing else | Cleared: no filter, even when there is a default. |
+| `null`, blank text, or a list of nothing else | Cleared: no filter, even when there is a default, the parameter's or a native tag's own. |
 | a value | That value. A number whose digits a double would change stays exact. |
 
 A run is refused, never answered unfiltered, when a `required` parameter
 wired to the card has no value (the diagnostic `parameter-required` names
 it, so the app can ask for one), or when a wiring's target does not exist
-or does not fit the query: a step the question does not have, a column
-target on a native question, a tag target on a structured one, or a tag
-the native question does not declare.
+or does not fit the query, whether or not the parameter has a value: a
+step the question does not have, a column target on a native question, a
+tag target on a structured one, or a tag the native question does not
+declare. A column its step does not have refuses only a run with a value
+for it: without one nothing is compared with the column.
 
 ### The query library
 
@@ -5731,10 +5734,11 @@ too, for scheduled reports, and titles a chart's items the same way.
   seen. The run of a draft refuses the same way, by the same function,
   and so does an agent's draft and its publish.
 - **Wiring that stops fitting.** When a card's question changes so that a
-  wire no longer fits (a column, step, or tag it no longer has), the card
-  fails while that filter has a value, naming the filter; it never runs
-  unfiltered. Without a value the filter filters nothing, and the card
-  runs.
+  wire no longer fits, the card fails, naming the filter; it never runs
+  unfiltered. A step or tag the question no longer has fails it always, the
+  filter set, cleared, or never set, until the card is wired again or the
+  wire is removed. A column it no longer has fails it while the filter has
+  a value: without one the filter compares nothing, and the card runs.
 - **Required filters.** A filter marked required, with no value and no
   default, fails the cards wired to it with `details.parameterId`; the
   others run. A SQL question's required tag without a value or default
@@ -7406,7 +7410,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written
-  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`~tab`,
+  `last-30-day` or `2026-01-01~2026-01-31`. A filter is absent until
+  someone sets it, and again after Reset: one cleared stays in the address
+  as cleared, since a card's SQL may have a default of its own, which
+  stands for an absent filter. The filter bar keeps the two apart for every
+  page it is on. The page's own keys (`~tab`,
   `~refresh`, `~add`, `~built`, `~expand`) begin with `~`, which a slug
   (`[a-z0-9_-]`) never holds, so they never meet a filter whatever it is
   called; an older address's `tab` and `refresh` are read where no filter
