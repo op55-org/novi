@@ -63,7 +63,22 @@ function stall(
   });
 }
 
+/** What Node's own server goes by. */
+const goesBy = (server: ServerType) => {
+  if (!("requestTimeout" in server && "connectionsCheckingInterval" in server)) {
+    throw new Error("Not an HTTP/1.1 server.");
+  }
+  const { headersTimeout, requestTimeout, connectionsCheckingInterval } = server;
+  return { headersTimeout, requestTimeout, connectionsCheckingInterval };
+};
+
 describe("a body that never finishes", () => {
+  it("has the bounds the server was given, and the shipped ones where it was given none", () => {
+    // How long a refusal takes to come is the machine's; what the server waits for is this.
+    expect(goesBy(http)).toEqual(TIMING);
+    expect(goesBy(createHttpServer(server.app.fetch))).toEqual(HTTP_TIMING);
+  });
+
   it("is answered 408 at the bound, on the endpoint with a live token and on the API", async () => {
     const logged = server.logs.lines.length;
     const [mcp, api] = await Promise.all([
@@ -73,8 +88,6 @@ describe("a body that never finishes", () => {
     for (const each of [mcp, api]) {
       expect(each.said).toBe("HTTP/1.1 408 Request Timeout");
       expect(each.ms).toBeGreaterThanOrEqual(TIMING.requestTimeout - 100);
-      // The bound, not the five minutes of Node's own default.
-      expect(each.ms).toBeLessThan(60_000);
     }
     // A request its client never finished is refused, never logged as the server's fault.
     const lines = server.logs.lines.slice(logged);
