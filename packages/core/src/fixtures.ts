@@ -358,3 +358,87 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
     },
   ];
 }
+
+/**
+ * What a variable of a card's SQL is in a run, null where the part of the
+ * SQL that uses it is left out, and the one number the run then answers; or
+ * why the run is refused.
+ */
+export type SqlVariableOutcome = { x: number | null; answer: number } | { refused: string };
+
+/** SQL over rows of its own with one variable, `x`, wired to a filter of numbers. */
+export interface SqlVariableCase {
+  /** How the SQL uses it. */
+  name: string;
+  text: string;
+  tag: TemplateTag;
+  /** The outcome while nothing was given for the filter, with 0 chosen, and once it was cleared. */
+  unset: SqlVariableOutcome;
+  zero: SqlVariableOutcome;
+  cleared: SqlVariableOutcome;
+}
+
+/**
+ * What a card's SQL gives its variable, in each state of the filter wired
+ * to it. The server's tests run each, and the web app's hold to it what its
+ * API in memory answers by.
+ */
+export function sqlVariableCases(): SqlVariableCase[] {
+  const x: TemplateTag = { name: "x", kind: "value", type: "number" };
+  // Two rows, 2 and 3.
+  const matching =
+    "SELECT count(*) AS n FROM (SELECT 2 AS id UNION ALL SELECT 3 AS id) AS two [[WHERE id = {{x}}]]";
+  const needed = { refused: "x needs a value." };
+  const all = { x: null, answer: 2 };
+  const none = { x: 0, answer: 0 };
+  return [
+    {
+      name: "in an optional part",
+      text: matching,
+      tag: { ...x, default: 2 },
+      unset: { x: 2, answer: 1 },
+      zero: none,
+      cleared: all,
+    },
+    {
+      name: "in an optional part, without a default",
+      text: matching,
+      tag: x,
+      unset: all,
+      zero: none,
+      cleared: all,
+    },
+    {
+      name: "in an optional part, marked required",
+      text: matching,
+      tag: { ...x, default: 2, required: true },
+      unset: { x: 2, answer: 1 },
+      zero: none,
+      cleared: needed,
+    },
+    {
+      name: "outside any optional part",
+      text: "SELECT {{x}} AS n",
+      tag: { ...x, default: 2 },
+      unset: { x: 2, answer: 2 },
+      zero: none,
+      cleared: needed,
+    },
+    {
+      name: "outside any optional part, without a default",
+      text: "SELECT {{x}} AS n",
+      tag: x,
+      unset: needed,
+      zero: none,
+      cleared: needed,
+    },
+    {
+      name: "in an optional part, and named in a comment outside it",
+      text: `${matching} -- {{x}}`,
+      tag: { ...x, default: 2 },
+      unset: { x: 2, answer: 1 },
+      zero: none,
+      cleared: all,
+    },
+  ];
+}
