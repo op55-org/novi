@@ -1637,6 +1637,11 @@ and the blank is in one group with the rows that hold nothing.
 | A group by a bucket of it | For each row |
 | The same column in a step a filter on it already narrows | Not again |
 
+A later join on something grouped reads the column it came from, such as
+the UUID behind its text. That column goes through both groupings beside
+it, and a time's own only where the time reads, so it never splits the
+blank group.
+
 The test goes with the value: a later step, a question built on this one,
 a column of one's own, and a bucket keep it. A SQL question's column is
 tested as its driver reads it. A time computed from one (moved, or taken
