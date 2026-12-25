@@ -479,7 +479,8 @@ describe("a SQL variable no value fits", () => {
 
   it.each(cases)("is refused by a save, a wire, and a run: %s", async (_, tag, place, said) => {
     const { admin, analyst } = world.clients;
-    const query = world.native("SELECT count(*) AS n FROM orders WHERE {{x}}", [tag]);
+    const sql = "SELECT count(*) AS n FROM orders WHERE {{x}}";
+    const query = world.native(sql, [tag]);
     const body = { name: "Unfit", collectionId: world.ids.shared, query };
     const refusal = await admin.fails(questionRoutes.create, { body }, "invalid-request");
     expect(refusal.details).toMatchObject({
@@ -487,10 +488,8 @@ describe("a SQL variable no value fits", () => {
     });
 
     // One stored before opens, and says the same at its first run and to a filter.
-    const id = await save("Stored unfit", {
-      ...query,
-      tags: [{ name: "x", kind: "value", type: "text" }],
-    });
+    const plain = { name: "x", kind: "value" as const, type: "text" as const };
+    const id = await save("Stored unfit", world.native(sql, [plain]));
     await world.server.services.db.update(questions).set({ query }).where(eq(questions.id, id));
     expect((await analyst.ok(questionRoutes.get, { params: { id } })).query).toEqual(query);
     expect(await runError(analyst, runRoutes.question, { params: { id }, body: {} })).toMatchObject(

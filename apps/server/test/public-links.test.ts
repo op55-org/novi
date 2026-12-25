@@ -1022,7 +1022,7 @@ describe("a published copy", () => {
 
   it("leaves out a card whose filter a later change of its SQL made unfit, and lists it", async () => {
     const { admin, ids, server } = w;
-    const query = (tag: { multiple?: true }) => ({
+    const query = (tag: { multiple?: true; default: string | string[] }) => ({
       type: "native" as const,
       version: 1 as const,
       language: "sql",
@@ -1031,7 +1031,11 @@ describe("a published copy", () => {
       tags: [{ name: "area", type: "text" as const, kind: "value" as const, ...tag }],
     });
     const byArea = await admin.ok(questionRoutes.create, {
-      body: { name: "By area", collectionId: ids.shared, query: query({ multiple: true }) },
+      body: {
+        name: "By area",
+        collectionId: ids.shared,
+        query: query({ multiple: true, default: ["EMEA"] }),
+      },
     });
     const area = { id: "area", slug: "area", name: "Area", type: "text" as const };
     const card = (questionId: string, y: number, target: ParameterTarget) => ({
@@ -1062,7 +1066,7 @@ describe("a published copy", () => {
     expect((await admin.ok(manage.preview, { body: target })).omitted).toEqual([]);
     await admin.ok(questionRoutes.update, {
       params: { id: byArea.id },
-      body: { revision: byArea.revision, query: query({}) },
+      body: { revision: byArea.revision, query: query({ default: "EMEA" }) },
     });
     const link = await makeLink(admin, target);
     expect(link.preview.omitted).toEqual([{ text: "By area" }]);

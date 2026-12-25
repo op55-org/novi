@@ -31,8 +31,12 @@ import { FakeDashboardApi, openDashboard } from "../dashboards/harness.tsx";
 const settled = () => act(() => new Promise((done) => setTimeout(done, 50)));
 
 /** Shows a toast over what is open, and waits until the page has taken it in. */
-async function late(toaster: Toaster, title = "Created “Weekly”") {
-  act(() => toaster.show({ title, tone: "success" }, toaster.scope()));
+async function late(
+  toaster: Toaster,
+  title = "Created “Weekly”",
+  tone: "success" | "error" = "success",
+) {
+  act(() => toaster.show({ title, tone }, toaster.scope()));
   await screen.findByText(title);
   await settled();
   return () => screen.queryByText(title);
@@ -190,7 +194,8 @@ describe("Escape while a toast shows", () => {
     ] as const) {
       await user.click(within(dialog).getByRole("button", { name: opener }));
       await screen.findByRole(role, { name });
-      const toast = await late(toaster, `Moved from ${opener}`);
+      // Failures stay beside each other; a confirmation takes the place of the one before.
+      const toast = await late(toaster, `Novi could not save “${opener}”`, "error");
       await user.keyboard("{Escape}");
       await waitFor(() => expect(screen.queryByRole(role, { name })).toBeNull());
       expect(dialog.isConnected).toBe(true);
