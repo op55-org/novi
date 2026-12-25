@@ -240,6 +240,14 @@ const fixture = (schema: string): string[] => [
     "created_at" TIMESTAMP_NTZ(9)
   )`,
   `CREATE VIEW ${schema}."big_orders" AS SELECT * FROM ${schema}."orders" WHERE "total" > 100`,
+  `CREATE TABLE ${schema}."branches" (
+    "region" NUMBER(38, 0) NOT NULL, "number" NUMBER(38, 0) NOT NULL,
+    PRIMARY KEY ("region", "number")
+  )`,
+  `CREATE TABLE ${schema}."visits" (
+    "id" NUMBER(38, 0) NOT NULL PRIMARY KEY, "region" NUMBER(38, 0), "branch" NUMBER(38, 0),
+    FOREIGN KEY ("region", "branch") REFERENCES ${schema}."branches" ("region", "number")
+  )`,
   `INSERT INTO ${schema}."customers" VALUES
     (1, 'Ann Okafor'), (2, 'Bo Lindqvist'), (3, 'O''Brien; DROP TABLE customers')`,
   `INSERT INTO ${schema}."orders" VALUES

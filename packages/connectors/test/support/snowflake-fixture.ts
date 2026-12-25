@@ -232,6 +232,26 @@ const CATALOG = (database: string): FixtureCatalog => ({
     },
     { schema: SCHEMA, name: "big_orders", type: "VIEW", columns: orderColumns },
     { schema: SCHEMA, name: "types_demo", rows: 2, columns: [id] },
+    {
+      schema: SCHEMA,
+      name: "branches",
+      columns: ["region", "number"].map((name) => ({ ...id, name })),
+      primaryKey: ["region", "number"],
+    },
+    {
+      schema: SCHEMA,
+      name: "visits",
+      columns: [id, ...["region", "branch"].map((name) => ({ ...id, name, nullable: true }))],
+      primaryKey: ["id"],
+      foreignKeys: [
+        {
+          columns: ["region", "branch"],
+          schema: SCHEMA,
+          table: "branches",
+          to: ["region", "number"],
+        },
+      ],
+    },
   ],
 });
 

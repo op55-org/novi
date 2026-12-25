@@ -452,9 +452,11 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       for await (const page of connection.introspect({ schemas: ["public"] })) tables.push(...page);
       expect(tables.map((table) => table.name).sort()).toEqual([
         "big_orders",
+        "branches",
         "customers",
         "orders",
         "types_demo",
+        "visits",
       ]);
     });
 

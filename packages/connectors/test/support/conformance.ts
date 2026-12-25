@@ -93,6 +93,10 @@ export interface ConformanceInstance {
  * - `orders (id, customer_id -> customers.id, total, created_at)`: 3 rows;
  *   the reference is a foreign key where the engine has them.
  * - `big_orders`: a view of orders with `total > 100`.
+ * - `branches (region, number)` and `visits (id, region, branch)`, no rows
+ *   in either, where the driver reports foreign keys
+ *   (`capabilities.foreignKeys`): `(region, number)` is the key of the
+ *   first, and `(region, branch)` of the second refers to it.
  * - `types_demo`: one row of every base type and one row of nulls, below.
  */
 export interface Engine {
@@ -1214,6 +1218,25 @@ export function describeConformance(
         rest.push(...page.map(key));
       }
       expect(rest.slice(-(listed.length - 1))).toEqual(listed.slice(1).map(key));
+    });
+
+    it("offers no link for a column of a foreign key of several", async (context) => {
+      if (!engine.driver.capabilities.foreignKeys) {
+        context.skip("The driver reports no foreign keys (capabilities.foreignKeys)");
+        return;
+      }
+      const tables: IntrospectedTable[] = [];
+      for await (const page of connection.introspect()) tables.push(...page);
+      const visits = tables.find(({ schema, name }) => schema === engine.schema && name === "visits");
+      expect(visits?.columns.map((column) => column.name)).toEqual(["id", "region", "branch"]);
+      // A link holds one column, and one alone matches every branch of a region.
+      expect(visits?.foreignKeys).toEqual([]);
+      const branches = tables.find(
+        ({ schema, name }) => schema === engine.schema && name === "branches",
+      );
+      // Both columns are its key, which neither is by itself.
+      const keyed = branches?.columns.map((key) => key.primaryKey || key.declaredPrimaryKey);
+      expect(keyed).toEqual([true, true]);
     });
 
     it("lists tables and views with columns, keys, and foreign keys", async (context) => {
