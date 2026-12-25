@@ -180,7 +180,7 @@ describe("a number field", () => {
     ["1e-999", "below the smallest", SIZE],
     ["4e-324", "nearest to 5e-324", SIZE],
     ["6e-324", "nearest to 5e-324 too", SIZE],
-    ["-1.234e-320", "where digits run out", SIZE],
+    ["-1.23456e-320", "where digits run out", SIZE],
   ])("does not take %s, which it could not keep as written (%s)", async (typed, _, says) => {
     const { user, field, held } = setup(5);
     await user.clear(field);
