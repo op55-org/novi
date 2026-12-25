@@ -662,6 +662,27 @@ describe("a measure on its own axis", () => {
     },
   );
 
+  it.each([
+    [0.000001, "<0.001%", true],
+    [0.0004, "0.04%", true],
+    [0.99999999, ">99.999%", true],
+    [1, "100%", true],
+    [1.000001, ">100%", false],
+    [1.2, "120%", false],
+    [-0.000001, ">-0.001%", false],
+  ] as const)(
+    "says which side of none and of the whole a goal of %s of a stack is on: %s",
+    async (goal, said, shown) => {
+      const stored = { y: ["revenue", "orders"], stack: "normalized", goal };
+      const { drawing, notices } = await draw("bar", sales("names"), stored);
+      const { lines = [] } = drawing as ChartDrawing;
+      expect(lines.map((line) => line.words)).toEqual(shown ? [`Goal: ${said}`] : []);
+      expect(noticeTexts(notices)).toEqual(
+        shown ? [] : [`Goal (${said}) is outside what the chart shows.`],
+      );
+    },
+  );
+
   it.each(["line", "combo", "scatter", ...SHARED])(
     "%s: an axis with one end set grows at the other to hold the goal",
     async (type) => {

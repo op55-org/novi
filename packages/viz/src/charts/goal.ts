@@ -6,6 +6,7 @@ import type { IssueList } from "../issues.ts";
 import type { GoalSettings } from "../settings.ts";
 import { wordsOf } from "../words.ts";
 import { isSmall } from "./common.ts";
+import { shareText } from "./single.ts";
 
 /**
  * A chart's goal: whether its axis can show it, what is said of it, and
@@ -98,7 +99,7 @@ export function goalOf(
   const written = axisText(input, axis.measures, value);
   const owner = axis.measures.find((column) => column.name === settings.goalFor);
   const text = axis.shares
-    ? shareText(value, input.context.locale)
+    ? goalShare(value, input.context.locale)
     : owner === undefined
       ? written
       : valueWriter(input.fields, owner, input.context).amount(value);
@@ -219,15 +220,11 @@ function axisText(
 }
 
 /**
- * A share as a stack to 100% writes its own: to a tenth of a percent, and
- * finer where that would read as none or the whole.
+ * A goal on a stack to 100%, as every share is written, but for one a hair
+ * past the whole, which that rule lets read 100%: a stack reaches 100% and
+ * not such a goal, so it says it is past.
  */
-function shareText(value: number, locale: string): string {
-  const write = (share: number, digits: number) =>
-    new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: digits }).format(
-      share,
-    );
-  const text = write(value, 1);
-  const other = value !== 0 && value !== 1 && (text === write(0, 1) || text === write(1, 1));
-  return other ? write(value, 3) : text;
+function goalShare(value: number, locale: string): string {
+  const text = shareText(value, locale);
+  return value > 1 && text === shareText(1, locale) ? `>${text}` : text;
 }

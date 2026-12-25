@@ -5027,7 +5027,8 @@ says how.
   or the whole ("0.03%", "99.996%"), then as a bound ("<0.001%",
   ">99.999%"); a hair past the goal reads 100%. A stack to 100% leaves
   its bars' shares, labels and tooltips alike, to Herceg, which writes
-  them by that rule. The suite's reading of a
+  them by that rule, and a goal on one is written by it too, one past
+  the whole always as past it (">100%"). The suite's reading of a
   written number allows a format's rounding, never to zero or across it
   (`says`), and reads a bound as the share it bounds (`shareBound`).
 - **A number is a number however it travels** (`exact.ts`). What a column
