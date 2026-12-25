@@ -44,11 +44,11 @@ export interface ViolinSettings extends CommonSettings {
 }
 
 /**
- * The most violins drawn. On a page (960 pixels) each of 40 is 23 pixels
- * wide, enough to tell two shapes apart; past it they read as strokes, at
- * any size a dashboard gives them.
+ * The most violins drawn, the same ones at every size. In a small card (240
+ * pixels wide) each of 20 is some six pixels, enough to tell where one is
+ * wide and where it is narrow; of 30 they read as strokes.
  */
-export const MOST_VIOLINS = 40;
+export const MOST_VIOLINS = 20;
 
 export const implementation: VisualizationImplementation<ViolinSettings> = {
   panel: {
