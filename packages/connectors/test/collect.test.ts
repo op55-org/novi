@@ -171,8 +171,9 @@ describe("floats and decimals", () => {
 });
 
 describe("SQLite's own test of whether a number reads", () => {
-  const present = (value: DriverValue) =>
-    SQLITE_FUNCTIONS.scalar.novi_read_number?.(value) !== null;
+  // Registered by name, so its type says nothing of what it takes.
+  const read = SQLITE_FUNCTIONS.scalar.novi_read_number as (value: DriverValue) => unknown;
+  const present = (value: DriverValue) => read(value) !== null;
   const largest = BigInt(Number.MAX_VALUE);
   // Text keeps a leading no-break space as text in a column of numbers.
   const kept = ["7", "-7.5", "1e3", String(largest), `\u00a0${largest - 1n}`, "9".repeat(300)];
