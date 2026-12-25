@@ -2,7 +2,7 @@ import { promisify } from "node:util";
 import { deserialize, serialize } from "node:v8";
 import { deflateRaw, inflateRaw } from "node:zlib";
 import type { CollectedColumn } from "@novi/connectors";
-import { newId } from "@novi/core";
+import { newId, typeFamily } from "@novi/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { type Database, type Executor, rowsOf } from "../db/database.ts";
 import { dataSources, storedResultChunks, storedResults } from "../db/schema.ts";
@@ -53,9 +53,9 @@ import { type ClaimedWrite, ClaimLost } from "./claims.ts";
  *   `maxBytes`: what the servers wrote since, about a quarter of it each.
  * - **Versioned.** The encoding starts with its version; an entry this
  *   release cannot read, whose seal does not open, or that holds a number
- *   no result may (one that is not finite, which the serializer keeps as
- *   it is and JSON would write as missing without a word), is a miss, and
- *   is removed: the question runs again.
+ *   no result may (one that is not finite, as a double or among a column's
+ *   digits, which would be shown as missing without a word), is a miss,
+ *   and is removed: the question runs again.
  */
 
 /** Bytes of one stored chunk at most. */
@@ -80,12 +80,17 @@ export async function encodeResult(result: CachedResult): Promise<Buffer> {
   return Buffer.concat([Buffer.from([ENCODING]), packed]);
 }
 
-/** Whether every number is finite, as a result's are: what is not arrives as missing, and its column says so. */
+/**
+ * Whether every number is finite, as a result's are: what is not arrives as
+ * missing, and its column says so. A number carried as digits is held to the
+ * same: neither an infinity's word nor digits past the largest double.
+ */
 function numbersAreFinite(columns: readonly CollectedColumn[]): boolean {
-  for (const { encoding, data } of columns) {
-    if (encoding !== "f64" && encoding !== "epoch-ms") continue;
-    for (const value of data as readonly (number | null)[]) {
-      if (value !== null && !Number.isFinite(value)) return false;
+  for (const { baseType, encoding, data } of columns) {
+    const digits = encoding === "string" && typeFamily(baseType) === "number";
+    if (!digits && encoding !== "f64" && encoding !== "epoch-ms") continue;
+    for (const value of data as readonly (number | string | null)[]) {
+      if (value !== null && !Number.isFinite(Number(value))) return false;
     }
   }
   return true;
