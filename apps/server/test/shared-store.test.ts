@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { runRoutes } from "@novi/core";
 import { type Dialect, postgres } from "@novi/sql";
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Database, rowsOf } from "../src/db/database.ts";
 import { type CachedResult, type EntryMeta, expiryOf } from "../src/pipeline/cache.ts";
 import { DatabaseResultStore, TIDY_EVERY_MS, tidyStoredResults } from "../src/pipeline/store.ts";
@@ -22,6 +22,7 @@ let cluster: Cluster | null = null;
 afterEach(async () => {
   await cluster?.stop();
   cluster = null;
+  vi.restoreAllMocks();
 });
 
 const resultOf = (text: string, computedAt = Date.now()): CachedResult =>
@@ -43,6 +44,17 @@ const resultOf = (text: string, computedAt = Date.now()): CachedResult =>
     durationMs: 1,
     computedAt,
   }) as CachedResult;
+
+/** A result of one row and one column of numbers or times, whatever it holds. */
+const numberOf = (value: number | null, encoding: "f64" | "epoch-ms" = "f64"): CachedResult => {
+  const result = resultOf("");
+  for (const column of result.collected.columns) {
+    column.baseType = encoding === "f64" ? "integer" : "datetime";
+    column.encoding = encoding;
+    column.data = [value];
+  }
+  return result;
+};
 
 const noise = (bytes: number) => randomBytes(bytes).toString("base64");
 
@@ -229,6 +241,77 @@ describe("the shared result store", () => {
     expect(other.storedKey("key of person B")).not.toBe(store.storedKey("key of person B"));
     const kept = await store.write("kept", resultOf("kept"), await metaOf(on));
     expect(kept && (await other.read(kept))).toBeNull();
+  });
+
+  it("does not serve a result that holds a number no result may, and removes it", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
+    const on = cluster;
+    const { store } = storeOn(on);
+    for (const result of [
+      numberOf(Number.POSITIVE_INFINITY),
+      numberOf(Number.NEGATIVE_INFINITY),
+      numberOf(Number.NaN),
+      numberOf(Number.POSITIVE_INFINITY, "epoch-ms"),
+    ]) {
+      const entry = await store.write("numbers", result, await metaOf(on));
+      expect(entry && (await store.read(entry))).toBeNull();
+      expect(await store.find("numbers")).toBeNull();
+      expect(await count(on)).toBe(0);
+    }
+    // Every number a result may hold, a missing one, and the word as text are served as they were.
+    for (const result of [
+      numberOf(Number.MAX_VALUE),
+      numberOf(null),
+      numberOf(0, "epoch-ms"),
+      resultOf("Infinity"),
+    ]) {
+      const entry = await store.write("numbers", result, await metaOf(on));
+      expect(entry && (await store.read(entry))).toEqual(result);
+    }
+  });
+
+  it("runs a question again when what is stored for it holds a number no result may", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 5,
+      delayMs: 10,
+      cacheTtlSeconds: 600,
+    });
+    const on = cluster;
+    // What the first server stores holds an infinity, as a release that let one through stored it.
+    const write = DatabaseResultStore.prototype.write;
+    vi.spyOn(DatabaseResultStore.prototype, "write").mockImplementationOnce(function (
+      this: DatabaseResultStore,
+      key,
+      result,
+      meta,
+      claim,
+    ) {
+      const { columns, ...collected } = result.collected;
+      const infinite = columns.map((column) => ({
+        ...column,
+        encoding: "f64" as const,
+        data: [Number.POSITIVE_INFINITY],
+      }));
+      const stored = { ...result, collected: { ...collected, columns: infinite } };
+      return write.call(this, key, stored, meta, claim);
+    });
+    const query = on.native("select 'large' as n");
+    const first = await run(on, 0, "analyst", query);
+    expect(first.result?.fromCache).toBe(false);
+    expect(await count(on, sql`kind = 'cache'`)).toBe(1);
+    // The other server finds it, does not serve it, and asks the source.
+    const again = await run(on, 1, "analyst", query);
+    expect(again).toMatchObject({ error: null, result: { fromCache: false } });
+    expect(again.result?.data).toEqual(first.result?.data);
+    expect(on.source.received).toHaveLength(2);
+    // What it stored in its place is served.
+    expect((await run(on, 0, "analyst", query)).result?.fromCache).toBe(true);
+    expect(on.source.received).toHaveLength(2);
   });
 
   it("times entries by the database's clock, whatever the clock of the server that wrote them", {

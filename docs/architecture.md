@@ -2924,8 +2924,9 @@ server; it is authorized as any run.
   with raw deflate at level 1 off it, sealed, and kept in chunks of 1 MB.
   Each server encodes or decodes at most one result at the byte limit
   (64 MB, as sent) at a time, since each holds about twice its size
-  beyond the result while it does. An entry this release cannot read, or
-  whose seal does not open, is a miss, and is removed.
+  beyond the result while it does. An entry this release cannot read,
+  whose seal does not open, or that holds a number that is not finite,
+  which no result may, is a miss, and is removed.
 
 **Limits.**
 
