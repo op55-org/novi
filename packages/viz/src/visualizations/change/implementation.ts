@@ -1,5 +1,5 @@
 import { NoviError } from "@novi/core";
-import { type ChartConfig, type ColumnInput, category, estimateText, segment } from "herceg";
+import { type ChartConfig, category, estimateText, segment } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { amountWriter, nearPlaces } from "../../charts/amounts.ts";
 import {

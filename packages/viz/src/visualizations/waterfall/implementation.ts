@@ -41,7 +41,7 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { NEEDS_ADDITIVE } from "../../suitability.ts";
-import { EMPTY, type HercegTable } from "../../table.ts";
+import { EMPTY } from "../../table.ts";
 import { chromeColors, paletteColor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
 import { ONE_ROW_A_STEP } from "./definition.ts";
