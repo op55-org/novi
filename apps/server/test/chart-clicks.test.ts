@@ -427,8 +427,10 @@ function linkRows(result: ResultSet, rows: number[], shape: Record<string, unkno
 }
 
 /**
- * The rows a network's thing stands for: those that start from it, or
- * where none does, those that end there.
+ * The rows a click on a network's thing stands for: those of the links
+ * drawn that its size counts, or where it has none, those that name it
+ * alone. None where no filter on the two ends says those and no others:
+ * links from it and to it, or a link of its own that is not drawn.
  */
 function thingRows(
   result: ResultSet,
@@ -436,10 +438,20 @@ function thingRows(
   shape: Record<string, unknown>,
   name: unknown,
 ): number[] {
-  const naming = (end: unknown) =>
-    rows.filter((row) => alike(valueIn(result, String(end), row), name));
-  const starting = naming(shape.source);
-  return starting.length > 0 ? starting : naming(shape.target);
+  const ends = (row: number) =>
+    [shape.source, shape.target].map((end) => valueIn(result, String(end), row));
+  const naming = rows.filter((row) => ends(row).some((end) => alike(end, name)));
+  const linked = naming.filter((row) => !ends(row).includes(null));
+  const own = linked.length > 0 ? linked : naming;
+  const every = Array.from({ length: result.rowCount }, (_, row) => row);
+  const same = (some: number[]) => some.length === own.length && own.every((r) => some.includes(r));
+  const [from, to] = ends(own[0] ?? -1);
+  const said = [
+    every.filter((row) => alike(ends(row)[0], name)),
+    every.filter((row) => alike(ends(row)[1], name)),
+    every.filter((row) => ends(row)[0] === from && ends(row)[1] === to),
+  ];
+  return said.some(same) ? own : [];
 }
 
 /** The items of a chart, each clicked: Herceg's list where it lists a mark's items, else a row each. */
@@ -1077,8 +1089,8 @@ describe("the clicks at the edges", () => {
     const of = (name: string) => clicks.find((click) => click.what === `the thing ${name}`);
     expect(of("London")).toMatchObject({ want: [1, 2, 3], got: [1, 2, 3] });
     expect(of("x")).toMatchObject({ want: [1, 2, 7], got: [1, 2, 7] });
-    // Paris's links below zero are not drawn: its rows hold them all the same.
-    expect(of("Paris")).toMatchObject({ want: [5], apart: [4], got: [4, 5] });
+    // Paris's link below zero is not drawn: a click on it opens the one that is.
+    expect(of("Paris")).toMatchObject({ want: [5], got: [5] });
   });
 
   it("a tree's group selects every row inside it, and the whole names nothing", async () => {
