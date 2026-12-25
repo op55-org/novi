@@ -1,123 +1,64 @@
-import dgram from "node:dgram";
-import dns from "node:dns";
-import { Socket } from "node:net";
-import { type FormValue, NoviError } from "@novi/core";
+import { NoviError, type ParamKind } from "@novi/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readServerSettings } from "../src/drivers/server-settings.ts";
 import { checkServer, prelude, sessionStatement } from "../src/drivers/sqlserver/driver.ts";
 import { failureOf } from "../src/drivers/sqlserver/failures.ts";
 import { checkSqlServerStatement } from "../src/drivers/sqlserver/gate.ts";
+import { readSqlServerSettings } from "../src/drivers/sqlserver/routes.ts";
 import { ConnectFailure } from "../src/drivers/sqlserver/session.ts";
 import {
   boundValue,
   columnType,
+  type DescribedColumn,
   driverValue,
+  isAsDescribed,
   resultColumn,
-  retypedStatement,
+  type SentColumn,
   shortestReal,
   spelledType,
   textSizeFor,
 } from "../src/drivers/sqlserver/values.ts";
 import {
-  type ConnectContext,
   type Connection,
   collect,
   type DriverValue,
   type IntrospectedTable,
+  type RunEnd,
   type RunHandle,
-  type RunOptions,
   runLabel,
-  type StopOutcome,
   sqlserverDriver,
 } from "../src/index.ts";
 import {
-  conformanceAnswers,
   DIALECT_SESSION,
   PASSWORD,
-  refusals,
   sqlserverContext,
   standInSettings,
 } from "./engines/sqlserver.ts";
-import { sharedCertificates } from "./support/certificates.ts";
 import { checkCapabilities } from "./support/conformance.ts";
 import { syntaxOf } from "./support/languages.ts";
-import { localhostLookup } from "./support/loopback.ts";
 import {
-  NO_CERTIFICATE,
-  type StandInOptions,
-  startSqlServer,
-} from "./support/sqlserver-standin.ts";
-import type { TdsAnswer, TdsAsked, TdsStandIn } from "./support/tds-standin.ts";
+  always,
+  closeOpened,
+  failure,
+  onStandIn,
+  options,
+  RUN_ID,
+  rowsOf,
+  source,
+  sql,
+} from "./support/sqlserver-source.ts";
+import type { StandInOptions } from "./support/sqlserver-standin.ts";
+import type { TdsAnswer, TdsAsked, TdsColumn } from "./support/tds-standin.ts";
 import type { TdsValue } from "./support/tds-types.ts";
 
 /**
  * SQL Server's driver: what it lets through, how it reads each type, what
  * its errors say, and, on a stand-in that speaks TDS (`tds-standin.ts`),
- * what it sends and in what order. No SQL Server is here: the conformance
+ * what it sends and in what order. What it connects to, and how it stops, is
+ * `sqlserver-connection.test.ts`'s. No SQL Server is here: the conformance
  * suite runs on one that `NOVI_TEST_SQLSERVER_URL` names.
  */
 
-const LABEL = "0193a000-0000-7000-8000-000000000001";
-const options = (extra: Partial<RunOptions> = {}): RunOptions => ({
-  runId: LABEL,
-  signal: new AbortController().signal,
-  timeoutMs: 20_000,
-  ...extra,
-});
-const sql = (text: string, params: (string | number | boolean | null)[] = []) => ({
-  kind: "sql" as const,
-  text,
-  params,
-  kinds: [],
-});
-
-/** The stand-ins' certificate; without `openssl` to make one, what needs a stand-in is skipped. */
-const made = await sharedCertificates();
-const onStandIn = describe.skipIf(made === null);
-const standInNamed = (name: string) => (made === null ? `${name} (${NO_CERTIFICATE})` : name);
-
-/** What was running when a test ended, closed after it. */
-const open: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const close of open.splice(0).reverse()) await close();
-  vi.restoreAllMocks();
-});
-
-/** A stand-in and a data source on it. */
-async function source(
-  standInOptions: StandInOptions = {},
-  settings: FormValue = {},
-  context: ConnectContext = sqlserverContext(),
-  driverOptions: Parameters<typeof sqlserverDriver>[0] = {},
-): Promise<{ standIn: TdsStandIn; connection: Connection }> {
-  const standIn = await startSqlServer({ refuses: refusals, ...standInOptions });
-  open.push(() => standIn.stop());
-  const connection = await sqlserverDriver(driverOptions).connect(
-    standInSettings(standIn.port, settings),
-    context,
-  );
-  open.push(() => connection.close());
-  return { standIn, connection };
-}
-
-/** One answer to every statement of the test's. */
-const always = (answer: TdsAnswer) => () => answer;
-
-async function rowsOf(handle: RunHandle): Promise<DriverValue[][]> {
-  const rows: DriverValue[][] = [];
-  for await (const batch of handle.batches) rows.push(...batch);
-  return rows;
-}
-
-async function failure(work: Promise<unknown>): Promise<NoviError> {
-  try {
-    await work;
-  } catch (error) {
-    expect(error).toBeInstanceOf(NoviError);
-    return error as NoviError;
-  }
-  throw new Error("Expected the work to fail.");
-}
+afterEach(closeOpened);
 
 describe("SQL Server's form", () => {
   it("declares its capabilities and a form that renders", () => {
@@ -286,103 +227,71 @@ describe("SQL Server's types", () => {
     for (const [from, spelled] of cases) expect(spelledType(...from)).toBe(spelled);
   });
 
-  const described = (systemType: string | null, extra = {}) =>
-    resultColumn({
-      name: "x",
-      systemType,
-      collation: null,
-      userSchema: null,
-      userType: null,
-      ...extra,
-    });
+  const described = (systemType: string | null, extra: Partial<DescribedColumn> = {}) => ({
+    name: "x",
+    systemType,
+    collation: null,
+    userType: null,
+    ...extra,
+  });
 
-  it("asks for what the client would round in another type", () => {
-    expect(described("decimal(15,2)")).toMatchObject({ retyped: false, asked: "decimal(15,2)" });
-    expect(described("decimal(16,2)")).toMatchObject({ retyped: true, asked: "varchar(41)" });
-    expect(described("money")).toMatchObject({ retyped: true, asked: "binary(8)" });
-    expect(described("smallmoney")).toMatchObject({ retyped: false });
-    expect(described("ntext", { collation: "Latin1_General_CI_AS" })).toMatchObject({
+  it("names a column of a result as SQL Server does, with its collation, and one of an assembly by its own type", () => {
+    expect(resultColumn(described("ntext", { collation: "Latin1_General_CI_AS" }))).toMatchObject({
       databaseType: "ntext collate Latin1_General_CI_AS",
-      asked: "nvarchar(max) COLLATE Latin1_General_CI_AS",
+      baseType: "string",
     });
-    expect(described(null, { userSchema: "sys", userType: "geography" })).toMatchObject({
+    expect(resultColumn(described(null, { userType: "geography" }))).toMatchObject({
       databaseType: "geography",
       baseType: "binary",
-      asked: "[sys].[geography]",
     });
-    // A name of the database's own is quoted, whatever it holds.
-    expect(described(null, { userSchema: "a]b", userType: "c" }).asked).toBe("[a]]b].[c]");
   });
 
-  it.each([
-    "int) , ([x] int",
-    "int; DROP TABLE t --",
-    "int NULL",
-    "varchar(10) COLLATE x",
-    "varchar('x')",
-    "[int]",
-    'int"',
-    "varchar(10",
-    "varchar()",
-    "decimal(10,2))",
-    "int\n",
-    "",
-  ])("writes no type into a statement that is not spelled as one: %j", (systemType) => {
-    expect(() => described(systemType)).toThrow(/has a type Novi does not know/);
-  });
-
-  it("takes every spelling a system type has", () => {
-    for (const systemType of [
-      "int",
-      "varchar(max)",
-      "nvarchar(4000)",
-      "decimal(38,10)",
+  it.each<[string | null, Omit<SentColumn, "colName">, boolean]>([
+    // The types of a column that may be null, and of one that may not.
+    ["int", { type: { name: "IntN" }, dataLength: 4 }, true],
+    ["int", { type: { name: "Int" } }, true],
+    ["bigint", { type: { name: "IntN" }, dataLength: 4 }, false],
+    ["tinyint", { type: { name: "IntN" }, dataLength: 1 }, true],
+    ["bit", { type: { name: "BitN" }, dataLength: 1 }, true],
+    ["float", { type: { name: "FloatN" }, dataLength: 8 }, true],
+    ["float(53)", { type: { name: "FloatN" }, dataLength: 8 }, true],
+    ["real", { type: { name: "FloatN" }, dataLength: 8 }, false],
+    ["money", { type: { name: "MoneyN" }, dataLength: 8 }, true],
+    ["smallmoney", { type: { name: "MoneyN" }, dataLength: 8 }, false],
+    ["datetime", { type: { name: "DateTimeN" }, dataLength: 8 }, true],
+    ["smalldatetime", { type: { name: "DateTimeN" }, dataLength: 4 }, true],
+    ["datetime2", { type: { name: "DateTime2" }, scale: 7 }, true],
+    ["datetime2(3)", { type: { name: "DateTime2" }, scale: 7 }, false],
+    ["datetimeoffset(3)", { type: { name: "DateTimeOffset" }, scale: 3 }, true],
+    ["decimal(10,2)", { type: { name: "DecimalN" }, dataLength: 9, precision: 10, scale: 2 }, true],
+    [
       "numeric(10, 2)",
-      "datetime2(7)",
-      "sql_variant",
-      "vector(3)",
-      "vector(3, float16)",
-    ]) {
-      expect(() => described(systemType)).not.toThrow();
-    }
-  });
-
-  it("runs a statement with its result in other types, bound and never written into the text", () => {
-    expect(retypedStatement([described("int"), described("decimal(38,2)")], 2)).toBe(
-      "EXECUTE sys.sp_executesql @novi_text, @novi_params, @p1 = @p1, @p2 = @p2 WITH RESULT SETS (([c0] int NULL, [c1] varchar(41) NULL))",
-    );
-    expect(retypedStatement([described("money")], 0)).toBe(
-      "EXECUTE sys.sp_executesql @novi_text WITH RESULT SETS (([c0] binary(8) NULL))",
-    );
-  });
-
-  it("gives every decimal of fifteen digits back from the double it came in", () => {
-    for (let scale = 0; scale <= 15; scale++) {
-      for (const digits of ["999999999999999", "100000000000001", "123456789012345", "5", "0"]) {
-        const written = digits.padStart(scale + 1, "0");
-        const text =
-          scale === 0
-            ? written
-            : `${written.slice(0, written.length - scale)}.${written.slice(-scale)}`;
-        // As the client reads one.
-        const double = Number(digits) / 10 ** scale;
-        const reading = columnType(`decimal(15,${scale})`).reading;
-        expect(driverValue(double, reading, 0)).toBe(text);
-        expect(driverValue(-double, reading, 0)).toBe(digits === "0" ? text : `-${text}`);
-      }
-    }
-  });
-
-  it("reads money from the whole number of ten-thousandths it is", () => {
-    const money = (value: bigint) => {
-      const bytes = Buffer.alloc(8);
-      bytes.writeBigInt64BE(value);
-      return driverValue(bytes, { kind: "money" }, 0);
-    };
-    expect(money(9223372036854775807n)).toBe("922337203685477.5807");
-    expect(money(-9223372036854775808n)).toBe("-922337203685477.5808");
-    expect(money(-1n)).toBe("-0.0001");
-    expect(money(0n)).toBe("0.0000");
+      { type: { name: "NumericN" }, dataLength: 9, precision: 10, scale: 2 },
+      true,
+    ],
+    ["decimal", { type: { name: "DecimalN" }, dataLength: 9, precision: 18, scale: 0 }, true],
+    [
+      "decimal(10,2)",
+      { type: { name: "DecimalN" }, dataLength: 9, precision: 10, scale: 4 },
+      false,
+    ],
+    ["nvarchar(50)", { type: { name: "NVarChar" }, dataLength: 100 }, true],
+    ["nvarchar(50)", { type: { name: "NVarChar" }, dataLength: 200 }, false],
+    ["varchar(max)", { type: { name: "VarChar" }, dataLength: 65_535 }, true],
+    ["sysname", { type: { name: "NVarChar" }, dataLength: 256 }, true],
+    ["ntext", { type: { name: "NText" }, dataLength: 2_147_483_646 }, true],
+    ["timestamp", { type: { name: "Binary" }, dataLength: 8 }, true],
+    ["xml", { type: { name: "Xml" } }, true],
+    ["json", { type: { name: "VarChar" }, dataLength: 65_535 }, true],
+    ["vector(3, float16)", { type: { name: "VarChar" }, dataLength: 65_535 }, true],
+    ["sql_variant", { type: { name: "Variant" }, dataLength: 8009 }, true],
+    [null, { type: { name: "UDT" }, udtInfo: { typeName: "geography" } }, true],
+    [null, { type: { name: "UDT" }, udtInfo: { typeName: "geometry" } }, false],
+    // A type of a later SQL Server's is shown as text, whatever it is sent as.
+    ["quaternion(4)", { type: { name: "VarBinary" }, dataLength: 32 }, true],
+  ])("takes %s sent as %j as the column described: %s", (systemType, sent, same) => {
+    const column = described(systemType, systemType === null ? { userType: "geography" } : {});
+    expect(isAsDescribed([column], [{ colName: "x", ...sent }])).toBe(same);
   });
 
   it("shows a real as the shortest number that is the same real", () => {
@@ -392,7 +301,9 @@ describe("SQL Server's types", () => {
   });
 
   it("refuses a value of another type than its column's, rather than show it wrong", () => {
-    expect(() => driverValue("12", { kind: "money" }, 0)).toThrow(NoviError);
+    // What the client reads of an amount by itself, rounded to a double.
+    expect(() => driverValue(12.5, { kind: "exact" }, 0)).toThrow(NoviError);
+    expect(() => driverValue(12.5, { kind: "variant" }, 0)).toThrow(NoviError);
     expect(() => driverValue(5, { kind: "date" }, 0)).toThrow(NoviError);
   });
 });
@@ -487,7 +398,6 @@ describe("the server a source is on", () => {
     version: "14.0.3465.1",
     edition: 3,
     level: 140,
-    money: Buffer.from("ffffffffffffcfc7", "hex"),
     ...extra,
   });
 
@@ -509,14 +419,13 @@ describe("the server a source is on", () => {
     [{ edition: 6 }, /dedicated SQL pool of Azure Synapse/],
     [{ edition: 11 }, /Fabric warehouse/],
     [{ level: 100 }, /compatibility level 100/],
-    [{ money: Buffer.from("c7cfffffffffffff", "hex") }, /writes money in a way/],
   ])("refuses %j", (extra, message) => {
     expect(() => checkServer(found(extra))).toThrow(message);
   });
 });
 
 describe("what its errors say", () => {
-  const settings = readServerSettings(standInSettings(1433), { port: 1433 });
+  const settings = readSqlServerSettings(standInSettings(1433), { port: 1433 });
   const said = (number: number, message = `Error ${number}.`) =>
     Object.assign(new Error(message), { code: "EREQUEST", number });
   const of = (error: unknown) => failureOf(error, settings) as NoviError;
@@ -530,8 +439,8 @@ describe("what its errors say", () => {
     [1205, "query-failed", /Run it again/],
     [1222, "query-timeout", /waited for rows another program is changing/],
     [10961, "query-timeout", /processor time an administrator allows/],
+    [40549, "query-timeout", /how long it had run/],
     [40613, "datasource-unavailable", /busy or restarting/],
-    [11535, "invalid-query", /one statement at a time/],
     [208, "query-failed", /could not run this query/],
   ])("%i is %s", (number, code, message) => {
     const error = of(said(number));
@@ -539,9 +448,26 @@ describe("what its errors say", () => {
     expect(error.message).toMatch(message);
   });
 
-  it("says a query that ran out of memory or space did", () => {
-    for (const number of [701, 1105, 8645, 9002, 40551]) {
-      expect(of(said(number)).details).toMatchObject({ exhausted: true });
+  it("says a query needs more than the server gives one only where the server says so", () => {
+    for (const number of [8657, 40550, 40551, 40552, 40553]) {
+      const error = of(said(number));
+      expect({ number, details: error.details }).toMatchObject({
+        number,
+        details: { exhausted: true, databaseCode: String(number) },
+      });
+    }
+    // Room, workers, or space that other work had: another try may find it.
+    for (const number of [701, 1105, 8645, 8651, 9002, 10928, 10929, 10936, 40501, 49918]) {
+      const error = of(said(number, `Resource ID : 1. Error ${number}.`));
+      expect({ number, code: error.code, details: error.details }).toEqual({
+        number,
+        code: "query-failed",
+        details: {
+          databaseCode: String(number),
+          databaseMessage: `Resource ID : 1. Error ${number}.`,
+        },
+      });
+      expect(error.message).toMatch(/in use by other work\. Run it again in a minute/);
     }
   });
 
@@ -592,13 +518,19 @@ describe("what its errors say", () => {
     expect(refused(4060, 18456).message).toMatch(/could not open the database "shop"/);
     expect(refused(40615).message).toMatch(/Azure's firewall/);
     expect(refused(40613).message).toMatch(/busy or restarting/);
-    for (const number of [18456, 4060, 40615, 40613, 5]) {
-      expect(refused(number).code).toBe("datasource-unavailable");
+    expect(refused(10928).message).toMatch(/busy or restarting/);
+    // One Novi has no words for: the server's.
+    expect(refused(5).message).toBe("The database refused Novi's connection: 5");
+    for (const number of [18456, 4060, 40615, 40613, 10928, 5]) {
+      expect(refused(number)).toMatchObject({
+        code: "datasource-unavailable",
+        details: { databaseCode: String(number), databaseMessage: String(number) },
+      });
     }
   });
 });
 
-onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
+onStandIn("on a stand-in that speaks TDS", () => {
   it("describes a statement, runs it in a transaction, rolls that back, and resets the session", async () => {
     const { standIn, connection } = await source({
       answers: always({ columns: [{ name: "n", type: "int" }], rows: [[1]] }),
@@ -609,7 +541,7 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
       options(),
     );
     expect(handle.columns).toEqual([{ name: "n", databaseType: "int", baseType: "integer" }]);
-    expect(handle.engineId).toBe(`novi-run-${LABEL}`);
+    expect(handle.engineId).toBe(`novi-run-${RUN_ID}`);
     expect(await rowsOf(handle)).toEqual([[1]]);
     // The connection goes back behind the answer; the next run waits for it.
     await rowsOf(await connection.run(sql("SELECT 2"), options()));
@@ -669,7 +601,7 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
     ).toEqual(["describe"]);
   });
 
-  it("reads every type exactly, asking for wide decimals as text and money as bytes", async () => {
+  it("reads every type exactly", async () => {
     const values: [type: string, sent: TdsValue, read: DriverValue][] = [
       ["tinyint", 255, 255],
       ["bigint", -9223372036854775808n, "-9223372036854775808"],
@@ -677,17 +609,28 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
       ["float", 1.7976931348623157e308, 1.7976931348623157e308],
       ["real", 0.1, 0.1],
       ["decimal(12,2)", "-0.05", "-0.05"],
+      ["decimal(9,0)", "999999999", "999999999"],
+      ["decimal(15,2)", "9999999999999.99", "9999999999999.99"],
+      ["decimal(16,2)", "99999999999999.99", "99999999999999.99"],
+      ["numeric(28,28)", "0.1234567890123456789012345678", "0.1234567890123456789012345678"],
       [
         "decimal(38,10)",
         "-9999999999999999999999999999.0123456789",
         "-9999999999999999999999999999.0123456789",
       ],
+      ["decimal(38,0)", `${10n ** 38n - 1n}`, `${10n ** 38n - 1n}`],
+      ["money", "922337203685477.5807", "922337203685477.5807"],
       ["money", "-922337203685477.5808", "-922337203685477.5808"],
+      ["money", "-0.0001", "-0.0001"],
+      ["money", "0", "0.0000"],
       ["smallmoney", "-214748.3648", "-214748.3648"],
       ["char(5)", "ab", "ab"],
       ["nchar(5)", " é ", " é"],
       ["varchar(9)", "ab  ", "ab  "],
       ["nvarchar(max)", "日本 \u{1f600}", "日本 \u{1f600}"],
+      ["text", "é", "é"],
+      ["ntext", "日本", "日本"],
+      ["image", Buffer.from([1, 2, 3]), { byteLength: 3 }],
       [
         "uniqueidentifier",
         "6F9619FF-8B86-D011-B42D-00C04FC964FF",
@@ -702,12 +645,13 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
       ["smalldatetime", "2024-03-10 12:30:00", "2024-03-10 12:30:00.000"],
       ["datetimeoffset(3)", "2024-03-10 12:30:00 +05:30", "2024-03-10T07:00:00.000Z"],
       ["varbinary(max)", Buffer.from([1, 2, 3]), { byteLength: 3 }],
+      ["timestamp", Buffer.alloc(8), { byteLength: 8 }],
       ["xml", "<a>é</a>", "<a>é</a>"],
       ["geography", Buffer.from([1, 2]), { byteLength: 2 }],
       ["json", '{"a": 1}', '{"a": 1}'],
     ];
     const columns = values.map(([type], index) => ({ name: `v${index}`, type }));
-    const { standIn, connection } = await source({
+    const { connection } = await source({
       answers: always({ columns, rows: [values.map(([, sent]) => sent), values.map(() => null)] }),
     });
     const rows = await rowsOf(await connection.run(sql("SELECT 1"), options()));
@@ -715,19 +659,179 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
       expect({ type, value: rows[0]?.[index] }).toEqual({ type, value: read });
       expect({ type, value: rows[1]?.[index] }).toEqual({ type, value: null });
     });
-    const run = standIn.asked.find((each) => each.kind === "statement" && each.text === "SELECT 1");
-    const askedFor = (type: string) => run?.retyped?.[values.findIndex(([each]) => each === type)];
-    expect(askedFor("decimal(38,10)")).toBe("varchar(41)");
-    expect(askedFor("money")).toBe("binary(8)");
-    expect(askedFor("geography")).toBe("[sys].[geography]");
   });
 
-  it("runs a statement as it is where nothing needs another type", async () => {
-    const { standIn, connection } = await source({
-      answers: always({ columns: [{ name: "a", type: "decimal(10,2)" }], rows: [["1.5"]] }),
+  it("shows a value of an sql_variant as a column of the type it has does, every digit of it", async () => {
+    const held: [variant: string, value: string | number | boolean | Buffer, shown: string][] = [
+      [
+        "decimal(38,10)",
+        "-9999999999999999999999999999.0123456789",
+        "-9999999999999999999999999999.0123456789",
+      ],
+      ["numeric(20,2)", "123456789012345678.90", "123456789012345678.90"],
+      ["money", "922337203685477.5807", "922337203685477.5807"],
+      ["smallmoney", "-0.0001", "-0.0001"],
+      ["bigint", "9223372036854775807", "9223372036854775807"],
+      ["int", -5, "-5"],
+      ["bit", true, "true"],
+      ["float", 0.1, "0.1"],
+      ["real", 0.1, "0.1"],
+      ["nvarchar(20)", "日本", "日本"],
+      // Read in the code page of its own collation.
+      ["varchar(20)", "Привет", "Привет"],
+      ["date", "2024-03-10", "2024-03-10"],
+      ["time(3)", "13:45:30.500", "13:45:30.5"],
+      ["datetime2(3)", "2024-03-10 12:30:00.500", "2024-03-10 12:30:00.500"],
+      ["datetimeoffset(0)", "2024-03-10 12:30:00 +05:30", "2024-03-10T07:00:00.000Z"],
+      ["varbinary(9)", Buffer.from([1, 2]), "<2 bytes>"],
+    ];
+    const { connection } = await source({
+      answers: always({
+        columns: [{ name: "v", type: "sql_variant" }],
+        rows: [...held.map(([variant, value]) => [{ variant, value }]), [null]],
+      }),
     });
-    expect(await rowsOf(await connection.run(sql("SELECT 1"), options()))).toEqual([["1.50"]]);
-    expect(standIn.asked.at(-1)?.retyped ?? null).toBeNull();
+    const handle = await connection.run(sql("SELECT v FROM t"), options());
+    expect(handle.columns).toEqual([
+      { name: "v", databaseType: "sql_variant", baseType: "unknown" },
+    ]);
+    expect(await rowsOf(handle)).toEqual([...held.map(([, , shown]) => [shown]), [null]]);
+  });
+
+  it("sends each kind of value in the type it is declared as, and declares a statement as it was described", async () => {
+    const { standIn, connection } = await source({
+      answers: always({ columns: [{ name: "a", type: "int" }], rows: [[1]] }),
+    });
+    const values: [kind: ParamKind, given: string | number | boolean | null, sent: unknown][] = [
+      ["integer", 5, 5],
+      ["integer", "9007199254740993", 9007199254740993n],
+      ["integer", null, null],
+      ["number", 1.5, 1.5],
+      ["exact", "-0.0001", "-0.0001"],
+      ["boolean", false, false],
+      ["text", "é'; DROP TABLE t --", "é'; DROP TABLE t --"],
+      ["text", "x".repeat(4001), "x".repeat(4001)],
+      ["date", "2024-01-02", "2024-01-02"],
+      ["zone", "0a0b", Buffer.from([10, 11])],
+      ["zone", "00".repeat(8001), Buffer.alloc(8001)],
+    ];
+    const text = `SELECT ${values.map((_, index) => `@p${index + 1}`).join(", ")}, @@SPID`;
+    const run = {
+      kind: "sql" as const,
+      text,
+      params: values.map(([, given]) => given),
+      kinds: values.map(([kind]) => kind),
+    };
+    // The stand-in refuses a value not declared, not given, or of another type than declared.
+    expect(await rowsOf(await connection.run(run, options()))).toEqual([[1]]);
+    const [described, ran] = standIn.asked.filter((each) => each.text === text);
+    expect([described?.kind, ran?.kind]).toEqual(["describe", "statement"]);
+    expect([...(ran?.values.values() ?? [])]).toEqual(values.map(([, , sent]) => sent));
+    expect(described?.declared).toBe(
+      "@p1 int, @p2 bigint, @p3 int, @p4 float, @p5 nvarchar(4000), @p6 bit, @p7 nvarchar(4000), @p8 nvarchar(max), @p9 nvarchar(4000), @p10 varbinary(8000), @p11 varbinary(max)",
+    );
+    expect(ran?.declared?.replace(/\s+/g, " ")).toBe(described?.declared);
+
+    const missing = await failure(connection.run({ ...run, text: "SELECT @p1, @p12" }, options()));
+    expect(missing.details).toMatchObject({ databaseCode: "137" });
+  });
+
+  const PRICES: readonly TdsColumn[] = [
+    { name: "cost", type: "decimal(10,2)" },
+    { name: "price", type: "decimal(10,2)" },
+  ];
+  it.each<[string, readonly TdsColumn[], TdsValue[]]>([
+    [
+      "in another order",
+      [
+        { name: "price", type: "decimal(10,2)" },
+        { name: "cost", type: "decimal(10,2)" },
+      ],
+      ["20", "10"],
+    ],
+    [
+      "with more decimal places",
+      [
+        { name: "cost", type: "decimal(10,4)" },
+        { name: "price", type: "decimal(10,2)" },
+      ],
+      ["1.2345", "10"],
+    ],
+    [
+      "of another type",
+      [
+        { name: "cost", type: "float" },
+        { name: "price", type: "decimal(10,2)" },
+      ],
+      [1.5, "10"],
+    ],
+    [
+      "with a column renamed",
+      [
+        { name: "cost", type: "decimal(10,2)" },
+        { name: "Price", type: "decimal(10,2)" },
+      ],
+      ["1", "10"],
+    ],
+    ["with a column less", [{ name: "cost", type: "decimal(10,2)" }], ["1"]],
+    ["with a column more", [...PRICES, { name: "tax", type: "int" }], ["1", "10", 2]],
+  ])("shows no row of a result that comes %s than described", async (_, columns, row) => {
+    const { connection } = await source({
+      answers: ({ text }) =>
+        text === "SELECT * FROM prices"
+          ? { described: PRICES, columns, rows: Array.from({ length: 5000 }, () => row) }
+          : { columns: [{ name: "a", type: "int" }], rows: [[1]] },
+    });
+    const error = await failure(connection.run(sql("SELECT * FROM prices"), options()));
+    expect(error.code).toBe("query-failed");
+    expect(error.message).toBe(
+      "A table or a view this query reads was changed while it ran. Run it again.",
+    );
+    // The connection goes on.
+    expect(await rowsOf(await connection.run(sql("SELECT 2"), options()))).toEqual([[1]]);
+  });
+
+  /** A run's rows by batch, and how they ended. */
+  async function batchesOf(handle: RunHandle): Promise<{ batches: number[]; end: RunEnd }> {
+    const batches: number[] = [];
+    for (;;) {
+      const next = await handle.batches.next();
+      if (next.done) return { batches, end: next.value };
+      batches.push(next.value.length);
+    }
+  }
+
+  it("reads no further than the rows a run may have, and says whether there were more", async () => {
+    const { standIn, connection } = await source({
+      answers: always({
+        columns: [{ name: "n", type: "int" }],
+        rows: Array.from({ length: 100 }, (_, index) => [index]),
+      }),
+    });
+    const read = async (maxRows: number) =>
+      batchesOf(await connection.run(sql("SELECT n FROM t"), options({ maxRows })));
+    const cut = { complete: false, cut: "rows" };
+    expect(await read(2)).toEqual({ batches: [2], end: cut });
+    expect(await read(99)).toEqual({ batches: [99], end: cut });
+    expect(await read(100)).toEqual({ batches: [100], end: { complete: true } });
+    expect(await read(101)).toEqual({ batches: [100], end: { complete: true } });
+    // Never asked of the server in a setting that changes what else a statement does.
+    expect(standIn.asked.filter((each) => /ROWCOUNT/i.test(each.text))).toEqual([]);
+  });
+
+  it("stops a statement at the rows a run may have", async () => {
+    function* endless(): Generator<TdsValue[]> {
+      for (let n = 0; ; n++) yield [n];
+    }
+    const { standIn, connection } = await source({
+      answers: () => ({ columns: [{ name: "n", type: "int" }], rows: endless() }),
+    });
+    const handle = await connection.run(sql("SELECT n FROM t"), options({ maxRows: 5000 }));
+    expect(await batchesOf(handle)).toEqual({
+      batches: [2000, 2000, 1000],
+      end: { complete: false, cut: "rows" },
+    });
+    await vi.waitFor(() => expect(standIn.attentions()).toBe(1));
   });
 
   it("ends a run at an error that comes after rows, and goes on after it", async () => {
@@ -747,12 +851,9 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
     expect(await rowsOf(await connection.run(sql("SELECT 2"), options()))).toEqual([[1]]);
   });
 
-  it.each([
-    ["a plain result", "int"],
-    ["a retyped one", "decimal(38,2)"],
-  ])("refuses a statement that gives a second result after %s", async (_, type) => {
+  it("refuses a statement that gives a second result", async () => {
     const answer: TdsAnswer = {
-      columns: [{ name: "a", type }],
+      columns: [{ name: "a", type: "int" }],
       rows: [[1]],
       more: { columns: [{ name: "b", type: "int" }], rows: [[2]] },
     };
@@ -770,55 +871,6 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
     expect(error.code).toBe("query-failed");
     expect(error.details).toMatchObject({ databaseCode: "208" });
     expect(standIn.asked.filter((each) => each.text.includes("missing"))).toHaveLength(1);
-  });
-
-  it("takes a new connection after one the server ended", async () => {
-    const { standIn, connection } = await source({ answers: conformanceAnswers });
-    expect(await rowsOf(await connection.run(sql("SELECT 1 AS a"), options()))).toEqual([[1]]);
-    await vi.waitFor(() => expect(standIn.sessions()[0]?.inTransaction).toBe(false));
-    standIn.drop();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(await rowsOf(await connection.run(sql("SELECT 2 AS a"), options()))).toEqual([[2]]);
-    expect(standIn.logins).toHaveLength(2);
-  });
-
-  it("ends a run whose connection is lost, and says the stop was not confirmed", async () => {
-    const { standIn, connection } = await source({
-      answers: always({ columns: [{ name: "a", type: "int" }], rows: [[1]], works: 20_000 }),
-    });
-    const run = connection.run(sql("SELECT 1"), options());
-    await vi.waitFor(() => expect(standIn.sessions()[0]?.running).toBe(`novi-run-${LABEL}`));
-    standIn.drop();
-    const error = await failure(run);
-    expect(error.code).toBe("datasource-unavailable");
-    expect(error.message).toMatch(/closed unexpectedly/);
-  });
-
-  it("counts a stop the server does not answer until the run's own limit", async () => {
-    const { standIn, connection } = await source(
-      {
-        answers: always({ columns: [{ name: "a", type: "int" }], rows: [[1]], works: 20_000 }),
-        ignoresAttention: true,
-      },
-      {},
-      sqlserverContext(),
-      { cancelLimitMs: 100 },
-    );
-    const stops: Promise<StopOutcome>[] = [];
-    const started = Date.now();
-    const error = await failure(
-      connection.run(
-        sql("SELECT 1"),
-        options({ timeoutMs: 300, lingering: (stopped) => stops.push(stopped) }),
-      ),
-    );
-    expect(error.code).toBe("query-timeout");
-    expect(await Promise.all(stops)).toEqual([
-      { confirmed: false, reason: expect.stringMatching(/connection ended/) },
-    ]);
-    expect(standIn.attentions()).toBe(1);
-    // The engine's margin past the run's limit.
-    expect(Date.now() - started).toBeGreaterThan(300);
   });
 
   it("ends the rows at a row of values no setting of the server cuts", async () => {
@@ -858,150 +910,7 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
   });
 });
 
-onStandIn(standInNamed("the network"), () => {
-  const answers = conformanceAnswers;
-  const local = () => sqlserverContext({ lookup: localhostLookup });
-  const authority = made?.ca ?? "";
-
-  it("is encrypted and the server's name checked, unless the form says otherwise", async () => {
-    const { standIn, connection } = await source(
-      { answers },
-      { host: "localhost", tls: null, caCertificate: authority },
-      local(),
-    );
-    expect(await rowsOf(await connection.run(sql("SELECT 4 AS four"), options()))).toEqual([[4]]);
-    expect(standIn.logins[0]).toMatchObject({ encrypted: true, password: PASSWORD });
-
-    const to = async (settings: FormValue) => {
-      const other = await sqlserverDriver().connect(
-        standInSettings(standIn.port, settings),
-        local(),
-      );
-      open.push(() => other.close());
-      return other;
-    };
-    // An authority Novi does not know.
-    const unknown = await failure((await to({ host: "localhost", tls: "verify" })).test());
-    expect(unknown.message).toMatch(/not signed by an authority Novi trusts/);
-    // A certificate for another name.
-    const named = await failure(
-      (await to({ host: "127.0.0.1", tls: "verify", caCertificate: authority })).test(),
-    );
-    expect(named.message).toMatch(/different host name/);
-    // Nobody signed in where the server was not known.
-    expect(standIn.logins).toHaveLength(1);
-    await (await to({ tls: "require" })).test();
-    expect(standIn.logins[1]).toMatchObject({ encrypted: true });
-  });
-
-  it("never carries the password in the clear: not by a choice, and not to a server that cannot encrypt", async () => {
-    const without = await source({ tls: null });
-    const refused = await failure(without.connection.test());
-    expect(refused.message).toMatch(/does not accept encrypted connections/);
-    expect(without.standIn.logins).toEqual([]);
-
-    await expect(
-      sqlserverDriver().connect(standInSettings(without.standIn.port, { tls: "disable" }), local()),
-    ).rejects.toThrow(/must be one of: verify, require/);
-  });
-
-  it("goes on to the server it is sent to, once the operator's rules allow that one too", async () => {
-    const second = await startSqlServer({ answers, refuses: refusals });
-    open.push(() => second.stop());
-    const lookup = async (host: string) =>
-      host === "first.test" || host === "second.test"
-        ? [{ address: "127.0.0.1", family: 4 }]
-        : Promise.reject(new Error(`asked for ${host}`));
-    const sent = { host: "second.test", port: second.port };
-    const { standIn, connection } = await source(
-      { sendsOnTo: sent },
-      { host: "first.test" },
-      sqlserverContext({ lookup }),
-    );
-    expect(await rowsOf(await connection.run(sql("SELECT 4 AS four"), options()))).toEqual([[4]]);
-    expect([standIn.logins.length, second.logins.length]).toEqual([1, 1]);
-
-    const refused = await source(
-      { sendsOnTo: sent },
-      { host: "first.test" },
-      sqlserverContext({ lookup, allowedHosts: ["first.test"] }),
-    );
-    const error = await failure(refused.connection.test());
-    expect(error.code).toBe("forbidden");
-    expect(error.message).toMatch(/second\.test/);
-    expect(second.logins).toHaveLength(1);
-  });
-
-  it("is reached only through sockets whose host Novi checked", async () => {
-    const second = await startSqlServer({ answers, refuses: refusals });
-    open.push(() => second.stop());
-    const context = sqlserverContext({
-      lookup: async () => [{ address: "127.0.0.1", family: 4 }],
-    });
-    /** The addresses checked and not yet connected to: each check lets one connection through. */
-    const checked: string[] = [];
-    const watched: ConnectContext = {
-      ...context,
-      syntax: (language) => context.syntax(language),
-      resolveHost: async (host, port, how) => {
-        const found = await context.resolveHost(host, port, how);
-        checked.push(`${found.address}:${port}`);
-        return found;
-      },
-    };
-    const others: string[] = [];
-    const connect = Socket.prototype.connect;
-    let connections = 0;
-    Socket.prototype.connect = function (this: Socket, ...args: unknown[]): Socket {
-      const target = `${String(args[1])}:${String(args[0])}`;
-      const index = checked.indexOf(target);
-      if (index < 0) {
-        others.push(JSON.stringify(args).slice(0, 200));
-        throw new Error("A connection was opened past Novi's own socket.");
-      }
-      checked.splice(index, 1);
-      connections++;
-      return (connect as (...given: unknown[]) => Socket).apply(this, args);
-    } as typeof connect;
-    const packets = vi.spyOn(dgram, "createSocket");
-    const names = vi.spyOn(dns, "lookup");
-    try {
-      const { standIn, connection } = await source(
-        { sendsOnTo: { host: "second.test", port: second.port } },
-        { host: "first.test" },
-        watched,
-      );
-      // Nothing is connected to yet; the stand-in asked for its own address as it started.
-      expect(connections).toBe(0);
-      names.mockClear();
-      await connection.test();
-      expect(await rowsOf(await connection.run(sql("SELECT 4 AS four"), options()))).toEqual([[4]]);
-      // Signed in again after the server went away, and stopped while it works.
-      second.drop();
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      const slow = conformanceSlow();
-      const error = await failure(connection.run(sql(slow), options({ timeoutMs: 200 })));
-      expect(error.code).toBe("query-timeout");
-      expect([standIn.logins.length, second.logins.length]).toEqual([2, 2]);
-    } finally {
-      Socket.prototype.connect = connect;
-    }
-    expect(others).toEqual([]);
-    expect(checked).toEqual([]);
-    // The first server, and the one it sends on to, twice.
-    expect(connections).toBe(4);
-    expect(packets).not.toHaveBeenCalled();
-    expect(names).not.toHaveBeenCalled();
-  });
-});
-
-/** The suite's slow statement, as the stand-in knows it. */
-function conformanceSlow(): string {
-  const places = Array.from({ length: 10 }, (_, place) => place);
-  return `SELECT COUNT_BIG(*) AS n FROM ${places.map((place) => `digits AS d${place}`).join(" CROSS JOIN ")} WHERE ${places.map((place) => `d${place}.d`).join(" + ")} = 95`;
-}
-
-onStandIn(standInNamed("the catalog"), () => {
+onStandIn("the catalog", () => {
   const TABLES: StandInOptions["tables"] = [
     {
       schema: "sales",
@@ -1130,6 +1039,27 @@ onStandIn(standInNamed("the catalog"), () => {
     expect(rest).toHaveLength(131);
     // Nothing of a name is written into a statement.
     expect(standIn.asked.filter((each) => /t118|'a'|'b'/.test(each.text))).toEqual([]);
+  });
+
+  it("holds no more of the catalog than it may, and says to choose schemas", async () => {
+    const wide = Array.from({ length: 20 }, (_, table) => ({
+      schema: "a",
+      name: `t${table}`,
+      columns: Array.from({ length: 100 }, (_, index) => ({
+        name: `c${index}`,
+        base: "int",
+        description: "x".repeat(1000),
+      })),
+    }));
+    const holding = async (ownBytes: number) => {
+      const { connection } = await source({ tables: wide }, {}, sqlserverContext(), { ownBytes });
+      return listed(connection);
+    };
+    // Two bytes a character, of two thousand columns' comments.
+    expect(await holding(6_000_000)).toHaveLength(20);
+    const error = await failure(holding(3_000_000));
+    expect(error.code).toBe("unsupported");
+    expect(error.message).toMatch(/Choose fewer schemas/);
   });
 
   it("stops when it is told to", async () => {

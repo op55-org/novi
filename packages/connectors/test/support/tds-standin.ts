@@ -3,9 +3,7 @@ import { Duplex } from "node:stream";
 import { TLSSocket } from "node:tls";
 import {
   COLLATION,
-  decimalText,
   longText,
-  moneyBytes,
   shortText,
   type TdsType,
   type TdsValue,
@@ -19,12 +17,18 @@ import {
  * as far as Novi's driver and its client use it: the pre-login and its TLS,
  * signing in (and being sent on to another server), batches and
  * `sp_executesql` with their values, `sp_describe_first_result_set`,
- * `WITH RESULT SETS`, transactions, the reset of a session, and attention.
+ * transactions, the reset of a session, and attention.
  *
  * It knows no SQL: a test says what each statement answers (`answers`), and
- * the stand-in does what a server does around it. What it does with it is
- * written from Microsoft's documents, not seen of a server: it checks that
- * the driver does as they say, and says nothing of what SQL Server does.
+ * the stand-in does what a server does around it. It refuses what a server
+ * does of a statement's values: one it names and nobody declared, one
+ * declared and not given, and one given and not declared. Past a server, it
+ * refuses a value sent in another type than it is declared as, which a
+ * server converts, and a statement declared otherwise than it was described.
+ *
+ * What it does is written from Microsoft's documents, not seen of a server:
+ * it checks that the driver does as they say, and says nothing of what SQL
+ * Server does.
  */
 
 /** An error as the server sends one. */
@@ -44,6 +48,8 @@ export interface TdsColumn {
 /** What a statement answers. */
 export interface TdsAnswer {
   columns?: readonly TdsColumn[];
+  /** The columns it is described with, where what it reads was changed before it ran. */
+  described?: readonly TdsColumn[];
   rows?: Iterable<readonly TdsValue[]>;
   /** How long it works before it sends anything, unless it is stopped. */
   works?: number;
@@ -61,8 +67,6 @@ export interface TdsAsked {
   values: ReadonlyMap<string, unknown>;
   /** Its declarations, as sent. */
   declared: string | null;
-  /** The types the result was asked in, where it was retyped. */
-  retyped: string[] | null;
   session: number;
 }
 
@@ -98,6 +102,12 @@ export interface TdsOptions {
   tls?: { cert: string; key: string };
   /** Whether it answers a request to stop: a server that does not, to test the wait for it. */
   ignoresAttention?: boolean;
+  /** How long it takes to answer a sign-in, in milliseconds. */
+  loginTakes?: number;
+  /** Whether it takes connections and says nothing on them. */
+  silent?: boolean;
+  /** What it is sent and never answers, by its text. */
+  neverAnswers?: (text: string) => boolean;
 }
 
 export interface TdsStandIn {
@@ -166,6 +176,12 @@ const columnsToken = (columns: readonly { name: string | null; type: TdsType }[]
     ...columns.flatMap(({ name, type }) => [u32(0), u16(1), typeInfo(type), shortText(name ?? "")]),
   ]);
 
+/** A value as it was sent: its type as SQL Server writes it, and it. */
+interface Given {
+  type: string;
+  value: unknown;
+}
+
 /** Reads a request's parts, one after the other. */
 class Reader {
   at = 0;
@@ -200,33 +216,37 @@ class Reader {
     return Buffer.concat(parts);
   }
 
-  /** A parameter's value, by the type it is sent as. */
-  value(): unknown {
+  /** A parameter's value, and the type it is sent as. */
+  value(): Given {
     const type = this.u8();
     switch (type) {
       case 0xe7: {
-        const max = this.u16() === 0xffff;
+        const length = this.u16();
         this.take(5);
-        return this.#long(max)?.toString("ucs2") ?? null;
+        const value = this.#long(length === 0xffff)?.toString("ucs2") ?? null;
+        return { type: `nvarchar(${length === 0xffff ? "max" : length / 2})`, value };
       }
       case 0xa5: {
-        const bytes = this.#long(this.u16() === 0xffff);
-        return bytes === null ? null : Buffer.from(bytes);
+        const length = this.u16();
+        const bytes = this.#long(length === 0xffff);
+        const value = bytes === null ? null : Buffer.from(bytes);
+        return { type: `varbinary(${length === 0xffff ? "max" : length})`, value };
       }
       case 0x26: {
-        this.u8();
+        const type = this.u8() === 8 ? "bigint" : "int";
         const length = this.u8();
-        if (length === 0) return null;
+        if (length === 0) return { type, value: null };
         const bytes = this.take(length);
-        return length === 8 ? bytes.readBigInt64LE() : bytes.readIntLE(0, length);
+        const value = length === 8 ? bytes.readBigInt64LE() : bytes.readIntLE(0, length);
+        return { type, value };
       }
       case 0x68: {
         this.u8();
-        return this.u8() === 0 ? null : this.u8() === 1;
+        return { type: "bit", value: this.u8() === 0 ? null : this.u8() === 1 };
       }
       case 0x6d: {
         this.u8();
-        return this.u8() === 0 ? null : this.take(8).readDoubleLE();
+        return { type: "float", value: this.u8() === 0 ? null : this.take(8).readDoubleLE() };
       }
       default:
         throw new Error(`The stand-in for SQL Server reads no parameter of type ${type}.`);
@@ -298,36 +318,59 @@ function description(columns: readonly TdsColumn[]): TdsAnswer {
   };
 }
 
-const RETYPED =
-  /^EXECUTE sys\.sp_executesql @novi_text(?:, @novi_params((?:, @p\d+ = @p\d+)*))? WITH RESULT SETS \(\((.*)\)\)$/s;
+/** The types of a statement's declarations (`@p1 int, @p2 nvarchar(max)`), by name. */
+const declaredTypes = (declared: string | null): Map<string, string> =>
+  new Map(
+    [...(declared ?? "").matchAll(/@(\w+) (\w+(?:\(\w+\))?)/g)].map(([, name = "", type = ""]) => [
+      name,
+      type.toLowerCase(),
+    ]),
+  );
 
-/** A value sent in the type the statement was run to give it in. */
-function retype(value: TdsValue, from: TdsType, to: TdsType): TdsValue {
-  if (value === null) return null;
-  if ((from.name === "decimal" || from.name === "numeric") && to.name === "varchar") {
-    return decimalText(value, from.scale);
-  }
-  if (from.name === "money" && to.name === "binary") return moneyBytes(value);
-  return value;
+/** What a server refuses of the values a statement names: what it has no declaration of. */
+function undeclared(text: string, types: ReadonlyMap<string, string>): TdsError | null {
+  // Not in a string, a quoted name, or a comment; `@@` names what the server keeps.
+  const own = text.replace(/'(?:[^']|'')*'|"[^"]*"|\[(?:[^\]]|\]\])*\]|--.*|@@\w+/g, " ");
+  const missing = [...own.matchAll(/@(\w+)/g)].find(([, name = ""]) => !types.has(name))?.[1];
+  return missing === undefined
+    ? null
+    : { number: 137, message: `Must declare the scalar variable "@${missing}".`, severity: 15 };
 }
 
-function* retypedRows(
-  rows: Iterable<readonly TdsValue[]>,
-  from: readonly TdsType[],
-  to: readonly TdsType[],
-): Generator<readonly TdsValue[]> {
-  for (const row of rows) {
-    yield row.map((value, index) => {
-      const [had, asked] = [from[index], to[index]];
-      return had === undefined || asked === undefined ? value : retype(value, had, asked);
-    });
+/** What a server refuses of the values given with a statement, and what the driver must not send. */
+function misgiven(
+  types: ReadonlyMap<string, string>,
+  given: ReadonlyMap<string, Given>,
+): TdsError | null {
+  for (const [name] of types) {
+    if (!given.has(name)) {
+      return {
+        number: 8178,
+        message: `The parameterized query expects the parameter '@${name}', which was not supplied.`,
+      };
+    }
   }
+  for (const [name, { type }] of given) {
+    const declared = types.get(name);
+    if (declared === undefined) {
+      return { number: 8145, message: `@${name} is not a parameter for the statement.` };
+    }
+    if (declared !== type) {
+      return {
+        number: 8114,
+        message: `Stand-in: @${name} is declared ${declared} and was sent as ${type}.`,
+      };
+    }
+  }
+  return null;
 }
 
 /** One connection: its bytes in and out, in the clear or in TLS, and its session. */
 class Peer {
   readonly #socket: Socket;
   readonly #options: TdsOptions;
+  /** The declarations each statement was described with. */
+  readonly #described = new Map<string, string>();
   readonly #standIn: { asked: TdsAsked[]; logins: TdsLogin[]; attention(): void };
   /** What the client reads: the socket, or TLS over it. */
   #out: Duplex;
@@ -362,7 +405,7 @@ class Peer {
     this.#out = socket;
     this.#options = options;
     this.#standIn = standIn;
-    socket.on("data", (bytes) => this.#arrive(bytes));
+    if (options.silent !== true) socket.on("data", (bytes) => this.#arrive(bytes));
     socket.on("error", () => undefined);
     socket.on("close", () => this.#wakeUp());
   }
@@ -468,7 +511,7 @@ class Peer {
         this.#write(change(18, NOTHING, NOTHING));
       }
       if (ignored) this.#write(done(0xfd, DONE.error));
-      else if (type === MESSAGE.batch) this.#batch(afterHeaders(bytes).toString("ucs2"));
+      else if (type === MESSAGE.batch) await this.#batch(afterHeaders(bytes).toString("ucs2"));
       else if (type === MESSAGE.rpc) await this.#call(new Reader(afterHeaders(bytes)));
       else throw new Error(`The stand-in for SQL Server answers no message of type ${type}.`);
       await this.#flush(true);
@@ -543,6 +586,7 @@ class Peer {
   async #login(bytes: Buffer): Promise<void> {
     const login = readLogin(bytes, this.#secure !== null);
     this.#standIn.logins.push(login);
+    if (this.#options.loginTakes !== undefined) await this.#rest(this.#options.loginTakes);
     const refused = this.#options.refuses?.(login) ?? [];
     if (refused.length > 0) {
       for (const error of refused) this.#write(errorToken({ severity: 14, ...error }));
@@ -573,9 +617,18 @@ class Peer {
     await this.#flush(true, 4096);
   }
 
+  /** Waits as long as the client does where a test has it never answer `text`; whether it was. */
+  async #unanswered(text: string): Promise<boolean> {
+    if (this.#options.neverAnswers?.(text) !== true) return false;
+    await this.#rest(NEVER_MS);
+    this.#write(done(0xfd, DONE.error));
+    return true;
+  }
+
   /** A batch of the driver's own: settings, and the transaction around a run. */
-  #batch(text: string): void {
-    this.#ask({ kind: "batch", text, values: new Map(), declared: null, retyped: null });
+  async #batch(text: string): Promise<void> {
+    this.#ask({ kind: "batch", text, values: new Map(), declared: null });
+    if (await this.#unanswered(text)) return;
     for (const line of text.split("\n")) {
       const [, name, value] = /^\s*set (\w+)\s+(.*?);?\s*$/i.exec(line) ?? [];
       if (name !== undefined && value !== undefined) this.settings.set(name.toUpperCase(), value);
@@ -608,90 +661,49 @@ class Peer {
             .toString("ucs2")
             .toLowerCase();
     reader.u16();
-    const values = new Map<string, unknown>();
+    const given = new Map<string, Given>();
     while (reader.more) {
       const name = reader.shortText().replace(/^@/, "");
       reader.u8();
-      values.set(name, reader.value());
+      given.set(name, reader.value());
     }
-    if (procedure === "sys.sp_describe_first_result_set") {
-      const text = String(values.get("tsql"));
-      const declared = values.get("params");
-      const asked = this.#ask({
-        kind: "describe",
-        text,
-        values: new Map(),
-        declared: typeof declared === "string" ? declared : null,
-        retyped: null,
-      });
-      const answer = this.#options.answers(asked) ?? UNKNOWN;
-      // Only what stops a statement from being understood stops its description.
-      if (answer.columns === undefined) await this.#result({ error: answer.error ?? [] });
-      else await this.#result(description(answer.columns));
-      return;
-    }
+    const described = procedure === "sys.sp_describe_first_result_set";
     // `sp_executesql`, by its number.
-    if (procedure !== 10) throw new Error(`The stand-in has no procedure ${procedure}.`);
-    const statement = String(values.get("statement"));
-    const declared = values.get("params");
-    values.delete("statement");
-    values.delete("params");
-    const retyped = RETYPED.exec(statement);
-    if (retyped === null) {
-      const asked = this.#ask({
-        kind: "statement",
-        text: statement,
-        values,
-        declared: typeof declared === "string" ? declared : null,
-        retyped: null,
-      });
-      await this.#result(this.#options.answers(asked) ?? UNKNOWN);
-      return;
+    if (!described && procedure !== 10) {
+      throw new Error(`The stand-in has no procedure ${procedure}.`);
     }
-    const types = (retyped[2] ?? "")
-      .split(/ NULL(?:, |$)/)
-      .filter((part) => part !== "")
-      .map((part) => part.replace(/^\[c\d+\] /, ""));
-    const text = String(values.get("novi_text"));
-    const own = values.get("novi_params");
-    values.delete("novi_text");
-    values.delete("novi_params");
+    const [statement, declarations] = described ? ["tsql", "params"] : ["statement", "params"];
+    const text = String(given.get(statement)?.value);
+    const params = given.get(declarations)?.value;
+    const declared = typeof params === "string" ? params : null;
+    given.delete(statement);
+    given.delete(declarations);
     const asked = this.#ask({
-      kind: "statement",
+      kind: described ? "describe" : "statement",
       text,
-      values,
-      declared: typeof own === "string" ? own : null,
-      retyped: types,
+      values: new Map([...given].map(([name, { value }]) => [name, value])),
+      declared,
     });
+    if (await this.#unanswered(text)) return;
+    const types = declaredTypes(declared);
+    const refused = undeclared(text, types) ?? (described ? null : misgiven(types, given));
+    if (refused !== null) {
+      await this.#result({ error: refused });
+      return;
+    }
     const answer = this.#options.answers(asked) ?? UNKNOWN;
-    if (answer.columns === undefined) {
-      await this.#result(answer);
+    if (!described) {
+      const before = this.#described.get(text);
+      const unlike = before !== undefined && before !== [...types].join();
+      await this.#result(unlike ? { error: UNLIKE } : answer);
       return;
     }
-    const from = answer.columns.map((column) => typeOf(column.type));
-    const to = types.map(typeOf);
-    if (from.length !== to.length) {
-      await this.#result({
-        error: { number: 11537, message: "EXECUTE statement failed because of its columns." },
-      });
-      return;
-    }
-    await this.#result({
-      ...answer,
-      columns: types.map((type, index) => ({ name: `c${index}`, type })),
-      rows: retypedRows(answer.rows ?? [], from, to),
-      // A second result is one more than `WITH RESULT SETS` said.
-      ...(answer.more === undefined
-        ? {}
-        : {
-            more: {
-              error: {
-                number: 11535,
-                message: "EXECUTE statement failed because it sent more result sets.",
-              },
-            },
-          }),
-    });
+    this.#described.set(text, [...types].join());
+    const columns = answer.described ?? answer.columns;
+    // Only what stops a statement from being understood stops its description.
+    await this.#result(
+      columns === undefined ? { error: answer.error ?? [] } : description(columns),
+    );
   }
 
   /** Sends what a statement answers, until it ends or is stopped. */
@@ -777,6 +789,12 @@ class Peer {
 }
 
 const RESET = Buffer.alloc(0);
+/** Longer than any test waits. */
+const NEVER_MS = 2 ** 31 - 1;
+const UNLIKE: TdsError = {
+  number: 8144,
+  message: "Stand-in: the statement was described with other declarations than it was run with.",
+};
 const ROW = Buffer.from([0xd1]);
 const UNKNOWN: TdsAnswer = { error: { number: 208, message: "Invalid object name 'missing'." } };
 

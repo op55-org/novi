@@ -1,16 +1,18 @@
 import { type BaseType, NoviError, type ParamKind, type TemporalStorage } from "@novi/core/engine";
 import { binaryText } from "../../batch-bytes.ts";
 import type { DriverValue, SqlParam } from "../../types.ts";
+import { VariantValue } from "./exact-values.ts";
 
 /**
  * SQL Server's types: what each is to Novi, how `tedious` gives its values
  * and what they are handed over as, and how a bound value is declared.
  *
- * `tedious` reads `decimal`, `numeric`, and `money` into doubles, which
- * hold fifteen digits of any decimal exactly and no more. A column that
- * can hold more is asked of the server in another type (`ResultColumn.asked`),
- * as the statement is run (`retypedStatement`): a decimal as its text, and
- * `money` as the bytes of the whole number of ten-thousandths it is.
+ * Exact numbers (`decimal`, `numeric`, `money`) arrive as their digits, and
+ * a value of an `sql_variant` with the type it has (`exact-values.ts`).
+ *
+ * A statement is described before it runs, and a result is read by its
+ * description only where it is the result described: `isAsDescribed` holds
+ * the names and types the server sends with the rows to it.
  */
 
 /** How a column's values, as `tedious` gives them, are handed over. */
@@ -19,10 +21,8 @@ export type Reading =
   | { kind: "as-is" }
   /** A double from a `real`: the shortest number that is the same `real`. */
   | { kind: "real" }
-  /** A decimal of at most fifteen digits, in a double: its digits, with `scale` places. */
-  | { kind: "digits"; scale: number }
-  /** Eight bytes: a whole number of ten-thousandths, the highest byte first. */
-  | { kind: "money" }
+  /** An exact number, as its digits; a double in its place is refused, not shown. */
+  | { kind: "exact" }
   | { kind: "text" }
   /** `char` and `nchar`, which the server fills up with blanks. */
   | { kind: "padded" }
@@ -33,7 +33,7 @@ export type Reading =
   | { kind: "instant" }
   /** Its length only. */
   | { kind: "binary" }
-  /** `sql_variant`: a value of any type, as its text. */
+  /** An `sql_variant`'s value of any type, or one of a type Novi does not know: as its text. */
   | { kind: "variant" };
 
 /** What a type of SQL Server's is to Novi. */
@@ -56,6 +56,7 @@ const PADDED = type("string", { kind: "padded" });
 const BINARY = type("binary", { kind: "binary" });
 const LOCAL = type("datetime", { kind: "local" }, "local");
 const JSON_TEXT = type("json", { kind: "text" });
+const EXACT = type("decimal", { kind: "exact" });
 
 /** The types whose name alone says what they are. */
 const TYPES: Readonly<Record<string, ColumnType>> = {
@@ -66,8 +67,10 @@ const TYPES: Readonly<Record<string, ColumnType>> = {
   bigint: INTEGER,
   float: type("float", { kind: "as-is" }),
   real: type("float", { kind: "real" }),
-  smallmoney: type("decimal", { kind: "digits", scale: 4 }),
-  money: type("decimal", { kind: "money" }),
+  smallmoney: EXACT,
+  money: EXACT,
+  decimal: EXACT,
+  numeric: EXACT,
   char: PADDED,
   nchar: PADDED,
   varchar: TEXT,
@@ -97,19 +100,6 @@ const TYPES: Readonly<Record<string, ColumnType>> = {
   sql_variant: type("unknown", { kind: "variant" }),
 };
 
-/** Digits a double holds of any decimal number. */
-const DOUBLE_DIGITS = 15;
-
-const DECIMAL = /^(?:decimal|numeric)\((\d+)(?:,\s*(\d+))?\)$/;
-
-/** The digits a decimal type holds, in all and after the point; null for any other type. */
-function decimalDigits(name: string): { precision: number; scale: number } | null {
-  const [, precision, scale] = DECIMAL.exec(name) ?? [];
-  return precision === undefined
-    ? null
-    : { precision: Number(precision), scale: Number(scale ?? 0) };
-}
-
 /**
  * What a type is to Novi, from its name as SQL Server writes it
  * (`nvarchar(50)`, `decimal(10,2)`, `datetime2(3)`), with or without a
@@ -118,8 +108,6 @@ function decimalDigits(name: string): { precision: number; scale: number } | nul
  */
 export function columnType(name: string, assembly = false): ColumnType {
   const own = name.toLowerCase().replace(/ collate \w+$/, "");
-  const decimal = decimalDigits(own);
-  if (decimal !== null) return type("decimal", { kind: "digits", scale: decimal.scale });
   const known = TYPES[own.replace(/\(.*$/, "")];
   if (known !== undefined) return known;
   return assembly ? BINARY : type("unknown", { kind: "variant" });
@@ -173,107 +161,115 @@ export interface DescribedColumn {
   /** Its type as SQL Server writes it; null for one made from an assembly. */
   systemType: string | null;
   collation: string | null;
-  /** The schema and name of a type made in the database, or of an assembly. */
-  userSchema: string | null;
+  /** The name of a type made in the database, or of an assembly. */
   userType: string | null;
 }
 
-/** A column of a result: what it is to Novi, and how the server is asked for it. */
+/** A column of a result: what it is to Novi. */
 export interface ResultColumn {
-  /** The type as SQL Server writes it, with its collation. */
+  /** The type as SQL Server writes it, with its collation; an assembly's by its own name. */
   databaseType: string;
   baseType: BaseType;
   reading: Reading;
-  /** The type the server is asked to send it as, where the statement's result is retyped. */
-  asked: string;
-  /** Whether `asked` must be asked for, since `tedious` would not read the column exactly. */
-  retyped: boolean;
 }
 
-/** A name written as T-SQL quotes one. */
-export const quotedName = (name: string): string => `[${name.replaceAll("]", "]]")}]`;
+/** What a described column is to Novi. */
+export function resultColumn({ systemType, collation, userType }: DescribedColumn): ResultColumn {
+  const assembled = systemType === null;
+  const own = assembled ? (userType ?? "unknown") : systemType.toLowerCase();
+  const { baseType, reading } = columnType(own, assembled);
+  return { databaseType: collated(own, assembled ? null : collation), baseType, reading };
+}
 
-/** The longest text a `decimal` has: 38 digits, a sign, a point, and the zero before it. */
-const DECIMAL_TEXT = "varchar(41)";
+/** A column as the server names it with a statement's rows, and as `tedious` hands it on. */
+export interface SentColumn {
+  colName: string;
+  type: { name: string };
+  dataLength?: number | undefined;
+  precision?: number | undefined;
+  scale?: number | undefined;
+  udtInfo?: { typeName: string } | undefined;
+}
 
-/** The older types of long values, as what replaced them; a conversion the server makes by itself. */
-const REPLACED: Readonly<Record<string, string>> = {
-  text: "varchar(max)",
-  ntext: "nvarchar(max)",
-  image: "varbinary(max)",
-  timestamp: "binary(8)",
-  rowversion: "binary(8)",
+/** Types sent with a length of their own, by the bytes of one: `IntN` of 8 bytes is a `bigint`. */
+const SIZED: Readonly<Record<string, Readonly<Record<number, string>>>> = {
+  IntN: { 1: "tinyint", 2: "smallint", 4: "int", 8: "bigint" },
+  FloatN: { 4: "real", 8: "float" },
+  MoneyN: { 4: "smallmoney", 8: "money" },
+  DateTimeN: { 4: "smalldatetime", 8: "datetime" },
 };
 
-/** A collation's name: letters, digits, and underscores. */
-const COLLATION = /^\w+$/;
+/** The names `tedious` has for types sent under more than one. */
+const SENT: Readonly<Record<string, string>> = {
+  BitN: "bit",
+  DecimalN: "decimal",
+  NumericN: "decimal",
+  Variant: "sql_variant",
+};
 
-/**
- * A system type as the server spells one: its name, and what it holds
- * (`int`, `varchar(max)`, `datetime2(3)`, `decimal(10,2)`,
- * `vector(3, float16)`). It is written into the statement that retypes a
- * result, which binds and quotes everything else, so text of any other
- * shape is refused.
- */
-const SYSTEM_TYPE = /^[a-z]\w*(?:\((?:max|\d+(?:, ?\w+)?)\))?$/;
+/** What a length is where a value may be of any (`varchar(max)`). */
+const ANY_LENGTH = 0xffff;
 
-/** What a described column is to Novi, and how it is asked for. */
-export function resultColumn(described: DescribedColumn): ResultColumn {
-  const { systemType, collation, userSchema, userType } = described;
-  if (systemType === null) {
-    // One made from an assembly: `sys.geography`, or one of the database's own.
-    const name = userType ?? "unknown";
-    const column = columnType(name, true);
-    return {
-      databaseType: name,
-      baseType: column.baseType,
-      reading: column.reading,
-      asked: `${userSchema === null ? "" : `${quotedName(userSchema)}.`}${quotedName(name)}`,
-      retyped: false,
-    };
+/** The type a column was sent as, spelled as `comparable` spells a described one. */
+function sentType({ type, dataLength = 0, precision, scale, udtInfo }: SentColumn): string {
+  if (type.name === "UDT") return `assembly ${(udtInfo?.typeName ?? "").toLowerCase()}`;
+  const own = SIZED[type.name]?.[dataLength] ?? SENT[type.name] ?? type.name.toLowerCase();
+  const width = LENGTHS[own];
+  if (width !== undefined) {
+    return `${own}(${dataLength === ANY_LENGTH ? "max" : dataLength / width})`;
   }
-  const own = systemType.toLowerCase();
-  if (!SYSTEM_TYPE.test(own)) {
-    throw new NoviError(
-      "unsupported",
-      `${described.name === null ? "A column" : `The column "${described.name}"`} of this query has a type Novi does not know. Convert it to another in the query, as in CAST(x AS nvarchar(100)), or leave it out.`,
-    );
-  }
-  const column = columnType(own);
-  const databaseType = collated(own, collation);
-  const base = { databaseType, baseType: column.baseType };
-  const decimal = decimalDigits(own);
-  if (decimal !== null && decimal.precision > DOUBLE_DIGITS) {
-    return { ...base, reading: { kind: "text" }, asked: DECIMAL_TEXT, retyped: true };
-  }
-  if (own === "money") {
-    return { ...base, reading: column.reading, asked: "binary(8)", retyped: true };
-  }
-  const spelled = REPLACED[own] ?? own;
-  return {
-    ...base,
-    reading: column.reading,
-    asked:
-      collation !== null && COLLATION.test(collation) ? `${spelled} COLLATE ${collation}` : spelled,
-    retyped: false,
-  };
+  if (own === "decimal") return `${own}(${precision},${scale})`;
+  return SCALED.has(own) ? `${own}(${scale})` : own;
 }
 
-/** The names the statement that retypes a result binds its own text under. */
-export const RETYPED_TEXT = "novi_text";
-export const RETYPED_PARAMS = "novi_params";
+/** What a described type is sent as, where it is another; the types of long values are read alike. */
+const SENT_AS: Readonly<Record<string, readonly string[]>> = {
+  text: ["text", "varchar(max)"],
+  ntext: ["ntext", "nvarchar(max)"],
+  image: ["image", "varbinary(max)"],
+  timestamp: ["timestamp", "binary(8)"],
+  rowversion: ["timestamp", "binary(8)"],
+  sysname: ["nvarchar(128)"],
+  // A client that does not ask for these is sent their text.
+  json: ["json", "varchar(max)", "nvarchar(max)"],
+  vector: ["vector", "varchar(max)", "nvarchar(max)"],
+};
+
+/** The types a column described so may be sent as; null for a type Novi does not know, read as text whatever it is. */
+function comparable({ systemType, userType }: DescribedColumn): readonly string[] | null {
+  if (systemType === null) return [`assembly ${(userType ?? "").toLowerCase()}`];
+  const [, own = "", held] =
+    /^(\w+)(?:\(([^)]*)\))?$/.exec(systemType.toLowerCase().replace(/\s+/g, "")) ?? [];
+  const others = SENT_AS[own];
+  if (others !== undefined) return others;
+  if (TYPES[own] === undefined) return null;
+  // A type written without what it holds has what SQL Server gives it then.
+  if (own === "decimal" || own === "numeric") {
+    const [precision, scale = "0"] = (held ?? "18").split(",");
+    return [`decimal(${precision},${scale})`];
+  }
+  if (SCALED.has(own)) return [`${own}(${held ?? "7"})`];
+  return [LENGTHS[own] === undefined ? own : `${own}(${held ?? "1"})`];
+}
 
 /**
- * The statement that runs another, bound as `@novi_text` with the
- * declarations of its values as `@novi_params`, and has the server send its
- * columns in the types `asked`. Each conversion is one SQL Server makes by
- * itself, and the statement runs as it is.
+ * Whether what the server sends with a statement's rows is what it described
+ * the statement to give: the same columns, in the same order, by name and by
+ * type. It is not where a table or a view the statement reads was changed
+ * between the two.
  */
-export function retypedStatement(columns: readonly ResultColumn[], params: number): string {
-  const values = Array.from({ length: params }, (_, index) => `, @p${index + 1} = @p${index + 1}`);
-  const passed = params === 0 ? "" : `, @${RETYPED_PARAMS}${values.join("")}`;
-  const types = columns.map((column, index) => `[c${index}] ${column.asked} NULL`);
-  return `EXECUTE sys.sp_executesql @${RETYPED_TEXT}${passed} WITH RESULT SETS ((${types.join(", ")}))`;
+export function isAsDescribed(
+  described: readonly DescribedColumn[],
+  sent: readonly SentColumn[],
+): boolean {
+  return (
+    described.length === sent.length &&
+    described.every((column, index) => {
+      const own = sent[index] as SentColumn;
+      const types = comparable(column);
+      return (column.name ?? "") === own.colName && (types?.includes(sentType(own)) ?? true);
+    })
+  );
 }
 
 /** Text at least this long is held in one byte a character where it can be. */
@@ -305,12 +301,6 @@ export function shortestReal(value: number): number {
   return Number(value.toPrecision(9));
 }
 
-/** The digits of a whole number of ten-thousandths, as `money` is written: four places. */
-function tenThousandths(value: bigint): string {
-  const digits = (value < 0n ? -value : value).toString().padStart(5, "0");
-  return `${value < 0n ? "-" : ""}${digits.slice(0, -4)}.${digits.slice(-4)}`;
-}
-
 /** What was given where a type's values are something else: the driver and its client disagree. */
 const unread = (kind: string): NoviError =>
   new NoviError(
@@ -318,17 +308,23 @@ const unread = (kind: string): NoviError =>
     `Novi could not read a value of this result (${kind}). Leave its column out, and report this.`,
   );
 
+/** An exact number as its digits. */
+const DIGITS = /^-?\d+(?:\.\d+)?$/;
+
 const moment = (value: unknown, kind: string): string => {
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString();
   throw unread(kind);
 };
 
-/** The text of a `sql_variant`'s value, whatever type it holds. */
-function variantText(value: unknown): DriverValue {
+/** The text of a value whose column does not say its type: of an `sql_variant`'s, as a column of the type it has shows it. */
+function variantText(value: unknown): string {
   if (typeof value === "string") return compact(value);
-  if (value instanceof Date) return value.toISOString().slice(0, 23).replace("T", " ");
   if (value instanceof Uint8Array) return binaryText(value.byteLength);
-  return String(value);
+  if (!(value instanceof VariantValue)) throw unread("variant");
+  const { type, value: own } = value;
+  return own instanceof Uint8Array
+    ? binaryText(own.byteLength)
+    : String(driverValue(own, columnType(type).reading, Number.POSITIVE_INFINITY));
 }
 
 /**
@@ -347,12 +343,8 @@ export function driverValue(value: unknown, reading: Reading, longest: number): 
     case "real":
       if (typeof value === "number") return shortestReal(value);
       break;
-    case "digits":
-      if (typeof value === "number") return value.toFixed(reading.scale);
-      break;
-    case "money":
-      if (Buffer.isBuffer(value) && value.length === 8)
-        return tenThousandths(value.readBigInt64BE());
+    case "exact":
+      if (typeof value === "string" && DIGITS.test(value)) return value;
       break;
     case "text":
       if (typeof value === "string") return compact(value);

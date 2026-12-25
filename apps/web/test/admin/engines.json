@@ -962,6 +962,14 @@
         {
           "controls": [
             {
+              "key": "routedHosts",
+              "kind": "text",
+              "label": "Hosts this server may send the connection on to",
+              "placeholder": "replica.example.com",
+              "multiline": true,
+              "advanced": true
+            },
+            {
               "key": "maxConnections",
               "kind": "number",
               "label": "Connections at most",

@@ -5,15 +5,10 @@ import { errorField, messageOf } from "../../errors.ts";
 import { connectChecked } from "../../net.ts";
 import { CONFIRMED, unconfirmed } from "../../run-control.ts";
 import type { ConnectContext, StopOutcome } from "../../types.ts";
-import type { ServerSettings } from "../server-settings.ts";
+import { readValuesExactly } from "./exact-values.ts";
+import { mayGoOnTo, notAllowed, type SqlServerSettings } from "./routes.ts";
 import type { RowSource } from "./rows.ts";
-import {
-  type BoundValue,
-  type DescribedColumn,
-  declarations,
-  RETYPED_PARAMS,
-  RETYPED_TEXT,
-} from "./values.ts";
+import { type BoundValue, type DescribedColumn, declarations, type SentColumn } from "./values.ts";
 
 /**
  * One connection to SQL Server: `tedious` speaks TDS over the socket Novi
@@ -21,15 +16,22 @@ import {
  * one at a time, their values bound (`sp_executesql`).
  *
  * `tedious` opens no connection of its own here. It asks `connector` for
- * each one, the first and any the server sends it on to (Azure SQL
- * Database's redirects, a listener's replicas), and is given a socket that
- * resolved and checked its host. What else in it reaches the network is
+ * each one: the source's own, and one the server sends it on to (Azure SQL
+ * Database's redirects, a listener's replicas), where it signs in again with
+ * the same name and password. So the second is opened only where the source
+ * may be sent (`routes.ts`), and once; and either socket resolved and checked
+ * its host. The certificate it checks is held to the host it has reached,
+ * the second one's own after a redirect. What else in it reaches the network is
  * never asked for: the lookup of a named instance (UDP 1434), signing in
  * through Microsoft Entra ID, and keys for encrypted columns.
  */
 
-/** How long opening a connection may take: the network, TLS, and signing in. */
-const CONNECT_LIMIT_MS = 15_000;
+/** How long opening a connection may take: the network, TLS, and signing in, being sent on included. */
+export const CONNECT_LIMIT_MS = 15_000;
+/** How long undoing what a run left on a connection may take, before the connection is ended. */
+export const RESET_LIMIT_MS = 10_000;
+/** The most messages of a refused sign-in kept. */
+const MOST_SAID = 20;
 /** How long the server may take to confirm it stopped a statement, before the connection is ended. */
 export const CANCEL_LIMIT_MS = 15_000;
 /** The size of a message's packets, as Microsoft's own clients ask for. */
@@ -40,6 +42,13 @@ const PACKET_BYTES = 8_000;
  * other columns of a row whose long values the server cut.
  */
 const BUFFERED_BYTES = 1024 * 1024;
+/**
+ * The most a statement of Novi's own is read of, a description or a page of
+ * the catalog: past what a hundred of the widest tables SQL Server holds
+ * need, and no more than Novi may hold for it.
+ */
+const MOST_OWN_ROWS = 500_000;
+export const MOST_OWN_BYTES = 128 * 1024 * 1024;
 
 type Tedious = typeof import("tedious");
 
@@ -50,9 +59,10 @@ let loading: Promise<Tedious> | undefined;
  * sign-in library, which a server that reads no SQL Server need not hold.
  */
 function tedious(): Promise<Tedious> {
-  loading ??= import("tedious").then(
-    (loaded) => (loaded as Tedious & { default?: Tedious }).default ?? loaded,
-  );
+  loading ??= import("tedious").then((loaded) => {
+    readValuesExactly();
+    return (loaded as Tedious & { default?: Tedious }).default ?? loaded;
+  });
   return loading;
 }
 
@@ -62,13 +72,20 @@ export interface ServerMessage {
   message: string;
 }
 
-/** A connection that could not be opened: why, and what the server said of it. */
+/** A connection that could not be opened: why, what the server said of it, and the server it was sent on to, if it was. */
 export class ConnectFailure extends Error {
   readonly said: readonly ServerMessage[];
-  constructor(cause: unknown, said: readonly ServerMessage[]) {
+  readonly sentOnTo: Target | null;
+  constructor(cause: unknown, said: readonly ServerMessage[], sentOnTo: Target | null = null) {
     super(messageOf(cause), { cause });
     this.said = said;
+    this.sentOnTo = sentOnTo;
   }
+}
+
+interface Target {
+  host: string;
+  port: number;
 }
 
 /** The errors `tedious` gives a request the server answered, after which the connection goes on. */
@@ -81,8 +98,8 @@ export function errorsOf(error: unknown): unknown[] {
 
 /** Told of a statement's columns and rows as they arrive. */
 export interface StatementReader {
-  /** The columns of a result: called again where the statement gives a second one. */
-  columns(count: number): void;
+  /** The columns of a result, as the server sends them: called again where the statement gives a second one. */
+  columns(sent: readonly SentColumn[]): void;
   row(values: readonly unknown[]): void;
   /** The most bytes one row may arrive in; past them, and what is buffered, `tooLong` is told, once. */
   rowLimit(): number;
@@ -96,18 +113,21 @@ export interface Statement extends RowSource {
 }
 
 /** The host and port `tedious` asks for, or none where it stops saying. */
-function targetOf(target: unknown): { host: string; port: number } | null {
+function targetOf(target: unknown): Target | null {
   if (typeof target !== "object" || target === null) return null;
   const { host, port } = target as { host?: unknown; port?: unknown };
   return typeof host === "string" && typeof port === "number" ? { host, port } : null;
 }
 
-/** A socket checked and connected to `host`, or the reason it could not be. */
+const timedOut = () =>
+  Object.assign(new Error("The connection took too long."), { code: "ETIMEDOUT" });
+
+/** A socket checked and connected to `host`, or the reason it could not be; given up once `signal` says so. */
 function connected(
   context: ConnectContext,
   host: string,
   port: number,
-  signal: AbortSignal | null,
+  signal: AbortSignal,
 ): Promise<Socket> {
   return new Promise((resolve, reject) => {
     const socket = connectChecked(context, host, port);
@@ -116,33 +136,38 @@ function connected(
       socket.destroy();
       reject(error);
     };
-    const late = setTimeout(
-      () => end(Object.assign(new Error("The connection timed out."), { code: "ETIMEDOUT" })),
-      CONNECT_LIMIT_MS,
-    );
-    const stopped = () =>
-      end(Object.assign(new Error("The connection was given up."), { code: "ETIMEDOUT" }));
+    const stopped = () => end(timedOut());
     const open = () => {
       settle();
       resolve(socket);
     };
     const settle = () => {
-      clearTimeout(late);
-      signal?.removeEventListener("abort", stopped);
+      signal.removeEventListener("abort", stopped);
       socket.removeListener("connect", open);
       socket.removeListener("error", end);
     };
     socket.once("connect", open);
     socket.once("error", end);
-    if (signal?.aborted) stopped();
-    else signal?.addEventListener("abort", stopped, { once: true });
+    if (signal.aborted) stopped();
+    else signal.addEventListener("abort", stopped, { once: true });
   });
+}
+
+/** How long a session waits, in milliseconds, and how much of Novi's own statements it holds. */
+export interface SessionLimits {
+  /** For a connection to be opened and signed in. */
+  connectMs: number;
+  /** For the server to confirm that it stopped a statement, before the connection is ended. */
+  cancelMs: number;
+  /** For what a run left on a connection to be undone, before the connection is ended. */
+  resetMs: number;
+  /** For the rows of one statement of Novi's own, in bytes. */
+  ownBytes: number;
 }
 
 /** A value of a row, as `tedious` gives it. */
 interface Cell {
   value: unknown;
-  metadata: { colName: string };
 }
 
 /**
@@ -165,16 +190,26 @@ export class Session {
   /** The socket under the connection, whose bytes are counted against a row's limit. */
   readonly #socket: Socket;
   #usable = true;
+  /** Whether a request ended without the server's word that it had. */
+  #lost = false;
   /** The request on the connection, settled however it ends. */
   #running: Promise<void> | null = null;
   #idle: NodeJS.Timeout | undefined;
   /** What is told of a row longer than may be read, while a statement's rows arrive. */
   #watch: { from: number; reader: StatementReader } | null = null;
 
-  private constructor(client: Tedious, connection: Connection, socket: Socket) {
+  readonly #limits: SessionLimits;
+
+  private constructor(
+    client: Tedious,
+    connection: Connection,
+    socket: Socket,
+    limits: SessionLimits,
+  ) {
     this.#client = client;
     this.#connection = connection;
     this.#socket = socket;
+    this.#limits = limits;
     connection.on("end", () => {
       this.#usable = false;
     });
@@ -185,54 +220,76 @@ export class Session {
     socket.on("data", () => this.#measure());
   }
 
-  /** Opens a connection and signs in. Rejects with the context's refusal, or a `ConnectFailure`. */
+  /**
+   * Opens a connection and signs in, within `limits.connectMs` in all.
+   * Rejects with a refusal of the context's or of the source's own routes,
+   * or a `ConnectFailure`.
+   */
   static async open(
-    settings: ServerSettings,
+    settings: SqlServerSettings,
     context: ConnectContext,
-    cancelLimitMs = CANCEL_LIMIT_MS,
+    limits: SessionLimits,
   ): Promise<Session> {
     const client = await tedious();
     let socket: Socket | undefined;
     let refusal: NoviError | undefined;
-    let sentOn = false;
-    // Called with where to connect and a signal to give up on, as `tedious` calls its own.
+    /** How often the server has sent Novi on, and where it did last. */
+    let sentOn = 0;
+    let sentOnTo: Target | null = null;
+    const late = new AbortController();
+    // Called with where to connect, as `tedious` calls its own.
     const connector = async (...asked: unknown[]): Promise<Socket> => {
       const target = targetOf(asked[0]);
-      if (target === null && sentOn) {
+      if (target === null && sentOn > 0) {
         throw new Error("The server sent Novi on to another, and its client did not say where.");
       }
       const { host, port } = target ?? settings;
-      const signal = asked[2] instanceof AbortSignal ? asked[2] : null;
+      if (sentOn > 0) sentOnTo = { host, port };
       try {
-        socket = await connected(context, host, port, signal);
+        if (sentOn > 0 && !mayGoOnTo(settings, host)) throw notAllowed(settings, host);
+        if (sentOn > 1) throw notAllowed(settings, host, "again");
+        socket = await connected(context, host, port, late.signal);
         return socket;
       } catch (error) {
         if (error instanceof NoviError) refusal = error;
         throw error;
       }
     };
-    const connection = new client.Connection(configuration(settings, connector, cancelLimitMs));
+    const connection = new client.Connection(configuration(settings, connector, limits));
     const said: ServerMessage[] = [];
-    const hear = (message: ServerMessage) => {
-      said.push({ number: message.number, message: message.message });
+    const hear = ({ number, message }: ServerMessage) => {
+      if (said.length < MOST_SAID) said.push({ number, message });
     };
     connection.on("errorMessage", hear);
     connection.on("error", () => undefined);
     (connection as NodeJS.EventEmitter).on("rerouting", () => {
-      sentOn = true;
+      sentOn++;
     });
-    await new Promise<void>((resolve, reject) => {
-      connection.connect((error) => {
-        if (!error) resolve();
-        else reject(refusal ?? new ConnectFailure(error, said));
+    // One limit for all of it: `tedious` begins its own again where it is sent on.
+    const timer = setTimeout(() => {
+      late.abort();
+      connection.close();
+    }, limits.connectMs);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        connection.connect((error) => {
+          if (!error) resolve();
+          else if (refusal !== undefined) reject(refusal);
+          else reject(new ConnectFailure(late.signal.aborted ? timedOut() : error, said, sentOnTo));
+        });
       });
-    });
+    } catch (error) {
+      connection.close();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
     connection.removeListener("errorMessage", hear);
     if (socket === undefined) {
       connection.close();
       throw new Error("tedious opened a connection without asking Novi for its socket.");
     }
-    return new Session(client, connection, socket);
+    return new Session(client, connection, socket, limits);
   }
 
   /** Whether the connection may take another statement. */
@@ -245,65 +302,90 @@ export class Session {
     return this.#send(text, (request) => this.#connection.execSqlBatch(request)).done;
   }
 
-  /** Runs a statement of Novi's own with its values bound, and gives its few rows. */
+  /** Runs a statement of Novi's own with its values bound, and gives its rows. */
   async ask(text: string, values: readonly BoundValue[] = []): Promise<unknown[][]> {
-    const rows: unknown[][] = [];
-    await this.#send(text, (request) => {
+    return this.#gather(text, (request) => {
       this.#bind(request, values);
-      request.on("row", (cells: Cell[]) => rows.push(cells.map(({ value }) => value)));
       this.#connection.execSql(request);
-    }).done;
-    return rows;
+    });
   }
 
   /** What columns a statement gives, without running it. */
   async describe(text: string, values: readonly BoundValue[]): Promise<DescribedColumn[]> {
     const { NVarChar } = this.#client.TYPES;
-    const columns: DescribedColumn[] = [];
-    await this.#send("sys.sp_describe_first_result_set", (request) => {
-      request.addParameter("tsql", NVarChar, text);
-      if (values.length > 0) request.addParameter("params", NVarChar, declarations(values));
-      request.on("row", (cells: Cell[]) => {
-        const row = new Map(cells.map(({ value, metadata }) => [metadata.colName, value]));
-        const words = (key: string) => {
-          const value = row.get(key);
-          return typeof value === "string" ? value : null;
-        };
-        if (row.get("is_hidden") === true) return;
-        columns.push({
-          name: words("name"),
-          systemType: words("system_type_name"),
-          collation: words("collation_name"),
-          userSchema: words("user_type_schema"),
-          userType: words("user_type_name"),
-        });
-      });
-      this.#connection.callProcedure(request);
-    }).done;
-    return columns;
+    let names: string[] = [];
+    const rows = await this.#gather(
+      "sys.sp_describe_first_result_set",
+      (request) => {
+        request.addParameter("tsql", NVarChar, text);
+        if (values.length > 0) request.addParameter("params", NVarChar, declarations(values));
+        this.#connection.callProcedure(request);
+      },
+      (columns) => {
+        names = columns.map(({ colName }) => colName);
+      },
+    );
+    const at = (row: readonly unknown[], name: string): unknown => row[names.indexOf(name)];
+    const words = (row: readonly unknown[], name: string) => {
+      const value = at(row, name);
+      return typeof value === "string" ? value : null;
+    };
+    return rows
+      .filter((row) => at(row, "is_hidden") !== true)
+      .map((row) => ({
+        name: words(row, "name"),
+        systemType: words(row, "system_type_name"),
+        collation: words(row, "collation_name"),
+        userType: words(row, "user_type_name"),
+      }));
   }
 
-  /**
-   * Runs a statement and tells `reader` of its rows. With `retyped`, a
-   * statement that runs this one and has its columns sent in other types
-   * (`retypedStatement`), which finds it bound beside its values.
-   */
-  start(
+  /** The rows of a statement of Novi's own, all of them; refused, and the statement stopped, past what one may hold. */
+  async #gather(
     text: string,
-    values: readonly BoundValue[],
-    retyped: string | null,
-    reader: StatementReader,
-  ): Statement {
-    const { NVarChar } = this.#client.TYPES;
-    const { request, done } = this.#send(retyped ?? text, (sent) => {
-      if (retyped !== null) {
-        sent.addParameter(RETYPED_TEXT, NVarChar, text);
-        if (values.length > 0) sent.addParameter(RETYPED_PARAMS, NVarChar, declarations(values));
+    send: (request: Request) => void,
+    columns?: (sent: readonly SentColumn[]) => void,
+  ): Promise<unknown[][]> {
+    const rows: unknown[][] = [];
+    let bytes = 0;
+    let past = false;
+    const { done } = this.#send(text, (request) => {
+      if (columns !== undefined) {
+        request.on("columnMetadata", (sent) => columns(sent as unknown as SentColumn[]));
       }
+      request.on("row", (cells: Cell[]) => {
+        if (past) return;
+        const row = taken(cells);
+        for (const value of row) bytes += heldBytes(value);
+        rows.push(row);
+        if (rows.length <= MOST_OWN_ROWS && bytes <= this.#limits.ownBytes) return;
+        past = true;
+        rows.length = 0;
+        this.#connection.cancel();
+      });
+      send(request);
+    });
+    try {
+      await done;
+    } catch (error) {
+      if (!past) throw error;
+    }
+    if (past) {
+      throw new NoviError(
+        "unsupported",
+        "The database describes more tables and columns at once than Novi reads. Choose fewer schemas in the data source's settings.",
+      );
+    }
+    return rows;
+  }
+
+  /** Runs a statement and tells `reader` of its columns and rows. */
+  start(text: string, values: readonly BoundValue[], reader: StatementReader): Statement {
+    const { request, done } = this.#send(text, (sent) => {
       this.#bind(sent, values);
       sent.on("columnMetadata", (columns) => {
         this.#watch = { from: this.#socket.bytesRead, reader };
-        reader.columns(Object.keys(columns).length);
+        reader.columns(columns as unknown as SentColumn[]);
       });
       sent.on("row", (cells: Cell[]) => {
         this.#watch = { from: this.#socket.bytesRead, reader };
@@ -340,9 +422,11 @@ export class Session {
           resolve();
           return;
         }
-        // Anything but the server's answer leaves the connection where nothing more can be asked of it.
+        // Anything but the server's answer leaves the connection where nothing more can be asked of
+        // it, and nobody knows whether the server goes on with what it was asked.
         if (!errorsOf(error).every((each) => ANSWERED.has(String(errorField(each, "code"))))) {
           this.#usable = false;
+          this.#lost = true;
         }
         reject(error);
       };
@@ -374,32 +458,40 @@ export class Session {
     watch.reader.tooLong(bytes);
   }
 
+  /** Whether a request on the connection ended without the server's word: it may go on there. */
+  get lost(): boolean {
+    return this.#lost;
+  }
+
   /**
    * Stops the statement under way: the server is told on the same
    * connection (TDS's attention signal) and answers once it has, after
-   * which the connection goes on. Not confirmed where the connection was
-   * lost, or the server did not answer in time and it was ended.
+   * which the connection goes on. Only that answer confirms it: not a
+   * connection that was lost, before the stop or after, and not one ended
+   * because the server did not answer in time.
    */
   async stop(): Promise<StopOutcome> {
     const running = this.#running;
-    if (running === null) return CONFIRMED;
-    this.#connection.cancel();
-    await running;
-    return this.#usable
-      ? CONFIRMED
-      : unconfirmed(
+    if (running !== null) {
+      this.#connection.cancel();
+      await running;
+    }
+    return this.#lost
+      ? unconfirmed(
           "The connection ended before the database said it had stopped the statement, so Novi waited as long as the statement was allowed to run.",
-        );
+        )
+      : CONFIRMED;
   }
 
   /**
    * Undoes what a run's session holds, so that nothing of it reaches the
    * next: its transaction, and its settings (`sp_reset_connection`, as the
    * protocol's own reset asks for). Whether the connection may be used
-   * again.
+   * again: one not known to be clean in time is ended.
    */
   async reset(): Promise<boolean> {
     if (!this.#usable) return false;
+    const timer = setTimeout(() => this.close(), this.#limits.resetMs);
     try {
       await this.batch("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION");
       await new Promise<void>((resolve, reject) => {
@@ -407,7 +499,10 @@ export class Session {
       });
       return this.#usable;
     } catch {
+      this.close();
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -431,11 +526,17 @@ export class Session {
   }
 }
 
+/** About how many bytes a value of Novi's own statements holds in memory. */
+function heldBytes(value: unknown): number {
+  if (typeof value === "string") return 16 + 2 * value.length;
+  return value instanceof Uint8Array ? 16 + value.byteLength : 16;
+}
+
 /** The options of a connection. */
 function configuration(
-  settings: ServerSettings,
+  settings: SqlServerSettings,
   connector: () => Promise<Socket>,
-  cancelLimitMs: number,
+  limits: SessionLimits,
 ): ConnectionConfiguration {
   return {
     server: settings.host,
@@ -458,8 +559,8 @@ function configuration(
       trustServerCertificate: settings.tls === "require",
       cryptoCredentialsDetails: settings.ca === undefined ? {} : { ca: settings.ca },
       packetSize: PACKET_BYTES,
-      connectTimeout: CONNECT_LIMIT_MS,
-      cancelTimeout: cancelLimitMs,
+      connectTimeout: limits.connectMs,
+      cancelTimeout: limits.cancelMs,
       // A run's own limit stops its statement (`RunControl`).
       requestTimeout: 0,
       // A failure is the person's to see, not to be tried again behind their back.

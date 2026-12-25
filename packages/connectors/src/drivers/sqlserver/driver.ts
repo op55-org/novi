@@ -1,6 +1,6 @@
 import { NoviError, type ParamKind, type SessionNeeds, SQL_LANGUAGE } from "@novi/core/engine";
 import { ByteMeter } from "../../batch-bytes.ts";
-import { emptyStatement, invalidSetting, multipleStatements } from "../../errors.ts";
+import { emptyStatement, multipleStatements } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
 import {
   type BatchSource,
@@ -20,30 +20,35 @@ import {
   type IntrospectedTable,
   type IntrospectOptions,
   type RunColumn,
+  type RunEnd,
   type RunHandle,
   type RunOptions,
   type RunRequest,
   type SqlParam,
   type StopOutcome,
 } from "../../types.ts";
-import {
-  readServerSettings,
-  type ServerFormOptions,
-  type ServerSettings,
-  serverForm,
-} from "../server-settings.ts";
+import type { ServerFormOptions } from "../server-settings.ts";
 import { readCatalog } from "./catalog.ts";
 import { failureOf } from "./failures.ts";
 import { checkSqlServerStatement } from "./gate.ts";
+import { readSqlServerSettings, type SqlServerSettings, sqlserverForm } from "./routes.ts";
 import { RowBatches } from "./rows.ts";
-import { CANCEL_LIMIT_MS, Session, type Statement } from "./session.ts";
+import {
+  CANCEL_LIMIT_MS,
+  CONNECT_LIMIT_MS,
+  MOST_OWN_BYTES,
+  RESET_LIMIT_MS,
+  Session,
+  type SessionLimits,
+  type Statement,
+} from "./session.ts";
 import {
   type BoundValue,
   boundValue,
+  type DescribedColumn,
   driverValue,
-  type ResultColumn,
+  isAsDescribed,
   resultColumn,
-  retypedStatement,
   textSizeFor,
 } from "./values.ts";
 
@@ -54,10 +59,11 @@ import {
  * server.
  *
  * A run describes its statement first (`sp_describe_first_result_set`),
- * which says each column's type in the server's own words, and then runs
- * it. SQL Server has no read-only transaction: a statement is checked
- * (`gate.ts`), runs in a transaction that is rolled back, and is bound by
- * the account's own rights, which are the only firm limit.
+ * which says each column's type in the server's own words, then runs it, and
+ * hands no row on unless the result is the one described. SQL Server has no
+ * read-only transaction: a statement is checked (`gate.ts`), runs in a
+ * transaction that is rolled back, and is bound by the account's own rights,
+ * which are the only firm limit.
  */
 
 /** A server given no certificate makes one of its own when it starts, so each of them can encrypt. */
@@ -65,9 +71,11 @@ const FORM_OPTIONS: ServerFormOptions = { port: 1433, alwaysEncrypted: true };
 const BATCH_SIZE = 2000;
 /** How long a statement of the catalog's may take before it is stopped. */
 const CATALOG_LIMIT_MS = 60_000;
+/** How long testing a connection may take, once there is one. */
+const TEST_LIMIT_MS = 30_000;
 /** How long a connection is kept that nothing uses. */
 const IDLE_MS = 30_000;
-/** How long closing a data source waits for its connections to end. */
+/** How long closing a data source waits for what runs on its connections to stop, before they are ended. */
 const CLOSE_LIMIT_MS = 20_000;
 
 /** The oldest version the dialect's SQL runs on: 2017. */
@@ -84,13 +92,23 @@ export interface SqlServerDriverOptions {
    * not confirmed; 15 seconds when absent.
    */
   cancelLimitMs?: number;
+  /** How long opening a connection may take, being sent on to another server included; 15 seconds when absent. */
+  connectLimitMs?: number;
+  /** How long undoing what a run left on a connection may take, before the connection is ended; 10 seconds when absent. */
+  resetLimitMs?: number;
+  /** How long testing a connection may take, once there is one; 30 seconds when absent. */
+  testLimitMs?: number;
+  /** How long closing waits for what runs to stop, before the connections are ended; 20 seconds when absent. */
+  closeLimitMs?: number;
+  /** The most bytes held of a description or of one page of the catalog; 128 MB when absent. */
+  ownBytes?: number;
 }
 
 export function sqlserverDriver(options: SqlServerDriverOptions = {}): Driver {
   return {
     id: "sqlserver",
     displayName: "SQL Server (experimental)",
-    form: serverForm(FORM_OPTIONS),
+    form: sqlserverForm(FORM_OPTIONS),
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
     statementLimitPerServer: false,
@@ -110,13 +128,14 @@ export function sqlserverDriver(options: SqlServerDriverOptions = {}): Driver {
       resumesListing: true,
     },
     async connect(config, context) {
-      const settings = readServerSettings(config, FORM_OPTIONS);
-      if (/[\\,/]/.test(settings.host)) {
-        throw invalidSetting(
-          "Enter the host alone, as in db.example.com. For a named instance, give the port it listens on in the Port field: Novi does not ask the server for it.",
-        );
-      }
-      return new SqlServerConnection(settings, context, options.cancelLimitMs ?? CANCEL_LIMIT_MS);
+      return new SqlServerConnection(readSqlServerSettings(config, FORM_OPTIONS), context, {
+        connectMs: options.connectLimitMs ?? CONNECT_LIMIT_MS,
+        cancelMs: options.cancelLimitMs ?? CANCEL_LIMIT_MS,
+        resetMs: options.resetLimitMs ?? RESET_LIMIT_MS,
+        ownBytes: options.ownBytes ?? MOST_OWN_BYTES,
+        testMs: options.testLimitMs ?? TEST_LIMIT_MS,
+        closeMs: options.closeLimitMs ?? CLOSE_LIMIT_MS,
+      });
     },
   };
 }
@@ -180,7 +199,8 @@ export function prelude(
   return [
     sessionStatement(session),
     `SET CONTEXT_INFO 0x${Buffer.from(label, "utf8").subarray(0, CONTEXT_BYTES).toString("hex")};`,
-    // Of two statements that wait for each other, Novi's is the one to give way.
+    // Of statements that wait for each other, the server ends one: rather Novi's than one of an
+    // application that did not lower its own.
     "SET DEADLOCK_PRIORITY LOW;",
     `SET LOCK_TIMEOUT ${Math.min(2_147_483_647, Math.max(1, Math.floor(waitMs)))};`,
     `SET TEXTSIZE ${textSize};`,
@@ -196,17 +216,11 @@ export interface ServerFound {
   edition: number;
   /** The database's compatibility level; null where the account may not see it. */
   level: number | null;
-  /** The bytes of -1.2345 as `money`. */
-  money: unknown;
 }
 
 const CHECK = `SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)),
   CAST(SERVERPROPERTY('EngineEdition') AS int),
-  (SELECT CAST(compatibility_level AS int) FROM sys.databases WHERE name = DB_NAME()),
-  CAST(CAST(-1.2345 AS money) AS binary(8))`;
-
-/** -12,345 ten-thousandths in eight bytes, the highest first. */
-const MONEY_BYTES = "ffffffffffffcfc7";
+  (SELECT CAST(compatibility_level AS int) FROM sys.databases WHERE name = DB_NAME())`;
 
 /** The year each version was named for. */
 const YEARS: Readonly<Record<number, string>> = {
@@ -259,32 +273,48 @@ export function checkServer(found: ServerFound): string {
       `This database runs at compatibility level ${found.level}, as SQL Server did in 2008. Novi needs ${LEAST_LEVEL} or later: an administrator can change it with ALTER DATABASE ... SET COMPATIBILITY_LEVEL.`,
     );
   }
-  if (!Buffer.isBuffer(found.money) || found.money.toString("hex") !== MONEY_BYTES) {
-    throw new NoviError(
-      "unsupported",
-      `This server (${shown}) writes money in a way Novi does not know, and would show wrong amounts.`,
-    );
-  }
   return shown;
 }
 
+/** What a data source's connections are held to; times are in milliseconds. */
+interface Limits extends SessionLimits {
+  testMs: number;
+  closeMs: number;
+}
+
+/** The end of a run whose result is not the one its description said. */
+const changed = () =>
+  new NoviError(
+    "query-failed",
+    "A table or a view this query reads was changed while it ran. Run it again.",
+  );
+
 class SqlServerConnection implements Connection {
-  readonly #settings: ServerSettings;
+  readonly #settings: SqlServerSettings;
   readonly #context: ConnectContext;
+  readonly #limits: Limits;
   readonly #pool: ResourcePool<Session>;
   /** The server's version as shown, once a run has checked it (`checkServer`). */
   #checked: string | null = null;
   /** The runs in flight, which closing stops. */
   readonly #runs = new Set<RunControl>();
-  /** Stops still waiting for the server's answer. */
-  readonly #stops = new Set<Promise<unknown>>();
+  /** Every connection there is, in use or not. */
+  readonly #sessions = new Set<Session>();
 
-  constructor(settings: ServerSettings, context: ConnectContext, cancelLimitMs: number) {
+  constructor(settings: SqlServerSettings, context: ConnectContext, limits: Limits) {
     this.#settings = settings;
     this.#context = context;
+    this.#limits = limits;
     this.#pool = new ResourcePool<Session>(settings.size, {
-      create: () => Session.open(settings, context, cancelLimitMs),
-      destroy: (session) => session.close(),
+      create: async () => {
+        const session = await Session.open(settings, context, limits);
+        this.#sessions.add(session);
+        return session;
+      },
+      destroy: (session) => {
+        this.#sessions.delete(session);
+        session.close();
+      },
       stop: (session) => void session.stop(),
       usable: (session) => session.usable,
     });
@@ -311,19 +341,23 @@ class SqlServerConnection implements Connection {
     this.#pool.release(session, healthy);
   }
 
+  /** Gives a connection back once what was left on it is undone. */
+  #giveBack(session: Session): void {
+    void session.reset().then((clean) => this.#release(session, clean));
+  }
+
   /**
    * Stops what runs on `session`, and gives the connection back once the
    * server has said it stopped: it goes on being used. One that did not
-   * answer is ended, and counted until `deadline` (epoch milliseconds), by
-   * which Novi's own limit would have ended the statement.
+   * answer is ended, as one that was lost is, and counted until `deadline`
+   * (epoch milliseconds), by which Novi's own limit would have ended the
+   * statement.
    */
   #stop(session: Session, deadline: number, lingering: RunOptions["lingering"]): void {
     const stopping = session.stop();
-    const given = stopping.then(async (outcome) => {
+    void stopping.then(async (outcome) => {
       this.#release(session, outcome.confirmed && (await session.reset()));
     });
-    this.#stops.add(given);
-    void given.finally(() => this.#stops.delete(given));
     lingering?.(
       stopping.then((outcome): StopOutcome | Promise<StopOutcome> =>
         outcome.confirmed ? outcome : waitedOut(deadline, outcome),
@@ -335,33 +369,31 @@ class SqlServerConnection implements Connection {
   async #check(session: Session): Promise<string> {
     if (this.#checked !== null) return this.#checked;
     const [row = []] = await session.ask(CHECK);
-    const [version, edition, level, money] = row;
+    const [version, edition, level] = row;
     this.#checked = checkServer({
       version: String(version ?? ""),
       edition: Number(edition),
       level: level === null || level === undefined ? null : Number(level),
-      money,
     });
     return this.#checked;
   }
 
   async test(): Promise<{ version: string }> {
     // Refused before reaching the server: what the dialect asks for that the driver cannot send.
-    const session = sessionStatement(this.#context.session);
-    const connection = await this.#acquire();
-    let healthy = false;
-    try {
-      this.#checked = null;
-      const version = await this.#check(connection);
-      if (session !== "") await connection.batch(session);
-      healthy = await connection.reset();
-      return { version };
-    } catch (error) {
-      healthy = await connection.reset();
-      throw this.#translate(error);
-    } finally {
-      this.#release(connection, healthy);
-    }
+    const settings = sessionStatement(this.#context.session);
+    return this.#alone(
+      async (session) => {
+        this.#checked = null;
+        const version = await this.#check(session);
+        if (settings !== "") await session.batch(settings);
+        return { version };
+      },
+      {
+        limitMs: this.#limits.testMs,
+        late: "The database accepted the connection and then did not answer in time. Check that the server is not overloaded, and try again.",
+        resets: true,
+      },
+    );
   }
 
   async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
@@ -375,18 +407,38 @@ class SqlServerConnection implements Connection {
   }
 
   /** One statement of the catalog's, stopped by `signal` and at `CATALOG_LIMIT_MS`. */
-  async #read(
+  #read(
     sql: string,
     values: readonly BoundValue[],
     signal: AbortSignal | undefined,
   ): Promise<unknown[][]> {
-    const control = new RunControl({
-      runId: "catalog",
-      signal: signal ?? new AbortController().signal,
-      timeoutMs: CATALOG_LIMIT_MS,
+    return this.#alone((session) => session.ask(sql, values), {
+      limitMs: CATALOG_LIMIT_MS,
+      late: "Reading the database's tables took too long and was stopped. Try again when the server is less busy.",
+      signal,
     });
-    control.timeoutMessage =
-      "Reading the database's tables took too long and was stopped. Try again when the server is less busy.";
+  }
+
+  /**
+   * Does `work` of Novi's own, and no person's run, on a connection: stopped
+   * by `signal`, and at `limitMs`, which `late` explains. Work that leaves
+   * something on the connection has it undone behind the answer (`resets`).
+   */
+  async #alone<T>(
+    work: (session: Session) => Promise<T>,
+    {
+      limitMs,
+      late,
+      signal,
+      resets = false,
+    }: { limitMs: number; late: string; signal?: AbortSignal | undefined; resets?: boolean },
+  ): Promise<T> {
+    const control = new RunControl({
+      runId: "own",
+      signal: signal ?? new AbortController().signal,
+      timeoutMs: limitMs,
+    });
+    control.timeoutMessage = late;
     let session: Session;
     try {
       control.throwIfStopped();
@@ -401,13 +453,13 @@ class SqlServerConnection implements Connection {
       this.#stop(session, Date.now(), undefined);
     });
     try {
-      const rows = await untilStopped(session.ask(sql, values), control);
-      return rows;
+      return await untilStopped(work(session), control);
     } catch (error) {
       throw control.settle(this.#translate(error));
     } finally {
       control.dispose();
-      if (!stopped) this.#release(session, session.usable);
+      if (!stopped && !resets) this.#release(session, session.usable);
+      else if (!stopped) this.#giveBack(session);
     }
   }
 
@@ -458,24 +510,24 @@ class SqlServerConnection implements Connection {
     };
     /**
      * Gives the connection back, reset behind the answer; a statement whose
-     * rows were not all read is stopped first.
+     * rows were not all read is stopped first, and one that may go on at the
+     * server though its connection is gone is counted as long as it may run.
      */
     const close = (): void => {
       if (given) return;
-      if (!over) {
+      if (!over || session.lost) {
         stop();
         return;
       }
       given = true;
-      void session.reset().then((healthy) => this.#release(session, healthy));
+      this.#giveBack(session);
     };
     control.onStop(stop);
     const meter = new ByteMeter(options.maxBytes, options.maxRowBytes, control.room);
-    let columns: ResultColumn[];
-    let names: RunColumn[];
+    let columns: RunColumn[];
     let rows: RowBatches | null = null;
     let first: DriverValue[][];
-    let done: boolean;
+    let end: RunEnd | null;
     try {
       const limit = control.engineLimit();
       deadline = Date.now() + limit;
@@ -486,26 +538,30 @@ class SqlServerConnection implements Connection {
       );
       const described = await untilStopped(session.describe(text, values), control);
       if (described.length === 0) throw emptyStatement();
-      columns = described.map(resultColumn);
-      names = described.map(({ name }, index) => ({
-        name: name ?? `column ${index + 1}`,
-        databaseType: columns[index]?.databaseType ?? "unknown",
-        baseType: columns[index]?.baseType ?? "unknown",
-      }));
+      columns = described.map((column, index) => {
+        const { databaseType, baseType } = resultColumn(column);
+        return { name: column.name ?? `column ${index + 1}`, databaseType, baseType };
+      });
       if (request.describeOnly === true) {
         ended();
         control.dispose();
         close();
-        return describedOnly(names, label);
+        return describedOnly(columns, label);
       }
       over = false;
-      const taken = this.#start(session, text, values, columns, textSize, meter, control, () => {
-        over = true;
+      const taken = this.#start(session, { text, values }, described, {
+        textSize,
+        meter,
+        control,
+        maxRows: options.maxRows ?? Number.POSITIVE_INFINITY,
+        over: () => {
+          over = true;
+        },
       });
       rows = taken;
       const batch = await untilStopped(taken.read(), control);
       first = control.counted(batch.rows, meter.batchBytes);
-      done = batch.done;
+      end = batch.end;
     } catch (error) {
       ended();
       control.dispose();
@@ -516,10 +572,10 @@ class SqlServerConnection implements Connection {
     const reading = rows;
     const source: BatchSource = {
       read: async () => {
-        if (done) return COMPLETE;
+        if (end !== null) return end;
         const batch = await untilStopped(reading.read(), control);
-        done = batch.done;
-        if (batch.rows.length === 0) return COMPLETE;
+        end = batch.end;
+        if (batch.rows.length === 0 && end !== null) return end;
         return control.counted(batch.rows, meter.batchBytes);
       },
       release: async () => {
@@ -530,7 +586,7 @@ class SqlServerConnection implements Connection {
       translate: this.#translate,
     };
     return {
-      columns: names,
+      columns,
       batches: new BatchStream(source, control, first),
       engineId: label,
       readAhead: () => ({ rows: reading.length, bytes: reading.bytes }),
@@ -538,63 +594,55 @@ class SqlServerConnection implements Connection {
   }
 
   /**
-   * Runs a described statement, its rows taken in as they are read. `over`
-   * is told once the server has said the statement ended.
+   * Runs a described statement, its rows taken in as they are read, up to
+   * `maxRows` of them. `over` is told once the server has said the statement
+   * ended; not where its connection was lost, since then nobody has.
    */
   #start(
     session: Session,
-    text: string,
-    values: readonly BoundValue[],
-    columns: readonly ResultColumn[],
-    textSize: number,
-    meter: ByteMeter,
-    control: RunControl,
-    over: () => void,
+    { text, values }: { text: string; values: readonly BoundValue[] },
+    described: readonly DescribedColumn[],
+    run: {
+      textSize: number;
+      meter: ByteMeter;
+      control: RunControl;
+      maxRows: number;
+      over: () => void;
+    },
   ): RowBatches {
     let statement: Statement | null = null;
+    const readings = described.map((column) => resultColumn(column).reading);
     const rows = new RowBatches(
       { pause: () => statement?.pause(), resume: () => statement?.resume() },
-      meter,
-      control.room,
+      run.meter,
+      run.control.room,
       BATCH_SIZE,
+      run.maxRows,
       (row) =>
         row.map((value, index) =>
-          driverValue(value, columns[index]?.reading ?? { kind: "text" }, textSize),
+          driverValue(value, readings[index] ?? { kind: "text" }, run.textSize),
         ),
     );
     let results = 0;
-    const retyped = columns.some((column) => column.retyped);
-    statement = session.start(
-      text,
-      values,
-      retyped ? retypedStatement(columns, values.length) : null,
-      {
-        columns: (count) => {
-          results++;
-          // A second result is a second statement's; another shape, one changed since it was described.
-          if (results > 1) rows.fail(multipleStatements());
-          else if (count !== columns.length) {
-            rows.fail(
-              new NoviError(
-                "query-failed",
-                "A table this query reads changed while it ran. Run it again.",
-              ),
-            );
-          }
-        },
-        row: (row) => rows.add(row),
-        // Text may take two bytes a character on the way, and is counted as it is written out.
-        rowLimit: () => 2 * meter.rowLimit,
-        tooLong: (bytes) => rows.cut(bytes, columns.length),
+    statement = session.start(text, values, {
+      columns: (sent) => {
+        results++;
+        // A second result is a second statement's.
+        if (results > 1) rows.fail(multipleStatements());
+        else if (!isAsDescribed(described, sent)) rows.fail(changed());
       },
-    );
+      row: (row) => rows.add(row),
+      // Text may take two bytes a character on the way, and is counted as it is written out.
+      rowLimit: () => 2 * run.meter.rowLimit,
+      tooLong: (bytes) => rows.cut(bytes, described.length),
+    });
     statement.done.then(
       () => {
-        over();
+        run.over();
         rows.end();
       },
       (error: unknown) => {
-        over();
+        if (!session.lost) run.over();
         rows.fail(error);
       },
     );
@@ -602,13 +650,13 @@ class SqlServerConnection implements Connection {
   }
 
   async close(): Promise<void> {
-    // Runs in flight end at once, cancelled, and their statements are stopped; the stops are
-    // answered (or time out) before their connections close.
+    // Runs in flight end at once, cancelled, and their statements are stopped: each connection
+    // closes once its stop is answered, or when that has taken too long.
     for (const run of this.#runs) run.stop("cancelled");
     this.#runs.clear();
-    await Promise.all(this.#stops);
     this.#pool.close();
-    await this.#pool.drained(CLOSE_LIMIT_MS);
+    if (await this.#pool.drained(this.#limits.closeMs)) return;
+    for (const session of this.#sessions) session.close();
   }
 }
 

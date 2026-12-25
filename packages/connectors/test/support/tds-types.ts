@@ -5,14 +5,17 @@
  * and times as ISO text, bytes as buffers.
  */
 
-/** A value of the stand-in's: `{ repeat, count }` is a text sent in pieces and never held whole. */
+type Plain = string | number | bigint | boolean | Buffer;
+
+/**
+ * A value of the stand-in's: `{ repeat, count }` is a text sent in pieces
+ * and never held whole, and `{ variant, value }` an `sql_variant`'s, with
+ * the type it has.
+ */
 export type TdsValue =
-  | string
-  | number
-  | bigint
-  | boolean
-  | Buffer
+  | Plain
   | { repeat: string; count: number }
+  | { variant: string; value: Plain }
   | null;
 
 /** A type as SQL Server writes it: `nvarchar(50)`, `decimal(10,2)`, `varchar(max)`, `sys.geography`. */
@@ -39,6 +42,7 @@ export function typeOf(spelled: string): TdsType {
 }
 
 const DEFAULTS: Readonly<Record<string, number>> = {
+  timestamp: 8,
   time: 7,
   datetime2: 7,
   datetimeoffset: 7,
@@ -80,6 +84,8 @@ export const longText = (text: string): Buffer =>
 
 /** `SQL_Latin1_General_CP1_CI_AS`, whose code page is 1252. */
 export const COLLATION = Buffer.from([0x09, 0x04, 0xd0, 0x00, 0x34]);
+/** `Cyrillic_General_CI_AS`, whose code page is 1251: of the text an `sql_variant` holds. */
+const CYRILLIC = Buffer.from([0x19, 0x04, 0xd0, 0x00, 0x00]);
 const MAX = 0xffff;
 /** How long a piece of a long value is. */
 const PIECE = 32 * 1024;
@@ -92,6 +98,14 @@ const CHARACTERS: Readonly<Record<string, { id: number; bytes: number; text: boo
   nvarchar: { id: 0xe7, bytes: 2, text: true },
   binary: { id: 0xad, bytes: 1, text: false },
   varbinary: { id: 0xa5, bytes: 1, text: false },
+  timestamp: { id: 0xad, bytes: 1, text: false },
+};
+
+/** The types of long values from before `max`: each value is sent with a pointer to where it is kept. */
+const POINTED: Readonly<Record<string, { id: number; bytes: number; text: boolean }>> = {
+  text: { id: 0x23, bytes: 1, text: true },
+  ntext: { id: 0x63, bytes: 2, text: true },
+  image: { id: 0x22, bytes: 1, text: false },
 };
 
 /** The bytes of a decimal's digits by its precision, without the sign's. */
@@ -111,6 +125,17 @@ export function typeInfo(type: TdsType): Buffer {
       u8(characters.id),
       u16(length < 0 ? MAX : length * characters.bytes),
       characters.text ? COLLATION : Buffer.alloc(0),
+    ]);
+  }
+  const pointed = POINTED[name];
+  if (pointed !== undefined) {
+    return Buffer.concat([
+      u8(pointed.id),
+      u32(0x7fffffff),
+      pointed.text ? COLLATION : Buffer.alloc(0),
+      // The table it is in, a name of one part.
+      u8(1),
+      longText("t"),
     ]);
   }
   switch (name) {
@@ -148,6 +173,8 @@ export function typeInfo(type: TdsType): Buffer {
       return Buffer.from([0x6f, 8]);
     case "xml":
       return Buffer.from([0xf1, 0]);
+    case "sql_variant":
+      return Buffer.concat([u8(0x62), u32(8009)]);
     // The type itself is sent only to a client that asks for it: others get its text.
     case "json":
     case "vector":
@@ -194,23 +221,67 @@ function unscaled(text: string, scale: number): bigint {
   return sign === "-" ? -digits : digits;
 }
 
-/** A decimal's text as SQL Server converts one to characters: every place of its scale. */
-export function decimalText(value: TdsValue, scale: number): string {
-  const units = unscaled(String(value), scale);
-  const digits = (units < 0n ? -units : units).toString().padStart(scale + 1, "0");
-  const integer = digits.slice(0, digits.length - scale);
-  return `${units < 0n ? "-" : ""}${integer}${scale === 0 ? "" : `.${digits.slice(-scale)}`}`;
-}
-
-/** `money` as SQL Server converts it to bytes: ten-thousandths, the highest byte first. */
-export const moneyBytes = (value: TdsValue): Buffer => {
-  const bytes = Buffer.alloc(8);
-  bytes.writeBigInt64BE(unscaled(String(value), 4));
-  return bytes;
+/** The number of each type an `sql_variant` may hold a value of. */
+const HELD: Readonly<Record<string, number>> = {
+  uniqueidentifier: 0x24,
+  date: 0x28,
+  time: 0x29,
+  datetime2: 0x2a,
+  datetimeoffset: 0x2b,
+  tinyint: 0x30,
+  bit: 0x32,
+  smallint: 0x34,
+  int: 0x38,
+  smalldatetime: 0x3a,
+  real: 0x3b,
+  money: 0x3c,
+  datetime: 0x3d,
+  float: 0x3e,
+  decimal: 0x6a,
+  numeric: 0x6c,
+  smallmoney: 0x7a,
+  bigint: 0x7f,
+  varbinary: 0xa5,
+  varchar: 0xa7,
+  nvarchar: 0xe7,
 };
 
+/** An `sql_variant`'s value ([MS-TDS] 2.2.5.5.4): its length, its type, what says more of that, and its bytes. */
+function variantValue({ variant, value }: { variant: string; value: Plain }): Buffer {
+  const type = typeOf(variant);
+  const id = HELD[type.name];
+  if (id === undefined) throw new Error(`An sql_variant holds no ${type.name}.`);
+  const characters = CHARACTERS[type.name];
+  const written =
+    type.name === "varchar"
+      ? cyrillic(String(value))
+      : shortValue(value, type).subarray(characters ? 2 : 1);
+  const about =
+    characters !== undefined
+      ? Buffer.concat([
+          characters.text ? (type.name === "varchar" ? CYRILLIC : COLLATION) : Buffer.alloc(0),
+          u16(type.length * characters.bytes),
+        ])
+      : type.name === "decimal" || type.name === "numeric"
+        ? Buffer.from([type.length, type.scale])
+        : ["time", "datetime2", "datetimeoffset"].includes(type.name)
+          ? u8(type.scale)
+          : Buffer.alloc(0);
+  const bytes = Buffer.concat([u8(id), u8(about.length), about, written]);
+  return Buffer.concat([u32(bytes.length), bytes]);
+}
+
+/** Text in the code page 1251: ASCII, and the letters from \u0410 to \u044f. */
+const cyrillic = (text: string): Buffer =>
+  Buffer.from(
+    [...text].map((each) => {
+      const code = each.charCodeAt(0);
+      return code < 0x80 ? code : code - 0x410 + 0xc0;
+    }),
+  );
+
 /** A value of fixed or bounded length, as its type is written in a row. */
-function shortValue(value: Exclude<TdsValue, { repeat: string } | null>, type: TdsType): Buffer {
+function shortValue(value: Plain, type: TdsType): Buffer {
   const { name, length, scale } = type;
   const integer = INTEGERS[name];
   if (integer !== undefined) return sized(whole(BigInt(value as number), integer));
@@ -307,7 +378,7 @@ const inPieces = (type: TdsType): boolean =>
 
 /** Whether `SET TEXTSIZE` cuts a type's values: those of `max`, and no `xml` or type of an assembly. */
 const cutByTextSize = (type: TdsType): boolean =>
-  CHARACTERS[type.name] !== undefined && type.length < 0;
+  POINTED[type.name] !== undefined || (CHARACTERS[type.name] !== undefined && type.length < 0);
 
 const UNKNOWN_LENGTH = Buffer.from([0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
 const NO_VALUE = Buffer.alloc(8, 0xff);
@@ -351,8 +422,20 @@ export function* valueBytes(value: TdsValue, type: TdsType, textSize: number): G
     yield u32(0);
     return;
   }
+  const pointed = POINTED[type.name];
   if (value === null) {
-    yield CHARACTERS[type.name] === undefined ? u8(0) : u16(MAX);
+    if (type.name === "sql_variant") yield u32(0);
+    else yield CHARACTERS[type.name] === undefined ? u8(0) : u16(MAX);
+    return;
+  }
+  if (typeof value === "object" && "variant" in value) {
+    yield variantValue(value);
+    return;
+  }
+  if (pointed !== undefined) {
+    const bytes = Buffer.concat([...pieces(value, pointed.bytes === 2, textSize)]);
+    // Sixteen bytes of a pointer, and eight of when it was written.
+    yield Buffer.concat([u8(16), Buffer.alloc(24), u32(bytes.length), bytes]);
     return;
   }
   yield shortValue(

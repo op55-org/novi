@@ -58,8 +58,6 @@ export interface StandInOptions extends Omit<TdsOptions, "answers" | "tls"> {
   version?: string;
   edition?: number;
   level?: number;
-  /** What `money` is as bytes, where a test has the server write it otherwise. */
-  money?: string;
   tables?: readonly StandInTable[];
   /** What a statement of the test's answers. */
   answers?: (asked: TdsAsked) => TdsAnswer | null;
@@ -79,17 +77,13 @@ const isCheck = (text: string): boolean => text.startsWith("SELECT CAST(SERVERPR
 
 function check(options: StandInOptions): TdsAnswer {
   return {
-    columns: columns({ version: NAME, edition: "int", level: "int", money: "binary(8)" }),
-    rows: [
-      [
-        options.version ?? "16.0.4165.4",
-        options.edition ?? 3,
-        options.level ?? 160,
-        Buffer.from(options.money ?? "ffffffffffffcfc7", "hex"),
-      ],
-    ],
+    columns: columns({ version: NAME, edition: "int", level: "int" }),
+    rows: [[options.version ?? "16.0.4165.4", options.edition ?? 3, options.level ?? 160]],
   };
 }
+
+/** The type of each kind of table, as `sys.objects` names it. */
+const TYPES = { table: "U", view: "V", external: "ET" } as const;
 
 const byCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -109,8 +103,13 @@ function catalog(tables: readonly StandInTable[], asked: TdsAsked): TdsAnswer | 
     const most = Number(/TOP \((\d+)\)/.exec(text)?.[1]);
     const after = text.includes(" > @p") ? values.slice(-2).map(String) : null;
     const schemas = text.includes(" IN (@p") ? values.slice(0, after ? -2 : undefined) : null;
+    const types = [...(/o\.type IN \(([^)]*)\)/.exec(text)?.[1] ?? "").matchAll(/'(\w+)'/g)].map(
+      ([, type]) => type,
+    );
+    const typeOf = (table: StandInTable): string => TYPES[table.kind ?? "table"];
     const listed = tables
       .map((table, index) => ({ table, id: index + 1 }))
+      .filter(({ table }) => types.includes(typeOf(table)))
       .filter(({ table }) => schemas === null || schemas.includes(table.schema))
       .filter(({ table }) => {
         if (after === null) return true;
@@ -126,18 +125,13 @@ function catalog(tables: readonly StandInTable[], asked: TdsAsked): TdsAnswer | 
       columns: columns({ id: "int", schema: NAME, name: NAME, type: "char(2)" }),
       rows: listed
         .slice(0, most)
-        .map(({ table, id }) => [id, table.schema, table.name, table.kind === "view" ? "V" : "U"]),
+        .map(({ table, id }) => [id, table.schema, table.name, typeOf(table)]),
     };
   }
-  if (text.startsWith("SELECT o.object_id, t.is_external, e.n")) {
+  if (text.startsWith("SELECT o.object_id, e.n")) {
     return {
-      columns: columns({ id: "int", external: "bit", rows: "bigint", description: TEXT }),
-      rows: chosen().map(({ id, table }) => [
-        id,
-        table.kind === "view" ? null : table.kind === "external",
-        table.rows ?? null,
-        table.description ?? null,
-      ]),
+      columns: columns({ id: "int", rows: "bigint", description: TEXT }),
+      rows: chosen().map(({ id, table }) => [id, table.rows ?? null, table.description ?? null]),
     };
   }
   if (text.startsWith("SELECT c.object_id, c.column_id, c.name, b.name")) {
@@ -262,7 +256,7 @@ function catalog(tables: readonly StandInTable[], asked: TdsAsked): TdsAnswer | 
  * as a server has that was given none, unless the test says otherwise.
  */
 export async function startSqlServer(options: StandInOptions = {}): Promise<TdsStandIn> {
-  const { version: _version, edition: _edition, level: _level, money: _money, ...rest } = options;
+  const { version: _version, edition: _edition, level: _level, ...rest } = options;
   const { tables = [], answers, tls, ...wire } = rest;
   const certificate = tls === undefined ? await sharedCertificates() : tls;
   if (certificate === null && tls === undefined) throw new Error(NO_CERTIFICATE);

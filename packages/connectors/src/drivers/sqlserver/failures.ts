@@ -3,13 +3,13 @@ import {
   databaseDetails,
   errorField,
   messageOf,
-  multipleStatements,
   networkMessage,
   queryFailed,
   resourcesExhausted,
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
+import { engineText } from "../../message.ts";
 import type { ServerSettings } from "../server-settings.ts";
 import { ConnectFailure, errorsOf, type ServerMessage } from "./session.ts";
 
@@ -20,7 +20,11 @@ const NESTED =
 const TOO_LARGE =
   "This question is too large for SQL Server to plan. Use fewer values in its lists, or fewer custom columns.";
 const OUT_OF_ROOM =
-  "The query needed more memory or temporary space than the database server gives it. Narrow it with filters, or ask an administrator to raise the server's limits.";
+  "The query needed more memory or temporary space than the database server gives one. Narrow it with filters, or ask an administrator to raise the server's limits.";
+const UNDER_PRESSURE =
+  "The database server had no room for this query just now: its memory, temporary space, or workers were in use by other work. Run it again in a minute. If it keeps happening, narrow it with filters, or ask an administrator to look at the server.";
+const PASSING_MOMENT =
+  "The database is busy or restarting and stopped this query. Run it again in a minute.";
 /** The message for a number or a time past what the server holds, as the dialect words it. */
 const OVERFLOW =
   "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.";
@@ -62,6 +66,11 @@ const STATEMENT_ERRORS: ReadonlyMap<
         "The database server stopped this query when it had used the processor time an administrator allows one. Narrow it with filters, or ask an administrator to raise the limit.",
       ],
       [
+        [40549],
+        "query-timeout",
+        "Azure stopped this query for how long it had run. Narrow it with filters, or run it when the database is less busy.",
+      ],
+      [
         [1222],
         "query-timeout",
         "The query waited for rows another program is changing until its time ran out. Run it again later. Where this happens often, an administrator can turn on READ_COMMITTED_SNAPSHOT, so reading does not wait for writing.",
@@ -72,16 +81,24 @@ const STATEMENT_ERRORS: ReadonlyMap<
   ),
 );
 
-/** Memory, `tempdb`, or a log that ran out (Azure SQL Database's own numbers from 40000 on). */
-const EXHAUSTED = new Set([
-  701, 802, 1101, 1105, 3959, 8645, 8651, 8657, 9002, 10928, 10929, 40551, 40552, 40553,
+/**
+ * More memory, temporary space, or locks than the server gives one
+ * statement: the same one fails the same way again.
+ */
+const EXHAUSTED = new Set([8657, 40550, 40551, 40552, 40553]);
+
+/**
+ * Memory, temporary space, or workers that were taken when the statement
+ * asked: by its own part, or by other work, which the server does not say.
+ * So it may pass when run again, and is never said to be past what one can
+ * have.
+ */
+const PRESSED = new Set([
+  701, 802, 1101, 1105, 3959, 8645, 8651, 9002, 10928, 10929, 10936, 40501, 49918, 49919, 49920,
 ]);
 
-/** A server that is busy, moving, or starting: the same request may pass in a moment. */
-const PASSING = new Set([
-  615, 4221, 17187, 17809, 40143, 40166, 40197, 40501, 40540, 40549, 40550, 40613, 49918, 49919,
-  49920,
-]);
+/** A server that is moving or starting: the same request may pass in a moment. */
+const PASSING = new Set([615, 4221, 17187, 17809, 40143, 40166, 40197, 40540, 40613]);
 
 /** A sign-in the server refused for good: the name, the password, or the account's state. */
 const SIGN_IN = new Set([18451, 18452, 18456, 18461, 18470, 18486, 18487, 18488, 40532]);
@@ -95,9 +112,6 @@ const NOT_ENCRYPTED =
 
 /** What `tedious` calls a connection that ended, or that it ended itself. */
 const LOST = new Set(["ESOCKET", "ETIMEOUT", "ECLOSE", "EINVALIDSTATE"]);
-
-/** A statement that sent more than the one result it was described to give. */
-const MORE_RESULTS = 11535;
 
 const numberOf = (error: unknown): number | null => {
   const number = errorField(error, "number");
@@ -125,7 +139,7 @@ function signInMessage(
         "Azure's firewall for this server does not let Novi's server in. Add its address to the server's firewall rules.",
     };
   }
-  const passing = of((number) => PASSING.has(number) || EXHAUSTED.has(number));
+  const passing = of((number) => PASSING.has(number) || PRESSED.has(number));
   if (passing !== undefined) {
     return {
       from: passing,
@@ -155,13 +169,19 @@ function* causes(error: unknown): Generator<unknown> {
   }
 }
 
-/** Why the server could not be reached, as the network, TLS, or the client tells it. */
-function connectionMessage(error: unknown, where: string): string | null {
+/**
+ * Why the server could not be reached, as the network, TLS, or the client
+ * tells it. `where` is the server, in the words a person knows it by, and
+ * `sentOn` whether the source's own server sent Novi there.
+ */
+function connectionMessage(error: unknown, where: string, sentOn = false): string | null {
   for (const each of causes(error)) {
     const code = errorField(each, "code");
     // Every SQL Server Novi reads can encrypt: one that says it cannot is something else, or set not to.
-    if (code === "EENCRYPT") return NOT_ENCRYPTED;
-    const known = tlsMessage(each) ?? networkMessage(each, where);
+    const secure = code === "EENCRYPT" ? NOT_ENCRYPTED : tlsMessage(each);
+    if (secure !== undefined)
+      return sentOn ? `Novi could not sign in at ${where}. ${secure}` : secure;
+    const known = networkMessage(each, where);
     if (known !== undefined) return known;
   }
   return null;
@@ -175,13 +195,29 @@ function connectionMessage(error: unknown, where: string): string | null {
 export function failureOf(error: unknown, settings: ServerSettings): unknown {
   if (error instanceof NoviError) return error;
   const secrets = [settings.password];
+  /** The data source refused or left, in Novi's words, with the server's own kept apart. */
+  const refused = (message: string, { number, message: words }: ServerMessage) =>
+    new NoviError("datasource-unavailable", message, {
+      details: databaseDetails(words, { secrets, code: number }),
+    });
   if (error instanceof ConnectFailure) {
     const signIn = signInMessage(error.said, settings);
-    if (signIn !== null) return unavailable(signIn.message);
-    const reached = connectionMessage(error, `${settings.host}:${settings.port}`);
+    if (signIn !== null) return refused(signIn.message, signIn.from);
+    const { sentOnTo } = error;
+    const where =
+      sentOnTo === null
+        ? `${settings.host}:${settings.port}`
+        : `${sentOnTo.host}:${sentOnTo.port} (where the server at ${settings.host} sent Novi on)`;
+    const reached = connectionMessage(error, where, sentOnTo !== null);
     if (reached !== null) return unavailable(reached);
-    const words = error.said[0]?.message ?? error.message;
-    return unavailable(`Novi could not connect to the database: ${words}`, secrets);
+    const [first] = error.said;
+    if (first === undefined) {
+      return unavailable(`Novi could not connect to the database: ${error.message}`, secrets);
+    }
+    return refused(
+      `The database refused Novi's connection: ${engineText(first.message, secrets)}`,
+      first,
+    );
   }
   const all = errorsOf(error);
   // The first that says why, among several the server sent for one statement.
@@ -206,7 +242,6 @@ export function failureOf(error: unknown, settings: ServerSettings): unknown {
   }
   const number = numberOf(main) as number;
   const message = messageOf(main);
-  if (number === MORE_RESULTS) return multipleStatements();
   const known = STATEMENT_ERRORS.get(number);
   if (known !== undefined) {
     return new NoviError(known.code, known.message, {
@@ -216,10 +251,11 @@ export function failureOf(error: unknown, settings: ServerSettings): unknown {
   if (EXHAUSTED.has(number)) {
     return resourcesExhausted(OUT_OF_ROOM, message, { code: number, secrets });
   }
-  if (PASSING.has(number)) {
-    return unavailable(
-      "The database is busy or restarting and stopped this query. Run it again in a minute.",
-    );
+  if (PRESSED.has(number)) {
+    return new NoviError("query-failed", UNDER_PRESSURE, {
+      details: databaseDetails(message, { secrets, code: number }),
+    });
   }
+  if (PASSING.has(number)) return refused(PASSING_MOMENT, { number, message });
   return queryFailed(message, { secrets, code: number });
 }

@@ -17,6 +17,13 @@ const EXACT = "COLLATE Latin1_General_100_BIN2";
 const text = (value: unknown): string | null =>
   typeof value === "string" && value !== "" ? value : null;
 
+/** What each type of object Novi lists is, as `sys.objects` names them: a table, a view, and a table kept elsewhere. */
+const KINDS: Readonly<Record<string, IntrospectedTable["kind"]>> = {
+  U: "table",
+  V: "view",
+  ET: "external",
+};
+
 /** The values of a list, `@p1` on, after `before` others. */
 const list = (count: number, before = 0): string =>
   Array.from({ length: count }, (_, index) => `@p${before + index + 1}`).join(", ");
@@ -57,7 +64,7 @@ export async function* readCatalog(
     const names = await ask(
       `SELECT TOP (${pageSize}) o.object_id, s.name, o.name, o.type
 FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id
-WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0${
+WHERE o.type IN ('U', 'V', 'ET') AND o.is_ms_shipped = 0${
         wanted.length === 0 ? "" : ` AND s.name ${EXACT} IN (${list(wanted.length)})`
       }${
         past.length === 0
@@ -85,7 +92,8 @@ async function readPage(ask: CatalogAsk, names: unknown[][]): Promise<Introspect
     tables.set(Number(id), {
       schema: String(schema),
       name: String(name),
-      kind: String(kind).trim() === "V" ? "view" : "table",
+      // A `char(2)`, filled up with blanks.
+      kind: KINDS[String(kind).trim()] ?? "table",
       description: null,
       rowEstimate: null,
       columns: [],
@@ -99,10 +107,9 @@ async function readPage(ask: CatalogAsk, names: unknown[][]): Promise<Introspect
   const these = list(ids.length);
 
   // The rows of a table are counted in its heap (0) or its clustered index (1), as it goes.
-  for (const [id, external, rows, description] of await ask(
-    `SELECT o.object_id, t.is_external, e.n, CAST(d.value AS nvarchar(4000))
+  for (const [id, rows, description] of await ask(
+    `SELECT o.object_id, e.n, CAST(d.value AS nvarchar(4000))
 FROM sys.objects AS o
-LEFT JOIN sys.tables AS t ON t.object_id = o.object_id
 LEFT JOIN (
   SELECT p.object_id, CAST(SUM(p.rows) AS bigint) AS n FROM sys.partitions AS p
   WHERE p.object_id IN (${these}) AND p.index_id IN (0, 1) GROUP BY p.object_id
@@ -114,7 +121,6 @@ WHERE o.object_id IN (${these})`,
     const table = tables.get(Number(id));
     if (table === undefined) continue;
     table.description = text(description);
-    if (external === true) table.kind = "external";
     // An external table's rows are elsewhere, and a view's are no table's own.
     if (table.kind === "table" && rows !== null) table.rowEstimate = Number(rows);
   }
