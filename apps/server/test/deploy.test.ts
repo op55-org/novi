@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_COPY_LIMIT_GB } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { loadConfig, settingNames, unknownSettings } from "../src/config.ts";
+import { composeFile, interpolate } from "./support/compose.ts";
+import { guideCommands } from "./support/guide.ts";
 import { parseYaml, type Yaml } from "./support/yaml.ts";
 
 /**
@@ -43,27 +45,8 @@ function variables(text: string): Record<string, string> {
 const KEY = Buffer.alloc(32, 5).toString("base64");
 
 describe("the compose file", () => {
-  const compose = parseYaml(read("deploy/compose.yaml"));
+  const compose = composeFile();
   const novi = fields(compose, "services", "novi");
-
-  /** `text` with its variables filled in from `env`, as Compose fills them in. */
-  function interpolate(text: string, env: Record<string, string>): string {
-    const start = text.indexOf("${");
-    if (start < 0) return text;
-    let depth = 0;
-    let end = start + 1;
-    for (; end < text.length; end++) {
-      if (text[end] === "{") depth++;
-      else if (text[end] === "}" && --depth === 0) break;
-    }
-    const inner = /^([A-Z0-9_]+)(?::([-?])(.*))?$/.exec(text.slice(start + 2, end));
-    if (!inner) throw new Error(`Not a form this test reads: ${text}`);
-    const [, name = "", how, rest = ""] = inner;
-    let value = env[name] ?? "";
-    if (value === "" && how === "?") throw new Error(rest);
-    if (value === "" && how === "-") value = interpolate(rest, env);
-    return text.slice(0, start) + value + interpolate(text.slice(end + 1), env);
-  }
 
   /** The environment of the server's container, for a `deploy/.env` that says `env`. */
   function container(env: Record<string, string>): Record<string, string> {
@@ -80,6 +63,8 @@ describe("the compose file", () => {
 
   it("hands the server every setting written in deploy/.env, whichever it is", () => {
     for (const name of settingNames()) {
+      // Which folder of the container is kept is this file's to say, not deploy/.env's.
+      if (name === "NOVI_DATA_DIR") continue;
       expect({ [name]: container({ ...filled, [name]: "as written" })[name] }).toEqual({
         [name]: "as written",
       });
@@ -121,13 +106,27 @@ describe("the compose file", () => {
     );
   });
 
-  it("publishes the port the server listens on, and keeps the folder it writes to", () => {
+  it("publishes the port the server listens on", () => {
     const [port] = items(novi, "ports");
-    const [volume] = items(novi, "volumes");
     expect(interpolate(String(port), filled)).toBe("127.0.0.1:3000:3000");
     expect(interpolate(String(port), { NOVI_PUBLISH: "80", NOVI_PORT: "8080" })).toBe("80:8080");
-    expect(interpolate(String(volume), filled)).toBe("files:/data");
-    expect(fields(compose, "volumes")).toHaveProperty("files");
+  });
+
+  it("keeps the folder the server writes to, which its backup reads, whatever deploy/.env says", () => {
+    for (const env of [filled, { ...filled, NOVI_DATA_DIR: "/elsewhere" }]) {
+      const [volume] = items(novi, "volumes");
+      const [name, folder] = interpolate(String(volume), env).split(":");
+      expect(fields(compose, "volumes")).toHaveProperty(String(name));
+      expect(container(env).NOVI_DATA_DIR).toBe(folder);
+      const { dataDir, syncDir, filesDir } = loadConfig(container(env), "/app");
+      expect(dataDir).toBe(folder);
+      for (const kept of [syncDir, filesDir]) expect(kept.startsWith(`${folder}/`)).toBe(true);
+      for (const heading of ["Backing up with PostgreSQL", "Restoring with PostgreSQL"]) {
+        const archives = guideCommands(heading).filter((each) => each.includes("--entrypoint tar"));
+        expect(archives, heading).toHaveLength(1);
+        expect(archives[0]).toContain(` novi -C ${folder} `);
+      }
+    }
   });
 
   describe("its example of settings", () => {

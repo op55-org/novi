@@ -22,6 +22,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { NoviApp } from "../src/app.ts";
 import { POSTGRES_PROGRAMS, POSTGRES_URL } from "./support/cluster.ts";
+import { composeFile, interpolate } from "./support/compose.ts";
 import { guideCommands } from "./support/guide.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres, testSession } from "./support/postgres.ts";
 import { runEvents, runResult } from "./support/sample-world.ts";
@@ -171,10 +172,21 @@ interface Logged {
   msg: string;
 }
 
+/** The volume the compose file gives the server's container, and where it is in it. */
+const [VOLUME = "", MOUNTED = ""] = interpolate(
+  String((composeFile() as ComposeFile).services.novi.volumes[0]),
+  {},
+).split(":");
+interface ComposeFile {
+  services: { novi: { volumes: string[] } };
+}
+
 /**
  * One installation: a server's process, and the folder and database that
- * stand for its container's `/data` and `db`. Its commands are the guide's
- * (`follow`), its backups in `backup`, the folder they are run from.
+ * stand for its container's volume and the `db` service. Its commands are
+ * the guide's (`follow`), its backups in `backup`, the folder they are run
+ * from. The `db` service answers only once a command has started it and
+ * waited for it, and on a machine that lost everything it has to be.
  */
 class Installation {
   readonly data: string;
@@ -186,6 +198,8 @@ class Installation {
   #output = "";
   /** The secret key it is started with; null where it keeps its own file. */
   key: string | null;
+  /** The `db` service: not there, started and not answering yet, or answering. */
+  #db: "none" | "starting" | "ready" = "ready";
 
   private constructor(data: string, backup: string, port: number, database: FreshDatabase | null) {
     this.data = data;
@@ -331,7 +345,19 @@ class Installation {
     await rm(this.data, { recursive: true, force: true });
     if (this.#database !== null) {
       await this.#postgres("dropdb", ["-U", "novi", "--force", "novi"]);
+      this.#db = "none";
     }
+  }
+
+  /** Starts the `db` service, which makes its database in a new volume, and waits for it if told to. */
+  async #startDatabase(wait: boolean): Promise<void> {
+    if (this.#database === null) throw new Error("No PostgreSQL.");
+    if (this.#db === "none") {
+      this.#db = "ready";
+      await this.#postgres("createdb", ["-U", "novi", "novi"]);
+      this.#db = "starting";
+    }
+    if (wait) this.#db = "ready";
   }
 
   /** Runs every command of a section of the guide, in order. */
@@ -363,14 +389,19 @@ class Installation {
       case "volume":
         if (rest[0] !== "rm") break;
         return rm(this.data, { recursive: true, force: true });
-      case "up":
-        // The database's server runs all along here.
-        return rest.at(-1) === "db" ? undefined : this.start();
+      case "up": {
+        const [service, ...others] = rest.filter((word) => !word.startsWith("-"));
+        if (!compose || others.length > 0 || (service ?? "db") !== "db") break;
+        // The server waits for the database by itself (`depends_on`).
+        await this.#startDatabase(rest.includes("--wait") || service === undefined);
+        return service === undefined ? this.start() : undefined;
+      }
       case "run":
         return rest.includes("--entrypoint") ? this.#inImage(rest, compose) : this.start();
       case "exec": {
         const [flag, container, program = "", ...args] = rest;
         if (flag !== "-T" || container !== "db") break;
+        if (this.#db !== "ready") throw new Error(`The db service is not answering: ${this.#db}.`);
         return this.#postgres(program, args);
       }
     }
@@ -381,14 +412,21 @@ class Installation {
   async #inImage(words: readonly string[], compose: boolean): Promise<void> {
     const program = words[words.indexOf("--entrypoint") + 1] ?? "";
     expect(program).toBe("tar");
-    const mounts = words.filter((_, index) => words[index - 1] === "-v");
-    // Compose mounts the service's own volume at /data.
-    expect(mounts).toEqual([...(compose ? [] : ["novi:/data"]), "$PWD:/backup"]);
+    const mounts = [
+      ...(compose ? [`${VOLUME}:${MOUNTED}`] : []),
+      ...words.filter((_, index) => words[index - 1] === "-v"),
+    ].map((mount) => mount.split(":"));
+    /** What a path in the container is here: in a folder mounted there, or in none, and so not kept. */
+    const here = (path: string) => {
+      for (const [from, to = ""] of mounts) {
+        const kept = from === "$PWD" ? this.backup : this.data;
+        if (path === to || path.startsWith(`${to}/`)) return kept + path.slice(to.length);
+      }
+      throw new Error(`Nothing is mounted at ${path}, so nothing there is kept.`);
+    };
     const args = words
       .slice(words.lastIndexOf("novi") + 1)
-      .map((word) =>
-        word === "/data" ? this.data : word.replace(/^\/backup\//, `${this.backup}/`),
-      );
+      .map((word) => (word.startsWith("/") ? here(word) : word));
     // Docker makes a volume that is not there.
     await mkdir(this.data, { recursive: true, mode: 0o700 });
     // macOS's tar would otherwise add files of its own for extended attributes.

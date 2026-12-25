@@ -38,7 +38,9 @@ services:
       NOVI_DATABASE_URL: ${NOVI_DATABASE_URL:-postgres://novi:${NOVI_DB_PASSWORD}@db:5432/novi}
       NOVI_HOST: ${NOVI_HOST:-0.0.0.0}
       NOVI_PORT: ${NOVI_PORT:-3000}
-      NOVI_DATA_DIR: ${NOVI_DATA_DIR:-/data}
+      # The folder of the volume below, which the backup in docs/running.md
+      # reads: the container's own, so deploy/.env does not move it.
+      NOVI_DATA_DIR: /data
       # Read by this file and not by the server, which names in its log the
       # settings it does not know: blank there, so not set.
       NOVI_DB_PASSWORD: ""
@@ -47,7 +49,7 @@ services:
       # Uploaded files, the copies of synced sources, and the files folder:
       # SQLite and DuckDB files put in /data/files can be added as data
       # sources.
-      - files:${NOVI_DATA_DIR:-/data}
+      - files:/data
 
   db:
     image: postgres:17

@@ -92,7 +92,9 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
   Novi, so any [other setting](architecture.md#deployment) goes there too.
   `deploy/example.env` has a line for each one most often set. A line left
   blank counts as not set, and one Novi does not know is
-  [named in its log](#when-novi-does-not-start).
+  [named in its log](#when-novi-does-not-start). `NOVI_DATA_DIR` alone has
+  no effect there: in the container the folder is `/data`, on the `files`
+  volume, which is what a [backup](#backups) holds.
 - `NOVI_SITE_URL` must be exactly what is in the browser's address bar.
   Novi refuses sign-in and every change from any other origin, so a wrong
   value shows as "sign-in does not work".
