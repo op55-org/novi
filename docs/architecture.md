@@ -1399,9 +1399,9 @@ such tables for both directions.
   builder's calendar) are shown in the zone the answers are in (before
   one has come, the query's zone or the instance's). A range of instants,
   brushed on a chart or made by a drill, shows as its days there, an end
-  at midnight as the last day it includes; it is kept as it is until a
-  day is changed, and then becomes those whole days, which the server
-  reads in the report zone.
+  at midnight as the last day it includes. Changing one end writes that
+  end's day, which the server reads in the report zone; the other end
+  stays the instant or the day it was, in a row policy too.
 - Sync records how each temporal column is stored (instant, local date and
   time, date, ISO text, epoch seconds or milliseconds).
 - Drivers set their sessions to UTC and parse temporal and large numeric
