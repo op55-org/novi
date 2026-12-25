@@ -9,6 +9,8 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { deliveryPerson } from "../access/subscriptions.ts";
+import { noteLeftOut } from "../content/unreadable.ts";
+import { isUnreadableDocument } from "../db/documents.ts";
 import { channelConfigs } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
@@ -52,6 +54,29 @@ function open(
   return value;
 }
 
+/**
+ * The saved configurations this release can read. One it cannot (saved by
+ * a newer release, or damaged) is left out and logged once; what sends
+ * through it, or replaces it, reads it by itself and is refused.
+ */
+export async function savedChannels(services: Pick<Services, "db" | "logger">): Promise<Config[]> {
+  const { db, logger } = services;
+  const saved = await db
+    .select({ id: channelConfigs.id })
+    .from(channelConfigs)
+    .orderBy(channelConfigs.id);
+  const rows: Config[] = [];
+  for (const { id } of saved) {
+    try {
+      rows.push(...(await db.select().from(channelConfigs).where(eq(channelConfigs.id, id))));
+    } catch (error) {
+      if (!isUnreadableDocument(error)) throw error;
+      noteLeftOut(logger, "delivery channel", id);
+    }
+  }
+  return rows;
+}
+
 /** The tested configuration is read on each sending, without a per-server copy. */
 export async function configured(services: Services, id: string) {
   const channel = services.channels.get(id);
@@ -91,7 +116,7 @@ export async function messagePlace(services: Services, signal?: AbortSignal) {
 export function registerChannels(router: Router, services: Services) {
   const { db } = services;
   router.route(subscriptionRoutes.channels, async () => {
-    const rows = await db.select().from(channelConfigs);
+    const rows = await savedChannels(services);
     return Array.from(services.channels.values(), (c) =>
       describe(
         c,
