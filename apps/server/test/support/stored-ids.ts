@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { type Database, rowsOf } from "../../src/db/database.ts";
 import * as schema from "../../src/db/schema.ts";
@@ -8,13 +8,16 @@ import * as schema from "../../src/db/schema.ts";
  * is deleted for good (`content/deletion.ts`) and of a person who is removed
  * (`identity/removal.ts`), where the database does not see to it by itself.
  *
- * Every column of every table is asked about but those that cannot hold an
- * id or a word (numbers, times, binary data, one of a few fixed words), a
- * row's own `id`, and a foreign key that deletes its row or lets go of what
- * it points at. `test/stored-ids.test.ts` fails on a column `TABLES` lacks.
- * The tests of both deletions fill each column that is said to hold
- * something, look for it in every column of every table afterwards, and
- * fail when a column said to hold nothing did.
+ * Every table is declared, one of keys and numbers alone too: first what of
+ * it no search can look into, then its columns. Every column is asked about
+ * but those that cannot hold an id or a word (numbers, times, one of a few
+ * fixed words), a row's own `id`, and a foreign key that deletes its row or
+ * lets go of what it points at. `test/stored-ids.test.ts` fails on a table
+ * or a column `TABLES` lacks. The tests of both deletions fill each column
+ * that is said to hold something and each foreign key to what they delete,
+ * look for it in every column of every table afterwards, and fail when a
+ * column said to hold nothing did, or one not said to be sealed or hashed
+ * was.
  */
 export interface Place {
   /**
@@ -40,24 +43,49 @@ const OF_A_PERSON: Place = { person: "goes" };
 const nothing = (columns: string): Record<string, Place> =>
   Object.fromEntries(columns.split(" ").map((column) => [column, {}]));
 
-const TABLES: Readonly<Record<string, Readonly<Record<string, Place>>>> = {
-  access_tokens: {
-    ...nothing("token_hash scopes datasource_ids last_client"),
-    name: OF_A_PERSON,
-    collection_ids: OF_CONTENT,
-  },
-  agent_clients: nothing("name"),
-  agent_usage: { key: OF_A_PERSON },
-  audit_events: {
+interface Declared {
+  /**
+   * The columns no search can look into, because what is stored is sealed,
+   * hashed, or packed, each with what is under it. An id or a name there is
+   * found by nobody, so it is said here, and its column is said to hold
+   * something of a person or of content when it does: the tests then look
+   * for the stored value itself.
+   */
+  opaque: Readonly<Record<string, string>>;
+  columns: Readonly<Record<string, Place>>;
+}
+
+/** A table whose every column can be read. */
+const readable = (columns: Record<string, Place> = {}): Declared => ({ opaque: {}, columns });
+/** A table with columns nothing can look into: those, and then all of its columns. */
+const hiding = (opaque: Record<string, string>, columns: Record<string, Place>): Declared => ({
+  opaque,
+  columns,
+});
+
+const TOKEN = "a random token";
+
+const TABLES: Readonly<Record<string, Declared>> = {
+  access_tokens: hiding(
+    { token_hash: TOKEN },
+    {
+      ...nothing("token_hash scopes datasource_ids last_client"),
+      name: OF_A_PERSON,
+      collection_ids: OF_CONTENT,
+    },
+  ),
+  agent_clients: readable(nothing("name")),
+  agent_usage: readable({ key: OF_A_PERSON }),
+  audit_events: readable({
     // A token's id outlives the token here and below: nothing says any more whose it was.
     ...nothing("actor_type action request_id agent_token_id agent_client agent_tool entity_type"),
     actor_id: OF_A_PERSON,
     entity_id: { content: "stays", person: "goes" },
     details: { content: "stays", person: "goes" },
     ip_address: OF_A_PERSON,
-  },
-  channel_configs: nothing("settings"),
-  collections: {
+  }),
+  channel_configs: hiding({ settings: "its secrets" }, nothing("settings")),
+  collections: readable({
     ...nothing("description"),
     // A personal collection is called after its person.
     name: OF_A_PERSON,
@@ -65,120 +93,174 @@ const TABLES: Readonly<Record<string, Readonly<Record<string, Place>>>> = {
     parent_id: OF_CONTENT,
     personal_owner_id: OF_A_PERSON,
     path: OF_CONTENT,
-  },
-  dashboard_cards: nothing("content overrides wiring"),
-  dashboard_tabs: nothing("name"),
-  dashboards: { ...nothing("name sort_key description parameters"), collection_id: OF_CONTENT },
-  data_grants: nothing("schema row_policy"),
-  data_sources: nothing(
-    "name description engine settings secrets time_zone schemas last_sync_error sync_progress",
+  }),
+  content_grants: readable(),
+  dashboard_cards: readable(nothing("content overrides wiring")),
+  dashboard_tabs: readable(nothing("name")),
+  dashboards: readable({
+    ...nothing("name sort_key description parameters"),
+    collection_id: OF_CONTENT,
+  }),
+  data_grants: readable(nothing("schema row_policy")),
+  data_sources: hiding(
+    { secrets: "its passwords and keys" },
+    nothing(
+      "name description engine settings secrets time_zone schemas last_sync_error sync_progress",
+    ),
   ),
-  deliveries: {
-    ...nothing("job_id outcome token_hash retry_token_hash"),
-    subscription_id: OF_CONTENT,
-  },
-  drafts: {
+  deliveries: hiding(
+    { token_hash: TOKEN, retry_token_hash: TOKEN },
+    { ...nothing("job_id outcome token_hash retry_token_hash"), subscription_id: OF_CONTENT },
+  ),
+  drafts: readable({
     ...nothing("client tool"),
     document: OF_CONTENT,
     uses: OF_CONTENT,
     replaces_id: OF_CONTENT,
     collection_id: OF_CONTENT,
     published_id: OF_CONTENT,
-  },
-  // Keys of statements and results are keyed digests: here, and in the next few.
-  execution_waiters: nothing("key"),
-  shared_executions: nothing("key server_id claim_token entry_id error"),
-  stored_results: nothing("key"),
-  query_execution_inputs: nothing("query_hash error_code"),
-  query_executions: {
-    ...nothing("context query_hash error_code reading_id publication_id"),
-    ...nothing("agent_token_id agent_client agent_tool"),
-    public_link_id: OF_CONTENT,
-  },
-  fields: {
+  }),
+  execution_waiters: hiding({ key: "a statement and its values" }, nothing("key")),
+  fields: readable({
     ...nothing("name display_name description database_type base_type semantic_type"),
     ...nothing("temporal_storage foreign_key display fingerprint edited found"),
-  },
-  groups: nothing("name description"),
-  identities: { subject: OF_A_PERSON },
-  jobs: {
+  }),
+  groups: readable(nothing("name description")),
+  identities: readable({ subject: OF_A_PERSON }),
+  jobs: readable({
     ...nothing("kind locked_by claim_token last_error"),
     payload: OF_CONTENT,
     dedupe_key: OF_CONTENT,
-  },
-  memberships: nothing("origin"),
-  provided_attributes: nothing("name"),
-  public_links: {
-    ...nothing("digest label publication_id ends last_used"),
-    maker_id: OF_A_PERSON,
-    target_id: OF_CONTENT,
-    // An open link to something else that shows it refuses; a stopped one goes.
-    copy: OF_CONTENT,
-  },
-  questions: {
+  }),
+  memberships: readable(nothing("origin")),
+  provided_attributes: readable(nothing("name")),
+  public_links: hiding(
+    { digest: "the random part of its address" },
+    {
+      ...nothing("digest label publication_id ends last_used"),
+      maker_id: OF_A_PERSON,
+      target_id: OF_CONTENT,
+      // An open link to something else that shows it refuses; a stopped one goes.
+      copy: OF_CONTENT,
+    },
+  ),
+  query_execution_inputs: hiding(
+    { query_hash: "a statement, without its values" },
+    nothing("query_hash error_code"),
+  ),
+  query_executions: hiding(
+    { query_hash: "a statement, without its values" },
+    {
+      ...nothing("context query_hash error_code reading_id publication_id"),
+      ...nothing("agent_token_id agent_client agent_tool"),
+      public_link_id: OF_CONTENT,
+    },
+  ),
+  questions: readable({
     ...nothing("name sort_key description read_tables visualization result_columns"),
     collection_id: OF_CONTENT,
     query: HOLDS_CONTENT,
     reads_basis: HOLDS_CONTENT,
     built_on: HOLDS_CONTENT,
-  },
-  // Who tried to sign in is hashed, and gone within a day.
-  rate_limits: nothing("key"),
-  recent_views: { entity_id: OF_CONTENT },
-  revisions: {
+  }),
+  rate_limits: hiding(
+    { key: "who or what address tried; gone within a day of the last try" },
+    nothing("key"),
+  ),
+  recent_views: readable({ entity_id: OF_CONTENT }),
+  revisions: readable({
     ...nothing("note agent_token_id"),
     entity_id: OF_CONTENT,
     // A dashboard that stays keeps its older versions, which show the card that was there.
     snapshot: { content: "stays" },
-  },
-  sendings: {
+  }),
+  sendings: readable({
     ...nothing("job_id item_kind"),
     subscription_id: OF_CONTENT,
     requested_by: OF_A_PERSON,
     item_id: OF_CONTENT,
-  },
-  servers: nothing("release"),
-  // Deactivating someone ends their sessions, before they can be removed.
-  sessions: nothing("token_hash method ip_address user_agent"),
+  }),
+  servers: readable(nothing("release")),
+  sessions: hiding(
+    { token_hash: TOKEN },
+    { ...nothing("token_hash method user_agent"), ip_address: OF_A_PERSON },
+  ),
   // How far through the trash its emptying has come.
-  settings: { ...nothing("key"), value: OF_CONTENT },
-  sign_in_providers: {
-    ...nothing("type name slug settings secret"),
-    ...nothing("admission group_mappings attribute_mappings"),
-  },
+  settings: readable({ ...nothing("key"), value: OF_CONTENT }),
+  shared_executions: hiding(
+    {
+      key: "a statement and its values",
+      error: "why it failed, for the runs that wait on it: gone in minutes",
+    },
+    nothing("key server_id claim_token entry_id error"),
+  ),
+  sign_in_providers: hiding(
+    { secret: "its client secret" },
+    {
+      ...nothing("type name slug settings secret"),
+      ...nothing("admission group_mappings attribute_mappings"),
+    },
+  ),
   // Lives for minutes; where to go afterwards is a path in the app.
-  sign_in_transactions: nothing("state_hash nonce verifier return_to binding_hash"),
-  subscriptions: {
+  sign_in_transactions: hiding(
+    { state_hash: TOKEN, verifier: TOKEN, binding_hash: TOKEN },
+    nothing("state_hash nonce verifier return_to binding_hash"),
+  ),
+  source_shares: readable(),
+  stored_result_chunks: hiding({ data: "rows a question read" }, { data: OF_CONTENT }),
+  stored_results: hiding({ key: "a statement and its values" }, nothing("key")),
+  subscription_stops: readable(),
+  subscriptions: readable({
     ...nothing("zone result owner_result job_id"),
     owner_id: OF_A_PERSON,
     spec: { content: "goes", person: "goes" },
-  },
-  synced_copies: nothing("file folder scope marks working superseded last_run stop_job_id claim"),
-  tables: {
+  }),
+  synced_copies: hiding(
+    { working: "in it, the settings its round began with" },
+    nothing("file folder scope marks working superseded last_run stop_job_id claim"),
+  ),
+  tables: readable({
     ...nothing("schema name display_name description partition_key sort_key edited found"),
     uploaded_by: OF_A_PERSON,
-  },
-  uploads: { ...nothing("file_name table_id physical name plan error"), user_id: OF_A_PERSON },
-  user_tokens: nothing("token_hash"),
-  users: {
-    ...nothing("password_hash"),
-    email: OF_A_PERSON,
-    name: OF_A_PERSON,
-    sort_key: OF_A_PERSON,
-    attributes: OF_A_PERSON,
-  },
+  }),
+  upload_grants: readable(),
+  upload_settings: readable(),
+  uploads: hiding(
+    { plan: "in it, its files and what a publication was shown" },
+    { ...nothing("file_name table_id physical name plan error"), user_id: OF_A_PERSON },
+  ),
+  user_tokens: hiding({ token_hash: TOKEN }, nothing("token_hash")),
+  users: hiding(
+    { password_hash: "their password" },
+    {
+      email: OF_A_PERSON,
+      name: OF_A_PERSON,
+      sort_key: OF_A_PERSON,
+      attributes: OF_A_PERSON,
+      password_hash: OF_A_PERSON,
+    },
+  ),
 };
 
 /** The same by `table.column`. */
 export const STORED_IDS: Readonly<Record<string, Place>> = Object.fromEntries(
-  Object.entries(TABLES).flatMap(([table, columns]) =>
+  Object.entries(TABLES).flatMap(([table, { columns }]) =>
     Object.entries(columns).map(([column, place]) => [`${table}.${column}`, place]),
   ),
 );
 
-/** Types that hold neither an id nor a word. Binary data is sealed or packed: nothing refers from it. */
+/** The columns nothing can look into, by `table.column`. */
+export const OPAQUE: ReadonlySet<string> = new Set(
+  Object.entries(TABLES).flatMap(([table, { opaque }]) =>
+    Object.keys(opaque).map((column) => `${table}.${column}`),
+  ),
+);
+
+/** Types that hold neither an id nor a word. */
 const NO_ID =
-  /^(bigint|bigserial|boolean|bytea|date|double precision|integer|interval|numeric|real|serial|smallint|time|timestamp)\b/;
+  /^(bigint|bigserial|boolean|date|double precision|integer|interval|numeric|real|serial|smallint|time|timestamp)\b/;
+
+const BINARY = "bytea";
 
 /**
  * The columns of the schema the database does not see to by itself, as
@@ -215,7 +297,8 @@ export function askedAbout(
       else if (NO_ID.test(type) || (column.enumValues ?? []).length > 0) continue;
       else if (type.startsWith("text")) {
         asked.set(place, `${type}, which can be an id, or say who someone is`);
-      } else asked.set(place, `${type}, which can hold an id no foreign key looks after`);
+      } else if (type === BINARY) asked.set(place, `${type}, which nothing can look into`);
+      else asked.set(place, `${type}, which can hold an id no foreign key looks after`);
     }
   }
   return asked;
@@ -233,13 +316,60 @@ deleted for good? Say it under its table in test/support/stored-ids.ts:
                       it, and have the arrangements in test/deletion.test.ts put one there
   HOLDS_CONTENT       it is not deleted while a row that stays names it: planDeletion says so
   { content: "stays" }  a record of what was, which docs/architecture.md then says stays
+
+A table is said to be readable(columns), or hiding(opaque, columns) when any of its columns is sealed,
+hashed, or packed. No test finds an id or a name in one of those, so say of each what is under it, and
+when that is something of either, say so of the column too and have the stored value looked for:
+leaver() returns it among \`says\`, an arrangement among \`gone\`.
 `;
 
-/** Columns the schema has and the list lacks, each with why it is asked about. */
-export function undecided(tables?: readonly unknown[]): string[] {
-  return [...askedAbout(tables)]
-    .filter(([place]) => !(place in STORED_IDS))
-    .map(([place, why]) => `${place}: ${why}`);
+/**
+ * Tables and columns the schema has and the list lacks, each with why it is
+ * asked about, and binary columns the list does not say what is in.
+ */
+export function undecided(tables: readonly unknown[] = Object.values(schema)): string[] {
+  const missing: string[] = [];
+  const asked = askedAbout(tables);
+  for (const table of tables) {
+    if (!(table instanceof PgTable)) continue;
+    const { name, columns } = getTableConfig(table);
+    if (!Object.hasOwn(TABLES, name)) {
+      missing.push(`${name}: a table of which nothing is said, not what it hides either`);
+    }
+    for (const column of columns) {
+      const place = `${name}.${column.name}`;
+      const why = asked.get(place);
+      if (why === undefined) continue;
+      if (!Object.hasOwn(STORED_IDS, place)) missing.push(`${place}: ${why}`);
+      else if (column.getSQLType() === BINARY && !OPAQUE.has(place)) {
+        missing.push(`${place}: ${why}, and what is in it is not said`);
+      }
+    }
+  }
+  return missing;
+}
+
+/** The tables whose rows each deletion deletes by themselves. */
+const DELETED = {
+  person: ["users"],
+  content: ["collections", "dashboards", "questions"],
+};
+
+/** The columns with a foreign key to what a deletion deletes, as `table.column`. */
+export function keysTo(
+  side: "content" | "person",
+  tables: readonly unknown[] = Object.values(schema),
+): string[] {
+  return tables.flatMap((table) => {
+    if (!(table instanceof PgTable)) return [];
+    const { name, foreignKeys } = getTableConfig(table);
+    return foreignKeys.flatMap((key) => {
+      const { columns, foreignTable } = key.reference();
+      return DELETED[side].includes(getTableConfig(foreignTable).name)
+        ? columns.map((column) => `${name}.${column.name}`)
+        : [];
+    });
+  });
 }
 
 /** Where to put something of a person, or an id of content, so that a deletion is seen to take it. */
@@ -251,10 +381,16 @@ const FILLED_BY = {
 /**
  * What the places that held something of a person, or an id of content,
  * before the deletions of a test (`whereWritten`) show the list to be wrong
- * or untried about.
+ * or untried about, and what those that held a sealed or hashed value
+ * (`whereHidden`) show it not to say.
  */
-export function contradicted(side: "content" | "person", filled: ReadonlySet<string>): string[] {
-  const asked = askedAbout();
+export function contradicted(
+  side: "content" | "person",
+  filled: ReadonlySet<string>,
+  hidden: ReadonlySet<string>,
+  tables: readonly unknown[] = Object.values(schema),
+): string[] {
+  const asked = askedAbout(tables);
   const untried = Object.entries(STORED_IDS).flatMap(([place, says]) =>
     says[side] === undefined || filled.has(place)
       ? []
@@ -265,33 +401,70 @@ export function contradicted(side: "content" | "person", filled: ReadonlySet<str
       ? []
       : [`${place} held one, and test/support/stored-ids.ts says it never does`],
   );
-  return [...untried, ...unsaid];
+  const unkeyed = keysTo(side, tables).flatMap((place) =>
+    filled.has(place)
+      ? []
+      : [
+          `${place} points at a row the deletion deletes, and never did here: have ${FILLED_BY[side]} fill it`,
+        ],
+  );
+  const unopened = [...hidden].flatMap((place) =>
+    OPAQUE.has(place)
+      ? []
+      : [
+          `${place} held a sealed or hashed value, and test/support/stored-ids.ts does not say of what`,
+        ],
+  );
+  return [...new Set([...untried, ...unkeyed]), ...unsaid, ...unopened];
 }
 
 /**
- * Every column of the database, of any table and type but binary, that
- * holds one of these texts anywhere in a value, as `table.column`: read
- * from the database's own catalog, so a table nobody listed is looked in
- * too.
+ * Every column of the database, of any table and type, that holds one of
+ * these texts anywhere in a value, as `table.column`. A binary value is
+ * looked in as hex (`inHex`).
  */
-export async function whereWritten(db: Database, sought: readonly string[]): Promise<string[]> {
+export function whereWritten(db: Database, sought: readonly string[]): Promise<string[]> {
+  const patterns = sql.param(sought.map((text) => `%${text}%`));
+  return columnsWhere(db, (value) => sql`${value} ilike any(${patterns}::text[])`);
+}
+
+/** Bytes as `whereWritten` looks for them. */
+export const inHex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
+
+/**
+ * Every column that holds a value sealed by the secret box
+ * (`platform/secret-box.ts`), or a digest as Novi writes them, whole or as a
+ * value in a document.
+ */
+export function whereHidden(db: Database): Promise<string[]> {
+  return columnsWhere(
+    db,
+    (value) => sql`${value} ~ '(^|[":])(nv1\\.[0-9a-f]{16}\\.[^"]+|[0-9a-f]{64})($|")'`,
+  );
+}
+
+/**
+ * The columns with a value the condition holds of, read from the database's
+ * own catalog, so a table nobody listed is looked in too.
+ */
+async function columnsWhere(db: Database, holds: (value: SQL) => SQL): Promise<string[]> {
   const columns = rowsOf(
     await db.execute(sql`
-      select c.table_name as "table", c.column_name as "column"
+      select c.table_name as "table", c.column_name as "column", c.data_type as "type"
       from information_schema.columns c
       join information_schema.tables t
         on t.table_schema = c.table_schema and t.table_name = c.table_name
-      where c.table_schema = 'public' and t.table_type = 'BASE TABLE' and c.data_type <> 'bytea'
+      where c.table_schema = 'public' and t.table_type = 'BASE TABLE'
       order by c.table_name, c.ordinal_position`),
   );
   const found: string[] = [];
-  const patterns = sql.param(sought.map((text) => `%${text}%`));
-  for (const { table, column } of columns) {
+  for (const { table, column, type } of columns) {
+    const name = sql.identifier(String(column));
+    const value = type === BINARY ? sql`encode(${name}, 'hex')` : sql`${name}::text`;
     const [row] = rowsOf(
       await db.execute(sql`
         select exists (
-          select 1 from ${sql.identifier(String(table))}
-          where ${sql.identifier(String(column))}::text ilike any(${patterns}::text[])
+          select 1 from ${sql.identifier(String(table))} where ${holds(value)}
         ) as found`),
     );
     if (row?.found === true) found.push(`${String(table)}.${String(column)}`);

@@ -23,23 +23,35 @@ import {
   auditEvents,
   collections,
   dashboards,
+  dataSources,
+  groups,
   identities,
+  MANUAL_ORIGIN,
+  memberships,
+  providedAttributes,
   publicLinks,
   queryExecutions,
   questions,
+  recentViews,
+  sessions,
+  settings,
   signInProviders,
+  signInTransactions,
+  subscriptionStops,
   subscriptions,
   tables,
   uploads,
   users,
+  userTokens,
 } from "../src/db/schema.ts";
 import { administratorsWhoCanSignIn } from "../src/identity/administrators.ts";
 import { loadUserSubject, systemSubject } from "../src/identity/subject.ts";
+import { hashToken, newToken } from "../src/platform/tokens.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import { DATABASES, draft, previewOf, showOn, subscribe, trash } from "./support/deletions.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { changePerson, revisionOf, TestClient } from "./support/server.ts";
-import { contradicted, STORED_IDS, whereWritten } from "./support/stored-ids.ts";
+import { contradicted, STORED_IDS, whereHidden, whereWritten } from "./support/stored-ids.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -241,6 +253,8 @@ describe("the last administrator who can sign in", () => {
 
 /** Every place that held a removed person's id, over the removals below. */
 const filled = new Set<string>();
+/** Every place that held a sealed or hashed value then. */
+const hidden = new Set<string>();
 
 describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
   let world: World;
@@ -379,6 +393,35 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
       context: "question",
     });
     await changePerson(world.admin, id, { attributes: { desk: `desk-of-${id}` } });
+    // What they did for everyone: a data source, a setting, a group, what they threw away.
+    await db.update(dataSources).set({ createdBy: id }).where(eq(dataSources.id, world.ids.source));
+    await db.update(settings).set({ updatedBy: id });
+    const group = newId();
+    await db
+      .insert(groups)
+      .values({ id: group, name: `Group ${person}`, createdAt: now, updatedAt: now });
+    await db.insert(memberships).values({
+      groupId: group,
+      userId: world.ids.viewer,
+      origin: MANUAL_ORIGIN,
+      grantedBy: id,
+      createdAt: now,
+    });
+    const { shared: into } = world.ids;
+    const emptied = (
+      await client.ok(collectionRoutes.create, { body: { name: "Emptied", parentId: into } })
+    ).id;
+    await trash(world.server, client, "collection", emptied);
+    const retired = (
+      await client.ok(dashboardRoutes.create, { body: { name: "Retired", collectionId: into } })
+    ).id;
+    await trash(world.server, client, "dashboard", retired);
+    await db
+      .insert(recentViews)
+      .values({ userId: id, entityType: "question", entityId: shared, viewedAt: now })
+      .onConflictDoNothing();
+    await db.insert(subscriptionStops).values({ subscriptionId: sentToThem, userId: id });
+    await db.insert(providedAttributes).values({ userId: id, name: "team", providerId: provider });
     // What the server wrote of attempts at their account.
     await db.insert(auditEvents).values({
       id: newId(),
@@ -391,6 +434,46 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
       ipAddress: ip,
     });
     await changePerson(world.admin, id, { active: false });
+    // Deactivating ends the ways in. Were one left, or begun at the same moment, it would go too.
+    const later = new Date(now.getTime() + 60 * 60_000);
+    await db.insert(sessions).values({
+      id: newId(),
+      tokenHash: hashToken(newToken()),
+      userId: id,
+      method: "password",
+      createdAt: now,
+      lastSeenAt: now,
+      expiresAt: later,
+      ipAddress: ip,
+    });
+    await db.insert(userTokens).values({
+      id: newId(),
+      kind: "password-reset",
+      tokenHash: hashToken(newToken()),
+      userId: id,
+      createdBy: id,
+      createdAt: now,
+      expiresAt: later,
+    });
+    await db.insert(signInTransactions).values({
+      id: newId(),
+      providerId: provider,
+      purpose: "trial",
+      userId: id,
+      providerRevision: 1,
+      stateHash: hashToken(newToken()),
+      nonce: newToken(),
+      verifier: newToken(),
+      returnTo: "/",
+      bindingHash: hashToken(newToken()),
+      createdAt: now,
+      expiresAt: later,
+    });
+    const [secret] = await db
+      .select({ hash: users.passwordHash })
+      .from(users)
+      .where(eq(users.id, id));
+    if (!secret?.hash) throw new Error("They have no password.");
     return {
       id,
       name,
@@ -406,7 +489,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
       link,
       theirs,
       sentToThem,
-      says: [id, name, email, ip, `subject-of-${email}`, `desk-of-${id}`],
+      says: [id, name, email, ip, `subject-of-${email}`, `desk-of-${id}`, secret.hash],
     };
   }
 
@@ -463,6 +546,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
     async () => {
       const gone = await leaver();
       for (const place of await whereWritten(db, gone.says)) filled.add(place);
+      for (const place of await whereHidden(db)) hidden.add(place);
       const home = (
         await world.admin.ok(collectionRoutes.create, {
           body: { name: "Handed over", parentId: ROOT_COLLECTION_ID },
@@ -525,6 +609,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
     async () => {
       const gone = await leaver();
       for (const place of await whereWritten(db, gone.says)) filled.add(place);
+      for (const place of await whereHidden(db)) hidden.add(place);
       const built = await world.admin.ok(questionRoutes.create, {
         body: {
           name: "Built on theirs",
@@ -587,7 +672,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
 
 describe("each place something of a person can be", () => {
   it("held something of someone removed above, so what a removal does with it was seen", () => {
-    expect(contradicted("person", filled)).toEqual([]);
+    expect(contradicted("person", filled, hidden)).toEqual([]);
   });
 });
 

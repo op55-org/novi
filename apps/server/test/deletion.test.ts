@@ -19,6 +19,7 @@ import {
   auditEvents,
   dashboardCards,
   dashboards,
+  dashboardTabs,
   deliveries,
   drafts,
   jobs,
@@ -49,7 +50,13 @@ import {
 } from "./support/deletions.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
-import { contradicted, STORED_IDS, whereWritten } from "./support/stored-ids.ts";
+import {
+  contradicted,
+  inHex,
+  STORED_IDS,
+  whereHidden,
+  whereWritten,
+} from "./support/stored-ids.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -64,7 +71,9 @@ import { buildWorld, type World } from "./support/world.ts";
 interface Arranged {
   id: string;
   name: string;
-  /** Every id that goes with it, its own among them. */
+  /** The dashboard that goes: itself, or one in it. */
+  board: string | null;
+  /** Every id that goes with it, its own among them, and what is kept for it as it is stored. */
   gone: string[];
   /** Questions among them, in the thing or left off a dashboard that stays. */
   goneQuestions: string[];
@@ -74,6 +83,8 @@ interface Arranged {
 
 /** Every place that held an id of what a deletion took, over all the kinds deleted. */
 const filled = new Set<string>();
+/** Every place that held a sealed or hashed value then. */
+const hidden = new Set<string>();
 
 describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) => {
   let world: World;
@@ -143,16 +154,17 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       runAt: new Date(now.getTime() + 60_000),
       createdAt: now,
     });
+    const kept: string[] = [];
     const [first] = shown;
     if (first) {
       const result = newId();
       const { cache } = world.server.services.pipeline;
       // With one server, results are in its memory instead.
       if (!cache.shared) {
-        const kept = { columns: [], rowCount: 0, truncated: false, bytes: 0 };
+        const collected = { columns: [], rowCount: 0, truncated: false, bytes: 0 };
         await cache.write(
           result,
-          { collected: kept, durationMs: 1, computedAt: now.getTime() },
+          { collected, durationMs: 1, computedAt: now.getTime() },
           {
             datasourceId: world.ids.source,
             questionId: first,
@@ -180,11 +192,11 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         expiresAt: sql`now() + interval '1 hour'`,
         usedAt: now,
       });
-      await db
-        .insert(storedResultChunks)
-        .values({ resultId: result, seq: 0, data: Buffer.from("rows") });
+      const data = Buffer.from(`rows of ${first}`);
+      await db.insert(storedResultChunks).values({ resultId: result, seq: 0, data });
+      kept.push(inHex(data));
     }
-    return { run, gone: [link.id, subscription, ...made] };
+    return { run, gone: [link.id, subscription, ...made, ...kept] };
   }
 
   /** A dashboard that stays, showing a question that goes, with one it no longer shows built on it. */
@@ -217,6 +229,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         id,
         name,
         stays,
+        board: null,
         goneQuestions: [id, leftOff],
         gone: [id, leftOff, ...around.gone],
       };
@@ -238,6 +251,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         id,
         name,
         stays: null,
+        board: id,
         goneQuestions: [own.id, off.id],
         gone: [id, own.id, off.id, ...around.gone],
       };
@@ -288,6 +302,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         id,
         name,
         stays,
+        board,
         goneQuestions: [base, built, own.id, leftOff],
         gone: [id, inner, base, built, board, own.id, leftOff, only.id, ...around.gone],
       };
@@ -303,9 +318,15 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         insert into recent_views (user_id, entity_type, entity_id, viewed_at)
         values (${world.ids.viewer}::uuid, ${kind}, ${arranged.id}::uuid, now())
         on conflict do nothing`);
+      if (arranged.board) {
+        await db
+          .insert(dashboardTabs)
+          .values({ id: newId(), dashboardId: arranged.board, name: "A tab", position: 0 });
+      }
       const place = { at: "2026-01-01 00:00:00+00", id: arranged.id };
       await writeTrashPlace(db, place, world.server.clock.now());
       for (const place of await whereWritten(db, arranged.gone)) filled.add(place);
+      for (const place of await whereHidden(db)) hidden.add(place);
       const before = arranged.stays
         ? await revisionOf(world.server, "dashboard", arranged.stays)
         : 0;
@@ -760,7 +781,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
 
 describe("each place an id can be", () => {
   it("held one of something deleted above, so what a deletion does with it was seen", () => {
-    expect(contradicted("content", filled)).toEqual([]);
+    expect(contradicted("content", filled, hidden)).toEqual([]);
   });
 });
 
