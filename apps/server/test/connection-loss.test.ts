@@ -1,11 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { healthRoutes, routeUrl } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { freePort } from "./support/ports.ts";
 import {
   type FreshDatabase,
   freshDatabase,
@@ -33,22 +33,6 @@ const KEY = Buffer.alloc(32, 5).toString("base64");
 /** The PostgreSQL advisory lock migrations take (`database.ts`). */
 const MIGRATION_LOCK = 7_366_840_111;
 
-/** A port of the run's own range (3251 to 3259) nothing listens on now. */
-async function ownPort(): Promise<number> {
-  for (let port = 3251; port <= 3259; port++) {
-    const probe = createServer();
-    const free = await new Promise<boolean>((resolve) => {
-      probe.once("error", () => resolve(false));
-      probe.listen(port, "127.0.0.1", () => resolve(true));
-    });
-    if (free) {
-      await new Promise<void>((resolve) => probe.close(() => resolve()));
-      return port;
-    }
-  }
-  throw new Error("No free port from 3251 to 3259.");
-}
-
 interface Running {
   child: ChildProcess;
   origin: string;
@@ -61,7 +45,7 @@ interface Running {
 }
 
 async function startServer(url: string): Promise<Running> {
-  const port = await ownPort();
+  const port = await freePort();
   // Its files (the sample data source's) go to a folder of its own.
   const dataDir = await mkdtemp(join(tmpdir(), "novi-lost-"));
   const child = spawn(process.execPath, [MAIN, "serve"], {
@@ -187,7 +171,8 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     server = await startServer(database.url);
     const link = await server.printed(/setupUrl/);
     const token = (JSON.parse(link) as { setupUrl: string }).setupUrl.split("#token=")[1];
-    await server.printed(/is listening/);
+    // In its own words: of a port that is taken it says that another process is listening on it.
+    await server.printed(/Novi is listening on /);
     call = browser(server.origin);
     const setup = await call("POST", "/api/v1/setup", {
       token,
