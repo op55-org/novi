@@ -74,11 +74,7 @@ test("the editor is told of a report that is due and goes with what is saved", a
   expect(await foretold(later)).toEqual({ nextAt: "2026-03-02T10:01:00.000Z", due: true });
   // A new subscription to the same thing promised nothing yet.
   expect(await foretold(daily, null)).toEqual({ nextAt: tomorrow, due: false });
-  await w.viewer.fails(
-    routes.preview,
-    { body: { schedule: daily, edit: id } },
-    "not-found",
-  );
+  await w.viewer.fails(routes.preview, { body: { schedule: daily, edit: id } }, "not-found");
   await edit(w, id, { people: [w.owner, w.reader] });
   expect(await foretold(daily)).toEqual({ nextAt: tomorrow, due: true });
   await sweep(w);

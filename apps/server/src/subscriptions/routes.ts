@@ -125,11 +125,7 @@ function limitStops(services: Services, address: string | null) {
 async function countByHand(db: Executor, userId: string) {
   const max = REPORT_LIMITS.byHandPerHour;
   try {
-    await takeAttempt(
-      { db },
-      { name: "subscription-by-hand", max, windowMs: 60 * 60_000 },
-      userId,
-    );
+    await takeAttempt({ db }, { name: "subscription-by-hand", max, windowMs: 60 * 60_000 }, userId);
   } catch (error) {
     if (!isNoviError(error) || error.code !== "rate-limited") throw error;
     const retryAfterSeconds = Number(error.details?.retryAfterSeconds ?? 3600);
