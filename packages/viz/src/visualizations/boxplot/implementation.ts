@@ -7,7 +7,13 @@ import {
   valueAxisFormat,
   wholeTicks,
 } from "../../charts/common.ts";
-import { isSpreadGroup, isSpreadValue, spreadGroup, spreadValue } from "../../charts/spread.ts";
+import {
+  isSpreadGroup,
+  isSpreadValue,
+  quartileRules,
+  spreadGroup,
+  spreadValue,
+} from "../../charts/spread.ts";
 import { isNumber } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, rowsMeeting } from "../../issues.ts";
@@ -103,7 +109,10 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
     rowsMeeting(input.table, [{ column: y.name, need: "value" }], issues);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: input.fields,
+      fields: [
+        ...input.fields,
+        ...quartileRules(input, { group: x, value: y }, input.table, issues),
+      ],
       marks: [
         // One box a category, in the accent: the axis names each box, and
         // series would put the boxes side by side, each a slice of its band.

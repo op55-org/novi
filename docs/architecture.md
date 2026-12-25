@@ -5293,9 +5293,9 @@ grouping gives its values twenty rows each on average; it is never chosen
 of itself. Settings: the median and quartiles drawn inside, and whether
 each is as wide as the others or by its number of rows. The 20 groups
 with the most rows are drawn, at every size, in the result's order, and a
-notice counts the rows of the others. The quartiles and the median are
-worked out from the rows' digits, and written half way between two whole
-numbers as that ("4.5"). A click stands for the group.
+notice counts the rows of the others. Its quartiles and median, and a box
+plot's, are worked out from the rows' digits, and written half way
+between two whole numbers as that ("4.5"). A click stands for the group.
 
 **A density** shows how many rows lie where two numbers meet, or what a
 measure of them adds up to, as cells colored by their amount.
