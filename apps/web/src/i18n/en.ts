@@ -135,9 +135,13 @@ export const en: Catalog = {
     one: "{count} draft from an agent",
     other: "{count} drafts from agents",
   },
-  "{count} tokens that open nothing else": {
-    one: "{count} token that opens nothing else",
-    other: "{count} tokens that open nothing else",
+  "{count} tokens for agents, limited to it": {
+    one: "{count} token for an agent, limited to it",
+    other: "{count} tokens for agents, limited to it",
+  },
+  "{count} tokens of other people, limited to their own items": {
+    one: "{count} token of someone else, limited to their own items",
+    other: "{count} tokens of other people, limited to their own items",
   },
   "{count} versions in its history": {
     one: "{count} version in its history",

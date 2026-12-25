@@ -7,7 +7,7 @@ import {
   type RemovalPreview,
   type RemovedItems,
 } from "@novi/core";
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { type AccessChecker, accessFor } from "../access/checker.ts";
 import { today } from "../access/public-links.ts";
 import { decideRemoval } from "../access/removal.ts";
@@ -42,6 +42,7 @@ import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { endLinks } from "../sharing/manage.ts";
 import { endSubscriptions } from "../subscriptions/schedule.ts";
+import { type LimitedTokens, tokensLimitedTo } from "./access-tokens.ts";
 import type { UserSubject } from "./subject.ts";
 
 /**
@@ -52,6 +53,7 @@ import type { UserSubject } from "./subject.ts";
  * | --- | --- |
  * | Name, address, password, attributes, groups, identities, sessions, one-time links, tokens, drafts, recent items | Erased with their row |
  * | Their personal collection's contents | Moved into a collection the administrator names, or deleted as content is (`content/deletion.ts`) |
+ * | Their personal collection itself | Goes, whatever becomes of its contents, and with it any other person's agent's token limited to it alone |
  * | Subscriptions they made, public links published as them | End: they run with the person's access, and there is none |
  * | What others send them | They are taken off its recipients |
  * | What they made in shared collections, and its history | Stays, made by nobody any more |
@@ -127,6 +129,33 @@ async function readRunningAs(executor: Executor, id: string, lock = false): Prom
   };
 }
 
+/** What goes of a person's own collection. */
+interface TheirItems {
+  /** What goes if its contents are deleted. */
+  plan: DeletionPlan;
+  /** Other people's tokens limited to the collection itself alone: they end if its contents are moved too. */
+  tokens: string[];
+}
+
+/** Tokens but the person's own, which are erased with them and are in no account. */
+async function ofOthers(
+  executor: Executor,
+  person: Person,
+  tokens: LimitedTokens,
+): Promise<LimitedTokens> {
+  const own = await executor
+    .select({ id: accessTokens.id })
+    .from(accessTokens)
+    .where(eq(accessTokens.userId, person.id));
+  const theirs = new Set(own.map((token) => token.id));
+  const others = (ids: string[]) => ids.filter((id) => !theirs.has(id));
+  return {
+    ended: others(tokens.ended),
+    closed: others(tokens.closed),
+    narrowed: others(tokens.narrowed),
+  };
+}
+
 /**
  * What deleting a person's own items would take, but for what goes with the
  * person however their items are dealt with: their links hold nothing, and
@@ -138,19 +167,44 @@ async function planItems(
   theirs: RunningAs,
   now: Date,
   lock = false,
-): Promise<DeletionPlan> {
-  const plan = await planDeletion(executor, "collection", person.personalCollectionId, now, lock);
+): Promise<TheirItems> {
+  const own = person.personalCollectionId;
+  const plan = await planDeletion(executor, "collection", own, now, lock);
   const ending = new Set(theirs.openLinks);
-  const others = await executor
-    .select({ id: accessTokens.id })
-    .from(accessTokens)
-    .where(and(inIds(accessTokens.id, plan.tokens), ne(accessTokens.userId, person.id)))
-    .orderBy(accessTokens.id);
+  const alone = await tokensLimitedTo(executor, [own], now, lock);
   return {
-    ...plan,
-    tokens: others.map((token) => token.id),
-    heldBy: { ...plan.heldBy, links: plan.heldBy.links.filter((id) => !ending.has(id)) },
+    plan: {
+      ...plan,
+      tokens: await ofOthers(executor, person, plan.tokens),
+      heldBy: { ...plan.heldBy, links: plan.heldBy.links.filter((id) => !ending.has(id)) },
+    },
+    tokens: (await ofOthers(executor, person, alone)).ended,
   };
+}
+
+/**
+ * What goes with a person's own collection once its contents are elsewhere:
+ * the collection, and the tokens the preview said end with it. Nothing else
+ * can be left in it; were anything, or were a token there that was not
+ * shown, nobody is removed.
+ */
+async function planEmptied(
+  tx: Executor,
+  person: Person,
+  confirmed: readonly string[],
+  now: Date,
+): Promise<DeletionPlan> {
+  const own = person.personalCollectionId;
+  const plan = await planDeletion(tx, "collection", own, now, true);
+  const { collections: gone, dashboards: boards, questions: asked, tokens } = plan;
+  if (
+    gone.length !== 1 ||
+    boards.length + asked.length > 0 ||
+    tokens.ended.join() !== confirmed.join()
+  ) {
+    throw changed(person.name);
+  }
+  return plan;
 }
 
 const sealFor = (
@@ -158,9 +212,14 @@ const sealFor = (
   checker: AccessChecker,
   person: Person,
   theirs: RunningAs,
-  plan: DeletionPlan,
+  { plan, tokens }: TheirItems,
 ): string =>
-  sealOf(services, checker, ["person", person.id, person.revision, ...theirs.asFound], plan);
+  sealOf(
+    services,
+    checker,
+    ["person", person.id, person.revision, ...theirs.asFound, "alone", ...tokens],
+    plan,
+  );
 
 /** Subscriptions counted, and the first by the name of what each sends, where the reader may see it. */
 async function countedSubscriptions(
@@ -211,11 +270,13 @@ export function previewRemoval(
       const refused = decideRemoval(subject, person);
       if (refused) throw refused;
       const theirs = await readRunningAs(tx, id);
-      const plan = await planItems(tx, person, theirs, services.clock.now());
+      const items = await planItems(tx, person, theirs, services.clock.now());
+      const account = await accountOf(snapshot, checker, "collection", items.plan);
       return {
         revision: person.revision,
-        seal: sealFor(services, checker, person, theirs, plan),
-        items: await accountOf(snapshot, checker, "collection", plan),
+        seal: sealFor(services, checker, person, theirs, items),
+        items: { ...account, tokens: account.tokens - items.tokens.length },
+        tokens: items.tokens.length,
         subscriptions: await countedSubscriptions(snapshot, checker, theirs.subscriptions),
         publicLinks: await countedLinks(tx, checker, theirs.openLinks),
       };
@@ -249,8 +310,9 @@ export async function removePerson(
     const decide = accessFor({ db: tx }, subject);
     const now = services.clock.now();
     const theirs = await readRunningAs(tx, id, true);
-    const plan = await planItems(tx, person, theirs, now, true);
-    if (sealFor(services, decide, person, theirs, plan) !== input.seal) throw changed(person.name);
+    const items = await planItems(tx, person, theirs, now, true);
+    if (sealFor(services, decide, person, theirs, items) !== input.seal) throw changed(person.name);
+    const { plan } = items;
     // Compared first: from here on nothing is as the preview found it.
     const tokens = await tx
       .delete(accessTokens)
@@ -276,7 +338,7 @@ export async function removePerson(
       await carryOut(services, tx, actor, plan, held);
     } else {
       await moveContents(services, tx, decide, actor, own, input.items.collectionId);
-      const emptied = await planDeletion(tx, "collection", own, now, true);
+      const emptied = await planEmptied(tx, person, items.tokens, now);
       await carryOut(services, tx, actor, emptied, held);
     }
 

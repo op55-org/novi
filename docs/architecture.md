@@ -328,9 +328,8 @@ not there, nor to one that is in the trash only because what holds it is.
   save of content is under way beside it. Every row that goes or changes
   is locked before what refers to it is read. What refers to content
   without the tree's lock (a subscription, an agent's draft, the limit of
-  an agent's token) holds what it
-  names while it writes (`db/held-content.ts`), so it is found, or finds
-  the thing gone. A dashboard saved with a card of a question deleted
+  an agent's token) holds what it names while it writes
+  (`db/held-content.ts`), so it is found, or finds the thing gone. A dashboard saved with a card of a question deleted
   since, or a question built on one, is refused, as is restoring a version
   that shows one.
 
@@ -397,6 +396,7 @@ names, and it is one transaction.
 | --- | --- |
 | Name, address, password, attributes, groups, identities at providers, sessions, links to set a password, tokens, drafts, recent items | Erased. |
 | Their own items (their personal collection) | Moved into a collection the administrator chooses, or deleted for good as content is, with what goes with each. What still needs one of them holds the deletion, not the move. |
+| Their personal collection itself | Goes, whatever becomes of what was in it, and with it any agent's token of someone else that is limited to it alone. The preview counts those apart from the tokens that end only if its contents are deleted. The person's own are erased with them, and in neither count. |
 | Subscriptions they made, public links published as them | End: both read with the person's access. |
 | Subscriptions of others that send to them | Go on without them. |
 | What they made in shared collections, and its history | Stays. Its history says "Former member". |

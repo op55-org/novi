@@ -14,11 +14,12 @@ import {
   tokenRoutes,
   userRoutes,
 } from "@novi/core";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { decideRemoval } from "../src/access/removal.ts";
 import type { Database } from "../src/db/database.ts";
 import {
+  accessTokens,
   agentUsage,
   auditEvents,
   collections,
@@ -555,6 +556,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
       const shown = await preview(world.admin, gone.id);
       expect(shown).toMatchObject({
         items: { inside: { collections: 1, dashboards: 1, questions: 3 }, cards: 0, tokens: 0 },
+        tokens: 0,
         subscriptions: { count: 1, named: [{ id: gone.theirs, name: "Left for everyone" }] },
         publicLinks: {
           count: 1,
@@ -667,6 +669,102 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
       query: { person: next.user.id },
     });
     expect(events.map((event) => event.action)).toEqual(["user.invite"]);
+  });
+});
+
+/**
+ * A person's own collection goes with them whatever becomes of its
+ * contents, and with it other people's tokens that are limited to it alone.
+ */
+describe("someone else's token limited to a removed person's own collection", () => {
+  let world: World;
+  let db: Database;
+  beforeAll(async () => {
+    world = await buildWorld();
+    db = world.server.services.db;
+    await turnOnAgents(world.admin);
+  });
+  afterAll(() => world?.server.stop());
+
+  let made = 0;
+  async function leaving() {
+    const client = await world.server.addUser(world.admin, {
+      email: `leaving${++made}@example.com`,
+      name: `Lea Leaving ${made}`,
+    });
+    const { id, personalCollectionId: own } = (await client.me()).user;
+    // Their own is erased with them, and in no account.
+    await makeToken(client, ["content:read"], { collectionIds: [own] });
+    await changePerson(world.admin, id, { active: false });
+    return { id, own };
+  }
+  const limitedTo = async (collectionIds: string[]) =>
+    (await makeToken(world.admin, ["content:read"], { collectionIds })).id;
+  const limits = async (ids: string[]) => {
+    const rows = await db.select().from(accessTokens).where(inArray(accessTokens.id, ids));
+    return ids.map((id) => rows.find((row) => row.id === id)?.collectionIds ?? null);
+  };
+
+  it("is said to end, and ends, where there is nothing to move", async () => {
+    const { id, own } = await leaving();
+    const token = await limitedTo([own]);
+    const shown = await remove(world.admin, id, { do: "delete" });
+    expect({ alone: shown.tokens, withItems: shown.items.tokens }).toEqual({
+      alone: 1,
+      withItems: 0,
+    });
+    expect(await limits([token])).toEqual([null]);
+  });
+
+  it.each(["move", "delete"] as const)(
+    "is told apart from one that ends with what is in it (%s)",
+    async (choice) => {
+      const { id, own } = await leaving();
+      const { shared } = world.ids;
+      const { id: folder } = await world.admin.ok(collectionRoutes.create, {
+        body: { name: "Folder", parentId: own },
+      });
+      const tokens = [
+        await limitedTo([own]),
+        await limitedTo([folder]),
+        await limitedTo([own, folder]),
+        await limitedTo([own, shared]),
+      ];
+      const shown = await remove(
+        world.admin,
+        id,
+        choice === "move" ? { do: "move", collectionId: shared } : { do: "delete" },
+      );
+      expect({ alone: shown.tokens, withItems: shown.items.tokens }).toEqual({
+        alone: 1,
+        withItems: 2,
+      });
+      expect(await limits(tokens)).toEqual(
+        choice === "move" ? [null, [folder], [folder], [shared]] : [null, null, null, [shared]],
+      );
+    },
+  );
+
+  it.each([
+    { do: "move" as const, with: "a folder" },
+    { do: "delete" as const, with: "a folder" },
+    { do: "delete" as const, with: "nothing" },
+  ])("is compared, made or revoked since, for every choice ($do, $with in it)", async (each) => {
+    const { id, own } = await leaving();
+    if (each.with !== "nothing") {
+      await world.admin.ok(collectionRoutes.create, { body: { name: "Folder", parentId: own } });
+    }
+    const items: RemovedItems =
+      each.do === "move" ? { do: "move", collectionId: world.ids.shared } : { do: "delete" };
+    const before = await preview(world.admin, id);
+    const token = await limitedTo([own]);
+    expect((await confirmRemoval(world.admin, id, before, items)).status).toBe(409);
+    expect(await limits([token])).toEqual([[own]]);
+    const between = await preview(world.admin, id);
+    await world.admin.ok(tokenRoutes.revoke, { params: { id: token } });
+    expect((await confirmRemoval(world.admin, id, between, items)).status).toBe(409);
+    const shown = await remove(world.admin, id, items);
+    expect(shown.tokens).toBe(0);
   });
 });
 

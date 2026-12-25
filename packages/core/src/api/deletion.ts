@@ -53,7 +53,7 @@ export const deletionAccountSchema = z.strictObject({
   publicLinks: countedThingsSchema,
   /** Agents' drafts that would replace what goes, or that show it or read it; a person's own named. */
   drafts: countedThingsSchema,
-  /** Agents' tokens limited to collections that all go: they could open nothing, and are revoked. */
+  /** Agents' live tokens limited to collections that all go, and to no other: they are revoked. */
   tokens: count,
   /** Versions kept in the history of what goes. */
   versions: count,

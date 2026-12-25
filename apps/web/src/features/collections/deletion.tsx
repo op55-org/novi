@@ -78,7 +78,7 @@ export function goesWords(kind: Movable, account: DeletionAccount): string[] {
       ? withNames(t("{count} drafts from agents", { count: account.drafts.count }), account.drafts)
       : null,
     account.tokens > 0
-      ? t("{count} tokens that open nothing else", { count: account.tokens })
+      ? t("{count} tokens for agents, limited to it", { count: account.tokens })
       : null,
     account.versions > 0 ? t("{count} versions in its history", { count: account.versions }) : null,
     account.results > 0 ? t("{count} kept results", { count: account.results }) : null,

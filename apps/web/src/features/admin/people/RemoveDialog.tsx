@@ -29,7 +29,7 @@ import { invalidatePeople } from "./data.ts";
 
 /** What ends with a person, whatever becomes of their own items. */
 function endsWords(preview: RemovalPreview): string[] {
-  const { subscriptions, publicLinks } = preview;
+  const { subscriptions, publicLinks, tokens } = preview;
   return [
     ...(subscriptions.count > 0
       ? [
@@ -46,6 +46,9 @@ function endsWords(preview: RemovalPreview): string[] {
             publicLinks,
           ),
         ]
+      : []),
+    ...(tokens > 0
+      ? [t("{count} tokens of other people, limited to their own items", { count: tokens })]
       : []),
   ];
 }

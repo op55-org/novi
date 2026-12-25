@@ -178,8 +178,17 @@ export const invitationAccessQuerySchema = z.strictObject({
 export const removalPreviewSchema = z.strictObject({
   revision: z.number().int().min(1),
   seal: z.string(),
-  /** Their personal collection's contents: `inside` counts what it holds. */
+  /**
+   * What goes if their personal collection's contents are deleted with
+   * them: `inside` counts what it holds. Moved, none of it does.
+   */
   items: deletionAccountSchema,
+  /**
+   * Other people's agents' tokens limited to their personal collection and
+   * nothing else. They end with it, whether what it held is moved, deleted,
+   * or was nothing; `items.tokens` does not count them.
+   */
+  tokens: z.number().int().min(0),
   /** Subscriptions they made, by the name of what each sends; they end. */
   subscriptions: countedThingsSchema,
   /** Public links published as them, by label and reference; they stop. */

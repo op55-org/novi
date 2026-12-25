@@ -950,6 +950,7 @@ export class FakePeopleNovi {
       },
       subscriptions: theirs?.subscriptions ?? none,
       publicLinks: theirs?.publicLinks ?? none,
+      tokens: theirs?.tokens ?? 0,
     };
     // Kept results come and go by themselves: they are not sealed.
     const sealed = JSON.stringify([

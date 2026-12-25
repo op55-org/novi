@@ -76,7 +76,7 @@ describe.skipIf(onPostgres?.skipped !== false)("a token made while its collectio
       id: personalCollectionId,
       // Only an administrator sees into it.
       maker: world.admin,
-      shown: async () => (await read()).items.tokens,
+      shown: async () => (await read()).tokens,
       confirm: () =>
         world.admin.call(userRoutes.remove, {
           params: { id },

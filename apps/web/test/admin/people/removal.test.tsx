@@ -61,11 +61,15 @@ describe("removing a person for good", () => {
 
   it("asks nothing about items where they have none, and removes them", async () => {
     const user = userEvent.setup();
-    const { api, mia } = office();
+    const { api, mia } = office({ tokens: 1 });
     openApp("/admin/people", api);
     const dialog = await askInList(user);
     await ready(dialog);
     expect(within(dialog).queryByRole("radio")).toBeNull();
+    // What ends with their collection is said, though there is nothing in it.
+    expect(lines(dialog, "Ends with them")).toEqual([
+      "1 token of someone else, limited to their own items",
+    ]);
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
     await user.click(confirmIn(dialog));
     expect(await screen.findByText("Removed Mia Horvat for good")).toBeTruthy();
@@ -101,6 +105,7 @@ describe("removing a person for good", () => {
       items: { inside: { collections: 1, dashboards: 2, questions: 0 }, versions: 5 },
       subscriptions: { count: 2, named: [{ id: ROOT_COLLECTION_ID, name: "Weekly sales" }] },
       publicLinks: { count: 1, named: [{ id: ROOT_COLLECTION_ID, name: "Website" }] },
+      tokens: 2,
     });
     openApp("/admin/people", api);
     const dialog = await askInList(user);
@@ -110,6 +115,7 @@ describe("removing a person for good", () => {
     expect(lines(dialog, "Ends with them")).toEqual([
       "2 subscriptions they made: Weekly sales and 1 more",
       "1 public link published as them: Website",
+      "2 tokens of other people, limited to their own items",
     ]);
     // Where they go is the administrator's to say: until then there is nothing to confirm.
     expect(
@@ -136,17 +142,24 @@ describe("removing a person for good", () => {
         dashboards: { count: 1, named: [{ id: ROOT_COLLECTION_ID, name: "Overview" }] },
         cards: 2,
         subscriptions: { count: 1, named: [] },
+        tokens: 2,
         versions: 6,
         results: 1,
       },
+      tokens: 1,
     });
     openApp("/admin/people", api);
     const dialog = await askInList(user);
     await user.click(await within(dialog).findByRole("radio", { name: "Delete them for good" }));
+    // What ends whatever is chosen, apart from what ends with their items.
+    expect(lines(dialog, "Ends with them")).toEqual([
+      "1 token of someone else, limited to their own items",
+    ]);
     expect(lines(dialog, "Deleted with them")).toEqual([
       "3 questions in it",
       "2 cards on 1 other dashboard: Overview",
       "1 subscription",
+      "2 tokens for agents, limited to it",
       "6 versions in its history",
       "1 kept result",
     ]);

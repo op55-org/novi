@@ -2019,8 +2019,9 @@ reactivated. To erase them:
    their next sign-in.
 2. **Admin → People**, their page, **More → Deactivate**.
 3. **More → Remove for good**. The dialog says which subscriptions and
-   public links end with them and how much is in their personal
-   collection. Choose the collection its contents move to, or delete them.
+   public links end with them, how many tokens other people limited to
+   their personal collection alone, and how much is in that collection.
+   Choose the collection its contents move to, or delete them.
 
 | Erased | Stays |
 | --- | --- |
