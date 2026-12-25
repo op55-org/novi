@@ -247,6 +247,8 @@ export interface TextOptions {
   quote?: boolean | undefined;
   /** The unit a time constant stands for, when compared with a truncated time. */
   unit?: TimeUnit | undefined;
+  /** Words for a part of the expression, where it has others than its own. */
+  part?: ((expr: ResolvedExpr) => string | undefined) | undefined;
 }
 
 /** What stands for a blank at either end of a value shown, so one typed by accident is seen. */
@@ -283,6 +285,8 @@ const INFIX = new Set(["+", "-", "*", "/", "and", "or", "=", "!=", "<", "<=", ">
 
 /** The words for an expression: "Sum of Total", "Created at: Month", "Total + Tax". */
 export function exprText(expr: ResolvedExpr, options: TextOptions = { quote: true }): string {
+  const other = options.part?.(expr);
+  if (other !== undefined) return other;
   switch (expr.kind) {
     case "column":
       return columnLabel(expr.column);

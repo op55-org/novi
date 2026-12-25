@@ -2613,7 +2613,12 @@ rows keeps the schema.
   server says of each mapping whether it is a calculation, which, and
   whether a value of the field can be read from it. Two of one name are
   told apart by their address and by what they calculate, so the page
-  leaves none out by its name.
+  leaves none out by its name. Two outputs calculate the same only where
+  their definitions do, through custom columns, earlier steps and saved
+  questions (`query/src/calculations.ts`); which rows go in is not part of
+  it. Two of one wording are spelled out ("Sum of Adjusted (units + 1)"),
+  a long one is cut so that the part where it differs still shows, and
+  what no words tell apart is numbered.
   Other senders see counts and the file's own column names.
   Tell them once, with the audience, who can identify the links.
   Put losses before possible SQL readers. Page long lists of names

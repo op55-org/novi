@@ -7,6 +7,7 @@ import {
   type ParameterTarget,
   type Query,
 } from "@novi/core";
+import { calculation, defined, type Question } from "./calculations.ts";
 import { choiceLabels, exprText, humanize } from "./display.ts";
 import { generatedName } from "./names.ts";
 import { filterOptions } from "./parameters.ts";
@@ -20,8 +21,6 @@ import type {
 } from "./resolved.ts";
 import { lex } from "./template.ts";
 
-type Question = (id: string) => ResolvedQuery | null | undefined;
-
 /** A field qualified even when the query reading it belongs to another source. */
 export type InputField = Required<
   Pick<FieldOrigin, "datasourceId" | "schema" | "table" | "column">
@@ -33,37 +32,6 @@ function collect(unique: Map<string, InputField>, field: InputField, returned: b
   // A branch can return the very field tested in its condition.
   if (unique.get(key)?.role !== "value")
     unique.set(key, returned ? field : { ...field, role: "used" });
-}
-
-/** An expression, with the stage and the query it stands in. */
-interface Place {
-  query: ResolvedQuery;
-  stage: ResolvedStage;
-  expr: ResolvedExpr;
-}
-
-/** Where a column read from a step before or a saved question is defined. */
-function defined({ query, stage, expr }: Place, question?: Question): Place | undefined {
-  if (expr.kind !== "column" || expr.column.read.type === "table") return;
-  const { from, read } = expr.column;
-  const relation =
-    from.kind === "join" ? stage.joins.find((j) => j.alias === from.alias)?.source : stage.input;
-  const source = relation?.type === "question" ? question?.(relation.questionId) : query;
-  const before =
-    relation?.type === "stage" ? source?.stages[relation.index] : source?.stages.at(-1);
-  const output = before?.outputs[read.index];
-  if (!source || !before || !output) return;
-  return { query: source, stage: before, expr: output.expr };
-}
-
-/** What an output calculates, in words, found through the steps and saved questions it comes
- * from. Nothing for a field given as it is, whatever name it is given under. */
-function calculation(place: Place, question?: Question): string | undefined {
-  const { expr } = place;
-  if (expr.kind === "custom") return calculation({ ...place, expr: expr.definition }, question);
-  const at = defined(place, question);
-  if (at) return calculation(at, question);
-  return expr.kind === "column" ? undefined : exprText(expr);
 }
 
 function trace(question?: Question) {

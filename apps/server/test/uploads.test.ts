@@ -6,6 +6,7 @@ import { uploadedFiles } from "@novi/connectors";
 import {
   call,
   col,
+  custom,
   dashboardRoutes,
   EVERYONE_GROUP_ID,
   lit,
@@ -1412,6 +1413,12 @@ it("sends every calculation of one name, on each link and within one", async () 
   const sum = await question("Units sent", measure("sum"));
   const count = await question("Pallets sent", measure("count"));
   const plain = await question("Pallets", { fields: [col("units")] });
+  const adjusted = (by: number) =>
+    question(`Pallets and ${by}`, {
+      custom: [{ name: "adjusted", expr: call("+", [col("units"), lit(by)]) }],
+      aggregations: [{ name: "units", expr: call("sum", [custom("adjusted")]) }],
+    });
+  const [one, two] = [await adjusted(1), await adjusted(2)];
   const { id: board } = await admin.ok(dashboardRoutes.create, {
     body: { name: "Pallets", collectionId: ROOT_COLLECTION_ID },
   });
@@ -1421,7 +1428,7 @@ it("sends every calculation of one name, on each link and within one", async () 
     params,
     body: {
       ...doc,
-      cards: [sum, count, plain].map((questionId, i) => ({
+      cards: [sum, count, plain, one, two].map((questionId, i) => ({
         kind: "question" as const,
         questionId,
         id: newId(),
@@ -1436,9 +1443,10 @@ it("sends every calculation of one name, on each link and within one", async () 
   const links = [
     await makeLink(admin, { kind: "question", id: sum }),
     await makeLink(admin, { kind: "question", id: count }),
+    await makeLink(admin, { kind: "question", id: one }),
     await makeLink(admin, { kind: "dashboard", id: board }),
   ];
-  const [first, second, whole] = links.map((link) => link.reference);
+  const [first, second, third, whole] = links.map((link) => link.reference);
   const file = await ready("pieces,city\n9,Hull", { id: row.id, revision: 1, mode: "replace" });
   const { impact } = await admin.ok(routes.preview, {
     params: { id: file },
@@ -1451,9 +1459,12 @@ it("sends every calculation of one name, on each link and within one", async () 
   expect(impact.links?.exposures).toEqual([
     { reference: first, ...units, ...added },
     { reference: second, ...units, ...counted },
+    { reference: third, ...units, calculated: true, calculation: "Sum of Adjusted" },
     { reference: whole, ...units, ...added },
     { reference: whole, ...units, ...counted },
     { reference: whole, ...units },
+    { reference: whole, ...units, calculated: true, calculation: "Sum of Adjusted (units + 1)" },
+    { reference: whole, ...units, calculated: true, calculation: "Sum of Adjusted (units + 2)" },
   ]);
   await admin.ok(routes.discard, { params: { id: file } });
   for (const { id } of links)

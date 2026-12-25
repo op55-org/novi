@@ -314,14 +314,15 @@ it("traces renamed outputs through joins, multiple inputs, custom columns and st
   );
   const resolved = resolve(query, metadata);
   expect(resolved.diagnostics).toEqual([]);
-  expect(outputFields(resolved)).toEqual([
-    { name: "client", fields: [field("people", "name")], calculation: "lowercase People → Name" },
-    {
-      name: "revenue",
-      fields: [field("orders", "total"), field("orders", "quantity")],
-      calculation: "Sum of Cost",
-    },
-    { name: "orders", fields: [], calculation: "Count" },
+  expect(
+    outputFields(resolved).map(({ calculation, ...rest }) => [rest, calculation?.words]),
+  ).toEqual([
+    [{ name: "client", fields: [field("people", "name")] }, "lowercase People → Name"],
+    [
+      { name: "revenue", fields: [field("orders", "total"), field("orders", "quantity")] },
+      "Sum of Cost",
+    ],
+    [{ name: "orders", fields: [] }, "Count"],
   ]);
 });
 
@@ -369,7 +370,7 @@ it("says what an output calculates through steps and saved questions, and nothin
     expect(resolved.diagnostics).toEqual([]);
     return outputFields(resolved, (id) => (id === QUESTION ? source : undefined)).map((output) => [
       output.name,
-      output.calculation,
+      output.calculation?.words,
     ]);
   };
   expect(words({})).toEqual([

@@ -1,6 +1,6 @@
 import { nameInCopySql } from "@novi/connectors";
 import { linkReference, type RelationInfo, storedName, type UploadImpact } from "@novi/core";
-import { type InputField, listsTargets } from "@novi/query";
+import { type Calculation, calculationWords, type InputField, listsTargets } from "@novi/query";
 import { and, gt, isNull, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { publicLinks, type tables } from "../db/schema.ts";
@@ -13,7 +13,7 @@ import { type namesTable, uploadUses } from "./upload-uses.ts";
 type Summary = NonNullable<UploadImpact["links"]>;
 const group = () => ({ count: 0, references: [] as string[] });
 
-/** How much of a calculation's words a mapping carries. A formula can be far longer. */
+/** About how much of a calculation's words a mapping carries. A formula can be far longer. */
 const CALCULATION_SHOWN = 200;
 
 /** Count each live address once. Only a link manager sees even its reference, or what an output
@@ -129,7 +129,11 @@ export async function uploadLinks(
       for (const { name } of lostToSql) possibleGone.add(name);
     }
     const missing = new Set<string>();
-    const mappings = new Map<string, NonNullable<Summary["exposures"]>[number]>();
+    const mappings = new Map<
+      string,
+      { field: string; outputs: string[]; used: boolean; calculation: Calculation | undefined }
+    >();
+    const definitions = new Map<string, number>();
     let broken = false,
       filters = false;
     if (direct && (proposed !== undefined || renamed.length)) {
@@ -155,24 +159,26 @@ export async function uploadLinks(
           for (const field of fields)
             if (fromFile(field) && !next.has(field.column)) gone.add(field.column);
         }
-        for (const { name, fields, calculation: words } of future.outputs) {
-          for (const field of fields) {
-            if (!fromFile(field) || !candidates.has(field.column)) continue;
+        for (const { name, fields, calculation } of future.outputs) {
+          const reached = fields.filter((f) => fromFile(f) && candidates.has(f.column));
+          const computed = identify && reached.length ? (calculation?.definition() ?? "") : "";
+          if (!definitions.has(computed)) definitions.set(computed, definitions.size);
+          for (const field of reached) {
             const onlyUsed = field.role !== "value";
             (onlyUsed ? used : shown).add(field.column);
             if (!identify || name === null) continue;
-            const calculation =
-              words && words.length > CALCULATION_SHOWN
-                ? `${words.slice(0, CALCULATION_SHOWN)}…`
-                : words;
-            // Outputs are listed together only where the same thing is said of each.
-            const key = JSON.stringify([field.column, calculation, onlyUsed]);
+            // Outputs are listed together only where each computes the same, in the same words.
+            const key = JSON.stringify([
+              field.column,
+              onlyUsed,
+              calculation?.words,
+              definitions.get(computed),
+            ]);
             const mapping = mappings.get(key) ?? {
-              reference: linkReference(row.number),
               field: field.column,
               outputs: [],
-              ...(calculation === undefined ? {} : { calculated: true, calculation }),
-              ...(onlyUsed ? { used: true } : {}),
+              used: onlyUsed,
+              calculation,
             };
             if (!mapping.outputs.includes(name)) mapping.outputs.push(name);
             mappings.set(key, mapping);
@@ -196,7 +202,16 @@ export async function uploadLinks(
       if (unresolved && candidates.size)
         for (const { name } of copy.inputs[table.id] ?? [])
           if (candidates.has(name)) possible.add(name);
-      exposures.push(...mappings.values());
+      const calculated = [...mappings.values()].flatMap((mapping) => mapping.calculation ?? []);
+      const words = calculationWords(calculated, CALCULATION_SHOWN);
+      for (const { field, outputs, used, calculation } of mappings.values())
+        exposures.push({
+          reference: linkReference(row.number),
+          field,
+          outputs,
+          ...(calculation ? { calculated: true, calculation: words.get(calculation) } : {}),
+          ...(used ? { used: true } : {}),
+        });
       if (broken) add(summary.broken);
       if (filters) add(summary.filters);
       if (missing.size) {
