@@ -6,8 +6,11 @@
   pointer-events: none;
 }
 
+/* A row clicked in a raw result offers more than a phone's window is high: the menu scrolls. */
 .drill-menu {
   max-width: min(360px, calc(100vw - var(--space-4)));
+  max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow-y: auto;
 }
 
 .drill-menu__sub {
