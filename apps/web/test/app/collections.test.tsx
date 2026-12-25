@@ -590,7 +590,10 @@ describe("who can open a collection", () => {
         .getAttribute("aria-expanded"),
     ).toBe("true");
     expect(described("Team")).toBeNull();
-    expect(document.getElementById(described("Board") ?? "")?.textContent).toBe("Ana and Bo");
+    // The words are cut where they are long: whole to a screen reader, and on hover.
+    const who = document.getElementById(described("Board") ?? "");
+    expect(who?.textContent).toBe("Ana and Bo");
+    expect(who?.title).toBe("Ana and Bo");
     expect(document.getElementById(described("My items") ?? "")?.textContent).toBe(
       "You and admins",
     );
@@ -599,6 +602,7 @@ describe("who can open a collection", () => {
     const dialog = await newCollection(user, tab);
     const picker = within(dialog).getByRole("button", { name: /Where it goes/ });
     expect(picker.textContent).toContain("Ana and Bo");
+    expect(within(picker).getByTitle("Ana and Bo")).toBeTruthy();
     await user.click(picker);
     const tree = await screen.findByRole("dialog", { name: "Collections" });
     const mine = within(tree).getByRole("button", { name: "My items" });

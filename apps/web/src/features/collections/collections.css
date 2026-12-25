@@ -129,7 +129,10 @@
   background: var(--stone-2);
 }
 
-/* Who can open what is in a collection, beside its name: quiet, never in the way of the name. */
+/*
+ * Who can open what is in a collection, beside its name: quiet, never in the way of the name.
+ * Cut where it is long, and whole on hover and to a screen reader.
+ */
 .app-audience {
   flex: none;
   max-width: 50%;
