@@ -183,46 +183,18 @@ function placed(): { name: string; result: ResultSet } {
   };
 }
 
-/** A result of the cross. */
-export interface Crossed {
-  name: string;
-  result: ResultSet;
-  /**
-   * Its turn among the results of the same groupings with the same thing
-   * wrong, which differ only by their measures: the suite tries each
-   * setting over one of them (`heldToSuite`), so every setting meets
-   * every thing that can go wrong over every shape, once. None for a base,
-   * which every setting is tried over.
-   */
-  turn?: { at: number; of: number };
-}
-
-/** Results with each its turn among those of its `kind`. */
-function inTurn(results: readonly (Crossed & { kind?: string })[]): Crossed[] {
-  const of = new Map<string, number>();
-  for (const { kind } of results) if (kind !== undefined) of.set(kind, (of.get(kind) ?? 0) + 1);
-  const at = new Map<string, number>();
-  return results.map(({ kind, ...one }) => {
-    if (kind === undefined) return one;
-    const turn = { at: at.get(kind) ?? 0, of: of.get(kind) ?? 1 };
-    at.set(kind, turn.at + 1);
-    return { ...one, turn };
-  });
-}
-
 /** Every result of the cross: the bases, and each with what can go wrong. */
-export function crossResults(): Crossed[] {
-  const crossed = SHAPES.flatMap((groupings, shape) =>
+export function crossResults(): { name: string; result: ResultSet }[] {
+  return SHAPES.flatMap((groupings) =>
     MEASURES.flatMap((measures) => {
       const specs = [...groupings.map((grouping) => grouping.spec), ...measures];
       const rows = grid(groupings, measures);
       const name = nameOf(groupings, measures);
-      const out: (Crossed & { kind?: string })[] = [{ name, result: makeResult(specs, rows) }];
+      const out = [{ name, result: makeResult(specs, rows) }];
       const changed = (label: string, change: (copy: Value[][]) => Value[][]) =>
         out.push({
           name: `${name}, ${label}`,
           result: makeResult(specs, change(rows.map((row) => [...row]))),
-          kind: `${shape} ${label}`,
         });
       specs.forEach((spec, column) => {
         changed(`${spec.name} missing in a row`, (copy) => {
@@ -329,12 +301,10 @@ export function crossResults(): Crossed[] {
       out.push({
         name: `${name}, cut short`,
         result: makeResult(specs, rows, { truncated: true }),
-        kind: `${shape} cut short`,
       });
       return out;
     }),
-  );
-  return [...inTurn(crossed), placed(), ...hardResults()];
+  ).concat(placed(), hardResults());
 }
 
 /**

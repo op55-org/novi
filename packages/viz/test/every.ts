@@ -27,7 +27,7 @@ import {
 } from "../src/index.ts";
 import { ISSUE_MESSAGES } from "../src/issues.ts";
 import { account, readText, specOf, writesKey } from "./accounting.ts";
-import { type Crossed, crossBases, crossResults } from "./cross.ts";
+import { crossBases, crossResults } from "./cross.ts";
 import { decoded, readDrawing } from "./drawn.ts";
 import { fixtureResults, render, staticContext, withResources } from "./helpers.ts";
 import { KNOWN, type KnownFault, knows } from "./known.ts";
@@ -896,13 +896,11 @@ export interface Held {
  * A visualization held to the suite over the results it fits, with every
  * setting worth trying (`settingsToTry`): what each drawing shows wrong,
  * and every control no setting moves (`movedControls`, then `moveTheRest`).
- * A result of the cross that takes turns with others is drawn with none,
- * and with its share of the settings (`Crossed.turn`).
  */
 export function heldToSuite(
   implementation: VisualizationImplementation,
   id: string,
-  results: readonly (Crossed & { settings?: readonly StoredSettings[] })[],
+  results: readonly { name: string; result: ResultSet; settings?: readonly StoredSettings[] }[],
   fits: (result: ResultSet, stats: ResultStats) => boolean,
 ): Held {
   const held: Held = { faults: [], tried: [], declared: [], unread: new Set() };
@@ -917,7 +915,7 @@ export function heldToSuite(
   const hold = (label: string, faults: readonly string[]) => {
     for (const fault of faults) held.faults.push({ label, fault });
   };
-  for (const { name, result, turn, settings: own = [] } of results) {
+  for (const { name, result, settings: own = [] } of results) {
     const stats = resultStats(result);
     if (!fits(result, stats)) continue;
     let first: Drawn | undefined;
@@ -942,14 +940,10 @@ export function heldToSuite(
     held.declared.push(...variations);
     let none: Seen | undefined;
     const run: Run = { name, result, stats, none: { faults: [] }, tried: [], variations };
-    const all = settingsToTry(implementation, id, result, stats, first);
-    const its = all.filter((_, at) => at === 0 || turn === undefined || at % turn.of === turn.at);
-    for (const settings of [...its, ...own]) {
+    for (const settings of [...settingsToTry(implementation, id, result, stats, first), ...own]) {
       held.tried.push(settings);
       run.tried.push(settings);
-      const seen =
-        (none && unchanged(implementation, id, result, settings, stats, none)) ??
-        examine(implementation, id, result, settings, stats);
+      const seen = examine(implementation, id, result, settings, stats);
       // The first tried is none: what each other setting moves is seen against it.
       none ??= seen;
       run.none = none;
@@ -968,41 +962,6 @@ export function heldToSuite(
     unmovedControls(implementation.panel, [...moved, ...unseen]).map((path) => unmovedFault(path)),
   );
   return held;
-}
-
-/**
- * What a setting shows that gives only what is drawn without it (a
- * choice's default, chosen): the drawing with none, read already, where it
- * draws the same, its functions the same by their text. Undefined where it
- * gives anything else, or draws another way, and is to be read itself.
- */
-function unchanged(
-  implementation: VisualizationImplementation,
-  id: string,
-  result: ResultSet,
-  settings: StoredSettings,
-  stats: ResultStats,
-  none: Seen,
-): Seen | undefined {
-  const resolved = record(none.drawn?.settings);
-  if (none.drawn === undefined || resolved === undefined) return undefined;
-  if (!Object.entries(settings).every(([key, value]) => same(value, resolved[key]))) {
-    return undefined;
-  }
-  try {
-    const drawn = drawWith(implementation, id, result, settings, staticContext(), stats);
-    return asText(drawn) === asText(none.drawn) ? none : undefined;
-  } catch {
-    // Its failure is reported where it is read.
-    return undefined;
-  }
-}
-
-/** A drawing whole, as text: its functions by theirs. */
-function asText(drawn: Drawn): string {
-  return JSON.stringify(drawn, (_, value: unknown) =>
-    typeof value === "function" ? String(value) : value,
-  );
 }
 
 /** The suite's words for a control no setting moves. */
