@@ -513,6 +513,32 @@ describe("the collection picker", () => {
     expect(await within(tree).findByRole("button", { name: "Sales" })).toBeTruthy();
   });
 
+  it("makes nothing in a place no read says, and makes it once one does", async () => {
+    const user = userEvent.setup();
+    const { api, ana, sales } = office();
+    const refused = () => refuse(403, "forbidden", "You do not have access to that.");
+    const recover = [
+      api.wire.failWhile("GET", /^\/api\/v1\/collections$/, refused),
+      api.wire.failWhile("GET", /^\/api\/v1\/collections\/[^/]+$/, refused),
+    ];
+    const tab = openTab(api, `/collection/${sales}`);
+    const dialog = await newCollection(user, tab);
+    const picker = within(dialog).getByRole("button", { name: /Where it goes/ });
+    await waitFor(() => expect(picker.textContent).toBe("Novi could not load the collections."));
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Forecasts{Enter}");
+    expect(await within(dialog).findByText("Choose where the collection goes.")).toBeTruthy();
+    expect(api.callsTo("POST", /\/collections$/)).toEqual([]);
+
+    for (const each of recover) each();
+    await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(picker.textContent).toBe("My items, Only you"));
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "{Enter}");
+    await waitFor(() => expect(api.callsTo("POST", /\/collections$/)).toHaveLength(1));
+    expect(api.callsTo("POST", /\/collections$/)[0]?.body).toMatchObject({
+      parentId: ana.personalCollectionId,
+    });
+  });
+
   it("opens the collection something is in, to move it beside itself", async () => {
     const user = userEvent.setup();
     const { api, sales, finance } = office();

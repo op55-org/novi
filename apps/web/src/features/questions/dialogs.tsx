@@ -27,7 +27,11 @@ import {
   TextField,
   useToast,
 } from "../../ui/index.ts";
-import { CollectionPicker } from "../collections/CollectionPicker.tsx";
+import {
+  CollectionPicker,
+  type PickedCollection,
+  useShownCollection,
+} from "../collections/CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
 import type { QuestionDraft } from "./draft.ts";
 import type { QuestionMetadata } from "./metadata.ts";
@@ -71,7 +75,8 @@ export interface SaveDialogProps {
 
 /**
  * Saves the question as a new one: a name (the sentence by default), a
- * description, and a collection, filled once for each opening. A save
+ * description, and a collection, filled once for each opening. It saves
+ * only to a collection it shows, by its name and who can open it. A save
  * that was sent cannot be taken back, so the dialog does not pretend it
  * can: while it is on its way, and through the reads that follow its
  * answer, the dialog stays, and Cancel, Escape, and its close button do
@@ -99,6 +104,9 @@ export function SaveDialog({
   const [description, setDescription] = useState("");
   // Where it goes, as offered once for this opening or as the person chose; null until known.
   const [collection, setCollection] = useState<string | null>(null);
+  const [picked, setPicked] = useState<PickedCollection | null>(null);
+  const place = useShownCollection(open ? collection : null, picked);
+  const waiting = collection === null || place.reading;
   const [tried, setTried] = useState(false);
 
   useEffect(() => {
@@ -106,6 +114,7 @@ export function SaveDialog({
     setTyped(null);
     setDescription("");
     setCollection(null);
+    setPicked(null);
     setTried(false);
   }, [open]);
   useEffect(() => {
@@ -119,10 +128,12 @@ export function SaveDialog({
   };
 
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : undefined;
+  const placeError =
+    tried && !waiting && place.shown === null ? t("Choose where the question goes.") : undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "" || collection === null) return;
+    if (name.trim() === "" || collection === null || place.shown === null) return;
     const sent = draft;
     const body = {
       name: name.trim(),
@@ -182,15 +193,21 @@ export function SaveDialog({
             rows={2}
           />
         </Field>
-        <Field label={t("Where it goes")} required>
-          <CollectionPicker value={collection} onValueChange={setCollection} />
+        <Field label={t("Where it goes")} error={placeError} required>
+          <CollectionPicker
+            value={collection}
+            onValueChange={(id, chosen) => {
+              setCollection(id);
+              setPicked(chosen);
+            }}
+          />
         </Field>
         <DialogError error={save.error ? withWhoCanChange(save.error) : null} />
         <DialogFooter>
           <Button disabled={save.busy} onClick={close}>
             {t("Cancel")}
           </Button>
-          <Button type="submit" variant="primary" loading={save.busy || collection === null}>
+          <Button type="submit" variant="primary" loading={save.busy || waiting}>
             {t("Save")}
           </Button>
         </DialogFooter>

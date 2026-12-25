@@ -4,9 +4,16 @@ import {
   collectionRoutes,
   searchRoutes,
 } from "@novi/core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { notifyManager, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronsUpDown, Folder, UserRound } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { apiKey, apiQuery, searchWords, useListParts, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -57,7 +64,10 @@ const SEARCH_REST_MS = 200;
  * may add to is a choice, and each says who can open what is in it: the
  * chosen one in the field, those in the tree where it differs from the one
  * they are in, and every search result. Loading, a failure to load (with
- * Retry), and no collection to choose are each said in a few words.
+ * Retry), and no collection to choose are each said in a few words. The
+ * chosen one is shown whenever anything the page read says what it is: a
+ * tree that failed is said where its choices would be. A form that puts
+ * something in it asks `useShownCollection` whether it is shown.
  */
 export function CollectionPicker({
   value,
@@ -76,7 +86,7 @@ export function CollectionPicker({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [picked, setPicked] = useState<PickedCollection | null>(null);
   const [typed, setTyped] = useState("");
-  const chosen = useChosen(value, picked);
+  const { shown, reading, reread } = useShownCollection(value, picked);
   const ids = useId();
 
   const nodes = tops.data?.collections ?? [];
@@ -141,13 +151,14 @@ export function CollectionPicker({
     );
   };
 
-  const placeholder = tops.isPending
-    ? t("Loading collections…")
-    : failed
-      ? t("Novi could not load the collections.")
-      : nothing
-        ? noneText
-        : t("Choose a collection");
+  const placeholder =
+    tops.isPending || reading
+      ? t("Loading collections…")
+      : failed
+        ? t("Novi could not load the collections.")
+        : nothing
+          ? noneText
+          : t("Choose a collection");
   return (
     <div className="app-picker">
       <Popover
@@ -163,18 +174,16 @@ export function CollectionPicker({
           aria-describedby={field["aria-describedby"]}
           aria-invalid={field["aria-invalid"]}
           aria-haspopup="dialog"
-          disabled={tops.isPending || failed || nothing}
+          disabled={nothing || (shown === null && tops.data === undefined)}
           className={cx("ui-input", "ui-input--trigger")}
         >
-          {value !== null && chosen !== null && !failed ? (
+          {shown ? (
             <span className="ui-combobox__value app-picker__value">
-              <span>{chosen.name}</span>
-              {chosen.who ? (
-                <span className="app-audience">
-                  <span className="visually-hidden">, </span>
-                  {audienceWords(chosen.who, me)}
-                </span>
-              ) : null}
+              <span>{shown.name}</span>
+              <span className="app-audience">
+                <span className="visually-hidden">, </span>
+                {audienceWords(shown.who, me)}
+              </span>
             </span>
           ) : (
             <span className="ui-input__placeholder">{placeholder}</span>
@@ -192,16 +201,24 @@ export function CollectionPicker({
             />
           </div>
           {typed.trim() === "" ? (
-            <ul className="app-tree">
-              <Branches
-                nodes={nodes}
-                expanded={expanded}
-                onToggle={toggle}
-                row={row}
-                nameOf={nameOf}
-                closed={exclude}
-              />
-            </ul>
+            failed ? (
+              <ListFailure onRetry={() => void tops.refetch()}>
+                {t("Novi could not load the collections.")}
+              </ListFailure>
+            ) : tops.data === undefined ? (
+              <Reading />
+            ) : (
+              <ul className="app-tree">
+                <Branches
+                  nodes={nodes}
+                  expanded={expanded}
+                  onToggle={toggle}
+                  row={row}
+                  nameOf={nameOf}
+                  closed={exclude}
+                />
+              </ul>
+            )
           ) : (
             <Found
               words={searchWords(typed)}
@@ -219,11 +236,27 @@ export function CollectionPicker({
           )}
         </PopoverContent>
       </Popover>
-      {failed ? (
-        <Button size="compact" loading={tops.isFetching} onClick={() => void tops.refetch()}>
+      {failed && shown === null && !reading ? (
+        <Button
+          size="compact"
+          onClick={() => {
+            void tops.refetch();
+            reread();
+          }}
+        >
           {t("Retry")}
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+/** Where the choices will be, while they are read. */
+function Reading() {
+  return (
+    <div className="app-tree__loading" aria-hidden>
+      <Skeleton width="60%" />
+      <Skeleton width="45%" />
     </div>
   );
 }
@@ -254,14 +287,7 @@ function Found({
     (answer) => answer.collections,
     { enabled: rested !== "" },
   );
-  if (parts.isPending || rested !== words) {
-    return (
-      <div className="app-tree__loading" aria-hidden>
-        <Skeleton width="60%" />
-        <Skeleton width="45%" />
-      </div>
-    );
-  }
+  if (parts.isPending || rested !== words) return <Reading />;
   if (parts.firstError && parts.items.length === 0) {
     return (
       <ListFailure onRetry={parts.refetch} retrying={parts.refetching}>
@@ -306,39 +332,58 @@ function Found({
   );
 }
 
+/** The collection in a list this page has read: the tree's tops, or a level opened in it. */
+function listedCollection(queryClient: QueryClient, id: string): CollectionNode | undefined {
+  type Listed = { collections: CollectionNode[] };
+  return [
+    queryClient.getQueryData<Listed>(apiKey(collectionRoutes.tree)),
+    ...queryClient
+      .getQueriesData<Listed>({ queryKey: apiKey(collectionRoutes.children) })
+      .map(([, data]) => data),
+  ]
+    .flatMap((data) => data?.collections ?? [])
+    .find((node) => node.id === id);
+}
+
 /**
- * The chosen collection's name and who can open it: as it was picked, or
- * as a list this page read already shows it (the tree's tops, a level
- * opened, the page of a collection); read only when none does.
+ * What a picker's field shows of the collection it holds: its name and who
+ * can open it, as it was `picked`, as a list this page read has it, or by
+ * a read of its own, which is asked only when neither says; null when
+ * nothing does. What a dialog puts somewhere is seen by whoever can open
+ * that place, so its save acts only on one that is `shown`, and waits
+ * while `reading`. The dialog and its picker give the same `value` and
+ * `picked`, and so agree.
  */
-function useChosen(
+export function useShownCollection(
   value: string | null,
   picked: PickedCollection | null,
-): { name: string; who: Audienced | null } | null {
+): { shown: { name: string; who: Audienced } | null; reading: boolean; reread: () => void } {
   const me = useMe();
   const queryClient = useQueryClient();
-  let known: { name: string; who: Audienced } | null = null;
-  if (value !== null && picked?.id === value) known = { name: picked.name, who: picked };
-  if (value !== null && known === null) {
-    const tops = queryClient.getQueryData<{ collections: CollectionNode[] }>(
-      apiKey(collectionRoutes.tree),
-    );
-    const seen = [
-      ...(tops?.collections ?? []),
-      ...queryClient
-        .getQueriesData<{ collections: CollectionNode[] }>({
-          queryKey: apiKey(collectionRoutes.children),
-        })
-        .flatMap(([, data]) => data?.collections ?? []),
-    ];
-    const node = seen.find((each) => each.id === value);
-    if (node) known = { name: collectionName(node, me), who: node };
-  }
+  const chosen = value !== null && picked?.id === value ? picked : null;
+  const listed = useSyncExternalStore(
+    useCallback(
+      (changed: () => void) =>
+        queryClient.getQueryCache().subscribe(notifyManager.batchCalls(changed)),
+      [queryClient],
+    ),
+    () => (value === null ? undefined : listedCollection(queryClient, value)),
+  );
+  const asked = value !== null && chosen === null && listed === undefined;
   const read = useQuery({
     ...apiQuery(collectionRoutes.get, { params: { id: value ?? "" } }),
-    enabled: value !== null && known === null,
+    enabled: asked,
   });
-  if (value === null) return null;
-  if (known) return known;
-  return read.data ? { name: collectionName(read.data, me), who: read.data } : null;
+  const found = value === null ? undefined : (listed ?? read.data);
+  return {
+    shown: chosen
+      ? { name: chosen.name, who: chosen }
+      : found
+        ? { name: collectionName(found, me), who: found }
+        : null,
+    reading: asked && read.isPending,
+    reread: () => {
+      if (asked) void read.refetch();
+    },
+  };
 }
