@@ -102,7 +102,9 @@
 // A step that fails leaves the page as it was then: a picture of the window
 // (<route>-failed-<size>-<theme>.png) and its roles and names, which is what
 // a role= selector looks among (the same name, .aria.yml). The failure says
-// which step it was and names both.
+// which step it was and names both. What a password or another secret field
+// holds, or was being given, is in none of them: it reads (hidden), what a
+// variable filled in reads as the variable, and the picture covers the field.
 // A content security policy violation fails the run, with or without
 // --strict: each is printed with its directive and what the browser blocked,
 // recorded from before the page's own scripts run.
@@ -113,6 +115,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { failureOf } from "./failed-step.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, "..");
@@ -196,6 +199,19 @@ function withEnvironment(spec, size) {
     return value;
   });
 }
+
+/** What `withEnvironment` fills in for `spec`, by name, and what signing in is given. */
+function variablesOf(spec) {
+  const names = [...spec.matchAll(/\$\{([A-Z0-9_]+)\}/g)].map(([, name]) => name);
+  return Object.fromEntries(
+    [...names, "NOVI_SCREENSHOT_PASSWORD", "NOVI_SCREENSHOT_SETUP_TOKEN"]
+      .filter((name) => process.env[name])
+      .map((name) => [name, process.env[name]]),
+  );
+}
+
+/** A step's text as it is typed: a new line is written `\n` in a step. */
+const withNewLines = (text) => text.replaceAll("\\n", "\n");
 
 /** Starts `vite preview` of the built app and resolves with its URL and a way to stop it. */
 async function startPreview() {
@@ -343,7 +359,7 @@ async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
     else if (name === "goto") await page.goto(`${base}${value}`, { waitUntil: "load" });
     else if (name === "fill") {
       const [selector, text] = pair(value, "fill");
-      await page.locator(selector).first().fill(text.replaceAll("\\n", "\n"));
+      await page.locator(selector).first().fill(withNewLines(text));
     } else if (name === "api-fail") {
       expected.push(globPattern(value));
       await page.route(value, (route) => route.abort("failed"));
@@ -668,40 +684,6 @@ async function signInAs(context, base, email, password) {
     throw new Error(`Signing in failed: ${response.status()} ${await response.text()}`);
 }
 
-/** How long each thing kept of a page whose step failed may take, in milliseconds. */
-const KEEP_TIMEOUT = 10_000;
-
-/**
- * Keeps what the page is as a step fails, a picture of the window and the
- * roles and names on it, at `files` with an ending each; resolves with the
- * failure to end with, which says `step` (in words) and names both. What a
- * password field holds is not written.
- */
-async function failureOf(page, error, step, files) {
-  const said = [error instanceof Error ? error.message.trimEnd() : String(error), step];
-  const keep = async (what, path, write) => {
-    try {
-      await write(path);
-      said.push(`${what}: ${path}`);
-    } catch (fault) {
-      const why = fault instanceof Error ? fault.message.split("\n")[0] : fault;
-      said.push(`${what}: not kept (${why})`);
-    }
-  };
-  await keep("The page then", `${files}.png`, (path) =>
-    page.screenshot({ path, timeout: KEEP_TIMEOUT }),
-  );
-  await keep("Its roles and names", `${files}.aria.yml`, async (path) => {
-    let tree = await page.locator("body").ariaSnapshot({ timeout: KEEP_TIMEOUT });
-    const secrets = await page
-      .locator('input[type="password"]')
-      .evaluateAll((fields) => fields.map((field) => field.value));
-    for (const secret of secrets) if (secret !== "") tree = tree.replaceAll(secret, "(hidden)");
-    writeFileSync(path, `${tree}\n`);
-  });
-  return new Error(said.join("\n"), { cause: error });
-}
-
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   mkdirSync(options.out, { recursive: true });
@@ -777,9 +759,16 @@ async function main() {
             }
           })();
           const failed = async (error) => {
-            const step = `At step ${at} of ${steps.length} of ${route} (${size}, ${theme}): ${written.split("|")[at]}`;
-            const files = join(options.out, `${slug(route)}-failed-${size}-${theme}`);
-            throw await failureOf(page, error, step, files);
+            const [, name, first, second] =
+              /^(fill|sign-in)=(.*?)::(.*)$/s.exec(steps[at - 1]) ?? [];
+            throw await failureOf(page, {
+              error,
+              step: `At step ${at} of ${steps.length} of ${written.split("|")[0]} (${size}, ${theme}): ${written.split("|")[at]}`,
+              fills: name === "fill" ? { selector: first, text: withNewLines(second) } : undefined,
+              secrets: name === "sign-in" ? [second] : [],
+              variables: variablesOf(written),
+              files: join(options.out, `${slug(route)}-failed-${size}-${theme}`),
+            });
           };
           const element = await runSteps(page, inTurn, {
             base,
