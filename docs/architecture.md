@@ -6692,7 +6692,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   closes or someone else signs in there. Nothing shows it.
 - A page opens on one answer: the sign-in state, which names the person to
   their own session. The page's first script (`public/first.js`) asks for
-  it while the app's code is on its way, and the app takes that answer.
+  it while the app's code is on its way, and the app takes that answer. It
+  listens to the browser's other tabs before it asks, and the app goes on
+  listening on the same channel (`app/tabs.ts`): a sign-out or a sign-in
+  told before the app is here throws the answer away, and the app asks for
+  itself, so no page opens as whoever was signed in before.
 - The code of most pages is loaded when the page is first opened. The
   routes of a dashboard and a question start reading it at the same moment
   (`app/readAhead.ts`), under the entry the page reads, so the two trips

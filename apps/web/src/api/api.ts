@@ -11,7 +11,8 @@ declare global {
   interface Window {
     /**
      * The first request for who is signed in, sent by `public/first.js`
-     * while the app's code was on its way, until the app takes it.
+     * while the app's code was on its way, until the app takes it or
+     * another tab tells that the session changed.
      */
     noviStatus?: Promise<Response> | undefined;
   }

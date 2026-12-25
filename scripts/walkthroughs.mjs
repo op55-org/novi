@@ -293,6 +293,7 @@ const WALKTHROUGHS = [
     sizes: "phone,zoomed",
     viewportOnly: true,
   },
+  { name: "changed-person", script: "changed-person.mjs" },
   { name: "public-links", script: "public-links.mjs" },
   {
     name: "subscriptions",
