@@ -325,18 +325,20 @@ export async function takeTokenMade(
 
 /**
  * A person's tokens, newest first: their personal ones, and one for each
- * app, its newest. What an app held before that is history, which Activity
- * keeps.
+ * app: the connection it has, or the last it had. What an app held before
+ * that is history, which Activity keeps. A token that lives is listed
+ * always, whatever the times say: each is the clock of the server that made
+ * it, and what is not listed cannot be ended.
  */
-export async function tokensOf(executor: Executor, userId: string): Promise<TokenRow[]> {
+export async function tokensOf(executor: Executor, userId: string, now: Date): Promise<TokenRow[]> {
   const rows = await executor
     .select()
     .from(accessTokens)
     .where(eq(accessTokens.userId, userId))
     .orderBy(sql`${accessTokens.createdAt} desc`, sql`${accessTokens.id} desc`);
-  const apps = new Set<string>();
+  const apps = new Set(rows.filter((row) => isLive(row, now)).map((row) => row.clientId));
   return rows.filter((row) => {
-    if (row.clientId === PERSONAL_CLIENT_ID) return true;
+    if (row.clientId === PERSONAL_CLIENT_ID || isLive(row, now)) return true;
     if (apps.has(row.clientId)) return false;
     apps.add(row.clientId);
     return true;

@@ -625,6 +625,27 @@ describe("an app connected already, asking again", () => {
     },
   );
 
+  it("is listed by the connection it has, though another server's clock ran ahead", async () => {
+    const name = "Ahead";
+    const clientId = await registerApp(server, { client_name: name });
+    await connectApp(server, ann, { clientId });
+    const [first] = (await listedAs(ann, name)).live;
+    await connectApp(server, ann, { clientId });
+    const ahead = new Date(server.clock.now().getTime() + 60_000);
+    const { db } = server.services;
+    await db
+      .update(accessTokens)
+      .set({ createdAt: ahead })
+      .where(eq(accessTokens.id, first?.id ?? ""));
+    const { live, ended } = await listedAs(ann, name);
+    expect(live).toHaveLength(1);
+    expect(ended).toEqual([]);
+    // Disconnected, one of the two is left to say so.
+    await ann.ok(tokenRoutes.revoke, { params: { id: live[0]?.id ?? "" } });
+    const after = await listedAs(ann, name);
+    expect([after.live.length, after.ended.length]).toEqual([0, 1]);
+  });
+
   it("is not said to be connected to anyone else, nor once it is not", async () => {
     const held = await connectApp(server, ann);
     const { query } = requestOf(held.clientId);
@@ -1348,7 +1369,7 @@ describe("what a person may be asked for", () => {
     const choices = { scopes: ["data:read" as const], dataSourceIds: [id] };
     await connectApp(world.server, analyst, { clientId, choices });
     const { connected } = await askedOf(world.server, analyst, requestOf(clientId).query);
-    const { name } = await analyst.ok(datasourceRoutes.get, { params: { id } });
+    const { name } = await world.clients.admin.ok(datasourceRoutes.get, { params: { id } });
     expect(connected).toMatchObject({ dataSources: [{ id, name }], collections: null });
   });
 

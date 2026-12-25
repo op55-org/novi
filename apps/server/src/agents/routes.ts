@@ -49,7 +49,7 @@ export function registerAgents(router: Router, services: Services): void {
 
   router.route(tokenRoutes.list, async ({ subject }) => {
     const settings = await readAgentSettings(services.db);
-    const rows = await tokensOf(services.db, subject.userId);
+    const rows = await tokensOf(services.db, subject.userId, services.clock.now());
     const names = await namesOf(services, rows, accessFor(services, subject));
     return {
       policy: policyOf(services, settings),
