@@ -3,6 +3,7 @@ import {
   canSendPassword,
   emailDomainSchema,
   emailSchema,
+  MAX_RETURN_PATH,
   normalizeEmail,
   safeReturnPath,
 } from "../src/index.ts";
@@ -101,7 +102,8 @@ describe("safeReturnPath", () => {
   it("refuses what is not text or is too long", () => {
     expect(safeReturnPath(undefined)).toBeUndefined();
     expect(safeReturnPath(["/a"])).toBeUndefined();
-    expect(safeReturnPath(`/${"a".repeat(3000)}`)).toBeUndefined();
+    expect(safeReturnPath(`/${"a".repeat(MAX_RETURN_PATH - 1)}`)).toBeDefined();
+    expect(safeReturnPath(`/${"a".repeat(MAX_RETURN_PATH)}`)).toBeUndefined();
   });
 });
 

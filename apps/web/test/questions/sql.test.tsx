@@ -218,7 +218,7 @@ describe("a new SQL query", () => {
     expect(screen.queryByText("Novi could not download this question")).toBeNull();
   });
 
-  it("ends the reading of its table once the person may no longer write SQL, saying why in the server's words", async () => {
+  it("says why in the server's words, with no rows, once the person may no longer write the SQL its table reads", async () => {
     const api = shop();
     const columns = [
       column("id", "id", "breakout", "integer"),
@@ -257,18 +257,13 @@ describe("a new SQL query", () => {
     if (scroller === null) throw new Error("No table that reads on.");
     scroller.scrollTop = 2_500 * 40;
     scroller.dispatchEvent(new Event("scroll"));
-    await waitFor(() =>
-      expect(region.querySelector(".hg-status-text")?.textContent).toBe(
-        "These rows are out of date.",
-      ),
-    );
     expect(
-      await within(region).findByText(
+      await screen.findByText(
         /^You may build questions on this data source, but not write SQL on it/,
       ),
     ).toBeDefined();
-    expect(region.querySelector(".viz__footer")?.textContent).not.toMatch(/Opened/);
-    expect(within(region).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(document.querySelector("[role=gridcell]")).toBeNull();
+    expect(api.runs).toHaveLength(1);
   });
 
   it("runs with Ctrl or Cmd and Enter from the editor", async () => {

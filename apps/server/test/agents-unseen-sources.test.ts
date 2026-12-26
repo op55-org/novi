@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { rowsOf } from "../src/db/database.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
+import { allowing, askedOf, registerApp, requestOf, SITE } from "./support/app-client.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
 import { tableIdOf } from "./support/tables.ts";
 
@@ -39,6 +40,8 @@ const NOTHING = "00000000-0000-7000-8000-00000000dead";
 /** A card of a dashboard's draft, and the question it would make: the same in every request. */
 const DRAFT_CARD = newId();
 const DRAFT_QUESTION = newId();
+/** What two answers to one app's request to connect name. */
+const connectTickets: string[] = [];
 
 let world: SampleWorld;
 /** A source the analyst may query, outside the token limited to Shop. */
@@ -71,7 +74,7 @@ const native = (datasourceId: string, language = "sql") => ({
 });
 
 beforeAll(async () => {
-  world = await buildSampleWorld();
+  world = await buildSampleWorld({ env: { NOVI_SITE_URL: SITE } });
   const { admin, analyst } = world.clients;
   await turnOnAgents(admin, { results: "rows" });
   for (const [name, access] of [
@@ -92,6 +95,10 @@ beforeAll(async () => {
     ),
   );
   closedField = String(field?.id);
+  const { query } = requestOf(await registerApp(world.server));
+  for (let index = 0; index < 2; index++) {
+    connectTickets.push((await askedOf(world.server, analyst, query)).ticket);
+  }
   const personal = (await analyst.me()).user.personalCollectionId;
   analystPersonal = personal;
   const question = await analyst.ok(questionRoutes.create, {
@@ -249,6 +256,14 @@ const ROUTE_SAMPLES: Record<string, Sample> = {
       password: "a good password",
     },
     made: ["id", "secret"],
+  }),
+  // A ticket each: the first answer to one is the only one it takes.
+  "POST /api/v1/agents/connect/answer": (named) => ({
+    body: {
+      ticket: named.source === closed ? connectTickets[0] : connectTickets[1],
+      allow: allowing(world.clients.analyst, { dataSourceIds: [named.source] }),
+    },
+    made: ["location"],
   }),
   "POST /api/v1/dashboards": (named) => ({
     body: {

@@ -16,6 +16,10 @@ import { onDuckdb } from "./trino-stand-ins.ts";
 const STAND_IN =
   "Trino runs on DuckDB with stand-ins for its functions: its results check the dialect's logic, not Trino's planner, types, or limits. Set NOVI_TEST_TRINO_URL to run on a server.";
 
+/** Why a time moved in a zone costs Trino what it does. */
+const TRINO_ZONES =
+  "a reading's instant is found with conversions from UTC alone, with the zone's offsets a day before and a day after it, and each conversion is ICU's on the stand-in";
+
 /** A Trino server for the tests, `http://user@host:port/catalog`; its catalog must take tables (`memory`). */
 const SERVER = process.env.NOVI_TEST_TRINO_URL ?? "";
 
@@ -312,6 +316,10 @@ export const TRINO: EngineDescriptor = {
   orderedTable: { lacking: "Trino keeps no key of its own, and says no table's order" },
   plan: { lacking: "the stand-in's plan is DuckDB's, not Trino's" },
   differences: {
+    costs: {
+      "a wall-clock time moved a day": { aim: 50, text: 65, why: TRINO_ZONES },
+      "a wall-clock time moved 5 times": { aim: 145, text: 200, why: TRINO_ZONES },
+    },
     lacks: {
       median: NO_QUANTILE,
       percentile: NO_QUANTILE,

@@ -379,11 +379,7 @@ export function ResultArea({
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}
         onEditSettings={onVisualizationChange ? () => setPanel("settings") : undefined}
         headerSort={headerSort}
-        reads={
-          answers?.answerKey === request?.answerKey || (answers && runner.refused(answers))
-            ? reads
-            : undefined
-        }
+        reads={answers?.answerKey === request?.answerKey ? reads : undefined}
         onReading={setReading}
         emptyTitle={period ? t("No rows from {period}", { period: period.text }) : undefined}
         emptyDescription={emptyDescription}
