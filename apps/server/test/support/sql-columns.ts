@@ -102,7 +102,7 @@ interface Change {
   first?: boolean;
   second?: boolean;
 }
-export type ChangeName = keyof typeof changes;
+type ChangeName = keyof typeof changes;
 type Verdict = "right" | "refuse" | "expired";
 const right = ["right", "right", "right", "right", "right", "right", "right"] as const;
 const refuse = ["refuse", "refuse", "refuse", "expired", "refuse", "refuse", "refuse"] as const;
@@ -260,10 +260,7 @@ async function reports(datasourceId: string, change: Change, refusesMixed: boole
   };
 }
 
-export async function withActivityStatements<T>(
-  id: string,
-  read: (sent: () => string[]) => Promise<T>,
-) {
+async function withActivityStatements<T>(id: string, read: (sent: () => string[]) => Promise<T>) {
   // Replacing an upload can also replace the connection.
   const lease = await world.server.services.connections.lease(id);
   const spy = vi.spyOn(lease.connection, "run");
@@ -355,7 +352,7 @@ export const pivot: TableView = {
   },
 };
 
-export async function pivotFor(id: string, view = pivot) {
+async function pivotFor(id: string, view = pivot) {
   const { revision } = await world.admin.ok(questionRoutes.get, { params: { id } });
   const part = (window: ViewWindow, reading: string | null) =>
     runEvents(world.admin, runRoutes.questionWindow, {
