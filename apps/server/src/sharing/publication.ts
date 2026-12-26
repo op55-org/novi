@@ -405,7 +405,8 @@ export function reviewQueries(
  * so it stands for the least a number says: a range where it takes a range.
  */
 const firstValue = (parameter: Parameter): ParameterValue => {
-  if (hasValue(parameter.default ?? null)) return parameter.default ?? null;
+  const { default: first = null } = parameter;
+  if (hasValue(first)) return first;
   if (parameter.type !== "number") return null;
   return parameterOperator(parameter) === "between" ? [0, 1] : 0;
 };

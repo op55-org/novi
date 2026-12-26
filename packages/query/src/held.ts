@@ -19,6 +19,7 @@ import {
 } from "./conditions.ts";
 import { sameExpr } from "./equal.ts";
 import { relativeOptionsSchema } from "./functions/time.ts";
+import { joinedName } from "./names.ts";
 
 /**
  * What a question's filters hold a column to: the period a time lies in,
@@ -321,8 +322,8 @@ function read(stage: Stage, expr: Expr, within: readonly string[] = []): Read {
  * The expression a step's output of this name is; undefined for a summary
  * of its rows, and for a name it does not return. A step that groups
  * returns its groupings by their names; one that does not, its own columns
- * by theirs, a joined column as `alias__name`, and one reached through keys
- * as its path and name (`Stage`, "Output").
+ * by theirs, a joined column by its join and name, and one reached through keys by
+ * its path and name (`joinedName`).
  */
 function outputExpr(stage: Stage, name: string): Expr | undefined {
   if ((stage.breakouts?.length ?? 0) > 0 || (stage.aggregations?.length ?? 0) > 0) {
@@ -333,7 +334,7 @@ function outputExpr(stage: Stage, name: string): Expr | undefined {
     return stage.fields.find((field) => {
       if (field.type === "custom") return false;
       const path = field.join === undefined ? (field.via ?? []) : [field.join];
-      return [...path, field.name].join("__") === name;
+      return joinedName(...path, field.name) === name;
     });
   }
   const join = stage.joins?.find(({ alias }) => name.startsWith(`${alias}__`));
