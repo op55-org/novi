@@ -40,60 +40,54 @@ try {
   });
   await joining.close();
 
-  for (const viewport of [
-    { width: 1280, height: 820 },
-    { width: 390, height: 844 },
-  ]) {
-    const context = await browser.newContext({
-      baseURL: base,
-      viewport,
-      hasTouch: viewport.width === 390,
-      colorScheme: option("--themes"),
-      reducedMotion: "reduce",
-    });
-    await send(context, "auth/sign-in", ada);
-    const open = async () => {
-      const page = await context.newPage();
-      page.setDefaultTimeout(15000);
-      page.on("pageerror", (error) => errors.push(error.message));
-      return page;
-    };
-    const waiting = await open();
-    const other = await open();
+  const context = await browser.newContext({
+    baseURL: base,
+    viewport: { width: 1280, height: 820 },
+    colorScheme: option("--themes"),
+    reducedMotion: "reduce",
+  });
+  await send(context, "auth/sign-in", ada);
+  const open = async () => {
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    page.on("pageerror", (error) => errors.push(error.message));
+    return page;
+  };
+  const waiting = await open();
+  const other = await open();
 
-    let release;
-    const released = new Promise((resolve) => {
-      release = resolve;
-    });
-    await waiting.route("**/assets/*.js", async (route) => {
-      await released;
-      await route.continue();
-    });
-    try {
-      await waiting.goto("/account", { waitUntil: "commit" });
-      // What the page asked before the app's code is here. Read from a copy: the answer itself is
-      // left for the app, and until it is read the browser does not say it has all come.
-      await waiting.waitForFunction(() => window.noviStatus !== undefined);
-      const early = await waiting.evaluate(async () => (await window.noviStatus).clone().json());
-      assert.equal(early.me.user.email, ada.email);
+  let release;
+  const released = new Promise((resolve) => {
+    release = resolve;
+  });
+  await waiting.route("**/assets/*.js", async (route) => {
+    await released;
+    await route.continue();
+  });
+  try {
+    await waiting.goto("/account", { waitUntil: "commit" });
+    // What the page asked before the app's code is here. Read from a copy: the answer itself is
+    // left for the app, and until it is read the browser does not say it has all come.
+    await waiting.waitForFunction(() => window.noviStatus !== undefined);
+    const early = await waiting.evaluate(async () => (await window.noviStatus).clone().json());
+    assert.equal(early.me.user.email, ada.email);
 
-      await other.goto("/account");
-      await other.getByText(ada.email).first().waitFor();
-      await other.getByRole("button", { name: "Sign out", exact: true }).click();
-      await other.getByRole("textbox", { name: "Email" }).fill(bo.email);
-      await other.locator('input[type="password"]').fill(bo.password);
-      await other.getByRole("button", { name: "Sign in", exact: true }).click();
-      await other.waitForURL(`${base}/`);
-    } finally {
-      release();
-    }
-
-    await waiting.locator(".account__facts").getByText(bo.email).waitFor();
-    assert.equal(await waiting.getByText(ada.email).count(), 0);
-    await waiting.screenshot({ path: join(out, `${viewport.width}-opened.png`) });
-    console.log(`${viewport.width}: the tab that waited opened as the person signed in since.`);
-    await context.close();
+    await other.goto("/account");
+    await other.getByText(ada.email).first().waitFor();
+    await other.getByRole("button", { name: "Sign out", exact: true }).click();
+    await other.getByRole("textbox", { name: "Email" }).fill(bo.email);
+    await other.locator('input[type="password"]').fill(bo.password);
+    await other.getByRole("button", { name: "Sign in", exact: true }).click();
+    await other.waitForURL(`${base}/`);
+  } finally {
+    release();
   }
+
+  await waiting.locator(".account__facts").getByText(bo.email).waitFor();
+  assert.equal(await waiting.getByText(ada.email).count(), 0);
+  await waiting.screenshot({ path: join(out, "opened.png") });
+  console.log("The tab that waited opened as the person signed in since.");
+  await context.close();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

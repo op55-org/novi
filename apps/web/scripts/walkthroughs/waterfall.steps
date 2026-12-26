@@ -21,7 +21,6 @@
   click=role=complementary[name="Visualizations"] >> role=button[name="Waterfall" s]
   click=role=button[name="Close Visualization"]
   expect=css=.viz-chart
-  wait=800
   shot=01-added-total
   # A result with its own total: its last row taken as the total.
   fill=css=.cm-content::SELECT 'Revenue' AS step, 48210 AS amount UNION ALL SELECT 'Cost of goods', -21640 UNION ALL SELECT 'Shipping', -4380 UNION ALL SELECT 'Refunds', -2150 UNION ALL SELECT 'Marketing', -6900 UNION ALL SELECT 'Other income', 1260 UNION ALL SELECT 'Net profit', 14400
@@ -31,7 +30,6 @@
   click=role=button[name="Settings" s]
   click=role=radio[name="The last step"]
   expect=css=.viz-chart
-  wait=800
   shot=02-last-step
   # Kept, on a dashboard of its own with no filter: a click on a SQL
   # answer's chart can lead nowhere, and no pointer shows over it.
@@ -51,6 +49,6 @@
   click=role=button[name="Save" s]
   expect=role=button[name="Edit"]
   expect=role=region[name="Profit bridge"] >> css=.viz-chart
-  wait=800
+  settle
   pointer=role=region[name="Profit bridge"] >> css=.viz-chart::none
   shot=03-on-a-dashboard

@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 // Prepares a running Novi for the large tables walkthroughs
-// (large-tables.steps, large-tables-phone.steps and opening-small.steps): writes a SQLite file
+// (large-tables.steps, large-pivots.steps and opening-small.steps): writes a SQLite file
 // of 300,000 events into the data directory's `files` folder, adds it as
 // the data source "Shop events", with 12,000 tickets whose ids are past
 // 2^53, and saves in the administrator's own collection "Every event", a
 // question that shows its table whole; "Every ticket", the same of the
-// tickets; "Events by region and kind", a table of 30 rows grouped by
-// region with a totals row; and "Shop floor", a dashboard with a card of
+// tickets; "Tickets by subject", a pivot of them; and "Shop floor", a dashboard with a card of
 // "Every event". Prints the data source, the questions and the dashboard
 // as `export NAME=value` lines for the steps.
 //
@@ -26,7 +25,6 @@ import { everyItem } from "./every-item.mjs";
 
 const SOURCE = "Shop events";
 const QUESTION = "Every event";
-const SUMMARY = "Events by region and kind";
 const DASHBOARD = "Shop floor";
 const TICKETS_QUESTION = "Every ticket";
 const TABLE = "events";
@@ -211,21 +209,6 @@ async function main() {
   const question = await save(QUESTION, {}, {});
   const tickets = await save(TICKETS_QUESTION, {}, {}, TICKETS);
   const column = (name) => ({ type: "column", name });
-  const summary = await save(
-    SUMMARY,
-    {
-      breakouts: [
-        { name: "region", expr: column("region") },
-        { name: "kind", expr: column("kind") },
-      ],
-      aggregations: [
-        { name: "count", expr: { type: "call", fn: "count", args: [] } },
-        { name: "sum", expr: { type: "call", fn: "sum", args: [column("amount")] } },
-      ],
-    },
-    { totals: true, groupBy: ["region"] },
-  );
-
   const pivot = await save(
     "Tickets by subject",
     {
@@ -279,7 +262,6 @@ async function main() {
   console.log(`export PIVOT_BOARD=${board.id}`);
   console.log(`export LARGE_SOURCE=${source.id}`);
   console.log(`export LARGE_QUESTION=${question.id}`);
-  console.log(`export LARGE_SUMMARY=${summary.id}`);
   console.log(`export LARGE_TICKETS=${tickets.id}`);
   console.log(`export LARGE_DASHBOARD=${dashboard.id}`);
 }

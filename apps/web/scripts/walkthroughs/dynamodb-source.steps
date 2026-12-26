@@ -48,17 +48,17 @@
   |expect=text=/A sync reads about/|shot=test-passed
   |click=role=button[name="Connect" s]|expect=role=heading[name="Shop data" s]
 # Its first sync: the copy's age and the last sync, once it is done.
-  |expect=text=/^Data as of/|expect=text=/^Last sync/|wait=300|shot=synced
+  |expect=text=/^Data as of/|expect=text=/^Last sync/|shot=synced
 
 # A question on one kind of item of the split table says how old its data is.
 /question/new|expect=role=option[name=/Shop.order/i]|expect=role=option[name=/Shop.customer/i]
   |expect=role=option[name=/Events/]|expect-none=role=option[name=/^Shop$/]
   |click=role=option[name=/Shop.order/i]|expect=css=.viz-grid|expect=text=/^Data as of/
-  |wait=300|shot=question
+  |shot=question
 
 # Removed, with its copy.
 /admin/datasources|expect=role=link[name="Shop data" s]|click=role=link[name="Shop data" s]
   |expect=role=heading[name="Shop data" s]
   |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]
   |fill=role=dialog >> role=textbox::Shop data
-  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300
+  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed

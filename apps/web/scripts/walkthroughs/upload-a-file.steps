@@ -16,7 +16,6 @@
   expect=role=button[name="Create table"]
   expect-none=text=anyone with the public link
   targets=24::.upload-page, .ui-page-header
-  wait=300
   shot=01-preview
   click=role=button[name="Create table"]
   expect=css=.viz-grid
@@ -25,7 +24,6 @@
   click=role=button[name="Add a grouping"]
   click=role=option[name=/^Region/]
   expect=css=.viz-chart
-  wait=600
   shot=02-chart
   goto=/admin/permissions
   click=role=button[name="Who can upload files"]

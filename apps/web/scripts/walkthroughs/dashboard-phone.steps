@@ -12,7 +12,7 @@
 /
   eval=(async () => { const send = async (method, path, body) => { const answer = await fetch(`/api/v1/${path}`, { method, headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: body && JSON.stringify(body) }); if (!answer.ok) throw new Error(`${path} returned ${answer.status}`); return answer.json(); }; const { user } = await send("GET", "me"); const { datasources } = await send("GET", "datasources"); const sample = datasources.find((each) => each.name === "Sample data"); const orders = await send("POST", "questions", { name: "Orders counted", collectionId: user.personalCollectionId, query: { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] } }); const { id, revision, name } = await send("POST", "dashboards", { name: "Returning customers", collectionId: user.personalCollectionId }); const titles = ["Orders", "October orders from returning customers in the North East", "October orders from returning customers in the North West", "October orders from returning customers who bought through our distributors in the North"]; await send("PUT", `dashboards/${id}`, { revision, name, description: null, tabs: [], parameters: [], questions: [], cards: [{ id: crypto.randomUUID(), kind: "heading", tabId: null, text: "Orders placed with our distributors by customers in the North West", x: 0, y: 0, w: 24, h: 1 }, ...titles.map((title, index) => ({ id: crypto.randomUUID(), kind: "question", questionId: orders.id, tabId: null, overrides: { title }, x: 6 * index, y: 1, w: 6, h: 4, wiring: [] }))] }); location.assign(`/dashboard/${id}`); })()
   expect=role=region[name=/through our distributors in the North$/] >> css=.viz-tile
-  wait=500
+  settle
   eval=(() => { const names = [...document.querySelectorAll(".dash-card__title, .dash-card__heading")]; if (names.length !== 5) throw new Error(`Expected five names, not ${names.length}`); for (const name of names) { name.scrollIntoView({ block: "center" }); const text = name.firstChild; const last = document.createRange(); last.setStart(text, text.data.lastIndexOf(" ") + 1); last.setEnd(text, text.length); const { left, right, top, bottom } = last.getBoundingClientRect(); if (!name.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) throw new Error(`Cut short: ${text.data}`); } const heights = [...document.querySelectorAll(".dash-card__body")].map((body) => body.getBoundingClientRect().height); if (new Set(heights).size !== 1) throw new Error(`The numbers have ${heights} px`); if (document.documentElement.scrollWidth > screen.width) throw new Error("The page is wider than the screen"); scrollTo(0, 0); })()
   shot=00-titles
 
@@ -20,7 +20,7 @@
 /
   eval=(async () => { const found = await (await fetch("/api/v1/search?q=Shop%20overview%2C%20weekly&type=dashboard&limit=50")).json(); const latest = found.items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]; location.assign(`/dashboard/${latest.id}`); })()
   expect=role=region[name="Orders" s]
-  wait=3000
+  settle
   # What stands around a card's drawing is a finger's size: its menu, and the bar over it at full size.
   targets=44::.dash-card__actions
   click=role=button[name=/^Options for Orders/]
@@ -32,12 +32,21 @@
   expect-none=css=.dash-expanded__bar
   click=role=button[name=/^Filters/]
   expect=role=dialog[name="Filters"]
-  wait=300
   shot=01-filter-sheet
   click=role=dialog >> role=button[name=/^Status/]
   expect=role=checkbox[name="Completed"]
-  wait=300
   shot=02-filter-sheet-status
+  press=Escape
+  press=Escape
+  expect-none=role=dialog
+  # While editing, Add, Discard, and Save stay in the window below the top bar, the page scrolled to its end.
+  click=role=button[name="Edit" s]
+  expect=role=button[name="Discard"]
+  eval=window.scrollTo(0, document.documentElement.scrollHeight)
+  until=(() => { if (scrollY < 60) throw new Error("The page did not scroll, so the editing bar was not tried."); const below = document.querySelector(".app-header").getBoundingClientRect().bottom; for (const name of ["Add", "Discard", "Save"]) { const button = [...document.querySelectorAll(".dash__actions button")].find((each) => each.textContent.trim() === name); if (!button) throw new Error(`There is no ${name} while editing.`); const box = button.getBoundingClientRect(); if ([box.top < below - 1, box.bottom > innerHeight + 1].includes(true)) throw new Error(`${name} is out of view while editing: ${box.top} to ${box.bottom}, under a top bar ending at ${below}.`); } })()
+  shot=02b-edited-at-its-end
+  click=role=button[name="Discard"]
+  expect=role=button[name="Edit" s]
 
 # The header's buttons under a name longer than the screen: each is on the
 # screen, with nothing over its middle or any of its edges, in the page, full
@@ -47,18 +56,16 @@
 /
   eval=(async () => { const send = async (method, path, body) => { const answer = await fetch(`/api/v1/${path}`, { method, headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: body && JSON.stringify(body) }); if (!answer.ok) throw new Error(`${path} returned ${answer.status}`); return answer.json(); }; const { user } = await send("GET", "me"); const { datasources } = await send("GET", "datasources"); const sample = datasources.find((each) => each.name === "Sample data"); const orders = await send("POST", "questions", { name: "Orders under a long name", collectionId: user.personalCollectionId, query: { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] } }); const { id, revision, name } = await send("POST", "dashboards", { name: "Orders, returns and refunds of every channel, week by week", collectionId: user.personalCollectionId }); await send("PUT", `dashboards/${id}`, { revision, name, description: null, tabs: [], parameters: [], questions: [], cards: Array.from({ length: 6 }, (_, index) => ({ id: crypto.randomUUID(), kind: "question", questionId: orders.id, tabId: null, overrides: { title: "Orders" }, x: 4 * index, y: 0, w: 4, h: 4, wiring: [] })) }); location.assign(`/dashboard/${id}`); })()
   expect=role=region[name="Orders" s] >> css=.viz-tile
-  wait=500
+  settle
   eval=(() => { window.wholeHeader = (where) => { const header = document.querySelector(".dash__header"); const room = header.getBoundingClientRect(); const buttons = [...header.querySelectorAll("button")].filter((button) => button.offsetWidth > 0); if (buttons.length < 5) throw new Error(`${where}: only ${buttons.length} buttons`); const hidden = buttons.filter((button) => { const { left, right, top, bottom } = button.getBoundingClientRect(); const x = (left + right) / 2; const y = (top + bottom) / 2; const seen = [[x, y], [left + 1, y], [right - 1, y], [x, top + 1], [x, bottom - 1]].every((place) => button.contains(document.elementFromPoint(...place))); return !(seen && left > room.left - 1 && right < room.right + 1 && right <= screen.width); }); if (hidden.length > 0) throw new Error(`${where}: ${hidden.map((button) => button.getAttribute("aria-label") ?? button.textContent).join(", ")} covered or out of the header`); }; })()
   eval=wholeHeader("In the page")
   click=role=button[name="Full screen" s]
   expect=role=button[name="Leave full screen"]
-  wait=500
-  eval=wholeHeader("Full screen")
+  until=wholeHeader("Full screen")
   shot=03-full-screen
   click=role=button[name="Edit" s]
   expect=role=button[name="Discard"]
-  wait=500
-  eval=wholeHeader("Full screen, edited")
+  until=wholeHeader("Full screen, edited")
   shot=04-full-screen-edited
   eval=(() => { document.querySelector(".dash__header").style.width = "220px"; wholeHeader("Full screen, edited, in 220 px"); })()
   shot=05-full-screen-narrow

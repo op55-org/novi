@@ -8,7 +8,6 @@
   click=role=option[name="Orders"]
   expect=css=.viz-grid
   expect-none=css=.question-sentence__prompt
-  wait=300
   shot=01-orders
   click=role=button[name="Add to the question"]
   expect=role=option[name="Data from another table"]
@@ -20,7 +19,6 @@
   click=role=combobox[name="Column of Reviews"]
   click=role=option[name="Customer ID"]
   expect=role=button[name="Add Reviews"]
-  wait=300
   shot=03-join-paired
   click=role=button[name="Add Reviews"]
   expect=role=button[name="Data from another table: Reviews"]
@@ -54,10 +52,9 @@
   press=Enter
   expect=role=button[name="Show all"]
   expect=css=.viz-chart
-  wait=600
+  settle
   targets=44::.question-result__bar
   shot=05-folded
   click=role=button[name="Show all"]
   expect=role=button[name="Show less"]
-  wait=300
   shot=06-whole

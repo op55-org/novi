@@ -23,12 +23,6 @@ const base = process.env.NOVI_WALKTHROUGH_BUILD;
 mkdirSync(out, { recursive: true });
 
 const DESKTOP = { viewport: { width: 1280, height: 800 } };
-const PHONE = {
-  viewport: { width: 390, height: 844 },
-  isMobile: true,
-  hasTouch: true,
-  deviceScaleFactor: 2,
-};
 const WAIT_MS = 15_000;
 
 const browser = await chromium.launch({ channel: "chrome" });
@@ -36,9 +30,9 @@ const browser = await chromium.launch({ channel: "chrome" });
 const wrong = [];
 
 /** A browser of someone's, with no session yet, whose pages tell `told` what goes wrong. */
-async function someone(size = DESKTOP, told = wrong) {
+async function someone(told = wrong) {
   const context = await browser.newContext({
-    ...size,
+    ...DESKTOP,
     baseURL: base,
     colorScheme,
     reducedMotion: "reduce",
@@ -150,7 +144,7 @@ async function part(name, page, walk) {
 /** A page of the build's tries nothing its policy refuses, and one that did would be told of. */
 async function seesARefusal() {
   const told = [];
-  const { context, page } = await someone(DESKTOP, told);
+  const { context, page } = await someone(told);
   await part("refusal", page, async () => {
     await open(page, "/auth/sign-in");
     await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
@@ -345,15 +339,7 @@ try {
     await drawn(page.getByRole("region", { name: "Crates by region" }), 2);
     await shot(page, "07-dashboard");
   });
-  for (const [name, size] of [
-    ["desktop", DESKTOP],
-    ["phone", PHONE],
-  ]) {
-    const visitor = await someone(size);
-    await part(`public-${name}`, visitor.page, (guest) =>
-      visits(guest, address, `08-public-${name}`),
-    );
-  }
+  await part("public", (await someone()).page, (guest) => visits(guest, address, "08-public"));
 } finally {
   await browser.close();
   for (const each of wrong) console.log(`  ${each}`);

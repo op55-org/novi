@@ -28,16 +28,13 @@
   click=text=Completed
   click=role=button[name="Add filter"]
   expect=role=button[name="Filter: Status is Completed"]
-  wait=800
   crop=question::css=.question-page__header::css=.question-result__bar::css=.question-result__footer
   click=role=button[name="Filter: Status is Completed"]
   expect=role=checkbox[name="Completed"]
-  wait=300
   crop=sentence::css=.question-sentence::role=dialog
   press=Escape
   click=role=button[name=/^Chart type:/]
   expect=css=.question-result__panel--picker
-  wait=400
   crop=charts::css=.question-result__bar::css=.question-result__stage::css=.question-result__panel--picker
 
 # A dashboard being edited, a date filter added: what it filters on each question.
@@ -48,11 +45,9 @@
   click=role=menuitem[name="Date range"]
   expect=css=.dash-drawer
   expect-none=css=[data-card-id] .viz[aria-busy="true"]
-  wait=600
   crop=filter::css=.dash__header::css=.dash-drawer
 
 # Who may do what with a data source, one table different for one group.
 /admin/permissions
   expect=role=list[name="Groups on Sample data"]
-  wait=400
   crop=permissions::role=heading[name="Permissions"]::role=button[name="Who can upload files"]::role=list[name="Groups on Sample data"]

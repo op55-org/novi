@@ -183,7 +183,7 @@
   expect=role=button[name="Filter: Sum of Net ÷ Count is more than 140"]
   expect-none=role=dialog[name="Add"]
   expect=css=.viz-chart
-  wait=600
+  settle
   tree=13-built::main >> css=.question-sentence
   shot=13-built
   # Kept, to build on.

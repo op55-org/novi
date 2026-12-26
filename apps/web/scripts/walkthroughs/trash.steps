@@ -14,7 +14,6 @@
   expect=role=alertdialog[name="Delete “Returns ${TRASH_RUN}” for good?"]
   expect=text=1 card on 1 dashboard: Team board ${TRASH_RUN}
   expect-focus=role=alertdialog >> role=button[name="Cancel"]
-  wait=300
   shot=02-what-goes
   # Escape closes it, nothing was deleted, and the keyboard is where it was.
   press=Escape
@@ -37,7 +36,6 @@
   click=role=alertdialog >> role=button[name="Delete for good"]
   expect=text=changed since you looked, so nothing was deleted
   expect=text=1 card on 1 dashboard: Team board ${TRASH_RUN}
-  wait=300
   shot=03-changed-since
   # Read again, it is confirmed again, and goes, by keyboard: which carries on from the page.
   tab-to=role=alertdialog >> role=button[name="Delete for good"]
@@ -46,18 +44,15 @@
   expect-none=role=alertdialog
   expect-none=role=button[name="Delete Returns ${TRASH_RUN} for good"]
   expect-focus=main
-  wait=300
   shot=04-deleted
   eval=(async () => { const read = await (await fetch("/api/v1/dashboards/${TRASH_BOARD}")).json(); if (read.cards.length !== 0) throw new Error(`Cards left: ${read.cards.length}`); })()
   # A question another is built on is not deleted from under it.
   tab-to=role=button[name="Delete All orders ${TRASH_RUN} for good"]
-  wait=300
   shot=04-by-keyboard
   press=Enter
   expect=text=It cannot be deleted yet
   expect=text=1 question is built on it. Change or delete it first: Orders by month ${TRASH_RUN}
   expect=role=alertdialog >> role=button[name="Delete for good"][disabled]
-  wait=300
   shot=05-still-needed
   press=Escape
   expect-none=role=alertdialog
@@ -65,7 +60,6 @@
   # A collection goes with everything in it.
   click=role=button[name="Delete Old reports ${TRASH_RUN} for good"]
   expect=text=1 dashboard and 3 questions in it
-  wait=300
   shot=06-a-collection
   click=role=alertdialog >> role=button[name="Delete for good"]
   expect=text=Deleted “Old reports ${TRASH_RUN}” for good
@@ -76,7 +70,6 @@
   click=role=button[name="More"]
   click=role=menuitem[name="History"]
   expect=text=Removed 1 card
-  wait=300
   shot=07-the-dashboard
 
 # The trash empties itself once an administrator says so, asked about first.
@@ -86,14 +79,12 @@
   expect-value=role=group[name="Trash kept (days)"] >> role=spinbutton::30
   click=role=button[name="Save changes"]
   expect=role=alertdialog[name="Delete what is in the trash after 30 days?"]
-  wait=300
   shot=08-asked
   click=role=alertdialog >> role=button[name="Save changes"]
   expect=text=Saved
   expect-none=role=alertdialog
   goto=/trash
   expect=text=What is here is deleted for good after 30 days, unless something still needs it.
-  wait=300
   shot=09-empties-itself
   # Back to keeping everything, which asks nothing.
   goto=/admin/settings
@@ -111,24 +102,22 @@
   expect=role=alertdialog[name="Remove Lea Leaving ${TRASH_RUN} for good?"]
   expect=text=Their own items: 1 dashboard
   expect=role=alertdialog >> role=button[name="Remove for good"][disabled]
-  wait=300
   shot=10-remove-someone
   click=role=alertdialog >> role=button[name=/^Move to/]
   click=role=dialog[name="Collections"] >> role=button[name=/^Our analytics/]
-  wait=300
   shot=11-where-their-items-go
   # While they are being removed the dialog takes no other choice: not by pointer, not by keyboard.
-  delay=**/api/v1/users/*/remove=2500
+  api-hold=**/api/v1/users/*/remove
   click=role=alertdialog >> role=button[name="Remove for good"]
   expect=css=[role="alertdialog"] button[aria-busy="true"]
   eval=(() => { const radio = [...document.querySelectorAll('[role="alertdialog"] input[type="radio"]')].find((each) => !each.checked); const label = radio.closest("label"); const { left, top, width, height } = label.getBoundingClientRect(); const hit = document.elementFromPoint(left + width / 2, top + height / 2); if (label.contains(hit)) throw new Error("The other choice takes a press."); const before = document.activeElement; radio.focus(); if (document.activeElement !== before) throw new Error("The other choice takes the focus."); })()
   shot=12-being-removed
+  online=**/api/v1/users/*/remove
   expect=text=Removed Lea Leaving ${TRASH_RUN} for good
   expect=role=heading[name="People"]
   expect-none=role=link[name="Lea Leaving ${TRASH_RUN}"]
   expect-error=**/api/v1/users/${TRASH_PERSON}
   eval=(async () => { const gone = await fetch("/api/v1/users/${TRASH_PERSON}"); if (gone.status !== 404) throw new Error(`The person: ${gone.status}`); const found = await (await fetch("/api/v1/search?q=Lea%27s%20plans%20${TRASH_RUN}")).json(); if (found.items.length !== 1) throw new Error(`Their dashboard: ${found.items.length}`); })()
-  wait=300
   shot=13-removed
 
 # Activity says what was deleted, by its name as it was, and names nobody who was removed.
@@ -140,5 +129,4 @@
   expect-none=text=Lea Leaving ${TRASH_RUN}
   # What was done to it before it was deleted names it too.
   expect-none=text=the question a deleted question
-  wait=300
   shot=14-activity
