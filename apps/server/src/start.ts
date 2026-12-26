@@ -43,14 +43,8 @@ import { createSecretBox } from "./platform/secret-box.ts";
 import { reportingStop } from "./platform/stopping.ts";
 import { openRuntime, type Runtime } from "./runtime.ts";
 import { unreadableSecrets } from "./services/stored-secrets.ts";
-import {
-  fileFailure,
-  listenFailure,
-  ownWords,
-  StartError,
-  saysEnough,
-  startStep,
-} from "./starting.ts";
+import { StartError } from "./start-error.ts";
+import { fileFailure, listenFailure, ownWords, saysEnough, startStep } from "./starting.ts";
 import { loadVisualizations } from "./subscriptions/visualizations.ts";
 
 /**

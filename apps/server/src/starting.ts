@@ -1,17 +1,6 @@
 import { MigrationError, SchemaError } from "./db/database.ts";
 import { DataDirectoryError } from "./platform/data-dir.ts";
-
-/**
- * A step of starting Novi that failed, said for whoever runs it: what Novi
- * was doing and to what, why (the common causes in words), what it left,
- * and what to do. Never a password or a whole connection string.
- */
-export class StartError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "StartError";
-  }
-}
+import { StartError } from "./start-error.ts";
 
 /** Errors that already say all of that themselves. */
 export function saysEnough(error: unknown): error is Error {
