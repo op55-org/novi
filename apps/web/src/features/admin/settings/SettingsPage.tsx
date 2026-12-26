@@ -11,17 +11,16 @@ import {
   type WeekStart,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useState } from "react";
 import { apiQuery, authStatusQuery, call } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
-import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
   Checkbox,
   Combobox,
-  ConfirmDialog,
   DialogError,
   ErrorState,
   Field,
@@ -184,9 +183,8 @@ function keptProblem(kept: Kept, least: number): string | undefined {
 function SettingsForm({ saved }: { saved: SettingsRead }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const leaving = useLeaveSignal();
-  const once = useOneAtATime<"save">();
-  const saving = once.isPending("save");
+  const navigate = useNavigate();
+  const { run, saving, leave } = useFormSave();
   const [base, setBase] = useState(saved);
   const [draft, setDraft] = useState(() => fieldsOf(saved));
   const [attempts, setAttempts] = useState(0);
@@ -214,43 +212,55 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
     setBase(next);
     setDraft((current) => rebaseSettings(from, current, next));
   };
-  const save = (from: SettingsRead, sent: Draft) =>
-    once.run("save", async () => {
-      setError(null);
-      const signal = leaving();
-      try {
-        const next = await call(
-          settingsRoutes.update,
-          { body: { revision: from.revision, ...changesOf(from, sent) } },
-          { signal },
-        );
-        // The site's name is in every page's title, read from the sign-in status.
-        queryClient.setQueryData(authStatusQuery().queryKey, (status) =>
-          status ? { ...status, siteName: next.siteName } : status,
-        );
-        // What was sent is saved; what changed since it was sent stays a change.
-        const now = cache(next);
-        setBase(now);
-        setDraft((current) => keepFieldChangesSince(sent, current, fieldsOf(now)));
-        toast({
-          tone: "success",
-          title: sameValue(from.baseMap, next.baseMap)
-            ? t("Saved")
-            : t("Saved. Reload the page to use the new map settings."),
-        });
-      } catch (caught) {
-        if (isAbort(caught)) return;
-        if (isNoviError(caught) && caught.code === "conflict") {
-          const now = await call(settingsRoutes.get, undefined, { signal }).catch(() => null);
-          if (signal.aborted) return;
-          if (now) {
-            setTheirs(cache(now));
-            return;
+  const open = () => void navigate({ to: "/admin/settings" });
+  const save = (from: SettingsRead, sent: Draft) => {
+    setError(null);
+    return run(
+      () =>
+        call(settingsRoutes.update, {
+          body: { revision: from.revision, ...changesOf(from, sent) },
+        }),
+      {
+        take: (next) => {
+          // The site's name is in every page's title, read from the sign-in status.
+          queryClient.setQueryData(authStatusQuery().queryKey, (status) =>
+            status ? { ...status, siteName: next.siteName } : status,
+          );
+          // What was sent is saved; what changed since it was sent stays a change.
+          const now = cache(next);
+          setBase(now);
+          setDraft((current) => keepFieldChangesSince(sent, current, fieldsOf(now)));
+        },
+        saved: (next) =>
+          toast({
+            tone: "success",
+            title: sameValue(from.baseMap, next.baseMap)
+              ? t("Saved")
+              : t("Saved. Reload the page to use the new map settings."),
+          }),
+        failed: async (caught, signal) => {
+          if (isNoviError(caught) && caught.code === "conflict") {
+            const now = await call(settingsRoutes.get, undefined, { signal }).catch(() => null);
+            if (signal.aborted) return;
+            if (now) {
+              setTheirs(cache(now));
+              return;
+            }
           }
-        }
-        setError(caught);
-      }
-    });
+          setError(caught);
+        },
+        left: {
+          saved: (next) =>
+            sameValue(from.baseMap, next.baseMap)
+              ? t("Saved the settings")
+              : t("Saved the settings. Reload the page to use the new map settings."),
+          open,
+          failed: t("Novi could not save the settings"),
+          back: open,
+        },
+      },
+    );
+  };
   const server =
     isNoviError(error) && error.code === "invalid-request"
       ? serverFieldErrors(error.details, "body")
@@ -371,18 +381,12 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
           if (theirs) moveTo(base, theirs);
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to the settings will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saving}
+        unsaved={dirty}
+        lost={t("Your changes to the settings will be lost.")}
+        onLeave={leave}
       />
     </form>
   );

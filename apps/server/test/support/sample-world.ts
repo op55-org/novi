@@ -32,6 +32,7 @@ import {
 import { sqlite } from "@novi/sql";
 import { expect } from "vitest";
 import type { ToolRegistry } from "../../src/agents/registry.ts";
+import type { EngineDefinition } from "../../src/engines.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
 import {
   changePerson,
@@ -126,14 +127,18 @@ export type CardName =
 export const CLOCK_START = new Date("2026-03-02T09:00:00Z");
 
 export async function buildSampleWorld(
-  options: { runLimits?: Partial<RunLimits>; tools?: ToolRegistry } = {},
+  options: {
+    runLimits?: Partial<RunLimits>;
+    tools?: ToolRegistry;
+    engines?: EngineDefinition[];
+  } = {},
 ): Promise<SampleWorld> {
   const dir = mkdtempSync(join(tmpdir(), "novi-pipeline-"));
   const path = join(dir, "sample.sqlite");
   await createSampleDatabase(path, { now: CLOCK_START.getTime() });
   const sample = new DatabaseSync(path, { readOnly: true });
   const server = await createTestServer({
-    engines: [{ driver: sqliteDriver(), dialect: sqlite }],
+    engines: options.engines ?? [{ driver: sqliteDriver(), dialect: sqlite }],
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
   });

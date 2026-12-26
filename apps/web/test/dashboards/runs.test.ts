@@ -634,6 +634,37 @@ describe("running a dashboard's cards", () => {
     expect(streams).toHaveLength(2);
   });
 
+  it("asks for every card again where a dashboard is to be made now, dropping what it asked before", async () => {
+    const { runs, streams } = runner();
+    const [here, there] = ["0193b000-0000-7000-8000-0000000c0001", DASHBOARD_ID];
+    runs.retarget({ collectionId: here });
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    await settle();
+    expect(streams[0]?.url).toBe(`/api/v1/collections/${here}/dashboard-run`);
+    answerAll(streams[0], 1);
+    await settle();
+    runs.setVisibility("b", "visible");
+    await settle();
+    // One answered and one on its way: both are asked for again there, and not past the cache.
+    runs.retarget({ collectionId: there });
+    await settle();
+    expect(streams[1]?.aborted()).toBe(true);
+    expect(streams[2]).toMatchObject({
+      url: `/api/v1/collections/${there}/dashboard-run`,
+      body: { cardIds: ["a", "b"] },
+    });
+    expect(streams[2]?.body.fresh).toBeUndefined();
+    streams[1]?.send({ type: "result", key: "b", result: result(9) });
+    answerAll(streams[2], 2);
+    await settle();
+    expect(runs.snapshot("b").run).toMatchObject({ status: "done", result: { data: [[2]] } });
+    // The same place again asks for nothing.
+    runs.retarget({ collectionId: there });
+    await settle();
+    expect(streams).toHaveLength(3);
+  });
+
   it("tells each card's reader once per change about that card", async () => {
     const { runs, streams } = runner();
     runs.plan([card("a"), card("b")], {});

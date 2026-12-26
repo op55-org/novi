@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
 import { heldAsName } from "../names.ts";
+import { parameterIssue } from "../parameter-input.ts";
 import { parameterSchema, parameterTargetSchema, querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
@@ -20,7 +21,7 @@ import {
   restoreVersionSchema,
   safeUrlSchema,
 } from "./common.ts";
-import { visualizationInputSchema, visualizationSchema } from "./questions.ts";
+import { queryInputSchema, visualizationInputSchema, visualizationSchema } from "./questions.ts";
 
 /**
  * Dashboards: cards on a 24-column grid, in tabs, with parameters (the
@@ -123,10 +124,19 @@ export const cardSaveSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** A filter as a save sends it: its label held to the rule for names. */
-export const parameterInputSchema = parameterSchema.extend({
-  name: heldAsName(z.string().min(1).max(255), "The filter's label"),
-});
+/**
+ * A filter as a save sends it: its label held to the rule for names, and
+ * its settings to what a filter of its kind can do (`parameterIssue`). A
+ * filter is read as it is stored (`parameterSchema`).
+ */
+export const parameterInputSchema = parameterSchema
+  .extend({
+    name: heldAsName(z.string().min(1).max(255), "The filter's label"),
+  })
+  .superRefine((parameter, ctx) => {
+    const issue = parameterIssue(parameter);
+    if (issue) ctx.addIssue({ code: "custom", ...issue });
+  });
 
 export const tabSchema = z.strictObject({
   id: idSchema,
@@ -194,10 +204,11 @@ export const ownedQuestionSchema = z.strictObject({
 });
 export type OwnedQuestion = z.infer<typeof ownedQuestionSchema>;
 
-/** A question that belongs to a dashboard as its save sends it, its chart's names held to the rule. */
+/** A question that belongs to a dashboard as its save sends it, held to what a question's own save is. */
 export const ownedQuestionInputSchema = ownedQuestionSchema.extend({
   name: entityNameSchema,
   description: descriptionSchema,
+  query: queryInputSchema,
   visualization: visualizationInputSchema,
 });
 
@@ -333,17 +344,45 @@ export const dashboardSnapshotSchema = z.discriminatedUnion("version", [
 ]);
 export type DashboardSnapshot = z.infer<typeof dashboardSnapshotSchema>;
 
+/** The name and destination of a blank dashboard or the start of a dashboard draft. */
+export const dashboardStartSchema = z.strictObject({
+  name: entityNameSchema,
+  description: descriptionSchema.optional(),
+  collectionId: idSchema,
+});
+
+const firstDocumentSchema = dashboardDocumentSchema.omit({ revision: true }).extend({
+  collectionId: idSchema,
+  draftId: idSchema.optional(),
+});
+type CreateInput = z.input<typeof dashboardStartSchema> | z.input<typeof firstDocumentSchema>;
+type CreateOutput = z.output<typeof dashboardStartSchema> | z.output<typeof firstDocumentSchema>;
+const documentKeys = Object.keys(firstDocumentSchema.shape).filter(
+  (key) => !Object.hasOwn(dashboardStartSchema.shape, key),
+);
+
+// An incomplete document must never become an empty dashboard. Select its
+// strict schema before parsing so each issue keeps its field and its words.
+const dashboardCreateSchema = z.transform((body: CreateInput, context): CreateOutput => {
+  const whole =
+    typeof body === "object" &&
+    body !== null &&
+    documentKeys.some((key) => Object.hasOwn(body, key));
+  const parsed = (whole ? firstDocumentSchema : dashboardStartSchema).safeParse(body);
+  if (parsed.success) return parsed.data;
+  for (const { path, message } of parsed.error.issues)
+    context.addIssue({ code: "custom", path, message });
+  return z.NEVER;
+});
+
 export const dashboardRoutes = {
   create: defineRoute({
     method: "POST",
     path: "/api/v1/dashboards",
-    body: z.strictObject({
-      name: entityNameSchema,
-      description: descriptionSchema.optional(),
-      collectionId: idSchema,
-    }),
+    body: dashboardCreateSchema,
     response: dashboardSchema,
-    summary: "Makes an empty dashboard in a collection the person may edit.",
+    summary:
+      "Makes a dashboard in a collection the person may edit. Its first revision holds the whole document when given. A draftId finishes the person's draft as for a save.",
   }),
   get: defineRoute({
     method: "GET",

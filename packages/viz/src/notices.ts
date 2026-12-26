@@ -1,12 +1,20 @@
 import {
   COLUMN_SETTINGS_KEY,
+  columnHint,
   type Json,
   type ResultSet,
   SERIES_SETTINGS_KEY,
   someRowsOf,
 } from "@novi/core";
 import { columnNamed, type VizColumn } from "./columns.ts";
-import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from "./contracts.ts";
+import type {
+  Drawing,
+  DrawingIssue,
+  GridDrawing,
+  Notice,
+  SettingIssue,
+  StoredSettings,
+} from "./contracts.ts";
 import { DRAWN_OTHERWISE } from "./issues.ts";
 import { pairName, pairOf } from "./pairs.ts";
 import type { ColumnControl, PanelControl, SettingsPanel } from "./panel.ts";
@@ -80,7 +88,11 @@ function wordsOf(
       if (control === undefined || column === undefined) return { source: UNNAMED, values: {} };
       return {
         source: GONE,
-        values: { setting, column: savedName(context, column, control) ?? column },
+        values: {
+          setting,
+          column:
+            savedName(context, column, control) ?? columnHint(column) ?? say("Missing column"),
+        },
       };
     case "unfit": {
       if (control === undefined || column === undefined) return { source: UNNAMED, values: {} };
@@ -198,7 +210,9 @@ function entryName(context: IssueContext, name: string): string {
     return pairName(entryName(context, pair.measure), entryName(context, pair.value));
   }
   if (name === EMPTY) return context.say("(empty)");
-  return columnNamed(context.columns, name) === undefined ? keyText(name) : nameOf(context, name);
+  return columnNamed(context.columns, name) === undefined
+    ? (columnHint(keyText(name)) ?? context.say("Missing column"))
+    : nameOf(context, name);
 }
 
 /**
@@ -236,22 +250,31 @@ export function savedName(
 
 /** The name people see for a column: the name it was saved under, else its display name. */
 function nameOf(context: Pick<IssueContext, "stored" | "columns">, column: string): string {
-  return savedName(context, column) ?? columnNamed(context.columns, column)?.displayName ?? column;
+  return (
+    savedName(context, column) ??
+    columnNamed(context.columns, column)?.displayName ??
+    columnHint(column) ??
+    "Missing column"
+  );
 }
 
 /**
- * Everything a drawing says of itself, in order: rows cut short, rows not
- * drawn, rows drawn otherwise (cut off, gathered), then the
- * settings it could not use as saved, several of the wrong kind as one
- * line that opens to each.
+ * Everything a drawing says of itself, in order: that a table is shown
+ * instead of it, rows cut short, rows not drawn, rows drawn otherwise (cut
+ * off, gathered), then the settings it could not use as saved, several of
+ * the wrong kind as one line that opens to each.
  */
 export function noticesOf(
-  drawing: Pick<Drawing, "truncated" | "issues"> & { layerNotice?: string },
+  drawing: Pick<Drawing, "truncated" | "issues"> & {
+    layerNotice?: string;
+    instead?: GridDrawing["instead"];
+  },
   changed: readonly SettingIssue[],
   result: Pick<ResultSet, "rowCount" | "someRows">,
   say: Translate,
 ): Notice[] {
   const notices: Notice[] = [];
+  if (drawing.instead) notices.push({ kind: "drawn-otherwise", ...drawing.instead });
   if (drawing.truncated) {
     // Rows in no particular order are not "the first" of anything: the
     // notice says what the line under the answer says (`someRowsOf`).

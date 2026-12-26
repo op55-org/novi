@@ -36,6 +36,10 @@ export const en: Catalog = {
     one: "A question built on it will stop running when the dashboard is saved.",
     other: "{count} questions built on it will stop running when the dashboard is saved.",
   },
+  "Adding {count} questions. You can save when they are on the dashboard.": {
+    one: "Adding the question. You can save when it is on the dashboard.",
+    other: "Adding {count} questions. You can save when they are on the dashboard.",
+  },
   "{count} more": { one: "{count} more", other: "{count} more" },
   "Revoke your {count} tokens for agents too": {
     one: "Revoke your token for agents too",

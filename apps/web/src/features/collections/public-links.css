@@ -6,6 +6,11 @@
   gap: var(--space-3);
   overflow-wrap: anywhere;
 }
+fieldset.sharing__summary {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
 .sharing__settings {
   max-width: 460px;
   gap: var(--space-4);
@@ -66,6 +71,13 @@
 .sharing__summary ul {
   list-style: disc;
   padding-inline-start: var(--space-5);
+}
+.sharing__summary .sharing__columns {
+  columns: 160px;
+  column-gap: var(--space-6);
+}
+.sharing__columns > li {
+  break-inside: avoid;
 }
 
 /* The review opens in its own portal. Keep Share mounted for its draft and

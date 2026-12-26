@@ -93,7 +93,7 @@ export async function unreadableSecrets(
     .orderBy(signInProviders.name);
   for (const { name, type, secret } of providers) {
     if (secret === null || secrets.hasKeyFor(secret)) continue;
-    const form = services.signIn.redirect(type)?.form;
+    const form = services.signIn.kind(type)?.form;
     // Sealed together: any of its form's secrets.
     lost.add("sign-in provider", name, form, form ? secretControlKeys(form) : ["secret"]);
   }

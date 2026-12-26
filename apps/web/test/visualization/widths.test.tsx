@@ -3,7 +3,7 @@ import * as fixtures from "@novi/viz/fixtures";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Visualization } from "../../src/features/visualization/index.ts";
-import { renderWithRegistry, useBoxes } from "./harness.tsx";
+import { renderWithRegistry, titleGoesWithTheWords, useBoxes } from "./harness.tsx";
 
 /**
  * A number column's first width fits its widest number and its heading,
@@ -79,6 +79,16 @@ describe("a table's number columns", () => {
     laidOut(fits, 140, 150);
     fireEvent.pointerOver(fits);
     expect(fits.hasAttribute("title")).toBe(false);
+  });
+
+  it("takes a cell's title away as its words change under a pointer that stays", async () => {
+    renderWithRegistry(
+      <Visualization run={{ status: "done", result }} type="table" settings={{}} label="Exact" />,
+    );
+    await screen.findByRole("grid");
+    const cell = await waitFor(() => cellOf("123,456,789,012,345,678,901,234,567,890,123,456.5"));
+    laidOut(cell, 330, 100);
+    await titleGoesWithTheWords(cell);
   });
 
   it("keeps a width the table's settings saved", async () => {

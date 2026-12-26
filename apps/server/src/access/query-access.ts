@@ -5,14 +5,18 @@ import {
   NoviError,
   type Parameter,
   type ParameterTarget,
-  type ParameterType,
   type Query,
   type QueryColumn,
 } from "@novi/core";
-import { filterTargets, outputColumns, parameterFits, withFilterTargets } from "@novi/query";
+import {
+  type FilterTarget,
+  filterTargets,
+  outputColumns,
+  wireRefusal,
+  withFilterTargets,
+} from "@novi/query";
 import type { Executor } from "../db/database.ts";
 import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
-import { targetKey } from "../pipeline/parameters.ts";
 import { authorizeOnly, type RunEnvironment } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { graphColumns, resolveSources, type SourceGraph } from "../pipeline/sources.ts";
@@ -115,15 +119,6 @@ const environment = (services: Services, checker: AccessChecker): RunEnvironment
   now: services.clock.now().getTime(),
 });
 
-/** What a filter of each type takes, in the words of a refusal. */
-const TAKES: Record<ParameterType, string> = {
-  text: "text",
-  number: "numbers",
-  boolean: "true or false",
-  date: "dates",
-  "date-range": "ranges of dates",
-};
-
 /**
  * Refuses a dashboard filter's wire to a card that the saver may not make.
  * Wiring is part of a query: the card's question with a condition on the
@@ -141,24 +136,16 @@ export async function authorizeWire(
   parameter: Parameter,
   target: ParameterTarget,
 ): Promise<SourceGraph> {
-  const refuse = (message: string) =>
-    new NoviError("invalid-request", message, { details: { parameterId: parameter.id } });
-  const named = `The filter “${parameter.name}”`;
-  if (target.type === "tag") {
-    const tag =
-      query.type === "native" ? query.tags.find((t) => t.name === target.name) : undefined;
-    if (!tag)
-      throw refuse(`${named} is wired to {{${target.name}}}, which the card's SQL does not have.`);
-    if (tag.type !== parameter.type) {
-      throw refuse(
-        `${named} takes ${TAKES[parameter.type]}, and {{${tag.name}}} takes ${TAKES[tag.type]}.`,
-      );
+  /** Refuses a wire the filter does not fit, by what the query offers once that is known. */
+  const fit = (offered?: FilterTarget[]) => {
+    const message = wireRefusal(parameter, query, target, offered);
+    if (message !== null) {
+      throw new NoviError("invalid-request", message, { details: { parameterId: parameter.id } });
     }
+  };
+  fit();
+  if (target.type === "tag" || query.type !== "structured") {
     return authorizeWired(services, checker, query, parameter);
-  }
-  const stage = query.type === "structured" ? query.stages[target.stage] : undefined;
-  if (query.type !== "structured" || !stage) {
-    throw refuse(`${named} is wired to a column the card's question does not have.`);
   }
   const graph = await authorizeWired(
     services,
@@ -170,14 +157,12 @@ export async function authorizeWire(
   const provider = graph.metadata.provider(graphColumns(graph), "visible", undefined, (id) =>
     graph.sources.get(id),
   );
-  const offered = filterTargets(query, provider, undefined, {
-    functions: services.pipeline.functions,
-    keyTypes: graph.root.resolved?.keyTypes,
-  }).find((candidate) => targetKey({ type: "column", ...candidate }) === targetKey(target));
-  if (!offered) throw refuse(`${named} is wired to a column the card's question does not have.`);
-  if (!parameterFits(parameter.type, offered.baseType)) {
-    throw refuse(`${named} takes ${TAKES[parameter.type]}, and cannot filter “${offered.label}”.`);
-  }
+  fit(
+    filterTargets(query, provider, undefined, {
+      functions: services.pipeline.functions,
+      keyTypes: graph.root.resolved?.keyTypes,
+    }),
+  );
   return graph;
 }
 

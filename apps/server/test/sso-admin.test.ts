@@ -209,16 +209,21 @@ describe("saving", () => {
     world.provider = on;
   });
 
-  it("offers each kind with its form and the one address to register", async () => {
+  it("offers each kind with its form, and the one address to register where it sends people away", async () => {
     const { kinds } = await world.admin.ok(signInProviderRoutes.kinds, {});
-    expect(kinds).toEqual([
-      expect.objectContaining({
-        type: "oidc",
-        slug: "oidc-2",
-        callbackUrl: `${ORIGIN}/auth/oidc-2/callback`,
-      }),
-    ]);
-    const keys = kinds[0]?.form.sections.flatMap((section) => section.controls.map((c) => c.key));
+    const oidc = kinds.find((kind) => kind.type === "oidc");
+    expect(oidc).toMatchObject({
+      shape: "redirect",
+      slug: "oidc-2",
+      callbackUrl: `${ORIGIN}/auth/oidc-2/callback`,
+    });
+    for (const { shape, slug, callbackUrl } of kinds) {
+      expect(callbackUrl).toBe(shape === "redirect" ? `${ORIGIN}/auth/${slug}/callback` : null);
+    }
+    expect(new Set(kinds.map((kind) => kind.shape))).toEqual(
+      new Set(["redirect", "credentials", "per-request"]),
+    );
+    const keys = oidc?.form.sections.flatMap((section) => section.controls.map((c) => c.key));
     expect(keys).toEqual(["issuer", "clientId", "clientSecret", "scopes"]);
     const taken = await world.admin.call(signInProviderRoutes.create, {
       body: {
@@ -245,11 +250,15 @@ function adminBrowser(client: TestClient, on: SsoWorld = world): Browser {
   return browser;
 }
 
+/** Begins a trial as the provider's page does, of the provider as it is now. */
+async function startTrial(browser: Browser, id = world.provider.id) {
+  const { revision } = await browser.ok(signInProviderRoutes.get, { params: { id } });
+  return browser.ok(signInProviderRoutes.startTrial, { params: { id }, body: { revision } });
+}
+
 async function runTrial(who: TestPerson, browser = adminBrowser(world.admin)) {
   world.idp.approveAs(who);
-  const { redirectUrl } = await browser.ok(signInProviderRoutes.startTrial, {
-    params: { id: world.provider.id },
-  });
+  const { redirectUrl } = await startTrial(browser);
   const atProvider = await browser.visit(redirectUrl);
   const back = await browser.visit(atProvider.location ?? "");
   return { browser, back: new URL(back.location ?? "", ORIGIN) };
@@ -333,6 +342,24 @@ describe("a trial", () => {
     expect(answer).toEqual({ status: "failed", failure: "invalid-response", problem: "nonce" });
   });
 
+  it("goes nowhere when the provider changed since the page showed it", async () => {
+    const browser = adminBrowser(world.admin);
+    const { revision, name } = await browser.ok(signInProviderRoutes.get, {
+      params: { id: world.provider.id },
+    });
+    await world.change({ sessionHours: 24 });
+    const asked = world.idp.requests.length;
+    const refused = await browser.fails(signInProviderRoutes.startTrial, {
+      params: { id: world.provider.id },
+      body: { revision },
+    });
+    expect(refused).toMatchObject({
+      code: "conflict",
+      message: `Someone changed ${name} since you opened it. Reload the page to see how it is now, then try it.`,
+    });
+    expect(world.idp.requests).toHaveLength(asked);
+  });
+
   it("runs on a provider that is turned off, and sends a failure back to its page", async () => {
     await world.admin.ok(signInProviderRoutes.setEnabled, {
       params: { id: world.provider.id },
@@ -341,9 +368,7 @@ describe("a trial", () => {
     try {
       const browser = adminBrowser(world.admin);
       world.idp.approveAs(person("trial-4", { email: "t4@example.com" }));
-      const { redirectUrl } = await browser.ok(signInProviderRoutes.startTrial, {
-        params: { id: world.provider.id },
-      });
+      const { redirectUrl } = await startTrial(browser);
       const atProvider = await browser.visit(redirectUrl);
       // Back without the binding cookie.
       const stranger = adminBrowser(world.admin);
@@ -593,7 +618,19 @@ describe("who may use the administrator's routes", () => {
     ],
     [
       "start a trial",
-      (client) => client.call(signInProviderRoutes.startTrial, { params: { id: id() } }),
+      (client) =>
+        client.call(signInProviderRoutes.startTrial, {
+          params: { id: id() },
+          body: { revision: 1 },
+        }),
+    ],
+    [
+      "try here",
+      (client) =>
+        client.call(signInProviderRoutes.tryHere, {
+          params: { id: id() },
+          body: { revision: 1, name: "x" },
+        }),
     ],
     [
       "complete a trial",
@@ -677,9 +714,7 @@ describe("what a sign-in writes", () => {
       watched.idp.misbehave = {};
       const admin = adminBrowser(watched.admin, watched);
       watched.idp.approveAs(who);
-      const { redirectUrl } = await admin.ok(signInProviderRoutes.startTrial, {
-        params: { id: watched.provider.id },
-      });
+      const { redirectUrl } = await startTrial(admin, watched.provider.id);
       const back = await admin.visit((await admin.visit(redirectUrl)).location ?? "");
       await admin.ok(signInProviderRoutes.completeTrial, {
         params: { id: watched.provider.id },
@@ -731,7 +766,7 @@ describe("a second provider beside the first", () => {
       const made = await world.admin.ok(signInProviderRoutes.create, {
         body: {
           type: "oidc",
-          slug: kinds[0]?.slug ?? "",
+          slug: kinds.find((kind) => kind.type === "oidc")?.slug ?? "",
           name: "Beta",
           settings: { issuer: second.issuer, clientId: "second", clientSecret: "two" },
           admission: { ...DEFAULT_ADMISSION, newPeople: "anyone" },

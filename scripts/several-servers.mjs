@@ -809,8 +809,12 @@ const CHECKS = {
         query: native(source, "select 7 as orders"),
         visualization: { type: "table", settings: {} },
       });
+      const hour = (new Date().getUTCHours() + 3) % 24;
+      const schedule = { frequency: "daily", hour, minute: 0 };
+      const { nextAt, due } = await call("subscriptions/preview", { schedule, edit: null });
       const { id } = await call("subscriptions", {
         edit: null,
+        expected: { nextAt, due },
         spec: {
           version: 1,
           channel: channel.id,
@@ -820,7 +824,7 @@ const CHECKS = {
           csv: false,
           groups: [],
           people: [user.id],
-          schedule: { frequency: "daily", hour: (new Date().getUTCHours() + 3) % 24, minute: 0 },
+          schedule,
         },
       });
       const send = () => call(`subscriptions/${id}/change`, { action: "send", revision: 1 });
@@ -845,12 +849,6 @@ const CHECKS = {
         options.received = undefined;
         return gate.resolve;
       };
-      const repeated = (before) => {
-        const ids = relay.messages.slice(before).map((m) => /^Message-ID: (.+)$/im.exec(m)?.[1]);
-        assert.equal(ids.length, 2);
-        assert.ok(ids[0]);
-        assert.equal(ids[1], ids[0]);
-      };
       // Put the boundary inside the handoff and release it before another periodic sweep.
       const release = await hold();
       await db.query("update subscriptions set next_at=now() where id=$1", [id]);
@@ -874,23 +872,25 @@ const CHECKS = {
         );
         leader = 1 - previous;
         await on.start(leader);
-        assert.equal(await finished(), "Sent");
+        assert.match(await finished(), /^0 of 1 sent\. 1 not confirmed/);
         unlock();
         if (signal === "SIGSTOP") {
           await on.signal(previous, "SIGCONT");
           await until(() => relay.open === 0, 30000, "The old handoff stayed open.");
         }
-        repeated(before);
-        lines.push(
-          `${signal} after DATA, one retry with the same Message-ID and a finished receipt.`,
-        );
+        // The relay may have taken it, and the server that did not hear so wrote nothing down.
+        assert.equal(relay.messages.length, before + 1);
+        lines.push(`${signal} after DATA, one copy, told as not confirmed, and no second one.`);
       }
       const before = relay.messages.length;
       options.holdAnswer = true;
       await send();
       assert.match(await finished(), /may have arrived/i);
       options.holdAnswer = false;
-      repeated(before);
+      const ids = relay.messages.slice(before).map((m) => /^Message-ID: (.+)$/im.exec(m)?.[1]);
+      assert.equal(ids.length, 2);
+      assert.ok(ids[0]);
+      assert.equal(ids[1], ids[0]);
       lines.push("Two replies held past the silence limit left one unknown delivery.");
       await db.query(
         "update rate_limits set count=$1,window_start=now() where key like 'outgoing-message:%'",
@@ -906,8 +906,8 @@ const CHECKS = {
       assert.equal(relay.messages.length, start + 1);
       const { rows } = await db.query("select outcome from deliveries");
       assert.equal(rows.length, 5);
-      assert.equal(rows.filter((r) => r.outcome === "sent").length, 4);
-      assert.equal(rows.filter((r) => r.outcome === "unknown").length, 1);
+      assert.equal(rows.filter((r) => r.outcome === "sent").length, 1);
+      assert.equal(rows.filter((r) => r.outcome === "unknown").length, 4);
       lines.push("Two processes contending for the last place in the minute made one handoff.");
       return { ok: true, lines };
     } finally {

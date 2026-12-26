@@ -3,8 +3,15 @@ import "./input.css";
 import "./Select.css";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { Select as Primitive } from "radix-ui";
-import { type PointerEvent, type ReactNode, useRef } from "react";
+import {
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { cx } from "./cx.ts";
+import { useEscape } from "./escape.ts";
 import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { movedOn } from "./returnFocus.ts";
@@ -43,6 +50,10 @@ export interface SelectProps {
   "aria-describedby"?: string | undefined;
 }
 
+function optionAt(target: EventTarget | null) {
+  return target instanceof Element ? target.closest('[role="option"]') : null;
+}
+
 /**
  * One choice from a short list that needs no search. For long lists, or
  * lists of tables and columns, use `Combobox`.
@@ -65,19 +76,50 @@ export function Select({
 }: SelectProps) {
   const field = useFieldControl({ id, "aria-describedby": describedBy, invalid, required });
   const container = useFloatingContainer();
-  // At the end of the list the arrow unmounts under a held pointer.
-  // The option beneath can then receive both the release and its click.
-  const scrolling = useRef(new Set<number>());
-  // Browsers that send a MouseEvent for a touch click omit its pointer id.
-  const released = useRef<number | null>(null);
-  function forget(event: PointerEvent<HTMLDivElement>) {
-    scrolling.current.delete(event.pointerId);
-    if (released.current === event.pointerId) released.current = null;
-  }
-  // Mounting the opposite arrow brings the focused option back into view.
-  // Touch starts without the pointer move that normally hands focus to the list.
-  function focusList(event: PointerEvent<HTMLDivElement>) {
-    scrolling.current.add(event.pointerId);
+  const content = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const change = (next: boolean) => {
+    setOpen(next);
+    if (!next) released.current.clear();
+  };
+  const list = useEscape(() => change(false), content);
+  const held = useRef(new Map<number, AbortController>());
+  const released = useRef(new Map<number, Element>());
+  useEffect(() => {
+    const watches = held.current;
+    return () => {
+      for (const watch of watches.values()) watch.abort();
+    };
+  }, []);
+
+  // Either arrow or the whole popup can disappear before release. Follow
+  // the press on its document for exactly as long as that pointer is down.
+  function focusList(event: ReactPointerEvent<HTMLDivElement>) {
+    const { pointerId } = event;
+    const owner = event.currentTarget.ownerDocument;
+    const watch = new AbortController();
+    const options = { capture: true, signal: watch.signal };
+    held.current.set(pointerId, watch);
+    const end = (other: PointerEvent) => {
+      if (other.pointerId !== pointerId) return false;
+      watch.abort();
+      held.current.delete(pointerId);
+      return true;
+    };
+    owner.addEventListener("pointerdown", end, options);
+    owner.addEventListener("pointercancel", end, options);
+    owner.addEventListener(
+      "pointerup",
+      (up) => {
+        if (!end(up)) return;
+        const item = optionAt(up.target);
+        if (!item || !content.current?.contains(item)) return;
+        released.current.set(pointerId, item);
+        up.stopPropagation();
+      },
+      options,
+    );
+    // Mounting the opposite arrow brings a focused option back into view.
     event.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
   }
 
@@ -85,12 +127,8 @@ export function Select({
     <Primitive.Root
       value={value ?? undefined}
       onValueChange={onValueChange}
-      onOpenChange={(open) => {
-        if (!open) {
-          scrolling.current.clear();
-          released.current = null;
-        }
-      }}
+      open={open}
+      onOpenChange={change}
       disabled={disabled}
       required={field.required}
       name={name}
@@ -108,24 +146,24 @@ export function Select({
       </Primitive.Trigger>
       <Primitive.Portal container={container}>
         <Primitive.Content
+          ref={list}
           className="ui-floating ui-select__content"
-          onPointerDownCapture={forget}
-          onPointerCancelCapture={forget}
-          onPointerUpCapture={(event) => {
-            const held = scrolling.current.has(event.pointerId);
-            // Another finger can lift before the primary touch's compatibility click.
-            if (event.isPrimary || held) released.current = event.pointerId;
-            if (held) event.stopPropagation();
+          onPointerDownCapture={(event) => {
+            // A cancelled click must never consume a fresh tap.
+            const item = optionAt(event.target);
+            for (const [id, prior] of released.current)
+              if (id === event.pointerId || prior === item) released.current.delete(id);
           }}
           onClickCapture={(event) => {
             if (!event.detail) return;
             const click = event.nativeEvent;
+            // MouseEvent compatibility clicks lack an id. Match the released
+            // option, even if another pointer lifted elsewhere in between.
             const id =
               "pointerId" in click && typeof click.pointerId === "number" && click.pointerId > 0
                 ? click.pointerId
-                : released.current;
-            if (id !== null && scrolling.current.delete(id)) event.stopPropagation();
-            if (released.current === id) released.current = null;
+                : [...released.current].find(([, item]) => item === optionAt(click.target))?.[0];
+            if (id !== undefined && released.current.delete(id)) event.stopPropagation();
           }}
           // Focus is given back a moment after the list closes: a key pressed by then may have
           // moved it on, to the field after the select.

@@ -45,6 +45,9 @@ services:
       # databases people analyze.
       NOVI_ALLOWED_HOSTS: ${NOVI_ALLOWED_HOSTS:-}
       NOVI_TRUSTED_PROXIES: ${NOVI_TRUSTED_PROXIES:-}
+      # A proxy that signs people in and names them in a header, if there is
+      # one: its own addresses and nothing else.
+      NOVI_SIGN_IN_PROXIES: ${NOVI_SIGN_IN_PROXIES:-}
       NOVI_LOG_LEVEL: ${NOVI_LOG_LEVEL:-info}
       # The folder of the volume below, which the backup in docs/running.md
       # reads: the container's own, so deploy/.env does not move it.

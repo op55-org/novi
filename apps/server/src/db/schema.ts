@@ -1612,6 +1612,8 @@ const uploadPlan = z.strictObject({
   version: z.literal(1),
   choices: fileChoicesSchema,
   reading: fileReadingSchema.optional(),
+  /** Destination order when the file's own positions differ. */
+  columnOrder: z.array(z.string().max(255)).min(1).max(2000).optional(),
   rowsRead: z.int().nonnegative().optional(),
   token: z.uuid().optional(),
   groups: z.array(z.string()).optional(),
@@ -1669,6 +1671,12 @@ export const subscriptions = pgTable(
     revision: integer("revision").notNull().default(1),
     spec: document(subscriptionSpec, "subscription")("spec").notNull(),
     zone: text("zone").notNull(),
+    /**
+     * Every time promised up to here was sent or recorded, and none up to
+     * here is sent again. It never moves back, whatever the calendar does.
+     */
+    settledAt: at("settled_at").notNull(),
+    /** The first time after `settledAt` by the row's schedule and zone. */
     nextAt: at("next_at").notNull(),
     paused: boolean("paused").notNull().default(false),
     failures: integer("failures").notNull().default(0),
@@ -1719,6 +1727,12 @@ export const deliveries = pgTable(
     id: uuid("id").primaryKey(),
     jobId: uuid("job_id").notNull(),
     subscriptionId: uuid("subscription_id").notNull(),
+    /**
+     * What the sender saw. Final beside `finishedAt`. Before that, `failed`
+     * says the copy was not taken and `unknown` that the answer never came,
+     * and either gives leave for one more handoff. An open receipt that says
+     * nothing may be of a copy the channel accepted.
+     */
     outcome: text("outcome").$type<"sent" | "failed" | "unknown">(),
     userId: uuid("user_id")
       .notNull()

@@ -91,7 +91,7 @@ export function binaryText(byteLength: number): string {
 }
 
 /** Whether `value` is one not taken in (`OversizeValue`). */
-const isOversize = (value: DriverValue): boolean =>
+export const isOversize = (value: DriverValue): boolean =>
   value !== null && typeof value === "object" && "oversize" in value;
 
 /**

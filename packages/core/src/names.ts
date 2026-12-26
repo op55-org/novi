@@ -141,3 +141,28 @@ export function withoutHiddenCharacters(text: string): string {
 export function withHiddenCharactersAs(text: string, by: string): string {
   return replaceHidden(text, () => by);
 }
+
+/** Line breaks and tabs, and the letters and marks that are drawn as a blank. */
+const DRAWN_BLANK = /[\t\n\v\f\r\u0085\u2800\u3164\uFFA0]/g;
+
+/** Characters of which nothing is drawn: joiners, variation selectors, soft hyphens, marks of direction. */
+const DRAWN_NOT = /[\p{Cc}\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB]/gu;
+
+/** Words of plain characters with one space between them, which look as they are written. */
+const PLAIN = /^[!-~]+(?: [!-~]+)*$/;
+
+/**
+ * `name` as it looks to whoever reads it: what is not drawn is left out, every blank is one
+ * space and none stands at an end, and a character that is another in a different form is that
+ * other. Two names a reader cannot tell apart give the same text here; compare names by it
+ * wherever a person must know which one is meant, and show the name itself as it is written.
+ */
+export function asItLooks(name: string): string {
+  if (PLAIN.test(name)) return name;
+  return name
+    .replace(DRAWN_BLANK, " ")
+    .replace(DRAWN_NOT, "")
+    .normalize("NFKC")
+    .replace(/\s+/g, " ")
+    .trim();
+}
