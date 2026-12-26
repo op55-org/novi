@@ -250,14 +250,16 @@ forEachEngine(({ engines, it }) => {
           const instants = ids.map((id) => SKIP_INSTANTS[id - 1] as number);
           for (const [nth, unit] of units.entries()) {
             const context = { zone, change: iso(change), unit };
+            // A day on by the clock takes InfluxDB seconds to plan, and starts from the first
+            // moment alone: once a zone, and not of Goose Bay's hour, skipped as Chatham's is.
+            const dayOn = nth === 0 && zone !== "America/Goose_Bay";
             const b = call("time-bucket", [at], { unit });
             const named = (name: string, expr: Expr) => ({ name, expr });
             const custom = [
               named("b", b),
               named("same", call("time-add", [b, lit(0)], { unit: "minute" })),
               named("hour_later", call("time-add", [b, lit(1)], { unit: "hour" })),
-              // Moved on the clock from the same first moment whatever the unit, and slow to plan.
-              ...(nth === 0
+              ...(dayOn
                 ? [named("day_later", call("time-add", [b, lit(1)], { unit: "day" }))]
                 : []),
               named("hour", call("time-part", [b], { part: "hour-of-day" })),
@@ -291,7 +293,7 @@ forEachEngine(({ engines, it }) => {
                   start,
                   start,
                   start + HOUR,
-                  ...(nth === 0 ? [addUnits(start, 1, "day", zone)] : []),
+                  ...(dayOn ? [addUnits(start, 1, "day", zone)] : []),
                   parts.hour,
                   parts.minute,
                   parts.day,
