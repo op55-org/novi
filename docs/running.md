@@ -1116,8 +1116,8 @@ errors each refusal names. Only a run on an account shows:
 - that asking for a job by a name it has already is refused as `duplicate`
   within the job's location, with the location in the refusal's words;
 - that `getQueryResults` answers at once with a `timeoutMs` of 0, names the
-  job and the columns before the rows (Novi reads a page that does not twice),
-  and that every timestamp arrives as whole microseconds, those within a record or a
+  job and the columns of each page before its rows (Novi refuses one that does
+  not), and that every timestamp arrives as whole microseconds, those within a record or a
   list too;
 - the words of errors Novi reads: a required partition filter, a number past
   its range, and a place in the statement;

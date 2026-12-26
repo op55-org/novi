@@ -119,21 +119,7 @@ export class PageReader {
    * `NO_ROOM` for one the room could not take, after which nothing more is
    * read. An answer cut short rejects, and so does a refused room.
    */
-  row(limit: number): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
-    return this.#nextRow(limit, true);
-  }
-
-  /** Reads to the answer's end and keeps none of its rows, whatever their size. */
-  async skip(): Promise<void> {
-    while ((await this.#nextRow(Number.POSITIVE_INFINITY, false)) !== null) {
-      // Passed over.
-    }
-  }
-
-  async #nextRow(
-    limit: number,
-    keep: boolean,
-  ): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
+  async row(limit: number): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
     while (this.#mode === "rows") {
       const piece = this.#piece;
       if (piece === null || this.#offset >= piece.length) {
@@ -168,12 +154,6 @@ export class PageReader {
       }
       const start = this.#offset;
       const end = this.#endOfRow(piece);
-      if (!keep) {
-        this.#offset = end ?? piece.length;
-        if (end === undefined) continue;
-        this.#inRow = false;
-        return "";
-      }
       const part = piece.subarray(start, end ?? piece.length);
       if (this.#held + part.length > limit) return this.#stop(TOO_LONG);
       if (end === undefined) {

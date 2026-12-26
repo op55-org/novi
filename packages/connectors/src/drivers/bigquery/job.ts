@@ -276,7 +276,13 @@ export class JobRun {
     this.#page = page;
     await page.open();
     const around = answerOf(page.envelope());
-    if (page.inRows) return { around, page };
+    if (page.inRows) {
+      // Whose they are, and what their columns are, is held to the run's before one is given on.
+      if (around.jobReference === undefined || around.schema === undefined) {
+        throw new UnreadableAnswer("The answer has rows before it says whose they are.");
+      }
+      return { around, page };
+    }
     this.#page = null;
     if (flagOf(around.jobComplete) === false) {
       this.#hold(around.jobReference);

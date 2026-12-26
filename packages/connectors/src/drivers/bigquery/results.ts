@@ -14,33 +14,12 @@ const endedEarly = (): NoviError =>
   );
 
 /**
- * Reads past the rows of a page that begin before it says whose they are and
- * what their columns are, and keeps none of them; what is around them, for
- * the page to be asked for again once that was checked, or null for a page
- * that says so first, as BigQuery's do.
- */
-async function passOver(job: JobRun, { around, page }: Opened): Promise<JsonObject | null> {
-  if (page === null || (around.jobReference !== undefined && around.schema !== undefined)) {
-    return null;
-  }
-  await page.skip();
-  job.passed();
-  return answerOf(page.envelope());
-}
-
-/** Where a page begins: `from` is its token, undefined for the first; `known` once an answer for it was checked whole. */
-interface Place {
-  from: string | undefined;
-  known: boolean;
-}
-
-/**
  * The rows of a job that has ended, page after page (`jobs.getQueryResults`).
  * What every page says of the whole result (the job, the columns, how many
- * rows there are) is the same on each, and no row is read before an answer
- * for its page said the first two; a page that disagrees, a token given
- * twice, and more or fewer rows than were said fail the run, so what is
- * handed over is one job's result and all of it.
+ * rows there are) is the same on each, and no row is read before its own
+ * answer said the first two (`JobRun.page`); a page that disagrees, a token
+ * given twice, and more or fewer rows than were said fail the run, so what
+ * is handed over is one job's result and all of it.
  */
 export class ResultPages {
   readonly #job: JobRun;
@@ -52,8 +31,8 @@ export class ResultPages {
   readonly #tokens = new PageTokens();
   /** The page whose rows are being read. */
   #page: PageReader | null = null;
-  /** Where the next page begins; null past the last. */
-  #next: Place | null = null;
+  /** The token of the next page; null past the last. */
+  #next: string | null = null;
   #read = 0;
 
   /** Waits for `job` to end, and opens its first page, asked for as `query` says. */
@@ -63,22 +42,15 @@ export class ResultPages {
     room: RunRoom,
   ): Promise<ResultPages> {
     const opened = await job.results(query, room);
-    const passed = await passOver(job, opened);
-    const whole = passed !== null || opened.page === null;
-    const pages = new ResultPages(job, passed ?? opened.around, whole);
-    if (passed === null) {
-      pages.#take(opened);
-    } else {
-      pages.#check(passed, true);
-      pages.#next = { from: undefined, known: true };
-    }
+    const pages = new ResultPages(job, opened);
+    pages.#take(opened);
     return pages;
   }
 
-  private constructor(job: JobRun, around: JsonObject, whole: boolean) {
+  private constructor(job: JobRun, { around, page }: Opened) {
     this.#job = job;
     // Whose it is comes before anything else it says.
-    job.check(around, whole);
+    job.check(around, page === null);
     this.fields = readFields(around.schema);
     if (this.fields.length === 0) throw new UnreadableAnswer("The result has no columns.");
     this.#shape = JSON.stringify(this.fields);
@@ -111,21 +83,11 @@ export class ResultPages {
 
   /** Opens the next page, which there is, asked for as `query` says. */
   async next(query: Record<string, string>, room: RunRoom): Promise<void> {
-    const { from, known } = this.#next ?? { from: undefined, known: true };
-    const asked = from === undefined ? query : { ...query, pageToken: from };
-    let opened = await this.#open(asked, room);
-    const passed = known ? null : await passOver(this.#job, opened);
-    if (passed !== null) {
-      this.#check(passed, true);
-      opened = await this.#open(asked, room);
-    }
-    this.#take(opened);
-  }
-
-  async #open(query: Record<string, string>, room: RunRoom): Promise<Opened> {
-    const opened = await this.#job.page(query, room);
+    const pageToken = this.#next;
+    const asked = pageToken === null ? query : { ...query, pageToken };
+    const opened = await this.#job.page(asked, room);
     if (opened === null) throw new UnreadableAnswer("A job that had ended runs again.");
-    return opened;
+    this.#take(opened);
   }
 
   /** Has the rows of a page that was opened read next. */
@@ -176,6 +138,6 @@ export class ResultPages {
   /** Notes where the page after one that was read whole begins. */
   #passed(around: JsonObject): void {
     const token = textOf(around.pageToken);
-    this.#next = token === undefined ? null : { from: this.#tokens.take(token), known: false };
+    this.#next = token === undefined ? null : this.#tokens.take(token);
   }
 }

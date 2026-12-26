@@ -1051,17 +1051,14 @@ describe("a statement's rows", () => {
     }
   });
 
-  it("are the same where they come before what describes them", async () => {
+  it("are refused where they come before whose they are, however few, and asked for once", async () => {
     service.rowsFirst = true;
     const connection = await connect();
-    service.answers("SELECT n", numbers(1500));
-    service.answers("SELECT later", { ...numbers(1500), runsFor: 100 });
-    for (const text of ["SELECT n", "SELECT later"]) {
-      const { rows, end } = await read(connection, text);
-      expect(rows).toHaveLength(1500);
-      expect(rows[0]).toEqual(["1"]);
-      expect(end).toEqual({ complete: true });
-    }
+    service.answers("SELECT n", numbers(3));
+    expect(await failure(read(connection, "SELECT n"))).toMatchObject({
+      code: "datasource-unavailable",
+    });
+    expect(service.seen.filter(isPage)).toHaveLength(1);
   });
 
   it("are not taken for all of them where some are missing", async () => {
@@ -1325,28 +1322,20 @@ describe("every page of a result", () => {
         body.rows = [{ f: [{ v: "1.5" }] }, ...(body.rows as JsonObject[]).slice(1)];
       },
     };
-    for (const rowsFirst of [false, true]) {
-      service.rowsFirst = rowsFirst;
-      // Each is passed over for what comes after its rows, and then asked for again.
-      const pages = rowsFirst ? 6 : 3;
-      for (const [name, change] of Object.entries(changes)) {
-        for (let page = 0; page < pages; page++) {
-          // Its rows are not read then.
-          if (rowsFirst && page % 2 === 0 && /too few|cell of another type/.test(name)) continue;
-          const outcome = await changed(page, change);
-          expect({ rowsFirst, name, page, outcome }).toEqual({
-            rowsFirst,
-            name,
-            page,
-            outcome: expect.stringMatching(refused),
-          });
-        }
+    for (const [name, change] of Object.entries(changes)) {
+      for (const page of [0, 1, 2]) {
+        const outcome = await changed(page, change);
+        expect({ name, page, outcome }).toEqual({
+          name,
+          page,
+          outcome: expect.stringMatching(refused),
+        });
       }
-      const warned = (body: JsonObject) => {
-        body.errors = [{ reason: "invalid", message: "A warning, and rows all the same." }];
-      };
-      expect(await changed(0, warned)).toEqual({ rows: 2500, end: { complete: true } });
     }
+    const warned = (body: JsonObject) => {
+      body.errors = [{ reason: "invalid", message: "A warning, and rows all the same." }];
+    };
+    expect(await changed(0, warned)).toEqual({ rows: 2500, end: { complete: true } });
     // Whatever a page called its job, no other is asked to stop.
     const own = new Set(service.jobs);
     for (const { path, query } of service.seen.filter(isCancel)) {
@@ -1356,7 +1345,7 @@ describe("every page of a result", () => {
     }
   }, 120_000);
 
-  it("gives no row before an answer for it said whose it is, and under which columns", async () => {
+  it("gives no row before its own answer said whose it is, and under which columns", async () => {
     const connection = await connect({ location: "EU" });
     // Pages of more rows than are handed over at once, so that none waits for its page's end.
     service.rowsPerPage = 4000;
@@ -1367,9 +1356,11 @@ describe("every page of a result", () => {
         body.schema = { fields: [{ name: "changed", type: "INTEGER" }] };
       },
     };
-    // What says so comes before the rows, or after them: whichever of the two is wrong.
+    // What says so comes before the rows, or after them: whichever of the two is wrong, or neither.
     for (const early of [["schema", "jobReference"], ["schema"], ["jobReference"], []]) {
-      for (const [name, change] of Object.entries(others)) {
+      const late = early.length < 2 ? { nothing: () => undefined } : {};
+      for (const [name, change] of Object.entries({ ...others, ...late })) {
+        service.seen.length = 0;
         service.next((seen) => isPage(seen) && seen.query.pageToken !== undefined, {
           rewrite: (text) => {
             const body = JSON.parse(text) as JsonObject;
@@ -1394,6 +1385,8 @@ describe("every page of a result", () => {
           code: "datasource-unavailable",
           rows: 4000,
         });
+        // An answer that is refused is not asked for again.
+        expect(service.seen.filter(isPage)).toHaveLength(2);
       }
     }
   });
@@ -2566,27 +2559,6 @@ describe("a run's room", () => {
     // A batch and the row that passes it, of the thirty megabytes there are.
     expect(room.peak).toBeLessThan(6 * 2 ** 20);
     expect(room.overdrawn).toBe(0);
-  });
-
-  it("holds nothing of rows that come before what describes them", async () => {
-    const connection = await connect();
-    service.rowsFirst = true;
-    service.answers("SELECT wide", {
-      schema: [{ name: "t", type: "STRING" }],
-      rows: [["x".repeat(4_000_000)], ["never"]],
-    });
-    const room = new RecordingRoom(64 * 1024);
-    const { rows, end } = await read(connection, "SELECT wide", {
-      room,
-      maxBytes: 1024,
-      maxRowBytes: 1024,
-    });
-    // Passed over, asked for again, and then cut as any row past the run's limit is.
-    expect(rows).toEqual([]);
-    expect(end).toEqual({ complete: false, cut: "bytes" });
-    expect(service.seen.filter(isPage)).toHaveLength(2);
-    expect(room.peak).toBeLessThan(150_000);
-    expect(room.taken).toBe(0);
   });
 
   it("drops a row it cannot take, saying how large it was", async () => {
