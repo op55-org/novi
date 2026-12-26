@@ -80,7 +80,7 @@ const functions = createFunctions([
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld({ functions });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 const count = (text: string, ...params: string[]) =>

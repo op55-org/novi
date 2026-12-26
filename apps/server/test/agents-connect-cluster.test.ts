@@ -95,7 +95,7 @@ describe(`${SERVERS} servers on ${CLUSTER_DATABASE}`, () => {
   beforeAll(async () => {
     cluster = await started(CLUSTER_DATABASE, SERVERS);
     await turnOnAgents(cluster.client(0, "admin"));
-  }, 120_000);
+  });
   afterAll(async () => {
     await cluster?.stop();
   });
@@ -402,7 +402,7 @@ describe("two servers on PGlite, one held in the middle", () => {
   beforeAll(async () => {
     cluster = await started("pglite", 2);
     await turnOnAgents(cluster.client(0, "admin"));
-  }, 120_000);
+  });
   afterAll(async () => {
     await cluster?.stop();
   });

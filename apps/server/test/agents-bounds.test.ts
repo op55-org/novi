@@ -129,7 +129,7 @@ beforeAll(async () => {
   await turnOnAgents(admin, { results: "rows", rowsPerCall: ROWS_PER_CALL });
   const token = await makeToken(admin, ["content:read", "data:read"]);
   agent = await connect(world.server, token.secret);
-}, 60_000);
+});
 afterAll(async () => {
   await agent?.close();
   await world?.stop();

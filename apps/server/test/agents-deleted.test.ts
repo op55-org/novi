@@ -34,7 +34,7 @@ const open: Client[] = [];
 beforeAll(async () => {
   world = await buildWorld();
   await turnOnAgents(world.admin, { results: "rows" });
-}, 60_000);
+});
 afterAll(async () => {
   for (const client of open) await client.close().catch(() => undefined);
   await world?.server.stop();

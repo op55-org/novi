@@ -130,7 +130,7 @@ it("uses each synced column's own grouping, including after a change of collatio
   } finally {
     await world.stop();
   }
-}, 60000);
+});
 
 it("recognizes SQLite's stored separator immediately before COLLATE", async () => {
   const world = await buildCombinedWorld({
@@ -155,7 +155,7 @@ it("recognizes SQLite's stored separator immediately before COLLATE", async () =
   } finally {
     await world.stop();
   }
-}, 60000);
+});
 
 it.runIf(hasPostgres)(
   "keeps deterministic PostgreSQL codes and stops an ICU grouping at sync",
@@ -183,5 +183,4 @@ it.runIf(hasPostgres)(
       await database.drop();
     }
   },
-  60000,
 );

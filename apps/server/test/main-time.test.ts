@@ -81,7 +81,7 @@ beforeAll(async () => {
   world = await buildWorld();
   shop = world.server.fake.tables;
   await turnOnAgents(world.admin, { results: "rows" });
-}, 60_000);
+});
 afterAll(async () => {
   await world?.server.stop();
 });

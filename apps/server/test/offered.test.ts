@@ -229,5 +229,5 @@ describe("a build that takes a name of Novi's", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  }, 60_000);
+  });
 });

@@ -130,7 +130,7 @@ describe(`a new thing's draft, saved by its person and published by its agent, o
       })
     ).id;
     limited = await connect(server, (await makeToken(ana, ALL, { collectionIds: [team] })).secret);
-  }, 180_000);
+  });
 
   afterAll(async () => {
     await agent?.close();
