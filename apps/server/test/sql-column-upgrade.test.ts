@@ -1,12 +1,13 @@
 import { datasourceRoutes, questionRoutes, ROOT_COLLECTION_ID } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
+import { type DatabaseHandle, OLDER_SERVER_MESSAGE } from "../src/db/database.ts";
 import { questions } from "../src/db/schema.ts";
 import { freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { createTestServer } from "./support/server.ts";
 
-// The write fence captures its release at open. Model a binary whose
-// migration journal ends just before the column reservation document.
+// The journal a server reads is what its release ships: `prior` is one that ends just before the
+// column reservation document.
 const release = vi.hoisted(() => ({ prior: false }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -34,6 +35,7 @@ it.skipIf(!hasPostgres)(
   async () => {
     const db = await freshDatabase();
     const server = await createTestServer({ database: await db.open() });
+    let old: DatabaseHandle | undefined;
     try {
       const admin = await server.setupAdmin();
       const source = await admin.ok(datasourceRoutes.create, {
@@ -63,8 +65,11 @@ it.skipIf(!hasPostgres)(
         .update(questions)
         .set({ resultColumns: stored })
         .where(eq(questions.id, id));
+      // The server's modules once more: each server reads the journal of its release once.
       release.prior = true;
-      const old = await db.open();
+      vi.resetModules();
+      const { openPostgresDatabase } = await import("../src/db/database.ts");
+      old = await openPostgresDatabase(db.url, { name: "prior-release" });
       await expect
         .soft(old.migrate())
         .rejects.toThrow(/database was upgraded.*newest database schema/i);
@@ -77,7 +82,7 @@ it.skipIf(!hasPostgres)(
         )
         .rejects.toMatchObject({
           code: "unavailable",
-          message: expect.stringContaining("older than its database"),
+          message: OLDER_SERVER_MESSAGE,
         });
       const [row] = await server.services.db
         .select({ columns: questions.resultColumns })
@@ -86,6 +91,7 @@ it.skipIf(!hasPostgres)(
       expect(row?.columns).toEqual(stored);
     } finally {
       release.prior = false;
+      await old?.close();
       await server.stop();
       await db.drop();
     }

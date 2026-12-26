@@ -206,8 +206,17 @@ const TABLES: Readonly<Record<string, Declared>> = {
   ),
   // Lives for minutes; where to go afterwards is a path in the app.
   sign_in_transactions: hiding(
-    { state_hash: TOKEN, verifier: TOKEN, binding_hash: TOKEN },
-    nothing("state_hash nonce verifier return_to binding_hash"),
+    {
+      state_hash: TOKEN,
+      verifier: TOKEN,
+      binding_hash: TOKEN,
+      answer: "what a provider said of the administrator trying it: gone with them, or in minutes",
+    },
+    nothing("state_hash nonce verifier return_to binding_hash answer"),
+  ),
+  sign_in_answers: hiding(
+    { answer_hash: "the ID a provider gave one answer of its own" },
+    nothing("answer_hash"),
   ),
   source_shares: readable(),
   stored_result_chunks: hiding({ data: "rows a question read" }, { data: OF_CONTENT }),

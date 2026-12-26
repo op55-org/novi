@@ -158,13 +158,14 @@ it.each<[string, Partial<Parameter>, string]>([
 });
 
 it.each([
-  ["number", "1x"],
-  ["boolean", "sometimes"],
-  ["date", "2026-02-31"],
-  ["date-range", "today~tomorrow"],
-  ["date-range", "last-0-day"],
-  ["text", " "],
-] as const)("refuses an unreadable %s choice at save and names it", async (type, value) => {
+  ["number", "1x", "“1x”"],
+  ["boolean", "sometimes", "“sometimes”"],
+  ["date", "2026-02-31", "“2026-02-31”"],
+  ["date-range", "today~tomorrow", "“today~tomorrow”"],
+  ["date-range", "last-0-day", "“last-0-day”"],
+  // Blanks alone are no value of a text filter's, and would show as nothing in quotes.
+  ["text", " ", "A choice of Filter has no value"],
+] as const)("refuses an unreadable %s choice at save and names it", async (type, value, said) => {
   const filter: Parameter = {
     name: "Filter",
     id: "filter",
@@ -195,7 +196,7 @@ it.each([
             issues: [
               {
                 path: "body.parameters.0.values.options.0.value",
-                message: expect.stringContaining(`“${value}”`),
+                message: expect.stringContaining(said),
               },
             ],
           },

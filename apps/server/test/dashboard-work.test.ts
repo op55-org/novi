@@ -160,7 +160,9 @@ describe("what a dashboard asks of the application database", () => {
     expect(rows.toSorted((a, b) => a - b)).toEqual(
       Array.from({ length: CARDS }, (_, index) => Math.min(index + 1, 4)),
     );
-    expect(ran.byTable.questions?.statements).toBe(1);
+    // Beside the record of each card's run, which looks its question up as it is written.
+    const reads = ran.queries.filter(({ text }) => /^select .* from "questions"/s.test(text));
+    expect(reads).toHaveLength(1);
     expect(ran.byTable.tables?.statements).toBe(1);
   });
 
