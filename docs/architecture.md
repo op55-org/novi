@@ -3910,7 +3910,9 @@ is what was on screen.
   reads; `value`, the next row past what one may hold), or `failed` with
   its error code, each with the rows the file holds (for one that failed,
   the rows written before it stopped, of which its reader may have
-  fewer). It is recorded with the run before the file ends or breaks, so
+  fewer). It is recorded with the run before the file ends or breaks (the
+  file waits for that row at most 10 seconds, and never for what
+  extensions do at `afterRecord`), so
   whoever has read to there gets the answer at once, from any server, for
   as long as runs' records are kept. Until then, and for a download of anyone
   else's, an administrator asking included, the answer is `not-found` in

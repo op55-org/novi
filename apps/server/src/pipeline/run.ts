@@ -803,7 +803,8 @@ export interface OpenDownload {
    * when a limit ended its file before its answer's last row. Gives back
    * what it holds (`release`, and a combined answer's memory, held until
    * then, while its file is read) and records the run with the rows
-   * written. Settles once that is recorded, or could not be.
+   * written. Settles once that is recorded, or could not be: before what
+   * follows a record, extensions' work included.
    */
   finish(rows: number, error?: unknown, cut?: DownloadCut | null): Promise<void>;
 }
@@ -969,7 +970,9 @@ export async function openDownload(
         if (error !== undefined) context.error = await publicError(context, error);
         giveBack();
         letGo();
-        await record(context);
+        // Its file waits for the row that says how it ended, and for nothing after it: what
+        // extensions do then (`afterRecord`) may take its time, and holds nobody's file.
+        await new Promise<void>((resolve) => void record(context, resolve).then(resolve));
       },
     };
   } catch (error) {
@@ -3150,8 +3153,11 @@ function nativeColumns(
  * whose read is its inputs' together; each input that started has a
  * `query_execution_inputs` row with its own numbers. An input is recorded
  * only so, with its question.
+ *
+ * `written` is called once the run's own row is written, or could not be:
+ * before anything that follows it, extensions' work included.
  */
-async function record(context: RunContext): Promise<void> {
+async function record(context: RunContext, written?: () => void): Promise<void> {
   if (context.input !== null) return;
   const { services, subject } = context.env;
   // What the engine read for this run; a run answered by the cache or by
@@ -3179,6 +3185,7 @@ async function record(context: RunContext): Promise<void> {
       ...readTotals(read),
       ...invocationRecord(subject.type === "user" ? subject.invocation : null),
     });
+    written?.();
     if (context.inputs !== null && context.inputs.length > 0) {
       await services.db.insert(queryExecutionInputs).values(
         context.inputs.map((input) => ({
@@ -3219,6 +3226,8 @@ async function record(context: RunContext): Promise<void> {
   } catch (error) {
     services.logger.warn("Recording a query run failed.", { runId: context.runId, error });
   }
+  // The row could not be written: nothing is left to wait for.
+  written?.();
   // The run's answer is decided: a hook failing here is logged, and fails nothing.
   try {
     await runHooks(context, "afterRecord");
