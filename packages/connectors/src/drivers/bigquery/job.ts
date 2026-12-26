@@ -12,12 +12,12 @@ import {
   textOf,
   UnreadableAnswer,
 } from "./json.ts";
+import { atMost, pause } from "./pause.ts";
 import {
   isRefusal,
   type Lane,
   mayPass,
   pathOf,
-  pause,
   type Rest,
   startedNothing,
   TRIES,
@@ -321,7 +321,7 @@ export class JobRun {
   /** Waits, not for long, until what the job read was reported; not at all once the run was stopped. */
   async told(): Promise<void> {
     if (this.signal.aborted) return;
-    await Promise.race([this.#tell(), pause(TOTALS_MS, this.signal)]);
+    await atMost(TOTALS_MS, this.#tell(), this.signal);
   }
 
   /** Asks what the job read, once, and reports it, where someone counts it; or whether a job that failed has ended. */

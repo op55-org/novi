@@ -44,7 +44,8 @@ import { type FailureContext, ServiceError, sourceFailure, statementFailure } fr
 import { API_HOST, isApiHost } from "./hosts.ts";
 import { isLocation, JobRun, jobReference } from "./job.ts";
 import { type JsonObject, objectOf, UnreadableAnswer } from "./json.ts";
-import { closedError, type Lane, pathOf, pause, Rest } from "./rest.ts";
+import { atMost } from "./pause.ts";
+import { closedError, type Lane, pathOf, Rest } from "./rest.ts";
 import { ResultPages } from "./results.ts";
 import { type Dataset, datasetOf, schemaName } from "./tables.ts";
 import { baseTypeOf, type Field, queryParameters, readFields, readRow } from "./types.ts";
@@ -679,7 +680,7 @@ class BigqueryConnection implements Connection {
     this.#closed = true;
     this.#slots.close();
     for (const job of [...this.#jobs]) job.stop();
-    await Promise.race([Promise.allSettled([...this.#tasks]), pause(CLOSE_MS)]);
+    await atMost(CLOSE_MS, Promise.allSettled([...this.#tasks]));
     this.#rest.close();
   }
 }
