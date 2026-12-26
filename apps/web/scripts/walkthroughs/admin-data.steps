@@ -26,7 +26,7 @@
   |expect=text=2 tables|shot=synced
 # Its results are kept for an hour and it runs four queries at once; both are there when read again.
   |click=role=button[name="Advanced options"]|click=role=combobox[name=/^Keep results/]
-  |expect=role=option[name="Off"]|shot=keep-results|click=role=option[name="1 hour"]
+  |expect=role=option[name="Off"]|crop=keep-results::role=listbox|click=role=option[name="1 hour"]
   |fill=role=textbox[name="Queries at once"]::4|click=role=button[name="Save changes"]|expect=text=Saved
   |goto=/admin/datasources|click=role=link[name="Shop" s]|click=role=button[name="Advanced options"]
   |expect-value=role=textbox[name="Queries at once"]::4|expect=role=combobox[name=/^Keep results/] >> text=1 hour

@@ -298,8 +298,10 @@ function everyAddress() {
     });
     assert.equal(started.status, 1, `Novi started with ${listed} listed.`);
     const said = `NOVI_SIGN_IN_PROXIES: "${listed}" is too many machines: each could sign in as anyone.`;
-    assert.ok(started.stderr.includes(said), started.stderr);
-    console.log(started.stderr.trim());
+    // A line of its log, as whatever else it says.
+    const { msg } = JSON.parse(started.stdout.trim().split("\n").at(-1));
+    assert.ok(msg.includes(said), msg);
+    console.log(msg);
   }
 }
 

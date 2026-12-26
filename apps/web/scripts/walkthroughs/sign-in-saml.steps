@@ -27,7 +27,7 @@
 # word for whether an address is verified.
   click=role=radio[name="Anyone Acme SAML signs in"]
   click=role=switch[name=/People who have an account here sign in to it/]
-  click=role=switch[name=/Addresses at these domains are Acme SAML's own/]
+  click=role=switch[name=/Addresses at these domains are Acme SAML.s own/]
   fill=role=textbox[name="Domains"]::example.com
   press=Enter
   click=role=button[name="Save changes"]
