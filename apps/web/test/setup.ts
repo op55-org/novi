@@ -22,12 +22,14 @@ if (typeof internals === "object" && internals !== null) {
 
 // The SQL and formula editors' library puts its style sheet in the page for good, and the tests'
 // DOM then tries each of its rules on every element a test looks for by its role or name. No test
-// asks how an editor looks, so the sheet is taken out as it comes.
-new MutationObserver((changes) => {
-  for (const node of changes.flatMap((change) => [...change.addedNodes])) {
-    if (node instanceof HTMLStyleElement && node.textContent?.includes(".cm-")) node.remove();
-  }
-}).observe(document.head, { childList: true });
+// asks how an editor looks, so the sheet is taken out as it comes. (A test of what is built has no page.)
+if (typeof document !== "undefined") {
+  new MutationObserver((changes) => {
+    for (const node of changes.flatMap((change) => [...change.addedNodes])) {
+      if (node instanceof HTMLStyleElement && node.textContent?.includes(".cm-")) node.remove();
+    }
+  }).observe(document.head, { childList: true });
+}
 
 afterEach(() => {
   cleanup();
