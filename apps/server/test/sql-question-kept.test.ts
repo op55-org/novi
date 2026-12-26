@@ -1101,15 +1101,22 @@ describe("a chart", () => {
       });
 
       it("is shown to a visitor where the review saw it first", async () => {
-        shows("1 AS rid");
-        const id = await save(query());
+        // Names the question lost once are given keys, a published column's too.
+        const id = await save(world.native("SELECT 300 AS amount, 5 AS sales"));
         await run(id);
-        shows("1 AS rid, 2 AS units");
-        await edit(id, query(), number((await draftOver(id, query()))[1]));
+        await edit(id, world.native("SELECT 1 AS rid"));
+        await run(id);
+        shows("1 AS rid");
+        const parts = world.native(
+          "SELECT 20 AS amount, * FROM daily_parts [[WHERE {{other}} = 300]]",
+          tags.slice(0, 1),
+        );
+        await edit(id, parts);
+        await run(id);
+        shows("1 AS rid, 2 AS sales");
         const visit = await visitor(id);
         const before = await visit();
-        expect(before).toHaveLength(1);
-        expect(Object.values(before[0] ?? {})).toEqual([20, 10, 1, 2]);
+        expect(before.map((row: object) => Object.values(row))).toEqual([[20, 1, 2]]);
         await run(id);
         expect(await visit()).toEqual(before);
       });
