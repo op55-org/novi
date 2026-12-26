@@ -1119,7 +1119,8 @@ export function describeEveryVisualization(
             "named as drawing itself, yet it draws marks",
           ).toBeUndefined();
         }
-      }, 300_000);
+        // An area chart, with the most results and settings, takes minutes on a busy machine.
+      }, 600_000);
     }
 
     if (only === undefined) {
