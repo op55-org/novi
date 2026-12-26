@@ -247,8 +247,13 @@ describe("a form with an entry that is no number", () => {
 
 describe("a question's row limit", () => {
   const start = () => setLimit(ordersQuery(), 0, 25).query;
+  // A limit has a number, or is taken out of the question.
+  const needed = WHOLE.map(
+    (entry): Entry =>
+      entry.stands === null ? { ...entry, stands: "before", says: "A number is needed." } : entry,
+  );
 
-  it.each(WHOLE)("$typed", async (entry) => {
+  it.each(needed)("$typed", async (entry) => {
     const user = userEvent.setup();
     const view = renderSentence(start());
     const popover = await openLimit(user);

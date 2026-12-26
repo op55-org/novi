@@ -493,6 +493,10 @@ in; the next closes it. What Enter finished is where the next edit begins.
 A field whose page saves each value gives it once it is finished, never a
 number on the way to it.
 
+Where a number is needed, as in the previous 30 days, a field left empty
+is such an entry too, and says "A number is needed." Where nothing means
+something, as an automatic number of decimals, it is a value.
+
 A refusal withdraws the table’s fields and any list offering it, including
 recent choices, until the server answers again. A result kept on screen
 from before the refusal is out of date and cannot be used.
