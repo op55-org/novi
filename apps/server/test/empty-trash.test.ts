@@ -10,16 +10,18 @@ import {
   settingsRoutes,
 } from "@novi/core";
 import { eq, inArray, sql } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { deleteOutlived } from "../src/content/deletion.ts";
 import { type Database, rowsOf } from "../src/db/database.ts";
 import { auditEvents, collections, dashboards, questions, settings } from "../src/db/schema.ts";
 import { emptyTrash } from "../src/jobs/trash.ts";
-import { CLUSTER_DATABASES, type Cluster, ON_POSTGRES, startCluster } from "./support/cluster.ts";
+import { CLUSTER_DATABASE, startCluster } from "./support/cluster.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
 import { deleteForGood, type Kind, restore, showOn, takeOff, trash } from "./support/deletions.ts";
+import { hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 import type { TestClient } from "./support/server.ts";
 import { whereWritten } from "./support/stored-ids.ts";
+import { waitFor } from "./support/waiting.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -336,18 +338,10 @@ describe("the trash emptying itself", () => {
   });
 });
 
-describe.each(CLUSTER_DATABASES)("two servers emptying the trash at once on %s", (kind) => {
-  let cluster: Cluster | null = null;
-  afterEach(async () => {
-    await cluster?.stop();
-    cluster = null;
-  });
-
-  it("delete each thing once, with one event, and none that is newer", {
-    timeout: 90_000,
-  }, async () => {
-    cluster = await startCluster({ servers: 2, statementLimit: 1, database: kind });
-    const on = cluster;
+describe("two servers emptying the trash at once", () => {
+  it("delete each thing once, with one event, and none that is newer", async () => {
+    const on = await startCluster({ servers: 2, statementLimit: 1, database: CLUSTER_DATABASE });
+    onTestFinished(() => on.stop());
     const admin = on.client(0, "admin");
     await keepFor(admin, 30);
     const now = new Date();
@@ -381,125 +375,114 @@ describe.each(CLUSTER_DATABASES)("two servers emptying the trash at once on %s",
   });
 });
 
-describe(ON_POSTGRES, () => {
-  it.skipIf(!CLUSTER_DATABASES.includes("postgres"))(
-    "once a change of how long the trash keeps things is answered, nothing more goes by the old one",
-    { timeout: 90_000 },
-    async () => {
-      const on = await startCluster({ servers: 1, statementLimit: 1, database: "postgres" });
-      try {
-        const admin = on.client(0, "admin");
-        await keepFor(admin, 30);
-        const ids: string[] = [];
-        for (let index = 0; index < 8; index++) {
-          const { id } = await admin.ok(questionRoutes.create, {
-            body: { name: `Old ${index}`, collectionId: ROOT_COLLECTION_ID, query: on.byRegion() },
-          });
-          ids.push(id);
-        }
-        await on.db.execute(sql`
+describe.skipIf(!hasPostgres)(ON_REAL_SESSIONS, () => {
+  it("once a change of how long the trash keeps things is answered, nothing more goes by the old one", async () => {
+    const on = await startCluster({ servers: 1, statementLimit: 1, database: "postgres" });
+    try {
+      const admin = on.client(0, "admin");
+      await keepFor(admin, 30);
+      const ids: string[] = [];
+      for (let index = 0; index < 8; index++) {
+        const { id } = await admin.ok(questionRoutes.create, {
+          body: { name: `Old ${index}`, collectionId: ROOT_COLLECTION_ID, query: on.byRegion() },
+        });
+        ids.push(id);
+      }
+      await on.db.execute(sql`
           update questions set archived_at = now() - make_interval(days => 31)
           where id = any(${sql.param(ids)}::uuid[])`);
-        const waiting = async () => {
-          const [row] = rowsOf(
-            await on.db.execute(sql`
+      const waiting = async () => {
+        const [row] = rowsOf(
+          await on.db.execute(sql`
               select count(*)::int as n from pg_stat_activity
               where datname = current_database() and wait_event_type = 'Lock'`),
-          );
-          return Number(row?.n ?? 0);
-        };
-        // The first deletion waits on its question's row, held here, with the days it goes by held.
-        let release = () => {};
-        const released = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        let taken = () => {};
-        const isTaken = new Promise<void>((resolve) => {
-          taken = resolve;
-        });
-        const holding = on.db.transaction(async (tx) => {
-          await tx.execute(
-            sql`select 1 from questions where id = any(${sql.param(ids)}::uuid[]) for update`,
-          );
-          taken();
-          await released;
-        });
-        await isTaken;
-        const server = on.servers[0];
-        if (!server) throw new Error("No server.");
-        const sweeping = emptyTrash(server.novi.services);
-        await vi.waitUntil(async () => (await waiting()) === 1, { timeout: 3_000, interval: 20 });
-        const saving = keepFor(admin, null);
-        await vi.waitUntil(async () => (await waiting()) === 2, { timeout: 3_000, interval: 20 });
-        release();
-        await holding;
-        await saving;
-        const answered = await left(on.db, ids);
-        const { deleted } = await sweeping;
-        expect(deleted).toBeGreaterThan(0);
-        expect(await left(on.db, ids)).toEqual(answered);
-        expect(answered).toHaveLength(ids.length - deleted);
-      } finally {
-        await on.stop();
-      }
-    },
-  );
+        );
+        return Number(row?.n ?? 0);
+      };
+      // The first deletion waits on its question's row, held here, with the days it goes by held.
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let taken = () => {};
+      const isTaken = new Promise<void>((resolve) => {
+        taken = resolve;
+      });
+      const holding = on.db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select 1 from questions where id = any(${sql.param(ids)}::uuid[]) for update`,
+        );
+        taken();
+        await released;
+      });
+      await isTaken;
+      const server = on.servers[0];
+      if (!server) throw new Error("No server.");
+      const sweeping = emptyTrash(server.novi.services);
+      await waitFor(async () => (await waiting()) === 1, "the deletion to wait");
+      const saving = keepFor(admin, null);
+      await waitFor(async () => (await waiting()) === 2, "the change to wait");
+      release();
+      await holding;
+      await saving;
+      const answered = await left(on.db, ids);
+      const { deleted } = await sweeping;
+      expect(deleted).toBeGreaterThan(0);
+      expect(await left(on.db, ids)).toEqual(answered);
+      expect(answered).toHaveLength(ids.length - deleted);
+    } finally {
+      await on.stop();
+    }
+  });
 
-  it.skipIf(!CLUSTER_DATABASES.includes("postgres"))(
-    "a server that dies in the middle of a deletion leaves it undone, and another does it",
-    { timeout: 90_000 },
-    async () => {
-      const on = await startCluster({ servers: 2, statementLimit: 1, database: "postgres" });
-      try {
-        const admin = on.client(0, "admin");
-        await keepFor(admin, 30);
-        const { id } = await admin.ok(questionRoutes.create, {
-          body: { name: "Old", collectionId: ROOT_COLLECTION_ID, query: on.byRegion() },
-        });
-        await on.db.execute(sql`
+  it("a server that dies in the middle of a deletion leaves it undone, and another does it", async () => {
+    const on = await startCluster({ servers: 2, statementLimit: 1, database: "postgres" });
+    try {
+      const admin = on.client(0, "admin");
+      await keepFor(admin, 30);
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: { name: "Old", collectionId: ROOT_COLLECTION_ID, query: on.byRegion() },
+      });
+      await on.db.execute(sql`
           update questions set archived_at = now() - make_interval(days => 31)
           where id = ${id}::uuid`);
-        // The deletion waits on the question's own row, held here, its transaction open.
-        let release = () => {};
-        const released = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        let taken = () => {};
-        const isTaken = new Promise<void>((resolve) => {
-          taken = resolve;
-        });
-        const holding = on.db.transaction(async (tx) => {
-          await tx.execute(sql`select 1 from questions where id = ${id}::uuid for update`);
-          taken();
-          await released;
-        });
-        await isTaken;
-        const first = on.servers[1];
-        if (!first) throw new Error("No server.");
-        const dying = emptyTrash(first.novi.services).catch(() => null);
-        await vi.waitUntil(
-          async () => {
-            const [row] = rowsOf(
-              await on.db.execute(sql`
+      // The deletion waits on the question's own row, held here, its transaction open.
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let taken = () => {};
+      const isTaken = new Promise<void>((resolve) => {
+        taken = resolve;
+      });
+      const holding = on.db.transaction(async (tx) => {
+        await tx.execute(sql`select 1 from questions where id = ${id}::uuid for update`);
+        taken();
+        await released;
+      });
+      await isTaken;
+      const first = on.servers[1];
+      if (!first) throw new Error("No server.");
+      const dying = emptyTrash(first.novi.services).catch(() => null);
+      await waitFor(async () => {
+        const [row] = rowsOf(
+          await on.db.execute(sql`
                 select count(*)::int as n from pg_stat_activity
                 where datname = current_database() and wait_event_type = 'Lock'`),
-            );
-            return Number(row?.n ?? 0) > 0;
-          },
-          { timeout: 10_000, interval: 50 },
         );
-        await on.kill(1);
-        release();
-        await holding;
-        await dying;
-        expect(await left(on.db, [id])).toEqual([id]);
-        const other = on.servers[0];
-        if (!other) throw new Error("No server.");
-        expect(await emptyTrash(other.novi.services)).toEqual({ deleted: 1, held: 0 });
-        expect(await left(on.db, [id])).toEqual([]);
-      } finally {
-        await on.stop();
-      }
-    },
-  );
+        return Number(row?.n ?? 0) > 0;
+      }, "the deletion to wait");
+      await on.kill(1);
+      release();
+      await holding;
+      await dying;
+      expect(await left(on.db, [id])).toEqual([id]);
+      const other = on.servers[0];
+      if (!other) throw new Error("No server.");
+      expect(await emptyTrash(other.novi.services)).toEqual({ deleted: 1, held: 0 });
+      expect(await left(on.db, [id])).toEqual([]);
+    } finally {
+      await on.stop();
+    }
+  });
 });
