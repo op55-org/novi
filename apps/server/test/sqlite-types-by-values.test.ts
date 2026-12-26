@@ -444,6 +444,30 @@ it("forgets the values of a column whose type changed, whatever a late profile s
   expect(await price()).toMatchObject({ fingerprint: { min: 7, max: 17 } });
 });
 
+it("keeps no values of a profile that a pass of the same round overtook", async () => {
+  const { services } = world.server;
+  const id = world.ids.source;
+  shop.exec("CREATE TABLE rates (price EURO); INSERT INTO rates VALUES (12), ('TBC')");
+  await syncDatasource(services, id);
+  // One table a pass: the round goes on, unfinished, while the profile reads and after it.
+  const pass = () => syncDatasource(services, id, { limits: { budgetMs: 0 } });
+  await pass();
+  let changed = false;
+  services.pipeline.hooks.add("afterExecute", async (view) => {
+    if (changed || !view.tables.some((table) => table.table === "rates")) return undefined;
+    changed = true;
+    shop.exec("UPDATE rates SET price = 17 WHERE price = 'TBC'");
+    while ((await types("rates")).price === "string") await pass();
+    return undefined;
+  });
+  await profileDatasource(services, id);
+  expect(changed).toBe(true);
+  expect((await synced(id)).status).toBe("incomplete");
+  expect(await choices("rates", "price")).toEqual([12, 17]);
+  await syncDatasource(services, id);
+  expect((await synced(id)).status).toBe("ok");
+});
+
 it("keeps no values of a profile two syncs overtook, though the type is the one it sampled", async () => {
   const { services } = world.server;
   shop.exec("CREATE TABLE terms (price EURO); INSERT INTO terms VALUES (12), ('TBC')");
