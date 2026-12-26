@@ -48,7 +48,7 @@ import {
 } from "../src/index.ts";
 import { checkCapabilities } from "./support/conformance.ts";
 import { contextFor } from "./support/languages.ts";
-import { growing, MARGIN_MS, pauses, shortMargin } from "./support/quick-pauses.ts";
+import { MARGIN_MS, pauses, shortMargin, waits } from "./support/quick-pauses.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -1409,8 +1409,10 @@ describe("every page of a result", () => {
       { ...said, jobReference: other, schema, rows },
       { ...said, jobReference: other, schema, totalRows: "0" },
       { ...said, schema, rows },
-      // It has rows of a statement that it says still runs.
+      // It has rows of a statement that it says still runs, before them; or after, once it was
+      // taken to have ended.
       { ...said, jobReference: "own", schema, rows, jobComplete: false },
+      { kind: "k", jobReference: "own", schema, rows, totalRows: "1", jobComplete: false },
     ];
     service.answers("SELECT slow", { runsFor: Number.POSITIVE_INFINITY, bytesProcessed: 9 });
     for (const body of wrong) {
@@ -1572,13 +1574,13 @@ describe("a page of rows", () => {
 describe("a statement that takes a while", () => {
   it("is asked after now and then, and holds no request open meanwhile", async () => {
     const connection = await connect();
-    service.answers("SELECT later", { ...numbers(3), runsFor: 1200 });
+    service.answers("SELECT later", { ...numbers(3), runsFor: 1800 });
     pauses.length = 0;
     const { rows } = await read(connection, "SELECT later");
     expect(rows).toHaveLength(3);
     const polls = service.to(/^GET .*\/queries\//);
     expect(polls.length).toBeGreaterThan(2);
-    expect(growing()).toBe(true);
+    expect(pauses).toEqual(waits(polls.length - 1, { first: 250, growth: 1.5, longest: 3000 }));
     for (const [index, poll] of polls.entries()) {
       expect(poll.query).toMatchObject({ timeoutMs: index === 0 ? "1000" : "0", location: "US" });
     }

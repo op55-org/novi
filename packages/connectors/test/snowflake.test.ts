@@ -39,7 +39,7 @@ import {
 import { DIALECT_SETTINGS, keyPair } from "./engines/snowflake.ts";
 import { contextFor } from "./support/languages.ts";
 import { localhostLookup } from "./support/loopback.ts";
-import { growing, pauses, shortMargin } from "./support/quick-pauses.ts";
+import { pauses, shortMargin, waits } from "./support/quick-pauses.ts";
 import { RecordingRoom } from "./support/room.ts";
 import {
   catalogAnswer,
@@ -708,14 +708,15 @@ describe("a statement sent to Snowflake", () => {
 
   it("holds no connection while it runs, and is asked after less and less often", async () => {
     const service = await standIn({
-      script: () => NUMBERS(1, { runsFor: Number.POSITIVE_INFINITY, asks: 4 }),
+      script: () => NUMBERS(1, { runsFor: Number.POSITIVE_INFINITY, asks: 14 }),
     });
     const connection = await connect(service);
     pauses.length = 0;
     expect(await rowsOf(await run(connection, "SELECT 1"))).toEqual([[0]]);
     const polls = service.requests.filter((each) => each.method === "GET").length;
-    expect(polls).toBe(5);
-    expect(growing()).toBe(true);
+    expect(polls).toBe(15);
+    // After any made for the session the statement runs in, which is asked for first.
+    expect(pauses.slice(-15)).toEqual(waits(15, { first: 60, growth: 1.5, longest: 2000 }));
     // One after another on the same connection, none waiting on it for the statement.
     expect(new Set(service.requests.map((each) => each.connection)).size).toBe(1);
   });
