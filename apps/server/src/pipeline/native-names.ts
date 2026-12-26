@@ -106,6 +106,15 @@ function selectedField(query: Query, column: QueryColumn): string | null {
   );
 }
 
+/**
+ * Beside a reservation: that it is of a layout the question left while its
+ * SQL stayed, whose keys are of the generation in use (`leftLayout`).
+ */
+const LEFT = digestOf("left-layout");
+
+/** What the keys of one layout share: their generation and the digest of its ordered names. */
+const leftLayout = (key: IssuedKey) => digestOf("layout", key.generation, key.names.slice(0, 16));
+
 function history(id: string, stored: StoredColumns) {
   const prefix = prefixOf(id);
   const { generation, retiredNames } = reservations(stored);
@@ -115,6 +124,7 @@ function history(id: string, stored: StoredColumns) {
     else retired?.set(entry[0], entry[1]);
   }
   const issued = (name: string) => name.startsWith(prefix) && generatedName(name);
+  const layouts = () => [...(retired ?? [])].filter(([, field]) => field === LEFT);
   return {
     prefix,
     issued,
@@ -131,12 +141,42 @@ function history(id: string, stored: StoredColumns) {
       const key = digestOf(name);
       if (!retired.has(key) || retired.get(key) !== field)
         retired.set(key, retired.has(key) ? null : field);
+      if (retired.size > RESERVATION_LIMIT && layouts().length) this.giveUp();
       if (retired.size > RESERVATION_LIMIT) retired = null;
     },
     /** Names no answer by the generation after this one, which some may have been named by already. */
     giveUp() {
-      if (Number.isSafeInteger(this.generation + 1)) this.generation++;
+      if (Number.isSafeInteger(this.generation + 1)) this.reach(this.generation + 1);
     },
+    /** Goes on to a generation. The layouts left were of the one before, whose keys are never given again. */
+    reach(generation: number) {
+      if (generation === this.generation) return;
+      this.generation = generation;
+      for (const [layout] of layouts()) retired?.delete(layout);
+    },
+    /**
+     * Keeps the layout of a key of this generation from coming back, while
+     * other answers of the same SQL go on in the generation. False where
+     * there is no room to say so.
+     */
+    leave(key: IssuedKey) {
+      if (retired === null) return false;
+      const layout = leftLayout(key);
+      if (!retired.has(layout) && retired.size >= RESERVATION_LIMIT) return false;
+      retired.set(layout, LEFT);
+      return true;
+    },
+    /** Whether a key is of a layout this question left and never gives again. */
+    left(name: string) {
+      const key = readKey(name);
+      return (
+        key?.prefix === prefix &&
+        key.generation === this.generation &&
+        retired?.get(leftLayout(key)) === LEFT
+      );
+    },
+    /** Whether the SQL has left a layout, and so holds this generation, whatever layout it has now. */
+    hasLeft: () => layouts().length > 0,
     state(): Reservations {
       return {
         generation: this.generation,
@@ -177,8 +217,17 @@ function positions(stored: StoredColumns, key?: (name: string) => string): Set<Q
 const issuedKey =
   /^(__novi_[a-f0-9]{32}_)g([1-9]\d{0,15})p(\d{1,8})_([a-f0-9]{16})([a-f0-9]{16}_.*)$/s;
 
+interface IssuedKey {
+  prefix: string;
+  generation: number;
+  index: number;
+  mark: string;
+  /** The digest of the layout's ordered names, and the hint. */
+  names: string;
+}
+
 /** What a key says of the output it was made for. Nothing of it is proven yet. */
-function readKey(name: string) {
+function readKey(name: string): IssuedKey | undefined {
   const [, prefix, generation, index, mark, names] = issuedKey.exec(name) ?? [];
   if (!prefix || !mark || !names) return undefined;
   return { prefix, generation: Number(generation), index: Number(index), mark, names };
@@ -224,34 +273,47 @@ function issuer(names: readonly string[], sign: () => string) {
   };
 }
 
-type Issued = Pick<ReturnType<typeof history>, "prefix" | "generation">;
+type Issued = Pick<ReturnType<typeof history>, "prefix" | "generation" | "hasLeft" | "left">;
 
-/**
- * The generation that names every answer of the question's SQL: the one its
- * own layout took, or, where that needed no key or waits for a run, the
- * next. The ordered names in a key tell the answers of one SQL apart, so an
- * answer that a variable's value gives other columns shares the generation
- * and has the same keys before and after the question ran without the value.
- */
-function sqlGeneration(book: Issued, stored: StoredColumns, sign: () => string): number {
+/** A key of the question's generation in use, made for this SQL: one kept from SQL before is of that SQL's. */
+function keyOfSql(name: string, book: Issued, sign: () => string): IssuedKey | undefined {
   const { prefix, generation } = book;
-  const took = currentLayout(stored).some((column) => {
-    const key = readKey(column.name);
-    // A key kept from SQL before this one is of that SQL's generation.
-    return (
-      key?.prefix === prefix &&
-      key.generation === generation &&
-      key.mark === markOf(sign(), tokenOf(prefix, generation, key.index))
-    );
-  });
-  return took ? generation : generation + 1;
+  const key = readKey(name);
+  return key?.prefix === prefix &&
+    key.generation === generation &&
+    key.mark === markOf(sign(), tokenOf(prefix, generation, key.index))
+    ? key
+    : undefined;
 }
 
-/** Whether a key of this generation can be of an answer that the question
- * does not keep: one with a value for a variable, or a draft that found
- * other columns than its last run did, which its next run takes over. */
-const answersBy = (generation: number, book: Issued, stored: StoredColumns, sign: () => string) =>
-  generation === book.generation + 1 || generation === sqlGeneration(book, stored, sign);
+/**
+ * The generation that names every answer of the question's SQL: the one a
+ * layout of its own took, or, where none needed a key or it waits for a
+ * run, the next. The ordered names in a key tell the answers of one SQL
+ * apart, so an answer that a variable's value gives other columns shares
+ * the generation and has the same keys before and after the question ran
+ * without the value, and before and after what the SQL reads changed. A
+ * layout the question left is the exception: should an answer have it
+ * again, the next generation names it (`nativeNames`).
+ */
+function sqlGeneration(book: Issued, stored: StoredColumns, sign: () => string): number {
+  const took =
+    book.hasLeft() || currentLayout(stored).some((column) => keyOfSql(column.name, book, sign));
+  return took ? book.generation : book.generation + 1;
+}
+
+/** Whether a key can be of an answer that the question does not keep: one
+ * with a value for a variable, or a draft that found other columns than its
+ * last run did, which its next run takes over. */
+const answersBy = (
+  name: string,
+  generation: number,
+  book: Issued,
+  stored: StoredColumns,
+  sign: () => string,
+) =>
+  generation === book.generation + 1 ||
+  (generation === sqlGeneration(book, stored, sign) && !book.left(name));
 
 /** Every text in a chart's settings, the keys of its maps included. */
 export function settingTexts(settings: Json): Set<string> {
@@ -269,8 +331,10 @@ export function settingTexts(settings: Json): Set<string> {
 /** A name must stay single on both sides of every refresh. A position
  * must keep the entire layout and the SQL. Decide all retirements before
  * assigning keys, including where the last retirement fills the budget.
- * `withValues` says that the answer had a value for a variable. The question
- * never keeps such an answer, so its columns take no generation of their own. */
+ * `variables` says that the SQL has some, so other answers of it may have
+ * been named already: they and this one share a generation, and only the
+ * layout before is given up. `withValues` says that this answer had a value
+ * for one. The question never keeps such an answer. */
 export function nativeNames(
   names: string[],
   stored: StoredColumns,
@@ -278,7 +342,7 @@ export function nativeNames(
   id: string,
   sign: () => string,
   settings: Json | undefined,
-  withValues: boolean,
+  { variables, withValues }: { variables: boolean; withValues: boolean },
 ) {
   const previous = previousColumns(stored);
   const before = previous.map(label);
@@ -296,6 +360,8 @@ export function nativeNames(
       (placed.has(c) ? !same : current.get(real) !== 1)
     ) {
       book.retire(c.name);
+      const key = variables ? keyOfSql(c.name, book, sign) : undefined;
+      if (key && !book.leave(key) && !withValues) book.giveUp();
     } else if (!same) keep.set(real, c.name);
   }
   const issue = issuer(names, sign);
@@ -319,8 +385,10 @@ export function nativeNames(
     )
       return real;
     if (generation === undefined) {
-      generation = withValues ? sqlGeneration(book, stored, sign) : ++book.generation;
-      if (!Number.isSafeInteger(generation))
+      generation = variables ? sqlGeneration(book, stored, sign) : book.generation + 1;
+      if (book.left(issue(book.prefix, generation, index) ?? "")) generation = book.generation + 1;
+      if (Number.isSafeInteger(generation)) book.reach(generation);
+      else
         throw new NoviError(
           "invalid-query",
           "Save this SQL as a new question to assign column names.",
@@ -389,7 +457,7 @@ export function chosenColumn(name: string, row: Owner, sign: () => string): stri
     // question keeps, which are its columns without one.
     const answers =
       prefix === book.prefix
-        ? answersBy(generation, book, row.resultColumns, sign)
+        ? answersBy(name, generation, book, row.resultColumns, sign)
         : prefix === prefixOf("");
     if (!answers || row.query.type !== "native" || !row.query.tags.length) return null;
   }
@@ -402,11 +470,13 @@ export function chosenColumn(name: string, row: Owner, sign: () => string): stri
     columns.some((column) => hintOf(label(column)) === hintOf(name))
   )
     return null;
-  const given =
-    waits || prefix !== book.prefix ? sqlGeneration(book, row.resultColumns, sign) : generation;
-  if (!Number.isSafeInteger(given)) return null;
-  const token = tokenOf(book.prefix, given, index);
-  return `${token}${markOf(sign(), token)}${key.names}`;
+  if (!waits && prefix === book.prefix) return name;
+  const given = (by: number) => {
+    const token = tokenOf(book.prefix, by, index);
+    return Number.isSafeInteger(by) ? `${token}${markOf(sign(), token)}${key.names}` : null;
+  };
+  const shared = given(sqlGeneration(book, row.resultColumns, sign));
+  return shared && book.left(shared) ? given(book.generation + 1) : shared;
 }
 
 /** The layout another question starts from when it takes this one's chart: the
@@ -436,19 +506,26 @@ export function copiedName(name: string, row: Owner, copy: string, sign: () => s
   const key = readKey(name);
   if (!key || key.prefix !== book.prefix) return name;
   if (previousColumns(row.resultColumns).some((column) => column.name === name)) return name;
-  if (!answersBy(key.generation, book, row.resultColumns, sign)) return name;
+  if (!answersBy(name, key.generation, book, row.resultColumns, sign)) return name;
   if (key.mark !== markOf(sign(), tokenOf(key.prefix, key.generation, key.index))) return name;
   const token = tokenOf(prefixOf(copy), 1, key.index);
   return `${token}${markOf(sign(), token)}${key.names}`;
 }
 
 /** A published reference can outlive the SQL and even a change to a builder.
- * One made by a review before the question's own first run is of a
- * generation it has not reached, and so was never retired. */
-export function publishedKeys(live: Owner, columns: QueryColumn[]) {
+ * One made by a review before the question's own run is of a generation it
+ * has not reached, or, where the statement is still the question's (`same`)
+ * and has variables, of the one its answers share. Neither was retired. */
+export function publishedKeys(live: Owner, columns: QueryColumn[], same: boolean) {
   const book = history(live.id, live.resultColumns);
   const active = new Set(availableColumns(live).map((c) => c.name));
-  const ahead = (name: string) => (readKey(name)?.generation ?? 0) > book.generation;
+  const shares = same && live.query.type === "native" && live.query.tags.length > 0;
+  const ahead = (name: string) => {
+    const generation = readKey(name)?.generation ?? 0;
+    return (
+      generation > book.generation || (shares && generation === book.generation && !book.left(name))
+    );
+  };
   return columns.filter((c) =>
     book.issued(c.name) ? active.has(c.name) || ahead(c.name) : !book.blocked(c.name),
   );

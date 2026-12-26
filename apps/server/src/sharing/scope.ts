@@ -84,11 +84,12 @@ export class PublishedScope extends QueryScope {
     const live = await super.stored(id);
     if (live && row.query.type === "native") {
       const current = availableColumns(live.row);
+      const same = sameExpr(row.query, live.row.query);
       // The signed-in result may already have been stale when the link
       // was reviewed. Prefer the observation made for the review until
       // another signed-in reading changes what the saved question knows.
       if (
-        sameExpr(row.query, live.row.query) &&
+        same &&
         current.length &&
         this.#copy.version === 2 &&
         this.#copy.remembered[id] !== digestOf(plainForm(live.row.resultColumns))
@@ -97,7 +98,7 @@ export class PublishedScope extends QueryScope {
       }
       // A copy can outlive an edit of the live SQL. Even then it must not
       // give a retired key to another output of the published statement.
-      row.resultColumns = publishedKeys(live.row, availableColumns(row));
+      row.resultColumns = publishedKeys(live.row, availableColumns(row), same);
     } else if (live) {
       row.resultColumns = withReservations(
         availableColumns(row),

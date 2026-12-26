@@ -3087,6 +3087,12 @@ function asText(column: KnownColumn): KnownColumn {
 const hasTagValues = (context: RunContext): boolean =>
   Object.keys(context.bound?.tagValues ?? {}).length > 0;
 
+/** Whether the native query this run reads has tags, so its answers can have other columns by their values. */
+const hasTags = (context: RunContext): boolean => {
+  const query = context.bound?.query;
+  return query?.type === "native" && query.tags.length > 0;
+};
+
 /** SQL's columns and their values. Names used in a result are the same ones a saved question will remember. */
 function nativeColumns(
   collected: Collected,
@@ -3102,7 +3108,7 @@ function nativeColumns(
     context.question?.id ?? namedAs?.id ?? "",
     () => sqlSignature(context.env.services.secrets, need(context.bound, "load").query),
     context.question?.visualization.settings ?? namedAs?.settings,
-    hasTagValues(context),
+    { variables: hasTags(context), withValues: hasTagValues(context) },
   );
   context.reservations = state;
   const read = collected.columns.map((column, index) =>
