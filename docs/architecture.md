@@ -1360,19 +1360,25 @@ version keeps the chart as it was.
 
 The version 3 `result_columns` document keeps one generation number
 for all keys issued in this question's namespace. A run issuing keys
-advances it once. An answer with a value for a variable is not kept, so
-it takes no generation of its own: one SQL's answers share the
-generation its kept layout took, or the next where that layout took
-none, and the ordered names tell their keys apart. An edit gives that
-generation up where the SQL had variables, so SQL that comes back names
+advances it once, but for SQL with variables, whose answers can differ
+by a value: they share one generation, and the ordered names tell
+their keys apart. It is the one a layout of that SQL took, or the next
+where none has. An answer with a value is not kept and advances
+nothing. Where what the SQL reads has changed and the question takes
+other columns, it stays in the generation, so a column chosen from any
+answer since the change keeps its key, whichever run saw the change
+first. Only the layout before is given up: one digest reserves its
+generation and its names, and should an answer have them again, the
+next generation names it. Going on to another generation drops those
+digests. An edit gives the generation up, so SQL that comes back names
 every answer anew. Ordinary names and keys outside that namespace cost
 one SHA-256 digest each for the life of the question and a second
-digest for a restorable table field. The bound is 4,096 names
-(up to 512 KiB of hex plus JSON punctuation). On overflow the
-question records the layout and the reservation of every ordinary
-name in a single write. SQL can still issue fresh keys. To use
-the builder then, save a new question. Comparing a layout takes work
-linear in the columns and the reserved digests, using a map for lookups.
+digest for a restorable table field. The bound is 4,096 names (up to
+512 KiB of hex plus JSON punctuation). On overflow the question
+records the layout and the reservation of every ordinary name in a
+single write. SQL can still issue fresh keys. To use the builder then,
+save a new question. Comparing a layout takes work linear in the
+columns and the reserved digests, using a map for lookups.
 
 A saved layout that contains a reserved key is withheld as a whole,
 since removing one column could shift another column's position.
