@@ -19,6 +19,7 @@ import {
   STATEMENT_TOO_LARGE,
   sql,
 } from "../sql.ts";
+import { ofChoices } from "./choices.ts";
 import { Statement } from "./expr.ts";
 import { QueryCompiler, type StatementOptions } from "./query.ts";
 
@@ -37,6 +38,8 @@ export interface CompileOptions extends StatementOptions {
    * reader is told that no other window of it will do (`refusal`).
    */
   reads?: "pivot" | undefined;
+  /** Set where the last step lists its grouping's values to filter by, which bytes are not. */
+  choices?: true | undefined;
 }
 
 /** A statement ready for a driver, and how to read what it returns. */
@@ -135,7 +138,8 @@ export function tryCompile(
   options: CompileOptions,
 ): CompileResult {
   refuseCombined(resolved, options);
-  const result = compileWithinSize(resolved, dialect, options);
+  const asked = options.choices ? ofChoices(resolved, dialect) : resolved;
+  const result = compileWithinSize(asked, dialect, options);
   return result.ok ? result : { ok: false, diagnostics: worded(result.diagnostics, options) };
 }
 

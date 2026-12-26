@@ -3004,6 +3004,10 @@ reads the catalog and closes the connection when the request ends.
 - A field whose profile lists every value of the whole table is answered
   from the profile, searched on the server, with no run, for someone who
   sees every row of the table. Anyone a row policy limits gets a run.
+- Bytes, which a result shows by their size (`<2 bytes>`), are not among
+  the values listed: no filter finds them by it. Where an engine keeps
+  bytes in a column of any type, its dialect tells them apart
+  (`Dialect.isBytes`), so the statement leaves them out.
 - A dashboard filter lists what it says it lists, and nothing else: its
   own list (`list`), nothing for a free-form input (no `values`), and,
   for `targets`, each wired column on the cards the person may see.

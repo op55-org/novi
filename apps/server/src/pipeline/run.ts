@@ -312,6 +312,8 @@ export interface RunSpec {
    * sources, it reads the inputs the query itself reads (`plan`).
    */
   listing?: Listing | undefined;
+  /** Set where the query's last step lists values to filter by (`CompileOptions.choices`). */
+  choices?: true | undefined;
 }
 
 /** What a run shares with the request it belongs to. */
@@ -1481,6 +1483,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     field,
     questions: nested,
     rowPolicy,
+    choices: context.spec.choices,
   });
   // Rows in no particular order are some rows of a table read whole, whose
   // count stands for what they are some of where no row policy narrows it.

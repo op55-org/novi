@@ -425,6 +425,7 @@ export const sqlite: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
+  isBytes: (column) => sql`(TYPEOF(${column}) = 'blob')`,
   readKinds(table, columns, rows) {
     // The greatest of its values' ranks is what the column holds. The whole of a text says
     // whether it is blank.

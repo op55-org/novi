@@ -1395,6 +1395,7 @@ on every engine, or its default is never wrong, only slower:
 | --- | --- | --- |
 | `storedText` | Text types read as stored | `stored-text.test.ts`, on the engine's `textTypes` |
 | `storedRead` | Every column read as it is | `nonfinite.test.ts` (doubles that are not finite), `typed-vectors.test.ts` (numbers offered as true or false, `flagTypes`), `sqlite.test.ts` (blanks among numbers) |
+| `isBytes` | A column of text is taken to hold text alone, as on every engine that checks a column's type | `sqlite-types-by-values.test.ts` in `apps/server` (SQLite, which does not) |
 | `double` | No cast to a double | `doubles.test.ts` |
 | `expansions` | Each aggregate as written | `aggregates.test.ts`, `numbers.test.ts` |
 | `time.instantAs` | An instant bound as an instant | `storage.test.ts`, `clock.test.ts`, `zones.test.ts` |

@@ -18,6 +18,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { fields, queryExecutions } from "../src/db/schema.ts";
 import { profileDatasource } from "../src/pipeline/profile.ts";
+import { valuesOf } from "../src/pipeline/values.ts";
 import {
   buildSampleWorld,
   runError,
@@ -199,6 +200,32 @@ it("finds the row of every value it shows, a number kept in a column of text inc
       null,
     ]);
   }
+});
+
+it("offers no bytes to filter by, which it shows by their size", async () => {
+  // Text that only looks like what is shown for bytes is a value like any other.
+  shop.exec(`CREATE TABLE parts (label STRING, note TEXT, raw UUID);
+    INSERT INTO parts VALUES ('Lamp', 'a', x'01'), (7, x'1122', x'02'), (x'1122', '<9 bytes>', NULL)`);
+  // The sync alone, then the profile that keeps the list.
+  await syncDatasource(world.server.services, world.ids.source);
+  expect(await types("parts")).toEqual({ label: "string", note: "string", raw: "binary" });
+  const shown = await save("Parts", over("parts", { fields: [col("label"), col("note")] }));
+  expect((await read(shown)).map((column) => column[2])).toEqual([
+    ["Lamp", "7", "<2 bytes>"],
+    ["a", "<2 bytes>", "<9 bytes>"],
+  ]);
+  for (const profiled of [false, true]) {
+    if (profiled) await profileDatasource(world.server.services, world.ids.source);
+    expect(await choices("parts", "label")).toEqual(["7", "Lamp"]);
+    expect((await choices("parts", "note")).toSorted()).toEqual(["<9 bytes>", "a"]);
+    expect(await choices("parts", "raw")).toEqual([]);
+  }
+  // An engine that keeps bytes in columns of their own shows them alike.
+  const result = await runResult(world.clients.viewer, runRoutes.adHoc, {
+    body: { query: over("parts", { fields: [col("raw")] }) },
+  });
+  expect(result).toMatchObject({ data: [["<1 bytes>", "<1 bytes>", null]] });
+  expect(valuesOf(result)).toEqual([]);
 });
 
 it("holds a row policy to the text a column shows", async () => {

@@ -738,6 +738,12 @@ export interface Dialect extends RenderTarget {
    */
   storedText?: ((column: Sql, databaseType: string) => StoredText | undefined) | undefined;
   /**
+   * For an engine that keeps bytes in a column of any type: whether a stored
+   * value is bytes, never missing. A result shows such a value by its size
+   * alone, in a column of text too.
+   */
+  isBytes?: ((column: Sql) => Sql) | undefined;
+  /**
    * How a column a data source stores is read, where not as it is: given
    * the column and what Novi knows of it, an expression every operation
    * reads instead, and how a comparison with a constant still reads the

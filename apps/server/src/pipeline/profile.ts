@@ -311,6 +311,7 @@ async function listValues(
     kind: "profile",
     origin: "composed",
     source: { type: "query", query },
+    choices: true,
     rowLimit: LISTED_VALUES,
     timeoutMs: QUERY_TIMEOUT_MS,
   });
