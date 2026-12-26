@@ -1,4 +1,5 @@
 import { NoviError } from "@novi/core/engine";
+import { timeOfKeys } from "../../main-time.ts";
 import type { IntrospectedTable } from "../../types.ts";
 import { type BoundValue, boundValue, columnType, spelledType } from "./values.ts";
 
@@ -100,6 +101,7 @@ async function readPage(ask: CatalogAsk, names: unknown[][]): Promise<Introspect
       foreignKeys: [],
       partitionKey: [],
       sortKey: [],
+      mainTime: null,
     });
     columnNames.set(Number(id), new Map());
   }
@@ -197,6 +199,10 @@ ORDER BY i.object_id, i.index_id, k.key_ordinal, k.partition_ordinal`,
     // A clustered index of rows (1) is the table in its order; one of columns (5) has none.
     if (Number(index) === 1 && Number(kind) === 1 && Number(keyed) > 0) table.sortKey.push(name);
     if (Number(index) <= 1 && Number(partitioned) > 0) table.partitionKey.push(name);
+  }
+
+  for (const table of tables.values()) {
+    table.mainTime = timeOfKeys(table.columns, table.partitionKey, table.sortKey);
   }
 
   const keys = new Map<unknown, unknown[][]>();

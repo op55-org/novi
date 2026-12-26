@@ -1,7 +1,15 @@
-import { createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactElement, useState } from "react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { Dialog } from "../../src/ui/Dialog.tsx";
 import { FloatingContainer } from "../../src/ui/floating.tsx";
 import { Menu } from "../../src/ui/Menu.tsx";
@@ -36,7 +44,63 @@ function Part() {
   );
 }
 
+/** Shows an element full screen, or nothing, as a browser does: one taken from the page is not shown. */
+function showFullScreen(element: Element | null) {
+  Object.defineProperty(document, "fullscreenElement", {
+    configurable: true,
+    get: () => (element?.isConnected ? element : null),
+  });
+  act(() => void document.dispatchEvent(new Event("fullscreenchange")));
+}
+afterEach(() => {
+  Reflect.deleteProperty(document, "fullscreenElement");
+});
+
 describe("floating parts", () => {
+  it.each([
+    { what: "full screen", ended: false },
+    { what: "full screen before", ended: true },
+  ])(
+    "keep a dialog of the app's own open and working when another page takes the place of one $what",
+    async ({ ended }) => {
+      let open: (page: string) => void = () => {};
+      function App() {
+        const [page, setPage] = useState("Dashboard");
+        const [searching, setSearching] = useState(false);
+        open = setPage;
+        return (
+          <TooltipProvider>
+            <section key={page} aria-label={page}>
+              <button type="button" onClick={() => setSearching(true)}>
+                Search
+              </button>
+            </section>
+            <Dialog open={searching} onOpenChange={setSearching} title="Search">
+              <p>Names</p>
+            </Dialog>
+          </TooltipProvider>
+        );
+      }
+      render(<App />);
+      const user = userEvent.setup();
+      const dashboard = screen.getByRole("region", { name: "Dashboard" });
+      showFullScreen(dashboard);
+      await user.click(screen.getByRole("button", { name: "Search" }));
+      expect(dashboard.contains(await screen.findByRole("dialog", { name: "Search" }))).toBe(true);
+      if (ended) showFullScreen(null);
+
+      act(() => open("Home"));
+      if (!ended) act(() => void document.dispatchEvent(new Event("fullscreenchange")));
+      const dialog = await screen.findByRole("dialog", { name: "Search" });
+      expect(dialog.isConnected).toBe(true);
+      await user.click(within(dialog).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Search" })).toBeNull());
+      // The page is let go: its button is heard, and shown to assistive technology.
+      await user.click(screen.getByRole("button", { name: "Search" }));
+      expect(await screen.findByRole("dialog", { name: "Search" })).toBeDefined();
+    },
+  );
+
   it("attach to the container a page provides, and take the keyboard there", async () => {
     render(
       <TooltipProvider>

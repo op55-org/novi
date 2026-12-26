@@ -151,9 +151,11 @@ export function drawWith(
   const built = fitSizeKeys(implementation.build(input), input);
   const losses = new IssueList(input);
   // What the result says of a whole column, whatever draws it: its values
-  // rounded on the way, or missing for being infinite or not a number.
+  // rounded on the way, or missing for being infinite, not a number, or not
+  // readable as the column's type.
   for (const column of result.columns) {
-    if (column.lossy) losses.add("lossy", column.name, result.rowCount);
+    if (column.unread) losses.add("unread", column.name, result.rowCount);
+    else if (column.lossy) losses.add("lossy", column.name, result.rowCount);
     if (column.nonFinite) losses.add("not-finite", column.name, result.rowCount);
   }
   const withLosses = (drawing: Drawing): Drawing =>
@@ -220,13 +222,19 @@ export function drawWith(
 }
 
 /**
- * A drawing whose own description ends with what it says of itself: a
- * chart's is its text alternative, and its exports'.
+ * A drawing whose own description says the amounts its marks' sentences
+ * are only near, and ends with what it says of itself: a chart's is its
+ * text alternative, and its exports'.
  */
 function described(drawing: Drawing, notices: readonly Notice[]): Drawing {
-  if (drawing.kind !== "chart" || notices.length === 0) return drawing;
+  if (drawing.kind !== "chart") return drawing;
+  if (notices.length === 0 && drawing.said === undefined) return drawing;
   const own = drawing.options.description;
-  const description = [typeof own === "string" ? own.trim() : "", ...noticeTexts(notices)]
+  const description = [
+    typeof own === "string" ? own.trim() : "",
+    drawing.said ?? "",
+    ...noticeTexts(notices),
+  ]
     .filter((text) => text !== "")
     .join(" ");
   return { ...drawing, options: { ...drawing.options, description } };
@@ -334,7 +342,7 @@ function staleOf(
     if (picker === undefined || issue.column === undefined) return [];
     if (issue.reason !== "gone" && issue.reason !== "unfit") return [];
     const column = columnNamed(result.columns, issue.column);
-    const saved = savedName({ stored }, issue.column, picker);
+    const saved = savedName({ stored, panel }, issue.column, picker);
     const other = issue.heldBy === undefined ? undefined : pickers.get(issue.heldBy);
     return [
       {

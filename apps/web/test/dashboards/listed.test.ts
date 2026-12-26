@@ -24,7 +24,10 @@ async function start(p: Parameter) {
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     await user.click(chip());
     const drawer = within(await screen.findByRole("dialog", { name: p.name }));
-    await user.click(drawer.getByText(label));
+    // The filter's own list says its choices in the same words.
+    const field = drawer.getByText("Default").closest<HTMLElement>(".ui-field");
+    if (!field) throw new Error("The default has no field.");
+    await user.click(within(field).getByText(label));
     return within(await screen.findByRole("dialog", { name: "Default" }));
   };
   await screen.findByRole("button", { name: "Edit" });

@@ -233,12 +233,39 @@ describe("Form", () => {
     expect(sent()).toMatchObject({ password: null });
   });
 
+  it("asks again for a stored secret the server cannot read, or lets an optional one go", async () => {
+    const user = userEvent.setup();
+    const secrets = { password: { set: true, lost: true } };
+    const start = initialFormValue(connectionSpec, { host: "h", database: "d", user: "u" });
+    render(<Harness spec={connectionSpec} start={start} secrets={secrets} />);
+    expect(screen.queryByText("Saved. It is not shown.")).toBeNull();
+    const input = screen.getByLabelText(/Password/) as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect(input.getAttribute("aria-describedby")).not.toBeNull();
+    expect(
+      screen.getByText("Novi cannot read the saved value with its secret key. Enter it again."),
+    ).toBeTruthy();
+    expect(validateForm(connectionSpec, start, secrets)).toEqual({
+      password: "Enter Password again, or remove it.",
+    });
+    await user.type(input, "typed again");
+    expect(sent()).toMatchObject({ password: "typed again" });
+    expect(validateForm(connectionSpec, { ...start, password: "x" }, secrets)).toEqual({});
+
+    await user.click(screen.getByRole("button", { name: "Remove the saved value" }));
+    expect(sent()).toMatchObject({ password: null });
+    expect(validateForm(connectionSpec, { ...start, password: null }, secrets)).toEqual({});
+  });
+
   it("counts a stored secret as filled in for a required secret", () => {
     const spec: FormSpec = {
       sections: [{ controls: [{ kind: "secret", key: "key", label: "Key", required: true }] }],
     };
     expect(validateForm(spec, {}, { key: { set: true } })).toEqual({});
     expect(validateForm(spec, {}, {})).toEqual({ key: "Key is needed." });
+    expect(validateForm(spec, {}, { key: { set: true, lost: true } })).toEqual({
+      key: "Key is needed.",
+    });
     expect(validateForm(spec, { key: "" }, { key: { set: true } })).toEqual({
       key: "Key is needed.",
     });

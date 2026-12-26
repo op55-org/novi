@@ -1,4 +1,4 @@
-import { sharedCertificates } from "./certificates.ts";
+import { localCertificate } from "./certificates.ts";
 import {
   startTds,
   type TdsAnswer,
@@ -258,7 +258,7 @@ function catalog(tables: readonly StandInTable[], asked: TdsAsked): TdsAnswer | 
 export async function startSqlServer(options: StandInOptions = {}): Promise<TdsStandIn> {
   const { version: _version, edition: _edition, level: _level, ...rest } = options;
   const { tables = [], answers, tls, ...wire } = rest;
-  const certificate = tls === undefined ? await sharedCertificates() : tls;
+  const certificate = tls === undefined ? localCertificate() : tls;
   if (certificate === null && tls === undefined) throw new Error(NO_CERTIFICATE);
   return startTds({
     ...wire,

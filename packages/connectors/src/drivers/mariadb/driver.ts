@@ -5,6 +5,7 @@ import { type MysqlFamilyServer, mysqlFamilyDriver } from "../mysql-family/drive
 export const MARIADB_SERVER: MysqlFamilyServer = {
   id: "mariadb",
   displayName: "MariaDB",
+  experimental: false,
   product: "MariaDB",
   minimum: { version: [10, 6, 0], because: "the oldest release Novi is tested on" },
   // max_statement_time counts seconds, to the microsecond.

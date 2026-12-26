@@ -283,7 +283,8 @@ export function parameterItemKey(type: ParameterType, item: string | number | bo
  * The first thing a filter's settings ask that no filter of its kind can
  * do, at its place in the document: a comparison its kind does not make,
  * several values where it takes one, a fixed choice that cannot be
- * applied or is another one spelled differently, a default it cannot use.
+ * applied or is another one spelled differently, no fixed choice at all
+ * where it must have a value, a default it cannot use.
  * `multiple` on a comparison that takes one value says nothing where
  * another comparison of the kind takes several.
  */
@@ -308,7 +309,13 @@ export function parameterIssue(
     const seen = new Map<string, string | number>();
     for (const [index, { value }] of parameter.values.options.entries()) {
       const path = ["values", "options", index, "value"];
-      if (isBlank(value) || parameterItem(type, value) === undefined) {
+      if (isBlank(value)) {
+        return {
+          path,
+          message: `A choice of ${name} has no value. Give it one, or take it off the list.`,
+        };
+      }
+      if (parameterItem(type, value) === undefined) {
         return {
           path,
           message: `“${value}” is not a valid choice for ${name}. Change the list or remove this filter.`,
@@ -323,6 +330,12 @@ export function parameterIssue(
         };
       }
       seen.set(key, value);
+    }
+    if (parameter.required && seen.size === 0) {
+      return {
+        path: ["values", "options"],
+        message: `${name} must have a value, and its list has none to choose. Add one to the list, or choose another source for its choices.`,
+      };
     }
   }
   if (parameter.default !== undefined && !readable(parameter, parameter.default)) {

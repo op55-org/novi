@@ -116,7 +116,12 @@ export function bindNative(
           "A column name contains a character that cannot be written. Give the column another name in the SQL question.",
         );
       }
-      if (name === undefined || blankColumn(name) || repeated.has(rules.key(name))) {
+      if (
+        name === undefined ||
+        blankColumn(name) ||
+        rules.unnamed?.(name) ||
+        repeated.has(rules.key(name))
+      ) {
         positions.add(index);
         continue;
       }

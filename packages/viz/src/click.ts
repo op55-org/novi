@@ -2,15 +2,18 @@ import {
   binEnd,
   binRange,
   bucketEnd,
+  type ClickedGrouping,
   type ClickedValue,
+  type ColumnData,
   type ResultColumn,
   type ResultSet,
+  startOf,
   valueAt,
 } from "@novi/core";
 import { type ChartMark, type ItemTarget, type ProvenanceGroup, referenceOf } from "herceg";
 import { columnNamed, isNumber, isTemporal, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
-import { canonicalDigits, carriedAsDigits, exactColumn } from "./exact.ts";
+import { canonicalDigits, carriedAsDigits, compareDigits, digitsOf, exactColumn } from "./exact.ts";
 import { hasOriginalRows, originalRow } from "./issues.ts";
 import {
   FALSE_LABEL,
@@ -86,11 +89,19 @@ export interface ElementClick {
  * time's epoch milliseconds, a label, an exact number's digits), so what
  * arrives later changes nothing of the click. A cell's click names its
  * column; a group's row names none and stands for its groupings.
+ *
+ * A number of several rows (a group's total, a pivot's) names its column
+ * too, which `values` then need not hold: it is of rows holding `values`,
+ * and of all of them where `every` says so. `rows` are those rows of the
+ * result, where the grid has the whole of it: the click then says the
+ * groups it counts, which a grid that reads on does not know.
  */
 export interface RowClick {
   kind: "row";
   values: Readonly<Record<string, string | number | null>>;
   column?: string | undefined;
+  every?: true | undefined;
+  rows?: readonly number[] | undefined;
 }
 
 /** Any click a drawing reports, by the kind of drawing it was on. */
@@ -113,21 +124,22 @@ const isItem = (target: { readonly kind: string } | undefined): target is ItemTa
   target?.kind === "item";
 
 /**
- * The values a click stands for, groupings first, then the measure clicked
- * where it is one row's. Empty when the click was on nothing that stands
+ * The values a click stands for, groupings first, then the measure clicked:
+ * one row's value, or the groups a number of several rows is of. Empty when the click was on nothing that stands
  * for values (the plot, a legend, an "Other" slice, a brush over no
  * periods).
  *
  * | Click | Stands for |
  * | --- | --- |
- * | A chart's item | Its groupings (a range for a time bucket or a bin, the last of a chart's own bins closed at its end; null for the empty group), and its measure where it is one row's |
+ * | A chart's item | Its groupings (a range for a time bucket or a bin, the last of a chart's own bins closed at its end; null for the empty group), and its measure: one row's value, or the groups it counts (`of`) where it combines rows, or is drawn for more than its row's own group |
  * | A Sankey node | Nothing: no grouping says the flows in and out of it |
+ * | A hexagon | Nothing: no range of its two numbers says the rows nearest its center |
  * | A table's cell | Its value, after its row's groupings in a summary |
  * | A cell of a row a grid holds (a table that reads on) | The same, from the values the grid held |
- * | A group's row | Its groupings' values |
+ * | A group's row | Its groupings' values, and the number clicked on it |
  * | A tile | The cell it shows, as a table's cell |
  * | A brush across a time axis | The range of the periods it touches |
- * | A pivot's cell | Its row's and column's groupings and its measure; a totals cell, its row's grouping |
+ * | A pivot's cell | Its row's and column's groupings and its measure; a totals cell, its row's grouping and its measure |
  * | A self-drawn part | What its renderer says, of the columns the result has |
  */
 export function clickedValues(click: VisualizationClick, context: DrawingContext): ClickedValue[] {
@@ -159,7 +171,8 @@ export function clickedValues(click: VisualizationClick, context: DrawingContext
     const own = mark.click(target);
     if (own !== undefined) return own;
   }
-  return itemValues(target, mark, context.result, context.drawing.options.marks);
+  const { options, truncated } = context.drawing;
+  return itemValues(target, mark, context.result, options.marks, truncated);
 }
 
 function itemValues(
@@ -167,6 +180,7 @@ function itemValues(
   mark: MarkInfo,
   result: DrawingContext["result"],
   marks: readonly ChartMark[],
+  truncated: boolean,
 ): ClickedValue[] {
   const out: ClickedValue[] = [];
   const seen = new Set<string>();
@@ -175,6 +189,21 @@ function itemValues(
     seen.add(value.column);
     out.push(value);
   };
+  // A grouping's value as it is drawn: a time drawn by a coarser unit than
+  // its column's is that whole period.
+  const placeOf = <T extends string | number | boolean | null>(name: string, value: T) => {
+    const unit = mark.drawnBy?.[name];
+    return unit !== undefined && typeof value === "number"
+      ? startOf(value, unit, result.timeZone)
+      : value;
+  };
+  const drawnAs = (column: ResultColumn, place: string | number | boolean | null) => {
+    const unit = mark.drawnBy?.[column.name];
+    return fromValue(unit === undefined ? column : { ...column, unit }, place, result.timeZone);
+  };
+  // From a value of the mark's table, which holds it as a chart does.
+  const standsFor = (column: ResultColumn, value: string | number | null) =>
+    drawnAs(column, exactly(result, column, fromKey(placeOf(column.name, value))));
   // What Herceg says the item groups by, where it is one of the mark's groupings.
   for (const group of target.provenance?.groups ?? []) {
     if (!mark.dimensions.includes(group.field)) continue;
@@ -182,73 +211,208 @@ function itemValues(
     if (column) {
       add(
         "value" in group
-          ? fromValue(column, exactly(result, column, fromKey(group.value)), result.timeZone)
+          ? standsFor(column, group.value)
           : fromGroup(group, column, result.timeZone),
       );
     }
   }
-  // An item of one row: its groupings and the measure it shows, read from
-  // the row. A row the chart filled in is no row of the result: it stands
-  // for its groupings alone.
   // A range stands for the entire bin even when only one row falls in it.
-  if (
-    target.provenance?.groups.some(
-      (group) => "from" in group && mark.dimensions.includes(group.field),
-    )
-  )
-    return out;
+  const ranged = target.provenance?.groups.some(
+    (group) => "from" in group && mark.dimensions.includes(group.field),
+  );
   const positions = target.rows?.().positions;
   const row = positions?.length === 1 ? positions[0] : positions?.length ? undefined : target.row;
-  if (row === undefined && positions?.length && !out.length) {
-    // Some aggregate items give their rows without provenance groups.
-    // Keep only dimensions common to all of them.
+  const at = positions?.length ? [...positions] : row === undefined ? [] : [row];
+  const rows = resultRows(mark, at);
+  // The mark's groupings that are the same in all its rows, as they are
+  // drawn: of an item of one row, or one Herceg says no groups of. A row
+  // the chart filled in is no row of the result: it stands for its groupings
+  // alone, as the table holds them.
+  if (!ranged && at.length > 0 && (row !== undefined || out.length === 0)) {
     for (const name of mark.dimensions) {
       const column = columnNamed(result.columns, name);
-      const value = readField(mark.table, name, positions[0] ?? 0);
-      if (column && positions.every((at) => Object.is(readField(mark.table, name, at), value))) {
-        add(fromValue(column, exactly(result, column, fromKey(value)), result.timeZone));
+      if (!column) continue;
+      const data = result.data[result.columns.indexOf(column)];
+      if (rows?.length && data) {
+        const places = rows.map((each) => placeOf(name, valueAt(data, each)));
+        const [place = null] = places;
+        if (places.every((each) => Object.is(each, place))) add(drawnAs(column, place));
+        continue;
       }
+      const places = at.map((each) => placeOf(name, readField(mark.table, name, each)));
+      const [place = null] = places;
+      if (places.every((each) => Object.is(each, place))) add(standsFor(column, place));
     }
   }
-  if (row !== undefined) {
-    for (const name of mark.dimensions) {
-      const column = columnNamed(result.columns, name);
-      if (column)
-        add(
-          fromValue(
-            column,
-            exactly(result, column, fromKey(readField(mark.table, name, row))),
+  if (!ranged && rows?.length === 1) {
+    // One row of the result: every grouping of it, those not drawn too.
+    result.columns.forEach((column, index) => {
+      if (column.role !== "dimension" || seen.has(column.name)) return;
+      const data = result.data[index];
+      if (data) add(fromValue(column, valueAt(data, rows[0] ?? 0), result.timeZone));
+    });
+  }
+  const measure = columnNamed(result.columns, clickedMeasure(target, mark, marks));
+  if (measure === undefined || at.length === 0) return out;
+  add(
+    rows !== undefined
+      ? numberOf(measure, rows, out, result, truncated)
+      : row === undefined || ranged
+        ? { column: measure.name, of: [] }
+        : fromValue(
+            measure,
+            exactly(result, measure, fromKey(readField(mark.table, measure.name, row))),
             result.timeZone,
           ),
-        );
-    }
-    const members = mark.members?.[row];
-    if (mark.filled?.[row] || (members && members.length !== 1)) return out;
-    // Only tables of actual rows have original positions. A synthetic
-    // table (gathered slices, a stack with gaps) owns its dimensions.
-    if (members || hasOriginalRows(mark.table) || resultOf(mark.table) !== undefined) {
-      const at = members?.[0] ?? originalRow(mark.table, row);
-      result.columns.forEach((column, index) => {
-        if (column.role !== "dimension" || seen.has(column.name)) return;
-        const data = result.data[index];
-        if (data) add(fromValue(column, valueAt(data, at), result.timeZone));
-      });
-    }
-    const measure = clickedMeasure(target, mark, marks);
-    const column = columnNamed(result.columns, measure);
-    if (column && measure !== undefined) {
-      add(
-        fromValue(
-          column,
-          members
-            ? valueAt(result.data[result.columns.indexOf(column)] ?? [], members[0] ?? 0)
-            : exactly(result, column, fromKey(readField(mark.table, measure, row))),
-          result.timeZone,
-        ),
-      );
-    }
-  }
+  );
   return out;
+}
+
+/**
+ * The rows of the result some rows of a mark's table are drawn from, each
+ * once: none for a row the chart filled in; undefined where the table does
+ * not say (`MarkInfo`).
+ */
+function resultRows(mark: MarkInfo, at: readonly number[]): number[] | undefined {
+  const rows = new Set<number>();
+  for (const row of at) {
+    if (mark.filled?.[row]) continue;
+    const members = mark.members?.[row];
+    if (members !== undefined) for (const member of members) rows.add(member);
+    else if (hasOriginalRows(mark.table) || resultOf(mark.table) !== undefined) {
+      const own = originalRow(mark.table, row);
+      if (own >= 0) rows.add(own);
+    } else return undefined;
+  }
+  return [...rows];
+}
+
+/** The most groups a click says one by one: a number of more says none of them. */
+const MOST_GROUPS = 2000;
+
+/**
+ * The number an item shows of some rows of the result, beside what else the
+ * click names: a row's value, and where `named` does not say by itself
+ * which rows they are, the groups it counts (`ClickedValue`).
+ */
+function numberOf(
+  measure: ResultColumn,
+  rows: readonly number[],
+  named: readonly ClickedValue[],
+  result: DrawingContext["result"],
+  truncated: boolean,
+): ClickedValue | undefined {
+  const values = result.data[result.columns.indexOf(measure)] ?? [];
+  const groupings = result.columns.flatMap((column, index) => {
+    const data = result.data[index];
+    return column.role === "dimension" && data ? [{ column, data }] : [];
+  });
+  // Rows filled in hold no number: it is of none of the result's groups.
+  if (rows.length === 0)
+    return { column: measure.name, of: [], ...(truncated ? {} : { whole: true as const }) };
+  const groupOf = (row: number): ClickedGrouping[] =>
+    groupings.flatMap(({ column, data }) => {
+      const value = fromValue(column, valueAt(data, row), result.timeZone);
+      return "of" in value ? [] : [value as ClickedGrouping];
+    });
+  // Rows that are no groups are said by what they hold.
+  const grouped = result.columns.some((column) => column.kind !== "raw");
+  const [first = 0] = rows;
+  const one =
+    rows.length === 1 ? fromValue(measure, valueAt(values, first), result.timeZone) : undefined;
+  const says = new Set(named.map((value) => JSON.stringify(value)));
+  if (
+    one !== undefined &&
+    (!grouped || groupOf(first).every((value) => says.has(JSON.stringify(value))))
+  )
+    return one;
+  const others = othersHolding(result, values, rows, named);
+  const whole = !truncated && others.length === 0;
+  if (!grouped && whole) return undefined;
+  return {
+    ...(one !== undefined && "value" in one ? one : { column: measure.name }),
+    of:
+      rows.length > MOST_GROUPS
+        ? []
+        : grouped
+          ? // Two rows of one group are that group, once.
+            [...new Map(rows.map(groupOf).map((one) => [JSON.stringify(one), one])).values()]
+          : truncated
+            ? []
+            : ownNumbers(measure, values, rows, others, result.timeZone),
+    ...(whole ? { whole: true as const } : {}),
+  };
+}
+
+/**
+ * What tells rows of no groups from the others that hold what a click
+ * names: the numbers they hold, each once. None where one of the others
+ * holds one of them too.
+ */
+function ownNumbers(
+  measure: ResultColumn,
+  values: ColumnData,
+  rows: readonly number[],
+  others: readonly number[],
+  timeZone: string,
+): ClickedGrouping[][] {
+  const numbers = (of: readonly number[]) =>
+    new Map(
+      of.flatMap((row) => {
+        const number = fromValue(measure, valueAt(values, row), timeZone);
+        return "value" in number && number.value !== null
+          ? [[number.value, { column: measure.name, value: number.value }] as const]
+          : [];
+      }),
+    );
+  const own = numbers(rows);
+  return [...numbers(others).keys()].some((number) => own.has(number))
+    ? []
+    : [...own.values()].map((number) => [number]);
+}
+
+/**
+ * The other rows of the result that hold what a click names, but for those
+ * with no number, which a sum passes over as well.
+ */
+function othersHolding(
+  result: DrawingContext["result"],
+  values: ColumnData,
+  rows: readonly number[],
+  named: readonly ClickedValue[],
+): number[] {
+  const own = new Set(rows);
+  const tests = named.flatMap((value) => {
+    const index = result.columns.findIndex((column) => column.name === value.column);
+    const column = result.columns[index];
+    const data = result.data[index];
+    return column && data ? [(row: number) => holds(value, column, valueAt(data, row))] : [];
+  });
+  const others: number[] = [];
+  for (let row = 0; row < result.rowCount; row++) {
+    if (own.has(row) || valueAt(values, row) === null) continue;
+    if (tests.every((test) => test(row))) others.push(row);
+  }
+  return others;
+}
+
+/** Whether a value of a column is the one a click names, or lies in its range. */
+function holds(
+  clicked: ClickedValue,
+  column: ResultColumn,
+  raw: string | number | boolean | null,
+): boolean {
+  if ("value" in clicked) {
+    return (
+      raw === clicked.value ||
+      (typeof raw === "string" && isNumber(column) && resultValue(column, raw) === clicked.value)
+    );
+  }
+  if (!("from" in clicked) || raw === null || typeof raw === "boolean") return false;
+  const [at, from, to] = [digitsOf(raw), digitsOf(clicked.from), digitsOf(clicked.to)];
+  if (at === undefined || from === undefined || to === undefined) return false;
+  const end = compareDigits(at, to);
+  return compareDigits(at, from) >= 0 && (end < 0 || (clicked.closed === true && end === 0));
 }
 
 /**
@@ -416,10 +580,40 @@ function rowValues(click: RowClick, context: DrawingContext): ClickedValue[] {
     if (!column || !Object.hasOwn(click.values, name)) return undefined;
     return fromValue(column, click.values[name] ?? null, result.timeZone);
   };
-  if (click.column === undefined) {
-    return result.columns.flatMap((column) => at(column.name) ?? []);
+  const held = result.columns.flatMap((column) => at(column.name) ?? []);
+  const own = columnNamed(result.columns, click.column);
+  if (click.column === undefined) return held;
+  if (own === undefined) return [];
+  const clicked = at(own.name);
+  const summary = result.columns.some((column) => column.kind === "aggregation");
+  const alone = result.columns.every(
+    (column) => column.kind !== "breakout" || Object.hasOwn(click.values, column.name),
+  );
+  if (clicked !== undefined && (alone || !summary)) return withGroupings(result, own.name, at);
+  // A number of several rows: rows that are no groups are said by what they hold.
+  if (!summary) return held;
+  const groupings = held.filter((value) => value.column !== own.name);
+  if (click.rows !== undefined) {
+    const number = numberOf(own, click.rows, groupings, result, !click.every);
+    return number === undefined ? groupings : [...groupings, number];
   }
-  return withGroupings(result, click.column, at);
+  return [
+    ...groupings,
+    {
+      ...(clicked !== undefined && "value" in clicked ? clicked : { column: own.name }),
+      // Every grouping named is one group, which the number is of; of fewer, which groups the
+      // question kept is not known here.
+      of: alone
+        ? [
+            groupings.filter(
+              (value): value is ClickedGrouping =>
+                !("of" in value) && columnNamed(result.columns, value.column)?.kind === "breakout",
+            ),
+          ]
+        : [],
+      ...(click.every ? { whole: true as const } : {}),
+    },
+  ];
 }
 
 /** A cell's value read by `at`, after its row's groupings where the result is a summary. */
@@ -474,58 +668,68 @@ function brushValues(click: BrushClick, context: DrawingContext): ClickedValue[]
 }
 
 /**
+ * The rows of a result holding some columns' values, each as a grid of the
+ * result holds it: a number carried as digits by the double standing for
+ * them (`exactColumn`: two neighbouring integers can round to one double,
+ * so the digits' own would find both), a boolean by its label, a missing
+ * value as null. None where the result has no such column.
+ */
+export function rowsHolding(
+  result: Pick<ResultSet, "columns" | "data" | "rowCount">,
+  keys: readonly (readonly [column: string, key: string | number | null])[],
+): number[] {
+  const tests: ((row: number) => boolean)[] = [];
+  for (const [name, key] of keys) {
+    const index = result.columns.findIndex((column) => column.name === name);
+    const column = result.columns[index];
+    const data = result.data[index];
+    if (!column || !data) return [];
+    const numbers = carriedAsDigits(column) ? exactColumn(data, result.rowCount).values : null;
+    tests.push((row) => {
+      if (numbers && typeof key === "number") return numbers[row] === key;
+      const value = valueAt(data, row);
+      return (typeof value === "boolean" ? (value ? TRUE_LABEL : FALSE_LABEL) : value) === key;
+    });
+  }
+  const rows: number[] = [];
+  for (let row = 0; row < result.rowCount; row++) {
+    if (tests.every((test) => test(row))) rows.push(row);
+  }
+  return rows;
+}
+
+/**
  * A pivot cell's values: the result row of its combination, read as a
- * table's cell is, where the cell is one row's; its two groupings alone
- * where it stands for several rows, whose number is no one row's; a
- * totals cell or the row's own cell, its row's grouping alone.
+ * table's cell is, where the cell is one row's; its two groupings where it
+ * stands for several rows, and a totals cell its row's, with the groups the
+ * number is of; the row's own cell, its row's grouping alone.
  */
 function pivotValues(click: PivotCellClick, context: DrawingContext): ClickedValue[] {
   const { drawing, result } = context;
   if (drawing.kind !== "pivot") return [];
-  // Compare in the grid's coordinates. Two neighbouring integers can
-  // round to the same double, so use the same ordered mapping as the
-  // drawing and take the drill's value from the matching original row.
-  const axis = (name: string) => {
-    const index = result.columns.findIndex((column) => column.name === name);
-    const data = result.data[index];
-    const column = result.columns[index];
-    if (!data || !column) return undefined;
-    const numbers = carriedAsDigits(column) ? exactColumn(data, result.rowCount).values : null;
-    return {
-      data,
-      matches(row: number, key: string | number | null) {
-        if (numbers && typeof key === "number") return numbers[row] === key;
-        const value = valueAt(data, row);
-        return (typeof value === "boolean" ? (value ? TRUE_LABEL : FALSE_LABEL) : value) === key;
-      },
-    };
-  };
-  const rows = axis(drawing.rows);
-  const across = axis(drawing.pivot);
+  const across = result.data[result.columns.findIndex(({ name }) => name === drawing.pivot)];
+  const rows = result.data[result.columns.findIndex(({ name }) => name === drawing.rows)];
   if (!rows || !across) return [];
-  let found = -1;
-  let matches = 0;
-  for (let row = 0; row < result.rowCount; row++) {
-    if (!rows.matches(row, click.rows)) continue;
-    if (click.pivot !== undefined && !across.matches(row, click.pivot)) continue;
-    if (found < 0) found = row;
-    matches++;
+  const matching = rowsHolding(result, [
+    [drawing.rows, click.rows],
+    ...(click.pivot === undefined ? [] : ([[drawing.pivot, click.pivot]] as const)),
+  ]);
+  const [found] = matching;
+  if (found === undefined) return [];
+  const cell = click.pivot !== undefined && click.measure !== undefined;
+  if (cell && matching.length === 1) {
+    return cellValues({ kind: "cell", row: found, column: click.measure ?? "" }, context);
   }
-  if (found < 0) return [];
-  if (click.pivot !== undefined && click.measure !== undefined) {
-    if (matches === 1) {
-      return cellValues({ kind: "cell", row: found, column: click.measure }, context);
-    }
-    const values: ClickedValue[] = [];
-    for (const [name, data] of [
-      [drawing.rows, rows.data],
-      [drawing.pivot, across.data],
-    ] as const) {
-      const column = columnNamed(result.columns, name);
-      if (column) values.push(fromValue(column, valueAt(data, found), result.timeZone));
-    }
-    return values;
+  const values: ClickedValue[] = [];
+  for (const [name, data] of [
+    [drawing.rows, rows],
+    ...(cell ? ([[drawing.pivot, across]] as const) : []),
+  ] as const) {
+    const column = columnNamed(result.columns, name);
+    if (column) values.push(fromValue(column, valueAt(data, found), result.timeZone));
   }
-  const column = columnNamed(result.columns, drawing.rows);
-  return column ? [fromValue(column, valueAt(rows.data, found), result.timeZone)] : [];
+  // A total, or a cell of several rows: its number says which rows it is of.
+  const measure = columnNamed(result.columns, click.measure);
+  const number = measure && numberOf(measure, matching, values, result, drawing.truncated);
+  return number === undefined ? values : [...values, number];
 }

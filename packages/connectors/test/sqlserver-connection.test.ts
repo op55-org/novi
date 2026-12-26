@@ -14,7 +14,7 @@ import {
 import { localhostLookup } from "./support/loopback.ts";
 import {
   always,
-  certificates,
+  certificate,
   closeOpened,
   failure,
   onStandIn,
@@ -41,7 +41,7 @@ afterEach(closeOpened);
 onStandIn("the network", () => {
   const answers = conformanceAnswers;
   const local = () => sqlserverContext({ lookup: localhostLookup });
-  const authority = certificates?.ca ?? "";
+  const authority = certificate?.cert ?? "";
 
   it("is encrypted and the server's name checked, unless the form says otherwise", async () => {
     const { standIn, connection } = await source(
@@ -305,7 +305,7 @@ onStandIn("a server that sends Novi on to another", () => {
     it("does not say it where nothing answers there, or its certificate is another's", async () => {
       const second = await started();
       const { port } = second;
-      const verified = { tls: "verify", caCertificate: certificates?.ca ?? "" };
+      const verified = { tls: "verify", caCertificate: certificate?.cert ?? "" };
       // Its own certificate is checked first, so it is at the name every stand-in's is for.
       const secure = await told(`${PASSWORD}.test`, port, {
         ...verified,
@@ -335,7 +335,7 @@ onStandIn("a server that sends Novi on to another", () => {
 
   it("checks the certificate of the server it reached against that server's own name", async () => {
     const second = await started();
-    const verified = { host: "localhost", tls: "verify", caCertificate: certificates?.ca ?? "" };
+    const verified = { host: "localhost", tls: "verify", caCertificate: certificate?.cert ?? "" };
     const to = async (host: string) => {
       const first = await started({ sendsOnTo: { host, port: second.port } });
       return sourceOn(first.port, { ...verified, routedHosts: "other.test" }, anywhere());

@@ -19,10 +19,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   addressId,
   addressOf,
+  allUnread,
   apiQuery,
   endSourceTables,
   failedReads,
   fetchTables,
+  questionQuery,
+  type ReadAgain,
   type TableAddress,
   tableKey,
   useTables,
@@ -365,23 +368,48 @@ export function withReadQuestions(queryClient: QueryClient, context: EditContext
   };
 }
 
-/** What the query library knows of a saved question the page has read: its data source too. */
+/** What the query library knows of a saved question the page has read: its data source and what it asks too. */
 export function questionInfo(
-  question: Pick<Question, "name" | "resultColumns" | "datasourceId">,
+  question: Pick<Question, "name" | "resultColumns" | "datasourceId" | "query">,
 ): QuestionInfo {
   return {
     name: question.name,
     columns: question.resultColumns,
     datasourceId: question.datasourceId,
+    query: question.query,
+    remembered: true,
   };
 }
 
-/** A question's metadata, or the specific reads keeping it from being ready. */
+/**
+ * A question's metadata, or the specific reads keeping it from being ready.
+ * What was read of it stays when reading it again fails, as a page does
+ * (`keptRead`), and `unread` says so for the page.
+ */
 interface MetadataReading {
   answerKey: number;
   metadata: QuestionMetadata | undefined;
   error: unknown;
   retry: () => void;
+  unread: ReadAgain | undefined;
+}
+
+/** Reading an input again, where what it held is kept after its latest reading failed. */
+function readAgain(
+  read:
+    | {
+        data: unknown;
+        isError: boolean;
+        isFetching: boolean;
+        refetch: (options: { cancelRefetch: false }) => unknown;
+      }
+    | undefined,
+): ReadAgain | undefined {
+  if (!read?.isError || read.data === undefined) return undefined;
+  return {
+    retrying: read.isFetching,
+    retry: () => void read.refetch({ cancelRefetch: false }),
+  };
 }
 
 /** Follow saved inputs as far as the cache knows, once per id even in a cycle. */
@@ -431,18 +459,15 @@ export function useMetadataReadings(
   const dependencies = new Map([...queries].map(([key, query]) => [key, inputsOf(client, query)]));
   const ids = [...new Set([...dependencies.values()].flat())].sort();
   const questions = useQueries({
-    queries: ids.map((id) => apiQuery(questionRoutes.get, { params: { id } })),
+    queries: ids.map((id) => questionQuery(client, id)),
   });
   const questionAt = new Map(ids.map((id, index) => [id, questions[index]]));
   const revisions = questions
-    .map((entry) =>
-      entry.isError ? "" : entry.data ? `${entry.data.id}@${entry.data.revision}` : "",
-    )
+    .map((entry) => (entry.data ? `${entry.data.id}@${entry.data.revision}` : ""))
     .join(",");
   const sources = useMemo(() => {
     const found: Record<string, QuestionInfo> = {};
-    for (const entry of questions)
-      if (entry.data && !entry.isError) found[entry.data.id] = questionInfo(entry.data);
+    for (const entry of questions) if (entry.data) found[entry.data.id] = questionInfo(entry.data);
     return found;
   }, [revisions]);
   const plans = new Map<string, TablePlan>();
@@ -474,7 +499,7 @@ export function useMetadataReadings(
     const ids = dependencies.get(key) ?? [];
     for (const id of ids) {
       const entry = questionAt.get(id);
-      if (!entry?.data || entry.isError) continue;
+      if (!entry?.data) continue;
       versions.set(id, String(entry.data.revision));
       const plan = nested.get(id) ?? planOf(entry.data.query);
       nested.set(id, plan);
@@ -495,25 +520,20 @@ export function useMetadataReadings(
       entries[i]?.dataUpdatedAt,
       entries[i]?.data?.accessKey,
       entries[i]?.data === null,
-      entries[i]?.isError,
+      entries[i]?.data === undefined,
     ]),
   );
   const ready = useMemo(() => {
     const result = new Map<string, QuestionMetadata>();
-    if (!datasources.data || datasources.isError) return result;
+    if (!datasources.data) return result;
     const listed = datasources.data.datasources;
     for (const [key, plan] of plans) {
-      if (
-        dependencies.get(key)?.some((id) => !sources[id]) ||
-        plan.missing.length ||
-        plan.named.some((address) => entryAt.get(addressId(address))?.isError)
-      )
-        continue;
+      if (dependencies.get(key)?.some((id) => !sources[id]) || plan.missing.length) continue;
       const datasource = listed.find((source) => source.id === queries.get(key)?.datasourceId);
       result.set(key, questionMetadata(datasource, plan.held, sources, listed));
     }
     return result;
-  }, [queries, sources, entriesKey, datasources.data, datasources.isError]);
+  }, [queries, sources, entriesKey, datasources.data]);
 
   const readings = new Map<string, MetadataReading>();
   for (const key of queries.keys()) {
@@ -527,6 +547,7 @@ export function useMetadataReadings(
       answerKey: keys.get(key)?.key ?? 0,
       metadata: ready.get(key),
       ...failedReads(inputs),
+      unread: allUnread(...inputs.map(readAgain)),
     });
   }
   return readings;

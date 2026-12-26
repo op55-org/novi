@@ -170,23 +170,24 @@ function withOptional(
   return column;
 }
 
-/** The description of a grouping. */
+/** The description of a grouping; an automatic one's by the unit it takes, where that is certain. */
 export function describeBreakout(named: ResolvedNamed): QueryColumn {
   const column = underlyingColumn(named.expr);
   const { unit, binning } = unitAndBinning(named.expr);
+  const guessed = named.expr.kind === "call" && named.expr.automatic?.certain === false;
   const through = column && passedThrough(column);
   const plain = column && !unit && !binning;
   return withOptional(
     {
       name: named.name,
-      displayName: named.displayName ?? exprText(named.expr),
+      displayName: named.displayName ?? exprText(named.expr, { quote: true, taken: true }),
       baseType: named.expr.type,
       kind: "breakout",
       role: "dimension",
     },
     {
       semanticType: column?.semanticType,
-      unit: unit ?? through?.unit,
+      unit: guessed ? undefined : (unit ?? through?.unit),
       binning: binning ?? through?.binning,
       field: column?.field,
       display: column?.display,

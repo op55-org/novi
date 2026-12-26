@@ -28,33 +28,38 @@ export interface CountedDatabase {
 export async function openCountedDatabase(): Promise<CountedDatabase> {
   const client = await PGlite.create();
   let counting: Counted | null = null;
-  const counted = new Proxy(client, {
-    get(target, property) {
-      if (property === "query") {
-        return async (text: string, params: unknown[] = [], ...rest: unknown[]) => {
-          const result = (await (target.query as (...args: unknown[]) => Promise<unknown>)(
-            text,
-            params,
-            ...rest,
-          )) as { rows?: unknown[] };
-          if (counting) {
-            const rows = result.rows?.length ?? 0;
-            counting.statements++;
-            counting.rows += rows;
-            const table = /from\s+"?([a-z_]+)"?/i.exec(text)?.[1] ?? "(other)";
-            const entry = counting.byTable[table] ?? { statements: 0, rows: 0 };
-            entry.statements++;
-            entry.rows += rows;
-            counting.byTable[table] = entry;
-            counting.queries.push({ text, params, rows });
-          }
-          return result;
-        };
-      }
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
+  const count = (text: string, params: unknown[], rows: number) => {
+    if (!counting) return;
+    counting.statements++;
+    counting.rows += rows;
+    const table = /from\s+"?([a-z_]+)"?/i.exec(text)?.[1] ?? "(other)";
+    const entry = counting.byTable[table] ?? { statements: 0, rows: 0 };
+    entry.statements++;
+    entry.rows += rows;
+    counting.byTable[table] = entry;
+    counting.queries.push({ text, params, rows });
+  };
+  /** What runs statements, the client or one of its transactions, with each statement counted. */
+  const counts = <T extends object>(runner: T): T =>
+    new Proxy(runner, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target) as unknown;
+        if (typeof value !== "function") return value;
+        const own = value.bind(target) as (...args: unknown[]) => Promise<unknown>;
+        if (property === "query") {
+          return async (text: string, params: unknown[] = [], ...rest: unknown[]) => {
+            const result = (await own(text, params, ...rest)) as { rows?: unknown[] };
+            count(text, params, result.rows?.length ?? 0);
+            return result;
+          };
+        }
+        if (property === "transaction") {
+          return (work: (tx: object) => Promise<unknown>) => own((tx: object) => work(counts(tx)));
+        }
+        return own;
+      },
+    });
+  const counted = counts(client);
   return {
     database: embeddedDatabase(counted),
     client,

@@ -24,6 +24,18 @@ export interface TabChannel {
 
 const NAME = "novi.session";
 
+declare global {
+  interface Window {
+    /**
+     * The channel `public/first.js` listened on before it asked who is
+     * signed in, until the app goes on with it. What another tab told since
+     * is heard by one or the other: a channel of the app's own would miss
+     * what was told before it was opened.
+     */
+    noviTabs?: BroadcastChannel | undefined;
+  }
+}
+
 /** A message as another tab sent it, or null when it is not one. */
 function read(data: unknown): TabMessage | null {
   if (typeof data !== "object" || data === null) return null;
@@ -36,7 +48,8 @@ function read(data: unknown): TabMessage | null {
 /** The channel between this browser's tabs. */
 export function browserTabs(): TabChannel {
   if (typeof BroadcastChannel === "function") {
-    const channel = new BroadcastChannel(NAME);
+    const channel = window.noviTabs ?? new BroadcastChannel(NAME);
+    window.noviTabs = undefined;
     return {
       post: (message) => channel.postMessage(message),
       listen(handler) {

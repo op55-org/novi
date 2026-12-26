@@ -7,6 +7,7 @@ import {
   fieldDisplaySchema,
   semanticTypeSchema,
   timeUnitSchema,
+  weekStartSchema,
 } from "./types.ts";
 
 /** The version of the result documents this release writes. */
@@ -116,12 +117,26 @@ export type QueryColumn = z.infer<typeof queryColumnSchema>;
 /** A column of a result: its description, and how its values travel. */
 export const resultColumnSchema = queryColumnSchema.extend({
   encoding: columnEncodingSchema,
-  /** Set when a number lost precision on the way (more digits than a double holds). */
+  /**
+   * Set when a value could not be held exactly: a number with more digits
+   * than a double holds, or a value that could not be read (`unread`).
+   */
   lossy: z.boolean().optional(),
+  /**
+   * Set beside `lossy` when a value could not be read as the column's type
+   * and arrived as null, as text in a column of numbers.
+   */
+  unread: z.boolean().optional(),
   /** Set when not-a-number or infinite values were replaced by null. */
   nonFinite: z.boolean().optional(),
 });
 export type ResultColumn = z.infer<typeof resultColumnSchema>;
+
+/** What a result's column is, without how the values of this one answer travelled. */
+export function asQueryColumn(column: ResultColumn): QueryColumn {
+  const { encoding: _e, lossy: _l, unread: _u, nonFinite: _n, ...described } = column;
+  return described;
+}
 
 /**
  * What the compiler promises about a column of a statement it wrote, so that
@@ -178,6 +193,12 @@ export const resultSetSchema = z.object({
   runId: z.string(),
   /** The zone times were truncated in and dates stand in. Charts and tables write times in it. */
   timeZone: z.string(),
+  /**
+   * The day weeks started on in this run: the query's own, else the
+   * installation's. A chart that lays days out in weeks starts them on it.
+   * Absent in a result nobody ran (an example), where weeks start on Monday.
+   */
+  weekStart: weekStartSchema.optional(),
   columns: z.array(resultColumnSchema),
   data: z.array(columnDataSchema),
   rowCount: z.number().int().min(0),
@@ -259,25 +280,61 @@ export function someRowsOf(
   return { of: of !== null && Number.isFinite(of) && of > result.rowCount ? of : null };
 }
 
+const clickedColumnValue = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+
+const clickedRangeSchema = z.object({
+  column: z.string(),
+  from: z.union([z.string(), z.number()]),
+  to: z.union([z.string(), z.number()]),
+  closed: z.literal(true).optional(),
+});
+
 /**
- * What a click on a chart or table stands for in one column of its result:
- * the column's value (times as epoch milliseconds), or a range from `from`
+ * What a clicked item stands for in one grouping of its result: the
+ * column's value (times as epoch milliseconds), or a range from `from`
  * (included) to `to` (not included, unless `closed`: the last bin of a
  * chart's own binning, which holds its largest value) for a time bucket
- * or a bin. `@novi/viz` reads clicks into these; `@novi/query` turns them
- * into drills.
+ * or a bin.
+ */
+export const clickedGroupingSchema = z.union([
+  z.object({ column: z.string(), value: clickedColumnValue }),
+  clickedRangeSchema,
+]);
+export type ClickedGrouping = z.infer<typeof clickedGroupingSchema>;
+
+/** The groups a clicked number counts, where the click's other values do not say them by themselves. */
+const countedGroups = {
+  /**
+   * The groups of the result the number is of, each by the values of its
+   * groupings: a day's hours, the two years an arrow goes between. In a
+   * question of rows, which has no groups, each number its rows hold, where
+   * a chart leaves out others that hold the click's other values. Empty
+   * where what was clicked cannot say them.
+   */
+  of: z.array(z.array(clickedGroupingSchema)),
+  /** They are every group of the result that holds the click's other values. */
+  whole: z.literal(true).optional(),
+};
+
+/**
+ * What a click on a chart or table stands for in one column of its result:
+ * a grouping's value or range (`clickedGroupingSchema`), or the number the
+ * clicked item shows. A number of one row of the result is its value. One
+ * of several rows, or of a part of what the click's other values name (the
+ * one hour of a day the result holds), says the groups it counts (`of`), so
+ * a drill opens their rows and no others.
+ *
+ * `@novi/viz` reads clicks into these; `@novi/query` turns them into drills.
  */
 export const clickedValueSchema = z.union([
   z.object({
     column: z.string(),
-    value: z.union([z.string(), z.number(), z.boolean(), z.null()]),
+    value: clickedColumnValue,
+    of: countedGroups.of.optional(),
+    whole: countedGroups.whole,
   }),
-  z.object({
-    column: z.string(),
-    from: z.union([z.string(), z.number()]),
-    to: z.union([z.string(), z.number()]),
-    closed: z.literal(true).optional(),
-  }),
+  clickedRangeSchema,
+  z.object({ column: z.string(), ...countedGroups }),
 ]);
 export type ClickedValue = z.infer<typeof clickedValueSchema>;
 

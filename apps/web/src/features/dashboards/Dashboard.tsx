@@ -5,6 +5,7 @@ import {
   type DownloadFormat,
   dashboardRoutes,
   dashboardStartSchema,
+  datasourceRoutes,
   isNoviError,
   newId,
   type OwnedQuestion,
@@ -27,7 +28,7 @@ import {
   outsideList,
   type ParameterWiring,
 } from "@novi/query";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -46,6 +47,7 @@ import {
   Search,
   Share2,
   Text,
+  TextInitial,
   Timer,
   Undo2,
 } from "lucide-react";
@@ -63,7 +65,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { apiKey, apiQuery, call, failedTableRun, isRefusal } from "../../api/index.ts";
+import {
+  apiKey,
+  apiQuery,
+  call,
+  failedTableRun,
+  isRefusal,
+  type ReadAgain,
+} from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import {
@@ -74,6 +83,7 @@ import {
   useSayEnded,
 } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
+import { ofSameThing } from "../../app/shell/keyboard.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
@@ -96,7 +106,7 @@ import { DrillMenu, type MenuReturn, menuReturn } from "../drills/index.ts";
 import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
-import { downloadRun, downloadSortOf, tableReads } from "../runs/index.ts";
+import { downloadSortOf, tableReads, useDownloads } from "../runs/index.ts";
 import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
 import {
   type KeptView,
@@ -114,9 +124,12 @@ import {
   CardOrderContext,
   DashboardContext,
   type DashboardEnvironment,
+  type EditedQuestion,
+  type MayEdit,
   VisibilityTracker,
 } from "./context.ts";
 import { addTabTo, DashboardTabs } from "./DashboardTabs.tsx";
+import { DescriptionField, descriptionProblem } from "./Description.tsx";
 import {
   cardsOn,
   cardTitle,
@@ -163,6 +176,7 @@ import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from 
 import type { ReplacedThing } from "./merge.ts";
 import { NewDashboardDialog } from "./NewDashboardDialog.tsx";
 import { PastDashboard } from "./PastDashboard.tsx";
+import { usePlaceActions } from "./placeActions.tsx";
 import {
   arrives,
   type Choice,
@@ -195,6 +209,7 @@ import { cardShape, phoneHeight } from "./shape.ts";
 import {
   clearReturnedQuestion,
   clearStashedEdit,
+  type Panel,
   peekReturnedQuestion,
   peekStashedEdit,
   type ReturnedQuestion,
@@ -202,11 +217,12 @@ import {
   stashEdit,
   stashedEditKey,
 } from "./stash.ts";
+import { TrashNotice } from "./TrashNotice.tsx";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
 import {
   clickFilters,
-  sameTarget,
   startFilter,
+  stillFits,
   type TargetChoice,
   targetsFor,
   wiringForQuestion,
@@ -220,7 +236,6 @@ const EditGrid = lazy(loadEditGrid);
 const REFRESH_MINUTES = [0, 1, 5, 15, 60] as const;
 
 type Picker = { mode: "add" } | { mode: "replace"; cardId: string } | null;
-type Panel = { kind: "filter"; id: string } | { kind: "visualization"; cardId: string } | null;
 
 /**
  * A click on a card's answer, whose menu is open. What it offers is worked
@@ -275,16 +290,19 @@ type Finished =
 
 interface DashboardViewProps {
   dashboard: DashboardRead &
-    Pick<Dashboard, "id" | "collectionId" | "audience" | "archived"> & {
-      actions: Pick<Dashboard["actions"], "edit" | "move">;
+    Pick<Dashboard, "id" | "collectionId" | "audience" | "archived" | "copyLeavesOut"> & {
+      actions: Pick<Dashboard["actions"], "edit" | "move" | "trash" | "restore">;
     };
   /** A draft without a saved dashboard. Only the first save makes the document. */
   creating?: DashboardDraft & { creatingIn: string };
+  /** The latest reading of the dashboard failed: the page says so. */
+  unread?: ReadAgain | undefined;
 }
 
 /** A dashboard and its editor, including the first save from a draft. */
-export function DashboardView({ dashboard, creating }: DashboardViewProps) {
+export function DashboardView({ dashboard, creating, unread }: DashboardViewProps) {
   const leaving = useLeaveSignal();
+  const router = useRouter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -555,6 +573,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   useAutoRefresh(runner, refreshMinutes);
   const root = useRef<HTMLDivElement>(null);
   const fullScreen = useFullScreen(root);
+  // Full screen shows nothing outside the dashboard, so what the page says of its reading goes in it.
+  const [saidIn, setSaidIn] = useState<HTMLElement | null>(null);
   const [header, setHeader] = useState<HTMLElement | null>(null);
   useBarHeight(editing ? header : null, root);
 
@@ -638,9 +658,17 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       ),
     ) ?? [];
   const nameError = nameProblem ?? refusals.find((each) => each.part.kind === "name")?.message;
+  const invalidDescription = editing ? descriptionProblem(draft.description) : undefined;
+  const descriptionError =
+    invalidDescription ?? refusals.find((each) => each.part.kind === "description")?.message;
+  // Whether the description has its field with nothing in it yet.
+  const [describing, setDescribing] = useState(false);
   // The dialog that asks what a new dashboard starts with, open again on the one being edited.
   const [starting, setStarting] = useState(false);
-  const [panel, setPanel] = useState<Panel>(null);
+  const [panel, setPanel] = useState<Panel | null>(stash?.panel ?? null);
+  const latestPanel = useRef(panel);
+  latestPanel.current = panel;
+  const [writing] = useState(() => new Set(stash?.writing));
   const [picker, setPicker] = useState<Picker>(null);
   const [linking, setLinking] = useState(false);
   const [conflict, setConflict] = useState(asking);
@@ -1017,11 +1045,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         }
         const fits = (wire: CardWiring) => {
           const parameter = parameters.find((each) => each.id === wire.parameterId);
-          // Without its metadata nothing can be judged here; the save judges every wire.
-          if (!parameter || (owned.query.type === "structured" && !entry.metadata)) return true;
-          return targetsFor(entry.question, entry.metadata, parameter).some((target) =>
-            sameTarget(target.target, wire.target),
-          );
+          return !parameter || stillFits(entry.question, entry.metadata, parameter, wire.target);
         };
         dispatch({
           type: "change-owned",
@@ -1110,10 +1134,11 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       card?.kind === "question"
         ? present.questions.find((question) => question.id === card.questionId)
         : undefined;
-    if (owned?.query.type !== "structured" || !keepForQuestion()) return;
+    if (!owned || !mayEditOwned(owned) || !keepForQuestion()) return;
     void navigate({
       to: "/question/new",
       search: {
+        ...(owned.query.type === "native" ? { mode: "sql" as const } : {}),
         q: draftAddress(keep, { query: owned.query, visualization: owned.visualization }),
         dashboard: dashboard.id,
         owned: owned.id,
@@ -1220,6 +1245,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       draft: next.present,
       tabId: latestTab.current,
       confirmed: keptChoices(waits),
+      ...(latestPanel.current ? { panel: latestPanel.current } : {}),
+      writing: [...writing],
     });
     if (kept && peekStashedEdit(keep, id)) return true;
     clearStashedEdit(keep, id);
@@ -1227,7 +1254,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   };
   useEffect(() => {
     if (handedOver.current) handOver(handedOver.current);
-  }, [state.present, placing.waiting]);
+  }, [state.present, placing.waiting, panel]);
 
   const say = useSayEnded();
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
@@ -1277,7 +1304,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           params: { id: saved.id },
           search: (previous: DashboardSearch) =>
             tab && tab !== tabs[0]?.id ? withPageValue(previous, "tab", tab, parameters) : previous,
-          replace: true,
+          ...ofSameThing(router),
           ignoreBlocker: true,
         });
       }
@@ -1344,8 +1371,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       const said = refusalsOf(error, sent.draft).filter(({ part }) => {
         // A filter the draft no longer has (one taken off) has no settings to say it in.
         if (part.kind === "filter") return now.parameters.some((each) => each.id === part.id);
-        // Only a dashboard being made is asked what it starts with.
-        return part.kind === "name" || sent.draft.creatingIn !== undefined || "id" in part;
+        // Only a dashboard being made is asked where it goes.
+        return part.kind !== "place" || sent.draft.creatingIn !== undefined;
       });
       const filters = said.flatMap(({ part, message }) =>
         part.kind === "filter" ? [[part.id, message] as const] : [],
@@ -1468,15 +1495,20 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     // Until the reading comes, the menu a click opens waits for it.
     if (!entry) return true;
     const query = entry.question.query;
+    const answered = answerOf(state);
+    const columns = answered?.columns ?? [];
     if (
       canExplore(entry) &&
       query.type === "structured" &&
-      canDrill(query, { clicked: values, metadata: entry.metadata.provider })
+      canDrill(query, {
+        clicked: values,
+        metadata: entry.metadata.provider,
+        options: { timeZone: answered?.timeZone, answer: columns },
+      })
     )
       return true;
     const wiring = wiringOf(cardId);
     if (wiring.length === 0) return false;
-    const columns = answerOf(state)?.columns ?? [];
     return (
       clickFilters(
         values,
@@ -1484,6 +1516,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         wiredOf(wiring, entry),
         () => "",
         () => "",
+        answered?.timeZone ?? timeZone,
       ).length > 0
     );
   };
@@ -1510,6 +1543,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       (value) => (typeof value === "boolean" ? (value ? t("Yes") : t("No")) : String(value)),
       // A range is written in the zone of the answer it was brushed on.
       (from, to) => rangeWords(from, to, answered?.timeZone ?? timeZone),
+      answered?.timeZone ?? timeZone,
     );
     let found: Drill[] = [];
     if (canExplore(entry)) {
@@ -1524,6 +1558,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       if (applied.query.type === "structured" && applied.diagnostics.length === 0) {
         found = drills(applied.query, event.values, entry.metadata.provider, {
           timeZone: answered?.timeZone,
+          answer: answered?.columns,
         });
       }
     }
@@ -1584,6 +1619,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     });
   }, [waitingFor, readRevision, answerRevision]);
 
+  const downloads = useDownloads();
   const onDownload = (cardId: string, format: DownloadFormat) => {
     const card = draft.cards.find(
       (each): each is QuestionCardData => each.id === cardId && each.kind === "question",
@@ -1596,7 +1632,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     if (!question) return;
     // In the order the card's table on screen reads on in, where a person sorted it.
     const sort = downloadSortOf(cardViews.current.get(cardId), answerOf(runner.snapshot(cardId)));
-    downloadRun(
+    downloads.start(
+      cardId,
       routeUrl(runRoutes.downloadCard.path, { id: dashboard.id, cardId }),
       {
         format,
@@ -1606,12 +1643,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         ...sort,
       },
       name,
-    ).catch((error: unknown) =>
-      toast({
-        title: t("Novi could not download this question"),
-        description: messageOf(error),
-        tone: "error",
-      }),
     );
   };
 
@@ -1706,7 +1737,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   };
 
   // -- A card's answer at the window's size, named in the address so Back closes it --
-  const router = useRouter();
   const expanding = pageValue(search, "expand", draft.parameters);
   const expandedId = typeof expanding === "string" ? expanding : null;
   // The card this page opened, which Back leaves; one opened from an address is closed in place.
@@ -1796,6 +1826,39 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     }),
     [],
   );
+  const {
+    data: listed,
+    isError: unlisted,
+    isFetching: listing,
+    refetch: listAgain,
+  } = useQuery(apiQuery(datasourceRoutes.list));
+  const mayEdit = useCallback(
+    (question: EditedQuestion): MayEdit => {
+      // An answer from before stands for nothing while it is asked again, or where that failed:
+      // what they may do there can have been taken away since.
+      if (listing) return { answer: "asking" };
+      if (unlisted) return { answer: "failed", askAgain: () => void listAgain() };
+      if (listed === undefined) return { answer: "asking" };
+      const source = listed.datasources.find((each) => each.id === question.datasourceId);
+      const sql = question.queryType === "native";
+      if (sql ? source?.access.canWriteNative : source?.access.canQuery) return { answer: "yes" };
+      const why = sql
+        ? source
+          ? t("Editing this question needs permission to write SQL on {source}.", {
+              source: source.name,
+            })
+          : t("Editing this question needs permission to write SQL on its data source.")
+        : source
+          ? t("Editing this question needs permission to build questions on {source}.", {
+              source: source.name,
+            })
+          : t("Editing this question needs permission to build questions on its data source.");
+      return { answer: "no", why };
+    },
+    [listed, unlisted, listing, listAgain],
+  );
+  const mayEditOwned = ({ query }: OwnedQuestion): boolean =>
+    mayEdit({ queryType: query.type, datasourceId: query.datasourceId }).answer === "yes";
   const environment = useMemo<DashboardEnvironment>(
     () => ({
       dashboardId: dashboard.id,
@@ -1804,8 +1867,11 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       observe: tracker.observe,
       dispatch,
       actions,
+      writing,
+      downloads,
+      mayEdit,
     }),
-    [dashboard.id, phone, runner, tracker, actions],
+    [dashboard.id, phone, runner, tracker, actions, writing, downloads, mayEdit],
   );
 
   const onPlace = useCallback((id: string, box: Box) => {
@@ -1842,6 +1908,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     [draft.parameters, editing],
   );
   const invalidDefault = editing && draft.parameters.find((p) => outsideList(p, p.default));
+
+  // -- What is done with the whole dashboard --
+  const place = usePlaceActions(dashboard);
 
   // -- Sharing --
   const subscribe = useSubscriptionEntry("dashboard", dashboard.id);
@@ -1963,6 +2032,15 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     { label: t("Text"), icon: <Text aria-hidden />, onSelect: () => addContent("text") },
     { label: t("Heading"), icon: <Heading aria-hidden />, onSelect: () => addContent("heading") },
     { label: t("Link"), icon: <Link2 aria-hidden />, onSelect: () => setLinking(true) },
+    ...(draft.description === null
+      ? [
+          {
+            label: t("Description"),
+            icon: <TextInitial aria-hidden />,
+            onSelect: () => setDescribing(true),
+          },
+        ]
+      : []),
     ...(draft.tabs.length === 0
       ? [
           { kind: "separator" as const },
@@ -2015,6 +2093,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         disabled={
           !dirty ||
           !!nameProblem ||
+          !!invalidDescription ||
           waiting.length > 0 ||
           !!invalidFilter ||
           !!invalidDefault ||
@@ -2057,6 +2136,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         entries={[
           { label: subscribe.label, onSelect: () => setSubscribing(true) },
           showHistory,
+          ...(place.entries.length > 0 ? [{ kind: "separator" as const }, ...place.entries] : []),
           { kind: "separator" },
           { kind: "label", label: t("Refresh automatically") },
           {
@@ -2196,226 +2276,235 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   }
 
   return (
-    <Page title={draft.name} width="full">
+    <Page title={draft.name} width="full" unread={unread} sayIn={saidIn}>
       <DashboardContext.Provider value={environment}>
         <CardOrderContext.Provider value={cardOrder}>
-          {/* Full screen shows the dashboard alone: what floats over it goes inside. */}
-          <FloatingContainer element={fullScreen.on ? root.current : null}>
-            <div
-              ref={root}
-              className="dash"
-              data-editing={editing ? "" : undefined}
-              data-full-screen={fullScreen.on ? "" : undefined}
-            >
-              <header ref={setHeader} className="dash__header">
-                {editing ? (
-                  <input
-                    className="dash__name dash__name--field"
-                    aria-label={t("Name")}
-                    value={draft.name}
-                    aria-invalid={nameError ? true : undefined}
-                    aria-describedby={nameError ? nameErrorId : undefined}
-                    onFocus={() => {
-                      nameAtFocus.current = draft.name;
-                    }}
-                    // The router scrolls what a page draws to where the page before it had what
-                    // stood there. After a first save that is this field's end, and with no one
-                    // typing in it, the ellipsis there shows nothing of a long name.
-                    onScroll={({ currentTarget: field }) => {
-                      if (field !== document.activeElement) field.scrollLeft = 0;
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      dispatch({ type: "rename", name: nameAtFocus.current, merge: "typing" });
-                      event.currentTarget.blur();
-                    }}
-                    onChange={(event) =>
-                      dispatch({ type: "rename", name: event.target.value, merge: "typing" })
-                    }
-                  />
-                ) : (
-                  <h1 className="dash__name">{draft.name}</h1>
-                )}
-                <div className="dash__actions">{actionsBar}</div>
-              </header>
-              {nameError ? (
-                <Notice role="alert" tone="danger">
-                  <span id={nameErrorId}>{nameError}</span>
-                </Notice>
-              ) : null}
-              <PlacingNotices
-                waiting={waiting}
-                onRetry={placing.retry}
-                onTakeBack={placing.takeBack}
-              />
-              {finished ? (
-                <Notice
-                  role="alert"
-                  tone="danger"
-                  action={
-                    finished.id ? (
-                      <ButtonLink
-                        size="compact"
-                        to="/dashboard/$id"
-                        params={{ id: finished.id }}
-                        search={{}}
-                        target="_blank"
-                        rel="noopener"
-                      >
-                        {t("Open saved dashboard")}
-                      </ButtonLink>
-                    ) : null
+          <div
+            ref={root}
+            className="dash"
+            data-editing={editing ? "" : undefined}
+            data-full-screen={fullScreen.on ? "" : undefined}
+          >
+            {fullScreen.on ? <div ref={setSaidIn} className="dash__said" /> : null}
+            <header ref={setHeader} className="dash__header">
+              {editing ? (
+                <input
+                  className="dash__name dash__name--field"
+                  aria-label={t("Name")}
+                  value={draft.name}
+                  aria-invalid={nameError ? true : undefined}
+                  aria-describedby={nameError ? nameErrorId : undefined}
+                  onFocus={() => {
+                    nameAtFocus.current = draft.name;
+                  }}
+                  // The router scrolls what a page draws to where the page before it had what
+                  // stood there. After a first save that is this field's end, and with no one
+                  // typing in it, the ellipsis there shows nothing of a long name.
+                  onScroll={({ currentTarget: field }) => {
+                    if (field !== document.activeElement) field.scrollLeft = 0;
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    dispatch({ type: "rename", name: nameAtFocus.current, merge: "typing" });
+                    event.currentTarget.blur();
+                  }}
+                  onChange={(event) =>
+                    dispatch({ type: "rename", name: event.target.value, merge: "typing" })
                   }
-                >
-                  {finished.why === "left-behind"
-                    ? t(
-                        "The dashboard was saved, without what you changed since. Copy those changes before leaving this page.",
-                      )
-                    : t(
-                        "This draft was saved already. Copy your changes before leaving this page.",
-                      )}
-                </Notice>
-              ) : null}
-              <RefusedNotice
-                refusals={refusals}
-                draft={draft}
-                onStart={() => setStarting(true)}
-                onEditQuestion={editOwned}
-                onShowTab={selectTab}
-                onShowCard={(card) => {
-                  if (card.tabId) selectTab(card.tabId);
-                  setFocusCard(card.id);
+                />
+              ) : (
+                <h1 className="dash__name">{draft.name}</h1>
+              )}
+              <div className="dash__actions">{actionsBar}</div>
+            </header>
+            {nameError ? (
+              <Notice role="alert" tone="danger">
+                <span id={nameErrorId}>{nameError}</span>
+              </Notice>
+            ) : null}
+            {editing ? (
+              <DescriptionField
+                description={draft.description}
+                onChange={(description) =>
+                  dispatch({ type: "describe", description, merge: "typing" })
+                }
+                open={describing}
+                onOpenChange={setDescribing}
+                error={descriptionError}
+              />
+            ) : draft.description === null ? null : (
+              <p className="dash__description">{draft.description}</p>
+            )}
+            <PlacingNotices
+              waiting={waiting}
+              onRetry={placing.retry}
+              onTakeBack={placing.takeBack}
+            />
+            {finished ? (
+              <Notice
+                role="alert"
+                tone="danger"
+                action={
+                  finished.id ? (
+                    <ButtonLink
+                      size="compact"
+                      to="/dashboard/$id"
+                      params={{ id: finished.id }}
+                      search={{}}
+                      target="_blank"
+                      rel="noopener"
+                    >
+                      {t("Open saved dashboard")}
+                    </ButtonLink>
+                  ) : null
+                }
+              >
+                {finished.why === "left-behind"
+                  ? t(
+                      "The dashboard was saved, without what you changed since. Copy those changes before leaving this page.",
+                    )
+                  : t("This draft was saved already. Copy your changes before leaving this page.")}
+              </Notice>
+            ) : null}
+            <RefusedNotice
+              refusals={refusals}
+              draft={draft}
+              onStart={() => setStarting(true)}
+              editable={mayEditOwned}
+              onEditQuestion={editOwned}
+              onShowTab={selectTab}
+              onShowCard={(card) => {
+                if (card.tabId) selectTab(card.tabId);
+                setFocusCard(card.id);
+              }}
+            />
+            {invalidFilter && panelFilter?.id !== invalidFilter.id ? (
+              <Notice role="alert" tone="danger">
+                {parameterIssue(invalidFilter)?.message}
+              </Notice>
+            ) : null}
+            {invalidDefault && panelFilter?.id !== invalidDefault.id ? (
+              <Notice role="alert" tone="danger">
+                {t("The default for {name} is not in the list. Choose another value or clear it.", {
+                  name: invalidDefault.name,
+                })}
+              </Notice>
+            ) : null}
+            {history ? (
+              <History
+                target={{ kind: "dashboard", id: dashboard.id }}
+                dirty={editing && dirty}
+                close={() => setHistory(false)}
+                preview={(version, check) =>
+                  version.kind === "dashboard" ? (
+                    <PastDashboard id={dashboard.id} version={version} check={check} />
+                  ) : null
+                }
+                save={async (body, signal) => {
+                  const saved = await call(
+                    dashboardRoutes.restoreVersion,
+                    { params: { id: dashboard.id }, body },
+                    { signal },
+                  );
+                  if (signal.aborted) return;
+                  endPlacing();
+                  clearStashedEdit(keep, dashboard.id);
+                  queryClient.setQueryData(
+                    apiKey(dashboardRoutes.get, { params: { id: saved.id } }),
+                    saved,
+                  );
+                  dispatch({ type: "discard", dashboard: saved });
+                  setEditing(false);
+                  setPanel(null);
+                  setSaveErrors(new Map());
+                  void invalidateContent(queryClient);
                 }}
               />
-              {invalidFilter && panelFilter?.id !== invalidFilter.id ? (
-                <Notice role="alert" tone="danger">
-                  {parameterIssue(invalidFilter)?.message}
-                </Notice>
-              ) : null}
-              {invalidDefault && panelFilter?.id !== invalidDefault.id ? (
-                <Notice role="alert" tone="danger">
-                  {t(
-                    "The default for {name} is not in the list. Choose another value or clear it.",
-                    { name: invalidDefault.name },
-                  )}
-                </Notice>
-              ) : null}
-              {history ? (
-                <History
-                  target={{ kind: "dashboard", id: dashboard.id }}
-                  dirty={editing && dirty}
-                  close={() => setHistory(false)}
-                  preview={(version, check) =>
-                    version.kind === "dashboard" ? (
-                      <PastDashboard id={dashboard.id} version={version} check={check} />
-                    ) : null
-                  }
-                  save={async (body, signal) => {
-                    const saved = await call(
-                      dashboardRoutes.restoreVersion,
-                      { params: { id: dashboard.id }, body },
-                      { signal },
-                    );
-                    if (signal.aborted) return;
-                    endPlacing();
-                    clearStashedEdit(keep, dashboard.id);
-                    queryClient.setQueryData(
-                      apiKey(dashboardRoutes.get, { params: { id: saved.id } }),
-                      saved,
-                    );
-                    dispatch({ type: "discard", dashboard: saved });
-                    setEditing(false);
-                    setPanel(null);
-                    setSaveErrors(new Map());
-                    void invalidateContent(queryClient);
-                  }}
-                />
-              ) : null}
-              {dashboard.archived ? (
-                <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
-              ) : null}
-              {!editing && unseen.length > 0 ? (
-                <Notice
-                  role="note"
-                  action={
-                    <Button size="compact" onClick={() => setSharing(true)}>
-                      {t("Share")}
-                    </Button>
-                  }
-                >
-                  {t("People who open it cannot see {count} of its questions.", {
-                    count: unseen.length,
-                  })}
-                </Notice>
-              ) : null}
-              <FilterBar
-                parameters={draft.parameters}
-                timeZone={timeZone}
-                values={values}
-                onChange={setValue}
-                onReset={resetFilters}
-                sourceFor={sourceFor}
-                opened={opened}
-                editing={editing}
-                onEdit={(id) => setPanel({ kind: "filter", id })}
-                onAdd={editing ? addFilter : undefined}
-                errors={saveErrors}
-              />
-              <DashboardTabs
-                tabs={draft.tabs}
-                current={tabId}
-                onSelect={selectTab}
-                editing={editing}
-                dispatch={dispatch}
-                cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
-              />
-              {shared ? (
-                <Notice
-                  tone="danger"
-                  role="alert"
-                  action={
-                    <Button size="compact" onClick={() => runner.retryFailed()}>
-                      {t("Retry")}
-                    </Button>
-                  }
-                >
-                  {errorMessage(shared.error)}
-                </Notice>
-              ) : null}
-              <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
-                {grid}
-              </div>
-              <div className="visually-hidden" role="status" aria-live="polite">
-                {announcement}
-              </div>
+            ) : null}
+            {dashboard.archived ? <TrashNotice dashboard={dashboard} /> : null}
+            {!editing && unseen.length > 0 ? (
+              <Notice
+                role="note"
+                action={
+                  <Button size="compact" onClick={() => setSharing(true)}>
+                    {t("Share")}
+                  </Button>
+                }
+              >
+                {t("People who open it cannot see {count} of its questions.", {
+                  count: unseen.length,
+                })}
+              </Notice>
+            ) : null}
+            <FilterBar
+              parameters={draft.parameters}
+              timeZone={timeZone}
+              values={values}
+              onChange={setValue}
+              onReset={resetFilters}
+              sourceFor={sourceFor}
+              opened={opened}
+              editing={editing}
+              onEdit={(id) => setPanel({ kind: "filter", id })}
+              onAdd={editing ? addFilter : undefined}
+              errors={saveErrors}
+            />
+            <DashboardTabs
+              tabs={draft.tabs}
+              current={tabId}
+              onSelect={selectTab}
+              editing={editing}
+              dispatch={dispatch}
+              cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
+            />
+            {shared ? (
+              <Notice
+                tone="danger"
+                role="alert"
+                action={
+                  <Button size="compact" onClick={() => runner.retryFailed()}>
+                    {t("Retry")}
+                  </Button>
+                }
+              >
+                {errorMessage(shared.error)}
+              </Notice>
+            ) : null}
+            <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
+              {grid}
             </div>
-            {panelFilter ? (
-              <FilterSettings
-                parameter={panelFilter}
-                timeZone={timeZone}
-                parameters={draft.parameters}
-                saved={savedIds.has(panelFilter.id)}
-                cards={questionCards}
-                targets={targetsByCard(panelFilter)}
-                failures={cardFailures}
-                onRetry={() => cardQuestions.retry()}
-                error={saveErrors.get(panelFilter.id)}
-                source={sourceFor(panelFilter)}
-                dispatch={dispatch}
-                onClose={() => setPanel(null)}
-              />
-            ) : null}
-            {panelCard ? (
-              <VisualizationDrawer
-                card={panelCard}
-                runner={runner}
-                dispatch={dispatch}
-                onClose={() => setPanel(null)}
-              />
-            ) : null}
-          </FloatingContainer>
+            <div className="visually-hidden" role="status" aria-live="polite">
+              {announcement}
+            </div>
+          </div>
+          {panelFilter ? (
+            <FilterSettings
+              parameter={panelFilter}
+              leftList={draft.setAside?.[panelFilter.id]?.list}
+              timeZone={timeZone}
+              parameters={draft.parameters}
+              saved={savedIds.has(panelFilter.id)}
+              cards={questionCards}
+              targets={targetsByCard(panelFilter)}
+              failures={cardFailures}
+              onRetry={() => cardQuestions.retry()}
+              error={saveErrors.get(panelFilter.id)}
+              source={sourceFor(panelFilter)}
+              dispatch={dispatch}
+              onClose={() => setPanel(null)}
+            />
+          ) : null}
+          {panelCard ? (
+            <VisualizationDrawer
+              card={panelCard}
+              runner={runner}
+              dispatch={dispatch}
+              onClose={() => setPanel(null)}
+            />
+          ) : null}
+          {place.dialog}
         </CardOrderContext.Provider>
       </DashboardContext.Provider>
 
@@ -2464,7 +2553,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           initial={{ name: draft.name, description: draft.description }}
           refused={{
             name: nameError,
-            description: refusals.find((each) => each.part.kind === "description")?.message,
+            description: descriptionError,
             collectionId: refusals.find((each) => each.part.kind === "place")?.message,
           }}
           onStart={({ name, description, collectionId }) => {
@@ -2606,6 +2695,7 @@ function RefusedNotice({
   refusals,
   draft,
   onStart,
+  editable,
   onEditQuestion,
   onShowTab,
   onShowCard,
@@ -2613,12 +2703,16 @@ function RefusedNotice({
   refusals: readonly Refusal[];
   draft: DashboardDraft;
   onStart: () => void;
+  /** Whether the person can open one of the dashboard's own questions to change it. */
+  editable: (question: OwnedQuestion) => boolean;
   onEditQuestion: (cardId: string) => void;
   onShowTab: (id: string) => void;
   onShowCard: (card: DraftCard) => void;
 }) {
-  // A name and a filter's setting are said at their own fields.
-  const refusal = refusals.find(({ part }) => part.kind !== "name" && part.kind !== "filter");
+  // A name, a description and a filter's setting are said at their own fields.
+  const refusal = refusals.find(
+    ({ part }) => part.kind !== "name" && part.kind !== "description" && part.kind !== "filter",
+  );
   if (!refusal) return null;
   const { part, message } = refusal;
   const found = (): { name: string | null; label: string; go: () => void } | null => {
@@ -2639,8 +2733,7 @@ function RefusedNotice({
           (each) => each.kind === "question" && each.questionId === part.id,
         );
         if (!question || !card) return null;
-        // One written in SQL has no page of its own to change it on.
-        return question.query.type === "structured"
+        return editable(question)
           ? { name: question.name, label: t("Edit question"), go: () => onEditQuestion(card.id) }
           : { name: question.name, label: t("Show it"), go: () => onShowCard(card) };
       }

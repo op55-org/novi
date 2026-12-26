@@ -1,4 +1,4 @@
-import { type BaseType, formatLocal, ZONED_EVERYWHERE } from "@novi/core";
+import { formatLocal, ZONED_EVERYWHERE } from "@novi/core";
 import {
   binWriter,
   likePattern,
@@ -12,6 +12,7 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
+  StoredFacts,
   StoredRead,
   TextMatch,
 } from "../dialect.ts";
@@ -39,8 +40,8 @@ import {
   spaced,
 } from "./common.ts";
 import { groupArithmetic, rootOfVariance } from "./doubles.ts";
-import { exactDecimals } from "./exact.ts";
-import { mysqlDecimals } from "./mysql-exact.ts";
+import { exactResults } from "./exact.ts";
+import { digitsOf, exactProduct, exactSum, exactTotal } from "./mysql-exact.ts";
 
 /**
  * What MySQL and MariaDB share: the SQL both products run with the same
@@ -371,6 +372,14 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
   const functions: Record<string, FunctionWriter> = {
     ...without(STANDARD_FUNCTIONS),
     ...arithmetic,
+    "*": exactProduct(arithmetic["*"], product.decimalScale, product.displayName),
+    "+": exactSum(arithmetic["+"], product.decimalScale, product.displayName),
+    "-": exactSum(arithmetic["-"], product.decimalScale, product.displayName),
+    sum: exactTotal(
+      STANDARD_FUNCTIONS.sum as FunctionWriter,
+      product.decimalScale,
+      product.displayName,
+    ),
     min: neverInfinite(STANDARD_FUNCTIONS.min),
     max: neverInfinite(STANDARD_FUNCTIONS.max),
     bin: binWriter(undefined, (value) => (value.type === "integer" ? wide(value) : value.sql)),
@@ -431,16 +440,12 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       type: "string",
     }),
   };
-  // Decimals are held to what the servers compute exactly.
+  // What gives a decimal carries its digits, so a product or a sum of it is held to the rule.
   const writer = (name: string) => functions[name] as FunctionWriter;
   Object.assign(
     functions,
-    exactDecimals(
+    exactResults(
       {
-        "*": writer("*"),
-        "+": writer("+"),
-        "-": writer("-"),
-        sum: writer("sum"),
         abs: writer("abs"),
         min: writer("min"),
         max: writer("max"),
@@ -450,7 +455,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
         coalesce: writer("coalesce"),
         case: writer("case"),
       },
-      mysqlDecimals(product.displayName, product.decimalScale),
+      digitsOf,
     ),
   );
 
@@ -498,10 +503,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * zero, and one on a time compares the stored column and checks the day
    * beside it, so indexes still serve both.
    */
-  function storedRead(
-    column: Sql,
-    stored: { baseType: BaseType; databaseType: string | undefined },
-  ): StoredRead | undefined {
+  function storedRead(column: Sql, stored: StoredFacts): StoredRead | undefined {
     const type = stored.databaseType;
     if (stored.baseType === "string")
       return type === undefined ? undefined : textRead(column, type);

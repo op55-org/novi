@@ -104,15 +104,18 @@
   fill=role=textbox[name="Name" s]::Shop, January
   eval=document.activeElement.dataset.before = "yes"
   shot=dashboard-02-typed
-# The field typed in goes with the page it was on.
+# The field typed in goes with the page it was on, and the keyboard goes on in the new page's.
   expect-none=[data-before]
   expect-value=role=textbox[name="Name" s]::Shop, January
+  expect-focus=role=textbox[name="Name" s]
+  type=!
+  expect-value=role=textbox[name="Name" s]::Shop, January!
   expect=text=By status
   shot=dashboard-03-kept
   online=**/assets/**
   click=role=button[name="Save" s]
   expect=role=button[name="Edit" s]
-  expect=role=heading[name="Shop, January" s]
+  expect=role=heading[name="Shop, January!" s]
   shot=dashboard-04-saved
 
 # One left while its first save is on its way is said to have been made.

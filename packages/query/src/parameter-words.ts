@@ -1,5 +1,4 @@
 import {
-  clockChangesNear,
   decimalDigits,
   formatDay,
   isDateOnly,
@@ -10,9 +9,10 @@ import {
   parameterOperator,
   parseTime,
   readParameterValue,
+  readsTwice,
   startOf,
 } from "@novi/core";
-import { finestTimeParts, markBlanks } from "./display.ts";
+import { finestTimeParts, markBlanks, offsetWords } from "./display.ts";
 import { type RelativeOptions, relativeText } from "./functions/time.ts";
 import { hasValue } from "./parameters.ts";
 
@@ -112,31 +112,29 @@ export function dayWords(text: string, locale = "en"): string {
 /**
  * An instant written for the locale on `timeZone`'s clock, to its finest
  * part as every filter's time is (`finestTimeParts`): "Dec 5, 2026, 1:45 PM",
- * "Dec 5, 2026, 1:45:30.250 PM".
+ * "Dec 5, 2026, 1:45:30.250 PM"; with its offset where `offset` says:
+ * "Nov 1, 2026, 1:55 AM (UTC−4)".
  */
-function instantWords(
-  epochMs: number,
-  timeZone: string,
-  locale: string,
-  repeated: boolean,
-): string {
-  return new Intl.DateTimeFormat(locale, {
+function instantWords(epochMs: number, timeZone: string, locale: string, offset: boolean): string {
+  const words = new Intl.DateTimeFormat(locale, {
     year: "numeric",
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
     ...finestTimeParts(epochMs, timeZone),
-    ...(repeated ? { timeZoneName: "longOffset" as const } : {}),
     timeZone,
   }).format(new Date(epochMs));
+  return offset ? `${words} (${offsetWords(epochMs, timeZone)})` : words;
 }
 
 /**
  * Two ends of a range, written as one in the report's zone: "1 Jan 2026 –
  * 31 Jan 2026", "From 1 Jan 2026". An end is a day or an instant; an
- * instant at midnight is written as a day (the end as the last day the
- * range includes), and any other with its time.
+ * instant that starts a day is written as a day (the end as the last day
+ * the range includes), and any other with its time. A range whose ends are
+ * not both days, and one of whose times the clock shows twice, has both
+ * instants written with their time and offset.
  */
 export function rangeWords(
   from: string | null,
@@ -146,20 +144,22 @@ export function rangeWords(
   t: Translate = english,
 ): string {
   const days = rangeDays({ from, to }, timeZone);
-  const words = (text: string | null, day: string | null): string | null => {
-    if (text === null || day === null) return null;
-    const instant = isDateOnly(text.trim()) ? null : parseTime(text, timeZone);
-    if (instant === null) return dayWords(day, locale);
-    // A backward change repeats the stretch on both sides of the transition.
-    const repeated = clockChangesNear(instant, timeZone).some(
-      ({ at, before, after }) =>
-        instant >= at - (before - after) && instant < at + (before - after),
-    );
-    if (!repeated && startOf(instant, "day", timeZone) === instant) return dayWords(day, locale);
-    return instantWords(instant, timeZone, locale, repeated);
+  const instants = [from, to].map((text) =>
+    text === null || isDateOnly(text.trim()) ? null : parseTime(text, timeZone),
+  );
+  const startsDay = (at: number) => startOf(at, "day", timeZone) === at;
+  const offset =
+    instants.some((at) => at !== null && !startsDay(at)) &&
+    instants.some((at) => at !== null && readsTwice(at, timeZone));
+  const words = (at: number | null, day: string | null): string | null => {
+    if (day === null) return null;
+    return at === null || (startsDay(at) && !offset)
+      ? dayWords(day, locale)
+      : instantWords(at, timeZone, locale, offset);
   };
-  const first = words(from, days.from);
-  const last = words(to, days.to);
+  const [starts = null, ends = null] = instants;
+  const first = words(starts, days.from);
+  const last = words(ends, days.to);
   if (first && last) return t("{from} – {to}", { from: first, to: last });
   if (first) return t("From {day}", { day: first });
   if (last) return t("Until {day}", { day: last });

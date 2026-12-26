@@ -4,11 +4,13 @@ import {
   historyRoutes,
   questionRoutes,
   searchRoutes,
+  settingsForEveryone,
   settingsRoutes,
   trashRoutes,
 } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
 import { finishedByPage } from "../agents/drafts.ts";
+import { RELEASE } from "../db/database.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
@@ -26,6 +28,7 @@ import {
   trashCollection,
   updateCollection,
 } from "./collections.ts";
+import { copyDashboard } from "./copies.ts";
 import {
   createDashboard,
   createDashboardWith,
@@ -41,6 +44,7 @@ import {
   getQuestion,
   moveQuestion,
   questionDependents,
+  readQuestions,
   setQuestionTrashed,
   updateQuestion,
 } from "./questions.ts";
@@ -55,7 +59,7 @@ import {
 /** Collections, questions, dashboards, search, recent items, the trash, and instance settings. */
 export function registerContentRoutes(router: Router, services: Services): void {
   router.route(collectionRoutes.tree, async ({ subject }) =>
-    collectionTops(services, accessFor(services, subject), subject),
+    collectionTops(services, accessFor(services, subject)),
   );
   router.route(collectionRoutes.children, async ({ subject, params, query }) => {
     const part = await collectionChildren(services, accessFor(services, subject), params.id, query);
@@ -108,6 +112,11 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(questionRoutes.get, async ({ subject, params }) =>
     getQuestion(services, accessFor(services, subject), subject, params.id),
   );
+  router.route(questionRoutes.read, async ({ subject, body }) => ({
+    questions: (await readQuestions(services, accessFor(services, subject), body.ids)).map(
+      (read) => ("error" in read ? { id: read.id, ...read.error.toBody() } : read),
+    ),
+  }));
   router.route(questionRoutes.dependents, async ({ subject, params }) =>
     questionDependents(services, accessFor(services, subject), params.id),
   );
@@ -160,6 +169,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
         draft: finishedByPage(services, subject, "dashboard", draftId),
       }),
   );
+  router.route(dashboardRoutes.copy, async ({ subject, actor, params, body }) =>
+    copyDashboard(services, accessFor(services, subject), actor, params.id, body),
+  );
   for (const [kind, routes] of [
     ["collection", collectionRoutes],
     ["question", questionRoutes],
@@ -205,14 +217,24 @@ export function registerContentRoutes(router: Router, services: Services): void 
   }));
 
   // The limits a page says, from what this server holds runs to.
-  const limits = () => ({
-    downloadRows: services.pipeline.limits.downloadMaxRows,
-    combineValues: services.pipeline.limits.combineValues,
-  });
+  const limits = () => {
+    const held = services.pipeline.limits;
+    return {
+      downloadRows: held.downloadMaxRows,
+      downloadBytes: held.downloadMaxBytes,
+      downloadRowBytes: held.downloadMaxRowBytes,
+      downloadMs: held.downloadTimeoutMs,
+      combineValues: held.combineValues,
+    };
+  };
   router.publicRoute(settingsRoutes.baseMap, async () => ({
     baseMap: await readBaseMap(services.db, services.config),
   }));
-  router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
+  router.route(settingsRoutes.get, async () =>
+    settingsForEveryone(await readSettings(services.db, limits())),
+  );
+  router.route(settingsRoutes.administer, async () => readSettings(services.db, limits()));
+  router.route(settingsRoutes.release, async () => ({ release: RELEASE }));
   router.route(settingsRoutes.update, async ({ subject, actor, body, c }) => {
     await transaction(services.db, async (tx) => {
       const at = services.clock.now();

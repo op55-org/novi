@@ -68,10 +68,16 @@ function walk(value: unknown, within = new Set<object>()): Json {
   within.add(value);
   try {
     if (Array.isArray(value)) return value.map((one) => walk(one, within));
-    // A built mark: the spec it holds, and the table it reads.
+    // A built mark: the spec it holds, and the tables it reads (a network's
+    // things beside its links).
     if ("spec" in value && "table" in value) {
       const { spec, table } = value as { spec: unknown; table: unknown };
-      return { mark: walk(spec, within), table: walk(table, within) };
+      const nodes = "nodes" in value ? value.nodes : undefined;
+      return {
+        mark: walk(spec, within),
+        table: walk(table, within),
+        ...(nodes === undefined ? {} : { nodes: walk(nodes, within) }),
+      };
     }
     const out: { [key: string]: Json } = {};
     for (const key of Object.keys(value).sort()) {

@@ -13,8 +13,8 @@ import {
 import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/model";
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
 import { PIVOT_LIMITS, type PivotValue, pivotRows, type RowPivot } from "herceg/pivot";
-import type { CellClick, PivotCellClick, RowClick } from "./click.ts";
-import type { VizColumn } from "./columns.ts";
+import { type CellClick, type PivotCellClick, type RowClick, rowsHolding } from "./click.ts";
+import { columnNamed, type VizColumn } from "./columns.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
 import { ExactGroups, ExactPivot, ExactTotals, GridSums } from "./grid-sums.ts";
@@ -324,7 +324,9 @@ export function pivotCellClick(
 /**
  * A click on a group's row of a table drawing's grid, as a `RowClick` of
  * its groupings' values as the result holds them (a number carried as
- * digits as its digits). Undefined for a row that is not a group's.
+ * digits as its digits), and which of its totals was clicked: a total of
+ * the result's rows holding them, which are every one there is unless the
+ * result was cut short. Undefined for a row that is not a group's.
  */
 export function gridGroupClick(
   model: {
@@ -333,16 +335,18 @@ export function gridGroupClick(
     row(rowIndex: number): { kind: "row" } | { kind: "group"; key: GroupKey };
   },
   at: GridCellAt,
-  result: Pick<ResultSet, "columns" | "data" | "rowCount">,
+  result: Pick<ResultSet, "columns" | "data" | "rowCount" | "truncated">,
 ): RowClick | undefined {
   if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
   const row = model.row(at.rowIndex);
   if (row.kind !== "group") return undefined;
   const by = model.groups?.by ?? [];
   const values = recordByName<string | number | null>();
+  const keys: [column: string, key: string | number | null][] = [];
   for (const [level, value] of row.key.entries()) {
     const name = by[level];
     if (name === undefined) continue;
+    keys.push([name, value]);
     const index = result.columns.findIndex((column) => column.name === name);
     const column = result.columns[index];
     // Herceg groups an exact number by the double standing for its digits.
@@ -351,5 +355,13 @@ export function gridGroupClick(
         ? (exactColumn(result.data[index], result.rowCount).digits.get(value) ?? value)
         : value;
   }
-  return { kind: "row", values };
+  const total = columnNamed(result.columns, at.column)?.kind === "aggregation";
+  if (!total) return { kind: "row", values };
+  return {
+    kind: "row",
+    values,
+    column: at.column,
+    ...(result.truncated ? {} : { every: true as const }),
+    rows: rowsHolding(result, keys),
+  };
 }

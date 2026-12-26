@@ -1,9 +1,10 @@
-import type { Json, ResultSet } from "@novi/core";
+import { type Json, type ResultSet, valueAt } from "@novi/core";
 import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
   type ChartDrawing,
+  clickedValues,
   drawPicture,
   drawsAsPicture,
   drawWith,
@@ -15,8 +16,9 @@ import {
   type StoredSettings,
   seriesColors,
 } from "../src/index.ts";
-import { draw, registry, render, staticContext } from "./helpers.ts";
-import { decoded } from "./omissions.ts";
+import { draw, itemClick, registry, render, staticContext } from "./helpers.ts";
+import { decoded, reported } from "./omissions.ts";
+import { asSegments } from "./spans.ts";
 
 /**
  * Names every plain object answers to by itself, and the one that sets an
@@ -101,6 +103,80 @@ describe("a column with a name every object answers to", () => {
   }
 });
 
+/** An example with the first value of one of its columns of names written as another. */
+function withValue({ result }: { result: ResultSet }, index: number, name: string): ResultSet {
+  const data = result.data[index];
+  if (data === undefined) throw new Error("no column");
+  const texts = Array.from({ length: result.rowCount }, (_, row) => valueAt(data, row));
+  const first = texts.find((text) => typeof text === "string");
+  const written = texts.map((text) => (text === first ? name : text)) as string[];
+  return {
+    ...result,
+    columns: result.columns.map((column, at) =>
+      at === index ? { ...column, encoding: "string" } : column,
+    ),
+    data: result.data.map((column, at) => (at === index ? written : column)),
+  };
+}
+
+/** What each item of a drawing stands for when it is clicked, in the order they are drawn. */
+function clicks(drawing: ChartDrawing, result: ResultSet): unknown[] {
+  const { listed } = reported(drawing, { width: 640, height: 360 });
+  return (listed?.items ?? []).map((item) => {
+    const mark = drawing.marks[item.markId ?? ""];
+    if (mark === undefined || item.rowTable === "nodes") return [];
+    const positions = [...item.rows];
+    const [row] = positions;
+    return clickedValues(
+      itemClick(mark.table, {
+        markId: item.markId ?? "",
+        groups: [],
+        positions,
+        ...(positions.length === 1 && row !== undefined ? { row } : {}),
+      }),
+      { result, drawing },
+    );
+  });
+}
+
+describe("a value with a name every object answers to", () => {
+  for (const definition of registry.list()) {
+    it(`${definition.id} draws it and is clicked as with any other name`, async () => {
+      const implementation = await registry.load(definition.id);
+      const example = await definition.example?.();
+      if (example === undefined) throw new Error("It brings no example.");
+      for (const [index, column] of example.result.columns.entries()) {
+        if (column.baseType !== "string") continue;
+        for (const name of NAMES) {
+          const drawnAs = (called: string) => {
+            const result = withValue(example, index, called);
+            const context = staticContext();
+            const settings = {
+              ...example.settings,
+              // Written the same whatever it is, so nothing is laid out otherwise.
+              columns: under(column.name, {
+                display: { mappings: [{ value: called, text: "Titled" }] },
+              }),
+              seriesSettings: under(called, { title: "Titled" }),
+            };
+            const drawn = drawWith(implementation, definition.id, result, settings, context);
+            // Its words: marks are listed by their colors, which follow the name.
+            const words = render(drawn.drawing, result, drawn.settings).matchAll(/>([^<]+)</g);
+            return [
+              ...[...words].map(([, text = ""]) => text).sort(),
+              ...noticeTexts(drawn.notices),
+              JSON.stringify(drawn.drawing.kind === "chart" ? clicks(drawn.drawing, result) : []),
+            ];
+          };
+          const plain = "q".repeat(name.length);
+          const got = drawnAs(name).map((text) => text.replaceAll(name, plain));
+          expect(got, `${name} in column ${index + 1}`).toEqual(drawnAs(plain));
+        }
+      }
+    });
+  }
+});
+
 describe("a pivot too wide for its grid, shown as a table", () => {
   it.each(NAMES)("draws a column called %s as wide as any other", async (name) => {
     const widths = async (called: string) => {
@@ -140,6 +216,20 @@ function teams() {
   );
 }
 
+/** Rows of these names, three of each: the name, the one after it, and an amount. */
+function pairs() {
+  return fixtures.makeResult(
+    [
+      { name: "team", displayName: "Team", baseType: "string", kind: "raw" },
+      { name: "next", displayName: "Next", baseType: "string", kind: "raw" },
+      { name: "hours", displayName: "Hours", baseType: "float", kind: "raw", role: "measure" },
+    ],
+    NAMES.flatMap((name, index) =>
+      [1, 2, 3].map((hours) => [name, NAMES[(index + 1) % NAMES.length] ?? "", index + hours]),
+    ),
+  );
+}
+
 describe("a series with a name every object answers to", () => {
   it.each([
     ["line", {}],
@@ -149,38 +239,159 @@ describe("a series with a name every object answers to", () => {
     ["pie", { dimension: "team" }],
     ["pivot", {}],
     ["table", {}],
-  ] as [string, StoredSettings][])("%s names it", async (type, settings) => {
-    const result = teams();
-    const drawn = await draw(type, result, settings);
-    const texts = [decoded(render(drawn.drawing, result, drawn.settings))];
-    if (drawsAsPicture(drawn.drawing)) {
-      const options = { title: "Sample", theme: "light", locale: "en-US" } as const;
-      const picture = drawPicture(await registry.load(type), type, result, settings, options);
-      texts.push(decoded(picture.svg));
-    }
-    for (const text of texts) {
-      expect(text).not.toMatch(FOUND_ON_OBJECTS);
-      for (const name of NAMES) expect(text).toContain(name);
-    }
-  });
+    ["violin", { x: "team", y: "hours" }, pairs],
+    ["network", { source: "team", target: "next" }, pairs],
+    ["tree", { path: ["team", "next"] }, pairs],
+  ] as [string, StoredSettings, (() => ResultSet)?][])(
+    "%s names it",
+    async (type, settings, rows = teams) => {
+      const result = rows();
+      const drawn = await draw(type, result, settings);
+      const texts = [decoded(render(drawn.drawing, result, drawn.settings))];
+      if (drawsAsPicture(drawn.drawing)) {
+        const options = { title: "Sample", theme: "light", locale: "en-US" } as const;
+        const picture = drawPicture(await registry.load(type), type, result, settings, options);
+        texts.push(decoded(picture.svg));
+      }
+      for (const text of texts) {
+        expect(text).not.toMatch(FOUND_ON_OBJECTS);
+        for (const name of NAMES) expect(text).toContain(name);
+      }
+    },
+  );
 
-  it.each(NAMES)("%s takes the color and the title set for it, and no other does", async (name) => {
-    const result = teams();
-    const drawn = await draw("line", result, {
-      seriesSettings: under(name, { color: "#7a3fb2", title: "Renamed" }),
-    });
-    const drawing = drawn.drawing as ChartDrawing;
-    const own = drawing.series.find((series) => series.key === name);
-    expect(own).toMatchObject({ label: "Renamed", color: "#7a3fb2" });
-    const others = drawing.series.filter((series) => series.key !== name);
-    expect(others.map((series) => series.label)).toEqual(NAMES.filter((each) => each !== name));
-    for (const other of others) expect(other.color).toMatch(/^#[0-9a-f]{6}$/i);
-  });
+  it.each(
+    NAMES.flatMap((name) => [
+      ["line", name, teams, {}],
+      ["tree", name, pairs, { path: ["team", "next"] }],
+    ]) as [string, string, () => ResultSet, StoredSettings][],
+  )(
+    "in a %s, %s takes the color and the title set for it, and no other does",
+    async (type, name, rows, settings) => {
+      const drawn = await draw(type, rows(), {
+        ...settings,
+        seriesSettings: under(name, { color: "#7a3fb2", title: "Renamed" }),
+      });
+      const drawing = drawn.drawing as ChartDrawing;
+      const own = drawing.series.find((series) => series.key === name);
+      expect(own).toMatchObject({ label: "Renamed", color: "#7a3fb2" });
+      const others = drawing.series.filter((series) => series.key !== name);
+      expect(others.map((series) => series.label)).toEqual(NAMES.filter((each) => each !== name));
+      for (const other of others) expect(other.color).toMatch(/^#[0-9a-f]{6}$/i);
+    },
+  );
 
   it("has a color of the palette where none is chosen", () => {
     const colors = seriesColors([...NAMES], "light", {});
     expect(Object.keys(colors).sort()).toEqual([...NAMES].sort());
     for (const color of Object.values(colors)) expect(color).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+});
+
+describe("a group and a value with a name every object answers to", () => {
+  const text = (name: string, displayName: string) =>
+    ({ name, displayName, baseType: "string", kind: "breakout" }) as const;
+  const time = (name: string, displayName: string) =>
+    ({ name, displayName, baseType: "datetime", kind: "breakout" }) as const;
+  const SALES = {
+    name: "sales",
+    displayName: "Sales",
+    baseType: "integer",
+    kind: "aggregation",
+    additive: true,
+  } as const;
+  const [first = "", second = ""] = NAMES;
+  const day = (date: number) => Date.UTC(2026, 0, date);
+  /** What a drawing writes, its tooltips as titles where Herceg gives a mark any. */
+  const written = async (type: string, result: ResultSet, settings: StoredSettings) => {
+    const { drawing, notices } = await draw(type, result, settings);
+    if (drawing.kind !== "chart") throw new Error("not a chart");
+    const { options } = drawing;
+    const told = { ...drawing, options: { ...options, marks: options.marks.map(asSegments) } };
+    const texts = [decoded(render(told, result)), ...noticeTexts(notices)].join("\n");
+    expect(texts).not.toMatch(FOUND_ON_OBJECTS);
+    return { drawing, texts, notices: noticeTexts(notices) };
+  };
+  /** What a click on a row of a chart's mark stands for. */
+  const clicked = (drawing: ChartDrawing, result: ResultSet, markId: string, row: number) => {
+    const table = drawing.marks[markId]?.table;
+    if (table === undefined) throw new Error(`no ${markId}`);
+    return clickedValues(itemClick(table, { markId, row, groups: [] }), { result, drawing });
+  };
+
+  it("are a timeline's lanes, its colors, and the names on its bars", async () => {
+    const result = fixtures.makeResult(
+      [
+        text("lane", "Lane"),
+        text("state", "State"),
+        text("task", "Task"),
+        time("start", "Start"),
+        time("end", "End"),
+      ],
+      NAMES.map((name, index) => [
+        name,
+        NAMES[(index + 1) % NAMES.length] ?? "",
+        NAMES[(index + 2) % NAMES.length] ?? "",
+        day(1),
+        day(9),
+      ]),
+    );
+    const settings = { lane: "lane", color: "state", label: "task" };
+    const { drawing, texts } = await written("timeline", result, {
+      ...settings,
+      seriesSettings: under(second, { color: "#7a3fb2" }),
+    });
+    expect(drawing.series.map(({ key }) => key).sort()).toEqual([...NAMES].sort());
+    for (const { key, color } of drawing.series) {
+      expect(color).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(color === "#7a3fb2", key).toBe(key === second);
+    }
+    for (const name of NAMES) expect(texts).toContain(`${name}, Start: `);
+    expect(clicked(drawing, result, "bars", 0)).toContainEqual({ column: "lane", value: first });
+  });
+
+  it("are a before and after's names, and the two values it goes between", async () => {
+    const result = fixtures.makeResult(
+      [text("team", "Team"), text("side", "Side"), SALES],
+      NAMES.flatMap((name, index) => [
+        [name, first, index],
+        [name, second, index * 2],
+      ]),
+    );
+    const { drawing, texts } = await written("change", result, { name: "team", split: "side" });
+    expect(texts).toContain(`Sales: ${first} to ${second}`);
+    for (const [index, name] of NAMES.entries()) {
+      expect(texts).toContain(`${name}, ${first}: ${index}, ${second}: ${index * 2}, Change: `);
+    }
+    expect(clicked(drawing, result, "arrows", 0)[0]).toEqual({ column: "team", value: first });
+  });
+
+  it("are no country, and counted", async () => {
+    const result = fixtures.makeResult(
+      [text("country", "Country"), SALES],
+      [["Spain", 1], ...NAMES.map((name, index) => [name, index])],
+    );
+    const { notices } = await written("countries", result, {});
+    expect(notices).toEqual([
+      `${NAMES.length} rows have a Country that is not on the map and are not shown.`,
+    ]);
+  });
+
+  it("are the groups a calendar's day adds up, each said by a click", async () => {
+    const result = fixtures.makeResult(
+      [time("at", "At"), text("team", "Team"), SALES],
+      NAMES.map((name, index) => [day(3), name, index + 1]),
+    );
+    const { drawing } = await written("calendar", result, { color: "sales" });
+    const [, sales] = clicked(drawing, result, "days", 0);
+    expect(sales).toEqual({
+      column: "sales",
+      of: NAMES.map((value) => [
+        { column: "at", value: day(3) },
+        { column: "team", value },
+      ]),
+      whole: true,
+    });
   });
 });
 

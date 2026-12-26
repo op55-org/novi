@@ -112,7 +112,8 @@ describe("integers", () => {
     const result = await one("integer", [2 ** 60]);
     expect(result.encoding).toBe("string");
     expect(result.data).toEqual([(2n ** 60n).toString()]);
-    expect(result.lossy).toBe(true);
+    expect(result).toMatchObject({ lossy: true });
+    expect(result.unread).toBeUndefined();
   });
 
   it("turns non-finite values into null and says so", async () => {
@@ -203,10 +204,10 @@ describe("integers", () => {
     }
   });
 
-  it("turns text that is not a number into null and marks the column lossy", async () => {
+  it("turns text that is not a number into null and marks the column as not all read", async () => {
     const result = await one("integer", ["abc", 7]);
     expect(result.data).toEqual([null, 7]);
-    expect(result.lossy).toBe(true);
+    expect(result).toMatchObject({ lossy: true, unread: true });
   });
 });
 
@@ -343,7 +344,7 @@ describe("booleans", () => {
   it("marks words it does not know", async () => {
     const result = await one("boolean", ["maybe"]);
     expect(result.data).toEqual([null]);
-    expect(result.lossy).toBe(true);
+    expect(result).toMatchObject({ lossy: true, unread: true });
   });
 });
 
@@ -387,7 +388,7 @@ describe("dates", () => {
   it("marks text that is not a date", async () => {
     const result = await one("date", ["next tuesday", "2024-13-45x"]);
     expect(result.data).toEqual([null, null]);
-    expect(result.lossy).toBe(true);
+    expect(result).toMatchObject({ lossy: true, unread: true });
   });
 });
 

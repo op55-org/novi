@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
-import { type Json, NoviError, newId } from "@novi/core";
-import { and, asc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
+import { type Json, NoviError, newId, quotable } from "@novi/core";
+import { and, asc, eq, inArray, lt, lte, or, type SQL, sql } from "drizzle-orm";
 import { inTexts } from "../db/arrays.ts";
 import type { Database, Executor, Readiness } from "../db/database.ts";
 import { isUnreachable } from "../db/errors.ts";
+import { DB_NOW } from "../db/now.ts";
 import { jobs } from "../db/schema.ts";
 import type { Clock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
@@ -44,6 +45,12 @@ import type { StopStep } from "../platform/stopping.ts";
  * | Its handler throws anything else, or passes its deadline | Queued again after 30 s, then 2 minutes (the square of the attempt, in half minutes); failed once its attempts (3 unless enqueued with others) are used up |
  * | Its server dies or stalls past the lease (2 minutes, the database's clock) | Queued again at once by the next server to look, or failed once its attempts are used up |
  * | It lost its lease while it ran | Nothing: the run that has the job records how it ends |
+ *
+ * **A job may be another server's to take**: a kind can say which of its
+ * jobs this server leaves alone (`mayTake`), judged in the statement that
+ * claims, so a job left for the server that has what it needs is never
+ * claimed by one that polls first. The condition must let the job go to
+ * any server in the end.
  */
 
 /**
@@ -70,6 +77,13 @@ export interface JobRun {
   attempt: number;
   /** Aborts at the handler's deadline, when the lease is lost, or when the server stops. */
   signal: AbortSignal;
+  /**
+   * Whether the job is still this run's, held so until the transaction
+   * `tx` ends: until then it is given to no other run. For a write only the
+   * run that has the job may make: `signal` says that the job was lost only
+   * at the next renewal, up to half a minute after another run has it.
+   */
+  holds: (tx: Executor) => Promise<boolean>;
 }
 
 export type JobHandler = (payload: Record<string, Json>, run: JobRun) => Promise<void>;
@@ -89,6 +103,12 @@ export interface RegisterOptions {
   concurrency?: number;
   /** How long one run may take before its signal aborts; 15 minutes when absent. */
   timeoutMs?: number;
+  /**
+   * Which jobs of the kind this server may take now, as a condition on
+   * their rows in `jobs`, asked for at each claim; every one when absent
+   * or undefined.
+   */
+  mayTake?: () => SQL | undefined;
 }
 
 export interface JobQueue {
@@ -120,7 +140,7 @@ export interface JobQueue {
 }
 
 /** How long a claim holds a job before it counts as abandoned, unless renewed. */
-const LEASE_MS = 2 * 60_000;
+export const JOB_LEASE_MS = 2 * 60_000;
 /** How often a running job renews its lease. */
 const RENEW_MS = 30_000;
 /** A handler's deadline when it registers none. */
@@ -164,11 +184,14 @@ class RunEnded extends Error {
 
 export function createJobQueue(deps: JobQueueOptions): JobQueue {
   const { db, clock, logger } = deps;
-  const leaseMs = deps.leaseMs ?? LEASE_MS;
+  const leaseMs = deps.leaseMs ?? JOB_LEASE_MS;
   const renewMs = deps.renewMs ?? RENEW_MS;
   const stopGraceMs = deps.stopGraceMs ?? STOP_GRACE_MS;
   const worker = `${hostname()}:${process.pid}:${newId().slice(-8)}`;
-  const handlers = new Map<string, { handler: JobHandler; timeoutMs: number }>();
+  const handlers = new Map<
+    string,
+    { handler: JobHandler; timeoutMs: number; mayTake: RegisterOptions["mayTake"] }
+  >();
   const schedules: { name: string; everyMs: number; task: () => Promise<void>; nextAt: number }[] =
     [];
   const separate = new Map<string, number>();
@@ -200,7 +223,8 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
         runAt: options.runAt ?? now,
         maxAttempts: options.maxAttempts ?? 3,
         dedupeKey: options.dedupeKey ?? null,
-        createdAt: now,
+        // The database's clock: how long a job has waited is judged by several servers.
+        createdAt: DB_NOW,
       })
       .onConflictDoNothing()
       .returning({ id: jobs.id });
@@ -241,6 +265,13 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
   async function claim(kind?: string | null) {
     const now = clock.now();
     await reclaimExpired(now);
+    // A condition is read only for its own kind's jobs: it may rely on what their payloads hold.
+    const mine = [...handlers].flatMap(([each, { mayTake }]) => {
+      const condition = mayTake?.();
+      return condition === undefined
+        ? []
+        : [sql`case when ${jobs.kind} = ${each} then ${condition} else true end`];
+    });
     const next = db
       .select({ id: jobs.id })
       .from(jobs)
@@ -253,6 +284,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
             : kind === null
               ? sql`not (${inTexts(jobs.kind, [...separate.keys()])})`
               : eq(jobs.kind, kind),
+          ...mine,
         ),
       )
       .orderBy(asc(jobs.runAt), asc(jobs.id))
@@ -337,6 +369,14 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, stopping.signal]);
     let lost = false;
+    const holds = async (tx: Executor): Promise<boolean> => {
+      const found = await tx
+        .select({ id: jobs.id })
+        .from(jobs)
+        .where(and(eq(jobs.id, job.id), eq(jobs.claimToken, token), eq(jobs.status, "running")))
+        .for("share");
+      return found.length > 0;
+    };
 
     const deadline = setTimeout(() => {
       controller.abort(
@@ -381,7 +421,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     let failure: unknown = null;
     try {
       if (!registered) throw new Error(`No handler for jobs of kind "${job.kind}".`);
-      await runHandler(registered.handler, job.payload, { id: job.id, attempt, signal });
+      await runHandler(registered.handler, job.payload, { id: job.id, attempt, signal, holds });
     } catch (error) {
       failure = error;
     } finally {
@@ -414,7 +454,8 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
 
     const message =
       failure instanceof RunEnded || failure instanceof NoviError || failure instanceof WouldRepeat
-        ? failure.message
+        ? // It may quote a service's words, which must not keep the job from being recorded.
+          quotable(failure.message)
         : "The job failed; the server log has details.";
     const retry = attempt < job.maxAttempts && !(failure instanceof WouldRepeat);
     logger.warn("A background job failed.", {
@@ -520,7 +561,11 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
           throw new Error("Choose a positive whole number of workers.");
         separate.set(kind, options.concurrency);
       }
-      handlers.set(kind, { handler, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+      handlers.set(kind, {
+        handler,
+        timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        mayTake: options.mayTake,
+      });
     },
     schedule(name, everyMs, task) {
       schedules.push({ name, everyMs, task, nextAt: 0 });
@@ -556,10 +601,14 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
   };
 }
 
-/** Deletes finished jobs older than a week. */
-export async function pruneJobs(db: Executor, now: Date): Promise<void> {
-  const cutoff = new Date(now.getTime() - 7 * 24 * 60 * 60_000);
+/** Deletes finished jobs older than a week, on the clock they were queued by. */
+export async function pruneJobs(db: Executor): Promise<void> {
   await db
     .delete(jobs)
-    .where(and(or(eq(jobs.status, "done"), eq(jobs.status, "failed")), lt(jobs.createdAt, cutoff)));
+    .where(
+      and(
+        or(eq(jobs.status, "done"), eq(jobs.status, "failed")),
+        lt(jobs.createdAt, sql`now() - interval '7 days'`),
+      ),
+    );
 }

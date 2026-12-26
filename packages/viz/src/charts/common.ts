@@ -5,7 +5,6 @@ import {
   encodedCategory,
   estimateText,
   type Format,
-  table,
   time,
 } from "herceg";
 import type { FieldRule, ValueMapping } from "herceg/fields";
@@ -13,7 +12,7 @@ import { displayOf } from "herceg/fields";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
 import type { BuildInput, Drawing, VizContext } from "../contracts.ts";
 import { formatOf, missingText, timeFormat, valueWriter } from "../fields.ts";
-import { IssueList } from "../issues.ts";
+import { IssueList, tableOf } from "../issues.ts";
 import { ownValue, recordByName } from "../records.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
@@ -22,6 +21,18 @@ import { themeFor } from "../theme.ts";
 import { wordsOf } from "../words.ts";
 
 /** Helpers every chart's build shares. */
+
+/**
+ * The interaction of a chart whose view a person moves (a street map's): a
+ * mouse drags it, and the wheel zooms it with Control or Command. A finger
+ * drawn over it scrolls the page, as over any other chart, and the buttons
+ * Herceg draws in its corner move and zoom it. Every chart that zooms or
+ * pans takes this one, or a finger that lands on it holds the page still.
+ */
+export const MOVABLE_VIEW = {
+  zoom: true,
+  bindings: [{ gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } }],
+} as const satisfies ChartConfig["interaction"];
 
 /** The column a resolved setting names; throws when a definition's own resolve let a gap through. */
 export function requireColumn(
@@ -101,6 +112,14 @@ export function baseOptions(
   return options;
 }
 
+/** Whether someone chose how a column's values are written: in the data model, or in the chart's settings. */
+export const isFormatChosen = (
+  column: VizColumn,
+  settingsColumns: Readonly<Record<string, { display?: Record<string, unknown> | undefined }>>,
+): boolean =>
+  column.display?.format !== undefined ||
+  ownValue(settingsColumns, column.name)?.display?.format !== undefined;
+
 /**
  * The format a value axis writes ticks in: the measures' own where a
  * person or the field's metadata chose one, else large numbers short
@@ -114,12 +133,7 @@ export function valueAxisFormat(
   stats: ResultStats,
   extent?: readonly [number, number],
 ): Format | undefined {
-  const chosen = measures.some(
-    (column) =>
-      (column.display !== undefined && column.display.format !== undefined) ||
-      ownValue(settingsColumns, column.name)?.display?.format !== undefined,
-  );
-  if (chosen) return undefined;
+  if (measures.some((column) => isFormatChosen(column, settingsColumns))) return undefined;
   if (measures.some((column) => column.semanticType === "percentage")) return undefined;
   let largest = 0;
   if (extent !== undefined) largest = Math.max(Math.abs(extent[0]), Math.abs(extent[1]));
@@ -214,11 +228,17 @@ export function timeAxisFormat(
 /** Herceg's names of the days a week may start on, from Sunday. */
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 
+/** A chart whose weeks start on a day (0 for Sunday), as Herceg takes it. */
+export function weeksFrom(day: number): Pick<ChartConfig, "weekStart"> {
+  const name = WEEKDAYS[day];
+  return name === undefined ? {} : { weekStart: name };
+}
+
 /**
  * The day a chart's weeks start on (Herceg's `weekStart`), for a time
  * axis of week buckets: the weekday its first bucket starts on, in the
- * result's zone. The result does not say its week start, which the data
- * source or the run sets, so its buckets do.
+ * result's zone. The buckets are what is drawn, so they say it, in a
+ * result that does not (`ResultSet.weekStart`) too.
  */
 export function weekStartOf(
   column: VizColumn,
@@ -226,8 +246,7 @@ export function weekStartOf(
   timeZone: string,
 ): Pick<ChartConfig, "weekStart"> {
   if (column.unit !== "week" || first === undefined) return {};
-  const day = WEEKDAYS[zonedParts(first, timeZone).weekday];
-  return day === undefined ? {} : { weekStart: day };
+  return weeksFrom(zonedParts(first, timeZone).weekday);
 }
 
 /** The first time a table's field holds, where it holds one. */
@@ -419,7 +438,8 @@ function entryWidth(name: string): number {
   return LEGEND_SWATCH + LEGEND_LABEL_GAP + textWidth(name);
 }
 
-function legendWidth(names: readonly string[]): number {
+/** The width a legend of `names` takes beside the plot, its gap among it. */
+export function legendWidth(names: readonly string[]): number {
   return Math.max(...names.map(entryWidth)) + LEGEND_GAP;
 }
 
@@ -596,5 +616,5 @@ export function withNames(
   });
   const missing = missingText(input.fields, column.name) ?? wordsOf(input.context)("(empty)");
   fields.push({ match: column.name, mappings: [{ value: EMPTY, text: missing }] });
-  return { table: table(columns, { origin: source }), fields, titles };
+  return { table: tableOf(columns, source), fields, titles };
 }

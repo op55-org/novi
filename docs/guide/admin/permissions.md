@@ -57,6 +57,10 @@ filter's list of values, downloads, email, and their agents. Know its edges:
   needs it.
 - **It takes away SQL.** The group can neither write SQL on the data source
   nor see answers of saved SQL, which could read past it.
+- **Capitals count.** Where region is `emea`, the rows of `EMEA` are not
+  shown, on MySQL and MariaDB too. They are in a Redshift database or column
+  made to ignore case, and in a SQLite, DuckDB, or PostgreSQL column whose
+  collation does: Novi does not change how those compare.
 - **It does not reach a public link.** That shows every visitor what the
   administrator who published it sees.
 

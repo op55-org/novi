@@ -1,9 +1,12 @@
 import type { Engine } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useRef } from "react";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { type ReactNode, useRef } from "react";
+import { keptRead } from "../../../api/index.ts";
+import { ofSameThing } from "../../../app/shell/keyboard.ts";
 import { t } from "../../../i18n/index.ts";
 import {
+  Badge,
   ButtonLink,
   EmptyState,
   ErrorState,
@@ -27,6 +30,7 @@ import { enginesQuery, isForbidden } from "./data.ts";
 export function NewDatasourcePage() {
   const search: { engine?: string | undefined } = useSearch({ strict: false });
   const engines = useQuery(enginesQuery());
+  const kept = keptRead(engines);
   const chosen = engines.data?.engines.find(
     (engine) => !engine.synced?.managedFiles && engine.id === search.engine,
   );
@@ -41,9 +45,9 @@ export function NewDatasourcePage() {
   ];
 
   return (
-    <AdminDataPage title={title} crumbs={crumbs}>
-      <PageHeader title={title} />
-      {engines.isPending ? (
+    <AdminDataPage title={title} crumbs={crumbs} unread={kept.unread}>
+      <PageHeader title={chosen ? <WithStatus engine={chosen}>{title}</WithStatus> : title} />
+      {kept.state === "pending" ? (
         <Loading label={t("Loading the kinds of database")}>
           <div className="app-list-skeleton ds-engines">
             {Array.from({ length: 4 }, (_, index) => (
@@ -53,20 +57,20 @@ export function NewDatasourcePage() {
             ))}
           </div>
         </Loading>
-      ) : engines.isError ? (
-        isForbidden(engines.error) ? (
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
           <DataNoAccess />
         ) : (
           <ErrorState
             title={t("Novi could not load the kinds of database it connects to")}
-            error={engines.error}
-            onRetry={() => void engines.refetch()}
-            retrying={engines.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
           />
         )
       ) : search.engine === undefined ? (
         <EnginePicker
-          engines={engines.data.engines.filter((engine) => !engine.synced?.managedFiles)}
+          engines={kept.data.engines.filter((engine) => !engine.synced?.managedFiles)}
         />
       ) : chosen === undefined ? (
         <EmptyState
@@ -81,6 +85,16 @@ export function NewDatasourcePage() {
         <NewDatasourceForm engine={chosen} />
       )}
     </AdminDataPage>
+  );
+}
+
+/** An engine's name, or words that end in it, and beside it that it has not met the real thing yet, where it declares so. */
+function WithStatus({ engine, children }: { engine: Engine; children: ReactNode }) {
+  if (!engine.experimental) return children;
+  return (
+    <span className="ds-engine-status">
+      <span className="ds-engine-status__name">{children}</span> <Badge>{t("Experimental")}</Badge>
+    </span>
   );
 }
 
@@ -100,7 +114,7 @@ function EnginePicker({ engines }: { engines: Engine[] }) {
         <LinkListItem
           key={engine.id}
           link={<Link to="/admin/datasources/new" search={{ engine: engine.id }} quiet />}
-          name={engine.displayName}
+          name={<WithStatus engine={engine}>{engine.displayName}</WithStatus>}
           description={engine.form.sections.find((section) => section.description)?.description}
         />
       ))}
@@ -109,6 +123,7 @@ function EnginePicker({ engines }: { engines: Engine[] }) {
 }
 
 function NewDatasourceForm({ engine }: { engine: Engine }) {
+  const router = useRouter();
   const navigate = useNavigate();
   const toast = useToast();
   const made = useRef(false);
@@ -123,7 +138,13 @@ function NewDatasourceForm({ engine }: { engine: Engine }) {
         });
         made.current = true;
         // What was changed while it was being connected is saved here first.
-        if (!left) void navigate({ to: "/admin/datasources/$id", params: { id: detail.id } });
+        if (!left) {
+          void navigate({
+            to: "/admin/datasources/$id",
+            params: { id: detail.id },
+            ...ofSameThing(router),
+          });
+        }
       }}
       cancel={
         <ButtonLink to="/admin/datasources/new" search={{}} variant="quiet">

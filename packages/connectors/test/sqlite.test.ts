@@ -169,9 +169,9 @@ describe("SQLite specifics", () => {
     try {
       for (const [value, found, compiled] of [
         ["5", null, { data: [5] }],
-        ["'7 units'", "string", { data: [null], lossy: true }],
-        ["''", "string", { data: [null], lossy: true }],
-        ["x'07'", "binary", { data: [null], lossy: true }],
+        ["'7 units'", "string", { data: [null], lossy: true, unread: true }],
+        ["''", "string", { data: [null], lossy: true, unread: true }],
+        ["x'07'", "binary", { data: [null], lossy: true, unread: true }],
         ["9.99", "float", { data: [9.99] }],
         ["9e999", "float", { data: [null], nonFinite: true }],
       ] as const) {
@@ -243,6 +243,56 @@ describe("SQLite specifics", () => {
     } finally {
       await connection.close();
       writer.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("lists a table without reading its rows, and says which declared types tell nothing", async () => {
+    const dir = mkdtempSync(join(root, "assumed-"));
+    const file = join(dir, "things.sqlite");
+    const writer = new DatabaseSync(file);
+    // A generated column of SQLite's own function fails for any row that is read.
+    writer.exec(`CREATE TABLE things (id UUID, "a ""name""" STRING, price EURO, spot POINT, due INTEGER,
+        cost MONEY, plain, note TEXT, doc TEXT);
+      INSERT INTO things (id, doc) VALUES ('a-1', 'not JSON');
+      ALTER TABLE things ADD COLUMN bad STRING AS (json_extract(doc, '$.a')) VIRTUAL;
+      CREATE VIEW shown AS SELECT id AS label, price, price * 2 AS twice FROM things;
+      CREATE TABLE kept (b STRING, a INTEGER, n TEXT, PRIMARY KEY (a, b)) WITHOUT ROWID;
+      CREATE VIRTUAL TABLE found USING fts5(words)`);
+    writer.close();
+    const connection = await sqliteDriver().connect({ path: file, maxConnections: 1 }, context);
+    try {
+      const listed: Record<string, unknown> = {};
+      const sorted: Record<string, string[]> = {};
+      for await (const page of connection.introspect())
+        for (const { name, columns, sortKey } of page) {
+          sorted[name] = sortKey;
+          listed[name] = Object.fromEntries(
+            columns.map((column) => [
+              column.name,
+              `${column.baseType}${column.typeAssumed ? ", assumed" : ""}`,
+            ]),
+          );
+        }
+      expect(listed).toMatchObject({
+        things: {
+          id: "decimal, assumed",
+          'a "name"': "decimal, assumed",
+          price: "decimal, assumed",
+          spot: "integer, assumed",
+          due: "integer",
+          cost: "decimal",
+          plain: "unknown",
+          note: "string",
+          bad: "decimal, assumed",
+        },
+        shown: { label: "decimal, assumed", price: "decimal, assumed", twice: "unknown" },
+        kept: { b: "decimal, assumed", a: "integer", n: "string" },
+        found: { words: "unknown" },
+      });
+      expect(sorted).toMatchObject({ things: [], shown: [], kept: ["a", "b"] });
+    } finally {
+      await connection.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -564,6 +614,8 @@ describe("SQLite specifics", () => {
       const tables = [];
       for await (const page of connection.introspect()) tables.push(...page);
       expect(tables.map((table) => [table.name, table.rowEstimate])).toEqual([["t", 500]]);
+      // SQLite keeps no table by a time: an administrator names its main one.
+      expect(tables.map((table) => table.mainTime)).toEqual([null]);
       const plain = await sqliteDriver().connect({ path }, context);
       const unanalyzed = [];
       for await (const page of plain.introspect()) unanalyzed.push(...page);
@@ -685,4 +737,9 @@ it("hands over the whole SQLite text, including NULs, beside duplicate labels an
   } finally {
     await connection.close();
   }
+});
+
+it("names its pool's size in what it refuses, apart from the queries Novi runs at once", async () => {
+  const open = async () => sqliteDriver().connect({ path, maxConnections: 17 }, context);
+  await expect(open()).rejects.toThrow("Connections at most must be a whole number from 1 to 16.");
 });

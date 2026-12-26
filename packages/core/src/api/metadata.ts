@@ -11,6 +11,7 @@ import {
   type RelationInfo,
   type TableWithFields,
   tableEditSchema,
+  tableStateSchema,
   tableWithFieldsSchema,
   temporalStorageSchema,
 } from "../metadata.ts";
@@ -22,6 +23,7 @@ import {
   partQueryShape,
   partShape,
   placeNameSchema,
+  searchWordsSchema,
 } from "./common.ts";
 
 /**
@@ -32,6 +34,16 @@ import {
 
 /** A table with its fields and what the person may do with it. */
 export const tableMetadataSchema = tableWithFieldsSchema.extend({
+  /**
+   * Whether a new question on it opens on a recent period of its main time
+   * column: its rows, by the engine's estimate, reach the instance's setting
+   * (`largeTableRows`). True only to someone who may build on the table, of
+   * one shown to people that has such a column, and so says no more than
+   * the period they then see: someone who is not told the estimate
+   * (`rowEstimate` null under a row policy) is told this. False says
+   * nothing of its size. Their agents are told the same.
+   */
+  large: z.boolean(),
   /** Opaque identity of this person's effective access and the fields shown in answers. */
   accessKey: z.string().min(1),
   canManageUpload: z.boolean().optional(),
@@ -39,6 +51,13 @@ export const tableMetadataSchema = tableWithFieldsSchema.extend({
   keyIssues: z
     .strictObject({ fields: z.array(idSchema), hidden: z.number().int().nonnegative() })
     .optional(),
+  /**
+   * For administrators: the last sync found the table and could not read it,
+   * so the rest is as it was before.
+   */
+  unread: z.boolean().optional(),
+  /** Why it could not be, in the engine's words, where `unread` is. */
+  unreadReason: z.string().optional(),
   access: z.strictObject({
     level: dataLevelSchema,
     /** Whether row policies limit the rows they see. */
@@ -47,17 +66,26 @@ export const tableMetadataSchema = tableWithFieldsSchema.extend({
 });
 export type TableMetadata = z.infer<typeof tableMetadataSchema>;
 
-/** A table as a list of tables shows it: without its fields. */
-export const tableSummarySchema = tableMetadataSchema.omit({ fields: true, accessKey: true });
+/** A table as a list of tables shows it: without its fields, and what is told of it with them. */
+export const tableSummarySchema = tableMetadataSchema.omit({
+  fields: true,
+  large: true,
+  accessKey: true,
+  unreadReason: true,
+});
 export type TableSummary = z.infer<typeof tableSummarySchema>;
 
 /**
  * What `@novi/query` needs of a table, from the metadata API's form: its
  * active fields in their order, with foreign keys as references, and
- * whether the person may build on it when the table says what they may do.
+ * whether the person may build on it, and whether it is large, when the
+ * table says so.
  */
 export function toRelationInfo(
-  table: TableWithFields & { access?: Pick<TableMetadata["access"], "level"> },
+  table: TableWithFields & {
+    access?: Pick<TableMetadata["access"], "level">;
+    large?: boolean;
+  },
 ): RelationInfo {
   return {
     schema: table.schema,
@@ -91,6 +119,8 @@ export function toRelationInfo(
       })),
     sortKey: table.sortKey,
     rowEstimate: table.rowEstimate,
+    ...(table.large === undefined ? {} : { large: table.large }),
+    mainTime: table.mainTime,
   };
 }
 
@@ -138,7 +168,7 @@ export const metadataRoutes = {
       name: identifierSchema.optional(),
       ignoreCase: z.literal("true").optional(),
       /** Words to find in a table's name or display name, ignoring case. */
-      q: z.string().trim().min(1).max(200).optional(),
+      q: searchWordsSchema.optional(),
       /**
        * Only the tables a question may be started on or joined: those shown
        * in the data model (not hidden by an administrator) that the person
@@ -200,9 +230,13 @@ export const metadataRoutes = {
     access: "admin",
     params: idParamsSchema,
     body: z.strictObject({
+      /** The table as the change was started from; refused with `conflict` when it has changed since. */
+      expected: tableStateSchema,
       displayName: placeNameSchema("The table's name").optional(),
       description: descriptionSchema.optional(),
       visible: z.boolean().optional(),
+      /** A field of the table that holds dates or times; null says it has no main time column. */
+      mainTime: identifierSchema.nullable().optional(),
       /**
        * Properties to put back to what sync found. They are no longer the
        * administrator's, so later syncs set them again. A property cannot be

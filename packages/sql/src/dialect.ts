@@ -13,6 +13,7 @@ import type {
   TransferCheck,
 } from "@novi/core";
 import type {
+  Comparison,
   ExpansionBuilder,
   FunctionRegistry,
   JoinColumn,
@@ -72,8 +73,9 @@ export interface StoredText {
  * A column a data source stores read through an expression
  * (`Dialect.storedRead`): a double (or a decimal) that is infinite or not a
  * number read as missing, a number offered as true or false read as "not
- * zero", or a date that names no day or is infinite read as missing, for
- * some: each as its driver hands it over. Every operation reads `sql`;
+ * zero", a date that names no day or is infinite read as missing, or a
+ * blank in a column of numbers read as missing, for some: each as its
+ * driver hands it over. Every operation reads `sql`;
  * a comparison with a constant compares the column as stored where
  * `compare` or `present` says how, so the engine can still use its
  * indexes, sort keys, and zone maps.
@@ -123,13 +125,27 @@ export interface StoredRead {
    */
   presentBetween?: ((from: string | undefined, to: string | undefined) => boolean) | undefined;
   /**
-   * Set where `sql` is the stored column itself and may hold an infinity
-   * or not a number (a double, or a decimal that holds them, as
+   * Set where `sql` may be an infinity or not a number, as the stored
+   * column is (a double, or a decimal that holds them, as
    * PostgreSQL's `numeric` does): the compiler makes it missing
    * (`Dialect.finite`) only where it is used in a way that would tell such
    * a value from missing (`Compiled.nonFinite`).
    */
   nonFinite?: boolean | undefined;
+}
+
+/** What is known of a stored column a dialect says how to read (`Dialect.storedRead`). */
+export interface StoredFacts {
+  baseType: BaseType;
+  /** The type as the database names it, where known. */
+  databaseType: string | undefined;
+  /**
+   * Set where no value of the column stands for a missing one: a column of
+   * the table's enforced primary key, whose every value names a row, or a
+   * SQL question's whose values the statement checks as it reads them
+   * (`NativeColumns.checkValue`).
+   */
+  complete?: boolean | undefined;
 }
 
 /**
@@ -160,6 +176,21 @@ export interface ListSubject {
   type: BaseType;
   /** The type as the database names it, where it is a stored column of a known type. */
   databaseType?: string | undefined;
+}
+
+/** What the values of a column are (`Dialect.readKinds`). */
+export const VALUE_KINDS = ["text", "number", "binary"] as const;
+export type ValueKind = (typeof VALUE_KINDS)[number];
+
+/** A table as a listing gives it, for `Dialect.readKinds`. */
+export interface KindsTable {
+  schema: string | null;
+  name: string;
+  kind: string;
+  /** All its columns; `primaryKey` where they are its key, which no two rows share and none lacks. */
+  columns: readonly { name: string; primaryKey: boolean }[];
+  /** The columns the engine keeps it sorted by, in order; empty where it has none. */
+  sortKey: readonly string[];
 }
 
 /** An expression written for a dialect, with what the compiler knows of its value. */
@@ -318,8 +349,7 @@ export type DialectExpansion = (
 /** Where a needle must be found in text. */
 export type TextMatch = "contains" | "starts" | "ends";
 
-/** Comparison operators, as the compiler writes them. "Is not" is the negation of `=`. */
-export type Comparison = "=" | "<" | "<=" | ">" | ">=";
+export type { Comparison };
 
 /** Conversions and comparisons of times, shared by every dialect. */
 export interface TimeOps {
@@ -746,6 +776,17 @@ export interface Dialect extends RenderTarget {
    */
   applies?: true | undefined;
   /**
+   * For an engine whose catalog can name a type that says nothing of a
+   * column's values (`IntrospectedColumn.typeAssumed`): a select that tells
+   * what `columns` hold from the first `rows` rows of `table`. It gives one
+   * row, with an output for each of `columns` in their order: `text` where
+   * any value is text that is not blank, `number` where the others are
+   * numbers, `binary` where they are nothing but binary, and missing where
+   * no value tells. Which rows are the first does not depend on the table's
+   * indexes. It binds nothing, so its text stands by itself.
+   */
+  readKinds?: ((table: KindsTable, columns: readonly string[], rows: number) => Sql) | undefined;
+  /**
    * A table's column offered as text whose stored type does not behave as
    * text in every operation (an enum sorts by its declaration, an address
    * by its bits, and the engine's text functions may refuse either), read
@@ -756,6 +797,12 @@ export interface Dialect extends RenderTarget {
    */
   storedText?: ((column: Sql, databaseType: string) => StoredText | undefined) | undefined;
   /**
+   * For an engine that keeps bytes in a column of any type: whether a stored
+   * value is bytes, never missing. A result shows such a value by its size
+   * alone, in a column of text too.
+   */
+  isBytes?: ((column: Sql) => Sql) | undefined;
+  /**
    * How a column a data source stores is read, where not as it is: given
    * the column and what Novi knows of it, an expression every operation
    * reads instead, and how a comparison with a constant still reads the
@@ -765,12 +812,7 @@ export interface Dialect extends RenderTarget {
    * column is asked too, and `time.read` then reads the column as read.
    * Undefined where the column is read as it is.
    */
-  storedRead?:
-    | ((
-        column: Sql,
-        stored: { baseType: BaseType; databaseType: string | undefined },
-      ) => StoredRead | undefined)
-    | undefined;
+  storedRead?: ((column: Sql, stored: StoredFacts) => StoredRead | undefined) | undefined;
   /**
    * A number made missing where it is infinite or not a number: a double,
    * or a decimal that may hold one (`StoredRead.nonFinite`), which it must
@@ -836,6 +878,13 @@ export interface Dialect extends RenderTarget {
   intDivide(dividend: Sql, divisor: Sql): Sql;
   /** A number rounded toward zero to a whole number. */
   truncate(value: Sql): Sql;
+  /**
+   * A double rounded down to a whole number, as a double, where the
+   * engine's `FLOOR` of one gives a whole-number type instead, which a
+   * large double does not fit and arithmetic on would overflow. `FLOOR`
+   * where absent.
+   */
+  floor?: ((value: Sql) => Sql) | undefined;
   /** A number as a whole number of the type the engine's functions take for counts and positions. */
   toInteger(value: Sql): Sql;
   /**
@@ -884,9 +933,9 @@ export interface Dialect extends RenderTarget {
    */
   limit(rows: number): Sql;
   /**
-   * The clause that skips `rows` rows, written after the limit clause: how
-   * a table is read a window at a time. Null where the engine has none; its
-   * tables then show their first rows only.
+   * The clause that skips `rows` rows, written after the limit clause
+   * unless `offsetFirst`: how a table is read a window at a time. Null
+   * where the engine has none; its tables then show their first rows only.
    */
   offset: ((rows: number) => Sql) | null;
   /**
@@ -898,6 +947,11 @@ export interface Dialect extends RenderTarget {
    * are written at the end.
    */
   window?: ((rows: number, skip: number, ordered: boolean) => RowWindow) | undefined;
+  /**
+   * Set where the engine's grammar takes the offset clause before the limit
+   * clause and nowhere else (Trino's `OFFSET 20 LIMIT 10`).
+   */
+  offsetFirst?: true | undefined;
   /**
    * Whether the engine's text, as its columns hold it unless they say
    * otherwise, compares equal only when it is the same text (its order is
@@ -1011,6 +1065,12 @@ export interface NativeColumns {
   again?: string;
   /** An engine may qualify the later of two equally named outputs on its own. */
   unqualifiedName?: (name: string) => string | undefined;
+  /**
+   * Whether a name the driver reports is one the engine shows for an output
+   * that has none, which nothing around the statement can say (Trino's
+   * `_col0`): such an output is read by its place.
+   */
+  unnamed?: (name: string) => boolean;
   /** A subquery with any repeated names needs a column list, even if they are unused. */
   uniqueRequired?: boolean;
   /**

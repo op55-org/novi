@@ -87,7 +87,7 @@ it("refuses each request of the shared table in its words, and saves nothing", a
   const requests = refusedDashboardRequests(place);
   expect(requests.length).toBeGreaterThan(0);
   for (const { name, who, route, params, body, status, cardId, error } of requests) {
-    const client = who === "editor" ? world.clients.admin : world.clients.viewer;
+    const client = world.clients[who === "editor" ? "admin" : who];
     const input = { params, body } as never;
     if (status === 200) {
       const events = await runEvents(client, route, input);

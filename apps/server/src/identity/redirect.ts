@@ -1,5 +1,6 @@
 import {
   isNoviError,
+  isStorable,
   newId,
   type SignInFailure,
   safeReturnPath,
@@ -9,7 +10,7 @@ import {
 import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
-import { olderServerMessage } from "../db/database.ts";
+import { OLDER_SERVER_MESSAGE } from "../db/database.ts";
 import { DB_NOW, interval } from "../db/now.ts";
 import { type SignInPurpose, signInProviders, signInTransactions } from "../db/schema.ts";
 import type { AppEnv } from "../http/router.ts";
@@ -32,9 +33,16 @@ import {
   PROVIDER_START_PER_ADDRESS,
   takeAttempt,
 } from "./rate-limit.ts";
-import { callbackUrl, configOf, findProvider, type ProviderRow } from "./sign-in-providers.ts";
+import {
+  callbackUrl,
+  configOf,
+  findProvider,
+  type ProviderRow,
+  secretsLost,
+} from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
 import {
+  believable,
   changedSinceRead,
   describeTrial,
   notOffered,
@@ -116,6 +124,13 @@ export async function beginAttempt(
   }
   if (input.revision !== undefined && input.revision !== row.revision) {
     throw changedSinceRead(row.name);
+  }
+  if (secretsLost(services, row)) {
+    services.logger.warn(
+      "A sign-in through a provider could not begin: its saved secret cannot be read with this server's secret key.",
+      { requestId: input.request.requestId, providerId: row.id },
+    );
+    throw notSetUp(row.name);
   }
   const state = newToken();
   const nonce = newToken();
@@ -248,10 +263,10 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
   // Nothing is counted until this browser's cookie matches a live attempt: before that, a
   // callback costs a lookup, and one a page elsewhere sends counts nowhere it could fill.
-  const [provider] = await services.db
-    .select()
-    .from(signInProviders)
-    .where(eq(signInProviders.slug, slug));
+  // No provider has a name the database cannot hold; anyone may ask for one.
+  const [provider] = isStorable(slug)
+    ? await services.db.select().from(signInProviders).where(eq(signInProviders.slug, slug))
+    : [];
   if (!provider) return fail("unavailable", null, failedAt("unavailable", null, null));
   providerId = provider.id;
   const state = query.get("state");
@@ -310,12 +325,13 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
   let signedIn: SignedIn | Refused;
   try {
-    const identity = await implementation.complete(services, configOf(services, provider), {
+    const said = await implementation.complete(services, configOf(services, provider), {
       callbackUrl: new URL(`${callbackUrl(services, provider.slug)}${url.search}`),
       state,
       nonce: consumed.nonce,
       verifier: services.secrets.open(consumed.verifier, sealedVerifier(consumed.id)),
     });
+    const identity = believable(said);
     signedIn = await signInThrough(
       services,
       provider.id,
@@ -333,8 +349,7 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
       // to this server gets once it has looked, not as a sign-in to start again here.
       if (error.code === "unavailable") {
         await services.schema.refresh();
-        const needs = services.schema.needs();
-        if (needs !== null) return c.text(olderServerMessage(needs), 503);
+        if (services.schema.needs() !== null) return c.text(OLDER_SERVER_MESSAGE, 503);
       }
       services.logger.warn("A sign-in through a provider could not be completed.", {
         requestId: request.requestId,
@@ -423,12 +438,13 @@ export async function completeTrial(
   });
   let identity: ExternalIdentity;
   try {
-    identity = await implementation.complete(services, configOf(services, row), {
+    const said = await implementation.complete(services, configOf(services, row), {
       callbackUrl: new URL(`${callbackUrl(services, row.slug)}?${params}`),
       state,
       nonce: attempt.nonce,
       verifier: services.secrets.open(attempt.verifier, sealedVerifier(attempt.id)),
     });
+    identity = believable(said);
   } catch (error) {
     if (error instanceof SignInError) {
       services.logger.info("A trial of a sign-in provider did not sign anyone in.", {

@@ -31,7 +31,11 @@ import {
   TextArea,
   TextField,
 } from "../../ui/index.ts";
-import { CollectionPicker } from "./CollectionPicker.tsx";
+import {
+  CollectionPicker,
+  type PickedCollection,
+  useShownCollection,
+} from "./CollectionPicker.tsx";
 import { collectionParam } from "./items.tsx";
 import { ThereLines, useMovePreview } from "./preview.tsx";
 
@@ -99,7 +103,10 @@ export interface NewCollectionDialogProps {
   onCreated?: (collection: Collection) => void;
 }
 
-/** Makes a collection: a name, a sentence about it, and where it goes. */
+/**
+ * Makes a collection: a name, a sentence about it, and where it goes, which
+ * is a collection the dialog shows by its name and who can open it.
+ */
 export function NewCollectionDialog({
   open,
   onOpenChange,
@@ -113,6 +120,8 @@ export function NewCollectionDialog({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [parent, setParent] = useState<string | null>(parentId);
+  const [picked, setPicked] = useState<PickedCollection | null>(null);
+  const place = useShownCollection(open ? parent : null, picked);
   const [tried, setTried] = useState(false);
 
   // Each opening starts empty, in the place it was opened for.
@@ -121,6 +130,7 @@ export function NewCollectionDialog({
       setName("");
       setDescription("");
       setParent(parentId);
+      setPicked(null);
       setTried(false);
     }
   }, [open, parentId]);
@@ -133,14 +143,14 @@ export function NewCollectionDialog({
   const nameError =
     tried && name.trim() === "" ? t("A name is needed.") : bodyError(create.error, "name");
   const parentError =
-    tried && parent === null
+    tried && !place.reading && place.shown === null
       ? t("Choose where the collection goes.")
       : bodyError(create.error, "parentId");
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "" || parent === null) return;
+    if (name.trim() === "" || parent === null || place.shown === null) return;
     const body = {
       name: name.trim(),
       description: description.trim() || null,
@@ -190,14 +200,20 @@ export function NewCollectionDialog({
           />
         </Field>
         <Field label={t("Where it goes")} error={parentError} required>
-          <CollectionPicker value={parent} onValueChange={setParent} />
+          <CollectionPicker
+            value={parent}
+            onValueChange={(id, chosen) => {
+              setParent(id);
+              setPicked(chosen);
+            }}
+          />
         </Field>
         <DialogError
           error={create.error && !nameError && !parentError ? withWhoCanChange(create.error) : null}
         />
         <DialogFooter>
           <Button onClick={close}>{t("Cancel")}</Button>
-          <Button type="submit" variant="primary" loading={create.busy}>
+          <Button type="submit" variant="primary" loading={create.busy || place.reading}>
             {t("Create collection")}
           </Button>
         </DialogFooter>

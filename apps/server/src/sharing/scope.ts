@@ -1,4 +1,4 @@
-import type { Publication, RelationInfo } from "@novi/core";
+import type { ColumnInfo, Publication, RelationInfo } from "@novi/core";
 import { sameExpr } from "@novi/query";
 import type { AccessChecker } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
@@ -7,6 +7,29 @@ import { plainForm, reservations, withReservations } from "../db/result-columns.
 import { availableColumns, publishedColumns, publishedKeys } from "../pipeline/native-names.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { QueryScope, type StoredQuestion } from "../pipeline/scope.ts";
+
+/**
+ * A column as a public page knows it. Its profile is made from every row of
+ * its table, those the page does not show among them, and what is chosen
+ * from one (a unit of time, a width of bins) tells of them: none goes out.
+ */
+const unprofiled = (column: ColumnInfo): ColumnInfo => ({ ...column, fingerprint: null });
+
+/** What the visitors of a page under review will be told, before it has a copy. */
+export class ReviewedScope extends QueryScope {
+  readonly #reviewer: QueryScope;
+  constructor(reviewer: QueryScope) {
+    super(reviewer.db, reviewer.checker);
+    this.#reviewer = reviewer;
+  }
+  override project(_id: string, relation: RelationInfo): RelationInfo {
+    return { ...relation, columns: relation.columns.map(unprofiled) };
+  }
+  /** As the reviewer's holds it, with the columns observed for the review. */
+  override stored(id: string): Promise<StoredQuestion | undefined> {
+    return this.#reviewer.stored(id);
+  }
+}
 
 /** Substitute the publication's graph at the pipeline's saved-question boundary. Never fall through to live questions. */
 export class PublishedScope extends QueryScope {
@@ -48,7 +71,8 @@ export class PublishedScope extends QueryScope {
       columns: (approved ?? []).flatMap(({ name, visible }) => {
         const column = fields.get(name);
         if (!column) return [];
-        return [visible ? column : { ...column, visibility: "hidden" as const }];
+        const known = unprofiled(column);
+        return [visible ? known : { ...known, visibility: "hidden" as const }];
       }),
     };
   }
@@ -60,11 +84,12 @@ export class PublishedScope extends QueryScope {
     const live = await super.stored(id);
     if (live && row.query.type === "native") {
       const current = availableColumns(live.row);
+      const same = sameExpr(row.query, live.row.query);
       // The signed-in result may already have been stale when the link
       // was reviewed. Prefer the observation made for the review until
       // another signed-in reading changes what the saved question knows.
       if (
-        sameExpr(row.query, live.row.query) &&
+        same &&
         current.length &&
         this.#copy.version === 2 &&
         this.#copy.remembered[id] !== digestOf(plainForm(live.row.resultColumns))
@@ -73,7 +98,7 @@ export class PublishedScope extends QueryScope {
       }
       // A copy can outlive an edit of the live SQL. Even then it must not
       // give a retired key to another output of the published statement.
-      row.resultColumns = publishedKeys(live.row, availableColumns(row));
+      row.resultColumns = publishedKeys(live.row, availableColumns(row), same);
     } else if (live) {
       row.resultColumns = withReservations(
         availableColumns(row),

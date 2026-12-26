@@ -1,4 +1,4 @@
-import { datasourceRoutes, metadataRoutes } from "@novi/core";
+import { datasourceRoutes, metadataRoutes, searchRoutes } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
 import { questionSources } from "../content/sources.ts";
 import type { Router } from "../http/router.ts";
@@ -18,6 +18,7 @@ import {
   updateDatasource,
 } from "./datasources.ts";
 import {
+  searchTables,
   tableList,
   tablesWithFields,
   tableWithFields,
@@ -25,7 +26,7 @@ import {
   updateTable,
 } from "./metadata.ts";
 
-/** Engines, data sources, connection tests, sync, and metadata. */
+/** Engines, data sources, connection tests, sync, metadata, and searching tables. */
 export function registerDatasourceRoutes(router: Router, services: Services): void {
   router.route(datasourceRoutes.engines, async () => ({
     engines: listEngines(services),
@@ -76,6 +77,9 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
 
   router.route(metadataRoutes.tableList, async ({ subject, params, query }) =>
     tableList(services, accessFor(services, subject), params.id, query),
+  );
+  router.route(searchRoutes.tables, async ({ subject, query }) =>
+    searchTables(services, accessFor(services, subject), query),
   );
   router.route(metadataRoutes.questions, async ({ subject, params, query }) =>
     questionSources(services, accessFor(services, subject), params.id, query),

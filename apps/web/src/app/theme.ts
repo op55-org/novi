@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 /**
  * The theme a person chose: light, dark, or the system's. Kept in local
- * storage, and applied before the first paint by `public/theme.js`, which
+ * storage, and applied before the first paint by `public/first.js`, which
  * reads the same key.
  */
 export type ThemePreference = "light" | "dark" | "system";

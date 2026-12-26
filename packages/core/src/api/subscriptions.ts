@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formSpecSchema, formValueSchema } from "../form.ts";
+import { formSpecSchema, formValueSchema, secretStateSchema } from "../form.ts";
 import { idSchema } from "../ids.ts";
 import { parameterValuesSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
@@ -29,8 +29,10 @@ const channelSettings = label.extend({
   form: formSpecSchema,
   revision,
   value: formValueSchema,
-  secrets: z.array(z.string()),
+  /** Whether each saved secret can be read, by its setting's key. */
+  secrets: z.record(z.string(), secretStateSchema),
   resetOn: z.array(z.string()),
+  /** Whether reports can go out by it: tested settings are saved, and this server can read them all. */
   ready: z.boolean(),
 });
 /** Public settings and names alone of secrets that have been set. */

@@ -43,11 +43,14 @@
   |click=role=button[name="Done"]|expect-none=role=dialog
   |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=person-menu
   |click=role=menuitem[name="What can they do?"]|expect=role=table|shot=person-access
+# What someone made is one click from their page, whether or not they still sign in.
+/admin/people|click=role=link[name="Lena Kovač"]|expect=role=heading[name="Lena Kovač"]
+  |click=role=link[name="Personal collection"]|expect=role=heading[name="Lena Kovač's personal collection"]|shot=personal-collection
 # Oneself: no switch to stop being an administrator, and no Deactivate.
 /admin/people|click=role=link[name="${NOVI_WALKTHROUGH_ADMIN_NAME}"]|expect=role=heading[name="${NOVI_WALKTHROUGH_ADMIN_NAME}"]
   |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=self
 
-# Groups: the list, one group's members, adding people, and what removing it takes.
+# Groups: the list, one group's members, adding people, what removing it takes, and what it is for.
 /admin/groups|expect=role=link[name="Support"]|shot=list
   |click=role=link[name="Support"]|expect=role=table|shot=group
   |click=role=button[name="Add people"]|expect=role=dialog >> role=checkbox|shot=add-people
@@ -56,8 +59,12 @@
   |click=role=button[name="More"]|click=role=menuitem[name="Remove group"]
   |expect=text=lose the access it gives|shot=remove
   |click=role=alertdialog >> role=button[name="Cancel"]
+  |click=role=button[name="More"]|click=role=menuitem[name="Rename"]
+  |fill=role=dialog >> role=textbox[name=/^Description/]::People who answer customers
+  |shot=describe|click=role=dialog >> role=button[name="Save"]|expect-none=role=dialog
+  |expect=text=People who answer customers|shot=described
   |goto=/admin/groups/00000000-0000-7000-8000-000000000001|expect=text=Every active person|shot=everyone
-  |goto=/admin/groups|click=role=button[name="New group"]|expect=role=dialog|fill=role=dialog >> role=textbox::support
+  |goto=/admin/groups|click=role=button[name="New group"]|expect=role=dialog|fill=role=dialog >> role=textbox[name="Name"]::support
   |expect-error=**/api/v1/groups
   |click=role=dialog >> role=button[name="Make group"]|expect=text=already exists|shot=new-taken
 
@@ -99,12 +106,26 @@
   |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
   |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Orders"]
   |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
-  |expect=text=Different access to a table takes away SQL.|shot=sql-taken
+  |expect=text=Different access to a table takes away writing SQL.|shot=sql-taken
   |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
   |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Products"]
   |click=role=combobox[name="What Analysts may do there"]|click=role=option[name="can build questions"]
   |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
   |expect=text=Changes nothing|shot=redundant
+  |click=role=region[name="Changes not saved"] >> role=button[name="Discard"]|expect-none=role=region[name="Changes not saved"]
+# A policy on a period whose number is emptied: it limits nothing until there is one.
+/admin/permissions|expect=role=list[name="Groups on Sample data"]
+  |click=role=button[name="Limit the rows of Finance on Orders"]|expect=role=dialog[name="Limit rows"]
+  |click=role=dialog >> role=combobox[name="Column"]|click=role=option[name="Created at"]
+  |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is in" s]
+# The list gives focus back to its button a moment after it closes.
+  |expect-focus=role=dialog >> role=combobox[name="Condition"]
+  |fill=role=spinbutton[name="How many"]::|press=Enter
+  |expect=role=dialog >> text=A number is needed.|expect-value=role=spinbutton[name="How many"]::
+  |expect-none=role=region[name="Changes not saved"]|shot=number-needed
+  |press=Escape|expect-value=role=spinbutton[name="How many"]::30
+  |fill=role=spinbutton[name="How many"]::7|press=Enter
+  |expect=role=button[name="Rows of Finance on Orders: Created at is in the previous 7 days"]
   |click=role=region[name="Changes not saved"] >> role=button[name="Discard"]|expect-none=role=region[name="Changes not saved"]
 # A save someone else got ahead of: another save lands between reading and saving.
 /admin/permissions|expect=role=list[name="Groups on Sample data"]
@@ -129,6 +150,10 @@
 /admin/settings|expect=role=textbox[name="Site name"]|shot=form
   |fill=role=textbox[name="Site name"]::Adriatic BI|click=role=button[name="Save changes"]|expect=text=Saved|wait=300|shot=saved
   |fill=role=textbox[name="Site name"]::Novi|click=role=button[name="Save changes"]|expect=role=button[name="Save changes"][disabled]
+  # Off, the button does not answer the pointer that is still over it.
+  |hover=role=button[name="Save changes"]|wait=300
+  |eval=(() => { const button = [...document.querySelectorAll("button")].find((each) => each.textContent === "Save changes"); const probe = document.body.appendChild(document.createElement("i")); probe.style.background = "var(--stone-2)"; const off = getComputedStyle(probe).backgroundColor; probe.remove(); if (!button.matches(":hover")) throw new Error("The pointer is not over the button."); if (getComputedStyle(button).backgroundColor !== off) throw new Error("A button that is off lights up under the pointer."); })()
+  |shot=off-under-the-pointer
 
 # Loading and failing.
 /admin/people|api-hold=**/api/v1/users*|goto=/admin/people|wait=600|shot=loading

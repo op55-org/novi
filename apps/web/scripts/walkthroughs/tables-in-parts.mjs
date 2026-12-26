@@ -126,6 +126,13 @@ try {
           method === "pointer" ? page.mouse.click(point.x, point.y) : page.keyboard.press("Enter"),
       };
     }
+    // Clearing a search takes a finger, and leaves the keyboard in its field.
+    await page.goto("/browse");
+    const search = page.getByRole("searchbox", { name: "Search tables" });
+    await search.fill("cust");
+    await touchTarget(button("Clear the search"));
+    await button("Clear the search").click();
+    assert.ok(await search.evaluate((e) => e === document.activeElement));
     for (const method of ["pointer", "keyboard"]) {
       // SQLite has no schemas. Supply two controlled schema pages above
       // its real table choices, each released with the same row active.

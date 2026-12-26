@@ -1,5 +1,13 @@
-import type { Json, MetadataProvider, Stage, StructuredQuery, TimeUnit } from "@novi/core";
-import { typeFamily } from "@novi/core";
+import type {
+  Json,
+  MetadataProvider,
+  QueryColumn,
+  Stage,
+  StructuredQuery,
+  TimeUnit,
+} from "@novi/core";
+import { AUTOMATIC_UNIT, typeFamily } from "@novi/core";
+import { automaticUnit, unitsTaken } from "./automatic.ts";
 import { type Diagnostic, formatPath, pathWithin } from "./diagnostics.ts";
 import {
   bucketUnit,
@@ -8,10 +16,11 @@ import {
   humanize,
   literalText,
   PLACEHOLDER,
+  pairText,
   timeRangeText,
 } from "./display.ts";
 import type { Clause, PartRef } from "./edits.ts";
-import { relativeText, UNIT_WORDS } from "./functions/time.ts";
+import { relativeText, UNIT_WORDS, unitWord } from "./functions/time.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
 
@@ -21,6 +30,10 @@ import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
  * largest first". Each phrase says which part of the query it stands for and
  * what is wrong with it, so the web app can make the sentence editable part
  * by part and mark a broken phrase where it is.
+ *
+ * A grouping by time that leaves its unit to Novi reads "Created at:
+ * Automatic", and once there is an answer says what it came to: "Created
+ * at: Automatic (Month)". So does one with a name of its own, by that name.
  *
  * A broken question still reads: a missing piece is written `…` (as people
  * write a blank) and its phrase is kept, so it can be clicked and fixed.
@@ -43,6 +56,12 @@ export type SentencePartKind =
 export interface SentencePart {
   kind: SentencePartKind;
   text: string;
+  /**
+   * The part's words in a question's name, where they differ: "Created at"
+   * for a grouping whose unit follows the period shown, since the name stays
+   * when the period changes.
+   */
+  name?: string | undefined;
   /** Where the part is in the query document; absent for joining words. */
   path?: string | undefined;
   /** The stage the phrase belongs to (0 for the source); absent for joining words. */
@@ -67,11 +86,18 @@ export interface SentencePart {
 /** How a sentence is written, beside how its query is resolved. */
 export interface SentenceOptions {
   /**
-   * The report's time zone, where its days start: a range of times that
-   * starts and ends days there is said in days, months, or years
-   * (`timeRangeText`). UTC when absent.
+   * The report's time zone, where its days start: a filter's times are said
+   * as that zone's clock reads them, and a range that starts and ends days
+   * there in days, months, or years (`timeRangeText`). UTC when absent. A
+   * column's name does not depend on it: it is the answer's heading too.
    */
   timeZone?: string | undefined;
+  /**
+   * The columns of an answer to this very question: an automatic grouping
+   * then says the unit it took. Absent while there is none, or while the
+   * one there is answers another question.
+   */
+  answer?: readonly QueryColumn[] | undefined;
 }
 
 /** The question as an ordered list of parts. */
@@ -86,6 +112,13 @@ export function sentence(
 /** `sentence` for a query already resolved. */
 export function sentenceOf(resolved: ResolvedQuery, options: SentenceOptions = {}): SentencePart[] {
   const timeZone = options.timeZone ?? "UTC";
+  const taken = unitsTaken(resolved, options.answer);
+  /** The unit a grouping is cut in, where it can be said: an automatic one's once it is answered. */
+  const unitOf = (stage: number, b: number): TimeUnit | undefined => {
+    const expr = resolved.stages[stage]?.breakouts[b]?.expr;
+    if (expr === undefined) return undefined;
+    return automaticUnit(expr) === undefined ? bucketUnit(expr) : taken({ stage, index: b });
+  };
   const written: SentencePart[] = [];
   const phrase = (
     kind: Exclude<SentencePartKind, "text">,
@@ -178,20 +211,26 @@ export function sentenceOf(resolved: ResolvedQuery, options: SentenceOptions = {
       words("by");
       list(
         parts,
-        stage.breakouts.map((named, b) =>
-          phrase(
-            "grouping",
-            named.displayName ?? exprText(named.expr),
-            at("breakouts", b),
-            index,
-            ref("breakouts", b),
-          ),
-        ),
+        stage.breakouts.map((named, b) => {
+          const text = named.displayName ?? exprText(named.expr);
+          const part = (words: string) =>
+            phrase("grouping", words, at("breakouts", b), index, ref("breakouts", b));
+          if (automaticUnit(named.expr) === undefined) return part(text);
+          const unit = unitOf(index, b);
+          const [time] = named.expr.kind === "call" ? named.expr.args : [];
+          const name = named.displayName ?? (time ? exprText(time) : text);
+          // Of a grouping with a name of its own too, it says that the unit is Novi's to choose.
+          const automatic = `${name}: ${unitWord(AUTOMATIC_UNIT)}`;
+          return {
+            ...part(unit ? `${automatic} (${unitWord(unit)})` : automatic),
+            name,
+          };
+        }),
       );
     }
     if (stage.filters.length > 0) {
       resume();
-      words(keeps && before ? `, keeping ${rowsOf(before)} where` : "where");
+      words(keeps && before ? `, keeping ${rowsOf(before, unitOf(index - 1, 0))} where` : "where");
       list(
         parts,
         stage.filters.map((filter, f) =>
@@ -283,11 +322,9 @@ function onlyNarrows(stage: ResolvedStage, given: Stage | undefined): boolean {
   );
 }
 
-/** What the rows a summary returns are: its unit of time's ("months") when it groups by one, else rows. */
-function rowsOf(stage: ResolvedStage): string {
-  const [only, ...more] = stage.breakouts;
-  const unit = only && more.length === 0 ? bucketUnit(only.expr) : undefined;
-  return unit ? UNIT_WORDS[unit].many : "rows";
+/** What the rows a summary returns are: the unit of time's ("months") of its one grouping, else rows. */
+function rowsOf(stage: ResolvedStage, unit: TimeUnit | undefined): string {
+  return unit && stage.breakouts.length === 1 ? UNIT_WORDS[unit].many : "rows";
 }
 
 /** A part with the diagnostics at or under its path. */
@@ -344,10 +381,16 @@ function directionText(expr: ResolvedExpr, direction: "asc" | "desc"): string {
 }
 
 /** A value in a filter, in words; a truncated time's value as its period ("March 2026"). */
-function valueText(expr: ResolvedExpr | undefined, unit: TimeUnit | undefined): string {
+function valueText(
+  expr: ResolvedExpr | undefined,
+  unit: TimeUnit | undefined,
+  timeZone: string,
+): string {
   if (expr === undefined) return PLACEHOLDER;
-  if (expr.kind === "literal") return literalText(expr.value, expr.as, { quote: false, unit });
-  return exprText(expr);
+  if (expr.kind === "literal") {
+    return literalText(expr.value, expr.as, { quote: false, unit, timeZone });
+  }
+  return exprText(expr, { quote: true, timeZone });
 }
 
 /** "a, b, or c" */
@@ -373,11 +416,11 @@ function relativeClause(options: Record<string, Json>): string {
 /**
  * A filter in words: "Status is Paid", "Created at is in the last 12
  * months", "Created at is in January 2026" (a range of whole days, months,
- * or years in `timeZone`, the report's). A missing column or value is
- * written `…`.
+ * or years in `timeZone`, the report's), "Created at is after March 5, 2026
+ * at 09:30" (a time on its clock). A missing column or value is written `…`.
  */
 export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
-  if (expr.kind !== "call") return exprText(expr, { quote: false });
+  if (expr.kind !== "call") return exprText(expr, { quote: false, timeZone });
   const fn = expr.fn;
   const [subject, ...rest] = expr.args;
   if (fn.name === "and" || fn.name === "or") {
@@ -392,9 +435,10 @@ export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
   }
   if (fn.name === "not") return `not (${subject ? filterText(subject, timeZone) : PLACEHOLDER})`;
   const operator = fn.operator;
-  if (!operator) return exprText(expr, { quote: false });
-  const column = subject ? exprText(subject) : PLACEHOLDER;
+  if (!operator) return exprText(expr, { quote: false, timeZone });
+  const column = subject ? exprText(subject, { quote: true, timeZone }) : PLACEHOLDER;
   const unit = subject ? bucketUnit(subject) : undefined;
+  const value = (arg: ResolvedExpr | undefined) => valueText(arg, unit, timeZone);
   const temporal = subject?.type === "date" || subject?.type === "datetime";
   // A truncated time "is March 2026"; a time "is on March 5, 2026".
   const equality = fn.name === "=" || fn.name === "!=";
@@ -409,21 +453,21 @@ export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
       return `${column} ${rangeText(rest[0], rest[1], timeZone)}`;
     case "in":
     case "not-in": {
-      const values = rest.map((value) => valueText(value, unit));
+      const values = rest.map(value);
       const verb = fn.name === "in" ? "is" : "is not";
       if (values.length === 0) return `${column} ${verb} ${PLACEHOLDER}`;
       return values.length > 4
         ? `${column} ${fn.name === "in" ? "is one of" : "is none of"} ${formatNumber(values.length)} values`
         : `${column} ${verb} ${orList(values)}`;
     }
-    case "between":
-      return `${column} ${label} ${valueText(rest[0], unit)} and ${valueText(rest[1], unit)}`;
   }
   if (operator.values === "none") return `${column} ${label}`;
   if (operator.values === "two") {
-    return `${column} ${label} ${valueText(rest[0], unit)} and ${valueText(rest[1], unit)}`;
+    const [low, high] = rest;
+    const ends = pairText(low, high, { unit, timeZone }) ?? [value(low), value(high)];
+    return `${column} ${label} ${ends.join(" and ")}`;
   }
-  return `${column} ${label} ${valueText(rest[0], unit)}${caseNote}`;
+  return `${column} ${label} ${value(rest[0])}${caseNote}`;
 }
 
 function rangeText(
@@ -447,6 +491,6 @@ export function sentenceText(parts: readonly SentencePart[]): string {
 }
 
 /** What a resolved query asks, as one line of text. */
-export function resolvedSentence(resolved: ResolvedQuery): string {
-  return sentenceText(sentenceOf(resolved));
+export function resolvedSentence(resolved: ResolvedQuery, options: SentenceOptions = {}): string {
+  return sentenceText(sentenceOf(resolved, options));
 }

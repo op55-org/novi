@@ -5,6 +5,14 @@
   font: var(--text-display);
   overflow-wrap: anywhere;
 }
+.public-page > .dash-grid {
+  transition: opacity var(--duration) var(--ease);
+}
+/* A newer copy is being read: this one stays, quieter, after 200 ms. */
+.public-page[aria-busy="true"] > .dash-grid {
+  opacity: 0.55;
+  transition-delay: 200ms;
+}
 .public-state {
   min-height: 100dvh;
   padding: var(--space-5);

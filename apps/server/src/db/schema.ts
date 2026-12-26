@@ -4,6 +4,7 @@ import {
   cardOverridesSchema,
   cardWiringSchema,
   channelDocument,
+  type DownloadCut,
   EVERYONE_GROUP_ID,
   exprSchema,
   fieldDisplaySchema,
@@ -495,6 +496,23 @@ export const workingCopySchema = z.strictObject({
    * ends its round too.
    */
   settings: z.string().max(128).optional(),
+  /**
+   * The server whose own disk the file is on (`servers.id`), where working
+   * copies are not written in the folder servers share
+   * (`NOVI_SYNC_WORK_DIR`): its next pass is that server's while it is up.
+   */
+  server: z.string().max(400).optional(),
+  /**
+   * When its last pass let it go, on the application database's clock: how
+   * long other servers leave the next pass to `server` counts from it.
+   */
+  leftAt: z.iso.datetime({ offset: true }).optional(),
+  /**
+   * When `server` was last known to be up, on the same clock: written as it
+   * lets the copy go and every few seconds after, while it is
+   * (`showWorkingCopies`). Its row in `servers` goes when it does.
+   */
+  seenAt: z.iso.datetime({ offset: true }).optional(),
   /** Requests its passes have sent so far. */
   requests: z.number().int().min(0),
 });
@@ -612,6 +630,12 @@ export const tables = pgTable(
       .default([]),
     /** The columns the engine keeps it sorted by, in order; what sync last found. */
     sortKey: document(keyColumnsSchema, "sort key")("sort_key").notNull().default([]),
+    /**
+     * The column whose time says when a row is from: what sync last found,
+     * or an administrator's choice (`mainTime` in `edited`), which may be
+     * none, or a column that has left the table since.
+     */
+    mainTime: text("main_time"),
     /** When its fields were last profiled; profiling takes the longest unprofiled first. */
     profiledAt: at("profiled_at"),
     /** The source's sync round that last read it (see `data_sources.sync_round`). */
@@ -1184,7 +1208,14 @@ export const queryExecutions = pgTable(
     durationMs: integer("duration_ms"),
     rowCount: integer("row_count"),
     cacheHit: boolean("cache_hit").notNull().default(false),
+    /** The code the run failed with; null for one that did not, a download that a limit cut included. */
     errorCode: text("error_code"),
+    /**
+     * For a download whose file ended before its answer's last row, the
+     * limit that ended it. Null for every other run, and for a download
+     * recorded before Novi kept this.
+     */
+    cut: text("cut").$type<DownloadCut>(),
     /**
      * For a window of a table's reading: the reading's id, the same for each
      * of its windows. Nothing reads by it yet, so it has no index: building

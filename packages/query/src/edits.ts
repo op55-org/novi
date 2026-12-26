@@ -30,6 +30,7 @@ import { exprText, humanize } from "./display.ts";
 import { sameExpr } from "./equal.ts";
 import { type JoinSides, joinSides, tryJoinSides } from "./joins.ts";
 import { customNames, joinAlias, outputNames, suggestName, uniqueName } from "./names.ts";
+import { type OpeningSettings, openingFilter } from "./opening.ts";
 import { requiredMetadata } from "./required.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery } from "./resolved.ts";
@@ -93,11 +94,35 @@ export interface EditResult {
    * least one column."). Absent when it was made.
    */
   refused?: string | undefined;
+  /**
+   * Whether the query is now as a new question on its data opens, with
+   * nothing in it of the person's (`setSource`). Whoever keeps the question
+   * keeps this with it, and gives it back with the next edit
+   * (`EditContext.asOpened`); after any other edit it is not so.
+   */
+  asOpened?: true | undefined;
 }
 
 /** What edits need to check their result. */
 export interface EditContext extends ResolveOptions {
   metadata: MetadataProvider;
+  /**
+   * The report's time zone, whose clock says the times of a filter an edit
+   * dropped, as the sentence said them. UTC when absent.
+   */
+  timeZone?: string | undefined;
+  /**
+   * How a table opens (`setSource`, which starts a question that is as it
+   * opened afresh on its new table). Absent, every table opens whole.
+   */
+  opening?: OpeningSettings | undefined;
+  /**
+   * Whether the question is as it opened on its data (`newQuery`), untouched
+   * since: said by whoever keeps it, since a query does not tell. What a
+   * person made may look the same (a period they removed, or a saved
+   * question of a whole table) and is theirs.
+   */
+  asOpened?: boolean | undefined;
 }
 
 /** What a clause holds. */
@@ -658,7 +683,13 @@ export function setLimit(
   return checked(query, { query: edited, dropped: [] });
 }
 
-/** Reads another table or question; parts that no longer resolve are dropped. */
+/**
+ * Reads another table or question; parts that no longer resolve are
+ * dropped. A question that is as it opened (`EditContext.asOpened`) opens
+ * on the new data as a new question does (`newQuery`), and the period it
+ * opened on goes with the table it was of. Any other keeps what it holds
+ * and is given nothing.
+ */
 export function setSource(
   query: StructuredQuery,
   source: Source,
@@ -667,19 +698,37 @@ export function setSource(
   if (!sourceSchema.safeParse(source).success) {
     return refuse(query, "That cannot be used as the data a question reads.");
   }
+  // A question as it opened has no parts to keep: it opens on the new data as a new one does.
+  const opened = context.asOpened === true;
+  const after = opened ? newQuery(query.datasourceId, source, context) : { ...query, source };
   // The parts that stay may lead elsewhere from the new source, so what the
   // person chose is judged by itself, and the parts once those that no
   // longer fit are gone.
   const chosen = newQuery(query.datasourceId, source);
-  return checked(query, settle(query, { ...query, source }, context, new Set(), chosen));
+  const result = checked(query, settle(query, after, context, new Set(), chosen));
+  return opened && result.refused === undefined ? { ...result, asOpened: true } : result;
 }
 
 /**
  * A new question reading a table or a saved question of a data source: one
- * stage with nothing in it, which returns the source's rows.
+ * stage, which returns the source's rows. Given how tables open and the
+ * table's metadata, a large table that has a main time column opens on its
+ * recent rows (`openingFilter`); a question is never given a period.
  */
-export function newQuery(datasourceId: string, source: Source): StructuredQuery {
-  return { type: "structured", version: 1, datasourceId, source, stages: [{}] };
+export function newQuery(
+  datasourceId: string,
+  source: Source,
+  opens: Pick<EditContext, "opening"> & { metadata?: Pick<MetadataProvider, "table"> } = {},
+): StructuredQuery {
+  const table = source.type === "table" ? opens.metadata?.table(source) : undefined;
+  const period = table && opens.opening ? openingFilter(table, opens.opening) : undefined;
+  return {
+    type: "structured",
+    version: 1,
+    datasourceId,
+    source,
+    stages: [period ? { filters: [period] } : {}],
+  };
 }
 
 /** Adds an empty stage at the end, which reads the output of the one before. */
@@ -793,8 +842,8 @@ function settle(
               stage: stageIndex,
               clause,
               displayName: place
-                ? partText(resolvedBefore, place.stage, clause, place.index, part)
-                : partText(resolved, stageIndex, clause, index, part),
+                ? partText(resolvedBefore, place.stage, clause, place.index, part, context.timeZone)
+                : partText(resolved, stageIndex, clause, index, part, context.timeZone),
               reason,
             });
             return false;
@@ -884,6 +933,7 @@ function partText(
   clause: Clause,
   index: number,
   part: PartValue,
+  timeZone: string | undefined,
 ): string {
   const resolvedStage = resolved.stages[stage];
   if (!resolvedStage) return humanize(clause);
@@ -900,7 +950,7 @@ function partText(
     }
     case "filters": {
       const filter = resolvedStage.filters[index];
-      return filter ? filterText(filter) : "A filter";
+      return filter ? filterText(filter, timeZone) : "A filter";
     }
     case "orderBy": {
       const order = resolvedStage.orderBy.filter((o) => !o.implied)[index];

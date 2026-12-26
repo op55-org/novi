@@ -26,7 +26,7 @@ import {
   untilStopped,
   waitedOut,
 } from "../../run-control.ts";
-import { checkStatement } from "../../statement-gate.ts";
+import { checkStatement, checkWholeText } from "../../statement-gate.ts";
 import type {
   ConnectContext,
   DriverValue,
@@ -369,7 +369,7 @@ export class WirePool {
         control === undefined
           ? await waitAtMost(connecting, POOL_WAIT_MS, () =>
               unavailable(
-                "Every connection to this data source is in use. Try again in a moment, or ask an administrator to allow more queries at once.",
+                "Every connection to this data source is in use. Try again in a moment, or ask an administrator to raise “Connections at most” for it.",
               ),
             )
           : await untilStopped(connecting, control);
@@ -518,6 +518,7 @@ export class WirePool {
     }
     const text = request.text;
     const params = request.params as SqlParam[];
+    checkWholeText(text);
     checkStatement(text, { syntax: this.#context.syntax(SQL_LANGUAGE), reads: engine.reads });
     const label = runLabel(options.runId);
     const control = new RunControl(options);

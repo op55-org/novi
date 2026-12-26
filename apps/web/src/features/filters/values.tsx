@@ -102,19 +102,38 @@ export function ValuesEditor(props: ValuesProps) {
 
 type RequestedProps = Omit<ValuesProps, "source"> & { source: RemoteValues | null };
 
-function RequestedValues(props: RequestedProps) {
-  const { source } = props;
-  const listed = source?.whole === true;
-  const all = useQuery({
+/** The whole list of a source worth asking for whole; asked once for everything that shows it. */
+function useWhole(source: RemoteValues | null) {
+  return useQuery({
     queryKey: [...(source?.key ?? []), "whole", CHECKLIST_LIMIT],
     queryFn: ({ signal }) => {
       if (!source) throw new Error("There is no list to ask for.");
       return source.list(undefined, CHECKLIST_LIMIT, signal);
     },
-    enabled: listed,
+    enabled: source?.whole === true,
     staleTime: 60_000,
     retry: false,
   });
+}
+
+/**
+ * Every value a source holds, once it is known to be all of them;
+ * undefined while it is asked for, when only some could be listed, and
+ * without a source.
+ */
+export function useEveryValue(source: ValuesSource | null): readonly ListedValue[] | undefined {
+  const remote = source && !("options" in source) ? source : null;
+  const { data } = useWhole(remote);
+  if (source && "options" in source) return source.options;
+  return remote?.whole && data && isCompleteValueList(data) && !data.someFailed
+    ? data.values
+    : undefined;
+}
+
+function RequestedValues(props: RequestedProps) {
+  const { source } = props;
+  const listed = source?.whole === true;
+  const all = useWhole(source);
   if (listed && all.isPending) {
     return (
       <div className="filter-values__loading" role="status" aria-busy="true">

@@ -25,14 +25,14 @@ Over many rows. Only in a summary's formula. Missing values are left out: the av
 | `avg(value)` | Average. | There are no values |
 | `min(value)` | Minimum. | There are no values |
 | `max(value)` | Maximum. | There are no values |
-| `median(value)` | The middle value, interpolated between the two middle ones. Not on MySQL, MariaDB and SQLite. | There are no values |
-| `percentile(value, p: …)` | The value below which the share `p` (0 to 1) of values fall, interpolated. `p`: 0 to 1. Not on MySQL, MariaDB and SQLite. | There are no values |
-| `variance(value)` | The sample variance; missing with fewer than two values. Not on Amazon Redshift and InfluxDB. | As it says |
-| `stddev(value)` | The sample standard deviation; missing with fewer than two values. Not on Amazon Redshift and InfluxDB. | As it says |
+| `median(value)` | The middle value, interpolated between the two middle ones. Not on MySQL, MariaDB, SQLite, SQL Server, Trino and Amazon Athena. | There are no values |
+| `percentile(value, p: …)` | The value below which the share `p` (0 to 1) of values fall, interpolated. `p`: 0 to 1. Not on MySQL, MariaDB, SQLite, SQL Server, Trino and Amazon Athena. | There are no values |
+| `variance(value)` | The sample variance; missing with fewer than two values. Not on Amazon Redshift, Databricks, InfluxDB, SQL Server, Snowflake, Trino and Amazon Athena. | As it says |
+| `stddev(value)` | The sample standard deviation; missing with fewer than two values. Not on Amazon Redshift, Databricks, InfluxDB, SQL Server, Snowflake, Trino and Amazon Athena. | As it says |
 | `countIf(condition)` | The number of rows where a condition holds. | Never |
 | `sumIf(value, condition)` | The sum of a value over the rows where a condition holds. | There are no values |
 | `share(condition)` | The share of rows (0 to 1) where a condition holds; missing for a group without rows. | As it says |
-| `approxDistinct(value)` | The number of different values present, estimated: it may differ from the exact count by a few percent, and is much faster on large tables. Not on PostgreSQL, MySQL, MariaDB and SQLite. | Never |
+| `approxDistinct(value)` | The number of different values present, estimated: it may differ from the exact count by a few percent, and is much faster on large tables. Not on PostgreSQL, MySQL, MariaDB, SQLite and SQL Server. | Never |
 
 ## Numbers
 
@@ -82,7 +82,7 @@ Over many rows. Only in a summary's formula. Missing values are left out: the av
 
 | Write | Gives | Missing when |
 | --- | --- | --- |
-| `bin(value, width: …, origin: …, count: …)` | Puts numbers in bins of equal width and gives each bin's lower edge. Given a number of bins, the width comes from the field's range. `width`, which may be left out: more than 0. `origin`, which may be left out: a number. `count`, which may be left out: 1 to 1000. | A value is |
+| `bin(value, width: …, origin: …, count: …)` | Puts numbers in bins of equal width and gives each bin's lower edge. Given a number of bins, the width is a readable one that makes about as many of the field's range. `width`, which may be left out: more than 0. `origin`, which may be left out: a number. `count`, which may be left out: 1 to 1000. | A value is |
 
 ## Comparisons
 

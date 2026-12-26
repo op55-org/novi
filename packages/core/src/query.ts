@@ -12,6 +12,7 @@ import {
   nameSchema,
 } from "./expr.ts";
 import { idSchema } from "./ids.ts";
+import { textUse } from "./storable.ts";
 import { sortDirectionSchema, timeUnitSchema, timeZoneSchema, weekStartSchema } from "./types.ts";
 
 /** The version of the query documents this release writes. Other versions are refused. */
@@ -240,14 +241,17 @@ export const dateRangeSchema = z.discriminatedUnion("type", [
 export type DateRange = z.infer<typeof dateRangeSchema>;
 
 /** A parameter's value. An array is several values of a `text` or `number` parameter. */
-export const parameterValueSchema = z.union([
-  z.string().max(10_000),
-  z.number(),
-  z.boolean(),
-  z.null(),
-  z.array(z.union([z.string().max(10_000), z.number()])).max(1000),
-  dateRangeSchema,
-]);
+export const parameterValueSchema = textUse(
+  "source",
+  z.union([
+    z.string().max(10_000),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(z.union([z.string().max(10_000), z.number()])).max(1000),
+    dateRangeSchema,
+  ]),
+);
 export type ParameterValue = z.infer<typeof parameterValueSchema>;
 
 /** Values by parameter id (dashboards) or by tag name (a native question run alone). */
@@ -337,7 +341,7 @@ export const nativeQuerySchema = z.strictObject({
    * refuses a query that has it, as one saved by a newer version.
    */
   language: languageIdSchema.default(SQL_LANGUAGE),
-  text: z.string().max(200_000),
+  text: textUse("source", z.string().max(200_000)),
   tags: z.array(templateTagSchema).max(100),
 });
 export type NativeQuery = z.infer<typeof nativeQuerySchema>;
@@ -370,6 +374,12 @@ export const nativeSyntaxSchema = z.strictObject({
   strings: z.array(z.strictObject({ quote: z.enum(["'", '"']), backslash: z.boolean() })).max(2),
   /** `E'…'` strings, where a backslash escapes. */
   escapeStrings: z.boolean(),
+  /**
+   * `r'…'` and `r"…"` strings (either case), for each quote `strings` lists:
+   * nothing escapes in them, so a backslash is itself and the string ends at
+   * the first quote. Absent where the engine has none.
+   */
+  rawStrings: z.boolean().optional(),
   /** `$tag$ … $tag$` strings. */
   dollarQuotes: z.boolean(),
   /** Identifier quotes, the one names are written with first: `"…"`, `` `…` ``, `[…]`. */
@@ -377,8 +387,17 @@ export const nativeSyntaxSchema = z.strictObject({
     .array(z.enum(['"', "`", "["]))
     .min(1)
     .max(3),
-  /** Catalog names are exact unless bare names fold to lower case or all names ignore ASCII case. */
-  identifierCase: z.enum(["exact", "lower", "insensitive"]).optional(),
+  /**
+   * Catalog names are exact unless bare names fold to lower case or to upper case, or all names
+   * ignore ASCII case.
+   */
+  identifierCase: z.enum(["exact", "lower", "upper", "insensitive"]).optional(),
+  /**
+   * A schema's name is its catalog's and its own joined by a dot
+   * (`main.sales`), which neither may hold, and each is a name of its own in
+   * the text (`main.sales.orders`). Absent where a schema has one name.
+   */
+  catalogs: z.boolean().optional(),
   /** A backslash escapes the next character inside `"…"` and `` `…` `` names. */
   identifierBackslash: z.boolean().optional(),
   /**
@@ -419,6 +438,23 @@ export const nativeSyntaxSchema = z.strictObject({
     dollarNumber: z.boolean(),
     /** `:name`, `@name`, `$name` */
     named: z.array(z.enum([":", "@", "$"])).max(3),
+    /**
+     * What Novi's own statements number their values with, where it is a
+     * `:name`: `:p`, for `:p1` and `:p2`. Any other `:name`, and every one
+     * where this is absent, is a variable's name whatever digits it holds
+     * (`:year2024`).
+     */
+    numbered: z
+      .string()
+      .regex(/^:[A-Za-z_]+$/)
+      .max(16)
+      .optional(),
+    /**
+     * A `:` straight after a value or a quoted name reads a part of it
+     * (`parse_json(text):owner`, `"doc":owner`), so it begins no
+     * placeholder there. Absent where such a `:name` is a placeholder too.
+     */
+    paths: z.boolean().optional(),
     /** `{name:Type}` */
     braces: z.boolean().optional(),
     /**
@@ -437,6 +473,9 @@ export type Query = z.infer<typeof querySchema>;
 // ---------------------------------------------------------------------------
 // Dashboard parameters
 // ---------------------------------------------------------------------------
+
+/** The most choices a filter's own list holds. */
+export const PARAMETER_LIST_LIMIT = 1000;
 
 /**
  * A value people choose on a dashboard: a filter in its bar. It is wired to
@@ -471,11 +510,11 @@ export const parameterSchema = z.strictObject({
         options: z
           .array(
             z.strictObject({
-              value: z.union([z.string(), z.number()]),
+              value: textUse("source", z.union([z.string(), z.number()])),
               label: z.string().optional(),
             }),
           )
-          .max(1000),
+          .max(PARAMETER_LIST_LIMIT),
       }),
     ])
     .optional(),

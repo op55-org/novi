@@ -338,6 +338,14 @@ describe("the decimal places of a field", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "Type the number with digits only, like 1000.",
     );
+    // Nor the 1 on the way to a number that is not whole, which is then neither saved nor undone.
+    await user.clear(places());
+    await user.type(places(), "1.5");
+    await user.tab();
+    expect(screen.getByRole("alert").textContent).toBe("Type a whole number, like 1000.");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fieldPatches(api)).toHaveLength(0);
+    expect(screen.queryByText("Saved")).toBeNull();
     await user.clear(places());
     await user.type(places(), "10");
     await new Promise((resolve) => setTimeout(resolve, 50));

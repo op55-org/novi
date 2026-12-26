@@ -11,9 +11,10 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { apiKey, apiQuery, call, useListParts } from "../../../api/index.ts";
+import { apiKey, apiQuery, call, keptRead, useListParts } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
 import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
+import { useUnread } from "../../../app/shell/Page.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   AdvancedOptions,
@@ -44,27 +45,34 @@ import { isForbidden } from "../people/data.ts";
  */
 export function AgentsPage() {
   const settings = useQuery(apiQuery(agentAdminRoutes.settings));
+  const kept = keptRead(settings);
   return (
-    <AdminScreen area="agents" title={t("Agents")} crumbs={[t("Agents")]} width="narrow">
+    <AdminScreen
+      area="agents"
+      title={t("Agents")}
+      crumbs={[t("Agents")]}
+      width="narrow"
+      unread={kept.unread}
+    >
       <PageHeader title={t("Agents")} />
-      {settings.isPending ? (
+      {kept.state === "pending" ? (
         <Loading label={t("Loading the settings")}>
           <SkeletonText lines={6} />
         </Loading>
-      ) : settings.data === undefined ? (
-        isForbidden(settings.error) ? (
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
           <NoAccess what={t("agents")} />
         ) : (
           <ErrorState
             title={t("Novi could not load the settings")}
-            error={settings.error}
-            onRetry={() => void settings.refetch()}
-            retrying={settings.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
           />
         )
       ) : (
         <>
-          <AgentsForm saved={settings.data} />
+          <AgentsForm saved={kept.data} />
           <EveryonesTokens />
         </>
       )}
@@ -379,7 +387,10 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
 /** Every token that is neither revoked nor expired, newest first, with whose it is. */
 function EveryonesTokens() {
   const queryClient = useQueryClient();
-  const list = useListParts(agentAdminRoutes.tokens, { query: {} }, (answer) => answer.tokens);
+  const list = useListParts(agentAdminRoutes.tokens, { query: {} }, (answer) => answer.tokens, {
+    keep: true,
+  });
+  useUnread(list.unread);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   return (
     <section className="agents-tokens" aria-labelledby="agents-tokens-title">

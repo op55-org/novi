@@ -86,7 +86,15 @@ under each says so. Choose fewer values, or filter the grouping across.
 | **Waterfall** | **First step is a starting balance** | Start from a balance, not from zero. |
 | **Histogram** | **Height** | Sum a measure for each bin. Unset, it counts rows. |
 | **Map of points** | **Point size**, **Color by** | Show a measure at each place. |
+| **Map of countries** | **Country** | Choose the column of countries: names in English, or ISO codes of two or three letters. A row the map cannot place is counted under it. AQ, BV, GS, HM, IO, PN and UM are not on the map. |
 | **Map of points** | **Street map** | Show streets under the points. On, where an administrator [set a service up](../admin/settings.md#street-maps). Off gives country outlines. |
+
+A **Calendar** starts its weeks on the day the question or this installation
+says. Answers kept from before that was recorded start on Monday.
+
+Borders on both maps are those in fact, not every claim, as drawn by Natural
+Earth (public domain). Small countries are dots. Where two would cover each
+other they are drawn side by side.
 
 ## Move around a street map
 
@@ -95,6 +103,9 @@ wheel alone scrolls the page. The map's buttons zoom too: on a small card,
 choose **Expand** to see them. Zooming out stops at the whole world. With the
 keyboard, focus the map: `+` and `-` zoom, Shift with an arrow pans, and `0`
 goes back to the start.
+
+On a phone, a swipe over the map scrolls the page: tap the map, then use its
+buttons to move and zoom it.
 
 Country outlines stand in for streets:
 

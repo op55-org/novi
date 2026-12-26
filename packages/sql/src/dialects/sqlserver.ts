@@ -43,8 +43,8 @@ import {
   singleKeyOrder,
 } from "./common.ts";
 import { exactDivide, groupArithmetic } from "./doubles.ts";
-import { type Digits, exactDecimals } from "./exact.ts";
-import { SQLSERVER_DECIMALS, typeDigits } from "./sqlserver-exact.ts";
+import type { Digits } from "./exact.ts";
+import { exactDecimals, typeDigits } from "./sqlserver-exact.ts";
 import {
   DATETIME2_RANGE,
   LAST_DAY,
@@ -666,23 +666,20 @@ const own: Record<string, FunctionWriter> = {
 
 const functions: Record<string, FunctionWriter> = {
   ...own,
-  ...exactDecimals(
-    {
-      "*": arithmetic["*"],
-      "+": arithmetic["+"],
-      "-": arithmetic["-"],
-      abs: arithmetic.abs,
-      sum: own.sum as FunctionWriter,
-      min: own.min as FunctionWriter,
-      max: own.max as FunctionWriter,
-      round,
-      floor: own.floor as FunctionWriter,
-      ceil: own.ceil as FunctionWriter,
-      coalesce: own.coalesce as FunctionWriter,
-      case: own.case as FunctionWriter,
-    },
-    SQLSERVER_DECIMALS,
-  ),
+  ...exactDecimals({
+    "*": arithmetic["*"],
+    "+": arithmetic["+"],
+    "-": arithmetic["-"],
+    abs: arithmetic.abs,
+    sum: own.sum as FunctionWriter,
+    min: own.min as FunctionWriter,
+    max: own.max as FunctionWriter,
+    round,
+    floor: own.floor as FunctionWriter,
+    ceil: own.ceil as FunctionWriter,
+    coalesce: own.coalesce as FunctionWriter,
+    case: own.case as FunctionWriter,
+  }),
 };
 
 /** Digits as text (`-12.50`) as the decimal that holds them exactly, or null past 38. */
@@ -1319,9 +1316,17 @@ export const sqlserver: Dialect = {
       text: true,
     },
   ],
-  // Text is told by its reading (`storedPresence`); each other time a column holds is one the
-  // result shows.
-  keyPresent(value, { temporalStorage }) {
+  // Each time a column holds that is not named here is one the result shows.
+  keyPresent(value, { baseType, databaseType, temporalStorage }, settings) {
+    if (temporalStorage === "iso-text") {
+      // The column has a collation of its own, which the reading's comparisons take none of.
+      const text = textRead(value, databaseType ?? "").sql;
+      const read = sqlserver.time.read(text, temporalStorage, {
+        type: baseType === "date" ? "date" : "datetime",
+        sourceZone: settings.sourceTimeZone,
+      });
+      return sql`${read.sql} IS NOT NULL`;
+    }
     if (temporalStorage === "epoch-seconds") return countHeld(value, 1000);
     return temporalStorage === "epoch-ms" ? countHeld(value, 1) : undefined;
   },

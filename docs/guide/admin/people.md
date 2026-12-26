@@ -35,8 +35,8 @@ it, or none.
 | **What can they do?** | Shows [what they may see](permissions.md#check-one-person), table by table. |
 | **Reset password** | Makes a link to choose a new password. It works once, for 24 hours. The old password works until then. |
 | **Sign out everywhere** | Ends their sessions on every device. |
-| **Deactivate** | Stops them signing in, ends their sessions, and revokes their invitation, reset links, and tokens for agents. Public links they published close. What they made stays. |
-| **Reactivate** | Lets them sign in again, with the groups they had. Revoked links and tokens stay dead: they make new tokens, and someone who never accepted their invitation needs a new one. Public links they published can open again. |
+| **Deactivate** | Stops them signing in, ends their sessions, and revokes their invitation, reset links, and tokens for agents. Public links they published close, and their subscriptions stop. What they made stays. |
+| **Reactivate** | Lets them sign in again, with the groups they had. Revoked links and tokens stay dead: they make new tokens, and someone who never accepted their invitation needs a new one. Public links they published can open again, and their subscriptions go on. |
 
 There is no way to delete a person: deactivate them. To see someone out
 completely, and not only at your sign-in provider, read

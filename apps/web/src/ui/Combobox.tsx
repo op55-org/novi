@@ -178,7 +178,7 @@ export function Combobox({
   }, [open]);
 
   let index = -1;
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
   return (
     <Primitive.Root open={open} onOpenChange={change}>
       {/*

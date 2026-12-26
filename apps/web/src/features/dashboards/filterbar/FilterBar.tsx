@@ -98,6 +98,12 @@ export function FilterBar(props: FilterBarProps) {
   );
 }
 
+/**
+ * What a control's draft belongs to: the filter as it is defined. A dashboard read again may hold
+ * another filter under the same id, and a value chosen for the one is none for the other.
+ */
+const draftOf = (parameter: Parameter) => JSON.stringify(parameter);
+
 /** One filter in the bar: its name and value; its control in a popover. */
 function FilterChip({
   parameter,
@@ -151,6 +157,7 @@ function FilterChip({
       <PopoverTrigger asChild>{chip}</PopoverTrigger>
       <PopoverContent className="dash-filter__popover" aria-label={parameter.name}>
         <FilterControl
+          key={draftOf(parameter)}
           parameter={parameter}
           value={value}
           source={sourceFor(parameter)}
@@ -199,6 +206,7 @@ function FilterSheet(props: FilterBarProps & { changed: boolean }) {
           {t("All filters")}
         </Button>
         <FilterControl
+          key={draftOf(parameter)}
           parameter={parameter}
           value={currentValue(parameter, values)}
           source={sourceFor(parameter)}

@@ -31,6 +31,25 @@ function warehouse(api: FakeNovi) {
   return source;
 }
 
+describe("a port that is not one", () => {
+  it("is neither tested nor saved as the part of it that is a number", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = warehouse(api);
+    openApp(`/admin/datasources/${source.id}`, api);
+    const port = await screen.findByRole("spinbutton", { name: /Port/ });
+    await user.clear(port);
+    await user.type(port, "54x");
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(screen.getByText("Type the number with digits only, like 1000.")).toBeTruthy();
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "!");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(document.activeElement).toBe(port);
+    expect(api.callsTo("POST", /test/)).toHaveLength(0);
+    expect(patches(api)).toHaveLength(0);
+  });
+});
+
 describe("a change someone else saved first", () => {
   it("keeps my draft on the revision it started from, and meets the server's conflict", async () => {
     const user = userEvent.setup();
@@ -314,6 +333,25 @@ describe("a save on its way", () => {
     expect([...api.sources.values()].map((source) => source.name)).toEqual(["Shop floor"]);
   });
 
+  it("leaves someone typing where they type as a source is made, and as it gets its page", async () => {
+    const { user, app, held } = await connecting();
+    const first = names();
+    await user.click(first);
+    await user.keyboard(" flo");
+    held.end();
+    expect(await screen.findByText(toastSaying("Connected “Shop”"))).toBeTruthy();
+    await user.keyboard("or");
+    expect(document.activeElement).toBe(first);
+    expect(first.value).toBe("Shop floor");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(first.isConnected).toBe(false));
+    expect(app.router.state.location.pathname).toMatch(/^\/admin\/datasources\/0/);
+    expect(app.router.history.length).toBe(1);
+    expect(document.activeElement).toBe(names());
+    await user.keyboard(" 2");
+    expect(names().value).toBe("Shop floor 2");
+  });
+
   it("of a source there is says what is true as its answer comes", async () => {
     const user = userEvent.setup();
     const api = new FakeNovi();
@@ -419,7 +457,7 @@ describe("a read in the background that fails", () => {
       refuse(503, "unavailable", "Novi's server is restarting. Try again."),
     );
     await user.click(screen.getByRole("button", { name: "Sync now" }));
-    expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeTruthy();
+    expect(await screen.findByText("Novi could not read this page again.")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
       "value",
       "Warehouse, renamed",
@@ -429,7 +467,7 @@ describe("a read in the background that fails", () => {
     // The server is back: the line goes, and the typing is still there to save.
     recover();
     await waitFor(
-      () => expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull(),
+      () => expect(screen.queryByText("Novi could not read this page again.")).toBeNull(),
       { timeout: 8000 },
     );
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(

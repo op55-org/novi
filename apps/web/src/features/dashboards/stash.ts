@@ -46,6 +46,12 @@ export interface StashedEdit {
   building?: boolean | undefined;
   /** Saved questions the person chose for the dashboard that are not on it yet. */
   confirmed?: KeptChoice[] | undefined;
+  /**
+   * What was open where the dashboard was first saved, for its own page to
+   * open too: the panel, and the text cards being written (by id).
+   */
+  panel?: Panel | undefined;
+  writing?: string[] | undefined;
   at: number;
 }
 
@@ -67,6 +73,13 @@ const keptChoiceSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type KeptChoice = z.infer<typeof keptChoiceSchema>;
+
+/** The panel beside the dashboard: a filter's settings, or how a card is drawn. */
+const panelSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("filter"), id: z.string() }),
+  z.strictObject({ kind: z.literal("visualization"), cardId: z.string() }),
+]);
+export type Panel = z.infer<typeof panelSchema>;
 
 const key = (dashboardId: string) => `dashboard-edit.${dashboardId}`;
 const HOUR = 60 * 60 * 1000;
@@ -114,7 +127,9 @@ function readStashedEdit(keep: KeptWork, dashboardId: string): StashedEdit | nul
   const fromDraft = kept.fromDraft;
   if (fromDraft !== undefined && !idSchema.safeParse(fromDraft).success) return null;
   const confirmed = z.array(keptChoiceSchema).optional().safeParse(kept.confirmed);
-  if (!confirmed.success) return null;
+  const panel = panelSchema.optional().safeParse(kept.panel);
+  const writing = z.array(z.string()).optional().safeParse(kept.writing);
+  if (!confirmed.success || !panel.success || !writing.success) return null;
   return {
     revision: kept.revision,
     at: kept.at,
@@ -123,6 +138,8 @@ function readStashedEdit(keep: KeptWork, dashboardId: string): StashedEdit | nul
     ...(saving ? { saving } : {}),
     ...(kept.building === true ? { building: true } : {}),
     ...(confirmed.data?.length ? { confirmed: confirmed.data } : {}),
+    ...(panel.data ? { panel: panel.data } : {}),
+    ...(writing.data?.length ? { writing: writing.data } : {}),
     ...(typeof fromDraft === "string" ? { fromDraft } : {}),
     base,
     draft,
@@ -257,7 +274,14 @@ const keptDraftSchema = z.object({
     ]),
   ),
   questions: z.array(ownedQuestionSchema),
-  setAside: z.record(z.string(), parameterSchema.pick({ values: true, multiple: true })).optional(),
+  setAside: z
+    .record(
+      z.string(),
+      parameterSchema
+        .pick({ values: true, multiple: true })
+        .extend({ list: parameterSchema.shape.values }),
+    )
+    .optional(),
   creatingIn: idSchema.optional(),
 });
 

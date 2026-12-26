@@ -42,3 +42,11 @@ export function declaresKind(declared: string): boolean {
   if (baseType === "decimal") return NUMBER_NAME.test(declared);
   return true;
 }
+
+/**
+ * Whether a table's column has a declared type that says nothing of its
+ * values, which SQLite takes for a number's. One with no declared type at
+ * all is of an unknown type, and shows whatever it holds.
+ */
+export const saysNothing = (declared: string): boolean =>
+  sqliteColumnType(declared).baseType !== "unknown" && !declaresKind(declared);

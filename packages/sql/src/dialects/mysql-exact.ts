@@ -1,4 +1,6 @@
-import type { DecimalRules, Digits } from "./exact.ts";
+import type { CallContext, Compiled, FunctionWriter } from "../dialect.ts";
+import { raw, type Sql, sql } from "../sql.ts";
+import { type Digits, literalDigits, tooManyDigits, WIDTH_UNKNOWN } from "./exact.ts";
 
 /**
  * Decimals in MySQL and MariaDB. Both multiply decimals in nine words of
@@ -46,7 +48,7 @@ const WORDS = 9;
 const words = (digits: number): number => Math.ceil(digits / WORD);
 
 /** The digits of a type as the server names it (`decimal(10,2) unsigned`, `int`), where it is an exact number. */
-function typeDigits(type: string): Digits | null {
+export function typeDigits(type: string): Digits | null {
   const name = type.trim().toLowerCase();
   const decimal = /^(?:decimal|numeric|dec|fixed)\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)/.exec(name);
   if (decimal !== null) {
@@ -60,13 +62,30 @@ function typeDigits(type: string): Digits | null {
   return null;
 }
 
+/** What is known of an exact operand's digits; null where it is not exact or not known. */
+export function digitsOf(value: Compiled): Digits | null {
+  if (value.type !== "integer" && value.type !== "decimal") return null;
+  if (value.digits !== undefined) return value.digits;
+  const literal = value.literal?.value;
+  if (
+    typeof literal === "number" ||
+    (typeof literal === "string" && value.literal?.as === "number")
+  ) {
+    return literalDigits(literal);
+  }
+  const typed = value.databaseType === undefined ? null : typeDigits(value.databaseType);
+  if (typed !== null) return typed;
+  // Whole-number arithmetic is done in 64 bits, and fails past them.
+  return value.type === "integer" ? ANY_WHOLE : null;
+}
+
 /**
  * The digits of the product of numbers of `digits`, where the servers
  * compute it exactly: its whole digits in words, and each operand's places
  * in words of their own, within the nine words of their arithmetic, and the
  * result within 65 digits and `places` after the point. Null otherwise.
  */
-function productDigits(digits: readonly Digits[], places: number): Digits | null {
+export function productDigits(digits: readonly Digits[], places: number): Digits | null {
   const [first, ...rest] = digits;
   if (first === undefined) return null;
   let product = first;
@@ -93,7 +112,7 @@ const adds = (whole: number, scale: number, places: number): boolean =>
  * part and a word for its carry, and the most places, within nine words
  * and 65 digits. Null otherwise.
  */
-function sumDigits(digits: readonly Digits[], places: number): Digits | null {
+export function sumDigits(digits: readonly Digits[], places: number): Digits | null {
   const [first, ...rest] = digits;
   if (first === undefined) return null;
   let sum = first;
@@ -106,20 +125,90 @@ function sumDigits(digits: readonly Digits[], places: number): Digits | null {
   return sum;
 }
 
+/** `value` as a decimal of `digits`, which hold every value it can have. */
+const castTo = (value: Sql, digits: Digits): Sql =>
+  sql`CAST(${value} AS DECIMAL(${raw(String(digits.precision))}, ${raw(String(digits.scale))}))`;
+
 /**
- * What MySQL and MariaDB compute exactly, by `places`, the most digits a
- * result keeps after the point (30 on MySQL, 38 on MariaDB). A total is
- * refused where a running total over as many rows as a table may hold could
- * need more than the servers add exactly.
+ * An operand as the servers should count its digits: one whose digits the
+ * dialect worked out is cast to them; a column, a constant (bound with its
+ * own digits), and a whole number the server computed are as they are.
  */
-export const mysqlDecimals = (engine: string, places: number): DecimalRules => ({
-  engine,
-  typeDigits,
-  anyWhole: ANY_WHOLE,
-  product: (digits) => productDigits(digits, places),
-  sum: (digits) => sumDigits(digits, places),
-  total: ({ precision, scale }) => {
-    const whole = precision - scale + ROW_DIGITS;
-    return adds(whole, scale, places) ? { precision: whole + 1 + scale, scale } : null;
-  },
+const declared = (value: Compiled): Compiled =>
+  value.digits === undefined ? value : { ...value, sql: castTo(value.sql, value.digits) };
+
+/** `context` with its arguments as the servers should count their digits. */
+const declaredArgs = (context: CallContext): CallContext => ({
+  ...context,
+  args: context.args.map(declared),
 });
+
+/**
+ * `*` of exact numbers on MySQL and MariaDB: the family's own writer where
+ * the product is a whole number (which fails past 64 bits) or a double,
+ * and for a decimal, refused where the server would not compute it
+ * exactly (`productDigits`).
+ */
+export function exactProduct(
+  writer: FunctionWriter,
+  places: number,
+  engine: string,
+): FunctionWriter {
+  return (context: CallContext) => {
+    if (context.call.type !== "decimal") return writer(context);
+    const digits = context.args.map(digitsOf);
+    if (digits.some((each) => each === null)) return context.unsupported(WIDTH_UNKNOWN);
+    const needed = productDigits(digits as Digits[], places);
+    if (needed === null) return context.unsupported(tooManyDigits(engine, "multiply", context));
+    return { ...writer(declaredArgs(context)), digits: needed };
+  };
+}
+
+/**
+ * `+` and `-` of exact numbers on MySQL and MariaDB: for a decimal result,
+ * refused where the server would not compute it exactly (`sumDigits`).
+ * Negation and whole-number arithmetic, which fails past 64 bits, are the
+ * family's own.
+ */
+export function exactSum(writer: FunctionWriter, places: number, engine: string): FunctionWriter {
+  return (context: CallContext) => {
+    if (context.call.type !== "decimal") return writer(context);
+    const digits = context.args.map(digitsOf);
+    // A negation has its operand's digits.
+    if (context.args.length < 2) {
+      const [own] = digits;
+      return own === null || own === undefined
+        ? writer(context)
+        : { ...writer(context), digits: own };
+    }
+    if (digits.some((each) => each === null)) return context.unsupported(WIDTH_UNKNOWN);
+    const needed = sumDigits(digits as Digits[], places);
+    if (needed === null) {
+      const verb = context.call.fn.name === "-" ? "subtract" : "add";
+      return context.unsupported(tooManyDigits(engine, verb, context));
+    }
+    return { ...writer(declaredArgs(context)), digits: needed };
+  };
+}
+
+/**
+ * `sum` of a decimal column on MySQL and MariaDB: refused where a running
+ * total over as many rows as a table may hold could need more than the
+ * servers add exactly.
+ */
+export function exactTotal(writer: FunctionWriter, places: number, engine: string): FunctionWriter {
+  return (context: CallContext) => {
+    const value = context.args[0];
+    if (value === undefined || value.type !== "decimal") return writer(context);
+    const digits = digitsOf(value);
+    if (digits === null) return context.unsupported(WIDTH_UNKNOWN);
+    const whole = digits.precision - digits.scale + ROW_DIGITS;
+    if (!adds(whole, digits.scale, places)) {
+      return context.unsupported(tooManyDigits(engine, "total", context));
+    }
+    return {
+      ...writer(declaredArgs(context)),
+      digits: { precision: whole + 1 + digits.scale, scale: digits.scale },
+    };
+  };
+}

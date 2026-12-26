@@ -25,9 +25,8 @@
 // it is given, by apps/web/scripts/servers.mjs.
 
 import { spawn, spawnSync } from "node:child_process";
-import { createWriteStream, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createWriteStream, mkdirSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import {
   ADMIN,
   running,
@@ -36,13 +35,9 @@ import {
   setUp,
   startServer,
   stopAll,
+  stopWhenEnding,
 } from "../apps/web/scripts/servers.mjs";
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const WEB = join(ROOT, "apps/web");
-
-/** How long one walkthrough or preparation may take, in milliseconds. */
-const STEP_TIMEOUT_MS = 10 * 60 * 1000;
+import { buildWebApp, ROOT, run, tail, WEB } from "./served-app.mjs";
 
 /**
  * The walkthroughs in the order they run on one installation. `needs` names
@@ -61,6 +56,7 @@ const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
   { name: "question", script: "question.txt", sizes: "desktop", viewportOnly: true },
   { name: "builder", script: "builder.steps", sizes: "desktop", viewportOnly: true },
+  { name: "builder-narrow", script: "builder-narrow.steps", sizes: "narrow", viewportOnly: true },
   { name: "builder-phone", script: "builder-phone.steps", sizes: "phone", viewportOnly: true },
   { name: "builder-keys", script: "builder-keys.steps", sizes: "zoomed", viewportOnly: true },
   {
@@ -74,6 +70,13 @@ const WALKTHROUGHS = [
     name: "dashboard-view",
     script: "dashboard-view.steps",
     sizes: "desktop",
+    viewportOnly: true,
+    needs: ["dashboard"],
+  },
+  {
+    name: "dashboard-full-screen",
+    script: "dashboard-full-screen.steps",
+    sizes: "desktop,phone,small",
     viewportOnly: true,
     needs: ["dashboard"],
   },
@@ -120,6 +123,12 @@ const WALKTHROUGHS = [
     prepare: { script: "value-axis-prepare.mjs" },
   },
   { name: "waterfall", script: "waterfall.steps", sizes: "desktop", viewportOnly: true },
+  {
+    name: "automatic-units",
+    script: "automatic-units.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+  },
   {
     name: "content",
     script: "content.steps",
@@ -252,6 +261,20 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     prepare: { script: "history-prepare.mjs" },
   })),
+  {
+    name: "dashboard-page",
+    script: "dashboard-page.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "dashboard-page-prepare.mjs" },
+  },
+  {
+    name: "dashboard-page-phone",
+    script: "dashboard-page-phone.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    prepare: { script: "dashboard-page-prepare.mjs" },
+  },
   // Last: the data sources they add would be listed on the others' screens.
   {
     name: "combined",
@@ -282,6 +305,13 @@ const WALKTHROUGHS = [
     prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
   {
+    name: "opening-small",
+    script: "opening-small.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "large-tables-prepare.mjs", dataDir: true },
+  },
+  {
     name: "base-map",
     script: "base-map.steps",
     sizes: "desktop",
@@ -304,11 +334,18 @@ const WALKTHROUGHS = [
     sizes: "phone,zoomed",
     viewportOnly: true,
   },
+  { name: "changed-person", script: "changed-person.mjs" },
   { name: "public-links", script: "public-links.mjs" },
+  { name: "distribution-relations", script: "distribution-relations.mjs" },
   {
     name: "subscriptions",
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
+  },
+  {
+    name: "time-and-place-charts",
+    script: "time-and-place-charts.mjs",
+    prepare: { script: "time-and-place-charts-prepare.mjs", dataDir: true },
   },
   {
     name: "guide-pictures",
@@ -325,6 +362,8 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     prepare: { script: "leaving-prepare.mjs", dataDir: true },
   })),
+  // Last: what it names is in the way on the others' screens.
+  { name: "long-text", script: "long-text.mjs" },
 ];
 
 function parseArgs(argv) {
@@ -378,41 +417,6 @@ function chosen(only) {
     if (names.has(each.name)) for (const needed of each.needs ?? []) names.add(needed);
   }
   return WALKTHROUGHS.filter((each) => names.has(each.name));
-}
-
-/**
- * Runs a command to its end, writing what it prints to `log` when given
- * one. Resolves with its exit code (1 when it ran past `STEP_TIMEOUT_MS`
- * and was stopped) and what it printed on standard output.
- */
-function run(command, args, { cwd, env, log }) {
-  return new Promise((done, fail) => {
-    const child = spawn(command, args, {
-      cwd,
-      env: { ...process.env, ...env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    running.add(child);
-    const file = log ? createWriteStream(log) : null;
-    let printed = "";
-    child.stdout.on("data", (chunk) => {
-      printed += chunk;
-      file?.write(chunk);
-    });
-    child.stderr.on("data", (chunk) => file?.write(chunk));
-    const late = setTimeout(() => {
-      file?.write(`\nStopped: it ran for more than ${STEP_TIMEOUT_MS / 60000} minutes.\n`);
-      child.kill();
-    }, STEP_TIMEOUT_MS);
-    child.on("error", fail);
-    child.on("close", (code) => {
-      clearTimeout(late);
-      running.delete(child);
-      const finish = () => done({ code: code ?? 1, printed });
-      if (file) file.end(finish);
-      else finish();
-    });
-  });
 }
 
 /**
@@ -501,19 +505,6 @@ function exported(printed) {
   return variables;
 }
 
-/** The last lines of a log, for saying why something failed. */
-function tail(path, count = 12) {
-  try {
-    const lines = readFileSync(path, "utf8").trimEnd().split("\n");
-    return lines
-      .slice(-count)
-      .map((line) => `      ${line}`)
-      .join("\n");
-  } catch {
-    return "";
-  }
-}
-
 /** Runs the chosen walkthroughs on one new installation; returns each one's outcome. */
 async function installation(theme, walkthroughs, options) {
   const out = join(options.out, theme);
@@ -533,6 +524,7 @@ async function installation(theme, walkthroughs, options) {
   };
   const outcomes = [];
   try {
+    // Where no walkthrough does it through the page.
     if (!walkthroughs.some((each) => each.setsUp)) {
       await setUp(server.base, server.token);
       await sampleRead(server.base);
@@ -680,13 +672,7 @@ async function main() {
   const walkthroughs = chosen(options.only);
   if (options.build) {
     console.log("Building the web app.");
-    mkdirSync(options.out, { recursive: true });
-    const log = join(options.out, "build.log");
-    const built = await run("pnpm", ["build"], { cwd: ROOT, env: {}, log });
-    if (built.code !== 0) {
-      console.log(tail(log, 30));
-      throw new Error(`The build failed. Its log is ${log}.`);
-    }
+    await buildWebApp(options.out);
   }
   const outcomes = [];
   for (const theme of options.themes) {
@@ -704,6 +690,7 @@ async function main() {
   process.exitCode = 1;
 }
 
+stopWhenEnding();
 main().catch((error) => {
   stopAll();
   console.error(error instanceof Error ? error.message : error);

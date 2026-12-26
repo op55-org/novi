@@ -31,6 +31,7 @@ import {
   RunControl,
 } from "../../run-control.ts";
 import { lex } from "../../sql-lexer.ts";
+import { checkWholeText } from "../../statement-gate.ts";
 import type {
   ConnectContext,
   Connection,
@@ -348,6 +349,7 @@ class DuckdbSource implements Connection {
     }
     const text = request.text;
     const params = request.params as SqlParam[];
+    checkWholeText(text);
     if (lex(text, this.#context.syntax(SQL_LANGUAGE)).statements.length === 0)
       throw emptyStatement();
     const control = new RunControl(options);
@@ -594,6 +596,8 @@ async function readCatalog(
         foreignKeys: foreign.get(id) ?? [],
         partitionKey: [],
         sortKey: [],
+        // A DuckDB file keeps rows in the order they were written, by no key it could name.
+        mainTime: null,
       };
     },
   );

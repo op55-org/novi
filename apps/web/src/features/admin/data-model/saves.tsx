@@ -6,8 +6,11 @@ import {
   isNoviError,
   metadataRoutes,
   sameFieldState,
+  sameTableState,
   TABLE_EDITS,
   type TableMetadata,
+  type TableState,
+  tableStateSchema,
 } from "@novi/core";
 import { notifyManager, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
@@ -38,11 +41,36 @@ import { type FieldChange, type TableChange, undoFieldChange, undoTableChange } 
  * - An answer changes only the properties its change set (and whether
  *   each is an edit), so an older answer cannot put back a stale value of
  *   another property, a table's fields included.
+ * - A change names the table or field as it was started from. When that has
+ *   changed since, the server refuses it, and the person sees what is saved
+ *   now before they save theirs over it.
  * - A failed change keeps its value and error; Retry sends it again.
  * - Leaving the source's data model ends them (`end`): a change that waits
  *   is not sent, one on its way is stopped and its answer disowned,
  *   nothing is said afterwards, and what was offered to undo goes with them.
  */
+
+/** The table or field a change is of, as the change was started from it. */
+export type SaveTarget =
+  | { kind: "table"; id: string; expected: TableState }
+  | { kind: "field"; id: string; expected: FieldState };
+
+/** The same table or field as `state` has it; undefined when `state` is not one of it. */
+function targetAt(target: SaveTarget, state: unknown): SaveTarget | undefined {
+  if (target.kind === "table") {
+    const expected = tableStateSchema.safeParse(state).data;
+    return expected?.id === target.id ? { ...target, expected } : undefined;
+  }
+  const expected = fieldStateSchema.safeParse(state).data;
+  return expected?.id === target.id ? { ...target, expected } : undefined;
+}
+
+/** Whether two changes were started from one table or field as it stood. */
+function sameStart(a: SaveTarget, b: SaveTarget): boolean {
+  if (a.kind === "table" && b.kind === "table") return sameTableState(a.expected, b.expected);
+  if (a.kind === "field" && b.kind === "field") return sameFieldState(a.expected, b.expected);
+  return false;
+}
 
 /** A change of one property of a table or field, until it is saved. */
 export interface PendingSave {
@@ -52,7 +80,7 @@ export interface PendingSave {
   property: string;
   /** The table it is of, for marking the table in the list. */
   tableId: string;
-  target: { kind: "table"; id: string } | { kind: "field"; id: string; expected: FieldState };
+  target: SaveTarget;
   change: TableChange | FieldChange;
   /** What the control shows until it is saved; null for putting back what sync found. */
   value: { shown: unknown } | null;
@@ -66,7 +94,8 @@ export interface PendingSave {
   order: number;
   status: "waiting" | "saving" | "failed";
   error: unknown;
-  current?: FieldState | undefined;
+  /** The table or field as it is saved now, when it changed since the change was started. */
+  current?: SaveTarget | undefined;
 }
 
 /** What a change sets: its properties, and those it puts back. */
@@ -106,8 +135,13 @@ export interface SaveNotices {
   undone: (what: string) => void;
 }
 
+/** No changes, always the same array, so nothing is drawn again for it. */
+const NONE: readonly PendingSave[] = [];
+
 export class ModelSaves {
-  #saves: readonly PendingSave[] = [];
+  #saves: readonly PendingSave[] = NONE;
+  /** The same changes, by what they are of. */
+  #byThing: ReadonlyMap<string, readonly PendingSave[]> = new Map();
   #order = 0;
   readonly #listeners = new Set<() => void>();
   readonly #queryClient: QueryClient;
@@ -165,6 +199,11 @@ export class ModelSaves {
     return this.#saves.findLast((save) => save.thing === thing && save.property === property);
   }
 
+  /** Every change of one thing not saved yet; the same array until a save changes, or while there are none. */
+  ofThing(thing: string): readonly PendingSave[] {
+    return this.#byThing.get(thing) ?? NONE;
+  }
+
   /** Saves a change to a table's `property`. */
   saveTable(
     table: TableMetadata,
@@ -177,7 +216,7 @@ export class ModelSaves {
       thing: `table:${table.id}`,
       property,
       tableId: table.id,
-      target: { kind: "table", id: table.id },
+      target: { kind: "table", id: table.id, expected: tableStateSchema.parse(table) },
       change,
       value: options.value === undefined ? null : options.value,
       what,
@@ -212,9 +251,7 @@ export class ModelSaves {
   retry(save: PendingSave): void {
     if (save.status !== "failed") return;
     const { order: _order, status: _status, error: _error, ...again } = save;
-    if (again.target.kind === "field" && again.current)
-      again.target = { ...again.target, expected: again.current };
-    this.#add({ ...again, current: undefined });
+    this.#add({ ...again, target: again.current ?? again.target, current: undefined });
   }
 
   /** Gives up a failed change: the saved value shows again. */
@@ -224,6 +261,13 @@ export class ModelSaves {
 
   #set(next: readonly PendingSave[]): void {
     this.#saves = next;
+    const byThing = new Map<string, PendingSave[]>();
+    for (const save of next) {
+      const own = byThing.get(save.thing);
+      if (own) own.push(save);
+      else byThing.set(save.thing, [save]);
+    }
+    this.#byThing = byThing;
     for (const listener of [...this.#listeners]) listener();
   }
 
@@ -256,14 +300,6 @@ export class ModelSaves {
     return this.#held().find((table) => table.id === id);
   }
 
-  #field(id: string): Field | undefined {
-    for (const table of this.#held()) {
-      const found = table.fields.find((field) => field.id === id);
-      if (found) return found;
-    }
-    return undefined;
-  }
-
   /** Merge only what this save changed, preserving edits to other fields. */
   #apply(save: PendingSave, answer: TableMetadata | Field): void {
     const table = this.#table(save.tableId);
@@ -279,6 +315,22 @@ export class ModelSaves {
       savedTable(this.#queryClient, { ...table, fields }, []);
       if (keys.includes("foreignKey")) this.#refreshLinks(table.id);
     }
+  }
+
+  /** Shows a table or field as someone else saved it, where the page holds it. */
+  #show(tableId: string, current: SaveTarget): void {
+    const table = this.#table(tableId);
+    if (current.kind === "table") {
+      if (table) savedTable(this.#queryClient, { ...table, ...current.expected }, TABLE_EDITS);
+      return;
+    }
+    if (table) {
+      const fields = table.fields.map((field) =>
+        field.id === current.id ? { ...field, ...current.expected } : field,
+      );
+      savedTable(this.#queryClient, { ...table, fields }, []);
+    }
+    this.#refreshLinks(tableId);
   }
 
   #refreshLinks(id: string): void {
@@ -299,14 +351,16 @@ export class ModelSaves {
     this.#set(this.#saves.map((save) => (save === waiting ? sending : save)));
 
     const { target } = sending;
-    const before = target.kind === "table" ? this.#table(target.id) : this.#field(target.id);
     const { signal } = this.#leaving;
     try {
       const answer =
         target.kind === "table"
           ? await call(
               metadataRoutes.updateTable,
-              { params: { id: target.id }, body: sending.change as TableChange },
+              {
+                params: { id: target.id },
+                body: { ...(sending.change as TableChange), expected: target.expected },
+              },
               { signal },
             )
           : await call(
@@ -320,6 +374,7 @@ export class ModelSaves {
       // The screen went away while it was on its way: its answer is no one's, and nothing follows it.
       if (signal.aborted) return;
       this.#apply(sending, answer);
+      const saved = targetAt(target, answer) ?? target;
       // Gone in the same flush as the cache's news, so the old value never shows between;
       // the next change of the thing goes after.
       notifyManager.schedule(() => {
@@ -328,67 +383,34 @@ export class ModelSaves {
         this.#set(
           this.#saves
             .filter((save) => save !== sending)
-            .map((save) => {
-              if (
-                target.kind !== "field" ||
-                save.thing !== thing ||
-                save.target.kind !== "field" ||
-                !sameFieldState(save.target.expected, target.expected)
-              )
-                return save;
-              return {
-                ...save,
-                target: { ...save.target, expected: fieldStateSchema.parse(answer) },
-              };
-            }),
+            .map((save) =>
+              save.thing === thing && sameStart(save.target, target)
+                ? { ...save, target: saved }
+                : save,
+            ),
         );
         void this.#next(thing);
       });
       if (sending.undoing) this.#notices.undone(sending.what);
-      else if (before) {
+      else {
         const undo =
           target.kind === "table"
-            ? undoTableChange(before as TableMetadata, sending.change as TableChange)
+            ? undoTableChange(target.expected, sending.change as TableChange)
             : undoFieldChange(target.expected, sending.change as FieldChange);
         this.#notices.saved(
           sending.what,
-          () =>
-            this.#add({
-              ...sending,
-              target:
-                target.kind === "field"
-                  ? { ...target, expected: fieldStateSchema.parse(answer) }
-                  : target,
-              change: undo,
-              value: null,
-              undoing: true,
-            }),
+          () => this.#add({ ...sending, target: saved, change: undo, value: null, undoing: true }),
           signal,
           sending.note,
         );
       }
     } catch (error) {
       if (signal.aborted) return;
-      const reported =
-        isNoviError(error) && error.code === "conflict" && target.kind === "field"
-          ? fieldStateSchema.safeParse(error.details?.current).data
+      const current =
+        isNoviError(error) && error.code === "conflict"
+          ? targetAt(target, error.details?.current)
           : undefined;
-      const current = reported?.id === target.id ? reported : undefined;
-      if (current) {
-        const table = this.#table(sending.tableId);
-        if (table)
-          savedTable(
-            this.#queryClient,
-            {
-              ...table,
-              fields: table.fields.map((field) =>
-                field.id === target.id ? { ...field, ...current } : field,
-              ),
-            },
-            [],
-          );
-        this.#refreshLinks(sending.tableId);
-      }
+      if (current) this.#show(sending.tableId, current);
       const newer = this.#saves.some(
         (save) =>
           save !== sending && save.thing === sending.thing && save.property === sending.property,
@@ -420,6 +442,12 @@ export function useModelSaves(): ModelSaves {
 export function usePendingSave(thing: string, property: string): PendingSave | undefined {
   const saves = useModelSaves();
   return useSyncExternalStore(saves.subscribe, () => saves.of(thing, property));
+}
+
+/** Every change of one table or field not saved yet, kept current. */
+export function usePendingSavesOf(thing: string): readonly PendingSave[] {
+  const saves = useModelSaves();
+  return useSyncExternalStore(saves.subscribe, () => saves.ofThing(thing));
 }
 
 /** Every change of the source not saved yet, kept current. */

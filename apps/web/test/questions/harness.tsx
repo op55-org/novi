@@ -4,6 +4,7 @@ import type {
   DatasourceSummary,
   ErrorCode,
   FilterValues,
+  InstanceSettings,
   Item,
   Me,
   NativeQuery,
@@ -17,6 +18,7 @@ import type {
   TableMetadata,
 } from "@novi/core";
 import {
+  DEFAULT_INSTANCE_SETTINGS,
   idSchema,
   invalidRequest,
   NoviError,
@@ -24,6 +26,7 @@ import {
   querySchema,
   questionRoutes,
   runRoutes,
+  settingsForEveryone,
   viewSortSchema,
 } from "@novi/core";
 import {
@@ -49,8 +52,14 @@ import { draftAddress, type QuestionDraft } from "../../src/features/questions/d
 import { questionInfo, questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
+import { FakeFiles, LIMITS } from "../files.ts";
 import { BO, PASSWORD } from "../people.ts";
-import { savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.ts";
+import {
+  savedListAnswer,
+  tableFieldsAnswer,
+  tableListAnswer,
+  tableSearchAnswer,
+} from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
 import {
@@ -176,8 +185,12 @@ export class FakeQuestionApi {
   questions = new Map<string, Question>();
   /** How many questions are built on each, by id; none when absent. */
   dependents = new Map<string, number>();
-  /** The most rows a download writes, as the server's settings say. */
-  downloadRows = 1_000_000;
+  /** The instance's settings. */
+  settings: InstanceSettings = DEFAULT_INSTANCE_SETTINGS;
+  /** Closed: a download's file sends its headings, and the rest once it is released. */
+  filesGate = new Gate();
+  /** The files downloads answer with, and how each ended. */
+  files = new FakeFiles(this.filesGate);
   /** Dashboards search finds, with what the person may do to each. */
   dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
@@ -507,11 +520,11 @@ export class FakeQuestionApi {
         });
       }
       // As the server lists a table that reads on: every row its windows read, in the order asked.
-      const file =
-        this.windows === null
-          ? "id\n1\n"
-          : this.windows.file(viewSortSchema.array().parse(body?.sort ?? []));
-      return new Response(file, { headers: { "Content-Type": "text/csv" } });
+      const lines = this.windows
+        ?.file(viewSortSchema.array().parse(body?.sort ?? []))
+        .split("\r\n");
+      const name = `${current?.name ?? "Query"}.${body?.format === "jsonl" ? "jsonl" : "csv"}`;
+      return this.files.answer(name, this.person, signal, lines);
     }
     return this.wire.fetch(input, init);
   });
@@ -760,17 +773,16 @@ export class FakeQuestionApi {
       });
     }
     if (route === "GET /api/v1/settings") {
-      return ok({
-        siteName: "Novi",
-        reportTimeZone: "UTC",
-        weekStart: 1,
-        runsKeptDays: 90,
-        auditKeptDays: 730,
-        baseMap: null,
-        revision: 0,
-        limits: { downloadRows: this.downloadRows, combineValues: 100_000 },
-      });
+      return ok(
+        settingsForEveryone({
+          ...this.settings,
+          revision: 0,
+          limits: { ...LIMITS, downloadRows: this.files.limit },
+        }),
+      );
     }
+    const ended = /^GET \/api\/v1\/downloads\/([^/]+)$/.exec(route)?.[1];
+    if (ended !== undefined) return this.files.outcome(ended, this.person);
     if (route === "GET /api/v1/recents") return ok({ items: [] });
     if (route === "GET /api/v1/search") {
       // The dashboards it holds, in parts as the server gives them: a cursor it never gave is refused.
@@ -785,6 +797,14 @@ export class FakeQuestionApi {
       return part
         ? ok(part)
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
+    if (route === "GET /api/v1/search/tables") {
+      return tableSearchAnswer(
+        this.person?.user.id ?? "",
+        [{ source: this.datasource, tables: this.tables }, ...this.others],
+        call,
+        { emptyFirst: this.tablesEmptyFirst },
+      );
     }
     if (route === "GET /api/v1/collections") {
       return ok({
@@ -877,15 +897,18 @@ export class FakeQuestionApi {
       return ok({ count: this.dependents.get(found.id) ?? 0 });
     }
     const get = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
-    if (get?.[1]) {
-      const found = this.questions.get(get[1]);
-      if (found?.query.type === "structured") {
-        const denied = this.refusal(runOf(null, { questionId: found.id }));
-        if (denied?.status === 403) return denied;
-      }
-      return found
-        ? ok(found)
-        : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
+    if (get?.[1]) return this.readQuestion(get[1]);
+    if (route === "POST /api/v1/questions/read") {
+      const parsed = questionRoutes.read.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+      return ok({
+        questions: parsed.data.ids.map((id) => {
+          const answer = this.readQuestion(id);
+          return answer.status === 200
+            ? { question: answer.body }
+            : { id, ...(answer.body as Record<string, unknown>) };
+        }),
+      });
     }
     const update = /^PATCH \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (update?.[1]) {
@@ -963,6 +986,28 @@ export class FakeQuestionApi {
           found.audience,
       };
       this.questions.set(next.id, next);
+      return ok(next);
+    }
+    const restored = /^POST \/api\/v1\/questions\/([^/]+)\/restore$/.exec(route);
+    if (restored?.[1]) {
+      const found = this.questions.get(restored[1]);
+      if (!found)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
+      if (body.revision !== found.revision) {
+        return refuse(409, "conflict", "Someone changed this question since you opened it.");
+      }
+      if (!found.actions.restore) return this.mayNotChange(found);
+      const next: Question = {
+        ...found,
+        archived: false,
+        revision: found.revision + 1,
+        actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+      };
+      this.questions.set(found.id, next);
       return ok(next);
     }
     const trash = /^POST \/api\/v1\/questions\/([^/]+)\/trash$/.exec(route);
@@ -1111,6 +1156,18 @@ export class FakeQuestionApi {
     return null;
   }
 
+  /** One question, read alone or with others. */
+  private readQuestion(id: string): Answer {
+    const found = this.questions.get(id);
+    if (found?.query.type === "structured") {
+      const denied = this.refusal(runOf(null, { questionId: found.id }));
+      if (denied?.status === 403) return denied;
+    }
+    return found
+      ? ok(found)
+      : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
+  }
+
   /** A new question, where the body puts it, at revision 1. */
   private create(body: Record<string, unknown>): Answer {
     this.created.push(body);
@@ -1144,8 +1201,8 @@ export type Opening = string | ((keep: KeptWork) => string);
 
 /** `path` with `draft` kept in the tab and named in its address, as the page names its drafts. */
 export const withDraft =
-  (path: string, draft: QuestionDraft): Opening =>
-  (keep) =>
+  (path: string, draft: QuestionDraft) =>
+  (keep: KeptWork): string =>
     `${path}?q=${draftAddress(keep, draft)}`;
 
 /**

@@ -1,12 +1,18 @@
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 const Container = createContext<HTMLElement | null>(null);
 
 /**
  * Where the floating parts inside it (popovers, menus, dialogs, tooltips,
- * selects, comboboxes) attach: `element`, or the document's body when it
- * is null. A page that shows part of itself full screen provides that
- * part while it is, since full screen shows nothing outside it.
+ * selects, comboboxes) attach: `element`, or where they would without this
+ * when it is null.
  */
 export function FloatingContainer({
   element,
@@ -18,9 +24,47 @@ export function FloatingContainer({
   return <Container.Provider value={element}>{children}</Container.Provider>;
 }
 
-/** The element floating parts attach to here, for a portal's `container`; undefined for the body. */
-export function useFloatingContainer(): HTMLElement | undefined {
-  return useContext(Container) ?? undefined;
+/**
+ * The element floating parts attach to here, for a portal's `container`:
+ * the one a `FloatingContainer` gives, else what is shown full screen,
+ * since full screen shows nothing outside it; undefined for the body.
+ * Every part that floats asks this, so a page that shows itself full
+ * screen need do nothing for what opens over it.
+ *
+ * A part that says whether it is `open` stays where it opened until it is
+ * opened again, unless full screen begins elsewhere and would hide it:
+ * moved, it would start over, and lose the focus and what was typed in it.
+ * So a dialog open as full screen ends is still open in the page. Where
+ * the place itself goes, as when another page is opened under a dialog of
+ * the app's own, the dialog is opened again in the place there is now.
+ */
+export function useFloatingContainer(open?: boolean): HTMLElement | undefined {
+  const given = useContext(Container);
+  const shown = useFullScreenElement();
+  const now = given ?? (shown instanceof HTMLElement ? shown : null);
+  const [held, setHeld] = useState<{ open: boolean; in: HTMLElement | null }>({
+    open: false,
+    in: null,
+  });
+  useEffect(() => {
+    const place = held.open ? held.in : null;
+    if (!place) return;
+    const watch = new MutationObserver(() => {
+      if (!place.isConnected) setHeld({ open: false, in: null });
+    });
+    watch.observe(place.ownerDocument.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [held]);
+  if (open === undefined) return now ?? undefined;
+  const hidden = shown !== null && !(held.in !== null && shown.contains(held.in));
+  const place = open && (!held.open || hidden) ? now : held.in;
+  if (open !== held.open || place !== held.in) setHeld({ open, in: place });
+  return place ?? undefined;
+}
+
+function onFullScreenChange(changed: () => void): () => void {
+  document.addEventListener("fullscreenchange", changed);
+  return () => document.removeEventListener("fullscreenchange", changed);
 }
 
 /**
@@ -28,15 +72,11 @@ export function useFloatingContainer(): HTMLElement | undefined {
  * (toasts) moves into it, since full screen shows nothing outside it.
  */
 export function useFullScreenElement(): Element | null {
-  const [element, setElement] = useState<Element | null>(() =>
-    typeof document === "undefined" ? null : document.fullscreenElement,
+  return useSyncExternalStore(
+    onFullScreenChange,
+    () => document.fullscreenElement ?? null,
+    () => null,
   );
-  useEffect(() => {
-    const change = () => setElement(document.fullscreenElement);
-    document.addEventListener("fullscreenchange", change);
-    return () => document.removeEventListener("fullscreenchange", change);
-  }, []);
-  return element;
 }
 
 /** The last layer in the portal stack takes focus and covers the page below it. */

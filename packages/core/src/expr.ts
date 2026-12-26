@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { textUse } from "./storable.ts";
 import { type Json, jsonSchema } from "./types.ts";
 
 /**
@@ -107,7 +108,7 @@ export const customExprSchema = z.strictObject({
 
 export const literalExprSchema = z.strictObject({
   type: z.literal("literal"),
-  value: z.union([z.string().max(100_000), z.number(), z.boolean(), z.null()]),
+  value: textUse("source", z.union([z.string().max(100_000), z.number(), z.boolean(), z.null()])),
   as: z.enum(["date", "datetime", "number"]).optional(),
 });
 

@@ -46,7 +46,7 @@ import {
   source,
   sql,
 } from "./support/sqlserver-source.ts";
-import type { StandInOptions } from "./support/sqlserver-standin.ts";
+import type { StandInOptions, StandInTable } from "./support/sqlserver-standin.ts";
 import type { TdsAnswer, TdsAsked, TdsColumn } from "./support/tds-standin.ts";
 import type { TdsValue } from "./support/tds-types.ts";
 
@@ -80,8 +80,11 @@ describe("SQL Server's form", () => {
   });
 
   it("promises no more than SQL Server gives", () => {
-    const { capabilities, displayName } = sqlserverDriver();
-    expect(displayName).toBe("SQL Server (experimental)");
+    const { capabilities, displayName, experimental } = sqlserverDriver();
+    expect({ displayName, experimental }).toEqual({
+      displayName: "SQL Server",
+      experimental: true,
+    });
     expect(capabilities).toMatchObject({
       readOnly: "none",
       cancellation: "confirmed",
@@ -1006,6 +1009,32 @@ onStandIn("the catalog", () => {
     return tables;
   };
 
+  it("names the time a table is kept by: its partitions', else its clustered index's first", async () => {
+    const columns = [
+      { name: "ID", base: "int" },
+      { name: "Sent", base: "date" },
+      { name: "Read", base: "datetime2", scale: 3 },
+    ];
+    const kept = (name: string, by: Partial<StandInTable>): StandInTable => ({
+      schema: "dbo",
+      name,
+      columns,
+      ...by,
+    });
+    const { connection } = await source({
+      tables: [
+        kept("a", { clustered: ["Sent"], partitionedBy: ["Read"] }),
+        kept("b", { clustered: ["ID", "Read", "Sent"], partitionedBy: ["ID"] }),
+        kept("c", { key: { columns: ["Sent", "ID"], clustered: true } }),
+        // An index beside the table says nothing of how its rows are kept.
+        kept("d", { key: { columns: ["Sent"], clustered: false } }),
+        kept("e", {}),
+      ],
+    });
+    const tables = await listed(connection);
+    expect(tables.map(({ mainTime }) => mainTime)).toEqual(["Read", "Read", "Sent", null, null]);
+  });
+
   it("reads kinds, comments, types, keys, estimates, and what a table is kept by", async () => {
     const { connection } = await source({ tables: TABLES });
     const tables = await listed(connection);
@@ -1046,6 +1075,7 @@ onStandIn("the catalog", () => {
     });
     expect(orders?.sortKey).toEqual(["Region", "Placed"]);
     expect(orders?.partitionKey).toEqual(["Placed"]);
+    expect(orders?.mainTime).toBe("Placed");
     // A key of two columns is left out; one never checked is not called enforced.
     expect(orders?.foreignKeys).toEqual([
       {

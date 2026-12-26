@@ -187,7 +187,8 @@ async function sendCopy(
     const handoff = await handOver(context, subject, reading.access, { id, token, again }).catch(
       async (error: unknown) => {
         // The receipt may stand, and nobody was offered this copy.
-        if (error instanceof CommitUnknown) await writeReceipt(context, id, unsentAs, false);
+        if (error instanceof CommitUnknown)
+          await writeReceipt(context, { id, again }, unsentAs, false);
         throw error;
       },
     );
@@ -218,12 +219,12 @@ async function sendCopy(
         // The next attempt sends again what is known not to have been taken. An answer that was
         // still awaited, or an error the channel has no words for, tells nothing.
         if (!offered || (error instanceof NoviError && !unanswered))
-          await writeReceipt(context, id, outcome, false);
+          await writeReceipt(context, { id, again }, outcome, false);
         throw run.signal.reason;
       }
       if (offered) logger.warn("A report could not be delivered.", { kind, jobId: run.id });
       if (unanswered && !again && !signal.aborted) {
-        await writeReceipt(context, id, outcome, false);
+        await writeReceipt(context, { id, again }, outcome, false);
         reader.deliveryId = id;
         reader.uncertain = true;
         return "unanswered";
@@ -232,7 +233,7 @@ async function sendCopy(
         unsent.problem = error instanceof NoviError ? error.message : "Delivery failed.";
     }
     for (const fault of reading.faults) unsent[fault]++;
-    await writeReceipt(context, id, outcome, true);
+    await writeReceipt(context, { id, again }, outcome, true);
     return null;
   } finally {
     // The place ends with its minute if even this fails, which must not hide why it is given back.
@@ -312,11 +313,14 @@ type Outcome = "sent" | "failed" | "unknown";
  * all a later one knows. `final` closes the receipt; without it the copy may
  * be handed over once more. It needs no claim on the job: what the relay said
  * stays so when the run was stopped or another server has it, so it is tried
- * for a while after that too. A finished receipt is left as it is.
+ * for a while after that too. A finished receipt is left as it is, and so is
+ * one of a copy handed over once more since (`again` says which handoff this
+ * is of): that one's sender may have offered it, which a word of the first
+ * would hide.
  */
 async function writeReceipt(
   { services, run }: CopyContext,
-  id: string,
+  { id, again }: { id: string; again: boolean },
   outcome: Outcome,
   final: boolean,
 ) {
@@ -327,7 +331,13 @@ async function writeReceipt(
         await tx
           .update(deliveries)
           .set({ outcome, ...(final ? { finishedAt: services.clock.now() } : {}) })
-          .where(and(eq(deliveries.id, id), isNull(deliveries.finishedAt)));
+          .where(
+            and(
+              eq(deliveries.id, id),
+              isNull(deliveries.finishedAt),
+              again ? isNotNull(deliveries.retryTokenHash) : isNull(deliveries.retryTokenHash),
+            ),
+          );
       });
       return;
     } catch (error) {

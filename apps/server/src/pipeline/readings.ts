@@ -73,6 +73,14 @@ export interface Reading {
   /** For a query written in SQL: a digest of its columns as its first window took them. */
   columns: string | null;
   /**
+   * A digest of what its question stands on (`basisDigest`): the questions
+   * it is built on as they ask, and the units of time and widths of bins
+   * chosen in all of them. A nested question saved again, or a profile made
+   * since, expires it: rows grouped or selected otherwise do not go on from
+   * these, even where the answer's columns look the same.
+   */
+  basis: string;
+  /**
    * A digest of the row policies its first window applied, with the
    * person's attributes: a change to them (a grant's policy, an attribute)
    * expires it, so no table shows rows read under two policies.
@@ -287,9 +295,9 @@ export function openReading(
   };
   const maybe = (key: string): number | null => (record[key] === null ? null : whole(key));
   if (record.v !== READING_VERSION || typeof record.id !== "string") throw expired();
-  const { columns, policies } = record;
+  const { columns, basis, policies } = record;
   if (columns !== null && typeof columns !== "string") throw expired();
-  if (typeof policies !== "string") throw expired();
+  if (typeof basis !== "string" || typeof policies !== "string") throw expired();
   return {
     id: record.id,
     startedAt: whole("startedAt"),
@@ -299,6 +307,7 @@ export function openReading(
     asOf: maybe("asOf"),
     estimate: maybe("estimate"),
     columns,
+    basis,
     policies,
     ...(typeof record.pivot === "string" ? { pivot: record.pivot } : {}),
   };
@@ -710,6 +719,7 @@ export function windowAnswer(
               ...described,
               encoding: column.encoding,
               ...(column.lossy ? { lossy: true } : {}),
+              ...(column.unread ? { unread: true } : {}),
               ...(column.nonFinite ? { nonFinite: true } : {}),
             }
           : column,

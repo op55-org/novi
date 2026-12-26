@@ -87,6 +87,13 @@ export const SETTINGS = [
           "Where copies of synced sources and uploaded files are kept: the data directory's `synced` folder unless set. Several servers must share it.",
       },
       {
+        name: "NOVI_SYNC_WORK_DIR",
+        unset: "`NOVI_SYNC_DIR`",
+        accepts: "a folder",
+        holds:
+          "A folder on the server's own disk where syncs write their next copy, for a `NOVI_SYNC_DIR` on a network file system. See [Synced copies over a network](../../running.md#synced-copies-over-a-network).",
+      },
+      {
         name: "NOVI_SESSION_IDLE_DAYS",
         default: "7",
         holds: "A sign-in ends after this long without use.",

@@ -1,5 +1,5 @@
 import type { Expr } from "@novi/core";
-import { call, col, lit } from "@novi/core";
+import { call, col, LARGE_TABLE_PERIOD_LIMITS, lit } from "@novi/core";
 import { resolveRelativeTimes } from "@novi/query";
 import { describe, expect } from "vitest";
 import { forEachEngine } from "./engines.ts";
@@ -427,5 +427,44 @@ forEachEngine(({ engines, it }) => {
       );
       expect(rows).toEqual([[3], [4], [5]]);
     });
+
+    // The rows of each table that are not after this year, quarter, month, week, or day.
+    const reached = { year: [7, 4], quarter: [5, 3], month: [5, 3], week: [5, 3], day: [5, 3] };
+    for (const [unit, amount] of Object.entries(LARGE_TABLE_PERIOD_LIMITS)) {
+      it(`reach back the ${amount} ${unit}s a large table may open on, for every kind of time`, async () => {
+        const [orders, events] = reached[unit as keyof typeof reached];
+        for (const [table, column, count] of [
+          ["orders", "created_at", orders],
+          ["events", "at_local", events],
+          ["events", "at_text", events],
+          ["events", "at_seconds", events],
+          ["events", "at_ms", events],
+          ["events", "day", events],
+        ] as const) {
+          const rows = await everywhere(
+            engines,
+            (engine) =>
+              resolveRelativeTimes(
+                tableQuery(engine, table, {
+                  filters: [
+                    call("time-relative", [col(column)], {
+                      direction: "last",
+                      amount,
+                      unit,
+                      includeCurrent: true,
+                    }),
+                  ],
+                  aggregations: [{ name: "count", expr: call("count", []) }],
+                }),
+                utc("2026-03-10T15:00:00Z"),
+                NY,
+                1,
+              ),
+            { reportTimeZone: NY, sourceTimeZone: NY },
+          );
+          expect([column, rows]).toEqual([column, [[count]]]);
+        }
+      });
+    }
   });
 });

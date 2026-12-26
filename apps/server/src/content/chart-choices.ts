@@ -176,13 +176,41 @@ async function copiedChart(
   }
   const original = await withQuery(services, checker, row, query);
   const saved = await chartToSave(services, { ...original, name }, chart, held);
-  const texts = settingTexts(saved.settings);
-  const sign = () => sqlSignature(services.secrets, query);
-  const names = new Map([...texts].map((text) => [text, copiedName(text, original, id, sign)]));
-  return {
-    resultColumns: copiedLayout(original, texts) ?? [],
-    visualization: withNames(saved, names),
+  const { resultColumns, named } = startOfCopy(
+    services,
+    original,
+    id,
+    settingTexts(saved.settings),
+  );
+  return { resultColumns, visualization: named(saved) };
+}
+
+/**
+ * What a copy of a question written in SQL starts with under its own id,
+ * `copy`: the columns it has, and `named`, which gives a chart of the
+ * question the names its columns have in the copy. `held` are the texts of
+ * whatever comes along that names a column of it: a name among them that
+ * the question may not give again is reserved in the copy too.
+ */
+export function startOfCopy(
+  services: Pick<Services, "secrets">,
+  row: Pick<QuestionRow, "id" | "query" | "resultColumns">,
+  copy: string,
+  held: ReadonlySet<string>,
+): { resultColumns: StoredColumns; named: (chart: Visualization) => Visualization } {
+  let signature: string | undefined;
+  const sign = () => {
+    signature ??= sqlSignature(services.secrets, row.query);
+    return signature;
   };
+  const named = (chart: Visualization) =>
+    withNames(
+      chart,
+      new Map(
+        [...settingTexts(chart.settings)].map((text) => [text, copiedName(text, row, copy, sign)]),
+      ),
+    );
+  return { resultColumns: copiedLayout(row, held) ?? [], named };
 }
 
 /** The columns a new question starts with, and its chart as it is stored with them. */

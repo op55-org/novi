@@ -22,7 +22,7 @@ can open everything and see all rows.
 
 | Kept in | Who can open it |
 | --- | --- |
-| **My items** | You and administrators. Novi says **Only you**, which leaves administrators out. |
+| **My items** | You and administrators. |
 | A shared collection | The groups that may see it. Its page names them. For a question, those of them who may see its data. |
 | A draft an [agent](../account/agents.md) saved for you | You alone, until you save it or the agent publishes it. |
 

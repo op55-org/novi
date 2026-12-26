@@ -428,6 +428,42 @@ describe("filters", () => {
     expect(run(next, { type: "undo" }).present.parameters).toEqual([amount]);
   });
 
+  it("keeps a filter's own list while its choices come from elsewhere, through undo and other changes", () => {
+    const values = { source: "list" as const, options: [{ value: "York", label: "York branch" }] };
+    const filter = parameter("Area", "text", { values });
+    const state = initialEditor(dashboard({ parameters: [filter] }));
+    const change = (change: Partial<Parameter>): EditorAction => ({
+      type: "change-parameter",
+      id: filter.id,
+      change,
+    });
+    const typed = run(state, change({ values: undefined }));
+    expect(typed.present.parameters[0]).not.toHaveProperty("values");
+    const left = (each: EditorState) => each.present.setAside?.[filter.id]?.list;
+    // Another source, another comparison, and a step back and forth: it is still there.
+    const elsewhere = run(typed, change({ values: { source: "targets" } }));
+    const compared = run(elsewhere, change({ operator: "contains" }));
+    const stepped = run(compared, { type: "undo" }, { type: "undo" }, { type: "redo" });
+    for (const each of [typed, elsewhere, compared, stepped]) expect(left(each)).toEqual(values);
+    expect(JSON.stringify(documentOf(compared.present, 1))).not.toContain("York");
+    const back = run(stepped, change({ values: left(stepped) }));
+    expect(back.present.parameters).toEqual([filter]);
+    expect(isDirty(back)).toBe(false);
+    expect(left(back)).toBeUndefined();
+    // Kept in the tab, and put on someone else's save, it is there too.
+    const keep = new KeptWork();
+    const { revision, saved: base, present: draft } = typed;
+    const board = dashboard({ parameters: [filter] });
+    stashEdit(keep, board.id, { revision, base, draft, tabId: null });
+    const kept = peekStashedEdit(keep, board.id);
+    if (!kept) throw new Error("The changes are kept.");
+    const theirs = { ...board, name: "Theirs", revision: 2 };
+    expect(left(restoredEditor(kept, theirs))).toEqual(values);
+    // Emptied, there is nothing to come back to.
+    const emptied = run(state, change({ values: { source: "list", options: [] } }));
+    expect(left(run(emptied, change({ values: undefined })))).toBeUndefined();
+  });
+
   it.each<[string, Parameter, Parameter["operator"]]>([
     [
       "a number's choices from the data, and several",

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./ids.ts";
+import type { Query } from "./query.ts";
 import type { QueryColumn } from "./result.ts";
 import { baseTypeSchema, fieldDisplaySchema, semanticTypeSchema } from "./types.ts";
 
@@ -50,7 +51,7 @@ export type TemporalStorage = z.infer<typeof temporalStorageSchema>;
  * The properties of a table an administrator can change. Sync leaves a
  * changed one alone until the administrator puts it back.
  */
-export const TABLE_EDITS = ["displayName", "description", "visible"] as const;
+export const TABLE_EDITS = ["displayName", "description", "visible", "mainTime"] as const;
 export const tableEditSchema = z.enum(TABLE_EDITS);
 export type TableEdit = z.infer<typeof tableEditSchema>;
 
@@ -230,12 +231,39 @@ export const tableSchema = z.object({
   /** The columns the database keeps it sorted by, in order; empty when none. */
   sortKey: z.array(z.string()),
   /**
+   * The column whose time says when a row is from, by its name in the
+   * database: the time the engine partitions or sorts the table by, or the
+   * one an administrator chose. Null when neither gives one. A chosen
+   * column may have left the table since, so what reads it looks it up
+   * among the fields.
+   */
+  mainTime: z.string().nullable(),
+  /**
    * What an administrator changed, which sync leaves alone; the rest is what
    * sync found. Sent to administrators only.
    */
   edited: z.array(tableEditSchema).optional(),
 });
 export type Table = z.infer<typeof tableSchema>;
+
+/** The table an edit replaces: what an administrator may change of it, and what they changed. */
+export const tableStateSchema = tableSchema.pick({
+  id: true,
+  displayName: true,
+  description: true,
+  visible: true,
+  mainTime: true,
+  edited: true,
+});
+/** A snapshot for a table edit or the answer to a conflicting edit. */
+export type TableState = z.infer<typeof tableStateSchema>;
+
+/** Compare schema-ordered values including which properties sync owns. */
+export function sameTableState(left: TableState, right: TableState): boolean {
+  return (
+    JSON.stringify(tableStateSchema.parse(left)) === JSON.stringify(tableStateSchema.parse(right))
+  );
+}
 
 export const tableWithFieldsSchema = tableSchema.extend({ fields: z.array(fieldSchema) });
 export type TableWithFields = z.infer<typeof tableWithFieldsSchema>;
@@ -318,6 +346,10 @@ export const relationInfoSchema = z.object({
   sortKey: z.array(z.string()).optional(),
   /** A rough row count from the engine's statistics (`Table.rowEstimate`); absent or null where not known. */
   rowEstimate: z.number().nullable().optional(),
+  /** Whether it counts as large (`TableMetadata.large`); absent counts as no. */
+  large: z.boolean().optional(),
+  /** The column whose time says when a row is from (`Table.mainTime`); absent or null where there is none. */
+  mainTime: z.string().nullable().optional(),
 });
 export type RelationInfo = z.infer<typeof relationInfoSchema>;
 
@@ -358,6 +390,20 @@ export interface QuestionInfo {
    * wherever it is read, and a question that reads it is combined too.
    */
   combined?: boolean | undefined;
+  /**
+   * What it asks, where the caller holds it: its filters hold its columns to
+   * a period, which an automatic grouping of one in a question built on it
+   * fits its unit to. Nothing else reads it here. Absent where the caller
+   * does not hold it, and what it holds its columns to is not known.
+   */
+  query?: Query | undefined;
+  /**
+   * Whether `columns` were worked out for the question by itself, when it
+   * was read, and not in the question that reads it: a grouping it leaves
+   * to Novi may take another unit there, on another calendar or by a
+   * profile made since.
+   */
+  remembered?: boolean | undefined;
 }
 
 /** What the query library knows of another data source: its name, and its tables. */

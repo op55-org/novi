@@ -549,7 +549,12 @@ for (const engine of Object.keys(STORES)) {
               { rows: "k", pivot: "j" },
               { rowIndex: i, column: model.columnLayout[i + 1]?.id ?? "" },
             ),
-          ).toEqual({ kind: "row", values: { k: key, j: key, n: i + 1 }, column: "n" });
+          ).toEqual({
+            kind: "row",
+            values: { k: key, j: key, n: i + 1 },
+            column: "n",
+            every: true,
+          });
       } finally {
         model.dispose();
       }

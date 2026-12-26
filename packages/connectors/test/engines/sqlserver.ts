@@ -1,6 +1,6 @@
 import type { FormValue, SessionNeeds } from "@novi/core";
 import { runLabel, sqlserverDriver } from "../../src/index.ts";
-import { sharedCertificates } from "../support/certificates.ts";
+import { localCertificate } from "../support/certificates.ts";
 import type { ConformanceDescriptor, Engine, Lacking } from "../support/conformance.ts";
 import { contextFor } from "../support/languages.ts";
 import {
@@ -480,7 +480,7 @@ export const standInSettings = (port: number, extra: FormValue = {}) => ({
 });
 
 async function startStandIn(): Promise<Engine | Lacking> {
-  if ((await sharedCertificates()) === null) return { lacking: NO_CERTIFICATE };
+  if (localCertificate() === null) return { lacking: NO_CERTIFICATE };
   const standIn = await startSqlServer({
     tables: TABLES,
     answers: conformanceAnswers,

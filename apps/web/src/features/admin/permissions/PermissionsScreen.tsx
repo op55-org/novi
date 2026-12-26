@@ -1,5 +1,6 @@
 import "./permissions.css";
 import type { ReactNode } from "react";
+import type { ReadAgain } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import { Link, PageHeader } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
@@ -11,17 +12,20 @@ export type PermissionsView = "data" | "collections" | "access";
 export function PermissionsScreen({
   view,
   actions,
+  unread,
   children,
 }: {
   view: PermissionsView;
   actions?: ReactNode;
+  /** What the page shows could not be read again (`keptRead`). */
+  unread?: ReadAgain | undefined;
   children: ReactNode;
 }) {
   const title = t("Permissions");
   const name =
     view === "data" ? t("Data") : view === "collections" ? t("Collections") : t("One person");
   return (
-    <AdminScreen area="permissions" title={`${name} · ${title}`} crumbs={[title]}>
+    <AdminScreen area="permissions" title={`${name} · ${title}`} crumbs={[title]} unread={unread}>
       <PageHeader title={title} actions={actions} />
       <nav className="perm-views" aria-label={t("Permissions")}>
         <Link

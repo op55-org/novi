@@ -1,7 +1,7 @@
 import { type BaseType, type Binning, binEdges, HUGE_BINS } from "@novi/core";
+import { type Comparison, FLIPPED } from "@novi/query";
 import type {
   CallContext,
-  Comparison,
   Compiled,
   Dialect,
   FunctionWriter,
@@ -155,14 +155,6 @@ function storedEquality(value: Compiled, other: Compiled): Sql | undefined {
   return other.literal !== undefined ? text.equals?.(other.sql) : undefined;
 }
 
-const FLIPPED: Record<Comparison, Comparison> = {
-  "=": "=",
-  "<": ">",
-  "<=": ">=",
-  ">": "<",
-  ">=": "<=",
-};
-
 function comparison(operator: Comparison): FunctionWriter {
   return (context) => compareValues(context, operator);
 }
@@ -305,6 +297,32 @@ const inList: FunctionWriter = (context) => {
 export function roundLarge(value: Sql, places: number, between: Sql): Sql {
   if (places >= 0) return value;
   return sql`(CASE WHEN ABS(${value}) >= 1e27 THEN ${value} ELSE ${between} END)`;
+}
+
+/**
+ * `round` of a double, halves away from zero, as the decimal it shows: the
+ * double written as the shortest decimal that reads back as it, and rounded
+ * as that decimal. For an engine whose decimals have 38 digits, whose cast
+ * of a double to `VARCHAR` gives that shortest text, and whose cast of such
+ * text to a decimal rounds halves away from zero.
+ */
+export function roundShown(value: Sql, places: number): Sql {
+  // The decimal must hold every digit of the text, or the cast rounds it
+  // first and can carry it across the half (0.000000000049999999999 to
+  // 18 places is 0.000000000050000000). A double's text has at most 17
+  // significant digits: from 0.1 they end within 18 places; below, a
+  // number that rounds to more than zero starts within `places + 1`
+  // places and ends within 28, which 37 places hold.
+  const digits = raw(String(places));
+  const text = sql`CAST(${value} AS VARCHAR)`;
+  const half = raw(`5e${-places - 1}`);
+  // From 1e19 a double is a whole number (`roundLarge`).
+  const large = roundLarge(
+    value,
+    places,
+    sql`CAST(ROUND(CAST(${text} AS DECIMAL(38, 0)), ${digits}) AS DOUBLE)`,
+  );
+  return sql`(CASE WHEN ABS(${value}) < ${half} THEN CAST(0 AS DOUBLE) WHEN ABS(${value}) < 0.1 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 37)), ${digits}) AS DOUBLE) WHEN ABS(${value}) < 1e19 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 18)), ${digits}) AS DOUBLE) ELSE ${large} END)`;
 }
 
 /** The digits a `round` call rounds to: its constant second argument, or none. */
@@ -534,7 +552,7 @@ export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): S
     dialect.quotient === undefined
       ? dialect.divide({ sql: difference, type: "unknown" }, { sql: width, type: "unknown" })
       : sql`(CASE WHEN ABS(${difference}) >= ${param(binning.width * 2 ** -1000, "number")} THEN ${dialect.quotient(difference, width)} WHEN ${difference} < 0 THEN -0.5 WHEN ${difference} >= 0 THEN 0 END)`;
-  const guess = sql`FLOOR(${quotient})`;
+  const guess = dialect.floor?.(quotient) ?? sql`FLOOR(${quotient})`;
   const reached = (index: Sql) => sql`(CASE WHEN ${edge(index)} <= ${number} THEN 1 ELSE 0 END)`;
   const start = edge(sql`(${guess} - 1 + ${reached(guess)} + ${reached(sql`(${guess} + 1)`)})`);
   // A number this far from zero is its own bin's start (`HUGE_BINS`), and

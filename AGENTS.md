@@ -67,6 +67,7 @@ pnpm docs:reference:check # fail when those pages are out of date
 pnpm docs:pictures       # make the guide's pictures from the served app
 pnpm walkthroughs        # build, serve on an empty data directory, and walk every screen with --strict
 pnpm several-servers     # real server processes on one PostgreSQL: the limit, takeovers, a suspension, memory
+pnpm measure             # what each screen costs and how long it takes on a large installation, as one table
 pnpm vendor:herceg       # rebuild vendor/ from a Herceg checkout
 pnpm --filter @novi/query test    # one package's tests
 ```
@@ -190,7 +191,10 @@ These hold on every screen; each was a real defect found in review.
   stopped and one killed, a server suspended for 15 seconds, cache
   lifetime changes against replaced results, a synced source's sync
   taken over from a server suspended just before publishing, and from one
-  suspended after publishing, before reading the copy's tables, and a
+  suspended after publishing, before reading the copy's tables, copies
+  made on each server's own disk while one is suspended between passes and
+  suspended, within its job's lease and past it, or killed as it puts a
+  finished one in the shared folder, and a
   question over two data sources whose server is stopped while an input
   runs (another takes it over) and while it combines, a server with a
   1 GB heap answering sixteen wide results at once, a statement sent

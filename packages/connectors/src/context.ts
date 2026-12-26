@@ -1,6 +1,6 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, resolve, sep } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { type NativeSyntax, NoviError, type SessionNeeds } from "@novi/core";
 import {
   formatAddress,
@@ -9,6 +9,14 @@ import {
   refusedReason,
   unwrapAddress,
 } from "./addresses.ts";
+import {
+  liesIn,
+  liesInPartOf,
+  type Place,
+  pathInside,
+  placeOfFile,
+  placeOfFolder,
+} from "./folders.ts";
 import { addressAllowed, type HostRule, nameAllowed, parseRule } from "./host-rules.ts";
 import type { ConnectContext } from "./types.ts";
 
@@ -23,7 +31,11 @@ export interface ConnectContextOptions {
    * the addresses that are always refused.
    */
   allowedHosts?: readonly string[] | undefined;
-  /** Directories file sources may open files under (`NOVI_FILE_ROOTS`). None means no files. */
+  /**
+   * Directories file sources may open files under (`NOVI_FILE_ROOTS`), as
+   * their real paths spell them. None means no files. What is refused below
+   * is refused by every path that reaches it (`folders.ts`).
+   */
   fileRoots?: readonly string[] | undefined;
   /**
    * Directories never opened even under a root: Novi's own data directory.
@@ -31,6 +43,15 @@ export interface ConnectContextOptions {
    * files under it (the data directory's `files` folder).
    */
   deniedDirectories?: readonly string[] | undefined;
+  /**
+   * Directories never opened, whatever root names them or a folder inside
+   * them: where Novi keeps copies of other data sources and people's
+   * uploads, which a data source on a file there would read past their
+   * access rules.
+   */
+  privateDirectories?: readonly string[] | undefined;
+  /** The one folder that is opened though it lies inside one of those: the data directory's `files`. */
+  ownFiles?: string | undefined;
   /** The data source's zone for dates and times stored without one. `UTC` when absent. */
   sourceTimeZone?: string | undefined;
   /** What the engine's dialect needs on every connection or statement. None when absent. */
@@ -71,18 +92,6 @@ function parseAllowed(entry: string): HostRule {
   return rule;
 }
 
-const isInside = (path: string, directory: string): boolean =>
-  path === directory || path.startsWith(directory.endsWith(sep) ? directory : directory + sep);
-
-/** The real path of `path`, or its absolute path if it does not exist. */
-async function realOrResolved(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch {
-    return resolve(path);
-  }
-}
-
 /**
  * The `ConnectContext` every driver uses: the operator's host and file rules,
  * implemented once. The server makes one per data source, with that source's
@@ -95,7 +104,6 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
   const lookup: HostLookup =
     options.lookup ?? ((host) => dnsLookup(host, { all: true, verbatim: true }));
   const fileRoots = (options.fileRoots ?? []).filter((root) => root.trim() !== "");
-  const denied = options.deniedDirectories ?? [];
 
   async function resolveHost(
     host: string,
@@ -198,23 +206,59 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
           : `Novi looked for "${given}" on the server that runs it, and there is no file there. The file must be on that server, or mounted into its container, in one of these folders: ${fileRoots.join(", ")}.`,
       );
     }
-    const roots = await Promise.all(fileRoots.map(realOrResolved));
-    if (!roots.some((root) => isInside(real, root))) {
+    /** Refused where what decides cannot be read: a folder the file is in, or one that is kept back. */
+    const untold = () =>
+      new NoviError(
+        "forbidden",
+        `Novi cannot tell whether "${given}" is in a folder data sources may not read, so it does not open it. Check that Novi's server may read the folders it is in.`,
+      );
+    let file: Place;
+    let roots: Place[];
+    try {
+      file = await placeOfFile(real);
+      // A root that cannot be read opens nothing by itself, and takes nothing from the others.
+      roots = await Promise.all(
+        fileRoots.map((root) =>
+          placeOfFolder(root).catch(() => ({ path: resolve(root), folders: [] })),
+        ),
+      );
+    } catch {
+      throw untold();
+    }
+    if (!roots.some((root) => pathInside(real, root.path))) {
       throw new NoviError(
         "forbidden",
         `"${given}" is outside the folders this server may open files from: ${fileRoots.join(", ")}. Its operator lists more in NOVI_FILE_ROOTS.`,
       );
     }
-    // A root the operator placed inside a denied directory is the more
-    // specific rule, so files under that root may be opened.
-    const deniedReal = await Promise.all(denied.map(realOrResolved));
-    const refused = deniedReal.some(
-      (directory) =>
-        isInside(real, directory) &&
-        !roots.some(
-          (root) => root !== directory && isInside(root, directory) && isInside(real, root),
-        ),
-    );
+    /** Whether the file is in one of `opened` that lies further inside `directory`. */
+    const openedIn = (directory: Place, opened: readonly Place[]) =>
+      opened.some(
+        (each) => liesIn(each, directory) && !liesIn(directory, each) && liesIn(file, each),
+      );
+    /** Whether the file is one Novi keeps back. */
+    const keptBack = async () => {
+      // A root the operator placed inside a denied directory is the more
+      // specific rule, so files under that root may be opened. No root opens
+      // a private directory.
+      for (const path of options.deniedDirectories ?? []) {
+        const directory = await placeOfFolder(path);
+        if (liesIn(file, directory) && !openedIn(directory, roots)) return true;
+      }
+      const own = options.ownFiles === undefined ? [] : [await placeOfFolder(options.ownFiles)];
+      for (const path of options.privateDirectories ?? []) {
+        const directory = await placeOfFolder(path);
+        if (openedIn(directory, own)) continue;
+        if (liesIn(file, directory) || (await liesInPartOf(file, directory))) return true;
+      }
+      return false;
+    };
+    let refused: boolean;
+    try {
+      refused = await keptBack();
+    } catch {
+      throw untold();
+    }
     if (refused) {
       throw new NoviError(
         "forbidden",

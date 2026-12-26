@@ -14,6 +14,8 @@ import {
   controlParameter,
   filterTargets,
   listsTargets,
+  outsideColumns,
+  type ParameterSource,
   parameterComparisons,
   parameterFilter,
   parameterValuesFor,
@@ -52,9 +54,9 @@ it("identifies both occurrences of an absolute range boundary in a repeated hour
       { type: "absolute", from, to: null },
       "America/New_York",
     );
-  expect(words("2026-11-01T05:30:00Z")).toContain("GMT-04:00");
-  expect(words("2026-11-01T06:30:00Z")).toContain("GMT-05:00");
-  expect(words("2026-11-01T07:30:00Z")).not.toContain("GMT");
+  expect(words("2026-11-01T05:30:00Z")).toContain("(UTC−4)");
+  expect(words("2026-11-01T06:30:00Z")).toContain("(UTC−5)");
+  expect(words("2026-11-01T07:30:00Z")).not.toContain("UTC");
 });
 
 it("only reads target choices for comparisons with a list", () => {
@@ -455,6 +457,53 @@ describe("comparisons a kind of filter does not make", () => {
     const listed = parameter({ type: "number", values: { source: "list", options } });
     expect(parameterValuesFor(listed).options).toEqual([{ value: "1.0" }]);
     expect(parameterValuesFor(parameter({ type: "number" })).options).toBeUndefined();
+  });
+});
+
+describe("where a filter's choices come from", () => {
+  it.each<[Parameter["type"], Parameter["operator"], ParameterSource[]]>([
+    ["text", undefined, ["targets", "list", "typed"]],
+    // Part of a text is typed, never one of the columns' values.
+    ["text", "contains", ["list", "typed"]],
+    ["number", "equals", ["targets", "list", "typed"]],
+    // One or two numbers are typed: a list of the column's would not be shown.
+    ["number", "between", ["list", "typed"]],
+    ["number", "greater-than", ["list", "typed"]],
+    ["boolean", undefined, ["list", "typed"]],
+    ["date", undefined, ["list", "typed"]],
+    ["date-range", undefined, ["list", "typed"]],
+  ])("a %s filter with %s may take them from %j", (type, operator, sources) => {
+    const input = parameterValuesFor(parameter({ type, operator }));
+    expect(input.sources).toEqual(sources);
+    expect(input.from).toBe("typed");
+  });
+  it("is what a person types where the columns' values would not be listed", () => {
+    const values = { source: "targets" as const };
+    expect(parameterValuesFor(parameter({ type: "number", values })).from).toBe("targets");
+    const between = parameter({ type: "number", operator: "between", values });
+    expect(parameterValuesFor(between).from).toBe("typed");
+    const several = parameter({ type: "date", multiple: true, values });
+    expect(parameterValuesFor(several).sources).not.toContain("targets");
+  });
+  it("keeps a choice as it was typed: a number only where nothing of it is lost", () => {
+    const number = parameterValuesFor(parameter({ type: "number" }));
+    expect(number.asTyped("12")).toBe(12);
+    expect(number.asTyped("-0.5")).toBe(-0.5);
+    for (const text of ["9007199254740993", "1.50", "1.", "-0", "1e3", " 7", "abc"]) {
+      expect(number.asTyped(text)).toBe(text);
+    }
+    expect(parameterValuesFor(parameter({ type: "text" })).asTyped(" 12 ")).toBe(" 12 ");
+  });
+  it("knows a value its columns do not hold, for a filter that compares whole values", () => {
+    const held = [{ value: "Paid" }, { value: "Open" }];
+    const status = parameter({ type: "text", multiple: true, values: { source: "targets" } });
+    expect(outsideColumns(status, ["Paid", "Open"], held)).toBe(false);
+    expect(outsideColumns(status, ["Paid", "Lost"], held)).toBe(true);
+    expect(outsideColumns(status, undefined, held)).toBe(false);
+    expect(outsideColumns({ ...status, operator: "contains" }, ["ai"], held)).toBe(false);
+    expect(outsideColumns({ ...status, values: undefined }, ["Lost"], held)).toBe(false);
+    const amount = parameter({ type: "number", values: { source: "targets" } });
+    expect(outsideColumns(amount, "1.00", [{ value: 1 }])).toBe(false);
   });
 });
 

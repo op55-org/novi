@@ -47,13 +47,11 @@ describe("building a question by clicking words", () => {
     await user.click(within(popover).getByRole("option", { name: "Total" }));
     await screen.findByRole("button", { name: "Measure: Sum of Total" });
 
-    // Group by a time: the column, then its unit, the one that fits the data offered first.
+    // Group by a time: the column, then its unit.
     await user.click(screen.getByRole("button", { name: "Add a grouping" }));
     popover = await editor("Group by");
     await user.click(within(popover).getByRole("option", { name: /^Created at/ }));
-    const month = within(popover).getByRole("option", { name: /^Month/ });
-    expect(month.textContent).toContain("Suggested");
-    await user.click(month);
+    await user.click(within(popover).getByRole("option", { name: "Month" }));
     await screen.findByRole("button", { name: "Grouping: Created at: Month" });
 
     // Filter by a column with few values: a checklist of its values, from the values route.
@@ -248,6 +246,19 @@ describe("filter editors, by type", () => {
     await user.click(buttons[buttons.length - 1] as HTMLElement);
     await screen.findByRole("button", { name: "Filter: Created at is in the previous 6 months" });
     expect(words(view.query())).toBe("Orders where Created at is in the previous 6 months");
+  });
+
+  it("dates: no part of what is not a whole number of units", async () => {
+    const view = renderSentence();
+    const { user, popover } = await filterOn("Created at");
+    const amount = within(popover).getByRole("spinbutton", { name: "How many" });
+    await user.clear(amount);
+    await user.type(amount, "6.5{Enter}");
+    expect(within(popover).getByRole("alert").textContent).toBe("Type a whole number, like 1000.");
+    const buttons = within(popover).getAllByRole("button", { name: "Add filter" });
+    await user.click(buttons[buttons.length - 1] as HTMLElement);
+    expect(words(view.query())).toBe("Orders");
+    expect((amount as HTMLInputElement).value).toBe("6.5");
   });
 
   it("true or false: two choices", async () => {

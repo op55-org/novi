@@ -161,7 +161,7 @@ export function usePersonActions(
           onOpenChange={close}
           title={t("Deactivate {name}?", { name: person.name })}
           description={t(
-            "They can no longer sign in, and are signed out everywhere. What they made stays, and they can be reactivated.",
+            "They can no longer sign in, and are signed out everywhere. What they made stays, but their public links and subscriptions stop until they are reactivated, and their tokens for agents and any unused invitation or password link end for good.",
           )}
           confirmLabel={t("Deactivate")}
           tone="danger"

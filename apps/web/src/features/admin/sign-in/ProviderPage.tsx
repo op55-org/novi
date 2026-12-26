@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { useState } from "react";
-import { call } from "../../../api/index.ts";
+import { allUnread, call, keptRead } from "../../../api/index.ts";
 import { useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -30,7 +30,7 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { groupsQuery, isForbidden, isNotFound } from "../people/data.ts";
+import { groupsQuery } from "../people/data.ts";
 import {
   invalidateSignIn,
   providerImpactQuery,
@@ -51,6 +51,9 @@ export function ProviderPage() {
   const provider = useQuery(providerQuery(id));
   const kinds = useQuery(providerKindsQuery());
   const groups = useQuery(groupsQuery());
+  const kept = keptRead(provider);
+  const keptKinds = keptRead(kinds);
+  const keptGroups = keptRead(groups);
   const title = provider.data?.name ?? t("Provider");
   const crumbs = [
     <Link key="sign-in" to="/admin/sign-in" quiet>
@@ -59,7 +62,10 @@ export function ProviderPage() {
     title,
   ];
 
-  if (provider.isPending || (provider.data && (kinds.isPending || groups.isPending))) {
+  if (
+    kept.state === "pending" ||
+    (kept.state === "shown" && (keptKinds.state === "pending" || keptGroups.state === "pending"))
+  ) {
     return (
       <AdminScreen area="sign-in" title={title} crumbs={crumbs}>
         <Loading label={t("Loading the provider")}>
@@ -70,16 +76,12 @@ export function ProviderPage() {
       </AdminScreen>
     );
   }
-  // A read that fails once the provider is shown leaves it shown, with what is typed in its form.
-  const lost =
-    provider.isError &&
-    (provider.data === undefined || isForbidden(provider.error) || isNotFound(provider.error));
-  if (lost || provider.data === undefined) {
+  if (kept.state === "lost") {
     return (
       <AdminScreen area="sign-in" title={title} crumbs={crumbs}>
-        {isForbidden(provider.error) ? (
+        {kept.why === "forbidden" ? (
           <EmptyState title={t("You don't have access to sign-in")} headingLevel={1} />
-        ) : isNotFound(provider.error) ? (
+        ) : kept.why === "not-found" ? (
           <EmptyState
             title={t("This provider does not exist")}
             description={t("It may have been deleted, or the link is mistyped.")}
@@ -93,9 +95,9 @@ export function ProviderPage() {
         ) : (
           <ErrorState
             title={t("Novi could not load this provider")}
-            error={provider.error}
-            onRetry={() => void provider.refetch()}
-            retrying={provider.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
             headingLevel={1}
           />
         )}
@@ -103,10 +105,15 @@ export function ProviderPage() {
     );
   }
 
-  const detail = provider.data;
+  const detail = kept.data;
   const kind = kinds.data?.kinds.find((candidate) => candidate.type === detail.type);
   return (
-    <AdminScreen area="sign-in" title={title} crumbs={crumbs}>
+    <AdminScreen
+      area="sign-in"
+      title={title}
+      crumbs={crumbs}
+      unread={allUnread(kept.unread, keptKinds.unread, keptGroups.unread)}
+    >
       <ProviderHeader provider={detail} />
       {kind && groups.data ? (
         <ProviderForm

@@ -85,7 +85,7 @@
   |click=role=button[name="Add filter"]|expect=role=button[name=/^Filter: Name is PRIVATE-ANA-PLAN/]
   |wait=600|shot=private-draft
   |click-if-visible=role=button[name="Open menu"]
-  |click=role=link[name="Home"]|expect=role=heading[name=/^Hello, Ada/]
+  |click=role=link[name="Home"]|expect=role=heading[name=/^Hello, Ada/]|expect-focus=css=main
   |click-if-visible=role=button[name="Open menu"]
   |click=role=button[name=/^Account menu for/]|click=role=menuitem[name="Sign out"]
   |expect=role=heading[name=/^Sign in to/]

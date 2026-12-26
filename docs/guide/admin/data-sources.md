@@ -66,6 +66,7 @@ The page of a source says where its sync stands:
 | It says | It means |
 | --- | --- |
 | **Waiting for its first sync** | Its tables appear when that ends. |
+| **Waiting to sync** | It begins as soon as a server is free, or when the one that holds a sync half made goes on with it. |
 | **Syncing** | It is reading. The tables you had stay usable. |
 | "Synced", with when | The list is as fresh as that. New tables and columns appear at the next one. |
 | **Sync failed** | Why, and when the last one worked. Check the settings, choose **Test connection**, then **Sync now**. |

@@ -9,6 +9,7 @@ import {
   isNoviError,
   listedRows,
   type RouteInput,
+  STATEMENT_LIMIT_RANGE,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
@@ -33,6 +34,7 @@ import {
   Field,
   Form,
   formValueToSubmit,
+  holdsUnreadNumber,
   initialFormValue,
   Notice,
   RadioGroup,
@@ -46,13 +48,22 @@ import {
 import { type AskForChoices, ListedChoices } from "../../../ui/ListedChoices.tsx";
 import { choicesFor } from "../choices.ts";
 import { enginesQuery, invalidateDatasources } from "./data.ts";
-import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } from "./words.ts";
+import {
+  accessChoices,
+  type InitialAccess,
+  resultLifetimeChoice,
+  resultLifetimeChoices,
+  resultLifetimeOf,
+  syncIntervalChoices,
+  timeZones,
+} from "./words.ts";
 
 /**
  * Adding or changing a data source: its name, the engine's own connection
  * form (rendered from the driver's `FormSpec`, never written per engine),
  * who may use it (when adding), and, under the form's one "Advanced
- * options", sampling, its time zone, and how often it syncs.
+ * options", sampling, its time zone, how often it syncs, how long its
+ * results are kept, and how many queries it runs at once.
  *
  * Saving a connection that changed tests it first. A test that fails
  * because the database could not be reached offers to save anyway, which
@@ -60,12 +71,11 @@ import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } fro
  *
  * What it holds to:
  * - The draft and the read it was started from move together. With
- *   changes, a newer read changes neither: saving names the connection's
- *   revision the draft started from, so the server refuses a change based
- *   on an older one; the other properties carry no revision, so they are
- *   read again just before saving and compared. Either way the person sees
- *   what the other person changed and takes theirs or keeps theirs under
- *   their own. Without changes, a newer read is taken.
+ *   changes, a newer read changes neither: saving names the revision the
+ *   draft started from (the connection's, the other properties', or both),
+ *   so the server refuses a change based on an older one. The person then
+ *   sees what the other person changed and takes theirs or keeps theirs
+ *   under their own. Without changes, a newer read is taken.
  * - Connect (or Save) takes one snapshot of the form; the test and the save
  *   act on it. A change to the form before the save is sent ends that
  *   attempt: the form is untested again and nothing is saved.
@@ -98,6 +108,10 @@ interface Draft {
   syncIntervalMinutes: number;
   /** A synced source's largest copy, in gigabytes, as typed; empty for the default. */
   copyLimitGb: string;
+  /** How many queries it runs at once, as typed; empty for its engine's default. */
+  statementLimit: string;
+  /** Seconds its results are kept; null when they are not. */
+  cacheTtlSeconds: number | null;
   /** The schemas to read, each name exactly as it is; none for all of them. */
   schemas: string[];
   /** A schema's name typed and not entered yet; it counts as one. */
@@ -113,23 +127,48 @@ function schemasOf(draft: Pick<Draft, "schemas" | "schemaTyping">): string[] | n
   return names.length === 0 ? null : names;
 }
 
+/** The whole numbers a draft holds as they were typed; empty is the default. */
+const NUMBERS = {
+  copyLimitGb: {
+    range: COPY_LIMIT_GB_RANGE,
+    problem: (min: string, max: string) =>
+      t("Enter a whole number of gigabytes from {min} to {max}.", { min, max }),
+  },
+  statementLimit: {
+    range: STATEMENT_LIMIT_RANGE,
+    problem: (min: string, max: string) =>
+      t("Enter a whole number from {min} to {max}.", { min, max }),
+  },
+} as const;
+type NumberKey = keyof typeof NUMBERS;
+const NUMBER_KEYS = Object.keys(NUMBERS) as NumberKey[];
+
 /**
- * The largest copy a draft names: a whole number of gigabytes in range,
- * null for the default, or the words saying what is wrong with it.
+ * A number a draft names: a whole one in its range, null for the default,
+ * or the words saying what is wrong with it.
  */
-function copyLimitOf(draft: Pick<Draft, "copyLimitGb">): number | null | { problem: string } {
-  const text = draft.copyLimitGb.trim();
+function numberOf(
+  key: NumberKey,
+  draft: Pick<Draft, NumberKey>,
+): number | null | { problem: string } {
+  const text = draft[key].trim();
   if (text === "") return null;
+  const { range, problem } = NUMBERS[key];
   const value = /^\d{1,6}$/.test(text) ? Number(text) : Number.NaN;
-  if (!(value >= COPY_LIMIT_GB_RANGE.min && value <= COPY_LIMIT_GB_RANGE.max)) {
-    return {
-      problem: t("Enter a whole number of gigabytes from {min} to {max}.", {
-        min: COPY_LIMIT_GB_RANGE.min,
-        max: COPY_LIMIT_GB_RANGE.max.toLocaleString(),
-      }),
-    };
+  if (value >= range.min && value <= range.max) return value;
+  // In digits, as the field takes them: "1,000" is refused.
+  return { problem: problem(String(range.min), String(range.max)) };
+}
+
+/** What is wrong with the numbers a draft holds as typed, by property. */
+function numberProblems(engine: Engine, draft: Draft): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of NUMBER_KEYS) {
+    if (key === "copyLimitGb" && !engine.synced) continue;
+    const value = numberOf(key, draft);
+    if (value !== null && typeof value !== "number") out[key] = value.problem;
   }
-  return value;
+  return out;
 }
 
 /** The draft and the read it was started from (none when adding). */
@@ -150,6 +189,8 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     timeZone: saved?.timeZone ?? null,
     syncIntervalMinutes: saved?.syncIntervalMinutes ?? engine.synced?.defaultIntervalMinutes ?? 60,
     copyLimitGb: saved?.copyLimitGb == null ? "" : String(saved.copyLimitGb),
+    statementLimit: saved?.statementLimit == null ? "" : String(saved.statementLimit),
+    cacheTtlSeconds: saved?.cacheTtlSeconds ?? null,
     schemas: saved?.schemas ?? [],
     schemaTyping: "",
   };
@@ -171,11 +212,19 @@ function changesOf(engine: Engine, base: DatasourceDetail, draft: Draft): Update
     out.syncIntervalMinutes = draft.syncIntervalMinutes;
   }
   if (draft.profiling !== base.profiling) out.profiling = draft.profiling;
-  const limit = engine.synced ? copyLimitOf(draft) : null;
+  const limit = engine.synced ? numberOf("copyLimitGb", draft) : null;
   // Empty is the default: sent as null only where another number was set.
   if (engine.synced && (limit === null || typeof limit === "number")) {
     if ((limit ?? DEFAULT_COPY_LIMIT_GB) !== base.copyLimitGb) out.copyLimitGb = limit;
   }
+  const statements = numberOf("statementLimit", draft);
+  if (
+    (statements === null || typeof statements === "number") &&
+    statements !== base.statementLimit
+  ) {
+    out.statementLimit = statements;
+  }
+  if (draft.cacheTtlSeconds !== base.cacheTtlSeconds) out.cacheTtlSeconds = draft.cacheTtlSeconds;
   const schemas = schemasOf(draft);
   if (engine.capabilities.schemas && !same(schemas, base.schemas)) out.schemas = schemas;
   const settings = formValueToSubmit(engine.form, draft.settings);
@@ -223,6 +272,8 @@ function rebaseDraft(from: Draft, mine: Draft, to: Draft): Draft {
     timeZone: pick("timeZone"),
     syncIntervalMinutes: pick("syncIntervalMinutes"),
     copyLimitGb: pick("copyLimitGb"),
+    statementLimit: pick("statementLimit"),
+    cacheTtlSeconds: pick("cacheTtlSeconds"),
     schemas: pick("schemas"),
     schemaTyping: mine.schemaTyping,
   };
@@ -282,6 +333,8 @@ function changedBetween(
   }
   if (before.profiling !== after.profiling) labels.push(t("Sample tables after each sync"));
   if (before.copyLimitGb !== after.copyLimitGb) labels.push(t("Largest copy (GB)"));
+  if (before.cacheTtlSeconds !== after.cacheTtlSeconds) labels.push(t("Keep results"));
+  if (before.statementLimit !== after.statementLimit) labels.push(t("Queries at once"));
   if (!same(before.schemas, after.schemas)) labels.push(t("Schemas"));
   return labels;
 }
@@ -307,6 +360,8 @@ const ADVANCED_FIELDS = [
   "timeZone",
   "syncIntervalMinutes",
   "copyLimitGb",
+  "cacheTtlSeconds",
+  "statementLimit",
   "schemas",
 ] as const;
 
@@ -386,14 +441,15 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     [engine, base, draft.settings],
   );
   const changes = base ? changesOf(engine, base, draft) : null;
-  // A largest copy typed that cannot be sent is a change too: it is kept, and saving says why not.
-  const limitTyped =
+  const problems = numberProblems(engine, draft);
+  // A number typed that cannot be sent is a change too: it is kept, and saving says why not.
+  const numberTyped =
     base !== undefined &&
-    typeof copyLimitOf(draft) === "object" &&
-    copyLimitOf(draft) !== null &&
-    draft.copyLimitGb !== startDraft(engine, base).copyLimitGb;
+    NUMBER_KEYS.some(
+      (key) => problems[key] !== undefined && draft[key] !== startDraft(engine, base)[key],
+    );
   const dirty = changes
-    ? Object.keys(changes).length > 0 || limitTyped
+    ? Object.keys(changes).length > 0 || numberTyped
     : !same(draft, startDraft(engine, undefined));
 
   // Without changes, a newer read of the source is taken; with changes, the
@@ -407,11 +463,9 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const settingErrors = { ...server.settings, ...clientSettingErrors };
   const nameError =
     tried && draft.name.trim() === "" ? t("Give the data source a name.") : server.fields.name;
-  const typedLimit = engine.synced ? copyLimitOf(draft) : null;
-  const fieldErrors: Record<string, string> =
-    tried && typedLimit !== null && typeof typedLimit !== "number"
-      ? { ...server.fields, copyLimitGb: typedLimit.problem }
-      : server.fields;
+  const fieldErrors: Record<string, string> = tried
+    ? { ...server.fields, ...problems }
+    : server.fields;
 
   /**
    * A change to the form ends a save that was not sent yet, since what it
@@ -485,10 +539,10 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   /** Checks what is typed, marking what is missing; focuses the first problem. */
   const ready = (): boolean => {
     setTried(true);
-    const limit = engine.synced ? copyLimitOf(draft) : null;
     const missing =
       draft.name.trim() === "" ||
-      (limit !== null && typeof limit !== "number") ||
+      Object.keys(problems).length > 0 ||
+      holdsUnreadNumber(formRef.current) ||
       Object.keys(validateForm(engine.form, draft.settings, secrets)).length > 0;
     if (missing) {
       // After React draws the marks, take the person to the first one.
@@ -534,6 +588,8 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     const from = snapshot.base;
     const sentChanges = from ? changesOf(engine, from, snapshot.draft) : null;
     const settings = formValueToSubmit(engine.form, snapshot.draft.settings);
+    const copyLimit = engine.synced ? numberOf("copyLimitGb", snapshot.draft) : null;
+    const statements = numberOf("statementLimit", snapshot.draft);
     const testFirst = !anyway && (from === undefined || sentChanges?.settings !== undefined);
     setSaveError(null);
     if (testFirst && !(await runTest(attempt, settings, true))) return finish();
@@ -561,9 +617,11 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
                 settings,
                 timeZone: snapshot.draft.timeZone,
                 syncIntervalMinutes: snapshot.draft.syncIntervalMinutes,
-                ...(engine.synced && typeof copyLimitOf(snapshot.draft) === "number"
-                  ? { copyLimitGb: copyLimitOf(snapshot.draft) as number }
-                  : {}),
+                ...(typeof copyLimit === "number" ? { copyLimitGb: copyLimit } : {}),
+                ...(typeof statements === "number" ? { statementLimit: statements } : {}),
+                ...(snapshot.draft.cacheTtlSeconds === null
+                  ? {}
+                  : { cacheTtlSeconds: snapshot.draft.cacheTtlSeconds }),
                 profiling: snapshot.draft.profiling,
                 access: snapshot.draft.access,
                 // Every schema unless some are chosen.
@@ -762,7 +820,8 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
 
 /**
  * What most people never change: sampling, the time zone, how often to
- * sync, and, where the engine has schemas, which ones to read.
+ * sync, how long results are kept, how many queries run at once, and,
+ * where the engine has schemas, which ones to read.
  */
 function AdvancedSettings({
   choices,
@@ -785,10 +844,19 @@ function AdvancedSettings({
   );
   const zones = useMemo(
     () => [
-      { value: "", label: t("UTC (the default)") },
-      ...timeZones()
-        .filter((zone) => zone !== "UTC")
-        .map((zone) => ({ value: zone, label: zone.replaceAll("_", " "), keywords: zone })),
+      {
+        // Not UTC chosen, which would count this source's reports in UTC too.
+        value: "",
+        label: t("Not set"),
+        description: t(
+          "Times without a zone are read as UTC, and reports use the site's time zone.",
+        ),
+      },
+      ...timeZones().map((zone) => ({
+        value: zone,
+        label: zone.replaceAll("_", " "),
+        keywords: zone,
+      })),
     ],
     [],
   );
@@ -835,6 +903,22 @@ function AdvancedSettings({
           />
         </Field>
       ) : null}
+      <Field label={t("Keep results")} error={errors.cacheTtlSeconds}>
+        <Select
+          value={resultLifetimeChoice(draft.cacheTtlSeconds)}
+          onValueChange={(choice) => change({ cacheTtlSeconds: resultLifetimeOf(choice) })}
+          options={resultLifetimeChoices(draft.cacheTtlSeconds)}
+        />
+      </Field>
+      <Field label={t("Queries at once")} error={errors.statementLimit}>
+        <TextField
+          value={draft.statementLimit}
+          onChange={(event) => change({ statementLimit: event.target.value })}
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder={String(engine.defaultStatementLimit)}
+        />
+      </Field>
       {engine.schemaChoices ? (
         <Field label={t("Schemas")} error={errors.schemas}>
           <ListedChoices

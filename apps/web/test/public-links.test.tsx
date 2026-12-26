@@ -133,6 +133,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     allowed,
     multiple: false,
     required: false,
+    repairs: undefined as PublicPreview["repairs"],
     variables: ["Region"],
   };
   const reviewInputs = [
@@ -199,6 +200,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
             questions: preview.contents.questions.map((q) => ({ ...q, outputs: state.outputs })),
           },
           omitted: state.omitted,
+          repairs: state.repairs,
           tables: state.tables,
           changes: state.changes,
           reviewValues: values,
@@ -677,6 +679,23 @@ describe("public links in Share", () => {
         .map((item) => item.textContent),
     ).toEqual(["Held", "Sent"]);
   });
+  it("says what lets a card left out be shared, and nothing where none is known", async () => {
+    const { state } = await share();
+    const user = userEvent.setup();
+    const repair = "Give the bins of “Amounts” a width before you share it.";
+    const left = "Left out because they can’t be shared";
+    state.omitted = [{ text: "Amounts" }];
+    state.repairs = [repair];
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText(repair);
+    expect(screen.getByText(left)).toBeTruthy();
+    await user.keyboard("{Escape}");
+    state.repairs = undefined;
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText(left);
+    expect(screen.queryByText(repair)).toBeNull();
+  });
+
   it("names every value used to review a multiple SQL variable", async () => {
     const { state, wire } = await share();
     const user = userEvent.setup();
@@ -941,6 +960,29 @@ describe("public links in Share", () => {
       linkId: example.id,
     });
   });
+  it("keeps the links listed when they cannot be read again, and reads them on Retry", async () => {
+    const { wire } = await share(true, { ...example });
+    await screen.findByText(/Website/);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText(/Website/)).toBeNull());
+
+    const recover = wire.failWhile("GET", /public-links$/, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    click("Share");
+    const said = await screen.findByText("Novi could not read these links again.");
+    expect(screen.getByText(/Website/)).toBeTruthy();
+    // The dialog says it for itself: the page's own line would be behind it.
+    expect(screen.queryByText("Novi could not read this page again.")).toBeNull();
+
+    recover();
+    fireEvent.click(within(said.parentElement as HTMLElement).getByRole("button"));
+    await waitFor(() =>
+      expect(screen.queryByText("Novi could not read these links again.")).toBeNull(),
+    );
+    expect(screen.getByText(/Website/)).toBeTruthy();
+  });
+
   it("does not list or offer links without permission", async () => {
     const { wire } = await share(false);
     expect(wire.calls.map((c) => c.path)).toEqual([manage.allowed.path]);
@@ -1352,6 +1394,25 @@ describe("a visitor", () => {
       expect(init?.redirect).toBe("error");
     }
   });
+  it("is asked for what a card needs of its filters, and shown no other reason", async () => {
+    const wire = visitor();
+    const refusal = (code: string, message: string) =>
+      wire.interrupt("POST", /run$/, () => ok({ type: "error", error: { code, message } }));
+    const asks = "Choose where the range starts and where it ends.";
+    refusal("invalid-query", asks);
+    render(<PublicView token={token} />);
+    await screen.findByText(asks);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    refusal("unavailable", "relation orders does not exist");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Total/ }));
+    await user.type(screen.getByRole("textbox", { name: "Total" }), "5");
+    await user.click(button("Apply"));
+    await screen.findByText("This question cannot be shown.");
+    expect(screen.queryByText(/relation orders/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
   it("keeps compatible choices on a card conflict and reloads only once until asked", async () => {
     const state = { page };
     const wire = visitor(state);
@@ -1410,7 +1471,7 @@ describe("a visitor", () => {
     await waitFor(() => expect(cards.count()).toBe(1));
     cards.end();
     expect(screen.queryByRole("button", { name: /^Total/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: /^Region/ }));
+    // The filter that was opened is still open, on the new copy's values.
     await screen.findByText("North");
     expect(wire.callsTo("POST", /values$/).at(-1)?.body).toMatchObject({
       publicationId: state.page.publicationId,

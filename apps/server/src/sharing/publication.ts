@@ -8,14 +8,19 @@ import {
   neededTags,
   type Parameter,
   type ParameterTarget,
+  type ParameterValue,
+  type ParameterValues,
   type Publication,
   type PublicLink,
   type PublicPreview,
+  parameterOperator,
   publicationSchema,
   type QueryColumn,
   tagParameter,
 } from "@novi/core";
 import {
+  applyParameters,
+  asksForBins,
   choiceLabels,
   columnHint,
   columnWords,
@@ -30,6 +35,7 @@ import {
   listsTargets,
   outputColumns,
   outsideList,
+  type ParameterWiring,
   queryWords,
   sameExpr,
   templateTags,
@@ -45,14 +51,16 @@ import { dashboardSnapshot, questionSnapshot } from "../content/revisions.ts";
 import { plainForm, type StoredColumns } from "../db/result-columns.ts";
 import { queryLanguage } from "../engines.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { sourceOptions } from "../pipeline/combine.ts";
 import { availableColumns } from "../pipeline/native-names.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
-import { graphTable, type SourceGraph } from "../pipeline/sources.ts";
+import { graphTable, resolveSources, type SourceGraph } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
 import { publishedFields } from "./fields.ts";
 import { type NativeOutputs, requestOutputs } from "./outputs.ts";
+import { ReviewedScope } from "./scope.ts";
 import { publishedLayout } from "./visit.ts";
 
 type Candidate = Extract<Publication, { version: 2 }>;
@@ -391,6 +399,18 @@ export function reviewQueries(
   return { changes, queries, contents, omitted: left };
 }
 
+/**
+ * What a visitor first meets a filter set to: its default, which may be one
+ * end of a range alone. One with none is asked for before anything is drawn,
+ * so it stands for the least a number says: a range where it takes a range.
+ */
+const firstValue = (parameter: Parameter): ParameterValue => {
+  const { default: first = null } = parameter;
+  if (hasValue(first)) return first;
+  if (parameter.type !== "number") return null;
+  return parameterOperator(parameter) === "between" ? [0, 1] : 0;
+};
+
 /** A refused query or copy can be left out. Operational failures must surface. */
 export function cannotPublish(error: unknown) {
   return (
@@ -418,6 +438,7 @@ export async function publication(
   const { name, revision } = await publishable(services.db, subject, target);
   const checker = accessFor(services, subject);
   const scope = scopeFor(services, checker);
+  const settings = await scope.settings();
   const board =
     target.kind === "dashboard" ? await dashboardSnapshot(services.db, target.id) : null;
   if (board?.version === 1)
@@ -434,6 +455,8 @@ export async function publication(
   const tables = new Map<string, { datasourceId: string; name: string }>();
   const nativeSources = new Map<string, string>();
   const omitted: string[] = [];
+  /** What would let a card left out be shared, where its publisher can do it here. */
+  const repairs = new Set<string>();
   const cards: CardInput[] = [];
   const wires = new Map<string, WireReview>();
   const leftOut = new Map<string, string>();
@@ -509,7 +532,7 @@ export async function publication(
       // PublishedScope needs the remembered columns for questions built on SQL.
       // The saved question's placement is checked live and never published.
       snapshot: { ...questionSnapshot(q), collectionId: null, dashboardId: null },
-      sentence: querySentence(services, graph, q.query, resolved),
+      sentence: querySentence(services, graph, q.query, resolved, settings),
     });
   };
   const inspect = (graph: SourceGraph) => {
@@ -562,6 +585,53 @@ export async function publication(
       }
     }
   const authorized = new Map<string, SourceGraph>();
+  const visitors = new ReviewedScope(scope);
+  /**
+   * What to do before a question's bins can be shared, in words; null where
+   * a visitor has a width for each of them, in a filter or a formula too,
+   * as the page opens and whichever filters they clear. They are given no
+   * table's range, and may clear a filter that is not required.
+   */
+  const unsized = async (
+    { id, query }: QuestionRow,
+    label: string,
+    graph: SourceGraph,
+    wiring: ParameterWiring[],
+  ) => {
+    const asked = [query, ...[...graph.questions.values()].map(({ row }) => row.query)];
+    if (!asked.some(asksForBins)) return null;
+    /** The bins with no width where only the filters `on` hold: whether each is a grouping shown. */
+    const without = async (on: (parameter: Parameter) => boolean) => {
+      const values: ParameterValues = {};
+      for (const { parameter } of wiring)
+        values[parameter.id] = on(parameter) ? firstValue(parameter) : null;
+      const bound = applyParameters(query, wiring, values).query;
+      const { root, questions: read } = await resolveSources(visitors, bound, {
+        rootQuestionId: id,
+        rootScope: "all",
+        resolve: ({ engine }) => sourceOptions(services, services.engines.get(engine)?.dialect),
+      });
+      const last = root.resolved ? root.resolved.stages.length - 1 : 0;
+      const grouping = (path: string) =>
+        path.startsWith(`stages[${last}].breakouts[`) && path.endsWith("].expr.options");
+      return [root, ...read.values()].flatMap((node) =>
+        (node.resolved?.diagnostics ?? [])
+          .filter(({ code }) => code === "unknown-range")
+          .map(({ path }) => node === root && grouping(path)),
+      );
+    };
+    const found = await without(({ required }) => required === true);
+    if (found.length === 0) return null;
+    const give = `Give the bins of “${label}” a width`;
+    if (!found.every((shown) => shown)) return `${give} before you share it.`;
+    const optional = wiring.map(({ parameter }) => parameter).filter((p) => !p.required);
+    for (const { id: only, name: filter } of optional) {
+      const left = await without((p) => p.required === true || p.id === only);
+      if (left.length === 0)
+        return `${give}, or make the filter “${filter}” required, before you share it.`;
+    }
+    return `${give}, or filter them to a range, before you share it.`;
+  };
   const include = async (id: string, card?: Extract<CardInput, { kind: "question" }>) => {
     let label = card ? card.overrides?.title : name;
     try {
@@ -584,6 +654,11 @@ export async function publication(
           target: wire.target,
           graph: await authorizeWire(services, checker, q.query, parameter, wire.target),
         });
+      }
+      const repair = await unsized(q, label, graph, wired);
+      if (repair !== null) {
+        if (card) repairs.add(repair);
+        throw new NoviError("invalid-query", repair, { details: { questionId: q.id } });
       }
       remember(q, graph, graph.root.resolved);
       inspect(graph);
@@ -670,6 +745,7 @@ export async function publication(
     name,
     revision,
     cards: board ? cards.length : 1,
+    ...(repairs.size > 0 ? { repairs: [...repairs] } : {}),
     tables: [
       ...[...tables.values()].map((t) => t.name),
       ...[...nativeSources.values()].map((name) => `${name} · SQL (may read any table)`),

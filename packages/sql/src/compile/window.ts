@@ -26,9 +26,11 @@ export function rowWindow(
     );
   if (dialect.window !== undefined) return dialect.window(rows, skip, ordered);
   const limit = dialect.limit(rows);
+  if (skip === 0 || dialect.offset === null) return { head: empty, tail: limit };
+  const offset = dialect.offset(skip);
   return {
     head: empty,
-    tail: skip > 0 && dialect.offset !== null ? sql`${limit} ${dialect.offset(skip)}` : limit,
+    tail: dialect.offsetFirst === true ? sql`${offset} ${limit}` : sql`${limit} ${offset}`,
   };
 }
 

@@ -152,6 +152,21 @@ export function clockChangesNear(epochMs: number, timeZone: string): ClockChange
 }
 
 /**
+ * Whether `timeZone`'s clock shows the reading it has at `epochMs` at
+ * another instant too, since it goes back near then: 01:30 on the night
+ * New York's clocks go back comes half an hour before the change, and again
+ * half an hour after it. The reading alone does not say which instant is
+ * meant; its offset (`zoneOffset`) does.
+ */
+export function readsTwice(epochMs: number, timeZone: string): boolean {
+  return clockChangesNear(epochMs, timeZone).some(({ at, before, after }) => {
+    // What the clock goes back by: the readings of that long before the change come again after it.
+    const back = before - after;
+    return back > 0 && epochMs >= at - back && epochMs < at + back;
+  });
+}
+
+/**
  * Whether a change of `timeZone`'s clock sends its readings back across
  * `reading`: from it or later to before it. Then the instants whose
  * reading is `reading` or later are not one stretch from its first moment
@@ -375,22 +390,12 @@ export const CLOCK_CHANGES_SPAN: readonly [number, number] = [
  */
 const SCAN_STEP = 3 * DAY;
 
-/** The changes of each zone's clock over the span of the scan, found once per zone. */
-const zoneChanges = new Map<string, readonly ClockChange[]>();
-
-/**
- * The changes of `timeZone`'s clock over `CLOCK_CHANGES_SPAN`, in order, to
- * the millisecond: what a dialect needs to read a zone where its engine
- * has no zone data, or has other data than the zone database's.
- */
-export function clockChanges(timeZone: string): readonly ClockChange[] {
-  const known = zoneChanges.get(timeZone);
-  if (known !== undefined) return known;
+/** The changes of `timeZone`'s clock from `start` until `end`, in time order, to the millisecond. */
+function changesBetween(start: number, end: number, timeZone: string): ClockChange[] {
   const changes: ClockChange[] = [];
-  const [scanFrom, scanTo] = CLOCK_CHANGES_SPAN;
-  let from = scanFrom;
+  let from = start;
   let before = zoneOffset(from, timeZone);
-  while (from < scanTo && Number.isFinite(before)) {
+  while (from < end && Number.isFinite(before)) {
     const to = from + SCAN_STEP;
     const after = zoneOffset(to, timeZone);
     if (after === before || !Number.isFinite(after)) {
@@ -407,17 +412,65 @@ export function clockChanges(timeZone: string): readonly ClockChange[] {
       else high = middle;
     }
     const next = zoneOffset(high, timeZone);
-    if (high < scanTo) changes.push({ at: high, before, after: next });
+    // The last step may reach past the end.
+    if (high < end) changes.push({ at: high, before, after: next });
     from = high;
     before = next;
   }
-  zoneChanges.set(timeZone, changes);
+  return changes;
+}
+
+/** The changes of each zone's clock over the span of the scan, found once per zone. */
+const zoneChanges = new Map<string, readonly ClockChange[]>();
+
+/**
+ * The changes of `timeZone`'s clock over `CLOCK_CHANGES_SPAN`, in order, to
+ * the millisecond: what a dialect needs to read a zone where its engine
+ * has no zone data, or has other data than the zone database's.
+ */
+export function clockChanges(timeZone: string): readonly ClockChange[] {
+  let changes = zoneChanges.get(timeZone);
+  if (changes === undefined) {
+    changes = changesBetween(...CLOCK_CHANGES_SPAN, timeZone);
+    zoneChanges.set(timeZone, changes);
+  }
   return changes;
 }
 
 /** The changes of `timeZone`'s clock that skip readings, over `CLOCK_CHANGES_SPAN`. */
 const changesForward = (timeZone: string): ClockChange[] =>
   clockChanges(timeZone).filter((change) => change.after > change.before);
+
+/** How far a zone's clock goes forward and back at once, in milliseconds: 0 where it does not. */
+export interface ClockShifts {
+  ahead: number;
+  back: number;
+}
+
+/** The years a zone's rules are read over for `clockShifts`: those it keeps now, whatever today is. */
+const RULES_FROM = Date.UTC(2020, 0, 1);
+const RULES_TO = Date.UTC(2040, 0, 1);
+
+const shiftsByZone = new Map<string, ClockShifts>();
+
+/**
+ * The most `timeZone`'s clock goes forward, and back, at one change under
+ * the rules it keeps now: an hour each in New York, half of one on Lord
+ * Howe Island, none in Kolkata. For what must hold of a period near the
+ * present without saying when it is.
+ */
+export function clockShifts(timeZone: string): ClockShifts {
+  if (timeZone === "UTC") return { ahead: 0, back: 0 };
+  let shifts = shiftsByZone.get(timeZone);
+  if (shifts === undefined) {
+    const by = changesBetween(RULES_FROM, RULES_TO, timeZone).map(
+      (each) => each.after - each.before,
+    );
+    shifts = { ahead: Math.max(0, ...by), back: Math.max(0, ...by.map((each) => -each)) };
+    shiftsByZone.set(timeZone, shifts);
+  }
+  return shifts;
+}
 
 /** `skippedLabelDistances` by zone and week start. */
 const labelDistances = new Map<string, number[]>();

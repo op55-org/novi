@@ -64,7 +64,7 @@ export function Dialog({
 }: DialogProps) {
   const body = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(open);
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
   const change = (next: boolean) => {
     if (next || !held) onOpenChange(next);
   };
@@ -202,7 +202,7 @@ export function ConfirmDialog({
     }
   };
 
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
   return (
     <AlertDialog.Root open={open} onOpenChange={change}>
       <AlertDialog.Portal container={container}>

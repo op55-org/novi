@@ -2,9 +2,10 @@ import { isNoviError, NoviError, newId, REPORT_LIMITS, subscriptionRoutes } from
 import { and, eq, gt, ilike, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { deliveryAccess, maySubscribe, nameable } from "../access/subscriptions.ts";
+import { readyChannels } from "../channels/settings.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
-import { channelConfigs, groups, subscriptionStops, subscriptions, users } from "../db/schema.ts";
+import { groups, subscriptionStops, subscriptions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { bodyForm, checkBodyLength } from "../http/body.ts";
 import type { AppEnv, Router } from "../http/router.ts";
@@ -47,13 +48,6 @@ function target(row: Subscription) {
     entityId: row.spec.item.id,
     details: { subscriptionId: row.id },
   };
-}
-async function channels(services: Services, db: Executor) {
-  const ready = await db.select({ id: channelConfigs.id }).from(channelConfigs);
-  return ready.flatMap(({ id }) => {
-    const channel = services.channels.get(id);
-    return channel ? [{ id, name: channel.name }] : [];
-  });
 }
 async function optOut(
   services: Services,
@@ -149,7 +143,7 @@ export function registerSubscriptions(router: Router, services: Services) {
         subject,
         route === subscriptionRoutes.all,
         query,
-        (await channels(services, db)).map((c) => c.id),
+        (await readyChannels(services, db)).map((c) => c.id),
       ),
     );
   }
@@ -217,13 +211,13 @@ export function registerSubscriptions(router: Router, services: Services) {
       .from(subscriptions)
       .where(and(eq(subscriptions.ownerId, subject.userId), gt(subscriptions.failures, 0)));
     return {
-      ready: (await channels(services, db)).length > 0,
+      ready: (await readyChannels(services, db)).length > 0,
       failed: failed.map(({ item }) => item),
     };
   });
   router.route(subscriptionRoutes.options, async ({ body, subject }) => {
     const facts = await requireItem(db, subject, body);
-    const available = await channels(services, db);
+    const available = (await readyChannels(services, db)).map(({ id, name }) => ({ id, name }));
     const others = available.length > 0 && maySubscribe(subject, "others", facts);
     const [failed] = await db
       .select({ ownerResult: subscriptions.ownerResult })
@@ -277,7 +271,7 @@ export function registerSubscriptions(router: Router, services: Services) {
       }
       const ownerId = before?.ownerId ?? subject.userId;
       await validateSpec(tx, subject, spec, ownerId);
-      if (!(await channels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
+      if (!(await readyChannels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
       const revision = (before?.revision ?? 0) + 1;
       // One instant decides what is due and what is done about it.
       const now = services.clock.now();
@@ -321,7 +315,7 @@ export function registerSubscriptions(router: Router, services: Services) {
         checkRevision(row, revision);
         if (personal) await optOut(services, tx, row, subject.userId, action === "join");
         else if (action === "send") {
-          if (!(await channels(services, tx)).some((c) => c.id === row.spec.channel))
+          if (!(await readyChannels(services, tx)).some((c) => c.id === row.spec.channel))
             throw notReady();
           const reason = await pauseReason(tx, row);
           if (reason || row.jobId)

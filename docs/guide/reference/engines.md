@@ -16,10 +16,15 @@ for each, and the account to give it, is under
 | SQLite | SQL | As each question runs |
 | DuckDB | SQL | As each question runs |
 | ClickHouse | SQL | As each question runs |
-| Amazon Redshift | SQL | As each question runs |
+| Amazon Redshift (experimental) | SQL | As each question runs |
+| Databricks (experimental) | SQL | As each question runs |
 | InfluxDB | SQL and InfluxQL | As each question runs |
-| Azure DevOps Boards | SQL | A copy, every hour unless set, at most every 15 minutes |
-| Amazon DynamoDB | SQL | A copy, every hour unless set, at most every 15 minutes |
+| SQL Server (experimental) | SQL | As each question runs |
+| Snowflake (experimental) | SQL | As each question runs |
+| Trino (experimental) | SQL | As each question runs |
+| Amazon Athena (experimental) | SQL | As each question runs |
+| Azure DevOps Boards (experimental) | SQL | A copy, every hour unless set, at most every 15 minutes |
+| Amazon DynamoDB (experimental) | SQL | A copy, every hour unless set, at most every 15 minutes |
 | Uploaded files | SQL | A copy, made when a file is saved |
 
 ## What the question builder has on each
@@ -37,7 +42,12 @@ join.
 | DuckDB | None | Yes | From the database's keys, or set in the data model |
 | ClickHouse | None | Yes | Set in the data model |
 | Amazon Redshift | `variance` and `stddev` | Yes | From the database's keys, or set in the data model |
+| Databricks | `variance` and `stddev` | Yes | From the database's keys, or set in the data model |
 | InfluxDB | `variance` and `stddev` | Yes | Set in the data model |
+| SQL Server | `median`, `percentile`, `variance`, `stddev` and `approxDistinct` | Yes | From the database's keys, or set in the data model |
+| Snowflake | `variance` and `stddev` | Yes | From the database's keys, or set in the data model |
+| Trino | `median`, `percentile`, `variance` and `stddev` | Yes | Set in the data model |
+| Amazon Athena | `median`, `percentile`, `variance` and `stddev` | Yes | Set in the data model |
 | Azure DevOps Boards | None | Yes | From the database's keys, or set in the data model |
 | Amazon DynamoDB | None | Yes | From the database's keys, or set in the data model |
 | Uploaded files | None | Yes | From the database's keys, or set in the data model |
@@ -53,7 +63,12 @@ join.
 | DuckDB | The connection is opened read-only | The engine confirms it |
 | ClickHouse | Each statement runs in the engine's read-only mode | The engine confirms it |
 | Amazon Redshift | Each statement runs in a read-only transaction | The engine confirms it |
+| Databricks | Only by the account it is given | The engine confirms it |
 | InfluxDB | Each statement runs in the engine's read-only mode | The connection is closed, and the engine is expected to stop |
+| SQL Server | Only by the account it is given | The engine confirms it |
+| Snowflake | Only by the account it is given | The engine confirms it |
+| Trino | Only by the account it is given | The engine confirms it |
+| Amazon Athena | Only by the account it is given | The engine confirms it |
 | Azure DevOps Boards | The connection is opened read-only | The engine confirms it |
 | Amazon DynamoDB | The connection is opened read-only | The engine confirms it |
 | Uploaded files | The connection is opened read-only | The engine confirms it |

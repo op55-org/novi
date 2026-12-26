@@ -94,8 +94,16 @@ function inputs(visit: Visit, input: { publicationId: string; parameters: Parame
 function failure(error: unknown) {
   if (isNoviError(error) && error.code === "rate-limited")
     return new NoviError("rate-limited", "Busy. Try again in a moment.");
+  // The review lets no bins through that a visitor's filters could leave without a width, but for a
+  // required range given by one end.
+  if (isNoviError(error) && isUnknownRange(error.details?.diagnostics))
+    return new NoviError("invalid-query", "Choose where the range starts and where it ends.");
   return new NoviError("unavailable", "This question cannot be shown.");
 }
+
+const isUnknownRange = (diagnostics: unknown): boolean =>
+  Array.isArray(diagnostics) &&
+  diagnostics.some((each: { code?: unknown }) => each.code === "unknown-range");
 
 function environment(services: Services, visit: Visit, signal: AbortSignal): RunEnvironment {
   return {
@@ -129,7 +137,7 @@ export function publishedNames(
   return names;
 }
 
-/** Stream only the answer's rows and drawing columns. No table windows or database diagnostics. */
+/** Stream only the answer's rows and drawing columns. No table windows, estimates, or database diagnostics. */
 export function publicRun(
   services: Services,
   visit: Visit,
@@ -171,11 +179,14 @@ export function publicRun(
             readsOn: _reads,
             sealedColumns: _seal,
             textEquality: _equality,
+            someRows,
             ...answer
           } = held.result;
           publishedNames(answer.columns, visit.copy.outputs[card.questionId] ?? []);
           await writer.result({
             ...answer,
+            // That they are some of a table's rows, and not of how many: its size was not published.
+            ...(someRows === undefined ? {} : { someRows: { of: null } }),
             columns: answer.columns.map(
               ({ field: _field, databaseType: _type, ...column }) => column,
             ),

@@ -10,6 +10,7 @@ import {
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
+import { OLDER_SERVER_MESSAGE, type Readiness } from "../db/database.ts";
 import { users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
@@ -82,10 +83,7 @@ async function signInMethods(services: Services): Promise<SignInMethod[]> {
 export const READY_WITHIN_MS = 2_000;
 
 /** Whether the server can serve, as `services.ready` says it within `ms`. */
-async function readyWithin(
-  services: Services,
-  ms: number,
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+async function readyWithin(services: Services, ms: number): Promise<Readiness> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<{ ok: false; reason: string }>((resolve) => {
     timer = setTimeout(
@@ -115,12 +113,19 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   router.publicRoute(healthRoutes.ready, async () => {
     const state = await readyWithin(services, READY_WITHIN_MS);
-    if (!state.ok) throw new NoviError("unavailable", state.reason);
+    if (!state.ok) {
+      // Anyone may ask: which release and schema a newer one left is the log's to say.
+      throw new NoviError(
+        "unavailable",
+        state.needs === undefined ? state.reason : OLDER_SERVER_MESSAGE,
+      );
+    }
     return { status: "ready" as const };
   });
 
-  router.publicRoute(authRoutes.status, async ({ subject, c }) => {
-    const setupRequired = !(await hasUsers(services.db));
+  router.publicRoute(authRoutes.status, async ({ subject, session, c }) => {
+    // Someone signed in is a user: only without one is there anything to ask.
+    const setupRequired = subject === null && !(await hasUsers(services.db));
     const arriving = subject === null && !setupRequired ? await arrivingMethod(services, c) : null;
     const methods = await signInMethods(services);
     return {
@@ -128,6 +133,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
       signedIn: subject !== null,
       siteName: (await readInstanceSettings(services.db)).siteName,
       methods: arriving ? [arriving, ...methods] : methods,
+      ...(subject && session ? { me: await describeMe(services, subject, session.expiresAt) } : {}),
     };
   });
 

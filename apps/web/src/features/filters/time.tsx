@@ -1,5 +1,5 @@
 import "./filters.css";
-import { settingsRoutes } from "@novi/core";
+import { settingsRoutes, type WeekStart } from "@novi/core";
 import { type RelativeOptions, UNIT_WORDS } from "@novi/query";
 import { useQuery } from "@tanstack/react-query";
 import { apiQuery } from "../../api/index.ts";
@@ -27,17 +27,32 @@ export const quickPeriods = () => quick(t);
 export const pickPeriods = (ids: readonly string[]) => periods(ids, t);
 
 /**
+ * The instance's report zone: undefined while it is read, which is only
+ * where `needed`, and UTC where it could not be.
+ */
+export function useInstanceZone(needed = true): string | undefined {
+  const settings = useQuery({ ...apiQuery(settingsRoutes.get), enabled: needed });
+  return settings.data?.reportTimeZone ?? (settings.isError ? "UTC" : undefined);
+}
+
+/**
  * The zone a report's days are in, for the calendar and the words of its
- * time filters: the zone its answers are in once one has come, else the
- * zone its query names, else the instance's report zone; UTC until that is
- * known.
+ * time filters: the zone its answers are in (`answered`), else the one its
+ * data source has (`named`), else the instance's report zone; UTC until
+ * that is known.
  */
 export function useReportZone(answered: string | undefined, named?: string | undefined): string {
-  const settings = useQuery({
-    ...apiQuery(settingsRoutes.get),
-    enabled: answered === undefined && named === undefined,
-  });
-  return answered ?? named ?? settings.data?.reportTimeZone ?? "UTC";
+  const instance = useInstanceZone(answered === undefined && named === undefined);
+  return answered ?? named ?? instance ?? "UTC";
+}
+
+/**
+ * The day the report's weeks start on: the one its query names, else the
+ * instance's; Monday until that is known.
+ */
+export function useWeekStart(named?: WeekStart | undefined): WeekStart {
+  const settings = useQuery({ ...apiQuery(settingsRoutes.get), enabled: named === undefined });
+  return named ?? (settings.data?.weekStart as WeekStart | undefined) ?? 1;
 }
 
 /**
@@ -117,10 +132,8 @@ export function RelativePeriod({
           min={1}
           max={10_000}
           integer
-          onValueChange={(amount) => {
-            // An emptied field keeps the last amount until a new one is typed.
-            if (amount !== null) onChange({ ...value, amount });
-          }}
+          needed
+          onValueChange={(amount) => onChange({ ...value, amount })}
         />
         <Select
           aria-label={t("Unit")}

@@ -1,6 +1,6 @@
 import { COLUMN_SETTINGS_KEY, type Json, SERIES_SETTINGS_KEY } from "@novi/core";
 import type { StoredSettings } from "./contracts.ts";
-import type { ColumnControl, PanelControl } from "./panel.ts";
+import { columnPickers, type PanelControl, type SettingsPanel } from "./panel.ts";
 import { ownValue } from "./records.ts";
 
 /**
@@ -36,10 +36,11 @@ export function measureNames(
 /**
  * The name a column was saved under, as a person saw it: its own title
  * (`columns`), its series' title (`seriesSettings`, where measures are the
- * series), or a title its picker owns where it chose that column alone.
+ * series), or a title its picker alone owns where it chose that column
+ * alone: a title of a comparison's two sides is neither's name.
  */
 export function savedName(
-  { stored }: { stored: StoredSettings },
+  { stored, panel }: { stored: StoredSettings; panel?: SettingsPanel },
   column: string,
   control?: PanelControl,
 ): string | undefined {
@@ -53,14 +54,14 @@ export function savedName(
   };
   const own = text(entry(COLUMN_SETTINGS_KEY)?.title) ?? text(entry(SERIES_SETTINGS_KEY)?.title);
   if (own !== undefined || control?.kind !== "column") return own;
-  const picker: ColumnControl = control;
-  const chosen = stored[picker.key];
+  const chosen = stored[control.key];
   const alone =
     chosen === column || (Array.isArray(chosen) && chosen.length === 1 && chosen[0] === column);
   if (!alone) return undefined;
-  for (const key of picker.owns ?? []) {
+  for (const key of control.owns ?? []) {
     const title = text(stored[key]);
-    if (title !== undefined) return title;
+    const owners = panel ? columnPickers(panel).filter(({ owns }) => owns?.includes(key)) : [];
+    if (title !== undefined && owners.length < 2) return title;
   }
   return undefined;
 }

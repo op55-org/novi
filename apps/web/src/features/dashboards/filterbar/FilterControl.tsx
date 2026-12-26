@@ -18,7 +18,7 @@ import {
   ValuesEditor,
   type ValuesSource,
 } from "../../filters/index.ts";
-import { QUICK_RANGES } from "./words.ts";
+import { QUICK_RANGES, valueWords } from "./words.ts";
 
 export interface FilterControlProps {
   parameter: Parameter;
@@ -44,8 +44,18 @@ export function FilterControl(props: FilterControlProps) {
   const { parameter } = props;
   const input = parameterValuesFor(parameter);
   const value = input.read(props.value) ?? props.value;
-  // A fixed list offers only the choices the filter can apply.
-  const source = input.options ? { source: "list" as const, options: input.options } : props.source;
+  // A fixed list offers only the choices the filter can apply, one without a label by its value:
+  // "Previous 7 days", "Yes", a day as days are written, text with its blanks marked.
+  const plain: Parameter = { ...parameter, operator: undefined };
+  const source = input.options
+    ? {
+        source: "list" as const,
+        options: input.options.map(({ value, label }) => ({
+          value,
+          label: label ?? (valueWords(plain, value, props.timeZone) || String(value)),
+        })),
+      }
+    : props.source;
   const control = {
     ...props,
     source,

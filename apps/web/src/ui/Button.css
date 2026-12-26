@@ -4,6 +4,10 @@
  *
  * `data-force="hover|active|focus"` shows a state without the pointer or the
  * keyboard, for the component gallery.
+ *
+ * A button that is off, or working, answers neither the pointer nor a press:
+ * every hover and active rule leaves it out, in `:where`, which adds nothing
+ * to the rule's specificity.
  */
 
 .ui-button {
@@ -56,12 +60,16 @@
   color: var(--on-bay);
 }
 
-.ui-button[data-variant="primary"]:is(:hover, [data-force="hover"]) {
+.ui-button[data-variant="primary"]:is(:hover, [data-force="hover"]):where(
+  :not(:disabled, [aria-disabled="true"])
+) {
   background: var(--bay-strong);
   color: var(--on-bay);
 }
 
-.ui-button[data-variant="primary"]:is(:active, [data-force="active"]) {
+.ui-button[data-variant="primary"]:is(:active, [data-force="active"]):where(
+  :not(:disabled, [aria-disabled="true"])
+) {
   background: var(--bay-strong);
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 25%);
 }
@@ -73,12 +81,16 @@
   color: var(--ink);
 }
 
-.ui-button[data-variant="secondary"]:is(:hover, [data-force="hover"]) {
+.ui-button[data-variant="secondary"]:is(:hover, [data-force="hover"]):where(
+  :not(:disabled, [aria-disabled="true"])
+) {
   background: var(--stone-2);
   color: var(--ink);
 }
 
-.ui-button[data-variant="secondary"]:is(:active, [data-force="active"]) {
+.ui-button[data-variant="secondary"]:is(:active, [data-force="active"]):where(
+  :not(:disabled, [aria-disabled="true"])
+) {
   background: var(--line);
 }
 
@@ -88,13 +100,17 @@
   color: var(--ink-2);
 }
 
-.ui-button[data-variant="quiet"]:is(:hover, [data-force="hover"]),
+.ui-button[data-variant="quiet"]:is(:hover, [data-force="hover"]):where(
+  :not(:disabled, [aria-disabled="true"])
+),
 .ui-button[data-variant="quiet"][data-state="open"] {
   background: var(--stone-2);
   color: var(--ink);
 }
 
-.ui-button[data-variant="quiet"]:is(:active, [data-force="active"]) {
+.ui-button[data-variant="quiet"]:is(:active, [data-force="active"]):where(
+  :not(:disabled, [aria-disabled="true"])
+) {
   background: var(--line);
   color: var(--ink);
 }
@@ -106,12 +122,16 @@
   color: var(--stone-1);
 }
 
-.ui-button[data-variant="danger"]:is(:hover, [data-force="hover"]) {
+.ui-button[data-variant="danger"]:is(:hover, [data-force="hover"]):where(
+  :not(:disabled, [aria-disabled="true"])
+) {
   background: color-mix(in srgb, var(--danger) 86%, var(--ink));
   color: var(--stone-1);
 }
 
-.ui-button[data-variant="danger"]:is(:active, [data-force="active"]) {
+.ui-button[data-variant="danger"]:is(:active, [data-force="active"]):where(
+  :not(:disabled, [aria-disabled="true"])
+) {
   background: color-mix(in srgb, var(--danger) 76%, var(--ink));
 }
 

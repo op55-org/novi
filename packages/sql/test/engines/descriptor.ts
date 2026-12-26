@@ -35,8 +35,11 @@ export interface EngineDescriptor {
   keys: {
     /** Present counts (seconds, milliseconds) shown as missing, or why none can be stored. */
     blankEpoch: [NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
-    /** A day, local time and instant read as missing, or why those cases do not exist. */
-    blankCalendar: [NonNullable<SqlParam>, NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
+    /**
+     * A day, local time and instant read as missing, or why those cases do not exist. An
+     * instant is null where its usual type holds none; `blankEnds` then names the type that does.
+     */
+    blankCalendar: [NonNullable<SqlParam>, NonNullable<SqlParam>, SqlParam] | string;
     /** Types of time that keep more than one value read as missing, such as either infinity. */
     blankEnds?: readonly {
       name: string;
@@ -259,6 +262,17 @@ export interface Engine {
    * logic, not this engine's planner or limits. Absent for the engine itself.
    */
   standIn?: string | undefined;
+  /**
+   * On a stand-in that gives the second output of a name one of its own
+   * (`x_1`), though the engine does not, why: the case that has a real
+   * output of that name is left out.
+   */
+  renamesRepeated?: string | undefined;
+  /**
+   * On a stand-in that takes names differing only in case for one, though
+   * the engine tells them apart, why: the case that needs two is skipped.
+   */
+  oneCase?: string | undefined;
   /**
    * Whether its statements run in this process (an embedded engine, or one
    * standing in), so their work is this process's processor time; else on

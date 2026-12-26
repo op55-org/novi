@@ -18,6 +18,7 @@ export {
   categoryValues,
   isSmall,
   legendOption,
+  MOVABLE_VIEW,
   requireColumn,
   valueAxisFormat,
   valueNames,
@@ -166,6 +167,7 @@ export type {
 } from "./panel.ts";
 export {
   accepts,
+  acceptsColumn,
   apartKeys,
   columnPickers,
   holdersOf,

@@ -11,8 +11,18 @@ const PARTS = {
   second: { column: { name: "status", baseType: "string" }, many: true },
   third: { column: { name: "channel", baseType: "string" }, many: true },
   month: { column: { name: "month", baseType: "date", unit: "month" }, many: true },
+  day: { column: { name: "day", baseType: "date", unit: "day" }, many: true },
+  end: { column: { name: "end", baseType: "date" }, many: true },
+  country: {
+    column: { name: "country", baseType: "string", semanticType: "country" },
+    many: true,
+  },
   bin: {
     column: { name: "bin", baseType: "float", binning: { width: 20, origin: 0 } },
+    many: true,
+  },
+  bins: {
+    column: { name: "bins", baseType: "float", binning: { width: 20, origin: 0 } },
     many: true,
   },
   latitude: { column: { name: "latitude", baseType: "float", semanticType: "latitude" } },
@@ -29,13 +39,19 @@ const PARTS = {
   ),
 };
 
+/** What some groupings are too: a chart that draws a number by any category draws one by country. */
+const ALSO = { country: "category", day: "month" };
+
 /** Every shape the page knows, by what it is made of; `rows` are not summarized. */
 export const SHAPES = [
   { words: "One number", of: ["number"] },
   { words: "Two numbers", of: ["number", "another"] },
   { words: "A number by a category", of: ["category", "number"] },
   { words: "A number by month or another unit of time", of: ["month", "number"] },
+  { words: "A number by day", of: ["day", "number"] },
+  { words: "A number by country", of: ["country", "number"] },
   { words: "A number by bins", of: ["bin", "number"] },
+  { words: "A number by two sets of bins", of: ["bin", "bins", "number"] },
   { words: "A number by two categories", of: ["category", "second", "number"] },
   { words: "A number by time and a category", of: ["month", "category", "number"] },
   { words: "A number by three categories", of: ["category", "second", "third", "number"] },
@@ -57,6 +73,11 @@ export const SHAPES = [
   { words: "Rows with two numbers", of: ["number", "another"], rows: true },
   { words: "Rows with a number and a category", of: ["category", "number"], rows: true },
   { words: "Rows with a time and a number", of: ["month", "number"], rows: true },
+  {
+    words: "Rows with a start, an end, and a category",
+    of: ["category", "month", "end"],
+    rows: true,
+  },
   { words: "Rows with a latitude and a longitude", of: ["latitude", "longitude"], rows: true },
 ];
 
@@ -76,6 +97,7 @@ export function answerOf(shape, { makeResult, periods }, change = {}) {
   const groups = change.groups ?? GROUPS;
   const count = change.rows ?? ROWS;
   const months = periods({ year: 2020, month: 1 }, shape.rows ? count : groups, "month");
+  const days = periods({ year: 2020, month: 1 }, groups, "day");
   const parts = shape.of.map((name) => ({ name, ...PARTS[name] }));
   const columns = parts.map(({ name, column: { additive, ...column }, measure }) => ({
     ...column,
@@ -85,11 +107,15 @@ export function answerOf(shape, { makeResult, periods }, change = {}) {
     ...(additive && !shape.rows ? { additive: !change.averaged } : {}),
     ...(additive && shape.rows && change.averaged ? { semanticType: "percentage" } : {}),
     // A column of the rows holds single times, truncated to no unit.
-    ...(shape.rows && name === "month" ? { baseType: "datetime", unit: undefined } : {}),
+    ...(shape.rows && (name === "month" || name === "end")
+      ? { baseType: "datetime", unit: undefined }
+      : {}),
   }));
   const value = (name, index) => {
-    if (name === "month") return months[index];
-    if (name === "bin") return index * 20;
+    // Rows share a start two by two, so each ends no earlier than it starts.
+    if (name === "month" || name === "end") return months[index];
+    if (name === "day") return days[index];
+    if (name === "bin" || name === "bins") return index * 20;
     if (name === "latitude") return 45 + (index % 10);
     if (name === "longitude") return 15 + (index % 10);
     if (name === "text") return `Title ${index}`;
@@ -135,21 +161,30 @@ const isNumber = (part) =>
  */
 export function holds(large, small) {
   if (Boolean(small.rows) !== Boolean(large.rows)) return false;
+  const parts = new Set(large.of.flatMap((part) => [part, ALSO[part] ?? part]));
   const named = small.of.filter((part) => !NUMBERS.includes(part));
   const spare = large.of.filter((part) => isNumber(part) && !named.includes(part));
-  return (
-    named.every((part) => large.of.includes(part)) && spare.length >= small.of.length - named.length
-  );
+  return named.every((part) => parts.has(part)) && spare.length >= small.of.length - named.length;
 }
 
 /** The shape of an answer given, such as a chart's own example. */
 export function shapeOf({ columns }) {
-  const spare = { names: ["category", "second", "third"], numbers: [...NUMBERS] };
-  const partOf = ({ name, baseType, binning, role, semanticType }) => {
-    if (binning) return "bin";
+  const spare = {
+    names: ["category", "second", "third"],
+    numbers: [...NUMBERS],
+    bins: ["bin", "bins"],
+    times: ["month", "end"],
+  };
+  const partOf = ({ name, baseType, binning, role, semanticType, unit }) => {
+    if (binning) return spare.bins.shift();
     if (name in PARTS && PARTS[name].measure) return name;
     if (["latitude", "longitude"].includes(semanticType)) return semanticType;
-    if (["date", "datetime"].includes(baseType)) return role === "measure" ? "text" : "month";
+    if (["date", "datetime"].includes(baseType)) {
+      if (role === "measure") return "text";
+      const time = spare.times.shift();
+      return unit === "day" && time === "month" ? [time, "day"] : time;
+    }
+    if (semanticType === "country") return ["country", spare.names.shift()];
     if (["string", "boolean"].includes(baseType))
       return role === "measure" ? "text" : spare.names.shift();
     if (semanticType === "key") return undefined;
@@ -157,13 +192,19 @@ export function shapeOf({ columns }) {
     return role === "dimension" ? spare.names.shift() : spare.numbers.shift();
   };
   return {
-    of: [...new Set(columns.map(partOf).filter((part) => part !== undefined))],
+    of: [...new Set(columns.flatMap(partOf).filter((part) => part !== undefined))],
     rows: !columns.some(({ kind }) => kind === "aggregation" || kind === "breakout"),
   };
 }
 
 /** What an answer is counted in, by its grouping. */
-const COUNTED = { category: "categories", month: "periods", bin: "bins" };
+const COUNTED = {
+  category: "categories",
+  month: "periods",
+  day: "days",
+  country: "countries",
+  bin: "bins",
+};
 /** The most that is tried of anything: a chart that takes as many is said to have no most. */
 const MANY = 100;
 

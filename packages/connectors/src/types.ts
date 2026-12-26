@@ -90,10 +90,19 @@ import type { SyncedSourceContext } from "./synced/driver.ts";
  *   engine sorts them, and ends only once it has listed every table of its
  *   schemas. A caller that stops early has therefore listed in full each
  *   schema it has moved past, and only those.
+ * - **One table that cannot be read does not end a listing.** The driver
+ *   lists it where it stands with why (`IntrospectedTable.unread`) in place
+ *   of its columns, and goes on. What it cannot read is never listed as a
+ *   table without columns, which says that they are gone, nor left out,
+ *   which says that the table is. `introspect` rejects where the catalog, a
+ *   schema of it, or the way there fails.
  * - **Keys are reported as the engine keeps them.** `primaryKey` marks only
  *   a key the engine enforces as unique; a key it only declares is
  *   `declaredPrimaryKey`, and a sort key that is not unique is neither
  *   (it is `sortKey`).
+ * - **A main time column is one the engine keeps the table by**
+ *   (`mainTime`): a time in its partition or sort key, never a guess from a
+ *   column's name.
  * - **No connection is left behind** by a run that ends, fails, or is
  *   stopped, and connections return to the pool with their session reset.
  */
@@ -310,8 +319,14 @@ export type ListChoices<Context> = (
 export interface Driver {
   /** Its registry id, stored on each data source (`postgres`, `sqlite`). */
   id: string;
-  /** Its name in the list of engines ("PostgreSQL"). */
+  /** Its name in the list of engines ("PostgreSQL"), which never says its status. */
   displayName: string;
+  /**
+   * Whether it has never run against the engine or service itself, only
+   * against documentation, a relative, or a stand-in: it is offered as
+   * experimental until its suites have.
+   */
+  experimental: boolean;
   /** The connection form. Controls of kind `secret` are stored encrypted. */
   form: FormSpec;
   /** The sync's schema filter, where the engine can suggest names. */
@@ -414,6 +429,15 @@ export interface IntrospectedColumn {
   /** The catalog proves that grouping this text column preserves exact equality. */
   exactGrouping?: ColumnInfo["exactGrouping"];
   baseType: BaseType;
+  /**
+   * Set where the type the database names says nothing of the column's
+   * values: `baseType` is then what the engine takes such a column for. A
+   * listing reads no rows, so it says no more; the sync reads what the
+   * column holds with the statement the dialect declares
+   * (`Dialect.readKinds`). It closes the listing meanwhile and goes on after
+   * the page, so a driver that sets this declares `resumesListing`.
+   */
+  typeAssumed?: true;
   /** For temporal columns, how the time is stored. */
   temporalStorage: TemporalStorage | null;
   nullable: boolean;
@@ -462,6 +486,24 @@ export interface IntrospectedTable {
    * not say. Filters on its first columns read the least.
    */
   sortKey: string[];
+  /**
+   * The table's main time column: the one the engine keeps its rows by in
+   * time, so a filter on a recent period of it reads the least (a time it
+   * partitions by, or else sorts by; `timeOfKeys` finds it among the keys).
+   * One of the table's columns that hold dates or dates and times; null
+   * where the engine keeps the table by none, or does not say. A large
+   * table opens on a recent period of it.
+   */
+  mainTime: string | null;
+  /**
+   * Why the table could not be read, where the catalog names it and the
+   * engine does not give its columns: the engine's words, bounded and with
+   * the form's secrets taken out as those of an error are
+   * (`databaseDetails`), or the driver's own where it gives none. Only
+   * `schema` and `name` are then read of the rest: a sync keeps the table as
+   * it has it, and goes on.
+   */
+  unread?: string;
 }
 
 /** A parameter of a statement, in the form the dialect bound it (see `ParamKind`). */

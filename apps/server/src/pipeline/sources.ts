@@ -9,10 +9,8 @@ import {
   type ResolveOptions,
   requiredMetadata,
 } from "@novi/query";
-import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import { MAX_DEPTH } from "../db/question-reads.ts";
-import { dataSources } from "../db/schema.ts";
 import { inspectAccess, lowestLevel } from "./authorize.ts";
 import type {
   OtherSource,
@@ -88,6 +86,8 @@ export interface GraphSource {
   name: string;
   /** The id of its engine (`EngineDefinition`). */
   engine: string;
+  /** Its own zone, where an administrator gave it one (`reportZone`). */
+  timeZone: string | null;
   metadata: SourceMetadata;
   /** Whether the subject may use it at all (`hasAnyDataAccess`). */
   usable: boolean;
@@ -158,17 +158,7 @@ export async function resolveSources(
   const loadSources = async (ids: Iterable<string>) => {
     for (const id of ids) {
       if (sources.has(id)) continue;
-      const [row] = await scope.db
-        .select({
-          id: dataSources.id,
-          name: dataSources.name,
-          engine: dataSources.engine,
-          settingsVersion: dataSources.settingsVersion,
-          metadataGeneration: dataSources.metadataGeneration,
-          grantsRevision: dataSources.grantsRevision,
-        })
-        .from(dataSources)
-        .where(eq(dataSources.id, id));
+      const row = await scope.source(id);
       if (row === undefined) continue;
       await scope.checker.report?.access?.source(scope.checker, row);
       sources.set(id, {
@@ -229,18 +219,13 @@ export async function resolveSources(
       row,
       own.metadata,
       columns,
-      options.resolve(own),
+      asSource(options.resolve(own)),
       others,
       planned,
     );
     nodes.set(id, node);
     heights.set(id, height);
-    columns.set(id, {
-      name: row.name,
-      columns: node.columns,
-      datasourceId: row.query.datasourceId,
-      ...(node.combined ? { combined: true } : {}),
-    });
+    columns.set(id, questionColumns(node));
     planned.set(id, {
       datasourceId: row.query.datasourceId,
       name: row.name,
@@ -342,6 +327,12 @@ async function maySeeData(
 function questionsRead(query: Query): string[] {
   return query.type === "structured" ? requiredMetadata(query).questions : [];
 }
+
+/** Options for resolving a question another reads: what it returns is read, and not only shown. */
+export const asSource = (options: ResolveOptions): ResolveOptions => ({
+  ...options,
+  asSource: true,
+});
 
 async function resolveNode(
   row: QuestionRow,
@@ -486,13 +477,15 @@ export function graphErrors(
  */
 export function graphColumns(graph: SourceGraph): Map<string, QuestionColumns> {
   const columns = new Map<string, QuestionColumns>();
-  for (const [id, node] of graph.questions) {
-    columns.set(id, {
-      name: node.row.name,
-      columns: node.columns,
-      datasourceId: node.row.query.datasourceId,
-      ...(node.combined ? { combined: true } : {}),
-    });
-  }
+  for (const [id, node] of graph.questions) columns.set(id, questionColumns(node));
   return columns;
 }
+
+/** A question of a graph as what reads it knows it. */
+const questionColumns = (node: QuestionNode): QuestionColumns => ({
+  name: node.row.name,
+  columns: node.columns,
+  datasourceId: node.row.query.datasourceId,
+  query: node.row.query,
+  ...(node.combined ? { combined: true } : {}),
+});

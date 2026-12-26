@@ -9,18 +9,18 @@ import {
   sqlserverDriver,
 } from "../../src/index.ts";
 import { refusals, sqlserverContext, standInSettings } from "../engines/sqlserver.ts";
-import { sharedCertificates } from "./certificates.ts";
+import { localCertificate } from "./certificates.ts";
 import { NO_CERTIFICATE, type StandInOptions, startSqlServer } from "./sqlserver-standin.ts";
 import type { TdsAnswer, TdsStandIn } from "./tds-standin.ts";
 
 /** What the tests of SQL Server's driver share: a stand-in, a data source on it, and a run's options and end. */
 
 /** The stand-ins' certificate; without `openssl` to make one, what needs a stand-in is skipped. */
-export const certificates = await sharedCertificates();
+export const certificate = localCertificate();
 /** Tests that need a stand-in. */
 export function onStandIn(name: string, tests: () => void): void {
-  const shown = certificates === null ? `${name} (${NO_CERTIFICATE})` : name;
-  describe.skipIf(certificates === null)(shown, tests);
+  const shown = certificate === null ? `${name} (${NO_CERTIFICATE})` : name;
+  describe.skipIf(certificate === null)(shown, tests);
 }
 
 /** What was started in a test, the last first, for `closeOpened`. */

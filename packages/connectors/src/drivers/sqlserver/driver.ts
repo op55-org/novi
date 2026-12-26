@@ -109,7 +109,9 @@ export interface SqlServerDriverOptions {
 export function sqlserverDriver(options: SqlServerDriverOptions = {}): Driver {
   return {
     id: "sqlserver",
-    displayName: "SQL Server (experimental)",
+    displayName: "SQL Server",
+    // Its suites have run on a stand-in that speaks TDS, never on a server.
+    experimental: true,
     form: sqlserverForm(FORM_OPTIONS),
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,

@@ -163,6 +163,13 @@ const SAMPLES: Record<
       body: { revision, name: "x", description: null, parameters: [], tabs: [], cards: [] },
     }),
   },
+  "POST /api/v1/dashboards/:id/copy": {
+    kind: "dashboard",
+    input: (thing, revision) => ({
+      params: { id: thing.id },
+      body: { revision, name: "x", collectionId: viewerPersonal },
+    }),
+  },
   "POST /api/v1/dashboards/:id/move": {
     kind: "dashboard",
     input: (thing, revision) => ({

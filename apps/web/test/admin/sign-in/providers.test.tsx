@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -200,8 +200,6 @@ describe("a kind that sends the browser nowhere", () => {
     it.each([
       ["blanks", " \t "],
       ["a zero-width space", "\u200b"],
-      ["a NUL", "s3cret\0"],
-      ["half a character", "\ud83d"],
       ["none, in place of the stored one", null],
     ])(
       "refuses one that no directory could check, as the server does: %s",
@@ -217,6 +215,37 @@ describe("a kind that sends the browser nowhere", () => {
         expect(stored()).toEqual({ bindPassword: true });
       },
     );
+
+    it.each([
+      ["a NUL", "s3cret\0"],
+      ["half a character", "\ud83d"],
+    ])("refuses one that cannot be saved as it reads the request: %s", async (_name, given) => {
+      const { stored, ...answers } = await ask({ bindPassword: given });
+      const unread = {
+        status: 400,
+        body: {
+          error: {
+            code: "invalid-request",
+            details: {
+              issues: [
+                {
+                  path: "body.settings.bindPassword",
+                  message: expect.stringMatching(/cannot be saved/),
+                },
+              ],
+            },
+          },
+        },
+      };
+      expect(answers).toMatchObject({
+        checkedNew: unread,
+        checkedSaved: unread,
+        added: unread,
+        changed: unread,
+        providers: [["Acme", 1]],
+      });
+      expect(stored()).toEqual({ bindPassword: true });
+    });
 
     it("keeps the stored one when it is left out, which a new provider has none of", async () => {
       const { stored, ...answers } = await ask({});
@@ -698,6 +727,53 @@ describe("a provider's page", () => {
     // The name alone: the secret was kept with what was added.
     expect(patches(api).map((call) => call.body)).toEqual([{ revision: 1, name: "Okta main" }]);
     expect(api.callsTo("POST", /^\/api\/v1\/sign-in-providers$/)).toHaveLength(1);
+  });
+
+  it("leaves someone typing where they type as a provider is added, and as it gets its page", async () => {
+    const { user, api, app, held, name } = await adding();
+    const field = () => screen.getByRole("textbox", { name: /^Name/ }) as HTMLInputElement;
+    await user.click(name);
+    await user.keyboard(" ma");
+    held.end();
+    expect(await screen.findByText(toastSaying("Added Okta"))).toBeTruthy();
+    await user.keyboard("in");
+    expect(document.activeElement).toBe(name);
+    expect(name.value).toBe("Okta main");
+    // Saved by Enter: nothing is changed since, so the provider's own page takes over.
+    name.setSelectionRange(4, 4);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(name.isConnected).toBe(false));
+    expect(app.router.state.location.pathname).toMatch(/^\/admin\/sign-in\/0/);
+    // Its own address took the form's place: Back does not lead to one that adds it again.
+    expect(app.router.history.length).toBe(1);
+    expect(document.activeElement).toBe(field());
+    expect(field().selectionStart).toBe(4);
+    await user.keyboard(" EU");
+    expect(field().value).toBe("Okta EU main");
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(patches(api).map((call) => call.body)).toEqual([
+        { revision: 1, name: "Okta main" },
+        { revision: 2, name: "Okta EU main" },
+      ]),
+    );
+    expect(api.callsTo("POST", /^\/api\/v1\/sign-in-providers$/)).toHaveLength(1);
+  });
+
+  it("keeps a key pressed as its page takes over from the form that added it", async () => {
+    const { user, app, held, name } = await adding();
+    await user.click(name);
+    const stop = app.router.history.subscribe(() => {
+      stop();
+      fireEvent.change(name, { target: { value: "Okta m" } });
+    });
+    held.end();
+    await waitFor(() => expect(name.isConnected).toBe(false));
+    const field = screen.getByRole("textbox", { name: /^Name/ }) as HTMLInputElement;
+    expect(document.activeElement).toBe(field);
+    await user.keyboard("ain");
+    expect(field.value).toBe("Okta main");
+    expect(screen.getByRole("button", { name: "Save changes" })).toHaveProperty("disabled", false);
   });
 
   it("sets who gets an account, and refuses rules the server would refuse before sending", async () => {

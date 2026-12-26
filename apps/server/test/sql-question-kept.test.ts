@@ -676,6 +676,78 @@ describe("a chart", () => {
     expect(await drawn(copy, await filtered(copy))).toBe(300);
   });
 
+  it("draws in a copy of a dashboard what its own questions drew, and nothing they lost", async () => {
+    const { admin } = world.clients;
+    const board = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Board", collectionId: world.ids.shared },
+    });
+    const place = { tabId: null, x: 0, w: 12, h: 5, kind: "question" as const };
+    const [waiting, lost] = [newId(), newId()];
+    const write = async (owned: Record<string, { query: Query; visualization: Chart }>) => {
+      const now = await admin.ok(dashboardRoutes.get, { params: { id: board.id } });
+      return admin.ok(dashboardRoutes.save, {
+        params: { id: board.id },
+        body: {
+          revision: now.revision,
+          name: now.name,
+          description: null,
+          parameters: [],
+          tabs: [],
+          cards: [waiting, lost].map((questionId, at) => ({
+            ...place,
+            id: newId(),
+            y: at * 5,
+            questionId,
+            // A card's own chart names a column of the question by the same key.
+            overrides: at === 0 ? { visualization: number(second) } : {},
+          })),
+          questions: Object.entries(owned).map(([id, question]) => {
+            const revision = now.questions.find((each) => each.id === id)?.revision;
+            return {
+              ...question,
+              id,
+              name: id,
+              description: null,
+              ...(revision === undefined ? {} : { revision }),
+            };
+          }),
+        },
+      });
+    };
+    const second = (await draft(pair())).columns[1]?.name;
+    const twoAmounts = { query: pair(), visualization: number(second) };
+    const amount = (query: Query) => ({ query, visualization: number("amount") });
+    await write({ [waiting]: twoAmounts, [lost]: amount(world.native("SELECT 300 AS amount")) });
+    await run(lost);
+    await write({ [waiting]: twoAmounts, [lost]: amount(world.native("SELECT 1 AS rid")) });
+    await run(lost);
+    const saved = await write({
+      [waiting]: twoAmounts,
+      [lost]: amount(world.native("SELECT 20 AS amount, 4 AS units")),
+    });
+    // Copied before the first question has run, then after.
+    for (const { revision } of [saved, saved]) {
+      const { dashboard } = await admin.ok(dashboardRoutes.copy, {
+        params: { id: board.id },
+        body: { revision, name: "Copy", collectionId: world.ids.shared },
+      });
+      const copied = (name: string) => {
+        const id = dashboard.questions.find((each) => each.name === name)?.id;
+        if (!id) throw Error("Missing a copied question");
+        return id;
+      };
+      expect(await drawn(copied(waiting))).toBe(300);
+      const answered = (await run(copied(waiting))).columns[1]?.name;
+      const card = dashboard.cards.find(
+        (each) => each.kind === "question" && each.questionId === copied(waiting),
+      );
+      expect(card).toMatchObject({ overrides: { visualization: number(answered) } });
+      expect(await drawn(waiting)).toBe(300);
+      expect(await drawn(copied(lost))).toMatch(/amount/);
+      expect(await drawn(copied(lost))).toMatch(/amount/);
+    }
+  });
+
   it("copies nothing of a question that the person may not see", async () => {
     const { admin, analyst } = world.clients;
     const query = world.native("SELECT 20 AS amount, 4 AS units");
@@ -999,6 +1071,128 @@ describe("a chart", () => {
       await edit(id, query, number((await draftOver(id, query))[1]));
       expect(await drawn(id)).toBe(10);
       expect(await drawn(id)).toBe(10);
+    });
+
+    describe("where a view it reads changed", () => {
+      const shows = (columns: string) =>
+        shop.exec(`DROP VIEW IF EXISTS daily_parts; CREATE VIEW daily_parts AS SELECT ${columns}`);
+      const query = () =>
+        world.native(
+          "SELECT 20 AS amount, 10 AS amount, * FROM daily_parts [[WHERE {{other}} = 300]]",
+          tags.slice(0, 1),
+        );
+      const filtered = (id: string) =>
+        runResult(world.clients.admin, runRoutes.question, {
+          params: { id },
+          body: { parameters: { other: 300 }, fresh: true },
+        });
+      const orders = [["with a value"], ["without one"]] as const;
+      /** Both kinds of run, the first of them the one named. */
+      const both = async (id: string, first: string) => {
+        const kinds = first === "with a value" ? [filtered, run] : [run, filtered];
+        const results = [];
+        for (const each of kinds) results.push(await each(id));
+        return results;
+      };
+
+      it.each(orders)("is kept from the first run that saw it, one %s", async (first) => {
+        shows("1 AS rid");
+        const id = await save(query());
+        await run(id);
+        shows("1 AS rid, 2 AS units");
+        const [seen] = await both(id, first);
+        // Chosen before any other run had seen the view.
+        const other = await save(query());
+        shows("1 AS rid");
+        await run(other);
+        shows("1 AS rid, 2 AS units");
+        const early = first === "with a value" ? await filtered(other) : await run(other);
+        for (const [question, result] of [
+          [id, seen],
+          [other, early],
+        ] as const) {
+          if (!result) throw Error("Missing the first run");
+          await edit(question, query(), number(nameAt(result, 1)));
+          expect(await drawn(question, await filtered(question))).toBe(10);
+          for (let round = 0; round < 2; round++) {
+            expect(await drawn(question)).toBe(10);
+            expect(await drawn(question, await filtered(question))).toBe(10);
+          }
+        }
+      });
+
+      it.each(orders)(
+        "is lost with the columns before, also once they are back: seen first by a run %s",
+        async (first) => {
+          shows("1 AS rid");
+          const id = await save(query());
+          const choice = number(nameAt(await run(id), 1));
+          await edit(id, query(), choice);
+          const missing = async () => {
+            const results = await both(id, first);
+            for (const result of results) expect(await drawn(id, result)).toMatch(/no longer/);
+            // One name for the place, whichever run is asked.
+            expect(new Set(results.map((result) => nameAt(result, 1))).size).toBe(1);
+          };
+          shows("1 AS rid, 2 AS units");
+          await missing();
+          await store(id, await stored(id), { type: "table", settings: {} });
+          expect(await refused(id, query(), choice)).toBe(outOfDate);
+          await store(id, await stored(id), choice);
+          const copy = await saveAsNew(id);
+          shows("1 AS rid");
+          await missing();
+          await missing();
+          for (const result of [await filtered(copy), await run(copy)])
+            expect(await drawn(copy, result)).toMatch(/no longer/);
+          // Chosen again it stays, and other columns between do not bring the first back.
+          await edit(id, query(), number(nameAt(await filtered(id), 1)));
+          expect(await drawn(id)).toBe(10);
+          expect(await drawn(id, await filtered(id))).toBe(10);
+        },
+      );
+
+      it("is kept where only an answer with a value names a column twice", async () => {
+        const one = world.native(
+          "SELECT 20 AS amount [[, {{other}} AS amount]], * FROM daily_parts",
+          tags.slice(0, 1),
+        );
+        shows("1 AS amount");
+        const id = await save(one);
+        await run(id);
+        shows("1 AS units");
+        await edit(id, one, number(nameAt(await filtered(id), 1)));
+        for (let round = 0; round < 2; round++) {
+          expect(await drawn(id, await filtered(id))).toBe(300);
+          await run(id);
+        }
+        expect((await get(id)).resultColumns.map((column) => column.name)).toEqual([
+          "amount",
+          "units",
+        ]);
+      });
+
+      it("is shown to a visitor where the review saw it first", async () => {
+        // Names the question lost once are given keys, a published column's too.
+        const id = await save(world.native("SELECT 300 AS amount, 5 AS sales"));
+        await run(id);
+        await edit(id, world.native("SELECT 1 AS rid"));
+        await run(id);
+        shows("1 AS rid");
+        const parts = world.native(
+          "SELECT 20 AS amount, * FROM daily_parts [[WHERE {{other}} = 300]]",
+          tags.slice(0, 1),
+        );
+        await edit(id, parts);
+        await run(id);
+        shows("1 AS rid, 2 AS sales");
+        const visit = await visitor(id);
+        const before = await visit();
+        expect(before).toHaveLength(1);
+        expect(Object.values(before[0] ?? {})).toEqual([20, 1, 2]);
+        await run(id);
+        expect(await visit()).toEqual(before);
+      });
     });
 
     it.each(

@@ -24,6 +24,7 @@ import {
   Field,
   Form,
   formValueToSubmit,
+  holdsUnreadNumber,
   Notice,
   serverFieldErrors,
   TextField,
@@ -210,6 +211,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     setTried(true);
     const missing =
       draft.name.trim() === "" ||
+      holdsUnreadNumber(formRef.current) ||
       Object.keys(validateForm(spec, draft.settings, secrets)).length > 0 ||
       (!adding && !rulesReady(rules));
     if (missing) {

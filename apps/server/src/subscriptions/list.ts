@@ -6,7 +6,8 @@ import {
   scheduleSchema,
 } from "@novi/core";
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import { accessFor } from "../access/checker.ts";
+import { type AccessChecker, accessFor } from "../access/checker.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { addressed, maySubscribe } from "../access/subscriptions.ts";
 import { judgeRows, listedSource, placeAllows, readsAllow } from "../content/items.ts";
 import { inIds } from "../db/arrays.ts";
@@ -41,8 +42,24 @@ const count = sql<number>`(select count(*)::int from ${users} u where u.active a
 ))`;
 
 /** Decide access before paging, then apply the same final query judgment as content lists. */
-export async function listSubscriptions(
+export function listSubscriptions(
   services: Services,
+  subject: UserSubject,
+  all: boolean,
+  query: { limit?: number; cursor?: string },
+  ready: readonly string[],
+) {
+  const checker = accessFor(services, subject);
+  return onSteadyAccess(checker, () => {
+    // Begun again, the person is in the groups they are in then.
+    const now = checker.subject;
+    return listOnce(services, checker, now.type === "user" ? now : subject, all, query, ready);
+  });
+}
+
+async function listOnce(
+  services: Services,
+  checker: AccessChecker,
   subject: UserSubject,
   all: boolean,
   query: { limit?: number; cursor?: string },
@@ -51,7 +68,6 @@ export async function listSubscriptions(
   if (!maySubscribe(subject, all ? "admin" : "list"))
     throw new NoviError("forbidden", "You cannot list subscriptions.");
   const { db, secrets } = services;
-  const checker = accessFor(services, subject);
   const own = eq(s.ownerId, subject.userId);
   const member = addressed(subject);
   const dashboard = await placeAllows(checker, "dashboard", "view");

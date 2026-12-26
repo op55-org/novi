@@ -12,6 +12,7 @@ import type {
 import {
   filterTargets,
   outsideList,
+  rangeIsBuckets,
   sameColumnAcross,
   sameExpr,
   sameField,
@@ -19,6 +20,7 @@ import {
 } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
+import type { DashboardDraft } from "./document.ts";
 import { numberValue } from "./filters.ts";
 import type { CardQuestion } from "./questions.ts";
 
@@ -62,7 +64,7 @@ export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {
  * the field's column on a built question.
  */
 export function targetsFor(
-  question: Question,
+  question: Pick<Question, "query">,
   metadata: QuestionMetadata | undefined,
   parameter: ParameterKind,
 ): TargetChoice[] {
@@ -100,6 +102,44 @@ export function targetsFor(
           ? 2
           : 1,
   }));
+}
+
+/**
+ * Whether a wire still leads to something its filter fits on a question
+ * changed since. Yes where a built question's metadata is not read: nothing
+ * can be told of it here, and the save judges every wire.
+ */
+export function stillFits(
+  question: Pick<Question, "query">,
+  metadata: QuestionMetadata | undefined,
+  parameter: Parameter,
+  target: ParameterTarget,
+): boolean {
+  if (question.query.type === "structured" && !metadata) return true;
+  return targetsFor(question, metadata, parameter).some((choice) =>
+    sameTarget(choice.target, target),
+  );
+}
+
+/**
+ * The filters of a dashboard, in the bar's order, that stop filtering a
+ * question of its own on some card once it is changed to what `question`
+ * asks: what they are wired to there is gone, or is of another type.
+ */
+export function filtersLost(
+  { cards, parameters }: Pick<DashboardDraft, "cards" | "parameters">,
+  question: Pick<Question, "id" | "query">,
+  metadata: QuestionMetadata | undefined,
+): Parameter[] {
+  const wires = cards.flatMap((card) =>
+    card.kind === "question" && card.questionId === question.id ? card.wiring : [],
+  );
+  return parameters.filter((parameter) =>
+    wires.some(
+      (wire) =>
+        wire.parameterId === parameter.id && !stillFits(question, metadata, parameter, wire.target),
+    ),
+  );
 }
 
 /** A card's question and what it offers, for wiring a new filter. */
@@ -320,9 +360,10 @@ export interface ClickFilter {
 /**
  * The filters a click sets: for each value clicked, the filters wired on
  * this card to a column of the same field, whose type takes the value. A
- * time bucket or a brushed range sets a date range filter; a value sets a
- * text, number, or yes-or-no filter. A filter with a fixed list is set only
- * to what its list holds.
+ * time bucket or a brushed range sets a date range filter, where a range of
+ * times can say its rows (`rangeIsBuckets`); a value sets a text, number, or
+ * yes-or-no filter. A filter with a fixed list is set only to what its list
+ * holds. `timeZone` is the one the answer's times were cut in.
  */
 export function clickFilters(
   clicked: readonly ClickedValue[],
@@ -330,6 +371,7 @@ export function clickFilters(
   wired: readonly { parameter: Parameter; field: FieldOrigin | undefined }[],
   format: (value: string | number | boolean, column: ResultColumn) => string,
   formatRange: (from: string, to: string) => string,
+  timeZone: string,
 ): ClickFilter[] {
   const found: ClickFilter[] = [];
   for (const entry of clicked) {
@@ -343,6 +385,8 @@ export function clickFilters(
         const from = instant(entry.from);
         const to = instant(entry.to);
         if (from === null || to === null) continue;
+        const { unit } = column;
+        if (unit && !rangeIsBuckets(Date.parse(from), Date.parse(to), unit, timeZone)) continue;
         const range: ParameterValue = { type: "absolute", from, to };
         if (outsideList(parameter, range)) continue;
         found.push({
@@ -352,8 +396,9 @@ export function clickFilters(
         });
         continue;
       }
-      const value = entry.value;
-      if (value === null) continue;
+      // A number of several groups is no value of its column.
+      if (!("value" in entry) || entry.value === null) continue;
+      const { value } = entry;
       // A number clicked keeps the digits the result holds: text for one a double would change.
       const number = parameter.type === "number" ? numberValue(value) : undefined;
       const fits =

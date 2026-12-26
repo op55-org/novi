@@ -1,9 +1,11 @@
 import {
   amazonDynamoDb,
+  athenaDriver,
   azureDevOpsBoards,
   type Combiner,
   clickhouseDriver,
   type Driver,
+  databricksDriver,
   duckdbCombiner,
   duckdbDriver,
   influxdbDriver,
@@ -12,15 +14,19 @@ import {
   postgresDriver,
   redshiftDriver,
   type SyncedKind,
+  snowflakeDriver,
   sqliteDriver,
   sqlserverDriver,
   syncedDriver,
+  trinoDriver,
   uploadedFiles,
 } from "@novi/connectors";
 import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
+  athena,
   clickhouse,
   type Dialect,
+  databricks,
   duckdb,
   influxdb,
   influxql,
@@ -29,9 +35,11 @@ import {
   type NativeLanguage,
   postgres,
   redshift,
+  snowflake,
   sqlite,
   sqlLanguage,
   sqlserver,
+  trino,
 } from "@novi/sql";
 
 /**
@@ -266,12 +274,16 @@ export function builtinEngines(): EngineDefinition[] {
     { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
     { driver: clickhouseDriver(), dialect: clickhouse },
     { driver: redshiftDriver(), dialect: redshift },
+    { driver: databricksDriver(), dialect: databricks },
     {
       driver: influxdbDriver(),
       dialect: influxdb,
       languages: [sqlLanguage(influxdb), influxql],
     },
     { driver: sqlserverDriver(), dialect: sqlserver },
+    { driver: snowflakeDriver(), dialect: snowflake },
+    { driver: trinoDriver(), dialect: trino },
+    { driver: athenaDriver(), dialect: athena },
     ...builtinSyncedKinds().map(syncedEngine),
   ];
 }

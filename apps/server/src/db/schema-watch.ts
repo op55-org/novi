@@ -1,5 +1,5 @@
 import type { Logger } from "../platform/logger.ts";
-import type { Readiness } from "./database.ts";
+import type { NeededRelease, Readiness } from "./database.ts";
 
 /**
  * How often a server looks at whether its database is still at its schema:
@@ -16,7 +16,7 @@ export const SCHEMA_POLL_MS = 5_000;
  */
 export interface SchemaWatch {
   /** The release the database needs, when a newer one upgraded it; null while it is this one's (or not known yet). */
-  needs(): { release: string | null } | null;
+  needs(): NeededRelease | null;
   /** Looks now. */
   refresh(): Promise<Readiness>;
   /** Looks every `SCHEMA_POLL_MS`, from now. */
@@ -29,7 +29,7 @@ export function createSchemaWatch(
   logger: Logger,
   everyMs = SCHEMA_POLL_MS,
 ): SchemaWatch {
-  let needs: { release: string | null } | null = null;
+  let needs: NeededRelease | null = null;
   let timer: NodeJS.Timeout | null = null;
   const refresh = async (): Promise<Readiness> => {
     const state = await ready();

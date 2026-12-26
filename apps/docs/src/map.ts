@@ -205,6 +205,7 @@ export const GROUPS: PageGroup<PageSource | PartsSource>[] = [
       extending("extend/channel", "Adding a channel"),
       extending("extend/agent-tool", "Adding a tool for agents"),
       extending("extend/web-fake", "Checking a web fake against the server"),
+      running("extend/measuring", "Measuring"),
     ],
   },
 ];

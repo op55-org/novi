@@ -1,7 +1,15 @@
 import { channel } from "node:diagnostics_channel";
+import { quotable } from "@novi/core/engine";
 
 /** UTF-8 bytes kept of one engine message, including any notice of a cut. */
 export const MESSAGE_BYTES = 16 * 1024;
+
+/**
+ * The fewest characters of a secret `redact` hides: fewer are left as they
+ * are, since they would take ordinary words apart. A form that asks for a
+ * secret a service may repeat declares this as its `minLength`.
+ */
+export const HIDDEN_FROM = 4;
 
 type Secrets = readonly (string | null | undefined)[];
 
@@ -73,7 +81,8 @@ function hidePasswords(text: string, cut: boolean): string {
 export function redact(text: string, secrets: Secrets, cut = false): string {
   let result = hidePasswords(text, cut);
   for (const secret of secrets) {
-    if (typeof secret === "string" && secret.length >= 4) result = hide(result, secret, cut);
+    if (typeof secret === "string" && secret.length >= HIDDEN_FROM)
+      result = hide(result, secret, cut);
   }
   return result;
 }
@@ -87,6 +96,7 @@ function head(text: string, bytes: number): string {
 /**
  * The only text from an engine that may enter an error. Cut before
  * scanning, then allow for replacements that grew and for the length.
+ * It can be kept as well as shown (`quotable`).
  * `bytes` counts the full message where the reader already dropped a tail.
  */
 export function engineText(
@@ -95,7 +105,7 @@ export function engineText(
   bytes = Buffer.byteLength(text),
 ): string {
   const cut = bytes > MESSAGE_BYTES;
-  const shown = redact(cut ? head(text, MESSAGE_BYTES) : text, secrets, cut);
+  const shown = quotable(redact(cut ? head(text, MESSAGE_BYTES) : text, secrets, cut));
   if (!cut && Buffer.byteLength(shown) <= MESSAGE_BYTES) return shown;
   const suffix = `… (message cut, ${bytes} bytes in full)`;
   return head(shown, MESSAGE_BYTES - Buffer.byteLength(suffix)) + suffix;
