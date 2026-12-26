@@ -17,7 +17,10 @@ const revision = z.number().int().positive().max(2147483647);
 const stamp = {
   revision,
   at: instantSchema,
+  /** Who made it; null for someone who was removed, and for Novi itself. */
   by: personSummarySchema.nullable(),
+  /** Novi made it itself: a card went with its question when the trash emptied. */
+  automatic: z.literal(true).optional(),
   restoredFrom: instantSchema.nullable(),
 };
 

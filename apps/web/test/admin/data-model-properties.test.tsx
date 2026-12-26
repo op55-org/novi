@@ -69,7 +69,7 @@ const FIELD: [FieldEdit, string][] = [
   ["temporalStorage", "How Paid at stores times"],
 ];
 
-const TABLE: [TableEdit, string][] = [
+const TABLE: [keyof typeof EDITED_TABLE, string][] = [
   ["displayName", "Display name of Payments"],
   ["description", "Description of Payments"],
   ["visible", "Whether people see Payments"],

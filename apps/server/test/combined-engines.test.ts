@@ -14,8 +14,9 @@ import mysql2 from "mysql2/promise";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { rowsOf } from "./support/combined-world.ts";
+import { checkTransfer } from "./support/key-transfer.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
-import { runResult } from "./support/sample-world.ts";
+import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
@@ -159,6 +160,8 @@ function utcWallOf(wall: string, zone: string): string {
 /** A pair: the engine the products are in, and how they are made there. */
 interface Pair {
   name: string;
+  good: string[];
+  bad: string;
   lacking: string | null;
   /** The products' source's zone. */
   timeZone: string;
@@ -188,6 +191,8 @@ const quoted = (value: string | number | null) =>
 const PAIRS: Pair[] = [
   {
     name: "ClickHouse",
+    good: ["good"],
+    bad: "k",
     lacking: clickhouse.url === null ? clickhouse.reason : null,
     timeZone: "Europe/Paris",
     async make() {
@@ -219,6 +224,17 @@ const PAIRS: Pair[] = [
             `(${key}, ${HOSTILE_COLUMNS.map((column) => text(hostileValue(column, of))).join(", ")})`,
         ).join(", ")}`,
       );
+      for (const [table, bytes] of [
+        ["refs", "FF"],
+        ["dest", "FE"],
+      ] as const) {
+        await clickhouseAdmin(
+          `CREATE TABLE \`${DATABASE}\`.\`${table}\` (id Int32,k String,good String,label String) ENGINE=MergeTree ORDER BY id`,
+        );
+        await clickhouseAdmin(
+          `INSERT INTO \`${DATABASE}\`.\`${table}\` SELECT 1,unhex('${bytes}'),'GB�','first' UNION ALL SELECT 2,'fine','fine','second'`,
+        );
+      }
       const url = new URL(clickhouse.url ?? "");
       return {
         host: url.hostname,
@@ -237,6 +253,8 @@ const PAIRS: Pair[] = [
   },
   {
     name: "MariaDB",
+    good: ["k", "d", "bits", "flag", "latin"],
+    bad: "bad",
     lacking: mariadb.server === null ? mariadb.reason : null,
     timeZone: "America/New_York",
     async make() {
@@ -253,6 +271,17 @@ const PAIRS: Pair[] = [
         await connection.query(`DROP DATABASE IF EXISTS ${DATABASE}`);
         // The server's own collation for this character set: blind to case and to trailing blanks.
         await connection.query(`CREATE DATABASE ${DATABASE} CHARACTER SET utf8mb4`);
+        await connection.query(
+          `CREATE TABLE \`${DATABASE}\`.refs (id INT PRIMARY KEY, k VARCHAR(20),latin VARCHAR(20) CHARACTER SET latin1,flag TINYINT(1), bits BIT(1),bad TINYINT(1),d DATE,label TEXT)`,
+        );
+        await connection.query(
+          `INSERT INTO \`${DATABASE}\`.refs VALUES (1,'GB',_latin1 0xFF,1,1,2,'2025-01-02','first'),(2,'US',_latin1 0xFE,0,0,0,'2025-01-03','second')`,
+        );
+        await connection.query(`CREATE TABLE \`${DATABASE}\`.dest LIKE \`${DATABASE}\`.refs`);
+        await connection.query(
+          `INSERT INTO \`${DATABASE}\`.dest SELECT * FROM \`${DATABASE}\`.refs`,
+        );
+        await connection.query(`UPDATE \`${DATABASE}\`.dest SET bad=1 WHERE id=1`);
         await connection.query(`CREATE TABLE ${DATABASE}.products (
             id INT NULL, title VARCHAR(40) NULL, price DECIMAL(38, 10) NULL,
             big BIGINT NULL, ratio DOUBLE NULL, made_at DATETIME(3) NULL)`);
@@ -380,12 +409,24 @@ beforeAll(async () => {
   ).id;
   for (const pair of PAIRS) {
     if (pair.lacking !== null) continue;
+    const settings = await pair.make();
+    ids[`${pair.name}Copy`] = (
+      await admin.ok(datasourceRoutes.create, {
+        body: {
+          name: `Second ${pair.name}`,
+          engine: pair.name.toLowerCase(),
+          settings,
+          timeZone: pair.timeZone,
+          access: "none",
+        },
+      })
+    ).id;
     ids[pair.name] = (
       await admin.ok(datasourceRoutes.create, {
         body: {
           name: `Catalog in ${pair.name}`,
           engine: pair.name.toLowerCase(),
-          settings: await pair.make(),
+          settings,
           timeZone: pair.timeZone,
           access: "none",
         },
@@ -393,7 +434,7 @@ beforeAll(async () => {
     ).id;
   }
   await server.services.jobs.runDue();
-}, 120_000);
+}, 300_000);
 
 afterAll(async () => {
   await server?.stop();
@@ -411,6 +452,15 @@ for (const pair of PAIRS) {
       ? `a question over PostgreSQL and ${pair.name}, answered as one source answers it`
       : `PostgreSQL with ${pair.name} (skipped: ${lacking})`,
     () => {
+      it("checks each key before a server can collapse different values on transfer", async () => {
+        const from = ids[pair.name],
+          to = ids[`${pair.name}Copy`];
+        if (!from || !to) throw Error();
+        const refs = { datasourceId: from, table: "refs", schema: DATABASE },
+          dest = { datasourceId: to, table: "dest", schema: DATABASE };
+        await checkTransfer(admin, refs, dest, pair.good, ["first", "second"]);
+        await checkTransfer(admin, refs, dest, [pair.bad], null);
+      }, 180_000);
       const products = (strategy: Join["strategy"], datasourceId?: string): Join => ({
         alias: "p",
         strategy,
@@ -607,3 +657,95 @@ for (const pair of PAIRS) {
     },
   );
 }
+
+/** An input of texts that take the server's whole limit for one, on ClickHouse, whose dialect marks a text it checks. */
+describe.skipIf(clickhouse.url === null)(
+  clickhouse.url === null
+    ? `the byte limit of an input on ClickHouse (skipped: ${clickhouse.reason})`
+    : "the byte limit of an input on ClickHouse",
+  () => {
+    const LIMIT = 1024 * 1024;
+    const database = `${DATABASE}_limit`;
+    let small: TestServer;
+    let client: TestClient;
+    let from = "";
+    let to = "";
+    beforeAll(async () => {
+      await clickhouseAdmin(`DROP DATABASE IF EXISTS ${database}`);
+      await clickhouseAdmin(`CREATE DATABASE ${database}`);
+      // 1,024 bytes a value as an input counts them, 1,024 times over; and one value more.
+      const code = "concat(repeat('界', 340), 'x')";
+      for (const [table, more] of [
+        ["full", ""],
+        ["past", "UNION ALL SELECT 'one more'"],
+      ])
+        await clickhouseAdmin(
+          `CREATE TABLE ${database}.${table} ENGINE = MergeTree ORDER BY code AS SELECT ${code} AS code FROM numbers(1024) ${more}`,
+        );
+      await clickhouseAdmin(
+        `CREATE TABLE ${database}.labels ENGINE = MergeTree ORDER BY code AS SELECT ${code} AS code, 'found' AS label`,
+      );
+      const { builtinEngines } = await import("../src/engines.ts");
+      small = await createTestServer({
+        engines: builtinEngines(),
+        runLimits: { maxResultBytes: LIMIT },
+      });
+      client = await small.setupAdmin();
+      const url = new URL(clickhouse.url ?? "");
+      const create = async (name: string) =>
+        (
+          await client.ok(datasourceRoutes.create, {
+            body: {
+              name,
+              engine: "clickhouse",
+              settings: {
+                host: url.hostname,
+                port: Number(url.port),
+                database,
+                user: "default",
+                tls: "disable",
+              },
+              timeZone: null,
+              access: "none",
+            },
+          })
+        ).id;
+      from = await create("Codes");
+      to = await create("Labels");
+      await small.services.jobs.runDue();
+    }, 300_000);
+    afterAll(async () => {
+      await small?.stop();
+      await clickhouseAdmin(`DROP DATABASE IF EXISTS ${database}`);
+    });
+
+    const query = (table: string): StructuredQuery => ({
+      type: "structured",
+      version: 1,
+      datasourceId: from,
+      source: { type: "table", schema: database, table },
+      stages: [
+        {
+          joins: [
+            {
+              alias: "l",
+              strategy: "inner",
+              source: { type: "table", datasourceId: to, schema: database, table: "labels" },
+              on: call("=", [col("code"), col("code", { join: "l" })]),
+            },
+          ],
+          breakouts: [{ name: "label", expr: col("label", { join: "l" }) }],
+          aggregations: [{ name: "n", expr: call("count", []) }],
+        },
+      ],
+    });
+
+    it("counts the person's text, not the mark Novi reads it by", async () => {
+      expect(
+        rowsOf(await runResult(client, runRoutes.adHoc, { body: { query: query("full") } })),
+      ).toEqual([["found", 1024]]);
+      const refused = await runError(client, runRoutes.adHoc, { body: { query: query("past") } });
+      expect(refused.message).toMatch(/holds more than Novi reads of one input/);
+    });
+  },
+);

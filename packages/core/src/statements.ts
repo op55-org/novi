@@ -20,7 +20,7 @@
  * | `date` | `YYYY-MM-DD` | A calendar day. |
  * | `local` | `YYYY-MM-DDTHH:MM:SS.sss` | A wall-clock date and time without a zone. |
  * | `instant` | epoch milliseconds | A point in time. |
- * | `zone` | string | An IANA time zone name. |
+ * | `zone` | string | An IANA time zone name, or a zone's changes as a dialect writes them for an engine that reads no zone by name. |
  * | `list` | the engine's text of a list (`[1, 2]`, `['a', 'b']`) | Several values of one kind (its `element`), bound as one where the dialect takes a list as one value (`Dialect.bindList`). |
  *
  * A dialect may bind the value in another form (an instant as ISO text);

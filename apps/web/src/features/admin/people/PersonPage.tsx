@@ -2,21 +2,27 @@ import "./people.css";
 import {
   ADMIN_GROUP_ID,
   type AttributeValue,
+  collectionRoutes,
   type GroupDetail,
   isNoviError,
   type UserDetail,
   userRoutes,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "@tanstack/react-router";
+import { useBlocker, useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
-import { call, useMe } from "../../../api/index.ts";
-import { ReadFailure } from "../../../app/ReadFailure.tsx";
-import { SavedFormDialogs, useSavedForm } from "../../../app/savedForm.tsx";
-import { useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
-import { formatRelative, joinNames } from "../../../i18n/format.ts";
-import { t } from "../../../i18n/index.ts";
+import { allUnread, apiQuery, call, keptRead, useMe } from "../../../api/index.ts";
+import { keepFieldChangesSince } from "../../../app/drafts.ts";
+import {
+  ConflictDialog,
+  LeaveDialog,
+  useFormSave,
+  useLeaveSignal,
+  useOneAtATime,
+} from "../../../app/saving.tsx";
+import { formatRelative } from "../../../i18n/format.ts";
+import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
   ButtonLink,
@@ -24,6 +30,7 @@ import {
   DialogError,
   EmptyState,
   Entries,
+  ErrorState,
   Field,
   IconButton,
   Link,
@@ -31,16 +38,23 @@ import {
   Menu,
   type MenuEntry,
   PageHeader,
-  refusedFields,
   Skeleton,
   SkeletonText,
   Switch,
+  serverFieldErrors,
   TextField,
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "./AdminScreen.tsx";
 import { type AttributeRow, attributeErrors, emptyAttributeRow, typedEntry } from "./attributes.ts";
-import { groupsQuery, invalidatePeople, personQuery, statusOf } from "./data.ts";
+import {
+  groupsQuery,
+  invalidatePeople,
+  isForbidden,
+  isNotFound,
+  personQuery,
+  statusOf,
+} from "./data.ts";
 import { GroupsField } from "./GroupsField.tsx";
 import { linkActionLabel, linkKindFor } from "./links.tsx";
 import { isAdministrator, membershipsOf } from "./memberships.ts";
@@ -53,6 +67,8 @@ export function PersonPage() {
   const { id = "" }: { id?: string } = useParams({ strict: false });
   const person = useQuery(personQuery(id));
   const groups = useQuery(groupsQuery());
+  const kept = keptRead(person);
+  const keptGroups = keptRead(groups);
   const title = person.data?.name ?? t("Person");
   const crumbs = [
     <Link key="people" to="/admin/people" quiet>
@@ -62,7 +78,7 @@ export function PersonPage() {
   ];
 
   let body: ReactNode;
-  if (person.isPending || (person.data && groups.isPending)) {
+  if (kept.state === "pending" || (kept.state === "shown" && keptGroups.state === "pending")) {
     body = (
       <Loading label={t("Loading this person")}>
         <Skeleton width={240} height={28} />
@@ -70,53 +86,78 @@ export function PersonPage() {
         <SkeletonText lines={6} />
       </Loading>
     );
-  } else if (person.data === undefined || groups.data === undefined) {
-    body = (
-      <ReadFailure
-        reads={[person, groups]}
-        title={t("Novi could not load this person")}
-        noAccess={<EmptyState title={t("You don't have access to people")} headingLevel={1} />}
-        missing={
-          <EmptyState
-            title={t("This person does not exist")}
-            description={t("The link may be mistyped.")}
-            action={
-              <ButtonLink to="/admin/people" variant="primary">
-                {t("See everyone")}
-              </ButtonLink>
-            }
-            headingLevel={1}
-          />
+  } else if (kept.state === "lost" || keptGroups.state !== "shown") {
+    const error = person.error ?? groups.error;
+    body = isForbidden(error) ? (
+      <EmptyState title={t("You don't have access to people")} headingLevel={1} />
+    ) : isNotFound(person.error) ? (
+      <EmptyState
+        title={t("This person does not exist")}
+        description={t("The link may be mistyped.")}
+        action={
+          <ButtonLink to="/admin/people" variant="primary">
+            {t("See everyone")}
+          </ButtonLink>
         }
+        headingLevel={1}
+      />
+    ) : (
+      <ErrorState
+        title={t("Novi could not load this person")}
+        error={error}
+        onRetry={() => {
+          void person.refetch();
+          void groups.refetch();
+        }}
+        retrying={person.isRefetching || groups.isRefetching}
         headingLevel={1}
       />
     );
   } else {
     body = (
       <>
-        <PersonHeader person={person.data} />
-        <PersonForm key={person.data.id} person={person.data} groups={groups.data.groups} />
+        <PersonHeader person={kept.data} />
+        <PersonForm key={kept.data.id} person={kept.data} groups={keptGroups.data.groups} />
       </>
     );
   }
   return (
-    <AdminScreen area="people" title={title} crumbs={crumbs} width="narrow">
+    <AdminScreen
+      area="people"
+      title={title}
+      crumbs={crumbs}
+      width="narrow"
+      unread={allUnread(kept.unread, keptGroups.unread)}
+    >
       {body}
     </AdminScreen>
   );
 }
 
-/** The person's name, what is known of them, and their actions. */
+/**
+ * The person's name, what is known of them, the way to their personal
+ * collection for whoever the server lets open it (what someone who left
+ * had made is there), and their actions.
+ */
 function PersonHeader({ person }: { person: UserDetail }) {
-  const actions = usePersonActions({ includeLink: false, people: [person] });
+  const navigate = useNavigate();
+  const actions = usePersonActions({
+    includeLink: false,
+    people: [person],
+    // Changes to someone who is gone are not asked about.
+    onRemoved: () => navigate({ to: "/admin/people", replace: true, ignoreBlocker: true }),
+  });
   const disconnect = useDisconnect(person);
   const status = statusOf(person);
+  const personal = useQuery(
+    apiQuery(collectionRoutes.get, { params: { id: person.personalCollectionId } }),
+  );
   const providers = person.identities.map((identity) => identity.providerName);
   const facts = [
     isAdministrator(person) ? t("Administrator") : null,
     providers.length > 0
       ? t("Signs in with {providers}", {
-          providers: joinNames(providers),
+          providers: new Intl.ListFormat(locale(), { type: "conjunction" }).format(providers),
         })
       : null,
     person.emailVerified ? null : t("Address not verified"),
@@ -132,11 +173,18 @@ function PersonHeader({ person }: { person: UserDetail }) {
       <PageHeader
         title={person.name}
         description={
-          facts.length > 0 ? (
+          facts.length > 0 || personal.isSuccess ? (
             <span className="people-facts">
               {facts.map((fact) => (
                 <span key={fact}>{fact}</span>
               ))}
+              {personal.isSuccess ? (
+                <span>
+                  <Link to="/collection/$id" params={{ id: personal.data.id }}>
+                    {t("Personal collection")}
+                  </Link>
+                </span>
+              ) : null}
             </span>
           ) : undefined
         }
@@ -159,6 +207,24 @@ function PersonHeader({ person }: { person: UserDetail }) {
       {disconnect.dialog}
     </>
   );
+}
+
+/**
+ * What a new address asks for, before it is saved and after, until the
+ * page is left: whoever can sign in does so again, and whoever cannot yet
+ * needs a new invitation. Null where neither is open to them.
+ */
+function nextForAddress(person: UserDetail, saved: boolean): string | null {
+  if (!person.active) return null;
+  if (person.hasPassword || person.identities.length > 0)
+    return saved
+      ? t("Reports wait until {name} signs in again with this address.", { name: person.name })
+      : null;
+  return saved
+    ? t("Choose New invitation link and share it with {name}.", { name: person.name })
+    : t(
+        "Saving a different address ends the invitation. After saving, choose New invitation link and share it with this person.",
+      );
 }
 
 /**
@@ -233,55 +299,113 @@ function useDisconnect(person: UserDetail) {
   return { entries, dialog };
 }
 
-/** What is wrong with the attributes a draft holds, by row; a provider's names cannot be taken. */
-function rowErrorsOf(base: UserDetail, draft: PersonDraft): Map<string, string> {
-  const given = new Map(
-    Object.entries(base.providedAttributes).map(([name, from]) => [name, from.providerName]),
-  );
-  return attributeErrors(draft.attributes, given);
-}
-
 /**
  * A person's name, email, whether they administer Novi, their groups, and
  * their attributes, saved together in one request that succeeds or fails
  * whole. Being an administrator is offered neither for oneself nor for the
  * last administrator.
+ *
+ * The form keeps the read of the person it was started from while it holds
+ * changes; without changes it follows newer reads. Saving names that read's
+ * revision: when someone else changed the person since, the server refuses,
+ * and the person chooses whose changes to keep. What is saved is what was
+ * sent; changes made while it was on its way stay changes, and someone who
+ * left meanwhile is told how it ended.
  */
 function PersonForm({ person, groups }: { person: UserDetail; groups: readonly GroupDetail[] }) {
   const me = useMe();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const form = useSavedForm<UserDetail, PersonDraft>({
-    read: person,
-    queryKey: personQuery(person.id).queryKey,
-    fields: draftOf,
-    // An attribute without a name or a value yet is an edit too, though it is not sent.
-    changed: (base, draft) =>
-      hasChanges(changesOf(base, draft)) || rowErrorsOf(base, draft).size > 0,
-    rebase: rebaseDraft,
-    send: (from, draft, signal) =>
-      call(
-        userRoutes.update,
-        {
-          params: { id: person.id },
-          body: { revision: from.revision, ...changesOf(from, draft) },
-        },
-        { signal },
-      ),
-    readAgain: (signal) => call(userRoutes.get, { params: { id: person.id } }, { signal }),
-    onSaved: () => toast({ tone: "success", title: t("Saved") }),
-    onAnswered: () => void invalidatePeople(queryClient),
-  });
-  const { base, draft, dirty, error } = form;
-  const change = (next: Partial<PersonDraft>) =>
-    form.setDraft((current) => ({ ...current, ...next }));
+  const navigate = useNavigate();
+  const { run, saving, leave } = useFormSave();
+  const [base, setBase] = useState(person);
+  const [draft, setDraft] = useState(() => draftOf(person));
   const [tried, setTried] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [theirs, setTheirs] = useState<UserDetail | null>(null);
+  // Whether the last save gave a new address, which reports wait to see used.
+  const [readdressed, setReaddressed] = useState(false);
+  const change = (next: Partial<PersonDraft>) => setDraft((current) => ({ ...current, ...next }));
+
   const changes = changesOf(base, draft);
-  const rowErrors = rowErrorsOf(base, draft);
+  const given = new Map(
+    Object.entries(base.providedAttributes).map(([name, from]) => [name, from.providerName]),
+  );
+  const rowErrors = attributeErrors(draft.attributes, given);
+  // An attribute without a name or a value yet is an edit too, though it is not sent.
+  const dirty = hasChanges(changes) || rowErrors.size > 0;
+  if (!dirty && !saving && person !== base) {
+    setBase(person);
+    setDraft((current) => rebaseDraft(base, current, person));
+  }
+  const next =
+    changes.email !== undefined || readdressed
+      ? nextForAddress(base, changes.email === undefined)
+      : null;
   const nameMissing = draft.name.trim() === "";
   const emailMissing = draft.email.trim() === "";
 
-  const server = refusedFields(error);
+  const key = personQuery(person.id).queryKey;
+  /** Puts an answer in the page's cache and gives the cached copy. */
+  const cache = (read: UserDetail) => {
+    queryClient.setQueryData(key, read);
+    return queryClient.getQueryData(key) ?? read;
+  };
+  /** Moves the draft from `from` onto a newer read, keeping what it changed. */
+  const moveTo = (from: UserDetail, next: UserDetail) => {
+    setBase(next);
+    setDraft((current) => rebaseDraft(from, current, next));
+  };
+
+  const open = () => void navigate({ to: "/admin/people/$id", params: { id: person.id } });
+  const save = (from: UserDetail, sent: PersonDraft) => {
+    setError(null);
+    return run(
+      () =>
+        call(userRoutes.update, {
+          params: { id: person.id },
+          body: { revision: from.revision, ...changesOf(from, sent) },
+        }),
+      {
+        take: (saved) => {
+          // What was sent is saved; what changed since it was sent stays a change.
+          const now = cache(saved);
+          setBase(now);
+          setDraft((current) => keepFieldChangesSince(sent, current, draftOf(now)));
+          if (now.email !== from.email) setReaddressed(true);
+          void invalidatePeople(queryClient);
+        },
+        saved: () => toast({ tone: "success", title: t("Saved") }),
+        failed: async (caught, signal) => {
+          void invalidatePeople(queryClient);
+          // A conflict is someone else's save when the person is at a newer revision now;
+          // otherwise it is about this change (an email in use, the last administrator).
+          if (isNoviError(caught) && caught.code === "conflict") {
+            const now = await call(userRoutes.get, { params: { id: person.id } }, { signal }).catch(
+              () => null,
+            );
+            if (signal.aborted) return;
+            if (now && now.revision !== from.revision) {
+              setTheirs(cache(now));
+              return;
+            }
+          }
+          setError(caught);
+        },
+        left: {
+          saved: (saved) => t("Saved {name}", { name: saved.name }),
+          open,
+          failed: t("Novi could not save {name}", { name: person.name }),
+          back: open,
+        },
+      },
+    );
+  };
+
+  const server =
+    isNoviError(error) && error.code === "invalid-request"
+      ? serverFieldErrors(error.details, "body")
+      : {};
   const emailTaken =
     isNoviError(error) && error.code === "conflict" && changes.email !== undefined
       ? error.message
@@ -296,8 +420,14 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
     event.preventDefault();
     setTried(true);
     if (nameMissing || emailMissing || rowErrors.size > 0 || !dirty) return;
-    form.save();
+    void save(base, draft);
   };
+
+  const blocker = useBlocker({
+    shouldBlockFn: () => dirty,
+    enableBeforeUnload: () => dirty,
+    withResolver: true,
+  });
 
   const self = person.id === me.user.id;
   const lastAdmin = isAdministrator(person) && !person.canDeactivate;
@@ -326,13 +456,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
           maxLength={254}
         />
       </Field>
-      {changes.email !== undefined && !base.hasPassword ? (
-        <p>
-          {t(
-            "Saving a different address ends the invitation. After saving, choose New invitation link and share it with this person.",
-          )}
-        </p>
-      ) : null}
+      {next ? <p role="status">{next}</p> : null}
       {offerAdmin ? (
         <Switch checked={draft.admin} onCheckedChange={(admin) => change({ admin })}>
           {t("Administrator")}
@@ -353,14 +477,29 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
       <GivenAttributes person={base} />
       <DialogError error={shownError} />
       <div className="people-form__actions">
-        <Button type="submit" variant="primary" loading={form.saving} disabled={!dirty}>
+        <Button type="submit" variant="primary" loading={saving} disabled={!dirty}>
           {t("Save changes")}
         </Button>
       </div>
-      <SavedFormDialogs
-        form={form}
-        conflict={t("Someone else changed {name}", { name: person.name })}
-        leaving={t("Your changes to {name} will be lost.", { name: person.name })}
+      <ConflictDialog
+        open={theirs !== null}
+        title={t("Someone else changed {name}", { name: person.name })}
+        onClose={() => setTheirs(null)}
+        onTakeTheirs={() => {
+          if (!theirs) return;
+          setBase(theirs);
+          setDraft(draftOf(theirs));
+        }}
+        onKeepMine={() => {
+          if (theirs) moveTo(base, theirs);
+        }}
+      />
+      <LeaveDialog
+        blocker={blocker}
+        sent={saving}
+        unsaved={dirty}
+        lost={t("Your changes to {name} will be lost.", { name: person.name })}
+        onLeave={leave}
       />
     </form>
   );

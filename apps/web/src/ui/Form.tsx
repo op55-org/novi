@@ -85,6 +85,7 @@ export function Form({
       choices={choices}
       value={value[control.key]}
       stored={secrets[control.key]?.set === true}
+      lost={secrets[control.key]?.lost === true}
       error={errors[control.key]}
       disabled={disabled}
       onChange={(next) => set(control.key, next)}
@@ -156,6 +157,8 @@ interface ControlProps {
   value: Json | undefined;
   /** For a secret: whether a value is stored. */
   stored: boolean;
+  /** For a stored secret: whether the server cannot read it. */
+  lost: boolean;
   error: string | undefined;
   disabled: boolean | undefined;
   onChange: (value: Json | undefined) => void;
@@ -188,6 +191,7 @@ function FormControlField({
   choices,
   value,
   stored,
+  lost,
   error,
   disabled,
   onChange,
@@ -212,7 +216,10 @@ function FormControlField({
     );
   }
   const said = {
-    help: helpOf(control, serverFolders),
+    help:
+      lost && value !== null
+        ? t("Novi cannot read the saved value with its secret key. Enter it again.")
+        : helpOf(control, serverFolders),
     error,
     optional,
   };
@@ -271,6 +278,7 @@ function FormControlField({
           multiline={control.multiline === true}
           value={value}
           stored={stored}
+          lost={lost}
           required={control.required === true}
           disabled={disabled}
           onChange={onChange}
@@ -305,6 +313,7 @@ interface SecretInputProps {
   /** Absent: keep the stored one. Text: replace it. Null: remove it. */
   value: Json | undefined;
   stored: boolean;
+  lost: boolean;
   required: boolean;
   disabled: boolean | undefined;
   onChange: (value: Json | undefined) => void;
@@ -312,7 +321,8 @@ interface SecretInputProps {
 
 /**
  * A password, key, or certificate. A stored one is never shown, only said
- * to exist, with a way to replace it (and to remove it, when it is optional).
+ * to exist, with a way to replace it (and to remove it, when it is
+ * optional). One the server cannot read is asked for again.
  */
 function SecretInput({
   id,
@@ -320,11 +330,12 @@ function SecretInput({
   multiline,
   value,
   stored,
+  lost,
   required,
   disabled,
   onChange,
 }: SecretInputProps) {
-  if (stored && value === undefined) {
+  if (stored && !lost && value === undefined) {
     return (
       <div className="ui-secret">
         <span className="ui-secret__saved" id={`${id}-state`}>
@@ -381,12 +392,12 @@ function SecretInput({
   ) : (
     <TextField {...typed} type="password" autoComplete="new-password" />
   );
-  if (!stored) return input;
+  if (!stored || (lost && required)) return input;
   return (
     <div className="ui-secret__replace">
       {input}
-      <LinkButton onClick={() => onChange(undefined)} disabled={disabled}>
-        {t("Keep the saved value")}
+      <LinkButton onClick={() => onChange(lost ? null : undefined)} disabled={disabled}>
+        {lost ? t("Remove the saved value") : t("Keep the saved value")}
       </LinkButton>
     </div>
   );

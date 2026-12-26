@@ -38,6 +38,7 @@ import {
 import { checkedAgent } from "../../http-agent.ts";
 import { lineRows } from "../../line-rows.ts";
 import { Lines, type MessageLine, NO_ROOM, TOO_LONG } from "../../lines.ts";
+import { timeOfKeys } from "../../main-time.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
 import { type ResourcePool, requestPool } from "../../pool.ts";
 import type { RunRoom } from "../../room.ts";
@@ -71,6 +72,7 @@ import {
   type StopOutcome,
 } from "../../types.ts";
 import { connectionsControl, TLS_CONTROLS, type TlsMode } from "../server-settings.ts";
+import { keyParts } from "./keys.ts";
 import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader } from "./types.ts";
 
 /**
@@ -262,6 +264,7 @@ export function clickhouseDriver(): Driver {
   return {
     id: "clickhouse",
     displayName: "ClickHouse",
+    experimental: false,
     form: FORM,
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
@@ -760,7 +763,7 @@ class ClickHouseConnection implements Connection {
     const first = tables[0] as unknown[];
     const last = tables[tables.length - 1] as unknown[];
     const columns = await this.#rows(
-      `SELECT database, table, name, type, comment, is_in_partition_key
+      `SELECT database, table, name, type, comment, is_in_partition_key, is_in_sorting_key
        FROM system.columns
        WHERE (database, table) >= ({p1:String}, {p2:String})
          AND (database, table) <= ({p3:String}, {p4:String})
@@ -790,6 +793,7 @@ class ClickHouseConnection implements Connection {
         foreignKeys: [],
         partitionKey: [],
         sortKey: [],
+        mainTime: null,
       };
       const key = JSON.stringify([database, name]);
       byTable.set(key, table);
@@ -797,13 +801,15 @@ class ClickHouseConnection implements Connection {
       return table;
     });
     const partitioned = new Map<string, string[]>();
+    const sorted = new Map<string, string[]>();
     for (const row of columns) {
-      const [database, tableName, name, type, comment, inPartition] = row as [
+      const [database, tableName, name, type, comment, inPartition, inSorting] = row as [
         string,
         string,
         string,
         string,
         string,
+        number,
         number,
       ];
       const key = JSON.stringify([database, tableName]);
@@ -822,14 +828,20 @@ class ClickHouseConnection implements Connection {
         description: comment === "" ? null : comment,
       });
       if (Number(inPartition) === 1) partitioned.set(key, [...(partitioned.get(key) ?? []), name]);
+      if (Number(inSorting) === 1) sorted.set(key, [...(sorted.get(key) ?? []), name]);
     }
     for (const [key, table] of byTable) {
       const expressions = keys.get(key) as { partition: string; sorting: string };
       const names = new Set(table.columns.map((column) => column.name));
       table.sortKey = sortColumns(expressions.sorting, names);
-      // The partition key's columns, in the order the expression names them.
-      const position = (name: string) => expressions.partition.indexOf(name);
-      table.partitionKey = (partitioned.get(key) ?? []).sort((a, b) => position(a) - position(b));
+      // Which columns a key is of is the server's word; in what order, its expression's.
+      const inPartition = new Set(partitioned.get(key));
+      const partition = keyParts(expressions.partition, inPartition);
+      table.partitionKey = [...new Set([...partition.flat(), ...inPartition])];
+      // A time the key reads through a function (toStartOfHour(at)) keeps the rows by it too:
+      // `sortKey` ends before such a part, whose order is the function's.
+      const sorting = keyParts(expressions.sorting, new Set(sorted.get(key)));
+      table.mainTime = timeOfKeys(table.columns, partition, sorting);
     }
     return result;
   }

@@ -25,9 +25,13 @@ export const SYNC_POLL_MS = 2000;
  */
 export const SYNC_PASS_POLL_MS = 5000;
 
-/** Whether a sync is waiting or running. */
+/**
+ * Whether a sync is waiting or running: until its job has ended, whatever
+ * the source says meanwhile, which is the sync's before while no server has
+ * begun this one, and an attempt's where another follows.
+ */
 export function isSyncing(sync: SyncState | undefined): boolean {
-  return sync?.status === "pending" || sync?.status === "running";
+  return sync?.status === "pending" || sync?.status === "running" || sync?.job !== undefined;
 }
 
 /**

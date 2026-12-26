@@ -8,12 +8,12 @@ import {
   type SignInMethod,
   userRoutes,
 } from "@novi/core";
-import { asc, eq, sql } from "drizzle-orm";
-import type { Context } from "hono";
+import { eq, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
-import { signInProviders, users } from "../db/schema.ts";
+import { OLDER_SERVER_MESSAGE, type Readiness } from "../db/database.ts";
+import { users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import type { AppEnv, Router } from "../http/router.ts";
+import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
 import { readInstanceSettings, readSignInRequired } from "../services/settings.ts";
 import type { Services } from "../services.ts";
@@ -24,12 +24,12 @@ import {
   completeSetup,
   describeMe,
   hasUsers,
-  type SignedIn,
   signInWithPassword,
   ssoRequired,
 } from "./accounts.ts";
+import { arrivingMethod, staySignedOut } from "./arrival.ts";
 import { disconnectIdentity } from "./connections.ts";
-import { clearSessionCookie, setSessionCookie } from "./cookies.ts";
+import { clearSessionCookie } from "./cookies.ts";
 import {
   addMember,
   createGroup,
@@ -51,40 +51,26 @@ import {
   updateUser,
 } from "./people.ts";
 import { registerProviderRoutes } from "./provider-routes.ts";
+import { previewRemoval, removePerson } from "./removal.ts";
 import { endSession, endUserSessions } from "./sessions.ts";
-import { loadUserSubject } from "./subject.ts";
+import { signedInMe } from "./signed-in.ts";
+import { waysIn } from "./ways-in.ts";
 
 /** Health, setup, sign-in, the signed-in person, people, and groups. */
 
-/** The answer of a route that just signed someone in. */
-async function signedInMe(services: Services, c: Context<AppEnv>, signedIn: SignedIn) {
-  setSessionCookie(c, services, signedIn);
-  const subject = await loadUserSubject(services.db, signedIn.userId, signedIn.session.id);
-  if (!subject) throw new NoviError("forbidden", "This account is deactivated.");
-  return describeMe(services, subject, signedIn.session.expiresAt);
-}
-
+/** The ways to sign in that need nothing of the request: passwords, and providers. */
 async function signInMethods(services: Services): Promise<SignInMethod[]> {
   // While single sign-on is required, the sign-in page offers only providers.
   const required = await readSignInRequired(services.db);
-  const methods: SignInMethod[] = required
-    ? []
-    : services.signIn
-        .list()
-        .filter((provider) => provider.shape === "credentials")
-        .map((provider) => ({
-          id: provider.id,
-          name: provider.displayName,
-          shape: "credentials" as const,
-        }));
-  const configured = await services.db
-    .select({ id: signInProviders.id, type: signInProviders.type, name: signInProviders.name })
-    .from(signInProviders)
-    .where(eq(signInProviders.enabled, true))
-    .orderBy(asc(signInProviders.name));
-  for (const provider of configured) {
-    if (services.signIn.redirect(provider.type)) {
-      methods.push({ id: provider.id, name: provider.name, shape: "redirect" });
+  const passwords = required ? undefined : services.signIn.password();
+  const methods: SignInMethod[] = passwords
+    ? [{ id: passwords.id, name: passwords.displayName, shape: "credentials" }]
+    : [];
+  for (const { id, name, type } of await waysIn(services, services.db)) {
+    const kind = services.signIn.kind(type);
+    if (kind?.shape === "redirect") methods.push({ id, name, shape: kind.shape });
+    if (kind?.shape === "credentials") {
+      methods.push({ id, name, shape: kind.shape, prompt: { name: kind.nameLabel } });
     }
   }
   return methods;
@@ -98,10 +84,7 @@ async function signInMethods(services: Services): Promise<SignInMethod[]> {
 const READY_WITHIN_MS = 2_000;
 
 /** Whether the server can serve, as `services.ready` says it within `ms`. */
-async function readyWithin(
-  services: Services,
-  ms: number,
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+async function readyWithin(services: Services, ms: number): Promise<Readiness> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<{ ok: false; reason: string }>((resolve) => {
     timer = setTimeout(
@@ -131,16 +114,29 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   router.publicRoute(healthRoutes.ready, async () => {
     const state = await readyWithin(services, READY_WITHIN_MS);
-    if (!state.ok) throw new NoviError("unavailable", state.reason);
+    if (!state.ok) {
+      // Anyone may ask: which release and schema a newer one left is the log's to say.
+      throw new NoviError(
+        "unavailable",
+        state.needs === undefined ? state.reason : OLDER_SERVER_MESSAGE,
+      );
+    }
     return { status: "ready" as const };
   });
 
-  router.publicRoute(authRoutes.status, async ({ subject }) => ({
-    setupRequired: !(await hasUsers(services.db)),
-    signedIn: subject !== null,
-    siteName: (await readInstanceSettings(services.db)).siteName,
-    methods: await signInMethods(services),
-  }));
+  router.publicRoute(authRoutes.status, async ({ subject, session, c }) => {
+    // Someone signed in is a user: only without one is there anything to ask.
+    const setupRequired = subject === null && !(await hasUsers(services.db));
+    const arriving = subject === null && !setupRequired ? await arrivingMethod(services, c) : null;
+    const methods = await signInMethods(services);
+    return {
+      setupRequired,
+      signedIn: subject !== null,
+      siteName: (await readInstanceSettings(services.db)).siteName,
+      methods: arriving ? [arriving, ...methods] : methods,
+      ...(subject && session ? { me: await describeMe(services, subject, session.expiresAt) } : {}),
+    };
+  });
 
   router.publicRoute(authRoutes.setup, async ({ body, request, c }) =>
     signedInMe(services, c, await completeSetup(services, body, request)),
@@ -167,6 +163,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
       });
     }
     clearSessionCookie(c, services.config);
+    await staySignedOut(services, c);
     return { ok: true as const };
   });
 
@@ -188,6 +185,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
       });
     });
     clearSessionCookie(c, services.config);
+    await staySignedOut(services, c);
     return { ok: true as const };
   });
 
@@ -250,7 +248,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   router.route(userRoutes.list, async ({ query, subject }) => listUsers(services, subject, query));
   router.route(userRoutes.attributes, async () => ({ names: await attributeNames(services) }));
-  router.route(userRoutes.get, async ({ params }) => getUser(services.db, params.id));
+  router.route(userRoutes.get, async ({ params }) => getUser(services, services.db, params.id));
   router.route(userRoutes.create, async ({ body, actor }) => inviteUser(services, actor, body));
   router.route(userRoutes.update, async ({ params, body, actor }) =>
     updateUser(services, actor, params.id, body),
@@ -263,6 +261,13 @@ export function registerIdentityRoutes(router: Router, services: Services): void
   );
   router.route(userRoutes.signOutEverywhere, async ({ params, actor }) => {
     await signOutUserEverywhere(services, actor, params.id);
+    return { ok: true as const };
+  });
+  router.route(userRoutes.removePreview, async ({ params, subject }) =>
+    previewRemoval(services, subject, params.id),
+  );
+  router.route(userRoutes.remove, async ({ params, body, actor }) => {
+    await removePerson(services, actor, params.id, body);
     return { ok: true as const };
   });
   router.route(userRoutes.disconnect, async ({ params, actor }) =>

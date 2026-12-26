@@ -2,6 +2,7 @@
   {
     "id": "postgres",
     "displayName": "PostgreSQL",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -87,7 +88,12 @@
     },
     "keyTypes": [
       { "baseType": "float", "pattern": "double precision|float8", "group": "double" },
-      { "baseType": "integer", "pattern": "smallint|integer|bigint|int[248]", "group": "number" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "smallint|integer|bigint|int[248]",
+        "group": "number"
+      },
       {
         "baseType": "decimal",
         "pattern": "(?:numeric|decimal)(?:\\(\\d+,\\s*-?\\d+\\))?",
@@ -95,11 +101,13 @@
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": true,
         "pattern": "text|(?:character varying|varchar)(?:\\(\\d+\\))?",
         "group": "text",
-        "text": true
+        "text": true,
+        "losesKeyOnGrouping": "collation"
       },
-      { "baseType": "string", "pattern": "uuid", "group": "uuid" },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "uuid", "group": "uuid" },
       { "baseType": "binary", "pattern": "bytea", "group": "bytes" },
       {
         "baseType": "time",
@@ -116,14 +124,21 @@
         "pattern": "timestamptz|timestamp(?:\\(\\d\\))? with time zone",
         "group": "instant"
       },
-      { "baseType": "date", "pattern": "date", "group": "day" },
-      { "baseType": "boolean", "pattern": "bool|boolean", "group": "flag" }
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "date", "group": "day" },
+      {
+        "baseType": "boolean",
+        "keepsKeyOnTransfer": true,
+        "pattern": "bool|boolean",
+        "group": "flag"
+      }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "mysql",
-    "displayName": "MySQL (experimental)",
+    "displayName": "MySQL",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -209,11 +224,13 @@
     "keyTypes": [
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?",
         "group": "signed"
       },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))? unsigned",
         "group": "unsigned"
       },
@@ -225,25 +242,35 @@
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text) character set utf8mb4 collate \\w+",
         "group": "text",
         "text": true
       },
       {
         "baseType": "boolean",
+        "keepsKeyOnTransfer": "flag",
         "pattern": "tinyint\\(1\\)",
         "group": "same",
         "identical": true,
         "losesKeyOnGrouping": true
       },
-      { "baseType": "boolean", "pattern": "bit\\(1\\)", "group": "same", "identical": true },
+      {
+        "baseType": "boolean",
+        "keepsKeyOnTransfer": true,
+        "pattern": "bit\\(1\\)",
+        "group": "same",
+        "identical": true
+      },
       { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "mariadb",
     "displayName": "MariaDB",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -329,6 +356,7 @@
     "keyTypes": [
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?(?: unsigned)?",
         "group": "number"
       },
@@ -339,11 +367,12 @@
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text)(?: character set \\w+ collate \\w+)?",
         "group": "text",
         "text": true
       },
-      { "baseType": "date", "pattern": "date", "group": "day" },
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "date", "group": "day" },
       {
         "baseType": "datetime",
         "pattern": "(?:timestamp|datetime)(?:\\(\\d\\))?",
@@ -353,19 +382,28 @@
       { "baseType": "time", "pattern": "time(?:\\(\\d\\))?", "group": "time" },
       {
         "baseType": "boolean",
+        "keepsKeyOnTransfer": "flag",
         "pattern": "tinyint\\(1\\)",
         "group": "same",
         "identical": true,
         "losesKeyOnGrouping": true
       },
-      { "baseType": "boolean", "pattern": "bit\\(1\\)", "group": "same", "identical": true },
+      {
+        "baseType": "boolean",
+        "keepsKeyOnTransfer": true,
+        "pattern": "bit\\(1\\)",
+        "group": "same",
+        "identical": true
+      },
       { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "sqlite",
     "displayName": "SQLite",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -381,7 +419,7 @@
             {
               "key": "maxConnections",
               "kind": "number",
-              "label": "Queries at once",
+              "label": "Connections at most",
               "min": 1,
               "max": 16,
               "integer": true,
@@ -406,23 +444,63 @@
     },
     "keyTypes": [
       { "baseType": "float", "pattern": "REAL|DOUBLE|DOUBLE PRECISION|FLOAT", "group": "double" },
-      { "baseType": "integer", "pattern": ".*INT.*", "group": "whole" },
-      { "baseType": "string", "pattern": ".*(?:CHAR|TEXT|CLOB).*", "group": "text", "text": true },
-      { "baseType": "boolean", "pattern": "BOOLEAN|BOOL|INTEGER", "group": "flag" },
-      { "baseType": "date", "pattern": "TEXT", "group": "day" },
-      { "baseType": "date", "pattern": "DATE", "group": "day", "losesKeyOnGrouping": true },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": "whole-numbers",
+        "timeChecks": { "epoch-ms": "epoch-ms", "epoch-seconds": "epoch-seconds" },
+        "pattern": ".*INT.*",
+        "group": "whole"
+      },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": "text",
+        "timeChecks": { "iso-text": "iso-instant" },
+        "pattern": ".*(?:CHAR|TEXT|CLOB).*",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": "collation"
+      },
+      {
+        "baseType": "boolean",
+        "keepsKeyOnTransfer": "flag",
+        "pattern": "BOOLEAN|BOOL|INTEGER",
+        "group": "flag",
+        "losesKeyOnGrouping": true
+      },
+      {
+        "baseType": "date",
+        "keepsKeyOnTransfer": "calendar-day",
+        "pattern": "TEXT",
+        "group": "day",
+        "losesKeyOnGrouping": true
+      },
+      {
+        "baseType": "date",
+        "keepsKeyOnTransfer": "calendar-day",
+        "pattern": "DATE",
+        "timeChecks": { "epoch-ms": "epoch-ms", "epoch-seconds": "epoch-seconds" },
+        "group": "day",
+        "losesKeyOnGrouping": true
+      },
       {
         "baseType": "datetime",
         "pattern": "DATETIME|TIMESTAMP",
         "group": "datetime",
+        "timeChecks": {
+          "epoch-ms": "epoch-ms",
+          "epoch-seconds": "epoch-seconds",
+          "iso-text": "iso-instant"
+        },
         "losesKeyOnGrouping": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "duckdb",
     "displayName": "DuckDB",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -445,7 +523,7 @@
             {
               "key": "maxConnections",
               "kind": "number",
-              "label": "Queries at once",
+              "label": "Connections at most",
               "min": 1,
               "max": 16,
               "integer": true,
@@ -501,18 +579,31 @@
       { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
         "group": "whole"
       },
-      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "UHUGEINT",
+        "group": "unsigned128"
+      },
       {
         "baseType": "decimal",
         "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
-      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": true,
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": "collation"
+      },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
@@ -526,14 +617,16 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "date", "pattern": "DATE", "group": "day" },
-      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "clickhouse",
     "displayName": "ClickHouse",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -632,16 +725,19 @@
       },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(Int(?:8|16|32|64|128))\\){0,2}",
         "group": "signed"
       },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(UInt(?:8|16|32|64|128))\\){0,2}",
         "group": "unsigned"
       },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(U?Int256)\\){0,2}",
         "group": "same",
         "identical": true
@@ -654,22 +750,26 @@
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": "utf8",
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(String)\\){0,2}",
         "group": "text",
         "text": true
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(UUID)\\){0,2}",
         "group": "uuid"
       },
       {
         "baseType": "date",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(Date(?:32)?)\\){0,2}",
         "group": "day"
       },
       {
         "baseType": "boolean",
+        "keepsKeyOnTransfer": true,
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(Bool)\\){0,2}",
         "group": "flag"
       },
@@ -680,11 +780,13 @@
         "identical": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "redshift",
     "displayName": "Amazon Redshift",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -774,15 +876,25 @@
       "resumesListing": true
     },
     "keyTypes": [
-      { "baseType": "integer", "pattern": "smallint|integer|bigint|int[248]", "group": "whole" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "smallint|integer|bigint|int[248]",
+        "group": "whole"
+      },
       {
         "baseType": "decimal",
         "pattern": "(?:numeric|decimal)\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
       },
-      { "baseType": "boolean", "pattern": "boolean|bool", "group": "flag" },
-      { "baseType": "date", "pattern": "date", "group": "day" },
+      {
+        "baseType": "boolean",
+        "keepsKeyOnTransfer": true,
+        "pattern": "boolean|bool",
+        "group": "flag"
+      },
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "date", "group": "day" },
       {
         "baseType": "datetime",
         "pattern": "timestamp|timestamp without time zone",
@@ -794,11 +906,146 @@
         "group": "instant"
       }
     ],
+    "defaultStatementLimit": 16,
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
+  },
+  {
+    "id": "databricks",
+    "displayName": "Databricks",
+    "experimental": true,
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "host",
+              "kind": "text",
+              "label": "Workspace",
+              "placeholder": "dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+              "required": true
+            },
+            {
+              "key": "warehouse",
+              "kind": "text",
+              "label": "SQL warehouse ID",
+              "placeholder": "abcdef0123456789",
+              "required": true
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "signIn",
+              "kind": "choice",
+              "label": "Sign in with",
+              "options": [
+                { "value": "principal", "label": "A service principal" },
+                { "value": "token", "label": "An access token" }
+              ],
+              "default": "principal"
+            },
+            {
+              "key": "clientId",
+              "kind": "text",
+              "label": "Client ID",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["principal"] }
+            },
+            {
+              "key": "clientSecret",
+              "kind": "secret",
+              "label": "Client secret",
+              "required": true,
+              "minLength": 4,
+              "visibleWhen": { "key": "signIn", "in": ["principal"] }
+            },
+            {
+              "key": "token",
+              "kind": "secret",
+              "label": "Access token",
+              "required": true,
+              "minLength": 4,
+              "visibleWhen": { "key": "signIn", "in": ["token"] }
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "catalogs",
+              "kind": "text",
+              "multiline": true,
+              "label": "Catalogs, one a line",
+              "placeholder": "main",
+              "advanced": true
+            },
+            {
+              "key": "results",
+              "kind": "choice",
+              "label": "Read results from",
+              "options": [
+                { "value": "storage", "label": "Cloud storage" },
+                { "value": "workspace", "label": "The workspace (25 MB at most)" }
+              ],
+              "default": "storage",
+              "advanced": true
+            },
+            {
+              "key": "caCertificate",
+              "kind": "secret",
+              "multiline": true,
+              "certificates": true,
+              "label": "CA certificate (PEM)",
+              "advanced": true
+            },
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Connections at most",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 10,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": true,
+      "foreignKeys": true,
+      "cancellation": "confirmed",
+      "readOnly": "none",
+      "binds": true,
+      "limits": { "time": false, "rows": true, "bytes": false, "read": false },
+      "billsByRead": false,
+      "resumesListing": true
+    },
+    "keyTypes": [
+      { "baseType": "integer", "pattern": "TINYINT|SMALLINT|INT|BIGINT", "group": "whole" },
+      {
+        "baseType": "decimal",
+        "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "string", "pattern": "STRING", "group": "text", "text": true },
+      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" },
+      { "baseType": "date", "pattern": "DATE", "group": "day" },
+      { "baseType": "datetime", "pattern": "TIMESTAMP", "group": "instant" },
+      { "baseType": "datetime", "pattern": "TIMESTAMP_NTZ", "group": "local" }
+    ],
+    "defaultStatementLimit": 10,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "influxdb",
     "displayName": "InfluxDB",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -881,14 +1128,21 @@
       "resumesListing": true
     },
     "keyTypes": [
-      { "baseType": "integer", "pattern": "U?Int64", "group": "same", "identical": true },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "U?Int64",
+        "group": "same",
+        "identical": true
+      },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": true,
         "pattern": "Utf8|Dictionary\\(Int32, Utf8\\)",
         "group": "text",
         "text": true
       },
-      { "baseType": "boolean", "pattern": "Boolean", "group": "flag" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "Boolean", "group": "flag" },
       { "baseType": "date", "pattern": "Utf8", "group": "day" },
       {
         "baseType": "datetime",
@@ -898,14 +1152,582 @@
         "identical": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [
       { "id": "sql", "displayName": "SQL" },
       { "id": "influxql", "displayName": "InfluxQL" }
     ]
   },
   {
+    "id": "sqlserver",
+    "displayName": "SQL Server",
+    "experimental": true,
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "host",
+              "kind": "text",
+              "label": "Host",
+              "placeholder": "db.example.com",
+              "required": true
+            },
+            {
+              "key": "port",
+              "kind": "number",
+              "label": "Port",
+              "min": 1,
+              "max": 65535,
+              "integer": true,
+              "default": 1433
+            },
+            { "key": "database", "kind": "text", "label": "Database name", "required": true },
+            {
+              "key": "user",
+              "kind": "text",
+              "label": "User name",
+              "placeholder": "novi_reader",
+              "required": true
+            },
+            { "key": "password", "kind": "secret", "label": "Password" }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "tls",
+              "kind": "choice",
+              "label": "Encryption (TLS)",
+              "options": [
+                { "value": "verify", "label": "Encrypted and verified" },
+                { "value": "require", "label": "Encrypted, certificate not checked" }
+              ],
+              "default": "verify"
+            },
+            {
+              "key": "caCertificate",
+              "kind": "secret",
+              "multiline": true,
+              "label": "CA certificate (PEM)",
+              "visibleWhen": { "key": "tls", "in": ["verify"] },
+              "advanced": true
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "routedHosts",
+              "kind": "text",
+              "label": "Hosts this server may send the connection on to",
+              "placeholder": "replica.example.com or .example.com",
+              "multiline": true,
+              "advanced": true
+            },
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Connections at most",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 5,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": true,
+      "foreignKeys": true,
+      "cancellation": "confirmed",
+      "readOnly": "none",
+      "binds": true,
+      "limits": { "time": false, "rows": false, "bytes": false, "read": false },
+      "billsByRead": false,
+      "resumesListing": true
+    },
+    "keyTypes": [
+      { "baseType": "integer", "pattern": "(?:tiny|small|big)?int", "group": "whole" },
+      {
+        "baseType": "decimal",
+        "pattern": "(?:decimal|numeric)\\((\\d+,\\s*\\d+)\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "decimal", "pattern": "(?:small)?money", "group": "money" },
+      { "baseType": "boolean", "pattern": "bit", "group": "flag" },
+      { "baseType": "date", "pattern": "date", "group": "day" },
+      { "baseType": "time", "pattern": "time\\((\\d)\\)", "group": "time", "identical": true },
+      {
+        "baseType": "datetime",
+        "pattern": "datetime2\\((\\d)\\)",
+        "group": "local",
+        "identical": true
+      },
+      { "baseType": "datetime", "pattern": "(?:small)?datetime", "group": "ticks" },
+      {
+        "baseType": "datetime",
+        "pattern": "datetimeoffset\\((\\d)\\)",
+        "group": "instant",
+        "identical": true
+      },
+      { "baseType": "string", "pattern": "uniqueidentifier", "group": "uuid" },
+      {
+        "baseType": "string",
+        "pattern": "n?(?:var)?char\\((?:\\d+|max)\\)(?: collate \\w+)?",
+        "group": "text",
+        "text": true
+      }
+    ],
+    "defaultStatementLimit": 16,
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
+  },
+  {
+    "id": "snowflake",
+    "displayName": "Snowflake",
+    "experimental": true,
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "account",
+              "kind": "text",
+              "label": "Account identifier",
+              "placeholder": "myorg-myaccount",
+              "required": true
+            },
+            {
+              "key": "user",
+              "kind": "text",
+              "label": "User",
+              "placeholder": "NOVI",
+              "required": true
+            },
+            {
+              "key": "privateKey",
+              "kind": "secret",
+              "multiline": true,
+              "label": "Private key (PEM)",
+              "required": true
+            },
+            {
+              "key": "passphrase",
+              "kind": "secret",
+              "label": "Private key passphrase, if it has one"
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "warehouse",
+              "kind": "listed",
+              "label": "Warehouse",
+              "list": "warehouses",
+              "requires": ["account", "user", "privateKey"],
+              "multiple": false,
+              "required": true
+            },
+            {
+              "key": "database",
+              "kind": "listed",
+              "label": "Database",
+              "list": "databases",
+              "requires": ["account", "user", "privateKey"],
+              "multiple": false,
+              "required": true
+            },
+            { "key": "role", "kind": "text", "label": "Role", "placeholder": "NOVI_READER" }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "host",
+              "kind": "text",
+              "label": "Host, for a private connection",
+              "placeholder": "myorg-myaccount.privatelink.snowflakecomputing.com",
+              "advanced": true
+            },
+            {
+              "key": "caCertificate",
+              "kind": "secret",
+              "multiline": true,
+              "label": "CA certificate (PEM)",
+              "advanced": true
+            },
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Connections at most",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 8,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "schemaChoices": {
+      "list": "schemas",
+      "requires": ["account", "user", "privateKey", "database"]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": true,
+      "foreignKeys": true,
+      "cancellation": "confirmed",
+      "readOnly": "none",
+      "binds": true,
+      "limits": { "time": true, "rows": true, "bytes": false, "read": false },
+      "billsByRead": false,
+      "resumesListing": true
+    },
+    "keyTypes": [
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "NUMBER\\(\\d+,\\s*0\\)",
+        "group": "whole"
+      },
+      {
+        "baseType": "decimal",
+        "pattern": "NUMBER\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": true,
+        "pattern": "VARCHAR(?:\\(\\d+\\))?",
+        "group": "text",
+        "text": true
+      },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" },
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
+      { "baseType": "datetime", "pattern": "TIMESTAMP_NTZ(?:\\(\\d\\))?", "group": "local" },
+      {
+        "baseType": "datetime",
+        "pattern": "TIMESTAMP_(?:LTZ|TZ)(?:\\(\\d\\))?",
+        "group": "instant"
+      }
+    ],
+    "defaultStatementLimit": 8,
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
+  },
+  {
+    "id": "trino",
+    "displayName": "Trino",
+    "experimental": true,
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "host",
+              "kind": "text",
+              "label": "Host",
+              "placeholder": "trino.example.com",
+              "required": true
+            },
+            {
+              "key": "port",
+              "kind": "number",
+              "label": "Port",
+              "min": 1,
+              "max": 65535,
+              "integer": true,
+              "default": 443
+            },
+            {
+              "key": "signIn",
+              "kind": "choice",
+              "label": "Sign in with",
+              "options": [
+                { "value": "password", "label": "User name and password" },
+                { "value": "token", "label": "Token (JWT)" },
+                { "value": "none", "label": "User name alone" }
+              ],
+              "default": "password"
+            },
+            {
+              "key": "user",
+              "kind": "text",
+              "label": "User name",
+              "placeholder": "novi_reader",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["password", "none"] }
+            },
+            {
+              "key": "password",
+              "kind": "secret",
+              "label": "Password",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["password"] }
+            },
+            {
+              "key": "token",
+              "kind": "secret",
+              "label": "Token",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["token"] }
+            },
+            {
+              "key": "catalog",
+              "kind": "listed",
+              "label": "Catalog",
+              "multiple": false,
+              "required": true,
+              "list": "catalogs",
+              "requires": ["host", "user", "password", "token"]
+            },
+            {
+              "key": "schema",
+              "kind": "listed",
+              "label": "Default schema",
+              "multiple": false,
+              "list": "schemas",
+              "requires": ["host", "user", "password", "token", "catalog"]
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "tls",
+              "kind": "choice",
+              "label": "Encryption (TLS)",
+              "options": [
+                { "value": "verify", "label": "Encrypted and verified" },
+                { "value": "require", "label": "Encrypted, certificate not checked" },
+                { "value": "disable", "label": "Off (trusted networks only)" }
+              ],
+              "default": "verify"
+            },
+            {
+              "key": "caCertificate",
+              "kind": "secret",
+              "multiline": true,
+              "label": "CA certificate (PEM)",
+              "visibleWhen": { "key": "tls", "in": ["verify"] },
+              "advanced": true
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "maxReadGigabytes",
+              "kind": "number",
+              "label": "A query reads at most (GB)",
+              "placeholder": "No limit",
+              "min": 0.001,
+              "max": 1000000
+            },
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Connections at most",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 5,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "schemaChoices": {
+      "list": "schemas",
+      "requires": ["host", "user", "password", "token", "catalog"]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": true,
+      "foreignKeys": false,
+      "cancellation": "confirmed",
+      "readOnly": "none",
+      "binds": true,
+      "limits": { "time": true, "rows": false, "bytes": false, "read": true },
+      "billsByRead": false,
+      "resumesListing": true
+    },
+    "keyTypes": [
+      { "baseType": "integer", "pattern": "tinyint|smallint|integer|int|bigint", "group": "whole" },
+      {
+        "baseType": "decimal",
+        "pattern": "decimal\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "float", "pattern": "double", "group": "double" },
+      {
+        "baseType": "string",
+        "pattern": "varchar(?:\\(\\d+\\))?|string",
+        "group": "text",
+        "text": true
+      },
+      { "baseType": "string", "pattern": "uuid", "group": "uuid" },
+      { "baseType": "boolean", "pattern": "boolean", "group": "flag" },
+      { "baseType": "date", "pattern": "date", "group": "day" },
+      {
+        "baseType": "datetime",
+        "pattern": "timestamptz|timestamp(?:\\(\\d+\\))?(?: with time zone)?",
+        "group": "same",
+        "identical": true
+      }
+    ],
+    "defaultStatementLimit": 16,
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
+  },
+  {
+    "id": "athena",
+    "displayName": "Amazon Athena",
+    "experimental": true,
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "region",
+              "kind": "text",
+              "label": "Region",
+              "placeholder": "eu-west-1",
+              "required": true
+            },
+            { "key": "accessKeyId", "kind": "secret", "label": "Access key ID", "required": true },
+            {
+              "key": "secretAccessKey",
+              "kind": "secret",
+              "label": "Secret access key",
+              "required": true
+            },
+            { "key": "sessionToken", "kind": "secret", "label": "Session token", "advanced": true },
+            {
+              "key": "workgroup",
+              "kind": "listed",
+              "label": "Workgroup",
+              "multiple": false,
+              "required": true,
+              "list": "workgroups",
+              "requires": ["region", "accessKeyId", "secretAccessKey"]
+            },
+            {
+              "key": "catalog",
+              "kind": "listed",
+              "label": "Data catalog",
+              "multiple": false,
+              "required": true,
+              "list": "catalogs",
+              "requires": ["region", "accessKeyId", "secretAccessKey"]
+            },
+            {
+              "key": "schema",
+              "kind": "listed",
+              "label": "Default database",
+              "multiple": false,
+              "list": "databases",
+              "requires": ["region", "accessKeyId", "secretAccessKey", "catalog"]
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "outputLocation",
+              "kind": "text",
+              "label": "Where results are written",
+              "placeholder": "As the workgroup says"
+            },
+            {
+              "key": "maxReadGigabytes",
+              "kind": "number",
+              "label": "A query reads at most (GB)",
+              "placeholder": "No limit",
+              "min": 0.001,
+              "max": 1000000
+            },
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Connections at most",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 10,
+              "advanced": true
+            },
+            {
+              "key": "endpoint",
+              "kind": "text",
+              "label": "Endpoint",
+              "placeholder": "https://athena.eu-west-1.amazonaws.com",
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "schemaChoices": {
+      "list": "databases",
+      "requires": ["region", "accessKeyId", "secretAccessKey", "catalog"]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": true,
+      "foreignKeys": false,
+      "cancellation": "confirmed",
+      "readOnly": "none",
+      "binds": true,
+      "limits": { "time": false, "rows": false, "bytes": false, "read": false },
+      "billsByRead": true,
+      "resumesListing": false
+    },
+    "keyTypes": [
+      { "baseType": "integer", "pattern": "tinyint|smallint|integer|int|bigint", "group": "whole" },
+      {
+        "baseType": "decimal",
+        "pattern": "decimal\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "float", "pattern": "double", "group": "double" },
+      {
+        "baseType": "string",
+        "pattern": "varchar(?:\\(\\d+\\))?|string",
+        "group": "text",
+        "text": true
+      },
+      { "baseType": "string", "pattern": "uuid", "group": "uuid" },
+      { "baseType": "boolean", "pattern": "boolean", "group": "flag" },
+      { "baseType": "date", "pattern": "date", "group": "day" },
+      {
+        "baseType": "datetime",
+        "pattern": "timestamptz|timestamp(?:\\(\\d+\\))?(?: with time zone)?",
+        "group": "same",
+        "identical": true
+      }
+    ],
+    "defaultStatementLimit": 10,
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
+  },
+  {
     "id": "azure-devops-boards",
     "displayName": "Azure DevOps Boards",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1038,18 +1860,31 @@
       { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
         "group": "whole"
       },
-      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "UHUGEINT",
+        "group": "unsigned128"
+      },
       {
         "baseType": "decimal",
         "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
-      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": true,
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": "collation"
+      },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
@@ -1063,15 +1898,17 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "date", "pattern": "DATE", "group": "day" },
-      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   },
   {
     "id": "amazon-dynamodb",
     "displayName": "Amazon DynamoDB",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1194,18 +2031,31 @@
       { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
         "group": "whole"
       },
-      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "UHUGEINT",
+        "group": "unsigned128"
+      },
       {
         "baseType": "decimal",
         "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
-      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": true,
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": "collation"
+      },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
@@ -1219,15 +2069,17 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "date", "pattern": "DATE", "group": "day" },
-      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   },
   {
     "id": "uploaded-files",
     "displayName": "Uploaded files",
+    "experimental": false,
     "form": { "sections": [] },
     "capabilities": {
       "structured": true,
@@ -1245,18 +2097,31 @@
       { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
       {
         "baseType": "integer",
+        "keepsKeyOnTransfer": true,
         "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
         "group": "whole"
       },
-      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "UHUGEINT",
+        "group": "unsigned128"
+      },
       {
         "baseType": "decimal",
         "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
-      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": true,
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": "collation"
+      },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
@@ -1270,9 +2135,10 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "date", "pattern": "DATE", "group": "day" },
-      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 1440, "minIntervalMinutes": 1, "managedFiles": true }
   }

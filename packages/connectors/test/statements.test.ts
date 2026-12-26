@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { checkSqliteStatement } from "../src/drivers/sqlite/statement.ts";
 import { createConnectContext } from "../src/index.ts";
 import { lex } from "../src/sql-lexer.ts";
-import { checkStatement } from "../src/statement-gate.ts";
+import { checkStatement, checkWholeText } from "../src/statement-gate.ts";
 import { syntaxOf } from "./support/languages.ts";
 import registered from "./support/registered.json" with { type: "json" };
 
@@ -87,6 +87,31 @@ describe("lex", () => {
     expect(lex("SELECT /* M! */ 2", MYSQL).executableComment).toBe(false);
     // Elsewhere `/*!` is an ordinary comment.
     expect(lex("SELECT /*! 1 */ 2", POSTGRES).executableComment).toBe(false);
+  });
+
+  it("ends a name in brackets at the first ], or past a doubled one where the language says so", () => {
+    const text = "SELECT 1 AS [a]]'] ; DROP TABLE t --'";
+    const doubled = { ...SQLITE, identifierBracketDoubled: true };
+    // SQLite's name ends at the first bracket: what follows is an odd bracket and a string.
+    expect(lex(text, SQLITE).statements).toHaveLength(1);
+    // Read as T-SQL reads it, the second statement is seen.
+    const lexed = lex(text, doubled);
+    expect(lexed.statements).toHaveLength(2);
+    expect(lexed.statements[0]?.tokens.at(-1)).toMatchObject({ kind: "name", text: "[a]]']" });
+    expect(lex("SELECT [a]]", doubled).unterminated).toBe(true);
+  });
+
+  it("ends a raw string at its first quote, where a language has them", () => {
+    const raw = { ...MYSQL, rawStrings: true };
+    const text = "SELECT r'\\'; DROP TABLE t --'";
+    expect(lex(text, raw).statements).toHaveLength(2);
+    expect(lex(text, MYSQL).statements).toHaveLength(1);
+    expect(lex('SELECT R"\\"; SELECT 2', raw).statements).toHaveLength(2);
+    // The string after it is an ordinary one, whose backslash escapes.
+    expect(lex("SELECT r'a''\\'; b'", raw).statements).toHaveLength(1);
+    // A word that ends in r is no prefix.
+    expect(lex("SELECT 1 AS chr'\\'; b'", raw).statements).toHaveLength(1);
+    expect(lex("SELECT r'a", raw).unterminated).toBe(true);
   });
 
   it("reports unterminated strings and comments", () => {
@@ -227,5 +252,26 @@ describe("a connect context's syntax", () => {
       expect.objectContaining({ code: "unsupported" }),
     );
     expect(() => createConnectContext().syntax("sql")).toThrow(/was not told how this engine/);
+  });
+});
+
+describe("checkWholeText", () => {
+  it("refuses text its engine would read only up to U+0000, without repeating it", () => {
+    let refused: unknown = null;
+    try {
+      checkWholeText("SELECT secret FROM t \0 WHERE id = 1");
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringContaining("U+0000"),
+    });
+    expect(String(refused)).not.toContain("secret");
+  });
+
+  it("lets every other character through", () => {
+    for (const text of ["", "SELECT '\u0001\t\r\n 😀 \ufffd' -- \u001f"])
+      expect(code(() => checkWholeText(text))).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { isJsonObject, type Json } from "@novi/core";
-import type { StoredSettings } from "@novi/viz";
+import { ownValue, type StoredSettings } from "@novi/viz";
 
 /**
  * Editing stored settings, which stay sparse: a setting is stored only
@@ -17,7 +17,7 @@ export function storedAt(settings: StoredSettings, path: SettingPath): Json | un
   let value: Json | undefined = settings as JsonObject;
   for (const key of path) {
     if (!isJsonObject(value)) return undefined;
-    value = value[key];
+    value = ownValue(value, key);
   }
   return value;
 }
@@ -32,7 +32,7 @@ export function setAt(settings: StoredSettings, path: SettingPath, value: Json):
   const [key, ...rest] = path;
   if (key === undefined) return settings;
   if (rest.length === 0) return { ...settings, [key]: value };
-  const inner = settings[key];
+  const inner = storedAt(settings, [key]);
   return { ...settings, [key]: setAt(isJsonObject(inner) ? inner : {}, rest, value) as JsonObject };
 }
 
@@ -42,7 +42,7 @@ export function setAt(settings: StoredSettings, path: SettingPath, value: Json):
  */
 export function removeAt(settings: StoredSettings, path: SettingPath): StoredSettings {
   const [key, ...rest] = path;
-  if (key === undefined || !(key in settings)) return settings;
+  if (key === undefined || !Object.hasOwn(settings, key)) return settings;
   const copy: Record<string, Json> = { ...settings };
   if (rest.length === 0) {
     delete copy[key];
@@ -55,6 +55,36 @@ export function removeAt(settings: StoredSettings, path: SettingPath): StoredSet
   if (Object.keys(next).length === 0) delete copy[key];
   else copy[key] = next as JsonObject;
   return copy;
+}
+
+/**
+ * `now` with the one value at `path` as `before` has it, and all else as it
+ * is: what undoing an edit of that value gives. A path goes into a list by
+ * position ("0"); a list that has lost or gained an entry since is left as it
+ * is, since nothing says which entry was edited. An object the edit made goes
+ * with the last of what it held, and one that stood empty stands.
+ */
+export function putBackAt(
+  now: Json | undefined,
+  before: Json | undefined,
+  path: SettingPath,
+): Json | undefined {
+  const [key, ...rest] = path;
+  if (key === undefined) return before;
+  if (Array.isArray(now)) {
+    if (!Array.isArray(before) || before.length !== now.length) return now;
+    const at = Number(key);
+    return now.map((entry, index) =>
+      index === at ? (putBackAt(entry, before[at], rest) ?? entry) : entry,
+    );
+  }
+  if (now !== undefined && !isJsonObject(now)) return now;
+  const held = isJsonObject(before) ? before : undefined;
+  const value = putBackAt(now && ownValue(now, key), held && ownValue(held, key), rest);
+  if (value !== undefined) return { ...now, [key]: value };
+  if (now === undefined) return undefined;
+  const { [key]: _, ...others } = now;
+  return held === undefined && Object.keys(others).length === 0 ? undefined : others;
 }
 
 /**

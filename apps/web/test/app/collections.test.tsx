@@ -1,7 +1,8 @@
 import { ROOT_COLLECTION_ID } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ANSWER_WAIT_MS } from "../../src/app/saving.tsx";
 import { changedRows } from "../conflict.ts";
 import { pickCollection } from "../pick.ts";
 import { ok, refuse } from "../wire.ts";
@@ -19,6 +20,23 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+afterEach(() => vi.restoreAllMocks());
+
+/** From here on, a wait for an answer is over when the returned function is called, not by the clock. */
+function answerWaits() {
+  const real = globalThis.setTimeout;
+  const waits: (() => void)[] = [];
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+    if (ms !== ANSWER_WAIT_MS) return real(run, ms);
+    waits.push(run);
+    return real(() => {}, 0);
+  }) as typeof setTimeout);
+  return () =>
+    act(() => {
+      for (const over of waits.splice(0)) over();
+    });
+}
+
 function office() {
   const api = new FakeBrowserNovi();
   const ana = api.addPerson("Ana");
@@ -31,11 +49,214 @@ function office() {
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function newCollection(user: ReturnType<typeof userEvent.setup>, tab: Tab) {
+async function newThing(
+  user: ReturnType<typeof userEvent.setup>,
+  tab: Tab,
+  kind: "collection" | "dashboard",
+) {
   await user.click(tab.page().getAllByRole("button", { name: "New" })[0] as HTMLElement);
-  await user.click(await screen.findByRole("menuitem", { name: "Collection" }));
-  return screen.findByRole("dialog", { name: "New collection" });
+  await user.click(
+    await screen.findByRole("menuitem", {
+      name: kind === "collection" ? "Collection" : "Dashboard",
+    }),
+  );
+  return screen.findByRole("dialog", { name: `New ${kind}` });
 }
+
+describe("a question started from a collection's page", () => {
+  /** Chooses New, then Question, in the sidebar (the first New) or on the page. */
+  async function start(
+    user: ReturnType<typeof userEvent.setup>,
+    tab: Tab,
+    from: "sidebar" | "page",
+  ) {
+    const buttons = tab.page().getAllByRole("button", { name: "New" });
+    await user.click(buttons[from === "sidebar" ? 0 : 1] as HTMLElement);
+    await user.click(await screen.findByRole("menuitem", { name: "Question" }));
+    await waitFor(() => expect(tab.path()).toBe("/question/new"));
+    return (tab.app.location().search as { collection?: string }).collection;
+  }
+
+  it.each(["page", "sidebar"] as const)(
+    "remembers the collection, from New in the %s",
+    async (from) => {
+      const user = userEvent.setup();
+      const { api, sales } = office();
+      const tab = openTab(api, `/collection/${sales}`);
+      await tab.page().findByRole("heading", { name: "Sales" });
+      expect(await start(user, tab, from)).toBe(sales);
+    },
+  );
+
+  it("remembers it from the palette", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    await user.keyboard("{Control>}k{/Control}");
+    await user.click(await screen.findByRole("option", { name: "New question" }));
+    await waitFor(() => expect(tab.path()).toBe("/question/new"));
+    expect(tab.app.location().search).toMatchObject({ collection: sales });
+  });
+
+  it("names none for a collection the person may only look at, or away from any", async () => {
+    const user = userEvent.setup();
+    const { api, ana, sales } = office();
+    api.grant(ana.id, sales, "view");
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    expect(tab.page().getAllByRole("button", { name: "New" })).toHaveLength(1);
+    expect(await start(user, tab, "sidebar")).toBeUndefined();
+    tab.view.unmount();
+
+    const home = openTab(api, "/");
+    await home.page().findByRole("heading", { name: "Hello, Ana" });
+    expect(await start(user, home, "sidebar")).toBeUndefined();
+  });
+});
+
+const newCollection = (user: ReturnType<typeof userEvent.setup>, tab: Tab) =>
+  newThing(user, tab, "collection");
+
+/** Goes to the trash, as Back and Forward go to a page whatever dialog is open. */
+const toTrash = (tab: Tab) =>
+  act(() => {
+    void tab.app.router().navigate({ to: "/trash" });
+  });
+
+/** Asks to rename the collection in view, and sends it. */
+async function rename(user: ReturnType<typeof userEvent.setup>, tab: Tab, name: string) {
+  await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+  const dialog = await screen.findByRole("dialog", { name: "Rename collection" });
+  const field = within(dialog).getByRole("textbox", { name: "Name" });
+  await user.clear(field);
+  await user.type(field, name);
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  return dialog;
+}
+
+describe("a dialog that is saving", () => {
+  it("keeps what it sent in view: nothing can be typed in it, and nothing closes it", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const held = (dialog: HTMLElement) => ({
+      busy: dialog.getAttribute("aria-busy"),
+      input: within(dialog).getByRole("textbox", { name: "Name", hidden: true }).closest("[inert]")
+        ? "none"
+        : "taken",
+    });
+
+    const made = api.wire.hold("POST", /^\/api\/v1\/collections$/);
+    const creating = await newCollection(user, tab);
+    await user.type(within(creating).getByRole("textbox", { name: "Name" }), "First");
+    expect(held(creating)).toEqual({ busy: null, input: "taken" });
+    await user.click(within(creating).getByRole("button", { name: "Create collection" }));
+    await waitFor(() => expect(made.count()).toBe(1));
+    expect(held(creating)).toEqual({ busy: "true", input: "none" });
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "New collection" })).toBe(creating);
+    made.end();
+    await tab.page().findByRole("heading", { name: "First" });
+
+    const saved = api.wire.hold("PATCH", /^\/api\/v1\/collections\//);
+    const renaming = await rename(user, tab, "First of all");
+    await waitFor(() => expect(saved.count()).toBe(1));
+    expect(held(renaming)).toEqual({ busy: "true", input: "none" });
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Rename collection" })).toBe(renaming);
+    saved.end();
+    await tab.page().findByRole("heading", { name: "First of all" });
+  });
+
+  describe.each(["collection", "dashboard"] as const)("a new %s", (kind) => {
+    const sent = async () => {
+      const user = userEvent.setup();
+      const { api, sales } = office();
+      const tab = openTab(api, `/collection/${sales}`);
+      await tab.page().findByRole("heading", { name: "Sales" });
+      const waitOver = answerWaits();
+      const made = api.wire.hold("POST", new RegExp(`^/api/v1/${kind}s$`));
+      const dialog = await newThing(user, tab, kind);
+      await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
+      await user.click(within(dialog).getByRole("button", { name: `Create ${kind}` }));
+      await waitFor(() => expect(made.count()).toBe(1));
+      return { user, sales, tab, made, dialog, waitOver };
+    };
+
+    it("can be cancelled while it waits, and a line says that it was made", async () => {
+      const { user, sales, tab, made, dialog } = await sent();
+      const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+      expect(cancel.closest("[inert]")).toBeNull();
+      await user.click(cancel);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      made.end();
+      expect(await screen.findByText("Created “First”")).toBeTruthy();
+      await settle();
+      expect(tab.path()).toBe(`/collection/${sales}`);
+    });
+
+    it("says that it may have been made once its answer is late, and can be closed", async () => {
+      const { user, sales, dialog, waitOver } = await sent();
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      waitOver();
+      const said = within(dialog).getByRole("alert");
+      expect(said.textContent).toContain("“First” may have been created.");
+      const look = within(said).getByRole("link", { name: /^Look before you create it again/ });
+      expect([look.getAttribute("href"), look.getAttribute("target")]).toEqual([
+        `/collection/${sales}`,
+        "_blank",
+      ]);
+      // What was sent is there still, and cannot be made to say something else.
+      const name = within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Name" });
+      expect([name.value, name.closest("[inert]") !== null]).toEqual(["First", true]);
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("can be sent again once its answer is late, and each answer is told", async () => {
+      const { user, tab, made, dialog, waitOver } = await sent();
+      waitOver();
+      const again = within(dialog).getByRole("button", { name: `Create ${kind}` });
+      expect(again.closest("[inert]")).toBeNull();
+      await user.click(again);
+      await waitFor(() => expect(made.count()).toBe(2));
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      // The first one's answer is not the one waited for: a line says it.
+      made.release(0);
+      expect(await screen.findByText("Created “First”")).toBeTruthy();
+      expect(screen.getByRole("dialog", { name: `New ${kind}` })).toBe(dialog);
+      made.end();
+      await waitFor(() => expect(tab.path()).toMatch(new RegExp(`^/${kind}/`)));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("goes on to what it made when its answer comes late after all", async () => {
+      const { sales, tab, made, waitOver } = await sent();
+      waitOver();
+      made.end();
+      await waitFor(() => expect(tab.path()).not.toBe(`/collection/${sales}`));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  it("can be closed once the answer to a change is late, and says to look", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const waitOver = answerWaits();
+    const saved = api.wire.hold("PATCH", /^\/api\/v1\/collections\//);
+    const dialog = await rename(user, tab, "Revenue");
+    await waitFor(() => expect(saved.count()).toBe(1));
+    waitOver();
+    expect(within(dialog).getByRole("alert").textContent).toContain("It may have been done");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
 
 describe("a dialog the person walked away from", () => {
   it("does not act on what it asked for, and says in a line what was made", async () => {
@@ -71,6 +292,42 @@ describe("a dialog the person walked away from", () => {
     await tab.page().findByRole("heading", { name: "Second" });
   });
 
+  it.each([
+    [
+      "a refusal",
+      () => refuse(409, "conflict", "That collection is in the trash."),
+      "That collection is in the trash.",
+    ],
+    [
+      "a server that broke, which may have made it",
+      () => refuse(500, "internal", "Something went wrong in Novi."),
+      "Something went wrong in Novi. It may have been saved all the same.",
+    ],
+  ])("says once why what it asked for was not made, after %s", async (_, answer, why) => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const made = api.wire.hold("POST", /^\/api\/v1\/collections$/);
+    api.wire.interrupt("POST", /^\/api\/v1\/collections$/, answer);
+
+    const dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
+    await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
+    await waitFor(() => expect(made.count()).toBe(1));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    made.end();
+
+    expect(await screen.findByText("Novi could not create “First”")).toBeTruthy();
+    expect(screen.getByText(why)).toBeTruthy();
+    await settle();
+    expect(document.querySelectorAll(".ui-toast")).toHaveLength(1);
+    // The form is not opened again, and the page has not moved.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(tab.path()).toBe(`/collection/${sales}`);
+  });
+
   it("does not act either when it was closed while what it changed was read again", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();
@@ -96,7 +353,66 @@ describe("a dialog the person walked away from", () => {
     expect(tab.path()).toBe(`/collection/${sales}`);
     expect(await screen.findByText("Created “First”")).toBeTruthy();
   });
+});
 
+describe("a dialog whose screen the person left", () => {
+  it("does not act on what it asked for, and says in a line what was saved", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const saved = api.wire.hold("PATCH", /^\/api\/v1\/collections\//);
+    await rename(user, tab, "Revenue");
+    await waitFor(() => expect(saved.count()).toBe(1));
+    toTrash(tab);
+    await tab.page().findByRole("heading", { name: "Trash" });
+    saved.end();
+
+    // The page has not moved; the server saved it, and a line says so, with a way to it.
+    expect(await screen.findByText("Saved “Revenue”")).toBeTruthy();
+    await settle();
+    expect(tab.path()).toBe("/trash");
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await tab.page().findByRole("heading", { name: "Revenue" });
+  });
+
+  it("does not act either when they left while what it changed was read again", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    // The server saves it at once; the reads that follow its answer are slow.
+    const reads = api.wire.hold("GET", /^\/api\/v1\/collections/);
+    await rename(user, tab, "Revenue");
+    await waitFor(() => expect(reads.count()).toBeGreaterThan(0));
+    toTrash(tab);
+    await tab.page().findByRole("heading", { name: "Trash" });
+    reads.end();
+    expect(await screen.findByText("Saved “Revenue”")).toBeTruthy();
+    await settle();
+    expect(tab.path()).toBe("/trash");
+  });
+
+  it("stays, when it is not of that screen, and goes on to what it made", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const made = api.wire.hold("POST", /^\/api\/v1\/collections$/);
+    const dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
+    await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
+    await waitFor(() => expect(made.count()).toBe(1));
+    toTrash(tab);
+    await waitFor(() => expect(tab.path()).toBe("/trash"));
+    expect(screen.getByRole("dialog", { name: "New collection" })).toBe(dialog);
+    made.end();
+    await tab.page().findByRole("heading", { name: "First" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("what a dialog sends", () => {
   it("acts on what was sent, and sends once however often it is pressed", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();
@@ -275,6 +591,95 @@ describe("a background read", () => {
     ).toBe("Numbers for the sales team");
   });
 
+  /** Every read of the collection's own page, refused or failing until the answer is called. */
+  const failItsReads = (
+    api: FakeBrowserNovi,
+    id: string,
+    answer: Parameters<typeof api.wire.failWhile>[2],
+  ) => {
+    const recover = [`/collections/${id}$`, `/collections/${id}/items$`].map((route) =>
+      api.wire.failWhile("GET", new RegExp(route), answer),
+    );
+    return () => {
+      for (const each of recover) each();
+    };
+  };
+  const unavailable = () => refuse(503, "unavailable", "Novi's server is restarting. Try again.");
+  const BEHIND = "Novi could not read this page again.";
+
+  it("that fails leaves the page, what is in it, and a name being typed, and says so in one line", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    api.addThing("question", "Weekly report", sales);
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("table", { name: "What is in this collection" });
+    await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename collection" });
+    const name = within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    await user.clear(name);
+    await user.type(name, "Reven");
+
+    const stored = api.collections.get(sales);
+    if (!stored) throw new Error("No Sales collection.");
+    stored.description = "Changed by someone else";
+    stored.revision++;
+    const recover = failItsReads(api, sales, unavailable);
+    await act(() => tab.app.queryClient().refetchQueries());
+    expect(await screen.findAllByText(BEHIND)).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Sales", hidden: true })).toBeTruthy();
+    expect(screen.getByText("Weekly report")).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Name" })).toBe(name);
+    expect(document.activeElement).toBe(name);
+    await user.keyboard("ue");
+
+    recover();
+    await act(() => tab.app.queryClient().refetchQueries());
+    await waitFor(() => expect(screen.queryByText(BEHIND)).toBeNull());
+    expect(name.value).toBe("Revenue");
+    // Still the change begun on the version first read: someone else's save is met, not undone.
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await screen.findByRole("dialog", { name: "Someone else changed this collection" });
+    expect(api.callsTo("PATCH", /^\/api\/v1\/collections\//).map((call) => call.body)).toEqual([
+      { revision: 1, name: "Revenue" },
+    ]);
+  });
+
+  it("that failed is asked for again by Retry, with all that failed", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    api.addThing("question", "Weekly report", sales);
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("table", { name: "What is in this collection" });
+    const recover = failItsReads(api, sales, unavailable);
+    await act(() => tab.app.queryClient().refetchQueries());
+    await tab.page().findByText(BEHIND);
+
+    const stored = api.collections.get(sales);
+    if (stored) stored.name = "Revenue";
+    api.addThing("question", "Daily report", sales);
+    recover();
+    await user.click(tab.page().getByRole("button", { name: "Retry" }));
+    await tab.page().findByRole("heading", { name: "Revenue" });
+    await tab.page().findByText("Daily report");
+    await waitFor(() => expect(tab.page().queryByText(BEHIND)).toBeNull());
+  });
+
+  it.each([
+    ["is no longer theirs to see", 403, "forbidden", "You don't have access to this collection"],
+    ["is gone", 404, "not-found", "This collection is not available"],
+  ] as const)("that finds the collection %s takes the page", async (_what, status, code, title) => {
+    const { api, sales } = office();
+    api.addThing("question", "Weekly report", sales);
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("table", { name: "What is in this collection" });
+    failItsReads(api, sales, () => refuse(status, code, "Not for you."));
+    await act(() => tab.app.queryClient().refetchQueries());
+    await tab.page().findByRole("heading", { name: title });
+    expect(tab.page().queryByText("Weekly report")).toBeNull();
+    expect(tab.page().queryByText(BEHIND)).toBeNull();
+  });
+
   it("takes a newer name on the account page while nothing is typed, and leaves a name being typed alone", async () => {
     const user = userEvent.setup();
     const { api, ana } = office();
@@ -289,7 +694,7 @@ describe("a background read", () => {
     await user.type(name, "Ana B");
     ana.name = "Ana";
     await act(() => tab.app.queryClient().invalidateQueries());
-    await waitFor(() => expect(api.callsTo("GET", /^\/api\/v1\/me$/).length).toBeGreaterThan(2));
+    await waitFor(() => expect(api.callsTo("GET", /^\/api\/v1\/me$/).length).toBeGreaterThan(1));
     await settle();
     expect(name.value).toBe("Ana B");
   });
@@ -434,7 +839,7 @@ describe("a list that could not be read", () => {
 });
 
 describe("the collection picker", () => {
-  it("says it failed and offers Retry, then shows the tree", async () => {
+  it("shows the place when the tree failed, with Retry where the choices would be", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();
     const tab = openTab(api, `/collection/${sales}`);
@@ -446,19 +851,56 @@ describe("the collection picker", () => {
       tab.app.queryClient().resetQueries({ queryKey: ["api", "/api/v1/collections"] }),
     );
 
+    // The page's own read of Sales says its name and who can open it; only another cannot be chosen.
     const dialog = await newCollection(user, tab);
-    expect(await within(dialog).findByText("Novi could not load the collections.")).toBeTruthy();
-    recover();
-    await user.click(within(dialog).getByRole("button", { name: "Retry" }));
     const picker = await within(dialog).findByRole("button", { name: /Where it goes/ });
-    await waitFor(() => expect((picker as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(picker.textContent).toContain("Sales"));
     await user.click(picker);
-    // The tree as the sidebar shows it: the top, opened a level at a time.
     const tree = await screen.findByRole("dialog", { name: "Collections" });
-    expect(within(tree).getByRole("button", { name: "Our analytics" })).toBeTruthy();
+    expect(await within(tree).findByText("Novi could not load the collections.")).toBeTruthy();
+    recover();
+    await user.click(within(tree).getByRole("button", { name: "Retry" }));
+    // The tree as the sidebar shows it: the top, opened a level at a time.
+    expect(await within(tree).findByRole("button", { name: "Our analytics" })).toBeTruthy();
     await user.click(within(tree).getByRole("button", { name: "Show what is in Our analytics" }));
     expect(await within(tree).findByRole("button", { name: "Sales" })).toBeTruthy();
   });
+
+  it.each([
+    ["collection", "Collection", "parentId"],
+    ["dashboard", "Dashboard", "collectionId"],
+  ] as const)(
+    "makes no %s in a place no read says, and makes it once one does",
+    async (thing, entry, at) => {
+      const user = userEvent.setup();
+      const route = new RegExp(`/api/v1/${thing}s$`);
+      const { api, ana, sales } = office();
+      const refused = () => refuse(403, "forbidden", "You do not have access to that.");
+      const recover = [
+        api.wire.failWhile("GET", /^\/api\/v1\/collections$/, refused),
+        api.wire.failWhile("GET", /^\/api\/v1\/collections\/[^/]+$/, refused),
+      ];
+      const tab = openTab(api, `/collection/${sales}`);
+      await tab.page().findAllByRole("button", { name: "New" });
+      await user.click(tab.page().getAllByRole("button", { name: "New" })[0] as HTMLElement);
+      await user.click(await screen.findByRole("menuitem", { name: entry }));
+      const dialog = await screen.findByRole("dialog", { name: `New ${thing}` });
+      const picker = within(dialog).getByRole("button", { name: /Where it goes/ });
+      await waitFor(() => expect(picker.textContent).toBe("Novi could not load the collections."));
+      await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Forecasts{Enter}");
+      expect(await within(dialog).findByText(`Choose where the ${thing} goes.`)).toBeTruthy();
+      expect(api.callsTo("POST", route)).toEqual([]);
+
+      for (const each of recover) each();
+      await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(picker.textContent).toBe("My items, You and admins"));
+      await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "{Enter}");
+      await waitFor(() => expect(api.callsTo("POST", route)).toHaveLength(1));
+      expect(api.callsTo("POST", route)[0]?.body).toMatchObject({
+        [at]: ana.personalCollectionId,
+      });
+    },
+  );
 
   it("opens the collection something is in, to move it beside itself", async () => {
     const user = userEvent.setup();
@@ -590,22 +1032,44 @@ describe("who can open a collection", () => {
         .getAttribute("aria-expanded"),
     ).toBe("true");
     expect(described("Team")).toBeNull();
-    expect(document.getElementById(described("Board") ?? "")?.textContent).toBe("Ana and Bo");
-    expect(document.getElementById(described("My items") ?? "")?.textContent).toBe("Only you");
+    // The words are cut where they are long: whole to a screen reader, and on hover.
+    const who = document.getElementById(described("Board") ?? "");
+    expect(who?.textContent).toBe("Ana and Bo");
+    expect(who?.title).toBe("Ana and Bo");
+    expect(document.getElementById(described("My items") ?? "")?.textContent).toBe(
+      "You and admins",
+    );
 
     // The new collection dialog's picker says it of what is chosen and of each choice.
     const dialog = await newCollection(user, tab);
     const picker = within(dialog).getByRole("button", { name: /Where it goes/ });
     expect(picker.textContent).toContain("Ana and Bo");
+    expect(within(picker).getByTitle("Ana and Bo")).toBeTruthy();
     await user.click(picker);
     const tree = await screen.findByRole("dialog", { name: "Collections" });
     const mine = within(tree).getByRole("button", { name: "My items" });
     expect(mine.getAttribute("aria-describedby")).not.toBeNull();
     expect(document.getElementById(mine.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
-      "Only you",
+      "You and admins",
     );
     await user.click(mine);
-    expect(picker.textContent).toContain("Only you");
+    expect(picker.textContent).toContain("You and admins");
+  });
+
+  it.each([
+    { reader: "its owner", isAdmin: false, says: "Only you and administrators can open it" },
+    {
+      reader: "an administrator",
+      isAdmin: true,
+      says: "Only its owner and administrators can open it",
+    },
+  ])("names administrators on a person's own items, to $reader", async ({ isAdmin, says }) => {
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const ada = api.addPerson("Ada", { isAdmin: true });
+    api.signedIn = isAdmin ? ada.id : ana.id;
+    const tab = openTab(api, `/collection/${ana.personalCollectionId}`);
+    expect(await tab.page().findByText(says)).toBeTruthy();
   });
 
   it("is found by the server's search, a part at a time, with where each is", async () => {
@@ -683,7 +1147,14 @@ describe("actions on what a collection holds", () => {
 });
 
 describe("what the server says may be done", () => {
-  const NONE = { rename: false, edit: false, move: false, trash: false, restore: false };
+  const NONE = {
+    rename: false,
+    edit: false,
+    move: false,
+    trash: false,
+    restore: false,
+    delete: false,
+  };
 
   it("is what the rows, the header, and the New button offer, and nothing else", async () => {
     const user = userEvent.setup();

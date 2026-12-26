@@ -11,6 +11,7 @@ import {
 } from "react-grid-layout";
 import { useLatest } from "../../../ui/refs.ts";
 import { type Box, COLUMNS, GAP, ROW_HEIGHT } from "../layout.ts";
+import { wholeTitles } from "./ViewGrid.tsx";
 
 /**
  * The grid while editing: cards dragged by their header and resized from
@@ -105,7 +106,7 @@ export default function EditGrid({ items, renderItem, onLayout, packed }: EditGr
   );
 
   return (
-    <div ref={containerRef} className="dash-edit-grid">
+    <div ref={containerRef} className="dash-edit-grid" onPointerOver={wholeTitles}>
       {mounted ? (
         <GridLayout
           width={width}

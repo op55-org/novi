@@ -283,6 +283,54 @@ describe("something a person may not see", () => {
           call_(c, dashboardRoutes.restore, { params: { id }, body: { revision } }),
       },
       {
+        label: "what deleting it for good would take",
+        kind: "collection",
+        send: (c, id) => call_(c, collectionRoutes.deletePreview, { params: { id } }),
+      },
+      ...[0, 98].map(
+        (offset): Probe => ({
+          label: `delete for good, revision read + ${offset}`,
+          kind: "collection",
+          send: (c, id, revision) =>
+            call_(c, collectionRoutes.delete, {
+              params: { id },
+              body: { revision: revision + offset, seal: "guessed" },
+            }),
+        }),
+      ),
+      {
+        label: "what deleting it for good would take",
+        kind: "question",
+        send: (c, id) => call_(c, questionRoutes.deletePreview, { params: { id } }),
+      },
+      ...[0, 98].map(
+        (offset): Probe => ({
+          label: `delete for good, revision read + ${offset}`,
+          kind: "question",
+          send: (c, id, revision) =>
+            call_(c, questionRoutes.delete, {
+              params: { id },
+              body: { revision: revision + offset, seal: "guessed" },
+            }),
+        }),
+      ),
+      {
+        label: "what deleting it for good would take",
+        kind: "dashboard",
+        send: (c, id) => call_(c, dashboardRoutes.deletePreview, { params: { id } }),
+      },
+      ...[0, 98].map(
+        (offset): Probe => ({
+          label: `delete for good, revision read + ${offset}`,
+          kind: "dashboard",
+          send: (c, id, revision) =>
+            call_(c, dashboardRoutes.delete, {
+              params: { id },
+              body: { revision: revision + offset, seal: "guessed" },
+            }),
+        }),
+      ),
+      {
         label: "a filter's values",
         kind: "dashboard",
         send: (c, id) =>

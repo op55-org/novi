@@ -47,7 +47,9 @@ const REPEAT_SAFE = new Set(["min", "max", "count-distinct", "approx-distinct"])
  * A join matches at most one row when its condition equates, among other
  * conditions, the joined table's single-column primary key with something;
  * or, for a saved question, its one grouping, or nothing when it returns
- * one row. Joins through foreign keys (`via`) match at most one row.
+ * one row. A lookup through a foreign key (`via`) is not judged: it matches
+ * at most one row where its target holds each value once, which nothing
+ * here can tell.
  */
 export function repeatedRows(stage: ResolvedStage, source: ResolvedRelation): Diagnostic[] {
   const repeating = stage.joins.filter((join) => !matchesAtMostOne(join));

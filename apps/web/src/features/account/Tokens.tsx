@@ -1,8 +1,11 @@
 import {
   type AccessToken,
   type AgentScope,
+  authRoutes,
   datasourceRoutes,
   isNoviError,
+  type Me,
+  type ProviderShape,
   SIGN_IN_AGAIN,
   type TokenPolicy,
   tokenRoutes,
@@ -11,8 +14,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Copy, KeyRound, LogIn } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { apiKey, apiQuery, authStatusQuery, call, keptRead, useMe } from "../../api/index.ts";
+import { lateLine, useSayFailed, useSubmit } from "../../app/saving.tsx";
+import { useUnread } from "../../app/shell/Page.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -36,6 +40,8 @@ import {
   useCopy,
   useToast,
 } from "../../ui/index.ts";
+import { CredentialsForm } from "../auth/CredentialsForm.tsx";
+import { useRememberMe } from "../auth/session.ts";
 import { useStartProvider } from "../auth/startProvider.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 
@@ -88,6 +94,9 @@ export function RevokeTokensChoice({
  */
 export function Tokens() {
   const list = useQuery(apiQuery(tokenRoutes.list));
+  // A token just made is shown once, in a dialog of this section: it stays through a failed read.
+  const kept = keptRead(list);
+  useUnread(kept.unread);
   const [making, setMaking] = useState(false);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   const queryClient = useQueryClient();
@@ -102,7 +111,7 @@ export function Tokens() {
     void navigate({ to: "/account", search: {}, replace: true });
   }, [search.token, list.data, enabled]);
 
-  if (list.isPending) {
+  if (kept.state === "pending") {
     return (
       <section className="account__group" aria-label={t("Tokens")}>
         <Loading label={t("Loading your tokens")}>
@@ -111,22 +120,22 @@ export function Tokens() {
       </section>
     );
   }
-  if (list.isError) {
+  if (kept.state === "lost") {
     return (
       <section className="account__group" aria-label={t("Tokens")}>
         <ErrorState
           size="compact"
           align="start"
           title={t("Novi could not load your tokens")}
-          error={list.error}
-          onRetry={() => void list.refetch()}
-          retrying={list.isRefetching}
+          error={kept.error}
+          onRetry={kept.retry}
+          retrying={kept.retrying}
           headingLevel={2}
         />
       </section>
     );
   }
-  const { policy, tokens } = list.data;
+  const { policy, tokens } = kept.data;
   if (!policy.enabled && tokens.length === 0) return null;
   return (
     <section className="account__group" aria-label={t("Tokens")}>
@@ -183,7 +192,10 @@ export function abilitiesOf(scopes: readonly AgentScope[]): string[] {
   return abilities.length > 0 ? abilities : [t("Reads")];
 }
 
-/** What a token is limited to, by the names the person may still see. */
+/**
+ * What a token is limited to, by the names the person may still see. A
+ * limit to a collection reaches every collection inside it.
+ */
 export function limitsOf(token: AccessToken): string[] {
   const named = (limits: AccessToken["dataSources"]) =>
     (limits ?? []).map((limit) => limit.name ?? t("a data source you no longer see"));
@@ -196,7 +208,7 @@ export function limitsOf(token: AccessToken): string[] {
       : [t("Only {names}", { names: named(token.dataSources).join(", ") })]),
     ...(token.collections === null
       ? []
-      : [t("Only in {names}", { names: collections.join(", ") })]),
+      : [t("Only in {names}, and collections inside", { names: collections.join(", ") })]),
   ];
 }
 
@@ -250,6 +262,9 @@ function lifetimes(policy: TokenPolicy): number[] {
   return [...new Set(days)].filter((day) => day <= policy.tokenMaxDays).sort((a, b) => a - b);
 }
 
+/** The choice of no one data source. Not empty, which a select shows as nothing chosen. */
+const EVERY_SOURCE = "every";
+
 /** The scopes a person chooses among; reading is every token's. */
 const CHOSEN: { scope: AgentScope; label: () => string; needs?: AgentScope; rows?: true }[] = [
   { scope: "data:read", label: () => t("Run queries and see rows"), rows: true },
@@ -263,8 +278,9 @@ const CHOSEN: { scope: AgentScope; label: () => string; needs?: AgentScope; rows
  * what it is limited to and how long it lives. A token outlasts the
  * session it is made in, so the person shows it is them: their password,
  * when they may sign in with one; otherwise the server asks for a recent
- * sign-in, and the dialog offers to sign in again through their provider,
- * which brings them back to it. Once made, it is shown once, with Copy and
+ * sign-in, and the dialog offers to sign in again through their provider:
+ * one they are sent to brings them back to it, and any other leaves what
+ * is typed here as it is. Once made, it is shown once, with Copy and
  * the address agents connect to. While it is being made the dialog holds,
  * so the token is not lost to a closed dialog.
  */
@@ -281,38 +297,51 @@ function NewTokenDialog({
 }) {
   const toast = useToast();
   const me = useMe();
+  const sayFailed = useSayFailed();
   const make = useSubmit();
   const copyText = useCopy();
   const copy = (text: string) => void copyText(text, t("Novi could not copy it"));
-  const start = useStartProvider(BACK_TO_NEW_TOKEN);
+  /** Signing in again, whatever the provider's way: one at a time, ended with the dialog. */
+  const again = useSubmit();
+  const start = useStartProvider(again, BACK_TO_NEW_TOKEN);
+  const rememberMe = useRememberMe();
+  /** Whether the dialog asks for the name and password their provider checks. */
+  const [asking, setAsking] = useState(false);
   const needsPassword = me.signIn.password;
-  const provider = me.signIn.sessionProvider ?? me.signIn.providers[0] ?? null;
+  /** The one their session began through, while they can sign in through it again. */
+  const provider =
+    me.signIn.providers.find((each) => each.id === me.signIn.sessionProvider?.id) ??
+    me.signIn.providers[0] ??
+    null;
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [scopes, setScopes] = useState<ReadonlySet<AgentScope>>(new Set());
-  const [sourceId, setSourceId] = useState<string>("");
+  const [sourceId, setSourceId] = useState<string>(EVERY_SOURCE);
   const [oneCollection, setOneCollection] = useState(false);
   const [collectionId, setCollectionId] = useState<string | null>(null);
   const [days, setDays] = useState(policy.tokenDefaultDays);
   const [tried, setTried] = useState(false);
   const [made, setMade] = useState<{ secret: string; name: string } | null>(null);
   const sources = useQuery({ ...apiQuery(datasourceRoutes.list), enabled: open && made === null });
+  const status = useQuery({ ...authStatusQuery(), enabled: open && asking });
 
   useEffect(() => {
     if (!open) return;
     setName("");
     setPassword("");
     setScopes(new Set());
-    setSourceId("");
+    setSourceId(EVERY_SOURCE);
     setOneCollection(false);
     setCollectionId(null);
     setDays(policy.tokenDefaultDays);
     setTried(false);
     setMade(null);
+    setAsking(false);
   }, [open]);
 
   const close = () => {
     make.end();
+    again.end();
     setMade(null);
     onOpenChange(false);
   };
@@ -345,13 +374,14 @@ function NewTokenDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (make.busy) return;
     setTried(true);
     if (name.trim() === "" || (oneCollection && collectionId === null)) return;
     if (needsPassword && password === "") return;
     const body = {
       name: name.trim(),
       scopes: CHOSEN.map((each) => each.scope).filter((scope) => scopes.has(scope)),
-      dataSourceIds: sourceId === "" ? null : [sourceId],
+      dataSourceIds: sourceId === EVERY_SOURCE ? null : [sourceId],
       collectionIds: oneCollection && collectionId !== null ? [collectionId] : null,
       expiresInDays: days,
       ...(needsPassword ? { password } : {}),
@@ -361,20 +391,43 @@ function NewTokenDialog({
         setMade({ secret: answer.secret, name: answer.token.name });
         onMade();
       },
-      doneAfterLeaving: (answer) => {
-        onMade();
-        toast({
-          tone: "error",
-          title: t("“{name}” was made but not shown", { name: answer.token.name }),
-          description: t("Revoke it and make another."),
-        });
+      left: (end) => {
+        if ("result" in end) {
+          onMade();
+          toast({
+            tone: "error",
+            title: t("“{name}” was made but not shown", { name: end.result.token.name }),
+            description: t("Revoke it and make another."),
+          });
+        } else sayFailed(t("Novi could not make “{name}”", { name: body.name }), end.error);
       },
     });
+    // The field's until it is sent: refused, it is typed again.
+    setPassword("");
+    setTried(false);
+  };
+
+  /** Signed in again: the form is as they left it, to be sent once more. */
+  const signedInAgain = (person: Me) => {
+    make.end();
+    setAsking(false);
+    rememberMe(person);
+  };
+  const signInThrough = ({ id, shape }: { id: string; shape: ProviderShape | null }) => {
+    if (shape === "redirect") start.go(id);
+    else if (shape === "credentials") setAsking(true);
+    else {
+      void again.run(
+        ({ signal }) =>
+          call(authRoutes.continueThrough, { params: { id }, body: { asked: true } }, { signal }),
+        { done: signedInAgain },
+      );
+    }
   };
 
   const offered = CHOSEN.filter((each) => policy.results === "rows" || !each.rows);
   const sourceOptions = [
-    { value: "", label: t("Every data source") },
+    { value: EVERY_SOURCE, label: t("Every data source") },
     ...(sources.data?.datasources ?? []).map((source) => ({
       value: source.id,
       label: source.name,
@@ -382,13 +435,59 @@ function NewTokenDialog({
   ];
   const address = new URL("/mcp", window.location.origin).toString();
 
+  if (asking && provider && made === null) {
+    const method = status.data?.methods.find((each) => each.id === provider.id);
+    const label = method?.prompt?.name ?? t("User name");
+    return (
+      <Dialog
+        open={open}
+        onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+        title={t("Sign in with {name}", { name: provider.name })}
+        held={again.busy}
+        late={lateLine(again)}
+      >
+        <CredentialsForm
+          name={{ label, missing: t("{label} is needed.", { label }) }}
+          busy={again.busy}
+          error={again.error}
+          onSend={(typed) => {
+            if (again.busy) return false;
+            void again.run(
+              ({ signal }) =>
+                call(
+                  authRoutes.signInThrough,
+                  { params: { id: provider.id }, body: typed },
+                  { signal },
+                ),
+              { done: signedInAgain },
+            );
+            return true;
+          }}
+          beside={
+            <Button
+              data-while-held=""
+              variant="quiet"
+              onClick={() => {
+                again.end();
+                setAsking(false);
+              }}
+            >
+              {t("Back")}
+            </Button>
+          }
+        />
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={made ? made.name : t("New token")}
       description={made ? undefined : t("What an agent reads with this token leaves Novi.")}
-      held={make.busy}
+      held={make.busy || again.busy}
+      late={lateLine(make) ?? lateLine(again)}
     >
       {made ? (
         <div className="app-dialog-form">
@@ -448,7 +547,7 @@ function NewTokenDialog({
               <Select value={sourceId} onValueChange={setSourceId} options={sourceOptions} />
             </Field>
             <Checkbox checked={oneCollection} onCheckedChange={setOneCollection}>
-              {t("Only one collection, and what it holds")}
+              {t("Only one collection, and those inside it")}
             </Checkbox>
             {oneCollection ? (
               <Field label={t("Collection")} error={collectionError}>
@@ -485,16 +584,16 @@ function NewTokenDialog({
           {signInAgain ? (
             <div className="account__sign-in-again" role="alert">
               <p>{refusal.message}</p>
-              {provider ? (
+              {provider?.shape ? (
                 <Button
                   icon={<LogIn />}
-                  loading={start.going === provider.id}
-                  onClick={() => start.go(provider.id)}
+                  loading={start.leaving !== null || again.busy}
+                  onClick={() => signInThrough(provider)}
                 >
                   {t("Continue with {name}", { name: provider.name })}
                 </Button>
               ) : null}
-              <DialogError error={start.error} />
+              <DialogError error={again.error} />
             </div>
           ) : (
             <DialogError

@@ -2653,7 +2653,6 @@
               },
               { "expectMissing": true, "match": "sum_total" }
             ],
-            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
             "legend": {
               "include": [{ "scale": "color" }],
               "maxShare": 0.5,

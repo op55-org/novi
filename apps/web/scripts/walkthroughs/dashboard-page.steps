@@ -1,0 +1,184 @@
+# What a dashboard's own page does with the whole dashboard and what is on
+# it: its description, Make a copy, Move, Move to trash and Restore; SQL
+# written on it opened from its card, changed, and brought back; a question
+# of its own started over with other data; a filter given a list of its
+# own; and the same page for someone who may not write SQL on the source.
+#
+# Prepare the server with dashboard-page-prepare.mjs, then, signed in as an
+# administrator (see the header of screenshot.mjs):
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes desktop --script scripts/walkthroughs/dashboard-page.steps
+
+/dashboard/${PAGE_BOARD}
+  expect=role=heading[name="${PAGE_NAME}"]
+  expect=text=What the team reads each Monday.
+  expect=role=region[name="Orders by channel"] >> css=.viz-chart
+  wait=600
+  shot=01-page
+  # A copy, named and described before it is made; it opens.
+  click=role=button[name="More"]
+  expect=role=menuitem[name="Make a copy"]
+  wait=300
+  shot=02-menu
+  click=role=menuitem[name="Make a copy"]
+  expect=role=dialog[name="Copy “${PAGE_NAME}”"]
+  expect-value=role=dialog >> role=textbox[name="Name" s]::${PAGE_NAME} (copy)
+  wait=300
+  shot=03-copy
+  click=role=dialog >> role=button[name="Make a copy"]
+  expect=role=heading[name="${PAGE_NAME} (copy)"]
+  expect=text=What the team reads each Monday.
+  expect=role=region[name="Orders in SQL"]
+  # Its description, changed with the rest of the draft.
+  click=role=button[name="Edit" s]
+  fill=role=textbox[name="Description"]::What the team reads each Monday.\nOrders are counted when they are placed.
+  wait=300
+  eval=(() => { const bar = document.querySelector(".dash__header").getBoundingClientRect(); const field = document.querySelector(".dash__description--field").getBoundingClientRect(); if (field.top - 4 < bar.bottom) throw new Error(`The bar covers the ring around the description: it ends at ${bar.bottom}, and the ring begins at ${field.top - 4}.`); })()
+  shot=04-description
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit" s]
+  expect=text=Orders are counted when they are placed.
+  # Moved to another collection, and still on screen.
+  click=role=button[name="More"]
+  click=role=menuitem[name="Move" s]
+  expect=role=dialog[name="Move “${PAGE_NAME} (copy)”"]
+  click=role=dialog >> role=button[name=/Move to/]
+  click=role=dialog[name="Collections"] >> role=button[name="Show what is in Our analytics"]
+  click=role=dialog[name="Collections"] >> role=button[name="${PAGE_ELSEWHERE}" s]
+  wait=300
+  shot=05-move
+  click=role=dialog >> role=button[name="Move" s]
+  expect-none=role=dialog
+  expect=css=.ui-toast >> text=Moved “${PAGE_NAME} (copy)”
+  # To the trash: its collection is shown. Going back, the page says where it is, and Restore is there.
+  click=role=button[name="More"]
+  click=role=menuitem[name="Move to trash"]
+  click=role=alertdialog >> role=button[name="Move to trash"]
+  expect=role=heading[name="${PAGE_ELSEWHERE}"]
+  expect=css=.ui-toast >> role=button[name="Undo"]
+  wait=300
+  shot=06-trashed
+  eval=history.back()
+  expect=text=This dashboard is in the trash.
+  expect-none=role=button[name="Edit" s]
+  wait=300
+  shot=07-in-the-trash
+  click=role=button[name="Restore"]
+  expect=role=button[name="Edit" s]
+  expect-none=text=This dashboard is in the trash.
+  wait=300
+  shot=08-restored
+
+# SQL written on the dashboard, opened from its card and brought back; then a question started over.
+/dashboard/${PAGE_BOARD}
+  click=role=button[name="Edit" s]
+  click=role=button[name="Options for Orders in SQL"]
+  click=role=menuitem[name="Edit question"]
+  expect=css=.cm-content
+  expect=role=heading[name="Orders in SQL"]
+  click=css=.cm-content
+  press=ControlOrMeta+End
+  type= ORDER BY orders DESC
+  click=role=button[name="Run" s]
+  expect=role=region[name="Answer"]
+  wait=600
+  shot=01-sql
+  click=role=button[name="Apply to dashboard"]
+  expect-value=role=dialog >> role=textbox[name="Name" s]::Orders in SQL
+  click=role=dialog >> role=button[name="Apply" s]
+  expect=role=region[name="Orders in SQL"]
+  expect=role=button[name="Save" s]
+  click=role=button[name="Options for Orders by channel"]
+  click=role=menuitem[name="Edit question"]
+  click=role=button[name="Data: Orders"]
+  click=role=button[name="Start over with other data"]
+  expect=role=option[name=/^Customers(?! by)/]
+  eval=(() => { const search = new URLSearchParams(location.search); if (!(search.has("dashboard") && search.has("owned"))) throw new Error(`Starting over left the dashboard: ${location.search}`); })()
+  click=role=option[name=/^Customers(?! by)/]
+  expect=role=button[name="Data: Customers"]
+  expect=text=Changes “Orders by channel”
+  wait=600
+  shot=02-started-over
+  click=role=button[name="Apply to dashboard"]
+  expect-value=role=dialog >> role=textbox[name="Name" s]::Orders by channel
+  fill=role=dialog >> role=textbox[name="Name" s]::Customers
+  click=role=dialog >> role=button[name="Apply" s]
+  expect=role=region[name="Customers" s]
+  expect=role=region[name="Orders in SQL"]
+  # The filter, with a list of its own: typed, labelled, and put in order.
+  click=role=button[name=/^Status/]
+  expect=role=dialog[name="Status"]
+  click=role=dialog[name="Status"] >> role=combobox[name="Choices"]
+  wait=300
+  shot=03-sources
+  click=role=option[name="A list of its own"]
+  # The select has the keyboard back a moment after its list closed; what is typed goes on from there.
+  expect-focus=role=dialog[name="Status"] >> role=combobox[name="Choices"]
+  fill=role=dialog[name="Status"] >> role=textbox[name="Add a choice"]::Completed
+  press=Enter
+  expect-focus=role=textbox[name="Add a choice"]
+  type=Returned
+  fill=role=dialog[name="Status"] >> role=textbox[name="Label of choice 2"]::Sent back
+  click=role=button[name="Options for choice 2"]
+  click=role=menuitem[name="Move up"]
+  expect-value=role=textbox[name="Choice 1"]::Returned
+  wait=300
+  shot=04-own-list
+  # The same choice twice is said at its line, once it is left, and holds the save.
+  fill=role=textbox[name="Add a choice"]::Returned
+  press=Tab
+  expect=role=dialog[name="Status"] >> role=alert
+  expect=role=button[name="Save" s][disabled]
+  wait=300
+  shot=05-same-choice
+  click=role=button[name="Options for choice 3"]
+  click=role=menuitem[name="Remove"]
+  expect-none=role=dialog[name="Status"] >> role=alert
+  click=role=dialog[name="Status"] >> role=button[name="Close"]
+  # A day with a part deleted is no day: its line says so and nothing is saved. Undo takes it out of the field too.
+  click=role=button[name="Add a filter"]
+  click=role=menuitem[name="Single date"]
+  click=css=.dash-drawer >> role=combobox[name="Choices"]
+  click=role=option[name="A list of its own"]
+  expect-focus=css=.dash-drawer >> role=combobox[name="Choices"]
+  focus=css=.dash-drawer input[type="date"]
+  # The fourth of April whichever of its parts the browser's language puts first.
+  type=04042026
+  expect-value=css=.dash-drawer__body li:first-child input[type="date"]::2026-04-04
+  press=ArrowLeft
+  press=Backspace
+  click=css=.dash-drawer__title
+  expect=css=.dash-drawer >> text=This choice has no complete day. Give it one, or remove it.
+  expect=role=button[name="Save" s][disabled]
+  wait=300
+  shot=06-unfinished-day
+  # The settings lie over the button at this size; the keys do the same.
+  press=ControlOrMeta+z
+  expect-none=css=.dash-drawer >> role=alert
+  eval=(() => { const day = document.querySelector('.dash-drawer input[type="date"]'); if (day.value !== "") throw new Error(`The field holds ${day.value}.`); if (day.validity.badInput) throw new Error("What was begun is still in the field."); })()
+  click=role=button[name="Remove filter"]
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit" s]
+  click=role=button[name=/^Status/]
+  expect=role=radio[name="Sent back"]
+  wait=300
+  shot=07-chosen-from-the-list
+  click=role=dialog[name="Status"] >> text=Sent back
+  click=role=button[name="Apply" s]
+  expect=role=button[name=/^Status.*Returned/]
+
+# Someone who may change the dashboard and not write SQL on its data.
+/dashboard/${PAGE_BOARD}
+  sign-in=${PAGE_EDITOR}
+  goto=/dashboard/${PAGE_BOARD}
+  click=role=button[name="Edit" s]
+  click=role=button[name="Options for Orders in SQL"]
+  expect=text=Editing this question needs permission to write SQL on Sample data.
+  expect-none=role=menuitem[name="Edit question"]
+  expect=role=menuitem[name="Remove"]
+  wait=300
+  shot=01-may-not-write-sql
+  press=Escape
+  click=role=button[name="Options for Customers"]
+  expect=role=menuitem[name="Edit question"]

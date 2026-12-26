@@ -4,8 +4,8 @@ import { contentAllows, refusal } from "./checker.ts";
 
 /**
  * What a person may do to a collection, a dashboard, or a question: rename
- * it, change what it holds, move it, put it in the trash, take it out. One
- * function decides, from the facts about the thing that the content module
+ * it, change what it holds, move it, put it in the trash, take it out,
+ * delete it for good. One function decides, from the facts about the thing that the content module
  * reads (as a request reads them, or inside a change's own transaction);
  * answers say what it decided (`actionsOf`), and the routes that change
  * things refuse with its reasons (`requireAction`), so a screen that offers
@@ -26,7 +26,10 @@ export interface TrashState {
 export const isTrashed = (trash: TrashState): boolean => trash.self || trash.above;
 
 /** What decides what a person may do to one thing. */
-export type ContentFacts =
+export type ContentFacts = {
+  /** Something acts with the person's access rather than the person: an agent, a public page, a report. */
+  agent: boolean;
+} & (
   | {
       kind: "collection";
       /** The person's level on it. */
@@ -53,7 +56,8 @@ export type ContentFacts =
       /** It belongs to a dashboard: it moves with it, and is changed, trashed, and restored only by its save. */
       owned: boolean;
       trash: TrashState;
-    };
+    }
+);
 
 /** What a person may do to one thing, as an answer says it. */
 export function actionsOf(facts: ContentFacts): ContentActions {
@@ -64,6 +68,7 @@ export function actionsOf(facts: ContentFacts): ContentActions {
     move: may("move"),
     trash: may("trash"),
     restore: may("restore"),
+    delete: may("delete"),
   };
 }
 
@@ -86,6 +91,29 @@ export function decideDependents(facts: ContentFacts, changesQuery: boolean): No
   );
 }
 
+/**
+ * Refuses unless the person may copy a dashboard, with the reason: they
+ * may see it, and it is not in the trash. What its cards read is not asked
+ * here: the copy leaves out each question of its own they may not see
+ * (`content/copies.ts`).
+ * Where the copy goes is decided as making a dashboard there is.
+ */
+export function requireCopy(facts: ContentFacts & { kind: "dashboard" }): void {
+  if (!contentAllows(facts.level, "view")) throw refusal(facts.level, "view", facts.kind);
+  if (facts.trash.self) {
+    throw new NoviError(
+      "conflict",
+      "This dashboard is in the trash. Restore it before copying it.",
+    );
+  }
+  if (facts.trash.above) {
+    throw new NoviError(
+      "conflict",
+      "The collection this dashboard is in is in the trash. Restore that collection first.",
+    );
+  }
+}
+
 /** Refuses unless the person may take `action`, with the reason. */
 export function requireAction(facts: ContentFacts, action: ContentAction): void {
   const refused = decideAction(facts, action);
@@ -96,23 +124,32 @@ export function requireAction(facts: ContentFacts, action: ContentAction): void 
 function decideAction(facts: ContentFacts, action: ContentAction): NoviError | null {
   const what = facts.kind;
   if (!contentAllows(facts.level, "edit")) return refusal(facts.level, "edit", what);
+  if (action === "delete" && facts.agent) {
+    return new NoviError(
+      "forbidden",
+      "An agent cannot delete anything for good. Its person deletes it from the trash.",
+    );
+  }
 
   if (facts.kind === "collection") {
+    // Who may put it in the trash may delete it for good: the one rule, for every kind.
+    const places =
+      action === "move" || action === "trash" || action === "restore" || action === "delete";
     if (action === "rename" && facts.top === "personal") {
       return new NoviError("forbidden", "A personal collection is named after its owner.");
     }
     if (action === "rename" && facts.top === "root" && !facts.administrator) {
       return new NoviError("forbidden", "Only an administrator can rename the root collection.");
     }
-    if ((action === "move" || action === "trash" || action === "restore") && facts.top !== null) {
+    if (places && facts.top !== null) {
       return new NoviError(
         "forbidden",
         facts.top === "root"
-          ? "The root collection cannot be moved or put in the trash."
-          : "A personal collection cannot be moved or put in the trash.",
+          ? "The root collection cannot be moved, put in the trash, or deleted."
+          : "A personal collection cannot be moved, put in the trash, or deleted.",
       );
     }
-    if (action === "move" || action === "trash" || action === "restore") {
+    if (places) {
       const parent = facts.parentLevel ?? "none";
       if (!contentAllows(parent, "edit")) return refusal(parent, "edit", "collection it is in");
       if (facts.holdsBelowEdit) {
@@ -122,7 +159,9 @@ function decideAction(facts: ContentFacts, action: ContentAction): NoviError | n
             ? "This collection holds collections you cannot change, so you cannot move it. Ask an administrator."
             : action === "trash"
               ? "This collection holds collections you cannot change, so you cannot put it in the trash. Ask an administrator."
-              : "This collection holds collections you cannot change, so you cannot restore it. Ask an administrator.",
+              : action === "delete"
+                ? "This collection holds collections you cannot change, so you cannot delete it. Ask an administrator."
+                : "This collection holds collections you cannot change, so you cannot restore it. Ask an administrator.",
         );
       }
     }
@@ -137,7 +176,9 @@ function decideAction(facts: ContentFacts, action: ContentAction): NoviError | n
         ? "This question belongs to a dashboard and moves with it. Move the dashboard instead."
         : action === "restore"
           ? "This question belongs to a dashboard. Add its card again on the dashboard to bring it back."
-          : "This question belongs to a dashboard and is saved with it. Change it, or remove its card, on the dashboard.",
+          : action === "delete"
+            ? "This question belongs to a dashboard and is deleted with it."
+            : "This question belongs to a dashboard and is saved with it. Change it, or remove its card, on the dashboard.",
     );
   }
 
@@ -145,6 +186,16 @@ function decideAction(facts: ContentFacts, action: ContentAction): NoviError | n
     if (!facts.trash.self) return new NoviError("conflict", `This ${what} is not in the trash.`);
     if (facts.trash.above) return restoreAboveFirst(facts);
     return null;
+  }
+  if (action === "delete") {
+    // Only what was put in the trash itself: what a collection there holds goes with it, or stays.
+    if (facts.trash.self) return null;
+    return new NoviError(
+      "conflict",
+      facts.trash.above
+        ? `The collection this ${what} is in is in the trash, not the ${what} itself. Delete that collection, or restore it first.`
+        : `This ${what} is not in the trash. Put it there before deleting it for good.`,
+    );
   }
   if (facts.trash.self || facts.trash.above) return inTheTrash(facts, action);
   return null;

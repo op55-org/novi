@@ -12,6 +12,13 @@ import { raw, type Sql, sql } from "../sql.ts";
 const DOUBLE_MAX = "1.7976931348623157e308";
 /** The smallest double above zero, as SQL text. */
 const DOUBLE_TINY = "4.9406564584124654e-324";
+/**
+ * The smallest double above zero that is not subnormal, as SQL text: the
+ * smallest an engine holds that does not document the doubles below it
+ * (SQL Server, whose `float` starts at 2.23E-308). A result nearer zero is
+ * zero there.
+ */
+export const SMALLEST_NORMAL = "2.2250738585072014e-308";
 
 /** 2^`power`, as SQL text that reads back as exactly that double. */
 const two = (power: number): Sql => raw(String(2 ** power));
@@ -61,9 +68,10 @@ function split(value: Sql): [Sql, Sql] {
  * `a × b` of doubles: missing past the range, and zero where the product
  * is too small to hold, that is at most 2^-1075 (half the smallest double,
  * which IEEE 754 rounds to zero). Written as `a × (b, missing, or zero)`, so
- * each operand's own value is multiplied in one place.
+ * each operand's own value is multiplied in one place. Where the engine
+ * holds no `subnormal` double, a product below `SMALLEST_NORMAL` is zero.
  */
-function guardedProduct(a: Sql, b: Sql): Sql {
+export function guardedProduct(a: Sql, b: Sql, subnormal = true): Sql {
   const ordinary = (value: Sql) => sql`ABS(${value}) BETWEEN ${two(-537)} AND ${two(511)}`;
   // Both above one: past the range for certain, or decided from the halved product.
   const large = sql`(CASE WHEN ABS(${a}) * ${UNDER_ONE} > ${raw(DOUBLE_MAX)} / ABS(${b}) THEN NULL WHEN ABS((${a} * 0.5) * ${b}) >= ${two(1023)} THEN NULL ELSE ${b} END)`;
@@ -75,7 +83,9 @@ function guardedProduct(a: Sql, b: Sql): Sql {
   const [leftHigh, leftLow] = split(left);
   const [rightHigh, rightLow] = split(right);
   const error = sql`((((${leftHigh} * ${rightHigh} - ${two(125)}) + ${leftHigh} * ${rightLow}) + ${leftLow} * ${rightHigh}) + ${leftLow} * ${rightLow})`;
-  const small = sql`(CASE WHEN ABS(${a}) * 4 <= ${raw(DOUBLE_TINY)} / ABS(${b}) THEN 0 ELSE (CASE SIGN(${left} * ${right} - ${two(125)}) WHEN -1 THEN 0 WHEN 0 THEN (CASE WHEN ${error} <= 0 THEN 0 ELSE ${b} END) ELSE ${b} END) END)`;
+  const small = !subnormal
+    ? sql`(CASE WHEN ABS(${a}) < ${raw(SMALLEST_NORMAL)} / ABS(${b}) THEN 0 ELSE ${b} END)`
+    : sql`(CASE WHEN ABS(${a}) * 4 <= ${raw(DOUBLE_TINY)} / ABS(${b}) THEN 0 ELSE (CASE SIGN(${left} * ${right} - ${two(125)}) WHEN -1 THEN 0 WHEN 0 THEN (CASE WHEN ${error} <= 0 THEN 0 ELSE ${b} END) ELSE ${b} END) END)`;
   const gate = sql`(CASE WHEN (${ordinary(a)} AND ${ordinary(b)}) OR ${b} = 0 THEN ${b} WHEN ABS(${a}) > 1 AND ABS(${b}) > 1 THEN ${large} WHEN ABS(${a}) < 1 AND ABS(${b}) < 1 THEN ${small} ELSE ${b} END)`;
   return sql`${a} * ${gate}`;
 }
@@ -85,15 +95,20 @@ function guardedProduct(a: Sql, b: Sql): Sql {
  * range, and zero where the quotient is too small to hold: there exactly,
  * as `|a| × 2^54 ≤ |b| × 2^-1021`, both sides exact. Operands between 1e-150
  * and 1e150 take the first branch: their quotient is far inside the range.
+ * Where the engine holds no `subnormal` double, a quotient below
+ * `SMALLEST_NORMAL` is zero.
  */
-export function exactDivide(a: Sql, b: Sql): Sql {
+export function exactDivide(a: Sql, b: Sql, subnormal = true): Sql {
   const ordinary = (value: Sql) => sql`ABS(${value}) BETWEEN 1e-150 AND 1e150`;
   const quotient = sql`${a} / ${b}`;
   // |b| < 1: past the range only where |a| ≥ |b| × 1e307, so |a| ≥ 1e-16;
   // the quotient is decided exactly from its half there.
   const large = sql`(CASE WHEN ABS(${a}) >= ABS(${b}) * 1e307 THEN (CASE WHEN ABS(${a}) * ${UNDER_ONE} > ABS(${b}) * ${raw(DOUBLE_MAX)} THEN NULL WHEN ABS((${a} * 0.5) / ${b}) >= ${two(1023)} THEN NULL ELSE ${quotient} END) ELSE ${quotient} END)`;
   // |b| > 1: zero only where |a| ≤ |b| × 2^-1075, so |a| < 1.
-  const small = sql`(CASE WHEN ABS(${a}) * ${two(54)} <= ABS(${b}) * ${two(-1021)} THEN ${a} * 0 ELSE ${quotient} END)`;
+  const none = subnormal
+    ? sql`ABS(${a}) * ${two(54)} <= ABS(${b}) * ${two(-1021)}`
+    : sql`ABS(${a}) < ABS(${b}) * ${raw(SMALLEST_NORMAL)}`;
+  const small = sql`(CASE WHEN ${none} THEN ${a} * 0 ELSE ${quotient} END)`;
   return sql`(CASE WHEN ${b} = 0 THEN NULL WHEN (${ordinary(a)} AND ${ordinary(b)}) OR ${a} = 0 THEN ${quotient} WHEN ABS(${b}) < 1 AND ABS(${a}) >= 1e-16 THEN ${large} WHEN ABS(${b}) > 1 AND ABS(${a}) < 1 THEN ${small} ELSE ${quotient} END)`;
 }
 
@@ -102,10 +117,12 @@ export function exactDivide(a: Sql, b: Sql): Sql {
  * (`CallContext.perGroup`) on an engine that fails a double past its range,
  * written through the guards above with each operand as the engine's
  * double (`Dialect.double`); for each row, and for other numbers, as
- * `writers` write them, which is the engine's own operator.
+ * `writers` write them, which is the engine's own operator. `subnormal` as
+ * `guardedProduct` takes it.
  */
 export function groupArithmetic(
   writers: Record<"+" | "-" | "*" | "abs", FunctionWriter>,
+  subnormal = true,
 ): Record<"+" | "-" | "*" | "abs", FunctionWriter> {
   const binary =
     (name: "+" | "-" | "*", guard: (a: Sql, b: Sql) => Sql): FunctionWriter =>
@@ -128,7 +145,7 @@ export function groupArithmetic(
     ...writers,
     "+": binary("+", (a, b) => guardedSum(a, b, "+")),
     "-": binary("-", (a, b) => guardedSum(a, b, "-")),
-    "*": binary("*", guardedProduct),
+    "*": binary("*", (a, b) => guardedProduct(a, b, subnormal)),
   };
 }
 

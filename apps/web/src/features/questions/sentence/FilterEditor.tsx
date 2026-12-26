@@ -18,7 +18,7 @@ import {
 } from "@novi/query";
 import { type FormEvent, useId, useMemo, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, Checkbox, Select } from "../../../ui/index.ts";
+import { Button, Checkbox, Select, useValueFocus } from "../../../ui/index.ts";
 import {
   DateRange,
   emptyInput,
@@ -182,7 +182,7 @@ function carried(
 
 /**
  * An operator and its values, as a form: the operator from a list, then the
- * editor it needs. Enter applies.
+ * editor it needs, which has the keyboard. Enter applies.
  */
 function OperatorForm({
   column,
@@ -200,6 +200,7 @@ function OperatorForm({
   const [input, setInput] = useState<FilterInput | null>(initial?.input ?? emptyInput(choice));
   const [tried, setTried] = useState(false);
   const errorId = useId();
+  const form = useValueFocus<HTMLFormElement>();
   // Only a filter that matches case says so, and can stop: text filters have no such control.
   const matchesCase = initial?.input.editor === "one" && initial.input.caseSensitive === true;
   const field = column.field ? env.metadata.field(column.field) : undefined;
@@ -216,6 +217,7 @@ function OperatorForm({
 
   return (
     <form
+      ref={form}
       className="question-filter"
       onSubmit={submit}
       noValidate={input?.editor !== "date" && input?.editor !== "date-range"}
@@ -235,6 +237,7 @@ function OperatorForm({
             );
             setTried(false);
           }}
+          leadsTo={form}
           options={operators.map((option) => ({ value: option.fn, label: option.label }))}
         />
       ) : null}
@@ -299,6 +302,7 @@ function BooleanFilter(props: ColumnFilterProps) {
           variant={current === true ? "secondary" : "quiet"}
           aria-pressed={current === true}
           onClick={() => choose(true)}
+          autoFocus={props.reading === undefined}
         >
           {t("True")}
         </Button>
@@ -406,7 +410,7 @@ function TimeFilter(props: ColumnFilterProps) {
       {relative ? (
         <fieldset className="question-filter__presets">
           <legend className="visually-hidden">{t("Quick periods")}</legend>
-          {pickPeriods(QUICK_PERIODS).map((preset) => (
+          {pickPeriods(QUICK_PERIODS).map((preset, index) => (
             <Button
               key={preset.label}
               size="compact"
@@ -415,6 +419,7 @@ function TimeFilter(props: ColumnFilterProps) {
               onClick={() =>
                 apply(build(typed, relative.fn, { editor: "relative", period: preset.period }))
               }
+              autoFocus={reading === undefined && index === 0}
             >
               {preset.label}
             </Button>

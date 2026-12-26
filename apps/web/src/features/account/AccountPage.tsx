@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { apiKey, call, isForbidden, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { useSayEnded, useSayFailed, useSubmit } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { themeOptions } from "../../app/shell/UserMenu.tsx";
 import { type ThemePreference, useThemePreference } from "../../app/theme.ts";
@@ -109,6 +109,7 @@ function NameForm() {
   const me = useMe();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const say = useSayEnded();
   const save = useSubmit();
   // The name in the field, and whether the person typed in it since the
   // server's name was taken: a newer name is taken only while they have not.
@@ -140,9 +141,12 @@ function NameForm() {
             );
             toast({ tone: "success", title: t("Saved") });
           },
-          doneAfterLeaving: (updated) => {
-            rememberMe(queryClient, updated);
-            toast({ tone: "success", title: t("Saved your name") });
+          left: (end) => {
+            if ("result" in end) rememberMe(queryClient, end.result);
+            say(
+              { saved: () => t("Saved your name"), failed: t("Novi could not save your name") },
+              end,
+            );
           },
         });
       }}
@@ -177,6 +181,7 @@ function PasswordForm() {
   const me = useMe();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const sayFailed = useSayFailed();
   const change = useSubmit();
   const liveTokens = useLiveTokens();
   const [current, setCurrent] = useState("");
@@ -208,6 +213,7 @@ function PasswordForm() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (change.busy) return;
     setTried(true);
     if (current === "" || next.length < 8) return;
     const body = { currentPassword: current, newPassword: next, revokeTokens };
@@ -216,17 +222,20 @@ function PasswordForm() {
     void change.run(() => call(meRoutes.changePassword, { body }), {
       done: (updated) => {
         rememberMe(queryClient, updated);
-        setCurrent("");
-        setNext("");
         setRevokeTokens(true);
-        setTried(false);
         changed(revoking);
       },
-      doneAfterLeaving: (updated) => {
-        rememberMe(queryClient, updated);
-        changed(revoking);
+      left: (end) => {
+        if ("result" in end) {
+          rememberMe(queryClient, end.result);
+          changed(revoking);
+        } else sayFailed(t("Novi could not change your password"), end.error);
       },
     });
+    // The fields' until they are sent: refused, both are typed again.
+    setCurrent("");
+    setNext("");
+    setTried(false);
   };
 
   return (

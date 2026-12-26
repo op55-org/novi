@@ -1,4 +1,4 @@
-import { type BaseType, type StructuredQuery, typeFamily } from "@novi/core";
+import { type BaseType, type QueryColumn, type StructuredQuery, typeFamily } from "@novi/core";
 import {
   type EditContext,
   type EditResult,
@@ -39,6 +39,8 @@ export interface SentenceEnvironment {
   prepare: (query: StructuredQuery, signal?: AbortSignal) => Promise<EditContext>;
   /** The report's zone, the one its answers are in: the calendar's days are its days. */
   timeZone: string;
+  /** The columns of the answer on screen, while it answers `query` as it stands. */
+  answer: readonly QueryColumn[] | undefined;
 }
 
 const Environment = createContext<SentenceEnvironment | null>(null);

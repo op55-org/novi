@@ -1,14 +1,17 @@
 import { call, col, custom, lit, metadataFrom } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
+  arity,
   BUILTIN_FUNCTIONS,
   binsFor,
   createFunctionRegistry,
   define,
   formatPath,
   param,
+  paramAt,
   parsePath,
   resolve,
+  resolveTableExpression,
 } from "../src/index.ts";
 import {
   column,
@@ -177,7 +180,7 @@ describe("resolve", () => {
       }),
       metadata,
     );
-    expect(unknown.diagnostics.map((d) => d.code)).toEqual(["invalid-option"]);
+    expect(unknown.diagnostics.map((d) => d.code)).toEqual(["unknown-range"]);
   });
 
   it("reads a later stage's input from the stage before", () => {
@@ -345,6 +348,162 @@ describe("diagnostics", () => {
     expect(at(call("case", [lit(true), lit(1), lit("x")]))).toEqual([
       ["stages[0].custom[0].expr", "wrong-arguments"],
     ]);
+  });
+
+  describe("a value of the wrong type", () => {
+    const payload = metadataFrom([
+      { ...orders, columns: [...orders.columns, column("payload", "json")] },
+      products,
+      vendors,
+      people,
+    ]);
+    /** What is said of the types in an expression, or in a query. */
+    const said = (query: Parameters<typeof resolve>[0], over = payload) =>
+      resolve(query, over)
+        .diagnostics.filter((d) => /^(type-mismatch|wrong-arguments)$/.test(d.code))
+        .map((d) => d.message);
+    const saidOf = (expr: Parameters<typeof call>[1][number]) =>
+      said(ordersQuery({ custom: [{ name: "v", expr }] }));
+
+    /** What to do about a table's column, which a sync types. */
+    const corrected = (name: string) => ` Choose another field, or correct ${name} and sync again.`;
+
+    /** An argument that fits a parameter of each type. */
+    const fits = {
+      any: col("total"),
+      number: col("total"),
+      ordered: col("total"),
+      same: col("total"),
+      string: col("status"),
+      boolean: call("=", [col("quantity"), lit(1)]),
+      temporal: col("created_at"),
+    };
+    /** One that does not, with what its refusal says after the function's name. */
+    const wrong = {
+      number: [col("status"), `needs a number, and Status is text.${corrected("Status")}`],
+      string: [col("total"), `needs text, and Total is a number.${corrected("Total")}`],
+      boolean: [
+        col("status"),
+        `needs a condition (true or false), and Status is text.${corrected("Status")}`,
+      ],
+      temporal: [col("status"), `needs a date or time, and Status is text.${corrected("Status")}`],
+      ordered: [
+        col("payload"),
+        `needs a number, text, or a time, and Payload is JSON.${corrected("Payload")}`,
+      ],
+      same: [
+        col("status"),
+        "needs values of one type: Total is a number, and Status is text. Choose another field.",
+      ],
+    } as const;
+    const typed = BUILTIN_FUNCTIONS.flatMap((fn) =>
+      fn.params.flatMap(({ name, type }, index) =>
+        type === "any" ? [] : [{ fn, name, type, index }],
+      ),
+    );
+
+    it.each(typed)("is refused by $fn.name's $name by its column", ({ fn, type, index }) => {
+      // The arguments of a repeated parameter share one type with the first of them.
+      const at = type === "same" ? Math.max(index, 1) : index;
+      const args = Array.from({ length: Math.max(arity(fn).min, at + 1) }, (_, place) =>
+        place === at ? wrong[type][0] : fits[paramAt(fn, place)?.type ?? "any"],
+      );
+      const query = ordersQuery({ custom: [{ name: "v", expr: call(fn.name, args) }] });
+      expect(
+        resolve(query, payload).diagnostics.filter(
+          (d) => d.code === "type-mismatch" && d.path === `stages[0].custom[0].expr.args[${at}]`,
+        ),
+      ).toMatchObject([{ message: `${fn.displayName} ${wrong[type][1]}` }]);
+    });
+
+    it("is named as the sentence names it, through a key and as a column of one's own", () => {
+      expect(saidOf(call("sum", [col("category", { via: ["product_id"] })]))).toEqual([
+        `Sum needs a number, and Product → Category is text.${corrected("Product → Category")}`,
+      ]);
+      expect(
+        said(
+          ordersQuery({
+            custom: [
+              { name: "label", displayName: "Order label", expr: col("status") },
+              { name: "twice", expr: call("*", [custom("label"), lit(2)]) },
+            ],
+          }),
+        ),
+      ).toEqual(["Multiply needs a number, and Order label is text."]);
+    });
+
+    it("is not corrected by a sync where the column is a question's", () => {
+      const sum = ordersQuery({
+        aggregations: [{ name: "n", expr: call("sum", [col("category")]) }],
+      });
+      expect(
+        said({ ...sum, source: { type: "question", questionId: QUESTION } }, metadata),
+      ).toEqual([
+        expect.stringMatching(/^Sum needs a number, and .* is text\. Choose another field\.$/),
+      ]);
+    });
+
+    it("is said of a calculation by its function, and of a constant without writing it out", () => {
+      expect(saidOf(call("sum", [call("lower", [col("status")])]))).toEqual([
+        "Sum needs a number, and Lowercase gives text.",
+      ]);
+      expect(saidOf(call("=", [col("total"), lit("EMEA")]))).toEqual([
+        "Is needs values of one type: Total is a number, and the value given is text. Use a number there, choose another field, or correct Total and sync again.",
+      ]);
+      expect(saidOf(call("coalesce", [lit(null), lit(1), lit("x")]))).toEqual([
+        "First present needs values of one type: the value given is a number, and another is text.",
+      ]);
+      // A row policy's words reach the person it limits.
+      const policy = call("=", [call("coalesce", [col("status"), lit("EMEA")]), lit(7)]);
+      const [problem] = resolveTableExpression(policy, orders).diagnostics;
+      expect(problem?.message).toBe(
+        "Is needs values of one type: First present gives text, and the value given is a number.",
+      );
+    });
+
+    it("is said the same way by the functions that check their own arguments", () => {
+      expect(saidOf(call("=", [col("payload"), col("payload")]))).toEqual([
+        `Is needs a number, text, a time, or a condition, and Payload is JSON.${corrected("Payload")}`,
+      ]);
+      expect(saidOf(call("to-number", [col("created_at")]))).toEqual([
+        `As a number needs text or a number, and Created at is a date or time.${corrected("Created at")}`,
+      ]);
+      expect(saidOf(call("case", [lit(true), col("total"), col("status")]))).toEqual([
+        "Case needs values of one type: Total is a number, and Status is text. Choose another field.",
+      ]);
+      expect(saidOf(call("case", [col("status"), lit(1)]))).toEqual([
+        'Value 1 of a case is where a condition goes, and Status is text: write a comparison there, such as [Status] = "paid".',
+      ]);
+    });
+
+    it("is what a saved question says once a sync found its columns to hold text", () => {
+      const query = ordersQuery({
+        filters: [call(">", [col("total"), lit(10)])],
+        breakouts: [
+          { name: "month", expr: call("time-bucket", [col("created_at")], { unit: "month" }) },
+        ],
+        aggregations: [{ name: "sum_total", expr: call("sum", [col("total")]) }],
+      });
+      const retyped = metadataFrom([
+        {
+          ...orders,
+          columns: orders.columns.map((each) =>
+            each.name === "total" || each.name === "created_at"
+              ? { ...each, baseType: "string" as const, temporalStorage: null }
+              : each,
+          ),
+        },
+        products,
+        vendors,
+        people,
+      ]);
+      expect(said(query, metadata)).toEqual([]);
+      expect(said(query, retyped)).toEqual([
+        "Greater than needs values of one type: Total is text, and the value given is a number. Use text there, choose another field, or correct Total and sync again.",
+        `Truncate needs a date or time, and Created at is text.${corrected("Created at")}`,
+        `Sum needs a number, and Total is text.${corrected("Total")}`,
+      ]);
+    });
   });
 
   it("refuses foreign keys outside the first stage and repeated output names", () => {

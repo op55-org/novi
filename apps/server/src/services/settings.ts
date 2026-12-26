@@ -6,16 +6,20 @@ import {
   INSTANCE_SETTING_SECRETS,
   type InstanceLimits,
   type InstanceSettings,
+  idSchema,
   instanceSettingsSchema,
   type Json,
   NoviError,
   type SettingChange,
-  type SettingsRead,
+  type SettingsAdministered,
   tileAddressIssues,
   timeZoneSchema,
+  trashKeptDaysSchema,
 } from "@novi/core";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { Config } from "../config.ts";
+import { inWrittenIds } from "../db/arrays.ts";
 import type { Database, Executor } from "../db/database.ts";
 import { settings } from "../db/schema.ts";
 
@@ -32,6 +36,9 @@ const KEYS: Record<keyof InstanceSettings, string> = {
   weekStart: "week-start",
   runsKeptDays: "runs-kept-days",
   auditKeptDays: "audit-kept-days",
+  trashKeptDays: "trash-kept-days",
+  largeTableRows: "large-table-rows",
+  largeTablePeriod: "large-table-period",
 };
 
 /** Bumped each time the content grants are replaced (see the permissions screens). */
@@ -85,12 +92,28 @@ export async function readInstanceSettings(executor: Executor): Promise<Instance
 }
 
 /**
+ * How many days the trash keeps things now, null for as long as nobody
+ * deletes them, held until the transaction ends: a save that changes it
+ * waits, so once it is answered nothing is deleted by the days before it.
+ */
+export async function holdTrashKeptDays(tx: Executor): Promise<number | null> {
+  const [row] = await tx
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, KEYS.trashKeptDays))
+    .for("share");
+  const read = trashKeptDaysSchema.safeParse(row?.value);
+  return read.success ? read.data : null;
+}
+
+/**
  * The settings with the revision they are at, read as of one moment (a
  * read-only transaction at repeatable read), so an update naming that
  * revision cannot undo a change its reader never saw; with `limits`, the
- * server's, as it holds work to them.
+ * server's, as it holds work to them. Every one of them, which only an
+ * administrator is given (`settingsForEveryone` for anyone else).
  */
-export function readSettings(db: Database, limits: InstanceLimits): Promise<SettingsRead> {
+export function readSettings(db: Database, limits: InstanceLimits): Promise<SettingsAdministered> {
   return db.transaction(
     async (tx) => ({
       ...(await readInstanceSettings(tx)),
@@ -188,6 +211,47 @@ export async function writeSetting(
     .insert(settings)
     .values({ key, ...set })
     .onConflictDoUpdate({ target: settings.key, set });
+}
+
+/** Where the trash emptying itself goes on from; not a setting anyone changes. */
+const TRASH_PLACE = "trash-place";
+
+/**
+ * How far through the trash its emptying has come, so that what it cannot
+ * delete never keeps it from what was put there later: the last thing it
+ * looked at that is still there, by when it was put there (as the database
+ * writes it, to the microsecond) and its id.
+ */
+const trashPlaceSchema = z.strictObject({ at: z.string(), id: idSchema });
+export type TrashPlace = z.infer<typeof trashPlaceSchema>;
+
+/** Null to begin with the oldest, as it does when it has been through everything. */
+export async function readTrashPlace(executor: Executor): Promise<TrashPlace | null> {
+  const [row] = await executor.select().from(settings).where(eq(settings.key, TRASH_PLACE));
+  const read = trashPlaceSchema.safeParse(row?.value);
+  return read.success ? read.data : null;
+}
+
+export async function writeTrashPlace(
+  executor: Executor,
+  place: TrashPlace | null,
+  at: Date,
+): Promise<void> {
+  if (place === null) {
+    await executor.delete(settings).where(eq(settings.key, TRASH_PLACE));
+    return;
+  }
+  await executor
+    .insert(settings)
+    .values({ key: TRASH_PLACE, value: place, updatedAt: at })
+    .onConflictDoUpdate({ target: settings.key, set: { value: place, updatedAt: at } });
+}
+
+/** Lets go of the place where it is one of these, which are being deleted. */
+export async function leaveTrashPlace(tx: Executor, ids: readonly string[]): Promise<void> {
+  await tx
+    .delete(settings)
+    .where(and(eq(settings.key, TRASH_PLACE), inWrittenIds(sql`${settings.value}->>'id'`, ids)));
 }
 
 /** A counter kept in `settings`; 0 when absent. */

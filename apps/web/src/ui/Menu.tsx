@@ -1,7 +1,15 @@
 import "./floating.css";
 import { Check } from "lucide-react";
 import { ContextMenu as ContextPrimitive, DropdownMenu as Primitive } from "radix-ui";
-import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { useEscape, useOpen } from "./escape.ts";
 import { useFloatingContainer } from "./floating.tsx";
 import { movedOn } from "./returnFocus.ts";
 
@@ -118,6 +126,7 @@ export interface MenuProps {
   side?: "top" | "right" | "bottom" | "left";
   /** Content above the entries (who is signed in, in the user menu). */
   header?: ReactNode;
+  open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
 
@@ -131,11 +140,14 @@ export function Menu({
   align = "start",
   side = "bottom",
   header,
+  open,
   onOpenChange,
 }: MenuProps) {
   const container = useFloatingContainer();
+  const [shown, change] = useOpen(open, onOpenChange);
+  const content = useEscape(() => change(false));
   return (
-    <Primitive.Root onOpenChange={onOpenChange}>
+    <Primitive.Root open={shown} onOpenChange={change}>
       <Primitive.Trigger
         asChild
         onPointerDown={(event) => {
@@ -149,6 +161,7 @@ export function Menu({
       </Primitive.Trigger>
       <Primitive.Portal container={container}>
         <Primitive.Content
+          ref={content}
           className="ui-floating"
           align={align}
           side={side}
@@ -177,11 +190,13 @@ export interface ContextMenuProps {
 /** A menu opened on an area by right-click, a long press, or the context-menu key. */
 export function ContextMenu({ entries, children }: ContextMenuProps) {
   const container = useFloatingContainer();
+  const [open, setOpen] = useState(false);
+  const content = useEscape(() => setOpen(false));
   return (
-    <ContextPrimitive.Root>
+    <ContextPrimitive.Root open={open} onOpenChange={setOpen}>
       <ContextPrimitive.Trigger asChild>{children}</ContextPrimitive.Trigger>
       <ContextPrimitive.Portal container={container}>
-        <ContextPrimitive.Content className="ui-floating" collisionPadding={8} loop>
+        <ContextPrimitive.Content ref={content} className="ui-floating" collisionPadding={8} loop>
           {renderEntries(entries, ContextPrimitive as unknown as Parts)}
         </ContextPrimitive.Content>
       </ContextPrimitive.Portal>

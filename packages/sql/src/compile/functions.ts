@@ -1,7 +1,7 @@
 import { type BaseType, type Binning, binEdges, HUGE_BINS } from "@novi/core";
+import { type Comparison, FLIPPED } from "@novi/query";
 import type {
   CallContext,
-  Comparison,
   Compiled,
   Dialect,
   FunctionWriter,
@@ -12,6 +12,7 @@ import type {
 import { exactDivide } from "../dialects/doubles.ts";
 import { join, numberParam, param, raw, type Sql, soleParam, sql, wholeParam } from "../sql.ts";
 import { bounded } from "./expr.ts";
+import { readable } from "./presence.ts";
 import { compareBinned, TIME_WRITERS } from "./time.ts";
 
 /**
@@ -21,9 +22,9 @@ import { compareBinned, TIME_WRITERS } from "./time.ts";
  * then written through their expansions, or reported as unsupported).
  */
 
-const bool = (value: Sql): Compiled => ({ sql: value, type: "boolean" });
+const bool = (value: Sql): Compiled => ({ sql: value, type: "boolean", condition: true });
 /** A condition that is true or false for every row, never missing. */
-const definite = (value: Sql): Compiled => ({ sql: value, type: "boolean", definite: true });
+const definite = (value: Sql): Compiled => ({ ...bool(value), definite: true });
 const typed = (value: Sql, type: BaseType): Compiled => ({ sql: value, type });
 const args = (context: CallContext): Sql[] => context.args.map((arg) => arg.sql);
 
@@ -56,7 +57,7 @@ function compareValues(context: CallContext, operator: Comparison): Compiled {
   const right = asDouble(second, first);
   if (operator === "=" && (isNull(left) || isNull(right))) {
     if (isNull(left) && isNull(right)) return definite(raw("(1 = 1)"));
-    return definite(sql`(${(isNull(left) ? right : left).sql} IS NULL)`);
+    return definite(sql`(${readable(isNull(left) ? right : left).sql} IS NULL)`);
   }
   if (left.time !== undefined && right.time !== undefined) {
     return bool(context.time.compare(operator, left, right));
@@ -154,14 +155,6 @@ function storedEquality(value: Compiled, other: Compiled): Sql | undefined {
   return other.literal !== undefined ? text.equals?.(other.sql) : undefined;
 }
 
-const FLIPPED: Record<Comparison, Comparison> = {
-  "=": "=",
-  "<": ">",
-  "<=": ">=",
-  ">": "<",
-  ">=": "<=",
-};
-
 function comparison(operator: Comparison): FunctionWriter {
   return (context) => compareValues(context, operator);
 }
@@ -171,7 +164,7 @@ const notEqual: FunctionWriter = (context) => {
   const [left, right] = context.args as [Compiled, Compiled];
   if (isNull(left) || isNull(right)) {
     if (isNull(left) && isNull(right)) return definite(raw("(1 = 0)"));
-    return definite(sql`(${(isNull(left) ? right : left).sql} IS NOT NULL)`);
+    return definite(sql`(${readable(isNull(left) ? right : left).sql} IS NOT NULL)`);
   }
   return definite(negation(compareValues(context, "=").sql, context.dialect));
 };
@@ -290,7 +283,7 @@ const inList: FunctionWriter = (context) => {
       }
     }
   }
-  if (missing) parts.push(sql`${subject.sql} IS NULL`);
+  if (missing) parts.push(sql`${readable(subject).sql} IS NULL`);
   if (parts.length === 0) return definite(raw("(1 = 0)"));
   return bool(parts.length === 1 ? sql`(${parts[0] as Sql})` : sql`(${join(parts, " OR ")})`);
 };
@@ -304,6 +297,32 @@ const inList: FunctionWriter = (context) => {
 export function roundLarge(value: Sql, places: number, between: Sql): Sql {
   if (places >= 0) return value;
   return sql`(CASE WHEN ABS(${value}) >= 1e27 THEN ${value} ELSE ${between} END)`;
+}
+
+/**
+ * `round` of a double, halves away from zero, as the decimal it shows: the
+ * double written as the shortest decimal that reads back as it, and rounded
+ * as that decimal. For an engine whose decimals have 38 digits, whose cast
+ * of a double to `VARCHAR` gives that shortest text, and whose cast of such
+ * text to a decimal rounds halves away from zero.
+ */
+export function roundShown(value: Sql, places: number): Sql {
+  // The decimal must hold every digit of the text, or the cast rounds it
+  // first and can carry it across the half (0.000000000049999999999 to
+  // 18 places is 0.000000000050000000). A double's text has at most 17
+  // significant digits: from 0.1 they end within 18 places; below, a
+  // number that rounds to more than zero starts within `places + 1`
+  // places and ends within 28, which 37 places hold.
+  const digits = raw(String(places));
+  const text = sql`CAST(${value} AS VARCHAR)`;
+  const half = raw(`5e${-places - 1}`);
+  // From 1e19 a double is a whole number (`roundLarge`).
+  const large = roundLarge(
+    value,
+    places,
+    sql`CAST(ROUND(CAST(${text} AS DECIMAL(38, 0)), ${digits}) AS DOUBLE)`,
+  );
+  return sql`(CASE WHEN ABS(${value}) < ${half} THEN CAST(0 AS DOUBLE) WHEN ABS(${value}) < 0.1 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 37)), ${digits}) AS DOUBLE) WHEN ABS(${value}) < 1e19 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 18)), ${digits}) AS DOUBLE) ELSE ${large} END)`;
 }
 
 /** The digits a `round` call rounds to: its constant second argument, or none. */
@@ -533,7 +552,7 @@ export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): S
     dialect.quotient === undefined
       ? dialect.divide({ sql: difference, type: "unknown" }, { sql: width, type: "unknown" })
       : sql`(CASE WHEN ABS(${difference}) >= ${param(binning.width * 2 ** -1000, "number")} THEN ${dialect.quotient(difference, width)} WHEN ${difference} < 0 THEN -0.5 WHEN ${difference} >= 0 THEN 0 END)`;
-  const guess = sql`FLOOR(${quotient})`;
+  const guess = dialect.floor?.(quotient) ?? sql`FLOOR(${quotient})`;
   const reached = (index: Sql) => sql`(CASE WHEN ${edge(index)} <= ${number} THEN 1 ELSE 0 END)`;
   const start = edge(sql`(${guess} - 1 + ${reached(guess)} + ${reached(sql`(${guess} + 1)`)})`);
   // A number this far from zero is its own bin's start (`HUGE_BINS`), and
@@ -559,6 +578,14 @@ const guardedExp = (value: Sql): Sql =>
   sql`(CASE WHEN ${value} > 709.782712893384 THEN NULL WHEN ${value} <= -745.1332191019412 THEN 0.0 WHEN ${value} < -744.04 THEN ${raw("4.9406564584124654e-324")} ELSE EXP(${value}) END)`;
 
 /**
+ * `exp` as `guardedExp`, for an engine that holds no subnormal double: zero
+ * where the result is below the smallest normal double, whose logarithm is
+ * -708.3964185322641.
+ */
+export const normalExp = (value: Sql): Sql =>
+  sql`(CASE WHEN ${value} > 709.782712893384 THEN NULL WHEN ${value} < -708.3964185322641 THEN 0.0 ELSE EXP(${value}) END)`;
+
+/**
  * `power`, with arguments out of its domain made missing before the engine
  * sees them, so none raises an error (PostgreSQL would, even inside a CASE
  * branch it folds while planning). Where the engine fails a double past its
@@ -567,9 +594,11 @@ const guardedExp = (value: Sql): Sql =>
  * `ln` (the engine's) of the base, decides that wherever it is more than
  * 10^-9 from either edge, with no step that can leave the range; within
  * that of an edge, the power is computed as `h × h` from its square root
- * `h`, which is far from both, and decided on that product.
+ * `h`, which is far from both, and decided on that product. On an engine
+ * that holds no `subnormal` double, a power whose logarithm is below the
+ * smallest normal double's is zero.
  */
-export function powerWriter(ln: string): FunctionWriter {
+export function powerWriter(ln: string, subnormal = true): FunctionWriter {
   return (context) => {
     const [base, exponent] = context.args as [Compiled, Compiled];
     const b = base.sql;
@@ -591,8 +620,12 @@ export function powerWriter(ln: string): FunctionWriter {
     const high = sql`(CASE WHEN ABS((${root} * 0.5) * ${root}) >= ${raw(String(2 ** 1023))} THEN NULL ELSE ${square} END)`;
     const scaled = sql`(${root} * ${raw(String(2 ** 600))})`;
     const low = sql`(CASE WHEN ${scaled} * ${scaled} <= ${raw(String(2 ** 125))} THEN 0.0 ELSE ${square} END)`;
+    const zero = subnormal
+      ? sql`WHEN ${below("-745.1332191029412")} THEN 0.0`
+      : sql`WHEN ${below("-708.3964185322641")} THEN 0.0`;
+    const nearZero = subnormal ? sql`WHEN ${below("-745.1332191009412")} THEN ${low} ` : raw("");
     return typed(
-      sql`(CASE WHEN ${past("709.782712894384")} THEN NULL WHEN ${below("-745.1332191029412")} THEN 0.0 WHEN ${past("709.782712892384")} THEN ${high} WHEN ${below("-745.1332191009412")} THEN ${low} ELSE ${power} END)`,
+      sql`(CASE WHEN ${past("709.782712894384")} THEN NULL ${zero} WHEN ${past("709.782712892384")} THEN ${high} ${nearZero}ELSE ${power} END)`,
       "float",
     );
   };

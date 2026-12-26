@@ -1,4 +1,14 @@
-/* Browse data: each data source, its name and description over a list of its tables. */
+/* Browse data: a search over each data source, its name and description over a list of its tables. */
+
+.browse__search {
+  display: flex;
+  margin-block-end: var(--space-5);
+}
+
+.browse__search > .ui-input {
+  flex: 0 1 320px;
+  min-width: 0;
+}
 
 .browse {
   display: grid;
@@ -26,4 +36,10 @@
 
 .browse__note {
   color: var(--ink-2);
+}
+
+@media (max-width: 639px) {
+  .browse__search > .ui-input {
+    flex-basis: 100%;
+  }
 }

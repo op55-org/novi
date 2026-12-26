@@ -6,14 +6,17 @@ import {
   entityNameSchema,
   idParamsSchema,
   instantSchema,
+  okSchema,
   partQueryShape,
   partShape,
 } from "./common.ts";
+import { confirmedDeletionSchema, deletionPreviewSchema } from "./deletion.ts";
 
 /**
  * Collections: folders of questions and dashboards, nested under one root.
  * Each person also has a personal collection, which is theirs and
- * administrators' only. Deleting moves to the trash; the trash can restore.
+ * administrators' only. Deleting moves to the trash; the trash can restore,
+ * or delete for good (`deletion.ts`).
  */
 
 /**
@@ -42,6 +45,8 @@ export const contentActionsSchema = z.strictObject({
   trash: z.boolean(),
   /** Take it out of the trash: it was put there itself, and what holds it is not in the trash. */
   restore: z.boolean(),
+  /** Delete it for good: it was put in the trash itself. */
+  delete: z.boolean(),
 });
 export type ContentActions = z.infer<typeof contentActionsSchema>;
 
@@ -61,7 +66,7 @@ export const AUDIENCE_NAMES = 3;
 
 /**
  * Who can open what is in a collection, as the server decides it from the
- * grants: its owner alone (a personal collection), everyone, or the people
+ * grants: its owner (a personal collection), everyone, or the people
  * in some groups. Administrators can open everything and are not named.
  */
 export const collectionAudienceSchema = z.discriminatedUnion("kind", [
@@ -230,6 +235,13 @@ export const itemSchema = z.strictObject({
 });
 export type Item = z.infer<typeof itemSchema>;
 
+/** Something that was put in the trash itself, with when it was. */
+export const trashedItemSchema = itemSchema.extend({
+  /** When it was put in the trash: a later change to it leaves this as it is. */
+  archivedAt: instantSchema,
+});
+export type TrashedItem = z.infer<typeof trashedItemSchema>;
+
 /**
  * The orders a collection's items come in, rising or falling: by name
  * (collections first, either way), by kind (collections, dashboards,
@@ -343,6 +355,23 @@ export const collectionRoutes = {
     summary:
       "Takes a collection out of the trash. Refused while the collection it is in is in the trash.",
   }),
+  deletePreview: defineRoute({
+    method: "GET",
+    path: "/api/v1/collections/:id/delete-preview",
+    params: idParamsSchema,
+    response: deletionPreviewSchema,
+    summary:
+      "What deleting a collection in the trash for good would take with it, everything in it included, and what stands in its way. Answered to who may delete it.",
+  }),
+  delete: defineRoute({
+    method: "POST",
+    path: "/api/v1/collections/:id/delete",
+    params: idParamsSchema,
+    body: confirmedDeletionSchema,
+    response: okSchema,
+    summary:
+      "Deletes a collection in the trash for good, with everything in it, as `delete-preview` said: all of it or none. Refused with `conflict` when it is not in the trash, when it or what goes with it changed since, and while something that stays needs a question in it.",
+  }),
 };
 
 export const trashRoutes = {
@@ -350,7 +379,7 @@ export const trashRoutes = {
     method: "GET",
     path: "/api/v1/trash",
     query: z.strictObject(partQueryShape),
-    response: z.strictObject({ items: z.array(itemSchema), ...partShape }),
+    response: z.strictObject({ items: z.array(trashedItemSchema), ...partShape }),
     summary:
       "What was put in the trash directly (not what is in a trashed collection) that the person may edit, the most recently trashed first, a part at a time; `actions.restore` says which can come back now.",
   }),

@@ -501,7 +501,13 @@ forEachEngine(({ engines, it }) => {
               continue;
             }
             const value = got === null ? null : Number(got);
-            if (!allowed(group, want, value)) differ.push({ ...context, got: value, want });
+            // Nearer zero than the engine's doubles go (`Differences.normalDoubles`), an answer is zero.
+            const zero =
+              value === 0 &&
+              engine.descriptor.differences.normalDoubles !== undefined &&
+              Math.abs(want.value ?? 1) < 2 ** -1022;
+            if (!zero && !allowed(group, want, value))
+              differ.push({ ...context, got: value, want });
           }
         }
         expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });

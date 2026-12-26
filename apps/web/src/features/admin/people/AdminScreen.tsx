@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useMe } from "../../../api/index.ts";
+import { type ReadAgain, useMe } from "../../../api/index.ts";
 import { adminAreas } from "../../../app/shell/AdminSidebar.tsx";
 import { Page } from "../../../app/shell/Page.tsx";
 import { t } from "../../../i18n/index.ts";
@@ -24,6 +24,8 @@ export interface AdminScreenProps {
   /** The path after "Admin": links, then this page's name. */
   crumbs: ReactNode[];
   width?: "measure" | "full" | "narrow";
+  /** What the page shows could not be read again (`keptRead`). */
+  unread?: ReadAgain | undefined;
   children: ReactNode;
 }
 
@@ -31,7 +33,7 @@ export interface AdminScreenProps {
  * A page of administration. Someone the server does not let administer
  * its area is told so, and who can help, instead of the page.
  */
-export function AdminScreen({ area, title, crumbs, width, children }: AdminScreenProps) {
+export function AdminScreen({ area, title, crumbs, width, unread, children }: AdminScreenProps) {
   const me = useMe();
   const entry = adminAreas(me).find((candidate) => candidate.to === `/admin/${area}`);
   const path = [
@@ -48,7 +50,7 @@ export function AdminScreen({ area, title, crumbs, width, children }: AdminScree
     );
   }
   return (
-    <Page title={title} crumbs={path} width={width}>
+    <Page title={title} crumbs={path} width={width} unread={unread}>
       {children}
     </Page>
   );

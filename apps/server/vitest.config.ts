@@ -3,6 +3,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 /** The tests that also read ClickHouse and MariaDB servers: those start only when one of them runs. */
 const ENGINES = [
   "test/combined-engines.test.ts",
+  "test/pivot-engines.test.ts",
   "test/windows-engines.test.ts",
   "test/sql-columns-engines.test.ts",
 ];
@@ -31,6 +32,8 @@ export default defineConfig({
         test: {
           name: "engines",
           include: ENGINES,
+          // A case asks each engine over and over, whole answers at a time.
+          testTimeout: 180_000,
           globalSetup: [
             "../../scripts/clickhouse-test-server.mjs",
             "../../scripts/mariadb-test-server.mjs",

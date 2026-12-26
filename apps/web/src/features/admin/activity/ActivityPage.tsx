@@ -3,8 +3,7 @@ import { type ActivityEvent, AUDIT_ACTIONS, activityRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
-import { isNotFound, useListParts } from "../../../api/index.ts";
-import { ReadFailure } from "../../../app/ReadFailure.tsx";
+import { useListParts } from "../../../api/index.ts";
 import { formatDateTime, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -12,6 +11,7 @@ import {
   Combobox,
   Dialog,
   EmptyState,
+  ErrorState,
   Loading,
   LoadMore,
   NoAccess,
@@ -19,7 +19,7 @@ import {
   SkeletonText,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { personQuery } from "../people/data.ts";
+import { isForbidden, isNotFound, personQuery } from "../people/data.ts";
 import { PersonChooser } from "../permissions/AccessPage.tsx";
 import { isKnownKind, kindLabel, sentenceOf, shownName } from "./sentences.ts";
 
@@ -42,13 +42,20 @@ export function ActivityPage() {
     activityRoutes.list,
     { query: { ...(person ? { person } : {}), ...(kind ? { kind } : {}) } },
     (answer) => answer.events,
+    { keep: true },
   );
   const kinds = AUDIT_ACTIONS.map((action) => ({ value: action, label: kindLabel(action) })).sort(
     (a, b) => a.label.localeCompare(b.label),
   );
 
   return (
-    <AdminScreen area="activity" title={t("Activity")} crumbs={[t("Activity")]} width="narrow">
+    <AdminScreen
+      area="activity"
+      title={t("Activity")}
+      crumbs={[t("Activity")]}
+      width="narrow"
+      unread={list.unread}
+    >
       <PageHeader title={t("Activity")} />
       <div className="activity__filters">
         <PersonFilter id={person} onChange={(id) => go({ person: id })} />
@@ -66,11 +73,14 @@ export function ActivityPage() {
         <Loading label={t("Loading the activity")}>
           <SkeletonText lines={6} />
         </Loading>
+      ) : list.firstError && list.items.length === 0 && isForbidden(list.firstError) ? (
+        <NoAccess what={t("the activity")} />
       ) : list.firstError && list.items.length === 0 ? (
-        <ReadFailure
-          reads={[{ error: list.firstError, isRefetching: list.refetching, refetch: list.refetch }]}
+        <ErrorState
           title={t("Novi could not load the activity")}
-          noAccess={<NoAccess what={t("the activity")} />}
+          error={list.firstError}
+          onRetry={list.refetch}
+          retrying={list.refetching}
         />
       ) : list.items.length === 0 ? (
         <EmptyState title={t("Nothing was done that matches.")} size="compact" />

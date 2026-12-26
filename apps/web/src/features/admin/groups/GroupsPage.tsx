@@ -4,7 +4,7 @@ import type { GroupDetail } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { isForbidden } from "../../../api/index.ts";
+import { isForbidden, keptRead } from "../../../api/index.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Badge,
@@ -31,6 +31,7 @@ export function GroupsPage() {
   const groups = useQuery(groupsQuery());
   const [search, setSearch] = useState("");
   const [making, setMaking] = useState(false);
+  const kept = keptRead(groups);
   const forbidden = isForbidden(groups.error);
   const found = useMemo(
     () =>
@@ -40,7 +41,7 @@ export function GroupsPage() {
     [groups.data, search],
   );
   return (
-    <AdminScreen area="groups" title={t("Groups")} crumbs={[t("Groups")]}>
+    <AdminScreen area="groups" title={t("Groups")} crumbs={[t("Groups")]} unread={kept.unread}>
       <PageHeader
         title={t("Groups")}
         actions={
@@ -67,14 +68,14 @@ export function GroupsPage() {
               }
             />
           ) : null}
-          {groups.isPending ? (
+          {kept.state === "pending" ? (
             <ListSkeleton label={t("Loading groups")} />
-          ) : groups.data === undefined ? (
+          ) : kept.state === "lost" ? (
             <ErrorState
               title={t("Novi could not load the groups")}
-              error={groups.error}
-              onRetry={() => void groups.refetch()}
-              retrying={groups.isRefetching}
+              error={kept.error}
+              onRetry={kept.retry}
+              retrying={kept.retrying}
             />
           ) : found.length === 0 ? (
             <EmptyState
@@ -104,12 +105,19 @@ function GroupTable({ groups }: { groups: readonly GroupDetail[] }) {
       header: t("Name"),
       rowHeader: true,
       cell: (group) => (
-        <span className="groups-name">
-          <Link to="/admin/groups/$id" params={{ id: group.id }} className="app-item-link" quiet>
-            <span>{group.name}</span>
-          </Link>
-          {group.kind === "custom" ? null : <Badge>{t("Built in")}</Badge>}
-        </span>
+        <>
+          <span className="groups-name">
+            <Link to="/admin/groups/$id" params={{ id: group.id }} className="app-item-link" quiet>
+              <span>{group.name}</span>
+            </Link>
+            {group.kind === "custom" ? null : <Badge>{t("Built in")}</Badge>}
+          </span>
+          {group.kind === "custom" && group.description ? (
+            <span className="app-item-description app-item-description--flush">
+              {group.description}
+            </span>
+          ) : null}
+        </>
       ),
     },
     {

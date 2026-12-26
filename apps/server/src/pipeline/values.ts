@@ -26,6 +26,7 @@ import {
   listsTargets,
   type ParameterWiring,
   parameterFilter,
+  parameterValue,
 } from "@novi/query";
 import { and, eq, isNull } from "drizzle-orm";
 import { dataAllows } from "../access/checker.ts";
@@ -51,6 +52,8 @@ import {
  *   rows: runs ask for one more than they keep, so they know whether there
  *   are more. A list that is complete is sorted afterwards on the server;
  *   one that is not (`truncated`) stays in the order found.
+ * - **Only values a filter finds.** Bytes, which a result shows by their
+ *   size, are not among them, in a column of text either (`choices`).
  * - **Their own limits.** At most `valuesMaxRows` values, within
  *   `valuesTimeoutMs` for the whole request, waiting for a place at the data
  *   source included. A list out of time is not an error: it is incomplete
@@ -167,10 +170,13 @@ export function distinctValuesQuery(
   };
 }
 
-/** The values in a result's first column, without missing ones, in the result's order. */
+/**
+ * The values in a result's first column, without missing ones, in the
+ * result's order. What is shown for bytes is their size, no value of theirs.
+ */
 export function valuesOf(result: ResultSet): FilterValue[] {
   const data = result.data[0];
-  if (data === undefined) return [];
+  if (data === undefined || result.columns[0]?.baseType === "binary") return [];
   const out: FilterValue[] = [];
   for (let row = 0; row < result.rowCount; row++) {
     const value = valueAt(data, row);
@@ -264,7 +270,7 @@ async function fromProfileOf(
  */
 async function listByRunning(
   time: ListingTime,
-  spec: Omit<RunSpec, "rowLimit" | "timeoutMs" | "source">,
+  spec: Omit<RunSpec, "rowLimit" | "timeoutMs" | "source" | "choices">,
   query: StructuredQuery,
   wanted: number,
 ): Promise<Listed> {
@@ -282,6 +288,7 @@ async function listByRunning(
     const result = await runQuery(time.env, {
       ...spec,
       source: { type: "query", query: some },
+      choices: true,
       rowLimit: wanted,
       timeoutMs: Math.max(1, time.until - Date.now()),
     });
@@ -469,7 +476,7 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
         parameterFilter(
           other.parameter,
           other.target.column,
-          applied[other.parameter.id] ?? other.parameter.default,
+          parameterValue(other.parameter, applied),
         ) === null,
     );
   const source = query.source;
@@ -612,9 +619,17 @@ async function planValues(
       ));
   const plans = new Map<string, ListPlan>();
   const refused: unknown[] = [];
+  const wiresOf = (card: (typeof cards)[number]) =>
+    card.wiring.filter((wire) => wire.parameterId === parameterId);
+  // A visitor's filter reads the questions of its publication, not these.
+  if (!env.scope.checker.link) {
+    await env.scope.loadQuestions(
+      cards.flatMap((card) => (card.questionId && wiresOf(card).length > 0 ? card.questionId : [])),
+    );
+  }
   for (const card of cards) {
     if (card.questionId === null) continue;
-    const wires = card.wiring.filter((wire) => wire.parameterId === parameterId);
+    const wires = wiresOf(card);
     if (wires.length === 0) continue;
     const question = await env.scope.question(card.questionId);
     // A card the person may not see adds nothing and says nothing.

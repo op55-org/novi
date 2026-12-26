@@ -35,6 +35,7 @@ import {
   Combobox,
   type Command,
   CommandPalette,
+  type CommandSearch,
   ConfirmDialog,
   ContextMenu,
   Count,
@@ -730,20 +731,25 @@ function OverlaySection() {
     ],
     [],
   );
-  const search = async (text: string, signal: AbortSignal): Promise<Command[]> => {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    if (signal.aborted) return [];
-    return ["Revenue by month", "Revenue by region", "Weekly revenue"]
-      .filter((name) => name.toLowerCase().includes(text.toLowerCase()))
-      .map((name) => ({
-        id: name,
-        group: "Found",
-        label: name,
-        description: "Question",
-        icon: <ChartColumnBig aria-hidden />,
-        run: () => undefined,
-      }));
-  };
+  const searches = useMemo<CommandSearch[]>(
+    () => [
+      async (text, signal) => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (signal.aborted) return [];
+        return ["Revenue by month", "Revenue by region", "Weekly revenue"]
+          .filter((name) => name.toLowerCase().includes(text.toLowerCase()))
+          .map((name) => ({
+            id: name,
+            group: "Found",
+            label: name,
+            description: "Question",
+            icon: <ChartColumnBig aria-hidden />,
+            run: () => undefined,
+          }));
+      },
+    ],
+    [],
+  );
   const menuEntries = [
     { label: "Rename", icon: <Pencil aria-hidden />, onSelect: () => undefined },
     { label: "Move", icon: <FolderInput aria-hidden />, onSelect: () => undefined, shortcut: "M" },
@@ -864,7 +870,7 @@ function OverlaySection() {
         open={palette}
         onOpenChange={setPalette}
         commands={commands}
-        search={search}
+        searches={searches}
       />
     </Section>
   );

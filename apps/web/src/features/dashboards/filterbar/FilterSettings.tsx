@@ -1,5 +1,16 @@
-import type { Parameter, ParameterTarget } from "@novi/core";
-import { hasValue } from "@novi/query";
+import {
+  type Parameter,
+  type ParameterTarget,
+  parameterIssue,
+  parameterOperator,
+} from "@novi/core";
+import {
+  hasValue,
+  outsideColumns,
+  outsideList,
+  type ParameterSource,
+  parameterValuesFor,
+} from "@novi/query";
 import { ArrowLeft, ArrowRight, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -17,17 +28,21 @@ import {
   Switch,
   TextField,
 } from "../../../ui/index.ts";
-import type { ValuesSource } from "../../filters/index.ts";
+import { useEveryValue, type ValuesSource } from "../../filters/index.ts";
 import { Drawer } from "../Drawer.tsx";
 import { cardTitle, type QuestionCard } from "../document.ts";
 import type { EditorAction } from "../editor.ts";
 import { slugFor } from "../filters.ts";
+
 import { type TargetChoice, targetKey } from "../wiring.ts";
 import { FilterControl } from "./FilterControl.tsx";
-import { operatorsOf, valueWords } from "./words.ts";
+import { OwnList } from "./OwnList.tsx";
+import { operatorsOf, sourcesOf, valueWords } from "./words.ts";
 
 export interface FilterSettingsProps {
   parameter: Parameter;
+  /** Its own list as it was left for another source (`SetAside`); undefined when there is none. */
+  leftList: Parameter["values"];
   /** Every filter of the draft, for its place among them and unique names. */
   parameters: readonly Parameter[];
   /** Whether it is saved already: its address name then stays, so links to the dashboard keep working. */
@@ -52,13 +67,30 @@ export interface FilterSettingsProps {
 /** The choice of no column; never a target's key. */
 const NOT_FILTERED = "none";
 
+type Values = NonNullable<Parameter["values"]>;
+type OwnValues = Extract<Values, { source: "list" }>;
+
+/** The list a filter starts one of its own with: its default's values, so the default is in it. */
+function startingList(parameter: Parameter): OwnValues {
+  const { values: _values, ...free } = parameter;
+  const input = parameterValuesFor(free);
+  const choices = new Map(
+    input
+      .choices(input.read(parameter.default ?? null))
+      .map((value) => [input.key(value), typeof value === "boolean" ? String(value) : value]),
+  );
+  return { source: "list", options: [...choices.values()].map((value) => ({ value })) };
+}
+
 /**
- * A filter's settings while editing: its name, how it compares, whether it
- * takes several values or must have one, its default, and, card by card,
- * the column it filters there or "Not filtered".
+ * A filter's settings while editing: its name, how it compares, where its
+ * choices come from (with the list, when it is its own), whether it takes
+ * several values or must have one, its default, and, card by card, the
+ * column it filters there or "Not filtered".
  */
 export function FilterSettings({
   parameter,
+  leftList,
   parameters,
   saved,
   cards,
@@ -80,9 +112,38 @@ export function FilterSettings({
       change: next,
       ...(merge ? { merge } : {}),
     });
+  const input = parameterValuesFor(parameter);
+  const own = parameter.values?.source === "list" ? parameter.values : undefined;
+  const takeFrom = (from: ParameterSource) => {
+    if (from === input.from) return;
+    const values: Record<ParameterSource, Values | undefined> = {
+      targets: { source: "targets" },
+      list: leftList ?? startingList(parameter),
+      typed: undefined,
+    };
+    change({ values: values[from] });
+  };
   const operators = operatorsOf(parameter.type);
-  const operator = parameter.operator ?? (parameter.type === "date-range" ? "between" : "equals");
-  const listed = operator === "equals" || operator === "not-equals";
+  const operator = parameterOperator(parameter);
+  // What a save would refuse of it is said at the setting to change, or above them all.
+  const issue = parameterIssue(parameter);
+  const issueAt = (field: string) => (issue?.path[0] === field ? issue.message : undefined);
+  const wrong = operators.some((each) => each.value === operator) ? undefined : issueAt("operator");
+  const defaultError =
+    issueAt("default") ??
+    (outsideList(parameter, parameter.default)
+      ? t("This default is not in the list. Choose another value or clear it.")
+      : undefined);
+  // Known only once everything its columns hold is, and asked for only with a default to look for.
+  const held = useEveryValue(
+    input.from === "targets" && hasValue(parameter.default) ? source : null,
+  );
+  const missing = held !== undefined && outsideColumns(parameter, parameter.default, held);
+  const listed = issue?.path[0] === "values";
+  // That the list holds nothing is said where the first choice is added.
+  const listIssue =
+    issue && listed ? { index: Number(issue.path[2] ?? 0), message: issue.message } : undefined;
+  const above = error ?? (wrong || listed || issueAt("default") ? undefined : issue?.message);
   const defaultWords = valueWords(parameter, parameter.default ?? null, timeZone);
 
   return (
@@ -123,9 +184,9 @@ export function FilterSettings({
         </>
       }
     >
-      {error ? (
+      {above ? (
         <Notice tone="danger" role="alert">
-          {error}
+          {above}
         </Notice>
       ) : null}
       <Field label={t("Name")}>
@@ -143,7 +204,7 @@ export function FilterSettings({
         />
       </Field>
       {operators.length > 0 ? (
-        <Field label={t("Condition")}>
+        <Field label={t("Condition")} error={wrong}>
           <Select
             value={operator}
             onValueChange={(next) => {
@@ -156,7 +217,27 @@ export function FilterSettings({
           />
         </Field>
       ) : null}
-      {(parameter.type === "text" || parameter.type === "number") && listed ? (
+      <Field label={t("Choices")}>
+        <Select
+          value={input.from}
+          onValueChange={(next) => {
+            const from = input.sources.find((each) => each === next);
+            if (from) takeFrom(from);
+          }}
+          options={sourcesOf(parameter)}
+        />
+      </Field>
+      {own ? (
+        <OwnList
+          key={parameter.id}
+          parameter={parameter}
+          options={own.options}
+          issue={listIssue}
+          timeZone={timeZone}
+          onChange={(options, merge) => change({ values: { source: "list", options } }, merge)}
+        />
+      ) : null}
+      {input.several || issueAt("multiple") ? (
         <Switch
           checked={parameter.multiple === true}
           onCheckedChange={(multiple) => change({ multiple, default: undefined })}
@@ -170,7 +251,15 @@ export function FilterSettings({
       >
         {t("Required")}
       </Switch>
-      <Field label={t("Default")}>
+      <Field
+        label={t("Default")}
+        error={defaultError}
+        help={
+          missing && !defaultError
+            ? t("Not among the values of its columns now. The filter still starts with it.")
+            : undefined
+        }
+      >
         <Popover open={defaultOpen} onOpenChange={setDefaultOpen}>
           <PopoverTrigger asChild>
             <button
@@ -293,7 +382,7 @@ function WireRow({
   const options = [
     { value: NOT_FILTERED, label: t("Not filtered") },
     ...choices.map((choice) => ({ value: targetKey(choice.target), label: choice.label })),
-    ...(wire && !known ? [{ value: current, label: t("A column it no longer has") }] : []),
+    ...(wire && !known ? [{ value: current, label: t("No longer matches") }] : []),
   ];
   return (
     <Field label={title}>

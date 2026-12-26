@@ -21,6 +21,8 @@ export type { RunPhase } from "../runs/events.ts";
  * answer is to, so the answer's clicks are worked out from it. A question
  * written in SQL is run with values for its tags, by tag name: a tag
  * absent from them takes its default, and one given as `null` is cleared.
+ * SQL drafted over a saved question names that one (`draftOf`), so its
+ * answer has the column names the question will have once it is saved so.
  */
 export type RunRequest = { answerKey?: number } & (
   | {
@@ -30,16 +32,22 @@ export type RunRequest = { answerKey?: number } & (
       query: Query;
       parameters?: ParameterValues | undefined;
     }
-  | { kind: "query"; query: Query; parameters?: ParameterValues | undefined }
+  | {
+      kind: "query";
+      query: Query;
+      draftOf?: string | undefined;
+      parameters?: ParameterValues | undefined;
+    }
 );
 
 /** A request as one key: two requests with one key ask the same. */
 function requestKey(request: RunRequest): string {
   const inputs = request.answerKey ? `@inputs:${request.answerKey}` : "";
   const values = request.parameters === undefined ? "" : `:${JSON.stringify(request.parameters)}`;
-  return request.kind === "question"
-    ? `question:${request.questionId}:${request.revision}${values}${inputs}`
-    : `query:${JSON.stringify(request.query)}${values}${inputs}`;
+  if (request.kind === "question")
+    return `question:${request.questionId}:${request.revision}${values}${inputs}`;
+  const draft = request.draftOf === undefined ? "" : `:draft:${request.draftOf}`;
+  return `query:${JSON.stringify(request.query)}${draft}${values}${inputs}`;
 }
 
 export interface RunSnapshot {
@@ -67,9 +75,12 @@ export interface RunSnapshot {
 function runBody(
   request: RunRequest,
   fresh: boolean,
-): { query?: Query; parameters?: ParameterValues; fresh?: true } {
-  const body: { query?: Query; parameters?: ParameterValues; fresh?: true } =
-    request.kind === "query" ? { query: request.query } : {};
+): { query?: Query; draftOf?: string; parameters?: ParameterValues; fresh?: true } {
+  const body: ReturnType<typeof runBody> = {};
+  if (request.kind === "query") {
+    body.query = request.query;
+    if (request.draftOf !== undefined) body.draftOf = request.draftOf;
+  }
   if (request.parameters !== undefined) body.parameters = request.parameters;
   if (fresh) body.fresh = true;
   return body;
@@ -104,16 +115,33 @@ export class QuestionRunner {
   #controller: AbortController | null = null;
   #last: { request: RunRequest; fresh: boolean } | null = null;
   onFailure: ((request: RunRequest, error: unknown) => boolean) | undefined;
-  #refused: string | null = null;
+  #refused: { key: string; error: unknown } | null = null;
 
   /** A metadata refresh after a refusal must not start the same refused run again. */
   refused(request: RunRequest): boolean {
-    return this.#refused === requestKey({ ...request, answerKey: 0 });
+    return this.#refused?.key === requestKey({ ...request, answerKey: 0 });
   }
 
   /** An answer's next window is a run with the same inputs. */
   failedRead(request: RunRequest, error: unknown): void {
-    if (this.onFailure?.(request, error)) this.#refused = requestKey({ ...request, answerKey: 0 });
+    if (this.onFailure?.(request, error))
+      this.#refused = { key: requestKey({ ...request, answerKey: 0 }), error };
+  }
+
+  /**
+   * Takes away an answer whose next window was refused, for a page that has
+   * to draw it anew: drawn again, it would ask for the window again, be
+   * refused again, and so on. The page says what a refused run says.
+   */
+  dropRefused(): void {
+    const { answers } = this.#snapshot;
+    if (this.#refused === null || answers === null || !this.refused(answers)) return;
+    this.#set({
+      run: { status: "failed", error: this.#refused.error },
+      result: null,
+      answers: null,
+      finishedAt: null,
+    });
   }
 
   /**

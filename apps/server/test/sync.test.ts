@@ -1,9 +1,16 @@
-import { datasourceRoutes, NoviError, type TableMetadata } from "@novi/core";
+import {
+  datasourceRoutes,
+  EVERYONE_GROUP_ID,
+  metadataRoutes,
+  NoviError,
+  permissionRoutes,
+  type TableMetadata,
+} from "@novi/core";
 import { postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { queueDueSyncs, SYNC_ROUND_MS, syncDatasource } from "../src/datasources/sync.ts";
-import { fields, jobs, tables } from "../src/db/schema.ts";
+import { dataSources, fields, jobs, tables } from "../src/db/schema.ts";
 import { createFakeDriver, type FakeTable, fakeState } from "./support/fake-driver.ts";
 import {
   changeSource,
@@ -11,13 +18,14 @@ import {
   type TestClient,
   type TestServer,
 } from "./support/server.ts";
-import { tablesWithFields } from "./support/tables.ts";
+import { readField, tablesWithFields } from "./support/tables.ts";
 
 /**
  * Sync in passes: a pass that stops early (out of time, stopped, or the
  * database failing) leaves the source incomplete and everything it has not
  * read as it was; later passes go on; only tables missing from a schema read
- * in full are marked gone. An administrator may limit a source to schemas.
+ * in full are marked gone. A table the listing could not read is kept as it
+ * was, and named. An administrator may limit a source to schemas.
  */
 
 const table = (schema: string | null, name: string): FakeTable => ({
@@ -564,5 +572,372 @@ describe("a round that cannot finish", () => {
     server.fake.starts.length = 0;
     await shortPass(id);
     expect(server.fake.starts).toEqual([undefined]);
+  });
+});
+
+describe("a table the listing cannot read", () => {
+  const WHY = "The table's metadata file is missing: s3://lake/t2/v3.json";
+  /** The six, with some of them unreadable: listed without columns, as a driver lists one. */
+  const lacking = (reasons: Record<string, string>, from: readonly FakeTable[] = SIX) =>
+    from.map((each): FakeTable => {
+      const unread = reasons[`${each.schema}.${each.name}`];
+      return unread === undefined ? each : { ...each, columns: [], unread };
+    });
+  const described = async (client: TestClient, id: string, schema: string, name: string) => {
+    const found = (await tablesWithFields(client, id)).find(
+      (each) => each.schema === schema && each.name === name,
+    );
+    if (!found) throw new Error(`${schema}.${name} is not listed.`);
+    return found;
+  };
+
+  beforeEach(() => {
+    server.fake.tables = [...SIX];
+    server.fake.pageSize = 2;
+  });
+
+  it("keeps it whole, an administrator's edits with it, and syncs every other", async () => {
+    const id = await addSource("One unreadable");
+    await syncDatasource(server.services, id);
+    const table = await described(admin, id, "a", "t2");
+    const status = table.fields.find((field) => field.name === "status");
+    if (!status) throw new Error("a.t2 has a status.");
+    await admin.ok(metadataRoutes.updateTable, {
+      params: { id: table.id },
+      body: { expected: table, displayName: "Second", visible: false },
+    });
+    await admin.ok(metadataRoutes.updateField, {
+      params: { id: status.id },
+      body: { expected: await readField(admin, id, status.id), description: "Where it stands" },
+    });
+    const { revision, grants } = await admin.ok(permissionRoutes.data, { params: { id } });
+    const own = {
+      groupId: EVERYONE_GROUP_ID,
+      datasourceId: id,
+      scope: { kind: "table" as const, tableId: table.id },
+      level: "none" as const,
+    };
+    await admin.ok(permissionRoutes.replaceData, {
+      params: { id },
+      body: { revision, grants: [...grants, own] },
+    });
+    const before = await described(admin, id, "a", "t2");
+
+    // Beside it, in its own page and in later schemas, a column is added and a table dropped.
+    server.fake.tables = lacking({ "a.t2": WHY })
+      .filter((each) => !(each.schema === "b" && each.name === "t3"))
+      .map((each) =>
+        each.name === "t1"
+          ? { ...each, columns: [...each.columns, { name: "region", baseType: "string" as const }] }
+          : each,
+      );
+    // However many syncs in a row cannot read it, it is kept.
+    for (let round = 0; round < 3; round++) {
+      await syncDatasource(server.services, id);
+      expect(await sync(id)).toMatchObject({
+        status: "ok",
+        progress: null,
+        lastSyncedAt: expect.any(String),
+        lastError: `1 table could not be read. What Novi had of it is kept as it was, and the next sync tries it again. "a.t2": ${WHY}`,
+      });
+      expect(await described(admin, id, "a", "t2")).toEqual({
+        ...before,
+        unread: true,
+        unreadReason: WHY,
+      });
+    }
+    expect(await shown(id)).toEqual(["a.t1", "a.t2", "a.t3", "b.t1", "b.t2", "b.t3 (gone)"]);
+    expect(await columnsOf(id, "a", "t1")).toEqual(["id", "region", "status"]);
+    expect(await columnsOf(id, "b", "t1")).toEqual(["id", "region", "status"]);
+
+    // Read again, it is what the database says it is now, with the edits still on it.
+    server.fake.tables = SIX.map((each) =>
+      each.schema === "a" && each.name === "t2"
+        ? { ...each, columns: [...each.columns, { name: "total", baseType: "integer" as const }] }
+        : each,
+    );
+    await syncDatasource(server.services, id);
+    expect(await sync(id)).toMatchObject({ status: "ok", lastError: null });
+    const after = await described(admin, id, "a", "t2");
+    expect(after).toMatchObject({ id: table.id, displayName: "Second", visible: false });
+    expect(after).not.toHaveProperty("unread");
+    expect(after).not.toHaveProperty("unreadReason");
+    expect(after.fields.map((field) => field.name)).toEqual(["id", "status", "total"]);
+    expect(after.fields[1]).toMatchObject({ id: status.id, description: "Where it stands" });
+    // What was granted on it was so all along.
+    const { grants: still } = await admin.ok(permissionRoutes.data, { params: { id } });
+    expect(still).toHaveLength(grants.length + 1);
+    expect(still).toContainEqual(expect.objectContaining(own));
+  });
+
+  it("does not add one it never had, until it can be read", async () => {
+    server.fake.tables = lacking({ "a.t2": WHY });
+    const id = await addSource("Never read");
+    await syncDatasource(server.services, id);
+    expect(await shown(id)).toEqual(["a.t1", "a.t3", "b.t1", "b.t2", "b.t3"]);
+    expect(await sync(id)).toMatchObject({
+      status: "ok",
+      lastError: expect.stringMatching(/^1 table could not be read\..* "a\.t2": The table's/),
+    });
+    server.fake.tables = [...SIX];
+    await syncDatasource(server.services, id);
+    expect(await shown(id)).toContain("a.t2");
+    expect(await sync(id)).toMatchObject({ status: "ok", lastError: null });
+  });
+
+  it("marks it gone once a listing that read the catalog does not name it", async () => {
+    const id = await addSource("Unreadable, then dropped");
+    await syncDatasource(server.services, id);
+    server.fake.tables = lacking({ "a.t2": WHY });
+    await syncDatasource(server.services, id);
+    expect(await shown(id)).toContain("a.t2");
+    server.fake.tables = SIX.filter((each) => !(each.schema === "a" && each.name === "t2"));
+    await syncDatasource(server.services, id);
+    expect(await shown(id)).toContain("a.t2 (gone)");
+    expect(await sync(id)).toMatchObject({ status: "ok", lastError: null });
+  });
+
+  it("does not bring back one that is gone, until it can be read", async () => {
+    const id = await addSource("Gone, then unreadable");
+    await syncDatasource(server.services, id);
+    server.fake.tables = SIX.filter((each) => !(each.schema === "a" && each.name === "t2"));
+    await syncDatasource(server.services, id);
+    expect(await shown(id)).toContain("a.t2 (gone)");
+    server.fake.tables = lacking({ "a.t2": WHY });
+    await syncDatasource(server.services, id);
+    expect(await shown(id)).toContain("a.t2 (gone)");
+    server.fake.tables = [...SIX];
+    await syncDatasource(server.services, id);
+    expect(await shown(id)).toContain("a.t2");
+  });
+
+  it.each([
+    ["goes on where the last stopped", true],
+    ["lists from the start", false],
+  ])("is counted once where a pass fails after it and the retry %s", async (_, resumes) => {
+    const id = await addSource(`Unreadable, then failing, ${resumes}`);
+    await syncDatasource(server.services, id);
+    // One known and one never had, both in the first page, before what fails.
+    server.fake.tables = lacking({ "a.t2": "First.", "a.t0": "Second." }, [
+      ...SIX,
+      table("a", "t0"),
+    ]);
+    server.fake.pageSize = 3;
+    server.fake.resumes = resumes;
+    server.fake.introspectError = new NoviError("datasource-unavailable", "Lost.");
+    server.fake.introspectFailAt = { schema: "b", name: "t1" };
+    try {
+      await expect(syncDatasource(server.services, id)).rejects.toThrow("Lost.");
+      expect(await sync(id)).toMatchObject({
+        status: "incomplete",
+        progress: { tables: 1, unread: { tables: 2 } },
+      });
+      delete server.fake.introspectError;
+      delete server.fake.introspectFailAt;
+      await syncDatasource(server.services, id);
+      expect(await sync(id)).toMatchObject({
+        status: "ok",
+        lastError: expect.stringMatching(
+          /^2 tables could not be read\..*"a\.t0": Second\. · "a\.t2": /,
+        ),
+      });
+    } finally {
+      delete server.fake.resumes;
+      delete server.fake.introspectError;
+      delete server.fake.introspectFailAt;
+    }
+  });
+
+  it.each([
+    [
+      "every table",
+      SIX,
+      /^None of the 6 tables found could be read\. What Novi had of them is kept/,
+    ],
+    [
+      "the only table",
+      SIX.slice(0, 1),
+      /^The one table found could not be read\. What Novi had of it/,
+    ],
+  ])("is the source's failure, and no list of tables, where it is %s", async (what, all, words) => {
+    server.fake.tables = [...all];
+    const id = await addSource(`Unreadable: ${what}`);
+    await syncDatasource(server.services, id);
+    const before = await shown(id);
+    server.fake.tables = lacking(
+      Object.fromEntries(all.map((each) => [`${each.schema}.${each.name}`, WHY])),
+      all,
+    );
+    server.logs.lines.length = 0;
+    const { lastSyncedAt } = await sync(id);
+    // Tried again as any other failure is.
+    await expect(syncDatasource(server.services, id)).rejects.toThrow(
+      /^None of the tables found could be read\.$/,
+    );
+    expect(await sync(id)).toMatchObject({
+      status: "failed",
+      progress: null,
+      lastSyncedAt,
+      lastError: expect.stringMatching(words),
+    });
+    expect(await shown(id)).toEqual(before);
+    expect(JSON.stringify(server.logs.lines)).not.toContain("s3:");
+    server.fake.tables = [...all];
+    await syncDatasource(server.services, id);
+    expect(await sync(id)).toMatchObject({ status: "ok", lastError: null });
+  });
+
+  it.each([
+    ["goes on where the last stopped", true],
+    ["lists from the start", false],
+  ])("is named once by a round of several passes whose driver %s", async (_, resumes) => {
+    const id = await addSource(`Unreadable over passes, ${resumes}`);
+    await syncDatasource(server.services, id);
+    // One known, one never had, in different passes.
+    server.fake.tables = lacking({ "a.t2": "First.", "b.t0": "Second." }, [
+      ...SIX,
+      table("b", "t0"),
+    ]);
+    server.fake.pageSize = 1;
+    server.fake.resumes = resumes;
+    try {
+      let passes = 0;
+      do {
+        await shortPass(id);
+        expect(++passes).toBeLessThan(10);
+      } while ((await sync(id)).status !== "ok");
+      expect(passes).toBeGreaterThan(4);
+      expect((await sync(id)).lastError).toBe(
+        '2 tables could not be read. What Novi had of them is kept as it was, and the next sync tries them again. "a.t2": First. · "b.t0": Second.',
+      );
+      expect(await shown(id)).toEqual(["a.t1", "a.t2", "a.t3", "b.t1", "b.t2", "b.t3"]);
+    } finally {
+      delete server.fake.resumes;
+    }
+  });
+
+  it("is read in the same round when a later pass of it can", async () => {
+    const id = await addSource("Read by the second pass");
+    await syncDatasource(server.services, id);
+    server.fake.tables = lacking({ "a.t1": WHY });
+    server.fake.pageSize = 1;
+    server.fake.resumes = false;
+    try {
+      await shortPass(id);
+      expect(await sync(id)).toMatchObject({
+        status: "incomplete",
+        progress: { tables: 0, unread: { tables: 1, named: [{ schema: "a", name: "t1" }] } },
+      });
+      server.fake.tables = [...SIX];
+      await syncDatasource(server.services, id);
+      expect(await sync(id)).toMatchObject({ status: "ok", lastError: null });
+      expect(await described(admin, id, "a", "t1")).not.toHaveProperty("unread");
+    } finally {
+      delete server.fake.resumes;
+    }
+  });
+
+  it("names ten and counts the rest, with the start of why, and logs only how many", async () => {
+    const long = `Unlike\n  any\0 other: ${"é".repeat(300)}`;
+    const many = Array.from({ length: 13 }, (_, index) => table("c", `t${10 + index}`));
+    server.fake.tables = [...SIX, ...many];
+    const id = await addSource("Many unreadable");
+    await syncDatasource(server.services, id);
+    server.fake.tables = lacking(
+      Object.fromEntries(many.map((each) => [`${each.schema}.${each.name}`, long])),
+      server.fake.tables,
+    );
+    server.logs.lines.length = 0;
+    await syncDatasource(server.services, id);
+    const { status, lastError } = await sync(id);
+    expect(status).toBe("ok");
+    const said = lastError ?? "";
+    expect(said).toMatch(/^13 tables could not be read\. /);
+    expect(said.match(/"c\.t\d\d": /g)).toHaveLength(10);
+    expect(said).toMatch(/ · and 3 more\.$/);
+    expect(said).toContain(`"c.t10": Unlike any\uFFFD other: ${"é".repeat(181)}… · "c.t11"`);
+    // The table's own page has all of it.
+    expect((await described(admin, id, "c", "t22")).unreadReason).toBe(
+      long.replace("\0", "\uFFFD"),
+    );
+    expect(server.logs.lines).toContainEqual(
+      expect.objectContaining({ msg: "Synced a data source.", tables: 6, unread: 13 }),
+    );
+    expect(JSON.stringify(server.logs.lines)).not.toContain("Unlike any");
+    expect(JSON.stringify(server.logs.lines)).not.toContain("ééé");
+  });
+
+  it("holds none of the source's saved secrets in a sync's state, whichever name or reason repeats one", async () => {
+    const secret = "AKIA0000000000000000";
+    const long = "n".repeat(5000);
+    server.fake.password = secret;
+    server.fake.pageSize = 1;
+    try {
+      const source = await admin.ok(datasourceRoutes.create, {
+        body: {
+          name: "Echoes",
+          engine: "fake",
+          settings: { host: "h", database: "d", password: secret },
+          access: "query",
+        },
+      });
+      const { id } = source;
+      await server.services.db.delete(jobs);
+      server.fake.tables = [table("a", "t1"), table("b", "t2")];
+      await syncDatasource(server.services, id);
+      const said = `The key ${secret} may not read it.`;
+      server.fake.tables = lacking(
+        { [`${secret}.x${secret}`]: said, [`a.${long}`]: "Too long.", "b.t2": said },
+        [...server.fake.tables, table(secret, `x${secret}`), table("a", long)],
+      );
+      const stored = async () => {
+        const [row] = await server.services.db
+          .select({ error: dataSources.lastSyncError, progress: dataSources.syncProgress })
+          .from(dataSources)
+          .where(eq(dataSources.id, id));
+        return row;
+      };
+      // Page by page: how far it got is told on the way, where the last table listed is the secret too.
+      let seen = 0;
+      do {
+        await shortPass(id);
+        const state = JSON.stringify(await sync(id));
+        expect(state).not.toContain(secret);
+        if (state.includes("[hidden]")) seen += 1;
+        // What is stored holds it nowhere but in the place the listing goes on from.
+        const { error, progress } = (await stored()) ?? {};
+        const { through: _through, ...rest } = progress ?? { through: null };
+        expect(JSON.stringify([error, rest])).not.toContain(secret);
+      } while ((await sync(id)).status !== "ok");
+      expect(seen).toBeGreaterThan(1);
+      const { lastError } = await sync(id);
+      expect(lastError).toContain('"[hidden].x[hidden]": The key [hidden] may not read it.');
+      expect(lastError).toContain(`"a.${"n".repeat(200)}…": Too long.`);
+      expect(lastError?.length).toBeLessThan(1000);
+      expect((await described(admin, id, "b", "t2")).unreadReason).toBe(
+        "The key [hidden] may not read it.",
+      );
+    } finally {
+      server.fake.password = "pw";
+    }
+  });
+
+  it("says so to administrators alone", async () => {
+    const member = await server.addUser(admin, { email: "reads@example.com", name: "Reads" });
+    const id = await addSource("Seen by others");
+    await syncDatasource(server.services, id);
+    server.fake.tables = lacking({ "a.t2": WHY });
+    await syncDatasource(server.services, id);
+    const listed = async (client: TestClient) =>
+      (await client.ok(metadataRoutes.tableList, { params: { id }, query: {} })).tables.find(
+        (each) => each.schema === "a" && each.name === "t2",
+      );
+    expect(await listed(admin)).toMatchObject({ unread: true });
+    expect(await listed(admin)).not.toHaveProperty("unreadReason");
+    expect(await described(admin, id, "a", "t2")).toMatchObject({ unreadReason: WHY });
+    // Anyone else uses it as they did.
+    expect(await listed(member)).toMatchObject({ name: "t2" });
+    expect(JSON.stringify(await listed(member))).not.toContain("unread");
+    expect(JSON.stringify(await described(member, id, "a", "t2"))).not.toMatch(/unread|s3:/);
   });
 });

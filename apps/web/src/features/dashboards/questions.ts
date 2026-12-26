@@ -7,13 +7,12 @@ import {
   type QueryColumn,
   type Question,
   type QuestionInfo,
-  questionRoutes,
   type StructuredQuery,
 } from "@novi/core";
 import { requiredMetadata } from "@novi/query";
-import { type QueryClient, useQueries } from "@tanstack/react-query";
+import { type QueryClient, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { apiQuery } from "../../api/index.ts";
+import { apiQuery, questionQuery } from "../../api/index.ts";
 import {
   type QuestionMetadata,
   questionInfo,
@@ -64,13 +63,14 @@ export function useCardQuestions(
   enabled: boolean,
   local: ReadonlyMap<string, Question> = NONE,
 ): CardQuestions {
+  const queryClient = useQueryClient();
   const unique = useMemo(
     () => [...new Set(ids)].filter((id) => !local.has(id)).sort(),
     [ids.join(","), local],
   );
   const questions = useQueries({
     queries: unique.map((id) => ({
-      ...apiQuery(questionRoutes.get, { params: { id } }),
+      ...questionQuery(queryClient, id),
       enabled,
     })),
   });
@@ -128,7 +128,7 @@ export async function fetchCardQuestion(
   queryClient: QueryClient,
   id: string,
 ): Promise<CardQuestion & { failed?: unknown }> {
-  const question = await queryClient.fetchQuery(apiQuery(questionRoutes.get, { params: { id } }));
+  const question = await queryClient.fetchQuery(questionQuery(queryClient, id));
   return withMetadata(queryClient, question);
 }
 
@@ -144,9 +144,7 @@ export async function withMetadata(
     const [datasources, sources] = await Promise.all([
       queryClient.fetchQuery(apiQuery(datasourceRoutes.list)),
       Promise.all(
-        sourceIds.map((sourceId) =>
-          queryClient.fetchQuery(apiQuery(questionRoutes.get, { params: { id: sourceId } })),
-        ),
+        sourceIds.map((sourceId) => queryClient.fetchQuery(questionQuery(queryClient, sourceId))),
       ),
     ]);
     const columns: Record<string, QuestionInfo> = {};
@@ -208,7 +206,14 @@ export function draftQuestion(
     updatedBy: null,
     createdAt: EPOCH,
     updatedAt: EPOCH,
-    actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+    actions: {
+      rename: false,
+      edit: false,
+      move: false,
+      trash: false,
+      restore: false,
+      delete: false,
+    },
     canEditQuery: false,
     // It is opened by whoever may open its dashboard.
     audience: dashboard.audience,

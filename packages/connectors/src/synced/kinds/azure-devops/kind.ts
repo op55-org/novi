@@ -324,6 +324,8 @@ export function azureDevOpsBoards(options: AzureDevOpsOptions = {}): SyncedKind 
   return {
     id: "azure-devops-boards",
     displayName: "Azure DevOps Boards",
+    // Its suites have read a stand-in for Analytics, never an organization.
+    experimental: true,
     form: FORM,
     // Analytics takes in changes within minutes, and a sync of changes costs a few requests a project.
     limits: { defaultIntervalMinutes: 60, minIntervalMinutes: 15 },

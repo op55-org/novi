@@ -33,6 +33,25 @@ export interface EngineDescriptor {
   types: ColumnTypes;
   /** Independent expectations for stored-column joins, including the SQL for text. */
   keys: {
+    /** Present counts (seconds, milliseconds) shown as missing, or why none can be stored. */
+    blankEpoch: [NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
+    /**
+     * A day, local time and instant read as missing, or why those cases do not exist. An
+     * instant is null where its usual type holds none; `blankEnds` then names the type that does.
+     */
+    blankCalendar: [NonNullable<SqlParam>, NonNullable<SqlParam>, SqlParam] | string;
+    /** Types of time that keep more than one value read as missing, such as either infinity. */
+    blankEnds?: readonly {
+      name: string;
+      base: "date" | "datetime";
+      type: string;
+      storage: TemporalStorage;
+      blanks: readonly [NonNullable<SqlParam>, NonNullable<SqlParam>];
+    }[];
+    /** The physical time type where the general text fixture is not a key. */
+    clockType?: string;
+    /** Whole counts beyond the result clock that the engine still displays as a time. */
+    visibleLargeEpoch?: [number, number];
     /** The spelling the connector's catalog query reports, by column name. */
     catalog(engine: Engine, table: string): Promise<unknown[][]>;
     /** Extra catalog and result spellings with their independent fixture group. */
@@ -53,12 +72,12 @@ export interface EngineDescriptor {
     /** Any declared type can hold text under the column's collation. */
     binaryStorage?: boolean;
     /** Grouped readings which can stand for more than one stored value. */
-    changedGroups?: string[];
+    changedGroups?: (string | [BaseType, string])[];
     numbers: "exact" | "whole" | "signed" | "separate";
     /** A column whose own collation ignores case. */
     folded?: string;
     /** SQL types available for the other families of values. */
-    other?: Partial<Record<"date" | "time" | "binary" | "unknown" | "json", string>>;
+    other?: Partial<Record<"date" | "time" | "datetime" | "binary" | "unknown" | "json", string>>;
     /** Names in textTypes which have an exact comparison besides a UUID's. */
     strings?: string[];
     /** Widths too large to promote alongside another whole number. */
@@ -244,6 +263,17 @@ export interface Engine {
    */
   standIn?: string | undefined;
   /**
+   * On a stand-in that gives the second output of a name one of its own
+   * (`x_1`), though the engine does not, why: the case that has a real
+   * output of that name is left out.
+   */
+  renamesRepeated?: string | undefined;
+  /**
+   * On a stand-in that takes names differing only in case for one, though
+   * the engine tells them apart, why: the case that needs two is skipped.
+   */
+  oneCase?: string | undefined;
+  /**
    * Whether its statements run in this process (an embedded engine, or one
    * standing in), so their work is this process's processor time; else on
    * a server, timed by the clock.
@@ -428,6 +458,11 @@ export interface Differences {
    */
   roundsShown?: { significant: number; why: string } | undefined;
   /**
+   * Why its tables hold no double nearer zero than the smallest normal one
+   * (2^-1022), where they do not: a result nearer zero is zero.
+   */
+  normalDoubles?: string | undefined;
+  /**
    * How the engine steps between two stored values for a median or a
    * percentile, where not as `a + f · (b - a)` at a position between them:
    * `weighted`, as `a · (1 - f) + b · f`, which leaves the range only where
@@ -462,6 +497,12 @@ export interface Differences {
    * case by those tables matches `letters`, and no other; with why.
    */
   caseDiffers?: { letters: RegExp; why: string } | undefined;
+  /**
+   * The most moves of a time in a zone, each of the one before, a question
+   * may hold where the engine's planner copies each into its uses
+   * (`Dialect.mergesSubqueries`) and it is not three; with why.
+   */
+  longestMove?: { moves: number; why: string } | undefined;
   /**
    * How the engine differs from what the cost test (`cost.test.ts`) holds
    * a question to, by the question's name.

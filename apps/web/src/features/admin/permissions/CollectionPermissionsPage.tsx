@@ -10,13 +10,13 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { apiQuery, call, useMe } from "../../../api/index.ts";
-import { ReadFailure } from "../../../app/ReadFailure.tsx";
+import { apiQuery, call, isForbidden, keptRead, useMe } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
   Button,
   EmptyState,
+  ErrorState,
   IconButton,
   Popover,
   PopoverContent,
@@ -34,18 +34,24 @@ import { contentChoices, contentLevelWords } from "./words.ts";
 /** What each group may see and edit in the collections, from the top one down. */
 export function CollectionPermissionsPage() {
   const permissions = useQuery(apiQuery(permissionRoutes.content));
+  const kept = keptRead(permissions);
   return (
-    <PermissionsScreen view="collections">
-      {permissions.isPending ? (
+    <PermissionsScreen view="collections" unread={kept.unread}>
+      {kept.state === "pending" ? (
         <ListSkeleton label={t("Loading permissions")} />
-      ) : permissions.data === undefined ? (
-        <ReadFailure
-          reads={[permissions]}
-          title={t("Novi could not load the permissions on collections")}
-          noAccess={<EmptyState title={t("You don't have access to permissions")} />}
-        />
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
+          <EmptyState title={t("You don't have access to permissions")} />
+        ) : (
+          <ErrorState
+            title={t("Novi could not load the permissions on collections")}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
+          />
+        )
       ) : (
-        <ContentGrantsEditor initial={permissions.data} />
+        <ContentGrantsEditor initial={kept.data} />
       )}
     </PermissionsScreen>
   );
@@ -81,7 +87,7 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
     queryKey: apiQuery(permissionRoutes.content).queryKey,
     keyOf: contentKey,
     read: (signal) => call(permissionRoutes.content, undefined, { signal }),
-    replace: (body, signal) => call(permissionRoutes.replaceContent, { body }, { signal }),
+    replace: (body) => call(permissionRoutes.replaceContent, { body }),
   });
   const [announcement, setAnnouncement] = useState("");
   // The collections grants are on, as the server names them, and those picked since.

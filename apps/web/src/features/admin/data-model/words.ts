@@ -20,7 +20,7 @@ interface Meaning {
 }
 
 /** Every meaning the contract offers, with its label and group. */
-function meanings(): Record<KnownSemanticType, Meaning> {
+export function meanings(): Record<KnownSemanticType, Meaning> {
   const keys = t("Keys");
   const text = t("Text");
   const numbers = t("Numbers");

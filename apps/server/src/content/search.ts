@@ -1,6 +1,7 @@
 import type { CollectionMatch, Item } from "@novi/core";
 import { and, ilike, isNull, or, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import {
   cursorSeal,
   judgedPart,
@@ -68,17 +69,25 @@ function searchKey(table: Table, q: string | undefined): KeyPart[] {
   ];
 }
 
-export async function search(
+interface SearchInput {
+  q?: string | undefined;
+  type?: ItemType | undefined;
+  cursor?: string | undefined;
+  limit?: number | undefined;
+  /** Whether words are looked for in descriptions as well as names; true when absent. */
+  inDescriptions?: boolean | undefined;
+}
+
+export const search = (
   services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
-  input: {
-    q?: string | undefined;
-    type?: ItemType | undefined;
-    cursor?: string | undefined;
-    limit?: number | undefined;
-    /** Whether words are looked for in descriptions as well as names; true when absent. */
-    inDescriptions?: boolean | undefined;
-  },
+  input: SearchInput,
+): Promise<Part<Item>> => onSteadyAccess(checker, () => searchOnce(services, checker, input));
+
+async function searchOnce(
+  services: Pick<Services, "db" | "secrets" | "logger">,
+  checker: AccessChecker,
+  input: SearchInput,
 ): Promise<Part<Item>> {
   const q = input.q;
   const pattern = q === undefined ? undefined : `%${literal(q)}%`;
@@ -124,21 +133,22 @@ export async function search(
  * finds and orders them, each as the tree lists it, with where it is: what
  * the collection picker offers when someone types.
  */
-export async function searchCollections(
+export const searchCollections = (
   services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   input: { q: string; cursor?: string | undefined; limit?: number | undefined },
-): Promise<Part<CollectionMatch>> {
-  const part = await search(services, checker, { ...input, type: "collection" });
-  const nodes = await treeNodes(
-    services,
-    checker,
-    part.items.map((item) => ({ id: item.id, name: item.name, parentId: item.collectionId })),
-  );
-  return {
-    items: await Promise.all(
-      nodes.map(async (node) => ({ ...node, path: await collectionCrumbs(checker, node.id) })),
-    ),
-    nextCursor: part.nextCursor,
-  };
-}
+): Promise<Part<CollectionMatch>> =>
+  onSteadyAccess(checker, async () => {
+    const part = await searchOnce(services, checker, { ...input, type: "collection" });
+    const nodes = await treeNodes(
+      services,
+      checker,
+      part.items.map((item) => ({ id: item.id, name: item.name, parentId: item.collectionId })),
+    );
+    return {
+      items: await Promise.all(
+        nodes.map(async (node) => ({ ...node, path: await collectionCrumbs(checker, node.id) })),
+      ),
+      nextCursor: part.nextCursor,
+    };
+  });

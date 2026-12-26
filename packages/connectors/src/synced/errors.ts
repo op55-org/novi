@@ -4,6 +4,7 @@ import {
   isNoviError,
   type Json,
   NoviError,
+  quotable,
   secretKeys,
 } from "@novi/core";
 import type { SyncedContext } from "./types.ts";
@@ -148,7 +149,8 @@ function jsonEchoOf(secret: string): RegExp {
  * service or name its projects), as Novi keeps or shows them: with every
  * secret taken out in each form an honest echo of it takes (`jsonEchoOf`,
  * then `echoesOf`),
- * and at most `MAX_SERVICE_TEXT` characters. With a secret shorter than
+ * at most `MAX_SERVICE_TEXT` characters, and none the application database
+ * cannot hold (`quotable`). With a secret shorter than
  * `MIN_REMOVED_SECRET`, none of the words are kept. Used wherever a sync's
  * or a test's words are stored, logged, or answered, whatever the kind.
  * `secrets` are the form's (`secretsOf`) and those the kind holds
@@ -170,6 +172,7 @@ export function withoutSecrets(
   let out = text.slice(0, 2 * (MAX_SERVICE_TEXT + longest));
   for (const secret of known) out = out.replace(jsonEchoOf(secret), "[hidden]");
   for (const form of forms) out = out.split(form).join("[hidden]");
+  out = quotable(out);
   const chars = Array.from(out);
   return chars.length <= MAX_SERVICE_TEXT
     ? out

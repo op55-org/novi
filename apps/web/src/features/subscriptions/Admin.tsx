@@ -2,7 +2,7 @@ import "./subscriptions.css";
 import { type ChannelSettings, type FormValue, subscriptionRoutes as routes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { apiKey, apiQuery, call } from "../../api/index.ts";
+import { apiKey, apiQuery, call, keptRead } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -20,19 +20,25 @@ import { Subscriptions } from "./List.tsx";
 
 /** Channel controls come from the installation, including which changes need secrets again. */
 export function DeliveryPage() {
-  const read = useQuery(apiQuery(routes.channels));
+  const channels = keptRead(useQuery(apiQuery(routes.channels)));
   return (
-    <AdminScreen area="subscriptions" title={t("Subscriptions")} crumbs={[t("Subscriptions")]}>
+    <AdminScreen
+      area="subscriptions"
+      title={t("Subscriptions")}
+      crumbs={[t("Subscriptions")]}
+      unread={channels.unread}
+    >
       <PageHeader title={t("Subscriptions")} />
-      {read.isError ? (
+      {channels.state === "lost" ? (
         <ErrorState
           title={t("Could not load settings")}
-          error={read.error}
-          onRetry={() => void read.refetch()}
+          error={channels.error}
+          onRetry={channels.retry}
+          retrying={channels.retrying}
         />
-      ) : (
-        read.data?.map((channel) => <Settings key={channel.id} saved={channel} />)
-      )}
+      ) : channels.state === "shown" ? (
+        channels.data.map((channel) => <Settings key={channel.id} saved={channel} />)
+      ) : null}
       <Subscriptions admin />
     </AdminScreen>
   );
@@ -49,8 +55,9 @@ function Settings({ saved }: { saved: ChannelSettings }) {
   };
   const original = initialFormValue(base.form, base.value);
   const reset = base.resetOn.some((k) => value[k] !== original[k]);
-  const needsSecret = reset && base.secrets.some((k) => value[k] === undefined || value[k] === "");
-  const secrets = Object.fromEntries(base.secrets.map((key) => [key, { set: true }]));
+  const { secrets } = base;
+  const needsSecret =
+    reset && Object.keys(secrets).some((k) => value[k] === undefined || value[k] === "");
   const errors = validateForm(base.form, value, secrets);
   function discard() {
     setDraft(null);
@@ -107,7 +114,7 @@ function Settings({ saved }: { saved: ChannelSettings }) {
           <p>{t("Replace or remove the saved credentials for this connection.")}</p>
         ) : null}
         {submit.error ? <DialogError error={submit.error} /> : null}
-        {tested ? <p role="status">{t("Test sent to your address. Settings saved.")}</p> : null}
+        {tested ? <p role="status">{t("Test sent to your address.")}</p> : null}
         <div className="reports__actions">
           <Button variant="primary" type="submit" disabled={needsSecret} loading={submit.busy}>
             {t("Send a test")}

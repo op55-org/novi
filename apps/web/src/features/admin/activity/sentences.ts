@@ -5,9 +5,11 @@ import {
   agentSettingChangeSchema,
   type InstanceSettings,
   type Json,
+  largeTablePeriodSchema,
   settingChangeSchema,
   withHiddenCharactersAs,
 } from "@novi/core";
+import { relativeText } from "@novi/query";
 import { locale, t } from "../../../i18n/index.ts";
 
 /**
@@ -65,6 +67,20 @@ const number = (event: ActivityEvent, key: string): number => {
   return typeof value === "number" ? value : 0;
 };
 
+/**
+ * What became of a scheduled report, as it was recorded. A report that
+ * reached everyone may be recorded as "Sent", alone or before a note, with
+ * its counts beside it, which are said here in the word's place. Every other
+ * result says its own counts, or has none to say.
+ */
+function deliveryResult(event: ActivityEvent): string {
+  const { result, recipients: count, delivered: sent } = event.details;
+  if (typeof result !== "string") return t("No result recorded");
+  if (!/^Sent(?= |$)/.test(result)) return result;
+  if (typeof count !== "number" || typeof sent !== "number" || count === 0) return result;
+  return t("{sent} of {count} sent.", { sent, count }) + result.slice("Sent".length);
+}
+
 /** How long a record is kept, as the settings say it; null keeps all of it. */
 const keptFor = (days: unknown): string | null =>
   days === null
@@ -121,8 +137,20 @@ const SETTINGS: Record<keyof InstanceSettings, SettingWords> = {
           )
         : null,
   },
+  largeTableRows: {
+    label: () => t("Rows of a large table"),
+    value: (rows) => (rows === null ? t("no table is large") : wholeNumber(rows)),
+  },
+  largeTablePeriod: {
+    label: () => t("A large table opens on"),
+    value: (value) => {
+      const period = largeTablePeriodSchema.safeParse(value).data;
+      return period ? relativeText({ direction: "last", ...period, includeCurrent: true }) : null;
+    },
+  },
   runsKeptDays: { label: () => t("Runs kept"), value: keptFor },
   auditKeptDays: { label: () => t("Audit trail kept"), value: keptFor },
+  trashKeptDays: { label: () => t("Trash kept"), value: keptFor },
 };
 
 /** A budget's parts, by the names the agents' page gives them. */
@@ -268,6 +296,32 @@ function withTokens(
   return left > 0 ? words.kept(user(event), left) : words.neither(user(event));
 }
 
+/**
+ * Something deleted for good, by `kind`: its name as it was, and the name
+ * of what it went with, where it went as part of something else.
+ */
+function deletedForGood(event: ActivityEvent, kind: "collection" | "dashboard" | "question") {
+  const said =
+    kind === "collection"
+      ? t("{who} deleted the collection {name} for good", {
+          who: who(event),
+          name: collection(event),
+        })
+      : kind === "dashboard"
+        ? t("{who} deleted the dashboard {name} for good", {
+            who: who(event),
+            name: dashboard(event),
+          })
+        : t("{who} deleted the question {name} for good", {
+            who: who(event),
+            name: question(event),
+          });
+  const within = event.details.with;
+  return typeof within === "string"
+    ? t("{said}, with {name}", { said, name: shownName(within) })
+    : said;
+}
+
 interface Kind {
   /** Its name in the kind filter. */
   label: () => string;
@@ -369,11 +423,10 @@ const KINDS: Record<AuditAction, Kind> = {
   "subscription.send": {
     label: () => t("Scheduled delivery"),
     sentence: (e) =>
-      t("{who} · {name} · {sent} of {count} delivered", {
+      t("{who} · {name} · {result}", {
         who: who(e),
         name: what(e, () => t("a removed item")),
-        sent: number(e, "delivered"),
-        count: number(e, "recipients"),
+        result: deliveryResult(e),
       }),
   },
   "public-link.settings": {
@@ -383,6 +436,10 @@ const KINDS: Record<AuditAction, Kind> = {
   "collection.create": {
     label: () => t("Collection made"),
     sentence: (e) => t("{who} made the collection {name}", { who: who(e), name: collection(e) }),
+  },
+  "collection.delete": {
+    label: () => t("Collection deleted for good"),
+    sentence: (e) => deletedForGood(e, "collection"),
   },
   "collection.move": {
     label: () => t("Collection moved"),
@@ -408,6 +465,10 @@ const KINDS: Record<AuditAction, Kind> = {
   "dashboard.create": {
     label: () => t("Dashboard made"),
     sentence: (e) => t("{who} made the dashboard {name}", { who: who(e), name: dashboard(e) }),
+  },
+  "dashboard.delete": {
+    label: () => t("Dashboard deleted for good"),
+    sentence: (e) => deletedForGood(e, "dashboard"),
   },
   "dashboard.move": {
     label: () => t("Dashboard moved"),
@@ -515,6 +576,10 @@ const KINDS: Record<AuditAction, Kind> = {
   "question.create": {
     label: () => t("Question made"),
     sentence: (e) => t("{who} made the question {name}", { who: who(e), name: question(e) }),
+  },
+  "question.delete": {
+    label: () => t("Question deleted for good"),
+    sentence: (e) => deletedForGood(e, "question"),
   },
   "question.move": {
     label: () => t("Question moved"),
@@ -688,6 +753,14 @@ const KINDS: Record<AuditAction, Kind> = {
             name: user(e),
           })
         : t("The recovery command made a link for {name}", { name: user(e) }),
+  },
+  "user.remove": {
+    // Nothing kept says who it was: the event names no one.
+    label: () => t("Person removed for good"),
+    sentence: (e) =>
+      e.details.items === "moved"
+        ? t("{who} removed a person for good and moved their own items", { who: who(e) })
+        : t("{who} removed a person for good", { who: who(e) }),
   },
   "user.reset-password": {
     label: () => t("Password reset"),

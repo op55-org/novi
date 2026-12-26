@@ -83,9 +83,17 @@ export function tablePolicy(
   const resolved = resolveTableExpression(policy, table.relation, options);
   const problem = resolved.diagnostics.find((diagnostic) => diagnostic.severity === "error");
   if (problem || resolved.expr.type !== "boolean") {
+    // The person it limits may not know the column it tests, whose name and type the
+    // diagnostic says.
+    const why =
+      problem?.code === "type-mismatch"
+        ? ": a value in it is not of its column's type."
+        : problem
+          ? `: ${problem.message}`
+          : ", because it is not a condition.";
     throw new NoviError(
       "forbidden",
-      `The row policy on ${table.displayName} cannot be applied${problem ? `: ${problem.message}` : ", because it is not a condition."} Ask an administrator to correct it.`,
+      `The row policy on ${table.displayName} cannot be applied${why} Ask an administrator to correct it.`,
     );
   }
   return policy;

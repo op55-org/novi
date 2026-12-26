@@ -12,6 +12,7 @@ import {
 import { type Engine, forEachDialect, forEachEngine } from "./engines.ts";
 import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
 import { compileFor, everywhere, runOn } from "./harness.ts";
+import { limitsWhole } from "./row-limit.ts";
 
 /**
  * R7: nothing a question holds makes the compiler do unbounded work. Custom
@@ -255,8 +256,7 @@ forEachDialect(({ id, dialect }) => {
         }),
       );
       const text = result.ok ? result.request.text : "";
-      expect(text).not.toMatch(/LIMIT 2\)/);
-      expect(text).toMatch(/LIMIT 2/);
+      expect({ text, whole: limitsWhole(dialect, text, 2) }).toEqual({ text, whole: true });
     });
   });
 });
@@ -370,9 +370,13 @@ forEachEngine(({ engines, it }) => {
      * The most moves of a chain an engine computes: each move reads the one
      * before several times, so where the planner merges the subqueries the
      * moves are computed in (`Dialect.mergesSubqueries`), each level copies
-     * the one before into each use, and past three the statement is refused.
+     * the one before into each use, and past three the statement is refused,
+     * or past fewer where the engine's descriptor says why.
      */
-    const most = (engine: Engine) => (engine.dialect.mergesSubqueries === true ? 3 : 10);
+    const most = (engine: Engine) =>
+      engine.dialect.mergesSubqueries === true
+        ? (engine.descriptor.differences.longestMove?.moves ?? 3)
+        : 10;
 
     it("grows a chain of moved times by a step each, in text and in values", (context) => {
       for (const engine of engines) {

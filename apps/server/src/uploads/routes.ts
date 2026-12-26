@@ -144,14 +144,21 @@ async function review(
     },
   );
   const { reading, problems } = sample;
-  const accountOf = await account(services, services.db, user, row, reading, choices);
+  const { columnOrder, ...accountOf } = await account(
+    services,
+    services.db,
+    user,
+    row,
+    reading,
+    choices,
+  );
   const bad = reading.columns.find((c, i) => !c.omit && !c.emptyInvalid && problems[i]?.count);
   const problem = !kept(reading).length
     ? "Keep at least one column."
     : bad
       ? `Choose another type for “${bad.name}” or leave unreadable values empty.`
       : accountOf.problem;
-  const plan = { version: 1 as const, choices, token, reading, ...accountOf, problem };
+  const plan = { version: 1 as const, choices, token, reading, columnOrder, ...accountOf, problem };
   const [stored] = await services.db
     .update(uploads)
     .set({ plan })

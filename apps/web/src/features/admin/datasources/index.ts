@@ -10,6 +10,8 @@ export {
   datasourcesQuery,
   invalidateDatasources,
   isFollowing,
+  isForbidden,
+  isNotFound,
   isSyncing,
   useSyncEnd,
 } from "./data.ts";

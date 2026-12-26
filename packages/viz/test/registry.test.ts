@@ -141,6 +141,26 @@ describe("the registry", () => {
     }
   });
 
+  it("takes a visualization that throws as it is asked for one that does not fit, and no other", () => {
+    const table = registry.get("table");
+    if (table === undefined) throw new Error("No table");
+    const throws = (): never => {
+      throw new Error("internal");
+    };
+    const broken = { ...table, id: "broken", suitability: throws };
+    const own = createVisualizationRegistry([broken, ...registry.list()]);
+    const result = fixtures.revenueByCategory();
+    const stats = resultStats(result);
+    const ranked = own.ranked(result.columns, stats);
+    const others = ranked.filter((entry) => entry.definition.id !== "broken");
+    expect(others).toEqual(registry.ranked(result.columns, stats));
+    expect(ranked.find((entry) => entry.definition.id === "broken")?.suitability).toEqual({
+      fits: false,
+      reason: "It could not check whether it fits these results.",
+    });
+    expect(own.automatic(result.columns, stats)).toBe(registry.automatic(result.columns, stats));
+  });
+
   it("refuses a second visualization of the same id, and the id auto", () => {
     const own = createVisualizationRegistry();
     const [table] = builtinVisualizations();
@@ -170,6 +190,20 @@ describe("the registry", () => {
     await own.load("plugin-bullet");
     expect(loads).toBe(1);
     await expect(own.load("missing")).rejects.toThrow(/missing/);
+  });
+
+  it("takes a visualization that throws as it is loaded for one that failed to, and tries again", async () => {
+    const table = registry.get("table");
+    if (table === undefined) throw new Error("No table");
+    let loads = 0;
+    const load = (): never => {
+      loads += 1;
+      throw new Error("internal");
+    };
+    const own = createVisualizationRegistry([{ ...table, id: "broken", load }]);
+    await expect(own.load("broken")).rejects.toThrow("internal");
+    await expect(own.load("broken")).rejects.toThrow("internal");
+    expect(loads).toBe(2);
   });
 
   it("are each in one of the picker's built-in groups, with a name and an icon", () => {

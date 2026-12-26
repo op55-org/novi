@@ -1,12 +1,15 @@
 import "./sign-in.css";
 import type { SignInProviderKind } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
-import { ReadFailure } from "../../../app/ReadFailure.tsx";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { useRef } from "react";
+import { allUnread, keptRead } from "../../../api/index.ts";
+import { ofSameThing } from "../../../app/shell/keyboard.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
   EmptyState,
+  ErrorState,
   Link,
   LinkList,
   LinkListItem,
@@ -16,19 +19,21 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { groupsQuery } from "../people/data.ts";
+import { groupsQuery, isForbidden } from "../people/data.ts";
 import { providerKindsQuery } from "./data.ts";
 import { ProviderForm } from "./ProviderForm.tsx";
 
 /**
  * Adding a sign-in provider: which kind, when the server offers more than
- * one, then that kind's form, with the callback address to register first.
+ * one, then that kind's form, with what to register at the provider first.
  * The kind is in the address, so the browser's Back returns to the choice.
  */
 export function NewProviderPage() {
   const search: { type?: string | undefined } = useSearch({ strict: false });
   const kinds = useQuery(providerKindsQuery());
   const groups = useQuery(groupsQuery());
+  const keptKinds = keptRead(kinds);
+  const keptGroups = keptRead(groups);
   const offered = kinds.data?.kinds ?? [];
   const chosen =
     offered.find((kind) => kind.type === search.type) ??
@@ -41,9 +46,14 @@ export function NewProviderPage() {
     title,
   ];
   return (
-    <AdminScreen area="sign-in" title={title} crumbs={crumbs}>
+    <AdminScreen
+      area="sign-in"
+      title={title}
+      crumbs={crumbs}
+      unread={allUnread(keptKinds.unread, keptGroups.unread)}
+    >
       <PageHeader title={title} />
-      {kinds.isPending || groups.isPending ? (
+      {keptKinds.state === "pending" || keptGroups.state === "pending" ? (
         <Loading label={t("Loading the kinds of provider")}>
           <div className="app-list-skeleton">
             {Array.from({ length: 2 }, (_, index) => (
@@ -53,14 +63,26 @@ export function NewProviderPage() {
             ))}
           </div>
         </Loading>
-      ) : kinds.isError || groups.isError ? (
-        <ReadFailure
-          reads={[kinds, groups]}
-          title={t("Novi could not load the kinds of provider")}
-          noAccess={<EmptyState title={t("You don't have access to sign-in")} />}
-        />
+      ) : keptKinds.state === "lost" || keptGroups.state === "lost" ? (
+        isForbidden(kinds.error ?? groups.error) ? (
+          <EmptyState title={t("You don't have access to sign-in")} />
+        ) : (
+          <ErrorState
+            title={t("Novi could not load the kinds of provider")}
+            error={kinds.error ?? groups.error}
+            onRetry={() => {
+              void kinds.refetch();
+              void groups.refetch();
+            }}
+            retrying={kinds.isRefetching || groups.isRefetching}
+          />
+        )
       ) : chosen ? (
-        <NewProviderForm kind={chosen} groups={groups.data.groups} several={offered.length > 1} />
+        <NewProviderForm
+          kind={chosen}
+          groups={keptGroups.data.groups}
+          several={offered.length > 1}
+        />
       ) : search.type === undefined ? (
         <KindPicker kinds={offered} />
       ) : (
@@ -108,16 +130,30 @@ function NewProviderForm({
   groups: Parameters<typeof ProviderForm>[0]["groups"];
   several: boolean;
 }) {
+  const router = useRouter();
   const navigate = useNavigate();
   const toast = useToast();
+  const made = useRef(false);
   return (
     <ProviderForm
       key={kind.type}
       kind={kind}
       groups={groups}
-      onSaved={(provider) => {
-        toast({ tone: "success", title: t("Added {name}", { name: provider.name }) });
-        void navigate({ to: "/admin/sign-in/$id", params: { id: provider.id }, search: {} });
+      onSaved={(provider, left) => {
+        toast({
+          tone: "success",
+          title: made.current ? t("Saved") : t("Added {name}", { name: provider.name }),
+        });
+        made.current = true;
+        // What was changed while it was being added is saved here first.
+        if (!left) {
+          void navigate({
+            to: "/admin/sign-in/$id",
+            params: { id: provider.id },
+            search: {},
+            ...ofSameThing(router),
+          });
+        }
       }}
       cancel={
         several ? (

@@ -163,6 +163,9 @@ export const CLICKHOUSE: EngineDescriptor = {
   schema: OWN_SCHEMA,
   instances: [{ name: "clickhouse", open }],
   keys: {
+    blankCalendar: "Date and DateTime64(3) have a narrower range than the result calendar.",
+    blankEpoch: "The time functions return visible readings even for counts beyond the calendar.",
+    visibleLargeEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
     catalog: (engine, table) =>
       engine.raw(`DESCRIBE TABLE ${quote(OWN_SCHEMA)}.${quote(table)}`, []),
     spellings: [

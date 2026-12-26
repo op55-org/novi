@@ -3,9 +3,10 @@ import {
   type Field as FieldMetadata,
   PARAMETER_TYPES,
   type ParameterType,
+  parameterOperator,
   type TemplateTag,
 } from "@novi/core";
-import { hasValue, parameterFits } from "@novi/query";
+import { hasValue, parameterFits, parameterValuesFor } from "@novi/query";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -178,8 +179,7 @@ function TagForm({
   const fieldFilter = tag.kind === "field-filter";
   const types = fieldFilter ? typesFor(named.field?.baseType) : [...VALUE_TYPES];
   const operators = fieldFilter ? operatorsOf(tag.type) : [];
-  const operator = tag.operator ?? (tag.type === "date-range" ? "between" : "equals");
-  const listed = operator === "equals" || operator === "not-equals";
+  const operator = parameterOperator(tag);
   const parameter = tagParameter(tag);
   const defaultWords = valueWords(parameter, tag.default ?? null, timeZone);
   // A default made for another kind, type, or condition may not fit: it goes with the change.
@@ -309,7 +309,7 @@ function TagForm({
           />
         </Field>
       ) : null}
-      {(tag.type === "text" || tag.type === "number") && listed ? (
+      {parameterValuesFor(parameter).several ? (
         <Switch
           checked={tag.multiple === true}
           disabled={!editable}

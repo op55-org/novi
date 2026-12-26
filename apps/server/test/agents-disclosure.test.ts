@@ -84,7 +84,7 @@ beforeAll(async () => {
   if (!orders) throw new Error("The sample has no orders.");
   await admin.ok(metadataRoutes.updateTable, {
     params: { id: orders.id },
-    body: { description: `Orders. ${HOSTILE}` },
+    body: { expected: orders, description: `Orders. ${HOSTILE}` },
   });
   await admin.ok(metadataRoutes.updateField, {
     params: { id: world.ids.fields["orders.status"] ?? "" },

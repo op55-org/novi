@@ -1,7 +1,7 @@
 import "./people.css";
 import { isNoviError, type OneTimeLink, type UserDetail, userRoutes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, UserPlus, X } from "lucide-react";
+import { UserPlus } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiQuery, call, isForbidden } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
@@ -15,13 +15,13 @@ import {
   EmptyState,
   ErrorState,
   Field,
-  IconButton,
   Link,
   Loading,
   LoadMore,
   NoAccess,
   PageHeader,
   refusedFields,
+  SearchField as SearchInput,
   Skeleton,
   Table,
   type TableColumn,
@@ -49,7 +49,7 @@ export function statusWords(user: UserDetail): string {
 /** Everyone, searchable, a part at a time; inviting someone; and each person's actions. */
 export function PeoplePage() {
   const [search, setSearch] = useState("");
-  const list = usePeople(search);
+  const list = usePeople(search, { keep: true });
   const [inviting, setInviting] = useState(false);
   const invite = (
     <Button variant="primary" icon={<UserPlus />} onClick={() => setInviting(true)}>
@@ -58,7 +58,7 @@ export function PeoplePage() {
   );
   const forbidden = isForbidden(list.firstError) && list.total === undefined;
   return (
-    <AdminScreen area="people" title={t("People")} crumbs={[t("People")]}>
+    <AdminScreen area="people" title={t("People")} crumbs={[t("People")]} unread={list.unread}>
       <PageHeader title={t("People")} actions={forbidden ? undefined : invite} />
       {forbidden ? (
         <NoAccess what={t("people")} />
@@ -114,7 +114,7 @@ export function PeoplePage() {
   );
 }
 
-/** A search box with a way to clear it, and how many it finds. */
+/** A list's search field, and how many it finds. */
 export function SearchField({
   value,
   onChange,
@@ -128,25 +128,7 @@ export function SearchField({
 }) {
   return (
     <div className="people-search">
-      <TextField
-        type="search"
-        icon={<Search />}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        aria-label={label}
-        placeholder={label}
-        end={
-          value ? (
-            <IconButton
-              size="compact"
-              variant="quiet"
-              label={t("Clear the search")}
-              icon={<X />}
-              onClick={() => onChange("")}
-            />
-          ) : undefined
-        }
-      />
+      <SearchInput value={value} onValueChange={onChange} aria-label={label} placeholder={label} />
       {count ? (
         <p className="people-search__count" aria-live="polite">
           {count}
@@ -173,7 +155,12 @@ export function ListSkeleton({ label }: { label: string }) {
 }
 
 function PeopleTable({ people }: { people: UserDetail[] }) {
-  const actions = usePersonActions({ people });
+  // Removed for good here, while the list that lacks them is on its way.
+  const [gone, setGone] = useState<readonly string[]>([]);
+  const actions = usePersonActions({
+    people,
+    onRemoved: async (person) => setGone((before) => [...before, person.id]),
+  });
   const columns: TableColumn<UserDetail>[] = [
     {
       key: "name",
@@ -230,7 +217,7 @@ function PeopleTable({ people }: { people: UserDetail[] }) {
       <Table
         caption={t("People")}
         columns={columns}
-        rows={people}
+        rows={people.filter((person) => !gone.includes(person.id))}
         rowKey={(person) => person.id}
         rowLabel={(person) => person.name}
         rowActions={actions.entries}
@@ -345,7 +332,9 @@ function InviteDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (inviting ? undefined : onOpenChange(next))}
+      onOpenChange={onOpenChange}
+      // Once they are invited the link is there to copy, while the list is read again.
+      held={inviting && made === null}
       title={
         made?.link
           ? t("Invitation for {name}", { name: made.name })

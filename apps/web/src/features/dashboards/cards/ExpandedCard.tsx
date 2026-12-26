@@ -10,7 +10,7 @@ import {
   NoAccess,
   SegmentedControl,
 } from "../../../ui/index.ts";
-import { RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
+import { DownloadNotices, RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
   usePictureMenu,
   useVisualizationRegistry,
@@ -53,7 +53,7 @@ export function ExpandedCard({
   onClose,
   onContainer,
 }: ExpandedCardProps) {
-  const { runner, actions } = useDashboard();
+  const { runner, actions, downloads: started } = useDashboard();
   const registry = useVisualizationRegistry();
   const limitLabel = useDownloadLimitLabel();
   const navigate = useNavigate();
@@ -154,6 +154,7 @@ export function ExpandedCard({
               onPicture={picture.onPicture}
             />
           )}
+          <DownloadNotices downloads={started} answer={answer.result} />
         </div>
       </div>
     </Dialog>

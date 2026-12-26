@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { listingCancelled } from "../../errors.ts";
+import { timeOfKeys } from "../../main-time.ts";
 import type { IntrospectedColumn, IntrospectedTable } from "../../types.ts";
 import { redshiftBaseType, redshiftTemporalStorage, redshiftTypeFromName } from "./types.ts";
 
@@ -274,6 +275,7 @@ export function assembleLocal(rows: LocalRows): IntrospectedTable[] {
       foreignKeys: [],
       partitionKey: [],
       sortKey: [],
+      mainTime: null,
     };
     byOid.set(Number(row.oid), { table, names: new Map() });
     tables.push(table);
@@ -303,6 +305,7 @@ export function assembleLocal(rows: LocalRows): IntrospectedTable[] {
   }
   for (const [table, list] of sortOrder) {
     table.sortKey = list.sort((a, b) => a[0] - b[0]).map(([, name]) => name);
+    table.mainTime = timeOfKeys(table.columns, table.sortKey);
   }
   // Late-binding views have no columns in the catalog until they are read.
   for (const { table } of byOid.values()) {
@@ -413,6 +416,7 @@ export function assembleExternal(tables: Row[], columns: Row[]): IntrospectedTab
       foreignKeys: [],
       partitionKey: [],
       sortKey: [],
+      mainTime: null,
     };
     const own = columns
       .filter((candidate) => candidate.schema === schema && candidate.name === name)
@@ -432,6 +436,7 @@ export function assembleExternal(tables: Row[], columns: Row[]): IntrospectedTab
       if (key > 0) partitions.push([key, columnName]);
     }
     table.partitionKey = partitions.sort((a, b) => a[0] - b[0]).map(([, columnName]) => columnName);
+    table.mainTime = timeOfKeys(table.columns, table.partitionKey);
     return table;
   });
 }

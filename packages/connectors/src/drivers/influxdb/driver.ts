@@ -1,5 +1,4 @@
-import http from "node:http";
-import https from "node:https";
+import type http from "node:http";
 import {
   type FormSpec,
   type FormValue,
@@ -31,9 +30,11 @@ import {
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
-import { checkedAgent } from "../../http-agent.ts";
+import { exactNumbers, rawNumber } from "../../exact-json.ts";
+import { checkedAgent, sendRequest } from "../../http-agent.ts";
 import { lineRows } from "../../line-rows.ts";
 import { Lines, NO_ROOM, TOO_LONG } from "../../lines.ts";
+import { timeOfKeys } from "../../main-time.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
 import { type ResourcePool, requestPool } from "../../pool.ts";
 import {
@@ -65,13 +66,11 @@ import {
 } from "../../types.ts";
 import { connectionsControl, TLS_CONTROLS, type TlsMode } from "../server-settings.ts";
 import {
-  exactNumbers,
   influxdbBaseType,
   influxdbTemporalStorage,
   isTag,
   type PlanColumn,
   planSchema,
-  rawNumber,
   valueReader,
 } from "./types.ts";
 
@@ -288,6 +287,7 @@ export function influxdbDriver(): Driver {
   return {
     id: "influxdb",
     displayName: "InfluxDB",
+    experimental: false,
     form: FORM,
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
@@ -421,41 +421,19 @@ class InfluxdbConnection implements Connection {
     await this.#checked;
     const settings = this.#settings;
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), "utf8");
-    const send = settings.tls === "disable" ? http.request : https.request;
-    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
-      if (signal.aborted) {
-        reject(aborted());
-        return;
-      }
-      const request = send({
-        host: settings.host,
-        port: settings.port,
-        method,
-        path,
-        agent: this.#agent,
-        headers: {
-          Authorization: `Bearer ${settings.token}`,
-          ...(payload === undefined
-            ? {}
-            : { "Content-Type": "application/json", "Content-Length": payload.length }),
-        },
-      });
-      // Aborting closes the request until its answer arrives, then the
-      // answer, whose connection is closed only if it has not all arrived:
-      // one that has is back in the pool, and may carry another request.
-      let answer: http.IncomingMessage | undefined;
-      const abort = () => (answer === undefined ? request.destroy(aborted()) : answer.destroy());
-      signal.addEventListener("abort", abort, { once: true });
-      request.once("close", () => signal.removeEventListener("abort", abort));
-      request.once("response", (response: http.IncomingMessage) => {
-        answer = response;
-        // Its reader sees an error as it reads; a response nobody reads any
-        // more must not end the process when it is closed.
-        response.on("error", () => undefined);
-        resolve(response);
-      });
-      request.on("error", reject);
-      request.end(payload);
+    const response = await sendRequest({
+      agent: this.#agent,
+      tls: settings.tls,
+      host: settings.host,
+      port: settings.port,
+      method,
+      path,
+      headers: {
+        Authorization: `Bearer ${settings.token}`,
+        ...(payload === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: payload,
+      signal,
     });
     if (response.statusCode === 200) return response;
     const refused = await readError(response);
@@ -620,6 +598,7 @@ class InfluxdbConnection implements Connection {
         foreignKeys: [],
         partitionKey: [],
         sortKey: [],
+        mainTime: null,
       });
     }
     for (const row of columns) {
@@ -648,6 +627,7 @@ class InfluxdbConnection implements Connection {
           .map((column) => column.name),
         ...(hasTime ? ["time"] : []),
       ];
+      table.mainTime = timeOfKeys(table.columns, table.partitionKey);
     }
     return [...byName.values()];
   }
@@ -1010,11 +990,6 @@ function checkSession(session: SessionNeeds): void {
       `InfluxDB has no functions to register or settings to send (${[...functions, ...settings].join(", ")}).`,
     );
   }
-}
-
-/** The error a request ends with when its run or its own time limit stops it. */
-function aborted(): Error {
-  return Object.assign(new Error("The request was aborted."), { name: "AbortError" });
 }
 
 /** The error for a statement of Novi's own the server did not answer in time. */

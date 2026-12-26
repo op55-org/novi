@@ -42,8 +42,9 @@ doubt, take something away.
    its data; settings refine it. Advanced options are one click further,
    never in the way.
 5. **Nothing is lost.** Edits can be undone; leaving unsaved work asks
-   first; destructive actions say what they destroy and can be reversed
-   from the trash.
+   first; destructive actions say what they destroy and, for questions,
+   dashboards, and collections, can be reversed from the trash. What
+   cannot be reversed says so ([below](#what-cannot-be-undone)).
 6. **Say what will happen.** Buttons name their effect; errors say what
    went wrong and what to do; a destructive action says what it destroys
    when it is confirmed.
@@ -70,7 +71,7 @@ winter: limestone, deep bay water, and the yellow of mimosa in bloom.
 | `--bay-wash` | `#E2F0F1` | `#143A41` | Selected rows, the active nav item's ground |
 | `--mimosa` | `#F2C230` | `#F5CB45` | The marker: what is selected or being edited, focus rings, the ball of the logo |
 | `--mimosa-wash` | `#FDF3CF` | `#3A3212` | The marker's ground behind text |
-| `--on-ink-accent` | `#F2C230` | `#0B5C66` | What can be pressed on a ground of `--ink` (a toast's action) |
+| `--on-ink-accent` | `#F2C230` | `#0B5C66` | What can be pressed on a ground of `--ink` (a toast's action), and its focus ring |
 | `--danger` | `#B3261E` | `#FF8A80` | Destructive actions, errors |
 | `--success` | `#1F7A4D` | `#6FD3A0` | Confirmations |
 
@@ -105,6 +106,11 @@ is used for SQL only.
   figures (`font-variant-numeric: tabular-nums`).
 - Sentence case everywhere. No all-caps labels and no letter-spaced text.
 - Line length stays under 75 characters for prose (descriptions, help).
+- What a person wrote, shown to be read, breaks anywhere rather than widen
+  the page: a name, a description, or a value may be one long run of
+  letters. `base.css` says so for every heading and paragraph, and a grid
+  that holds such text has columns that may shrink (`minmax(0, 1fr)`).
+  The `long-text` walkthrough measures the pages.
 
 ## Logo
 
@@ -188,8 +194,11 @@ stairs, and Novi turns a cell of a table into a point.
   toasts sit under a dialog's overlay, and never cover a control: at the
   bottom of the window where that is clear, otherwise in the lowest band
   that holds no control (nor a bar marked `data-toast-clear`), at any size
-  and zoom. A toast never says what the page itself shows (no welcome on
+  and zoom. An action that needs the screen it was offered on goes when
+  the person leaves it; what the toast says stays. A toast never says what the page itself shows (no welcome on
   arriving).
+- **A name edited in place** reads as a title: one too long for its line
+  ends in an ellipsis, and shows from its start while nobody types in it.
 - **The line under an answer** says how many rows and when it ran; how
   long it took only when that was a second or more.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
@@ -223,16 +232,27 @@ stairs, and Novi turns a cell of a table into a point.
 - A sidebar 232 px wide with words beside every icon; it collapses to icons
   on narrow windows and hides on phones behind a menu button.
 - **New** is the one filled button in the sidebar: a question, a SQL query,
-  a dashboard, or a collection.
+  a dashboard, or a collection. What is made from a collection's page, from
+  there, the sidebar, or the palette, is offered to be saved in it when the
+  person may add to it, and in their own collection otherwise.
 - The header holds the trail back (breadcrumbs) and search. A trail shows
   only when it has somewhere to go back to: a page one level down shows
   none, since its title already says where you are. Page actions sit at
   the right of the page's own title row, the primary one last.
+- Search (Ctrl K) finds questions, dashboards, collections, and tables by
+  name, beside the places to go and things to create. A table says which
+  data source it is in, and choosing it starts a question on it. The two
+  searches answer apart: one that failed says so, with Retry, under what
+  the other found.
 - Content is left-aligned on a 12-column grid with a 1200 px reading
   measure for lists and forms; dashboards and questions use the full width.
 - Every page starts with the same title row: its title, its subject's own
   line under it where it has one (a collection's description, a data
-  source's engine), and its actions at the right.
+  source's engine), and its actions at the right. A saved question's name
+  and description are changed where they are read, by whoever may; where
+  there is no description, its menu offers to add one. A question or a
+  collection in the trash says so under its title, with Restore for whoever
+  may.
 - Places to go (admin's areas, the kinds of database, a source's tables,
   what was opened recently) are one list in one frame, its rows a table's
   height and inset. Things to act on are a table.
@@ -260,7 +280,20 @@ A question is shown, and edited, as a sentence of parts:
 - Connecting words (`from`, `by`, `where`, `and`) are plain text, written
   by the app.
 - The sentence is the question's default name, so a chart always says
-  what it measures.
+  what it measures. A unit of time left to Novi is not in the name, which
+  stays when the period changes: "Count from Orders by Created at".
+- A large table opens with a recent period in the sentence
+  ([Opening a large table](architecture.md#opening-a-large-table)): a
+  phrase like any other, changed and removed as one. No notice explains
+  it; an answer it leaves without rows says so.
+- **A grouping by time** starts as "Created at: Automatic": Novi takes the
+  unit that fits the period shown. Once the question is answered the
+  phrase says which, "Created at: Automatic (Week)"; while a change is
+  being answered it says "Automatic" alone. Its editor offers Automatic
+  first, with the unit it would take now at the end of its row (nothing
+  where the page cannot know it before the answer), then every unit it can
+  take, by name: from a minute for a time, a day for a date. One a person
+  names stays whatever period is shown.
 - The result is drawn under the sentence and updates as the sentence
   changes. A visualization is suggested from the result; a picker beside
   it offers the others, best fit first.
@@ -271,15 +304,21 @@ A question is shown, and edited, as a sentence of parts:
 - Under 720 CSS pixels wide or 480 high (a phone, a laptop at 200% zoom)
   the prompts fold into Add, the sentence is set at title size, and a
   sentence longer than three lines shows them, fading, with **Show all**.
-- **Data from another table** is a table or a saved question of the same
-  data source. Through a foreign key the pair is the key's and the join
+- **Data from another table** is a table or a saved question, of the same
+  data source or of another
+  ([Questions over several data sources](architecture.md#questions-over-several-data-sources)).
+  Through a foreign key the pair is the key's and the join
   is added at once; otherwise a column of each is paired, the second
   offered by the first's type. Which rows stay is asked in words: "Every
   row of Orders" (the default), "Only rows that match in both", and
   "Every row of both" where the engine can. It reads "with Products",
   "with matching Products", "with all Products". Where a row can match
-  several and that changes a summary, the join carries the query
-  library's one warning, naming those summaries; no summary carries one.
+  several and that changes a summary, the join carries a warning naming
+  those summaries; no summary carries one.
+- **A number of bins** is about how many there are, and says so: "About 10
+  bins", "Total: about 10 bins". Where only some of the column's values
+  have been seen, the grouping carries a warning that there may be many
+  more, and what to do: filter it to a range.
 - **A column of your own** is a name and a formula; it reads ", adding
   Net". A formula names columns in brackets and calls functions by name:
   `[Total] - coalesce([Discount], 0)`, `sum([Net]) / count()`. Typing
@@ -295,9 +334,10 @@ A question is shown, and edited, as a sentence of parts:
 - **Saved questions** are offered beside tables wherever data is chosen.
   One in SQL whose columns are not known until it runs says so, and opens
   to be run first.
-- **View the SQL** shows what the sentence compiles to. Planned: **Convert
-  to SQL** turns the question into a SQL question; that cannot be turned
-  back.
+- **View the SQL** shows what the sentence compiles to. **Edit as SQL**,
+  beside it for whoever may write SQL on that data source, opens a new SQL
+  question of the statement; it no longer follows the sentence, and the
+  dialog says so.
 
 ## Dashboards
 
@@ -305,6 +345,34 @@ A question is shown, and edited, as a sentence of parts:
   final size before any answer; a card's menu appears on hover or focus,
   and how old a cached answer is shows there too. An empty dashboard says
   "Nothing here yet." and offers "Add a question".
+- **Its description** is on the page, under its name, as it was written.
+  In the editor it is a field in the same place, part of the draft as the
+  name is; where there is none, **Add** offers one.
+- **The page's menu** does what the dashboard's row in its collection
+  does: **Move**, **Move to trash** (which goes to its collection, with
+  Undo), and **Make a copy**, which asks what a new dashboard asks, with
+  the name and description filled in, and opens the copy. Whoever may see
+  a dashboard may copy it, into their own items where they may not add to
+  its collection. Where cards are left out of a copy
+  ([which](architecture.md#dashboards)), one sentence under the dialog's
+  title says how many and why ("2 cards will not be copied: you can't see
+  them, or they are built on a question that is not copied."), and the
+  message that it was made says how many were. A saved question's menu has
+  the same **Make a copy** for whoever may build on its data; with unsaved
+  changes, "Save as new" beside them does that. Each is asked of the
+  dashboard as it was when its dialog opened: when someone else saved it
+  since, the dialog says so, names the dashboard as it is now and keeps
+  what was typed, the page shows theirs, and pressing again is asked of
+  that. An answer that comes after its dialog closed changes nothing in the
+  next one.
+- **In the trash**, the page says so in one line, with **Restore** for
+  whoever may take it out; it is then the page it was.
+- **A card's title and a section's heading can always be read whole**, to
+  tell two cards apart. On a phone, where cards stand in one column, they
+  take as many lines as they need, and the card grows by those lines: its
+  answer is as tall as under a title of one. At wider sizes they stand on
+  one line; one cut short there shows its whole text to a pointer over it,
+  and a screen reader always reads it whole.
 - **Expand**, first in a card's menu, shows the answer on screen at the
   window's size inside the dashboard: with the dashboard's filters (said
   under its title), as a chart or a table, with its download (its rows,
@@ -331,7 +399,23 @@ A question is shown, and edited, as a sentence of parts:
   the list (a click, or Enter on the one the keyboard is on), what is
   checked stays checked across searches, and one "Add 3" places them in
   the order they were checked, as one step of Undo. Replacing a card's
-  question takes the one clicked.
+  question takes the one clicked. Until they are on the dashboard, Save
+  waits and a line above the cards says so; one that could not be added
+  is named there, with Retry and "Leave it out".
+- **"Edit question"**, in the menu of a card that shows one of the
+  dashboard's own questions, opens it where it was made: the builder, or
+  the SQL editor. For someone who may not write SQL on its data source,
+  the menu says so in a line in its place; the rest of the menu is as for
+  any card. The entry is there only once the page knows they may: until
+  then a line says it is being checked, and where it could not be, a line
+  says that, with **Check again**. It stays the dashboard's through a drill, other data, and SQL,
+  so the builder says which one it changes beside "Apply to dashboard"
+  (Changes “By status”); the SQL editor has its name as the heading.
+  Applying it names the filters that will stop filtering it, because the
+  variable or column they were wired to is gone or is of another type.
+- **A refused save** is said where it is mended: at the filter's setting
+  or the name, and otherwise in a line above the cards that names the card
+  or question, says why, and leads there.
 - **On a phone** a dashboard is edited in the layout a phone shows: cards
   in one column, each moved a step up or down from its menu, what is added
   going last. There is no dragging or resizing there; each card keeps its
@@ -343,23 +427,46 @@ A question is shown, and edited, as a sentence of parts:
   asks only its kind; it is named and wired at once, and its settings show
   card by card the column it filters, "Not filtered", or "No matching
   column".
-- **Full screen** shows the dashboard without the app around it; its
-  filters, menus, dialogs, and messages open there.
+- **A filter's choices**, in its settings, come from the values of its
+  columns, from a list of its own, or from whatever is typed (any day, any
+  period, yes or no, for the kinds that pick rather than type). The
+  columns are offered only where the filter's control lists values. A list
+  of its own is edited under that choice: a line for each choice, with its
+  value, a label beside it, and a menu that moves it or removes it; the
+  last line is empty and becomes a choice as it is typed in, and Enter
+  goes to the next. A new list starts with the filter's default in it, and
+  one left for another source is there again on coming back, for as long
+  as the dashboard is being edited. What is wrong
+  with a choice is said at its line once the person leaves it; where the
+  filter must have a value and its list has none, the last line asks for
+  one or another source. A day that is not finished is a choice without a
+  value. None of these can be saved. A default
+  the list does not hold is said at Default and has to be changed before
+  saving; one the columns do not hold now is said there too, and stays.
+- **Full screen** shows the dashboard without the app around it, laid out
+  as on its page. Everything it opens shows there: its filters, menus,
+  drawers, dialogs, and messages. A browser takes Escape for itself to
+  leave full screen; what was open is then still open in the page, with
+  what was typed in it, and the next Escape closes it.
+- **The header's buttons are whole**, in the page and full screen. Where
+  they do not fit beside the name they stand on a line under it, and on
+  more lines where one is too narrow for them all; a long name wraps
+  above them.
 - **Share** is in the header while viewing, as on a saved question's
   page: who can open it, in one sentence, which also says who of them can
   see its data where some cannot ("Everyone can open this question, but
   only Analysts and Sales can see its data"); its link to copy; and, where
-  only its owner can open it, a move to a collection others can open,
-  chosen there. The questions on it that its new readers could not open
-  are listed and move with it, in the same act: the person's own checked,
-  someone else's unchecked, saying when that person would no longer be
-  able to open it. What the server would refuse is said under the place
-  chosen, and Move waits. While a shared dashboard holds questions its
-  readers cannot open, its editors see it said once, above the cards,
-  with Share. Where the person may add to no shared collection, Share
-  says to ask an administrator. Move, for one thing, says the same of the
-  place chosen: who could see its data there, whose items it would leave,
-  and a refusal.
+  only its owner and administrators can open it, a move to a collection
+  others can open, chosen there. The questions on it that its new readers
+  could not open are listed and move with it, in the same act: the
+  person's own checked, someone else's unchecked, saying when that person
+  would no longer be able to open it. What the server would refuse is
+  said under the place chosen, and Move waits. While a shared dashboard
+  holds questions its readers cannot open, its editors see it said once,
+  above the cards, with Share. Where the person may add to no shared
+  collection, Share says to ask an administrator. Move, for one thing,
+  says the same of the place chosen: who could see its data there, whose
+  items it would leave, and a refusal.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or split by another field.
@@ -378,10 +485,13 @@ A question is shown, and edited, as a sentence of parts:
 A visitor sees the title, tabs, filters and cards in the dashboard grid.
 A single question uses the page for its answer. The visitor's system
 chooses light or dark. On a phone the filters open in a sheet, with cards
-in reading order. There is no navigation, sign-in prompt, branding, card
-menu, download, picture command or drill. A card that cannot answer says
-so in one line and offers Retry. A chart failure keeps technical details off the public page. A changed page reloads once and offers
-Reload if it cannot catch up. A closed link replaces everything with
+in reading order. The grid is as wide as the page and never wider, here
+and wherever else it is put, whatever its cards hold. There is no
+navigation, sign-in prompt, branding, card menu, download, picture command
+or drill. A card that cannot answer says so in one line and offers Retry.
+A chart that cannot be drawn says so and what to try, whatever made it
+fail, and nothing of what was thrown. A changed page reloads once and
+offers Reload if it cannot catch up. A closed link replaces everything with
 “This link does not work. Ask whoever sent it for a new one.”
 
 In Share, distinguish access in Novi from an address anyone can use.
@@ -396,6 +506,8 @@ the label, preserving blanks, with publisher, day and state.
   *entity*, or *resource* in the interface.
 - Buttons say what happens: **Save question**, **Add to dashboard**,
   **Connect**, **Test connection**, **Move to trash**.
+- "For good" is kept for what nothing takes back: **Delete for good**,
+  **Remove for good**. What goes to the trash is moved, never deleted.
 - An action keeps its name through its flow: the button **Save** leads to
   the message "Saved".
 - Errors name the problem and the fix: "Novi could not reach the database
@@ -404,11 +516,16 @@ the label, preserving blanks, with publisher, day and state.
 - Empty screens invite, in one line with one action: "No dashboards yet."
   and **New dashboard**.
 - **Who can open it** is said wherever a collection is offered or shown,
-  in a word or two: "Only you", "Everyone", or the groups' names. A
+  in a word or two: "You and admins", "Everyone", or the groups' names. A
   picker says it of what is chosen and beside each choice; the sidebar
   beside each collection at the top (the root first, by its name, open to
   what it holds) and where it differs from the collection above; a
   collection's page under its title ("Everyone can open it").
+- A dialog that saves is filled once each time it opens. A better name may
+  replace a suggested one nobody typed over; once it says where the thing
+  goes, only the person changes that. It saves only to a place it shows, by
+  its name and who can open it: a list of collections that cannot be read
+  stops choosing another, not seeing this one.
 - What a group may do is written as a sentence where it is set: "People in
   Sales can see saved questions that use this data, but cannot build new
   ones."
@@ -430,9 +547,9 @@ A cluttered screen is a failed one. Before adding words, remove some.
 | Once | A thing is said once per screen. Nothing on screen repeats what a title, a label, or a button already says. |
 | Advanced is closed | Options most people never change are behind one disclosure, closed, with a plain name: one per form, at its end ("Advanced options"). |
 
-Explanations, background, and how-to belong in the documentation site
-(planned, separate from the app); until it is written,
-[guide-notes.md](guide-notes.md) collects them by screen. Planned with the site: the app
+Explanations, background, and how-to belong in the documentation site,
+separate from the app, which is made from [the guide](guide/README.md) and
+the documents beside it. Planned: the app
 links to it from one Help entry, and from a "Learn more" link only where a
 decision has consequences a person cannot undo or see: who can read what,
 credentials, deleting.
@@ -447,13 +564,31 @@ alone, and its one action.
 | --- | --- |
 | Loading | A skeleton of the final shape after 200 ms; never a spinner over nothing |
 | Empty | What would be here and the action that creates it |
-| No results | "No rows match", with the filters that caused it |
+| No results | "No rows match", with the filters that caused it. When a table's recent period is the only one: "No rows from the previous 30 days and today", and Show all dates |
 | Error | What failed, why, and Retry; technical detail behind "Show details". In a box too small for that (a small card), the title and Retry on one line, why behind "Why?" |
 | No access | What is restricted and who can grant it |
 | Truncated | "Showing the first 2,000 rows" with a way to download all. Rows in no particular order say so under the answer, "2,000 of about 1.2 billion rows, in no particular order", or "The first 2,000 rows the database returned" where the count is not known, and a drawing's notice says the same: "Showing 2,000 rows, in no particular order.", "Showing the first 2,000 rows the database returned." |
+| A file cut short | Under the answer it was downloaded from, once the file has ended, one line until it is dismissed: "“Orders.csv” has 1,000,000 rows; the answer has more. Narrow it with a filter, or ask an administrator to raise the limit." The file's size and a row too large for it have their own way out: "Narrow it with a filter, or choose fewer columns.", "Leave out its largest column." It leaves with that answer: once the question has run again, or shows another, a toast says it, with "Its download started at 14:02." |
+| A download that broke | In the same place, one line until it is dismissed. Nothing is saved, and the line says so, then why, by what the server says happened, after how many rows, and what to do: "“Orders.csv” is incomplete and was not saved. Its download reached the time limit after 1,200 rows. Narrow it with a filter, or ask an administrator to raise the limit." That the server could not be reached is said only of a download that never began. |
 | Reading on | A table the row limit cut that reads on from the database ([Large tables](architecture.md#large-tables)) has one line under it in place of Truncated's: how many rows, "300,000 rows" once the last was read or "About 300 thousand rows" by the engine's estimate; "Opened 5:41 PM", or "Data as of 5:41 PM" for a synced source; and Refresh. A reading that ended: "These rows are out of date." and Refresh. A part that failed: "Some rows could not be read." with why, and Retry. A cut table that cannot read on keeps Truncated's words, and its notice adds why. |
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
 | Made by a newer version | A chart whose settings a newer version of Novi saved: "This chart was made by a newer version of Novi", "Update Novi to draw it.", and Show as table |
+
+A page that cannot be read again in the background stays on screen,
+with what is open or being typed in it: a line above it says "Novi
+could not read this page again.", with Retry, and in full screen the
+dashboard says it at its top. Only an answer that what
+it shows is gone, or not the person's to see, takes the page, which
+stays closed until it can be read.
+
+Lists of people, groups, collections, and tables to manage or browse are
+searched by one field (`SearchField`). While it holds words it has a
+control to clear them, in place of the browser's own, which leaves the
+keyboard in the field and is 44 px on a touch screen. Escape clears the
+words of a list on a page; in a popover or a dialog it closes that. The
+pickers of data, questions, dashboards, and commands are comboboxes with
+searches of their own, and the SQL editor's reference and a filter's
+values have plain fields: none of these has that control.
 
 While a search waits for its answer, the list withdraws the previous
 choices, including from Enter. Each group has its own loading and failure
@@ -466,9 +601,37 @@ choice and its expand button each have at least 44 px to press.
 On a form that also accepts typed names, Enter adds exactly what was
 typed unless the person moved to a suggestion. A repeated name stays
 chosen once. Paste several lines or use Shift and Enter between names.
+While words are in Browse data's search, only the data sources with a
+table to show for them are listed. A data source whose tables a sync
+could not read says that in place of its tables: with a link to its page
+for whoever manages data sources, and that an administrator can sync it
+again for anyone else. Where it still has tables, they stay usable under
+one line, "Its last sync failed, so new tables may be missing.", with the
+same link for whoever manages it. A search that finds nothing names the
+data sources whose tables were not all read: "The list is incomplete."
+
 When a list fails, Retry returns focus to the search. A changed form says
 to reopen it, and a request limit says how long to wait. Names can still
 be typed in each case.
+
+A number field takes a plain number: digits, a point, a sign, and an
+exponent, where it can be kept as written: not with too many digits, too
+large, or too close to zero. One that takes whole numbers takes digits and
+a sign, so not `1e3` or `1.5`. Blanks around a number are dropped. Any
+other entry changes nothing, `600K`, `$600,000`, and `1 000` included: the
+page keeps the value from before the edit, not the part of the entry that
+is a number. The entry stays in the field to be mended, also once the
+field is left, and a few words under it say what is wrong or what to type:
+"Type the number with digits only, like 1000." A form around it is not
+sent until it is mended or dropped.
+Escape drops the edit, a number or not, and leaves open what the field is
+in; the next closes it. What Enter finished is where the next edit begins.
+A field whose page saves each value gives it once it is finished, never a
+number on the way to it.
+
+Where a number is needed, as in the previous 30 days, a field left empty
+is such an entry too, and says "A number is needed." Where nothing means
+something, as an automatic number of decimals, it is a value.
 
 A refusal withdraws the table’s fields and any list offering it, including
 recent choices, until the server answers again. A result kept on screen
@@ -476,7 +639,10 @@ from before the refusal is out of date and cannot be used.
 
 When a saved question supplies columns for another, a failed read says
 why and offers Retry in the editor or the affected card’s menu. Other
-cards keep their own choices.
+cards keep their own choices. A lost column reads as missing with its
+label when known. If two choices share a label, the editor includes
+their positions in the source (“amount, 1st” and “amount, 2nd”). Even
+a single matching choice needs the person to select it.
 
 A list read a part at a time is never drawn as empty because a part
 failed: a first part that failed is the Error state, and a later one says
@@ -494,24 +660,74 @@ the first, by what changes the reading most (rows cut short or not
 drawn, then values cut off, then settings not used), and where there are
 more, a count ("4 more") that opens them all.
 
+### What cannot be undone
+
+| Done | Way back |
+| --- | --- |
+| A question, dashboard, or collection moved to the trash | **Undo** on the toast; **Restore** in the trash |
+| A saved change to a question or dashboard | A version in its history |
+| Someone deactivated | **Reactivate** |
+| **Delete for good**, in the trash | None |
+| **Remove for good**, for someone deactivated | None |
+| A group, a data source, a sign-in provider deleted; a public link or a token stopped | None; it is made again |
+
+- Deleting for good takes two steps apart: the trash first, then the
+  trash's own page. No other screen offers it, and no toast offers Undo.
+- Its dialog says "This cannot be undone.", then what goes with the thing,
+  a line for each kind: counted, and named where the person may see it.
+  What they may not see is in the count and never named.
+- Where something still needs the thing, the dialog says what and what to
+  do about it, and its button stays unavailable. Nobody is told to change
+  what they may not see: it is counted, and an administrator can see it.
+- The button names the act. Cancel has the focus first, Escape closes
+  without deleting, and while the deletion is on its way the dialog stays
+  as it was confirmed: nothing in it can be changed.
+- Once done, the row goes with the dialog, before the list is read again,
+  and the keyboard carries on from the page.
+- When what would go changed since it was shown, nothing is deleted, and
+  the dialog shows it again before it can be confirmed. When the page read
+  the thing before it changed, the dialog reads both again before it asks.
+- A setting that will delete things by itself is asked about when it is
+  saved, if it deletes sooner than before.
+
 ## Accessibility
 
 - Everything works from the keyboard, with a visible focus ring (2 px
-  mimosa over a 2 px surface gap).
+  mimosa, or `--on-ink-accent` on a toast, over a 2 px surface gap).
+- Going to another page moves focus to its main area, so it is read from
+  the start; the first page opened leaves focus alone. An address that
+  changes under what a person is on goes nowhere: a search or a tab
+  written into it, or the address a first save gives what it made. Focus,
+  the caret, and a selection stay, and what is typed goes on in the same
+  field. A page that gives the thing on screen its own address says so
+  with `ofSameThing` (`app/shell/keyboard.ts`); the shell does the rest.
 - Controls are native elements or follow the ARIA Authoring Practices
-  patterns; popovers return focus to what opened them.
+  patterns; popovers and dialogs return focus to what opened them. When
+  that is gone (its row was removed), focus goes to the dialog still open
+  over the page, or else to the page's main area.
+- A choice in a list that decides which control takes a value (a filter's
+  condition), what is already chosen included, puts the keyboard in that
+  control: the value is typed at once, and Enter adds it. Where the choice
+  needs no value, or none come to choose from, focus returns to the list's
+  button.
 - A select, and a combobox whose list is searched, are told alike, as the
   practices' select-only combobox: named by their label, their value the
   chosen option's label (the placeholder while nothing is chosen),
   expanded while their popup is open, and naming that popup then. The
   search inside a combobox's popup is a combobox of its own, named apart.
-  Holding a select’s scroll arrow only scrolls. A key or second touch
-  during the hold cannot turn its release into a choice.
+  Holding a select’s scroll arrow only scrolls. Each press ends on its
+  own release or cancellation, even outside the list. A key, second touch
+  or closing and reopening the list cannot turn the hold into a choice.
 - What is focused or scrolled to comes to rest below the top bar and any
   bar that stays in view, never under them; a menu whose control is partly
   out of view brings it into view before it opens.
 - A table's heading keeps the focus through the sort it asks for, also
   where the sorted answer is a new run or a table that reads on.
+- Escape closes what is on top, and that alone, from the moment it is
+  shown and whatever opened it: a dialog, a panel, the command palette, a
+  popover, a list, a menu. A toast that shows meanwhile stays; Escape puts
+  it away once nothing else is open. What floats over the page takes its
+  content's ref from `useEscape` for this.
 - A tooltip shows on hover and on focus the keyboard moved there, not on
   focus a closing menu or dialog hands back, and closes when a menu or
   dialog opens over it.

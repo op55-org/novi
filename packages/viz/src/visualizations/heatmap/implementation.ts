@@ -1,6 +1,7 @@
 import { type ChartConfig, heatmap } from "herceg";
-import { summedRows } from "../../charts/amounts.ts";
+import { partsOf, summedRows, sumsNeedDigits } from "../../charts/amounts.ts";
 import { axisTitle, baseOptions, requireColumn } from "../../charts/common.ts";
+import { cellSums, type RampScale, rampControl, rampKey, readRamp } from "../../charts/ramp.ts";
 import {
   family,
   isAdditive,
@@ -10,7 +11,7 @@ import {
   type VizColumn,
 } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { carriedAsDigits } from "../../exact.ts";
+import { valueWriter } from "../../fields.ts";
 import { IssueList, keptRows, leaveOutRepeated, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   axisTitlesSection,
@@ -27,12 +28,7 @@ export interface HeatmapSettings extends CommonSettings {
   x: string | null;
   y: string | null;
   color: string | null;
-  /**
-   * How values are placed along the color ramp: evenly, or by their
-   * logarithm, for values spanning several orders. Never logarithmic
-   * unless chosen, and only where every value is above zero.
-   */
-  colorScale: "linear" | "log";
+  colorScale: RampScale;
   xTitle: string;
   yTitle: string;
 }
@@ -74,17 +70,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
       },
       {
         title: "Display",
-        controls: [
-          {
-            kind: "choice",
-            key: "colorScale",
-            label: "Color scale",
-            options: [
-              { value: "linear", label: "Linear" },
-              { value: "log", label: "Logarithmic" },
-            ],
-          },
-        ],
+        controls: [rampControl()],
       },
       axisTitlesSection(),
       titleSection(),
@@ -104,23 +90,13 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     const x = reader.column("x", isDimension, (free) => ranked.find(free)?.name ?? null);
     const y = reader.column("y", isDimension, (free) => ranked.find(free)?.name ?? null);
     const color = reader.column("color", isMeasure);
-    // A cell's value is a row's or a sum of rows': above zero where every row's is.
-    let colorScale = reader.choice("colorScale", ["linear", "log"] as const, "linear");
-    const lowest = color === null ? undefined : statsOf(stats, color).min;
-    if (colorScale === "log" && !(typeof lowest === "number" && lowest > 0)) {
-      reader.issues.push({
-        key: "colorScale",
-        message: "Logarithmic colors need values above zero; the colors are linear.",
-      });
-      colorScale = "linear";
-    }
     return {
       settings: {
         ...common,
         x,
         y,
         color,
-        colorScale,
+        colorScale: readRamp(reader, stats, color),
         xTitle: reader.text("xTitle", columnTitle(columns, common.columns, x)),
         yTitle: reader.text("yTitle", columnTitle(columns, common.columns, y)),
       },
@@ -148,14 +124,29 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     const summed = isAdditive(color);
     if (!summed) leaveOutRepeated(input.table, [x.name, y.name], kept, issues, x.name);
     const rows = keptRows(input.table, kept, [x.name, y.name, color.name]);
+    const place = [x.name, y.name];
+    const parts = summed ? partsOf(input, rows, place, color.name) : [];
     const reduced =
-      summed && carriedAsDigits(color)
-        ? summedRows(input, rows, [x.name, y.name], color, input.fields)
+      summed && sumsNeedDigits(input, rows, color, input.fields, parts)
+        ? summedRows(input, rows, place, color, input.fields, { parts })
         : undefined;
     const data = reduced?.table ?? rows;
+    const fields = reduced?.fields ?? input.fields;
+    const write = valueWriter(fields, color, context);
+    const cells =
+      summed && reduced === undefined
+        ? cellSums(data, [x.name, y.name], color.name)
+        : data.numbers(color.name);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: reduced?.fields ?? input.fields,
+      fields,
+      ...rampKey(
+        context,
+        cells,
+        { name: color.name, title: write.label, write: (value) => write.text(value) },
+        issues,
+        result.rowCount,
+      ),
       marks: [
         heatmap(data, {
           id: "heatmap",

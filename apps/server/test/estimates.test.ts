@@ -13,11 +13,13 @@ import {
   type StructuredQuery,
   type TableView,
   type ViewWindow,
+  visitorRoutes,
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { tables } from "../src/db/schema.ts";
+import { answer, makeLink, sharing } from "./support/public-links.ts";
 import {
   buildSampleWorld,
   type Person,
@@ -34,6 +36,7 @@ import { tableIdOf } from "./support/tables.ts";
  * or a drill's, no join, summary, limit, or later step) and the person sees
  * every row of it. Told alike, by one rule, in a reading's windows, in the
  * answer the row limit cut ("some rows of"), and in the table's metadata.
+ * Never told a visitor of a public link, whoever published it.
  */
 
 let world: SampleWorld;
@@ -313,6 +316,27 @@ describe("the same rule", () => {
       expect([person, await someRowsOf(ids.filtered)]).toEqual([person, { of: null }]);
       const table = await client.ok(metadataRoutes.table, { params: { id: ordersId } });
       expect([person, table.rowEstimate]).toEqual([person, expected]);
+    }
+  });
+
+  it("tells no visitor of a public page how many rows a published table has", async () => {
+    const { admin } = world.clients;
+    await sharing(admin);
+    const visitor = world.server.client();
+    for (const target of [
+      { kind: "question" as const, id: ids.whole },
+      { kind: "dashboard" as const, id: ids.dashboard },
+    ]) {
+      const link = await makeLink(admin, target);
+      const page = await visitor.ok(visitorRoutes.page, {}, link.options);
+      const card = page.cards[0];
+      if (!card) throw new Error("Nothing is published.");
+      const shown = await answer(visitor, link, page.publicationId, card.id);
+      if (typeof shown === "string") throw new Error(shown);
+      // Every row the administrator who published it sees, and only that they are some of more.
+      expect(shown).toMatchObject({ rowCount: 2000, truncated: true, someRows: { of: null } });
+      const { data: _rows, ...said } = shown;
+      expect(JSON.stringify([page, said])).not.toContain(String(estimate));
     }
   });
 });

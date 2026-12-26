@@ -40,7 +40,7 @@ const dashboardItem = (id: string, name: string, edit: boolean): Item => ({
   archived: false,
   updatedAt: "2026-12-05T10:00:00.000Z",
   revision: 1,
-  actions: { rename: edit, edit, move: edit, trash: edit, restore: false },
+  actions: { rename: edit, edit, move: edit, trash: edit, restore: false, delete: false },
 });
 
 function shop() {
@@ -59,7 +59,9 @@ describe("sharing a question", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Share" }));
     const dialog = await screen.findByRole("dialog", { name: "Share “Monthly sales”" });
-    expect(await within(dialog).findByText("Only you can open this question.")).toBeTruthy();
+    expect(
+      await within(dialog).findByText("Only you and administrators can open this question."),
+    ).toBeTruthy();
 
     // Only collections others can open are offered; My items is not one.
     await user.click(within(dialog).getByRole("button", { name: /Move it to/ }));
@@ -117,7 +119,9 @@ describe("sharing a question", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Share" }));
     const dialog = await screen.findByRole("dialog", { name: "Share “Monthly sales”" });
-    expect(await within(dialog).findByText("Only you can open this question.")).toBeTruthy();
+    expect(
+      await within(dialog).findByText("Only you and administrators can open this question."),
+    ).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: /Move it to/ }));
     await pickCollection(user, ["Sales"]);
     expect(await within(dialog).findByText(seen.there)).toBeTruthy();

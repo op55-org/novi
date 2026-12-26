@@ -7,9 +7,9 @@ import {
   operatorsFor,
   readFilterExpr,
 } from "@novi/query";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, type RefObject, useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, Select, TextField } from "../../../ui/index.ts";
+import { Button, Select, TextField, useValueFocus } from "../../../ui/index.ts";
 import { emptyInput, FilterInputEditor, useReportZone } from "../../filters/index.ts";
 
 /**
@@ -89,19 +89,21 @@ export function ConditionEditor(props: ConditionEditorProps) {
   const { relation, condition } = props;
   const read = condition ? readCondition(condition, relation) : undefined;
   const [column, setColumn] = useState<string | null>(read?.column ?? null);
+  const part = useValueFocus<HTMLDivElement>();
   if (condition && !read) {
     return (
       <p className="perm-note">{t("This condition cannot be changed here. It can be removed.")}</p>
     );
   }
   return (
-    <div className="perm-condition">
+    <div ref={part} className="perm-condition">
       <Select
         aria-label={t("Column")}
         size="compact"
         value={column}
         placeholder={t("Choose a column")}
         onValueChange={setColumn}
+        leadsTo={part}
         options={relation.columns.map((each) => ({ value: each.name, label: each.displayName }))}
       />
       {column ? (
@@ -109,6 +111,7 @@ export function ConditionEditor(props: ConditionEditorProps) {
           key={column}
           {...props}
           column={column}
+          part={part}
           reading={read?.column === column ? read.reading : undefined}
         />
       ) : null}
@@ -124,8 +127,14 @@ function Comparison({
   applyLabel,
   onApply,
   column,
+  part,
   reading,
-}: ConditionEditorProps & { column: string; reading: Reading | undefined }) {
+}: ConditionEditorProps & {
+  column: string;
+  /** What holds the comparison: the control that takes its value has the keyboard. */
+  part: RefObject<HTMLElement | null>;
+  reading: Reading | undefined;
+}) {
   const errorId = useId();
   const listId = useId();
   const info = relation.columns.find((each) => each.name === column);
@@ -197,6 +206,7 @@ function Comparison({
           );
           setTried(false);
         }}
+        leadsTo={part}
         options={options}
       />
       {attributeOperator ? (
@@ -212,7 +222,6 @@ function Comparison({
             aria-describedby={invalid ? errorId : undefined}
             autoComplete="off"
             spellCheck={false}
-            autoFocus
           />
           <datalist id={listId}>
             {attributes.map((name) => (

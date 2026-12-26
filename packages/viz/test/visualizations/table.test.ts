@@ -199,8 +199,8 @@ describe("a table's groups", () => {
     const own = rowsWhere(result, "status", header.key[0]);
     expect(header.rows).toBe(own.length);
     const column = model.columnLayout.findIndex((each) => each.id === "count");
-    const total = own.reduce((sum, row) => sum + Number(cell(result, "count", row)), 0);
-    expect(model.textAt(0, column)).toBe(total.toLocaleString("en-US"));
+    const sum = own.reduce((sum, row) => sum + Number(cell(result, "count", row)), 0);
+    expect(model.textAt(0, column)).toBe(sum.toLocaleString("en-US"));
     // Opened, its rows follow it; a click on it stands for its value.
     model.setExpanded(header.key, true);
     expect(model.row(1).kind).toBe("row");
@@ -210,6 +210,19 @@ describe("a table's groups", () => {
       { column: "status", value: header.key[0] },
     ]);
     expect(gridGroupClick(model, { rowIndex: 1, column: "status" }, result)).toBeUndefined();
+    // A click on its total is on a number of its rows' groups: every one there is of its value,
+    // unless the result was cut short.
+    const total = (of: ResultSet) => {
+      const at = gridGroupClick(model, { rowIndex: 0, column: "count" }, of);
+      return at && clickedValues(at, { result: of, drawing });
+    };
+    const status = { column: "status", value: header.key[0] };
+    const of = own.map((row) => [
+      { column: "product__category", value: cell(result, "product__category", row) },
+      { column: "status", value: cell(result, "status", row) },
+    ]);
+    expect(total(result)).toEqual([status, { column: "count", of, whole: true }]);
+    expect(total({ ...result, truncated: true })).toEqual([status, { column: "count", of }]);
   });
 
   it("stands for an exact number's digits on a group's row, and a boolean's value", async () => {

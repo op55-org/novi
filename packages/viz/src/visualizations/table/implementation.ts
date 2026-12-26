@@ -3,6 +3,7 @@ import { columnNamed, isAdditive, isMeasure, isNumber, type VizColumn } from "..
 import type { GridDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { valueWriter } from "../../fields.ts";
 import { columnWidth, type GridColumnDescription, numberWidth } from "../../grid.ts";
+import { recordByName } from "../../records.ts";
 import { type CommonSettings, columnTitle, readCommon, SettingsReader } from "../../settings.ts";
 import { wordsOf } from "../../words.ts";
 
@@ -106,7 +107,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
     const hidden = reader.columnList("hidden", any, () => [], 0);
     const groupBy = reader.columnList("groupBy", viewGroups, () => [], 0, VIEW_GROUP_LEVELS);
     const bars = reader.columnList("bars", isMeasure, () => [], 0);
-    const widths: Record<string, number> = {};
+    const widths = recordByName<number>();
     const rawWidths = stored.widths;
     if (rawWidths !== null && typeof rawWidths === "object" && !Array.isArray(rawWidths)) {
       for (const [name, width] of Object.entries(rawWidths)) {
@@ -178,7 +179,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
     let totals: Record<string, "sum"> | null = null;
     const untotalled: { column: string; name: string }[] = [];
     if (settings.totals) {
-      totals = {};
+      totals = recordByName<"sum">();
       const say = wordsOf(context);
       for (const column of result.columns) {
         if (settings.hidden.includes(column.name)) continue;

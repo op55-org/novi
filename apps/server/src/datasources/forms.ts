@@ -1,3 +1,4 @@
+import { certificatesProblem } from "@novi/connectors";
 import {
   type FormControl,
   type FormSpec,
@@ -5,13 +6,17 @@ import {
   formControlShown,
   type Json,
   NoviError,
+  type SecretState,
+  type SecretStates,
 } from "@novi/core";
+import type { SecretBinding, SecretBox } from "../platform/secret-box.ts";
 
 /**
  * Checking a connection form's value against the driver's `FormSpec`
  * before it is stored or used: no unknown keys, each value of its control's
- * kind and within its bounds, and every required control that is shown
- * given a value.
+ * kind and within its bounds, a secret as long as one of its kind is,
+ * certificates that are certificates and hold no private key, and every
+ * required control that is shown given a value.
  */
 
 function controls(spec: FormSpec): FormControl[] {
@@ -29,6 +34,16 @@ function checkControl(control: FormControl, raw: Json): void {
     case "secret":
       if (typeof raw !== "string") throw invalid(`${label} must be text.`, control.key);
       if (raw.length > 100_000) throw invalid(`${label} is too long.`, control.key);
+      if (control.kind === "secret" && control.certificates === true) {
+        const problem = certificatesProblem(raw, label);
+        if (problem !== null) throw invalid(problem, control.key);
+      }
+      if (control.kind === "secret" && raw.trim().length < (control.minLength ?? 0)) {
+        throw invalid(
+          `${label} is too short: it has at least ${control.minLength} characters. Copy all of it.`,
+          control.key,
+        );
+      }
       return;
     case "number":
       if (typeof raw !== "number" || !Number.isFinite(raw))
@@ -51,17 +66,62 @@ function checkControl(control: FormControl, raw: Json): void {
   }
 }
 
+/** What a form is told of a saved secret: whether this server can read it, and nothing of it. */
+export function savedSecret(
+  secrets: Pick<SecretBox, "canOpen">,
+  sealed: string,
+  binding: SecretBinding,
+): SecretState {
+  return secrets.canOpen(sealed, binding) ? { set: true } : { set: true, lost: true };
+}
+
 /**
- * Checks `value` against `spec`. Secrets listed in `storedSecrets` count as
- * given (an edit that leaves a saved password alone). A partial form checks
+ * What a form is told of each saved secret, by its key; `binding` gives
+ * what one was sealed for. One that `given`, a form's new value, replaces
+ * or clears is left out: nothing is asked of a secret that is let go.
+ */
+export function savedSecrets(
+  secrets: Pick<SecretBox, "canOpen">,
+  sealed: Readonly<Record<string, string>>,
+  binding: (key: string) => SecretBinding,
+  given: FormValue = {},
+): SecretStates {
+  return Object.fromEntries(
+    Object.entries(sealed)
+      .filter(([key]) => given[key] === undefined)
+      .map(([key, each]) => [key, savedSecret(secrets, each, binding(key))]),
+  );
+}
+
+/**
+ * Refuses a form that leaves alone a saved secret this server cannot read,
+ * naming it: what needs the secret could only fail.
+ */
+export function refuseLostSecrets(spec: FormSpec, value: FormValue, stored: SecretStates): void {
+  const all = controls(spec);
+  for (const control of all) {
+    if (control.kind !== "secret" || value[control.key] !== undefined) continue;
+    if (stored[control.key]?.lost !== true || !formControlShown(control, value, all)) continue;
+    throw invalid(
+      `The saved ${control.label} cannot be read with this server's secret key. Enter it again${control.required ? "" : ", or remove it"}.`,
+      control.key,
+    );
+  }
+}
+
+/**
+ * Checks `value` against `spec`. A secret `stored` says is set counts as
+ * given when it is left out (an edit that leaves a saved password alone),
+ * and is refused when the server cannot read it. A partial form checks
  * only what was sent. Its list checks its own prerequisites.
  */
 export function checkFormValue(
   spec: FormSpec,
   value: FormValue,
-  storedSecrets: ReadonlySet<string> = new Set(),
+  stored: SecretStates = {},
   partial = false,
 ): void {
+  if (!partial) refuseLostSecrets(spec, value, stored);
   const all = controls(spec);
   const byKey = new Map(all.map((control) => [control.key, control]));
   for (const key of Object.keys(value)) {
@@ -71,7 +131,7 @@ export function checkFormValue(
     const raw = value[control.key];
     if (raw === undefined || raw === null || raw === "") {
       const given =
-        control.kind === "secret" && raw === undefined && storedSecrets.has(control.key);
+        control.kind === "secret" && raw === undefined && stored[control.key]?.set === true;
       if (!partial && control.required && !given && formControlShown(control, value, all)) {
         throw invalid(`${control.label} is needed.`, control.key);
       }

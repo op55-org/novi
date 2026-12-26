@@ -64,8 +64,8 @@
   press=Escape
 
 # A goal is one measure's. It is asked only with a goal and several measures,
-# and the line reads on the axis of the measure chosen, written as that axis
-# writes its values.
+# and the line reads on the axis of the measure chosen, said by that measure's
+# name and written as its values are.
 /question/${AXIS_GOAL_QUESTION}
   expect=css=.viz-chart [role="figure"]
   wait=500
@@ -75,7 +75,7 @@
   fill=role=spinbutton[name="Goal line"]::1500000
   expect=role=combobox[name=/^Goal for/] >> text=Revenue
   wait=1100
-  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes("Rule: Goal (y 1,500,000).")) throw new Error(description); })()
+  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes("Goal for Revenue: 1,500,000")) throw new Error(description); })()
   scroll=role=combobox[name=/^Goal for/]
   shot=goal-first
   click=role=combobox[name=/^Goal for/]
@@ -83,7 +83,7 @@
   expect=role=combobox[name=/^Goal for/] >> text=Conversion
   fill=role=spinbutton[name=/^Goal line/]::0.04
   wait=1100
-  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes("Rule: Goal (y 4.0%).")) throw new Error(description); })()
+  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes("Goal for Conversion: 4.0%")) throw new Error(description); })()
   scroll=role=combobox[name=/^Goal for/]
   shot=goal-second
   # The chart alone, as a phone shows it once the settings are put away.

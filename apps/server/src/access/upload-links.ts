@@ -1,5 +1,6 @@
-import { linkReference, type RelationInfo, type UploadImpact } from "@novi/core";
-import { type InputField, listsTargets } from "@novi/query";
+import { nameInCopySql } from "@novi/connectors";
+import { linkReference, type RelationInfo, storedName, type UploadImpact } from "@novi/core";
+import { type Calculation, calculationWords, type InputField, listsTargets } from "@novi/query";
 import { and, gt, isNull, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { publicLinks, type tables } from "../db/schema.ts";
@@ -12,8 +13,12 @@ import { type namesTable, uploadUses } from "./upload-uses.ts";
 type Summary = NonNullable<UploadImpact["links"]>;
 const group = () => ({ count: 0, references: [] as string[] });
 
-/** Count each live address once. Only a link manager sees even its
- * reference. No query, card title or label leaves the private graph. */
+/** About how much of a calculation's words a mapping carries. A formula can be far longer. */
+const CALCULATION_SHOWN = 200;
+
+/** Count each live address once. Only a link manager, who may review the whole publication, sees
+ * even its reference, or what an output calculates and from which rows. No card title or label
+ * leaves the private graph. */
 export async function uploadLinks(
   services: Services,
   db: Executor,
@@ -68,13 +73,23 @@ export async function uploadLinks(
   const next = new Set((proposed === undefined ? current : proposed)?.columns.map((c) => c.name));
   const added = [...next].filter((name) => !prior.has(name));
   const lost = [...prior].filter((name) => !next.has(name));
+  // A statement names a column as the copy spells it, which can change under a field that stays.
+  const spelled = new Set(
+    (proposed === undefined ? current : proposed)?.columns.map((c) => nameInCopySql(storedName(c))),
+  );
+  const lostToSql = current.columns.filter((c) => !spelled.has(nameInCopySql(storedName(c))));
   const shown = new Set<string>(),
     choices = new Set<string>(),
     used = new Set<string>(),
     possible = new Set<string>(),
     possibleGone = new Set<string>(),
     gone = new Set<string>();
-  const candidates = new Set([...added, ...renamed]);
+  // A name typed for a column can be a field's own in other letters.
+  const inAnyCase = new Map([...next].map((name) => [name.toLowerCase(), name]));
+  const candidates = new Set([
+    ...added,
+    ...renamed.map((name) => inAnyCase.get(name.toLowerCase()) ?? name),
+  ]);
   const fromFile = (field: InputField) =>
     field.datasourceId === source && field.schema === table.schema && field.table === table.name;
   for (const row of rows) {
@@ -98,7 +113,7 @@ export async function uploadLinks(
       const input = names(query);
       bound ||= input.kind === "field";
       direct ||= input.kind !== "possible";
-      missingName ||= lost.some(input.names);
+      missingName ||= lostToSql.some((column) => input.names(storedName(column)));
       for (const name of copy.outputs[id] ?? []) sqlNames.add(name);
     }
     add(direct ? summary.direct : summary.uncertain);
@@ -112,11 +127,14 @@ export async function uploadLinks(
     // SQL can return a field under an unrelated alias or name its table dynamically.
     if (hasSql) {
       for (const name of candidates) possible.add(name);
-      for (const name of lost) possibleGone.add(name);
+      for (const { name } of lostToSql) possibleGone.add(name);
     }
     const missing = new Set<string>();
-    const visible = new Map<string, Set<string>>();
-    const calculated = new Map<string, Set<string>>();
+    const mappings = new Map<
+      string,
+      { field: string; outputs: string[]; used: boolean; calculation: Calculation | undefined }
+    >();
+    const definitions = new Map<string, number>();
     let broken = false,
       filters = false;
     if (direct && (proposed !== undefined || renamed.length)) {
@@ -142,17 +160,29 @@ export async function uploadLinks(
           for (const field of fields)
             if (fromFile(field) && !next.has(field.column)) gone.add(field.column);
         }
-        for (const { name, fields } of future.outputs) {
-          for (const field of fields) {
-            if (!fromFile(field) || !candidates.has(field.column)) continue;
-            const value = field.role === "value";
-            (value ? shown : used).add(field.column);
-            if (identify && name !== null) {
-              const byField = value ? visible : calculated;
-              const outputs = byField.get(field.column) ?? new Set<string>();
-              outputs.add(name);
-              byField.set(field.column, outputs);
-            }
+        for (const { name, fields, calculation } of future.outputs) {
+          const reached = fields.filter((f) => fromFile(f) && candidates.has(f.column));
+          const computed = identify && reached.length ? (calculation?.definition() ?? "") : "";
+          if (!definitions.has(computed)) definitions.set(computed, definitions.size);
+          for (const field of reached) {
+            const onlyUsed = field.role !== "value";
+            (onlyUsed ? used : shown).add(field.column);
+            if (!identify || name === null) continue;
+            // Outputs are listed together only where each computes the same, in the same words.
+            const key = JSON.stringify([
+              field.column,
+              onlyUsed,
+              calculation?.words,
+              definitions.get(computed),
+            ]);
+            const mapping = mappings.get(key) ?? {
+              field: field.column,
+              outputs: [],
+              used: onlyUsed,
+              calculation,
+            };
+            if (!mapping.outputs.includes(name)) mapping.outputs.push(name);
+            mappings.set(key, mapping);
           }
         }
         for (const { parameterId, target } of card.wiring ?? []) {
@@ -173,14 +203,15 @@ export async function uploadLinks(
       if (unresolved && candidates.size)
         for (const { name } of copy.inputs[table.id] ?? [])
           if (candidates.has(name)) possible.add(name);
-      for (const [field, outputs] of visible)
-        exposures.push({ reference: linkReference(row.number), field, outputs: [...outputs] });
-      for (const [field, outputs] of calculated)
+      const calculated = [...mappings.values()].flatMap((mapping) => mapping.calculation ?? []);
+      const words = calculationWords(calculated, CALCULATION_SHOWN);
+      for (const { field, outputs, used, calculation } of mappings.values())
         exposures.push({
           reference: linkReference(row.number),
           field,
-          outputs: [...outputs],
-          calculated: true,
+          outputs,
+          ...(calculation ? { calculated: true, calculation: words.get(calculation) } : {}),
+          ...(used ? { used: true } : {}),
         });
       if (broken) add(summary.broken);
       if (filters) add(summary.filters);
@@ -215,7 +246,9 @@ export async function uploadLinks(
       (name) => !shown.has(name) && !choices.has(name) && !used.has(name) && !possible.has(name),
     ),
     gone: lost.filter((name) => gone.has(name)),
-    possibleGone: lost.filter((name) => !gone.has(name) && possibleGone.has(name)),
+    possibleGone: lostToSql
+      .filter(({ name }) => !gone.has(name) && possibleGone.has(name))
+      .map(storedName),
   };
   return { summary: { ...summary, columns, losses, exposures }, identities };
 }

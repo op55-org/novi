@@ -9,7 +9,7 @@ import {
   useDefaultFields,
 } from "@novi/query";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, Checkbox, IconButton } from "../../../ui/index.ts";
 import type { EditorProps } from "./editors.tsx";
@@ -54,6 +54,64 @@ interface Row {
   shown: boolean;
 }
 
+/** Where a move finds a row's buttons: the row's id, and the way the button moves it. */
+const moveKey = (id: string, by: -1 | 1) => `${by}:${id}`;
+
+/**
+ * One column: whether it is shown, and moving it. A question can offer
+ * hundreds, so a row is drawn again only when it changes, not when
+ * another is ticked or moved.
+ */
+const FieldRow = memo(function FieldRow({
+  row,
+  first,
+  last,
+  onShow,
+  onMove,
+  keepButton,
+}: {
+  row: Row;
+  first: boolean;
+  last: boolean;
+  onShow: (row: Row, shown: boolean) => void;
+  onMove: (row: Row, by: -1 | 1) => void;
+  keepButton: (id: string, by: -1 | 1, element: HTMLButtonElement | null) => void;
+}) {
+  const own = row.entry.ref.type === "custom";
+  const id = columnId(row.entry);
+  return (
+    <li className="question-fields__row">
+      <Checkbox
+        checked={row.shown || own}
+        disabled={own}
+        onCheckedChange={(shown) => onShow(row, shown)}
+      >
+        {row.entry.label}
+      </Checkbox>
+      <span className="question-fields__moves">
+        <IconButton
+          size="compact"
+          variant="quiet"
+          ref={(element) => keepButton(id, -1, element)}
+          label={t("Move {column} up", { column: row.entry.label })}
+          icon={<ArrowUp />}
+          disabled={first}
+          onClick={() => onMove(row, -1)}
+        />
+        <IconButton
+          size="compact"
+          variant="quiet"
+          ref={(element) => keepButton(id, 1, element)}
+          label={t("Move {column} down", { column: row.entry.label })}
+          icon={<ArrowDown />}
+          disabled={last}
+          onClick={() => onMove(row, 1)}
+        />
+      </span>
+    </li>
+  );
+});
+
 export function FieldsEditor({ stage, close }: EditorProps) {
   const env = useSentenceEnvironment();
   const entries = useScope(stage, "fields").flatMap((group) =>
@@ -78,7 +136,6 @@ export function FieldsEditor({ stage, close }: EditorProps) {
 
   // Each row's buttons that move it, by the row's id and the way they move it.
   const moves = useRef(new Map<string, HTMLButtonElement>());
-  const moveKey = (id: string, by: -1 | 1) => `${by}:${id}`;
   // The row just moved: focus stays with it, on the button pressed, or on its other one once
   // the row is at the end the pressed one moves it towards and that button is disabled.
   const moved = useRef<{ id: string; by: -1 | 1 } | null>(null);
@@ -91,22 +148,30 @@ export function FieldsEditor({ stage, close }: EditorProps) {
     moves.current.get(moveKey(last.id, end ? (-last.by as -1 | 1) : last.by))?.focus();
   }, [rows]);
 
-  const move = (index: number, by: -1 | 1) => {
+  // What a row does is one function for all of them, over the rows as they are when it is done,
+  // so a row is drawn again only when it changes.
+  const latest = useRef(rows);
+  latest.current = rows;
+  const move = useCallback((row: Row, by: -1 | 1) => {
+    const next = latest.current.slice();
+    const index = next.indexOf(row);
     const to = index + by;
-    if (to < 0 || to >= rows.length) return;
-    const next = rows.slice();
-    const [row] = next.splice(index, 1);
-    if (!row) return;
+    if (index < 0 || to < 0 || to >= next.length) return;
+    next.splice(index, 1);
     next.splice(to, 0, row);
     moved.current = { id: columnId(row.entry), by };
     setRows(next);
-  };
+  }, []);
+  const show = useCallback((row: Row, shown: boolean) => {
+    setProblem(undefined);
+    setRows(latest.current.map((each) => (each === row ? { ...each, shown } : each)));
+  }, []);
 
   /** Keeps a row's move button where a move can find it again. */
-  const moveButton = (id: string, by: -1 | 1) => (element: HTMLButtonElement | null) => {
+  const keepButton = useCallback((id: string, by: -1 | 1, element: HTMLButtonElement | null) => {
     if (element) moves.current.set(moveKey(id, by), element);
     else moves.current.delete(moveKey(id, by));
-  };
+  }, []);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -127,44 +192,17 @@ export function FieldsEditor({ stage, close }: EditorProps) {
   return (
     <form className="question-fields" onSubmit={submit} noValidate>
       <ul className="question-fields__list" aria-label={t("Columns")}>
-        {rows.map((row, index) => {
-          const own = row.entry.ref.type === "custom";
-          const id = columnId(row.entry);
-          return (
-            <li key={id} className="question-fields__row">
-              <Checkbox
-                checked={row.shown || own}
-                disabled={own}
-                onCheckedChange={(on) => {
-                  setProblem(undefined);
-                  setRows(rows.map((each, i) => (i === index ? { ...each, shown: on } : each)));
-                }}
-              >
-                {row.entry.label}
-              </Checkbox>
-              <span className="question-fields__moves">
-                <IconButton
-                  size="compact"
-                  variant="quiet"
-                  ref={moveButton(id, -1)}
-                  label={t("Move {column} up", { column: row.entry.label })}
-                  icon={<ArrowUp />}
-                  disabled={index === 0}
-                  onClick={() => move(index, -1)}
-                />
-                <IconButton
-                  size="compact"
-                  variant="quiet"
-                  ref={moveButton(id, 1)}
-                  label={t("Move {column} down", { column: row.entry.label })}
-                  icon={<ArrowDown />}
-                  disabled={index === rows.length - 1}
-                  onClick={() => move(index, 1)}
-                />
-              </span>
-            </li>
-          );
-        })}
+        {rows.map((row, index) => (
+          <FieldRow
+            key={columnId(row.entry)}
+            row={row}
+            first={index === 0}
+            last={index === rows.length - 1}
+            onShow={show}
+            onMove={move}
+            keepButton={keepButton}
+          />
+        ))}
       </ul>
       <Refusal>{problem}</Refusal>
       <div className="question-fields__actions">

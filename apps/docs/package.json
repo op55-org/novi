@@ -1,0 +1,28 @@
+{
+  "name": "@novi/docs",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "rspress dev",
+    "build": "rspress build",
+    "build:bases": "NOVI_DOCS_BASE=/novi/ rspress build && NOVI_DOCS_BASE=/ rspress build",
+    "preview": "rspress preview",
+    "typecheck": "tsc -p .",
+    "test": "vitest run --testTimeout 30000"
+  },
+  "devDependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-mono": "catalog:",
+    "@fontsource-variable/atkinson-hyperlegible-next": "catalog:",
+    "@rspress/core": "2.2.0",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "happy-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

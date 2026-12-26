@@ -3,13 +3,13 @@ import type { AddressInfo } from "node:net";
 import { valueAt } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
-  exactNumbers,
   influxdbBaseType,
   influxdbTemporalStorage,
   isTag,
   planSchema,
   valueReader,
 } from "../src/drivers/influxdb/types.ts";
+import { exactNumbers } from "../src/exact-json.ts";
 import {
   type Connection,
   collect,

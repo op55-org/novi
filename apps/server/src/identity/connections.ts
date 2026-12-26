@@ -67,6 +67,7 @@ export async function disconnectIdentity(
       .orderBy(asc(memberships.groupId))
       .for("update");
     await assertAdministratorRemains(
+      services,
       tx,
       { provider: { providerId, userId, signIn: true, memberships: true } },
       `Disconnecting ${user.name} from ${provider.name}`,
@@ -120,6 +121,6 @@ export async function disconnectIdentity(
         tokensRevoked,
       },
     });
-    return getUser(tx, userId);
+    return getUser(services, tx, userId);
   });
 }

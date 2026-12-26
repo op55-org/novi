@@ -1,5 +1,5 @@
 import { SERIES_SETTINGS_KEY } from "@novi/core";
-import { type ChartConfig, type ColumnInput, encodedCategory, sankey, table } from "herceg";
+import { type ChartConfig, type ColumnInput, encodedCategory, sankey } from "herceg";
 import { displayOf, type FieldRule } from "herceg/fields";
 import { layoutAmounts } from "../../charts/amounts.ts";
 import {
@@ -14,7 +14,7 @@ import {
 import { isNameGrouping, requireAdditive } from "../../charts/parts.ts";
 import { emptyColor } from "../../colors.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
+import { IssueList, keptRows, rowsMeeting, tableOf } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -204,7 +204,7 @@ function withEmptyTarget(
     ),
     [width]: Float64Array.from(source.numbers(width)),
   };
-  return table(columns, { origin: source });
+  return tableOf(columns, source);
 }
 
 /** The rules with the target's empty group written as the column writes its own. */

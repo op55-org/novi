@@ -15,7 +15,8 @@ import {
  * docs/running.md, not on the form.
  */
 
-const TLS_MODES = ["disable", "require", "verify"] as const;
+/** Safest first, as the form lists them. */
+const TLS_MODES = ["verify", "require", "disable"] as const;
 export type TlsMode = (typeof TLS_MODES)[number];
 
 /**
@@ -25,17 +26,19 @@ export type TlsMode = (typeof TLS_MODES)[number];
  */
 const DEFAULT_TLS: TlsMode = "verify";
 
+const TLS_LABELS: Readonly<Record<TlsMode, string>> = {
+  verify: "Encrypted and verified",
+  require: "Encrypted, certificate not checked",
+  disable: "Off (trusted networks only)",
+};
+
 /** The controls of a connection's encryption, read as `tls` and `caCertificate`. */
-export const TLS_CONTROLS: FormControl[] = [
+const tlsControls = (modes: readonly TlsMode[]): FormControl[] => [
   {
     key: "tls",
     kind: "choice",
     label: "Encryption (TLS)",
-    options: [
-      { value: "verify", label: "Encrypted and verified" },
-      { value: "require", label: "Encrypted, certificate not checked" },
-      { value: "disable", label: "Off (trusted networks only)" },
-    ],
+    options: modes.map((value) => ({ value, label: TLS_LABELS[value] })),
     default: DEFAULT_TLS,
   },
   {
@@ -48,6 +51,9 @@ export const TLS_CONTROLS: FormControl[] = [
     advanced: true,
   },
 ];
+
+/** The same, for an engine whose servers may be reached in the clear. */
+export const TLS_CONTROLS = tlsControls(TLS_MODES);
 
 /** The control of how many connections a source opens, read as `maxConnections`. */
 export const connectionsControl = (connections = 5): FormControl => ({
@@ -70,7 +76,16 @@ export interface ServerFormOptions {
   database?: string;
   /** The most connections the pool opens, until an administrator chooses; 5 when absent. */
   connections?: number;
+  /**
+   * Set where every server the engine reads can encrypt, so the form has no
+   * choice that would send the password and the data in the clear.
+   */
+  alwaysEncrypted?: true;
 }
+
+/** The ways to connect an engine's form offers. */
+const modesOf = ({ alwaysEncrypted }: ServerFormOptions): readonly TlsMode[] =>
+  alwaysEncrypted === true ? TLS_MODES.filter((mode) => mode !== "disable") : TLS_MODES;
 
 /** The connection form, with an engine's defaults. */
 export function serverForm(options: ServerFormOptions): FormSpec {
@@ -111,7 +126,7 @@ export function serverForm(options: ServerFormOptions): FormSpec {
           { key: "password", kind: "secret", label: "Password" },
         ],
       },
-      { controls: TLS_CONTROLS },
+      { controls: tlsControls(modesOf(options)) },
       { controls: [connectionsControl(options.connections)] },
     ],
   };
@@ -141,7 +156,7 @@ export function readServerSettings(config: FormValue, options: ServerFormOptions
     database: requiredText(config, "database", "Enter the name of the database."),
     user: requiredText(config, "user", "Enter the user name Novi signs in with."),
     password: secretSetting(config, "password"),
-    tls: choiceSetting(config, "tls", TLS_MODES, DEFAULT_TLS),
+    tls: choiceSetting(config, "tls", modesOf(options), DEFAULT_TLS),
     ca: textSetting(config, "caCertificate"),
     size: integerSetting(config, "maxConnections", options.connections ?? 5, {
       min: 1,

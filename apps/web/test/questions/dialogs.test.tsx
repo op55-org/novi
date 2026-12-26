@@ -74,6 +74,29 @@ describe("a new question's save, sent from its dialog", () => {
     expect(api.created).toHaveLength(1);
   });
 
+  it("holds the keyboard while it is on its way, and leaves it on the page of the question it made", async () => {
+    const api = shop();
+    const tab = openQuestion(api, ORDERS);
+    const user = userEvent.setup();
+    await limitTo(user, "10");
+    const { created, dialog } = await sendSave(user, api);
+    const name = within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const sent = name.value;
+    await user.click(name);
+    // What is typed after it was sent is not what was confirmed.
+    await user.keyboard(" too");
+    expect(document.activeElement).toBe(dialog);
+    expect(name.value).toBe(sent);
+    created.end();
+    await waitFor(() => expect(tab.app.location().pathname).toMatch(/^\/question\/[0-9a-f-]{36}$/));
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+    expect(api.created.map((each) => each.name)).toEqual([sent]);
+    await user.keyboard("more");
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  });
+
   it("acts on what was sent: what changed after it was sent stays a change of the new question", async () => {
     const api = shop();
     const tab = openQuestion(api, ORDERS);
@@ -224,5 +247,100 @@ describe("a saved question's move and trash, sent from their dialogs", () => {
     trashed.end();
     await settle();
     expect(tab.app.location().pathname).toBe("/question/new");
+  });
+});
+
+describe("a copy of a saved question", () => {
+  useBoxes(1200, 800);
+  const ID = "0193b000-0000-7000-8000-00000000b302";
+
+  function saved() {
+    const api = shop();
+    const question = savedQuestion(ID, "Orders", ordersQuery());
+    api.questions.set(ID, { ...question, description: "Every *order*." });
+    return api;
+  }
+  const choose = async (user: ReturnType<typeof userEvent.setup>, entry: string) => {
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: entry }));
+  };
+
+  it("is made from its menu with nothing changed, under the name and place chosen, and opens", async () => {
+    const api = saved();
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await choose(user, "Make a copy");
+    const dialog = within(await screen.findByRole("dialog", { name: "Copy “Orders”" }));
+    expect(dialog.getByRole("textbox", { name: "Name" })).toHaveProperty("value", "Orders (copy)");
+    expect(dialog.getByRole("textbox", { name: /Description/ })).toHaveProperty(
+      "value",
+      "Every *order*.",
+    );
+    await user.click(dialog.getByRole("button", { name: /Where it goes/ }));
+    await pickCollection(user, ["Sales"]);
+    await user.click(dialog.getByRole("button", { name: "Make a copy" }));
+    await waitFor(() => expect(tab.app.location().pathname).not.toBe(`/question/${ID}`));
+    expect(api.created).toEqual([
+      {
+        name: "Orders (copy)",
+        description: "Every *order*.",
+        collectionId: OTHER_COLLECTION_ID,
+        query: ordersQuery(),
+        visualization: { type: "auto", settings: {} },
+        copyOf: { id: ID, revision: 1 },
+      },
+    ]);
+    // The copy is on screen, saved whole, and the one copied is as it was.
+    expect(await screen.findByDisplayValue("Orders (copy)")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    expect(api.questions.get(ID)?.revision).toBe(1);
+  });
+
+  it("is of the question as it was when it was asked for, whatever is saved meanwhile", async () => {
+    const api = saved();
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await choose(user, "Make a copy");
+    const dialog = within(await screen.findByRole("dialog", { name: "Copy “Orders”" }));
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Mine");
+    const five = { ...ordersQuery(), stages: [{ limit: 5 }] };
+    const question = savedQuestion(ID, "Orders, by Bo", five);
+    api.questions.set(ID, { ...question, description: "Five.", revision: 2 });
+    await act(() => tab.queryClient.invalidateQueries());
+    await settle();
+    expect(name).toHaveProperty("value", "Mine");
+    await user.click(dialog.getByRole("button", { name: "Make a copy" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]).toMatchObject({
+      name: "Mine",
+      description: "Every *order*.",
+      query: ordersQuery(),
+    });
+  });
+
+  it("is saved with the changes beside them, not from the menu, once there are any", async () => {
+    const api = saved();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await limitTo(user, "10");
+    await screen.findByRole("button", { name: "Save as new" });
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await screen.findByRole("menuitem", { name: "Move" });
+    expect(screen.queryByRole("menuitem", { name: "Make a copy" })).toBeNull();
+  });
+
+  it("is not offered to someone who may only see its data", async () => {
+    const api = saved();
+    api.tables = api.tables.map((table) => ({
+      ...table,
+      access: { level: "view", rowsLimited: false },
+    }));
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await screen.findByRole("menuitem", { name: "Move" });
+    expect(screen.queryByRole("menuitem", { name: "Make a copy" })).toBeNull();
   });
 });

@@ -6,10 +6,12 @@ import {
   canonicalJson,
   DUCKDB_KEY_TYPES,
   isNoviError,
+  isStorable,
   type Json,
   keyMatch,
   NoviError,
 } from "@novi/core/engine";
+import { jsonRows } from "../drivers/duckdb/text.ts";
 import { duckdbColumnType } from "../drivers/duckdb/types.ts";
 import { messageOf } from "../errors.ts";
 import { loadFile } from "./delimited.ts";
@@ -499,9 +501,9 @@ function jsonText(value: SyncedValue): string {
 /**
  * Refuses a place to go on from (a batch's `resume`, a pull's `mark`) that
  * the application database could not keep or that is not JSON: too large,
- * too deep, a character `jsonb` refuses (NUL, half a surrogate pair), a
- * number that is not finite. Checked when a kind hands it over, so the
- * sync fails at once, naming the table, never after it read everything.
+ * too deep, a character it cannot hold (`isStorable`), a number that is
+ * not finite. Checked when a kind hands it over, so the sync fails at once,
+ * naming the table, never after it read everything.
  */
 export function checkPlace(table: string, value: unknown, what: "resume" | "mark"): void {
   const said =
@@ -513,20 +515,6 @@ export function checkPlace(table: string, value: unknown, what: "resume" | "mark
       "datasource-unavailable",
       `The service gave ${said} in a form Novi cannot keep (${why}), so the sync stopped. The copy before is kept.`,
     );
-  const goodText = (text: string) => {
-    for (let index = 0; index < text.length; index++) {
-      const code = text.charCodeAt(index);
-      if (code === 0) return false;
-      if (code >= 0xd800 && code <= 0xdbff) {
-        const low = text.charCodeAt(index + 1);
-        if (!(low >= 0xdc00 && low <= 0xdfff)) return false;
-        index++;
-      } else if (code >= 0xdc00 && code <= 0xdfff) {
-        return false;
-      }
-    }
-    return true;
-  };
   const stack: { value: unknown; depth: number }[] = [{ value, depth: 1 }];
   let seen = 0;
   while (stack.length > 0) {
@@ -539,7 +527,7 @@ export function checkPlace(table: string, value: unknown, what: "resume" | "mark
       continue;
     }
     if (typeof item === "string") {
-      if (!goodText(item)) throw refuse("it holds a character that cannot be stored");
+      if (!isStorable(item)) throw refuse("it holds a character that cannot be stored");
       continue;
     }
     if (Array.isArray(item)) {
@@ -548,7 +536,7 @@ export function checkPlace(table: string, value: unknown, what: "resume" | "mark
     }
     if (typeof item === "object") {
       for (const [key, each] of Object.entries(item as Record<string, unknown>)) {
-        if (!goodText(key)) throw refuse("it holds a character that cannot be stored");
+        if (!isStorable(key)) throw refuse("it holds a character that cannot be stored");
         if (each !== undefined) stack.push({ value: each, depth: depth + 1 });
       }
       continue;
@@ -864,17 +852,16 @@ export class WorkingCopy {
       await connection.run("SET write_buffer_row_group_count = 1");
       await connection.run("SET TimeZone = 'UTC'");
       if (exists) {
-        const versions = (
-          await connection.runAndReadAll(
-            `SELECT count(*) FROM duckdb_tables() WHERE schema_name = '${PROGRESS}' AND table_name = 'version'`,
-          )
-        ).getRowsJson();
+        const versions = await jsonRows(
+          connection,
+          `SELECT count(*) FROM duckdb_tables() WHERE schema_name = '${PROGRESS}' AND table_name = 'version'`,
+        );
         const found = Number(versions[0]?.[0] ?? 0) > 0;
         const version = found
           ? Number(
               (
-                await connection.runAndReadAll(`SELECT max(version) FROM ${PROGRESS}.version`)
-              ).getRowsJson()[0]?.[0] ?? 0,
+                await jsonRows(connection, `SELECT max(version) FROM ${PROGRESS}.version`)
+              )[0]?.[0] ?? 0,
             )
           : 0;
         if (version !== WORKING_VERSION) throw otherWorkingCopy();
@@ -890,9 +877,7 @@ export class WorkingCopy {
       await connection.run(
         `CREATE TABLE IF NOT EXISTS ${PROGRESS}.seen (name VARCHAR, place VARCHAR, PRIMARY KEY (name, place))`,
       );
-      const rows = (
-        await connection.runAndReadAll(`SELECT name, state FROM ${PROGRESS}.progress`)
-      ).getRowsJson();
+      const rows = await jsonRows(connection, `SELECT name, state FROM ${PROGRESS}.progress`);
       const states = new Map<string, TableState>();
       for (const [name, state] of rows) {
         states.set(String(name), JSON.parse(String(state)) as TableState);
@@ -962,8 +947,8 @@ export class WorkingCopy {
   }
 
   /** The rows a statement answers with. */
-  async #read(sql: string, values?: DuckDBValue[]): Promise<Json[][]> {
-    return (await this.#connection.runAndReadAll(sql, values)).getRowsJson();
+  #read(sql: string, values?: DuckDBValue[]) {
+    return jsonRows(this.#connection, sql, values);
   }
 
   /** The number a statement answers with: a count. */
@@ -1150,6 +1135,13 @@ export class WorkingCopy {
       widened.map((column) => held.get(column.name) as SyncedColumn),
     );
     let readAgain = JSON.stringify(state.table.key) !== JSON.stringify(declared.key);
+    // Names here are one whatever the case of their letters, so a column whose letters alone
+    // changed case is the one it was, renamed where it stands. (The columns an open table's rows
+    // brought keep their names, and what it declares is named beside them.)
+    const inAnyCase = new Map(
+      open ? [] : state.table.columns.map((column) => [column.name.toLowerCase(), column]),
+    );
+    const renamed = new Set<string>();
     const statements: string[] = [];
     const columns: SyncedColumn[] = [];
     if (readAgain) {
@@ -1158,7 +1150,17 @@ export class WorkingCopy {
       columns.push(...declared.columns);
     } else {
       for (const column of declared.columns) {
-        const had = held.get(column.name);
+        let had = held.get(column.name);
+        const other = had === undefined ? inAnyCase.get(column.name.toLowerCase()) : undefined;
+        if (other !== undefined) {
+          statements.push(
+            `ALTER TABLE ${this.#mainTable(name)} RENAME COLUMN ${quote(other.name)} TO ${quote(column.name)}`,
+          );
+          renamed.add(other.name);
+          had = { ...other, name: column.name };
+          // What an unfinished read wrote holds the name as it was, and so may its place to go on.
+          if (state.pull !== null) readAgain = true;
+        }
         if (had === undefined) {
           statements.push(
             `ALTER TABLE ${this.#mainTable(name)} ADD COLUMN ${quote(column.name)} ${storedType(column)}`,
@@ -1186,7 +1188,7 @@ export class WorkingCopy {
         columns.push(column);
       }
       for (const column of state.table.columns) {
-        if (wanted.has(column.name)) continue;
+        if (wanted.has(column.name) || renamed.has(column.name)) continue;
         // An open table keeps the columns its rows brought; any other drops what went away.
         if (open && !column.lookup) {
           columns.push(column);

@@ -24,9 +24,33 @@ export const en: Catalog = {
     one: "{name} signed out everywhere and kept {count} token",
     other: "{name} signed out everywhere and kept {count} tokens",
   },
-  "Download up to {count} rows": {
-    one: "Download up to {count} row",
-    other: "Download up to {count} rows",
+  "Download up to {count} rows, {size} ({rowSize} a row), in {time}": {
+    one: "Download up to {count} row, {size} ({rowSize} a row), in {time}",
+    other: "Download up to {count} rows, {size} ({rowSize} a row), in {time}",
+  },
+  "“{file}” has {count} rows; the answer has more.": {
+    one: "“{file}” has {count} row; the answer has more.",
+    other: "“{file}” has {count} rows; the answer has more.",
+  },
+  "Its download reached the time limit after {count} rows.": {
+    one: "Its download reached the time limit after {count} row.",
+    other: "Its download reached the time limit after {count} rows.",
+  },
+  "Its download was stopped after {count} rows.": {
+    one: "Its download was stopped after {count} row.",
+    other: "Its download was stopped after {count} rows.",
+  },
+  "Its data source stopped answering after {count} rows.": {
+    one: "Its data source stopped answering after {count} row.",
+    other: "Its data source stopped answering after {count} rows.",
+  },
+  "Its data source stopped with an error after {count} rows.": {
+    one: "Its data source stopped with an error after {count} row.",
+    other: "Its data source stopped with an error after {count} rows.",
+  },
+  "Its download failed after {count} rows.": {
+    one: "Its download failed after {count} row.",
+    other: "Its download failed after {count} rows.",
   },
   "{count} questions built on it will not run while it is in the trash.": {
     one: "A question built on it will not run while it is in the trash.",
@@ -35,6 +59,22 @@ export const en: Catalog = {
   "{count} questions built on it will stop running when the dashboard is saved.": {
     one: "A question built on it will stop running when the dashboard is saved.",
     other: "{count} questions built on it will stop running when the dashboard is saved.",
+  },
+  "{count} cards will not be copied: you can't see them, or they are built on a question that is not copied.":
+    {
+      one: "{count} card will not be copied: you can't see it, or it is built on a question that is not copied.",
+      other:
+        "{count} cards will not be copied: you can't see them, or they are built on a question that is not copied.",
+    },
+  "{count} cards were not copied: you can't see them, or they are built on a question that was not copied.":
+    {
+      one: "{count} card was not copied: you can't see it, or it is built on a question that was not copied.",
+      other:
+        "{count} cards were not copied: you can't see them, or they are built on a question that was not copied.",
+    },
+  "Adding {count} questions. You can save when they are on the dashboard.": {
+    one: "Adding the question. You can save when it is on the dashboard.",
+    other: "Adding {count} questions. You can save when they are on the dashboard.",
   },
   "{count} more": { one: "{count} more", other: "{count} more" },
   "Revoke your {count} tokens for agents too": {
@@ -115,8 +155,84 @@ export const en: Catalog = {
     other: "{count} attributes it gave are removed.",
   },
   "{count} hours": { one: "{count} hour", other: "{count} hours" },
+  "{count} minutes": { one: "{count} minute", other: "{count} minutes" },
+  "{count} seconds": { one: "{count} second", other: "{count} seconds" },
   "{count} groups": { one: "{count} group", other: "{count} groups" },
   "{count} matches": { one: "{count} match", other: "{count} matches" },
+  "{count} dashboards": { one: "{count} dashboard", other: "{count} dashboards" },
+  "{count} questions": { one: "{count} question", other: "{count} questions" },
+  "{count} subscriptions": { one: "{count} subscription", other: "{count} subscriptions" },
+  "{count} subscriptions they made": {
+    one: "{count} subscription they made",
+    other: "{count} subscriptions they made",
+  },
+  "{count} public links published as them": {
+    one: "{count} public link published as them",
+    other: "{count} public links published as them",
+  },
+  "{count} public links": { one: "{count} public link", other: "{count} public links" },
+  "{count} drafts from agents": {
+    one: "{count} draft from an agent",
+    other: "{count} drafts from agents",
+  },
+  "{count} tokens for agents, limited to it": {
+    one: "{count} token for an agent, limited to it",
+    other: "{count} tokens for agents, limited to it",
+  },
+  "{count} tokens of other people, limited to their own items": {
+    one: "{count} token of someone else, limited to their own items",
+    other: "{count} tokens of other people, limited to their own items",
+  },
+  "{count} versions in its history": {
+    one: "{count} version in its history",
+    other: "{count} versions in its history",
+  },
+  "{count} kept results": { one: "{count} kept result", other: "{count} kept results" },
+  "{count} questions kept only for a dashboard's history": {
+    one: "{count} question kept only for a dashboard's history",
+    other: "{count} questions kept only for a dashboard's history",
+  },
+  "The {count} questions saved on it": {
+    one: "The question saved on it",
+    other: "The {count} questions saved on it",
+  },
+  "{count} cards": { one: "{count} card", other: "{count} cards" },
+  "{count} other dashboards": {
+    one: "{count} other dashboard",
+    other: "{count} other dashboards",
+  },
+  "{count} questions are built on it": {
+    one: "{count} question is built on it",
+    other: "{count} questions are built on it",
+  },
+  "{count} questions are built on what is in it": {
+    one: "{count} question is built on what is in it",
+    other: "{count} questions are built on what is in it",
+  },
+  "{count} public links to something else show it": {
+    one: "{count} public link to something else shows it",
+    other: "{count} public links to something else show it",
+  },
+  "{count} questions are built on it. Change or delete them first": {
+    one: "{count} question is built on it. Change or delete it first",
+    other: "{count} questions are built on it. Change or delete them first",
+  },
+  "{count} questions are built on what is in it. Change or delete them first": {
+    one: "{count} question is built on what is in it. Change or delete it first",
+    other: "{count} questions are built on what is in it. Change or delete them first",
+  },
+  "{count} public links to something else show it. Stop them first": {
+    one: "{count} public link to something else shows it. Stop it first",
+    other: "{count} public links to something else show it. Stop them first",
+  },
+  "Delete what is in the trash after {count} days?": {
+    one: "Delete what is in the trash after a day?",
+    other: "Delete what is in the trash after {count} days?",
+  },
+  "What is here is deleted for good after {count} days, unless something still needs it.": {
+    one: "What is here is deleted for good after a day, unless something still needs it.",
+    other: "What is here is deleted for good after {count} days, unless something still needs it.",
+  },
   "{count} collections": { one: "{count} collection", other: "{count} collections" },
   "{count} data sources": { one: "{count} data source", other: "{count} data sources" },
   "Its {count} people leave it.": {

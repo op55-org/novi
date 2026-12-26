@@ -11,9 +11,10 @@ import { t } from "../../../i18n/index.ts";
 
 /**
  * A SQL question's tags as the page holds them: found in the text as it is
- * typed, each keeping its settings while its name stays in the text. A tag
- * removed from the text goes; one renamed is a new tag, with the settings a
- * new tag starts with.
+ * typed, each with the settings its name was last given while the question
+ * is being changed. A tag removed from the text goes, and one renamed is a
+ * new tag, with the settings a new tag starts with; its name typed again
+ * brings back what was set for it.
  */
 
 /** The settings a tag starts with: a value of text. */
@@ -23,13 +24,18 @@ function newTag(name: string): TemplateTag {
 
 /**
  * The tags for text whose tags are `names` (in the order they appear):
- * those of `previous` still named keep their settings; new ones start as
- * text values. The same tags, unchanged, give `previous` itself, so the
- * page can tell nothing changed.
+ * those of `previous` still named keep their settings; one that comes back
+ * has those of `before`, the tags the text had earlier, by name; new ones
+ * start as text values. The same tags, unchanged, give `previous` itself,
+ * so the page can tell nothing changed.
  */
-export function followText(previous: TemplateTag[], names: readonly string[]): TemplateTag[] {
+export function followText(
+  previous: TemplateTag[],
+  names: readonly string[],
+  before: ReadonlyMap<string, TemplateTag> = new Map(),
+): TemplateTag[] {
   const byName = new Map(previous.map((tag) => [tag.name, tag]));
-  const next = names.map((name) => byName.get(name) ?? newTag(name));
+  const next = names.map((name) => byName.get(name) ?? before.get(name) ?? newTag(name));
   const same =
     next.length === previous.length && next.every((tag, index) => tag === previous[index]);
   return same ? previous : next;

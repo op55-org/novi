@@ -1,5 +1,5 @@
 import { Link2, Pencil } from "lucide-react";
-import { type FormEvent, memo, useState } from "react";
+import { type FormEvent, memo, useEffect, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -19,7 +19,7 @@ import type {
   LinkCard as LinkData,
   TextCard as TextData,
 } from "../document.ts";
-import { CardFrame, type CardFrameProps, editEntries } from "./CardFrame.tsx";
+import { CardFrame, type CardFrameProps, cardEntries } from "./CardFrame.tsx";
 
 /** Text, heading, and link cards: words people write, shown as text. */
 
@@ -31,7 +31,12 @@ interface ContentProps<C> extends Pick<CardFrameProps, "editing" | "onPlace"> {
 export const TextCard = memo(function TextCard({ card, editing, onPlace }: ContentProps<TextData>) {
   const dashboard = useDashboard();
   const { dispatch } = dashboard;
-  const [writing, setWriting] = useState(card.text === "");
+  const [writing, setWriting] = useState(card.text === "" || dashboard.writing.has(card.id));
+  useEffect(() => {
+    if (!writing) return;
+    dashboard.writing.add(card.id);
+    return () => void dashboard.writing.delete(card.id);
+  }, [writing, card.id, dashboard.writing]);
   const [view, setView] = useState<"write" | "preview">("write");
   const open = editing && writing;
   const label = t("Text");
@@ -49,7 +54,7 @@ export const TextCard = memo(function TextCard({ card, editing, onPlace }: Conte
                 icon: <Pencil aria-hidden />,
                 onSelect: () => setWriting(true),
               },
-              ...editEntries(dashboard, card.id),
+              ...cardEntries(dashboard, card.id),
             ]
           : []
       }
@@ -115,7 +120,7 @@ export const HeadingCard = memo(function HeadingCard({
       editing={editing}
       onPlace={onPlace}
       className="dash-card--heading"
-      menu={editing ? editEntries(dashboard, card.id) : []}
+      menu={editing ? cardEntries(dashboard, card.id) : []}
       headerContent={
         editing ? (
           <input
@@ -164,7 +169,7 @@ export const LinkCard = memo(function LinkCard({ card, editing, onPlace }: Conte
                   icon: <Pencil aria-hidden />,
                   onSelect: () => setChanging(true),
                 },
-                ...editEntries(dashboard, card.id),
+                ...cardEntries(dashboard, card.id),
               ]
             : []
         }

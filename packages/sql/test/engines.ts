@@ -37,14 +37,32 @@ export interface Zones {
   sourceTimeZone: string;
 }
 
-/** Makes the fixture tables in an engine just opened. */
+/**
+ * Closes engines whose tests will not run, and gives why. One of somebody
+ * else's warehouse holds what its close drops.
+ */
+async function givenUp(engines: readonly Engine[], reason: unknown): Promise<unknown> {
+  const closed = await Promise.allSettled(engines.map((engine) => engine.close()));
+  const failed = closed.flatMap((each) => (each.status === "rejected" ? [each.reason] : []));
+  if (failed.length === 0) return reason;
+  return new AggregateError(
+    [reason, ...failed],
+    "An engine for the tests could neither be made ready nor closed.",
+  );
+}
+
+/** Makes the fixture tables in an engine just opened, which is closed where one cannot be made. */
 export async function withFixtures(engine: Engine): Promise<Engine> {
-  for (const table of TABLES) {
-    await engine.create(
-      table.name,
-      columnsOf(table, engine.descriptor),
-      table.rows as SqlParam[][],
-    );
+  try {
+    for (const table of TABLES) {
+      await engine.create(
+        table.name,
+        columnsOf(table, engine.descriptor),
+        table.rows as SqlParam[][],
+      );
+    }
+  } catch (error) {
+    throw await givenUp([engine], error);
   }
   return engine;
 }
@@ -60,15 +78,20 @@ export async function openInstance(instance: EngineInstance): Promise<Engine | L
  * which could not start here. For a test that compares engines with each
  * other; a test of each engine's own answers runs in `forEachEngine`.
  */
-export async function openAll(): Promise<{ engines: Engine[]; lacking: Map<string, string> }> {
-  const instances = DESCRIPTORS.flatMap((descriptor) => descriptor.instances);
-  const opened = await Promise.all(instances.map((instance) => openInstance(instance)));
+export async function openAll(
+  instances = DESCRIPTORS.flatMap((descriptor) => descriptor.instances),
+): Promise<{ engines: Engine[]; lacking: Map<string, string> }> {
+  const opened = await Promise.allSettled(instances.map((instance) => openInstance(instance)));
   const engines: Engine[] = [];
   const lacking = new Map<string, string>();
+  const failed: unknown[] = [];
   opened.forEach((each, index) => {
-    if (isLacking(each)) lacking.set(instances[index]?.name ?? "", each.lacking);
-    else engines.push(each);
+    if (each.status === "rejected") failed.push(each.reason);
+    else if (isLacking(each.value)) lacking.set(instances[index]?.name ?? "", each.value.lacking);
+    else engines.push(each.value);
   });
+  // Nobody is given the others to close.
+  if (failed.length > 0) throw await givenUp(engines, failed[0]);
   return { engines, lacking };
 }
 

@@ -59,14 +59,18 @@ const checked = Object.entries(core)
     path: new RegExp(`^${route.path.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`),
   }));
 
-/** Parse before a gate, interruption or stream can consume the request. */
+/**
+ * Parse before a gate, interruption or stream can consume the request, as
+ * the server's router does: an address that is not text, and text its
+ * database cannot hold, are refused first, whatever the contract says. What
+ * is refused is told in the server's words, each field at the server's path
+ * (`details.issues`).
+ */
 export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
   const url = new URL(String(input), "http://novi.test");
   const method = init?.method ?? "GET";
-  const invalid = () =>
-    Response.json(refuse(400, "invalid-request", "The request is not valid.").body, {
-      status: 400,
-    });
+  const refused = (error: core.NoviError) =>
+    Response.json(error.toBody(), { status: error.status });
   for (const { route, path } of checked) {
     if (route.method !== method) continue;
     const match = path.exec(url.pathname);
@@ -75,19 +79,34 @@ export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
     try {
       if (typeof init?.body === "string") body = JSON.parse(init.body);
     } catch {
-      return invalid();
+      return refused(new core.NoviError("invalid-request", "The body is not valid JSON."));
     }
-    const params = route.params?.safeParse(match.groups);
+    const notText = core.addressProblem(url.pathname, route.query ? url.search : "", route.path);
+    if (notText !== null) return refused(core.invalidRequest({ issues: [notText] }));
+    const segments = Object.fromEntries(
+      Object.entries(match.groups ?? {}).map(([name, text]) => [name, core.decodeAddress(text)]),
+    );
+    const params = route.params?.safeParse(segments);
     const values = Object.fromEntries(
       [...url.searchParams.keys()].map((name) => {
         const all = url.searchParams.getAll(name);
         return [name, all.length === 1 ? all[0] : all];
       }),
     );
+    const sent = [
+      ["params", route.params, segments],
+      ["query", route.query, values],
+      ["body", route.body, body],
+    ] as const;
+    for (const [part, schema, value] of sent) {
+      const problems = schema ? core.textProblems(value, schema) : [];
+      if (problems.length > 0) return refused(core.invalidRequest({ issues: problems }, part));
+    }
     const query = route.query?.safeParse(values);
     const parsed = route.body?.safeParse(body);
-    if (params?.success === false || query?.success === false || parsed?.success === false)
-      return invalid();
+    if (params?.success === false) return refused(core.invalidRequest(params.error, "params"));
+    if (query?.success === false) return refused(core.invalidRequest(query.error, "query"));
+    if (parsed?.success === false) return refused(core.invalidRequest(parsed.error, "body"));
     if (query?.data && typeof query.data === "object") {
       for (const [name, value] of Object.entries(query.data))
         if (typeof value === "string") url.searchParams.set(name, value);

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Collected, Kept } from "@novi/connectors";
 import type { ColumnDecoding } from "@novi/core";
+import type { Executor } from "../db/database.ts";
 import type { ClaimedWrite } from "./claims.ts";
 
 /**
@@ -21,7 +22,8 @@ import type { ClaimedWrite } from "./claims.ts";
  * - the policies as applied, again, so the key says what it covers even
  *   for a statement that would read them some other way;
  * - the report and source time zones and the week start;
- * - how the rows are read: the row and byte limits and each column's decoding.
+ * - how the rows are read: the row and byte limits, each column's decoding,
+ *   and the revision of the driver's own reading (`Driver.readingRevision`).
  *
  * Two people whose effective statements are the same share an entry; two
  * whose attributes differ never do. Authorization always happens before a
@@ -40,6 +42,8 @@ export interface CacheKeyParts {
   datasourceId: string;
   settingsVersion: number;
   metadataGeneration: number;
+  /** How the source's driver reads values (`Driver.readingRevision`). */
+  reading: number;
   /** The language the statement is in (`RunRequest.kind`). */
   kind: string;
   text: string;
@@ -74,12 +78,18 @@ export interface CacheKeyParts {
   purpose?: "combining" | undefined;
 }
 
+// Change when the same statement and inputs would be collected, kept or
+// validated differently for every engine. What one engine's driver reads
+// differently is its own `readingRevision`. A stale answer can survive an
+// upgrade in the shared store.
+const RESULT_SEMANTICS = "4";
+
 /** The key for these parts: a digest, so entries hold no statement text or values as keys. */
 export function cacheKey(parts: CacheKeyParts): string {
   const json = JSON.stringify(parts, (_key, value: unknown) =>
     typeof value === "bigint" ? `${value}n` : value,
   );
-  return createHash("sha256").update(json).digest("hex");
+  return createHash("sha256").update(RESULT_SEMANTICS).update(json).digest("hex");
 }
 
 /** A result as cached: the collected rows, how long the data source took, and when. */
@@ -106,6 +116,8 @@ export interface EntryMeta {
   /** A public page has its own cache lifetime, independent of a source. */
   publicLifetime?: number | undefined;
   datasourceId: string;
+  /** The saved question whose run it is kept for: it goes when that question is deleted for good. */
+  questionId?: string | undefined;
   settingsVersion: number;
   metadataGeneration: number;
   /** Epoch milliseconds: when it expires, for a store in this server's memory. */
@@ -169,6 +181,20 @@ export interface ResultStore {
   handed(id: string, key: string): Promise<StoredEntry | null>;
   /** Removes every entry of a data source. */
   forget(datasourceId: string): Promise<void>;
+  /**
+   * How many results it keeps for these questions and would serve: not
+   * expired at `now` (epoch milliseconds), or by the database's clock where
+   * they are kept in the application database, which is read with `executor`.
+   */
+  keptFor(questionIds: readonly string[], now: number, executor: Executor): Promise<number>;
+  /**
+   * Drops from this server's memory what was kept for these questions, once
+   * they were deleted for good. What the application database keeps goes
+   * with the question itself, and no copy in memory is served without it.
+   * It remembers none of them: a run that kept a result for a question
+   * deleted meanwhile finds that out, and has it dropped the same way.
+   */
+  forgetQuestions(ids: readonly string[]): void;
   /** Ends its background work; waits for what is under way. */
   stop(): Promise<void>;
   /** Bytes it holds in this server's memory, about. */
@@ -179,6 +205,7 @@ interface MemoryEntry {
   entry: StoredEntry;
   result: CachedResult;
   bytes: number;
+  questionId: string | undefined;
 }
 
 /**
@@ -234,7 +261,7 @@ export class MemoryResultStore implements ResultStore {
   keep(
     key: string,
     result: CachedResult,
-    meta: Pick<StoredEntry, "id" | "datasourceId" | "expiresAt">,
+    meta: Pick<StoredEntry, "id" | "datasourceId" | "expiresAt"> & Pick<EntryMeta, "questionId">,
   ): StoredEntry | null {
     const bytes = resultBytes(result) + key.length + 256;
     if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
@@ -249,7 +276,7 @@ export class MemoryResultStore implements ResultStore {
       kind: "cache",
       inMemory: true,
     };
-    this.#entries.set(key, { entry, result, bytes });
+    this.#entries.set(key, { entry, result, bytes, questionId: meta.questionId });
     this.#bytes += bytes;
     for (const [oldest, held] of this.#entries) {
       if (this.#bytes <= this.#maxBytes) break;
@@ -274,6 +301,22 @@ export class MemoryResultStore implements ResultStore {
   async forget(datasourceId: string): Promise<void> {
     for (const [key, held] of this.#entries) {
       if (held.entry.datasourceId === datasourceId) this.delete(key);
+    }
+  }
+
+  async keptFor(questionIds: readonly string[], now: number): Promise<number> {
+    const asked = new Set(questionIds);
+    let kept = 0;
+    for (const { entry, questionId } of this.#entries.values()) {
+      if (questionId !== undefined && asked.has(questionId) && entry.expiresAt > now) kept++;
+    }
+    return kept;
+  }
+
+  forgetQuestions(ids: readonly string[]): void {
+    const gone = new Set(ids);
+    for (const [key, held] of this.#entries) {
+      if (held.questionId !== undefined && gone.has(held.questionId)) this.delete(key);
     }
   }
 

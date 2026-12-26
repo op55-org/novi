@@ -1,4 +1,11 @@
-import { COLUMN_SETTINGS_KEY, type Json, NoviError, type ResultSet, zonedParts } from "@novi/core";
+import {
+  COLUMN_SETTINGS_KEY,
+  columnHint,
+  type Json,
+  NoviError,
+  type ResultSet,
+  zonedParts,
+} from "@novi/core";
 import { ChartError, type MeasureText, type OmissionReport, renderToSVG } from "herceg";
 import { fitSizeKeys } from "./charts/common.ts";
 import { columnNamed } from "./columns.ts";
@@ -14,18 +21,12 @@ import type {
 import { exactRules } from "./exact.ts";
 import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
 import { IssueList } from "./issues.ts";
-import {
-  GONE,
-  noticesOf,
-  noticeTexts,
-  SHARED,
-  savedName,
-  UNFIT,
-  writeSettingIssues,
-} from "./notices.ts";
+import { savedName } from "./names.ts";
+import { GONE, noticesOf, noticeTexts, SHARED, UNFIT, writeSettingIssues } from "./notices.ts";
 import { columnPickers, type SettingsPanel } from "./panel.ts";
+import { ownValue } from "./records.ts";
 import type { VisualizationRegistry } from "./registry.ts";
-import { type ResultStats, resultStats } from "./stats.ts";
+import { type ResultStats, resultStats, statsOf } from "./stats.ts";
 import { chartTable, keyRules } from "./table.ts";
 import { drawingColors } from "./theme.ts";
 import { upgradeSettings } from "./versions.ts";
@@ -65,7 +66,14 @@ export interface Drawn {
   /** Words for the same drawing while it reads past the row limit. */
   readingNotices?: Notice[];
   stats: ResultStats;
+  /** What draws the rows of the answer. */
   drawing: Drawing;
+  /**
+   * What draws them while it reads past the row limit, where that is
+   * another drawing: a pivot whose own rows are shown as a table
+   * (`PivotDrawing.held`).
+   */
+  readingDrawing?: Drawing;
 }
 
 /**
@@ -121,11 +129,14 @@ export function drawWith(
   const eras = new Set<string>();
   for (const column of result.columns) {
     if (column.encoding !== "epoch-ms" || column.unit) continue;
-    const first = stats.columns[column.name]?.min;
+    const first = ownValue(stats.columns, column.name)?.min;
     if (typeof first === "number" && first < 0 && zonedParts(first, result.timeZone).year < 1)
       eras.add(column.name);
   }
-  const words = { empty: say("(empty)"), eras };
+  const fractions = new Set(
+    result.columns.map(({ name }) => name).filter((name) => statsOf(stats, name).fractions),
+  );
+  const words = { empty: say("(empty)"), eras, fractions };
   const own = fieldRules(result.columns, columnSettingsOf(resolved.settings), words);
   // Numbers carried as digits are written as their digits, and texts held as other keys as themselves.
   const rules = [...own, ...exactRules(result, own, context.locale), ...keyRules(result, own)];
@@ -137,18 +148,30 @@ export function drawWith(
     settings: resolved.settings,
     context,
   };
-  let drawing = fitSizeKeys(implementation.build(input), input);
+  const built = fitSizeKeys(implementation.build(input), input);
   const losses = new IssueList(input);
   // What the result says of a whole column, whatever draws it: its values
-  // rounded on the way, or missing for being infinite or not a number.
+  // rounded on the way, or missing for being infinite, not a number, or not
+  // readable as the column's type.
   for (const column of result.columns) {
-    if (column.lossy) losses.add("lossy", column.name, result.rowCount);
+    if (column.unread) losses.add("unread", column.name, result.rowCount);
+    else if (column.lossy) losses.add("lossy", column.name, result.rowCount);
     if (column.nonFinite) losses.add("not-finite", column.name, result.rowCount);
   }
-  if (losses.issues.length)
-    drawing = { ...drawing, issues: [...(drawing.issues ?? []), ...losses.issues] };
-  const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
-  const notices = noticesOf(drawing, changed, result, say);
+  const withLosses = (drawing: Drawing): Drawing =>
+    losses.issues.length
+      ? { ...drawing, issues: [...(drawing.issues ?? []), ...losses.issues] }
+      : drawing;
+  const drawing = withLosses(built);
+  const held = built.kind === "pivot" && built.held ? withLosses(built.held) : undefined;
+  const found = drawing.kind === "chart" ? (drawing.settingIssues ?? []) : [];
+  const { panel } = implementation;
+  const issues = [
+    ...resolved.issues,
+    ...writeSettingIssues(found, { panel, columns: result.columns, stored: settings, say }),
+  ];
+  const changed = issues.filter((issue) => issue.reason !== "dropped");
+  const notices = noticesOf(held ?? drawing, changed, result, say);
   const reading = "reading" in drawing ? drawing.reading : undefined;
   const readingNotices =
     reading && drawing.truncated
@@ -163,8 +186,8 @@ export function drawWith(
           say,
         )
       : undefined;
-  let drawn = drawing;
-  if (drawing.kind === "grid" || drawing.kind === "pivot") {
+  const sourced = (drawing: Drawing): Drawing => {
+    if (drawing.kind !== "grid" && drawing.kind !== "pivot") return drawing;
     const sourceFields = fieldRules(result.columns, columnSettingsOf(resolved.settings), {
       ...words,
       raw: true,
@@ -175,37 +198,43 @@ export function drawWith(
       ...keyRules(result, sourceFields, true),
       ...drawing.fields.slice(rules.length),
     ];
-    drawn =
-      drawing.kind === "grid"
-        ? { ...drawing, fields, sourceFields }
-        : {
-            ...drawing,
-            fields,
-            ...(reading
-              ? { sourceFields: [...sourceFields, ...drawing.fields.slice(rules.length)] }
-              : {}),
-          };
-  }
+    return drawing.kind === "grid"
+      ? { ...drawing, fields, sourceFields }
+      : {
+          ...drawing,
+          fields,
+          ...(reading
+            ? { sourceFields: [...sourceFields, ...drawing.fields.slice(rules.length)] }
+            : {}),
+        };
+  };
   return {
     type,
     settings: resolved.settings,
-    issues: resolved.issues,
+    issues,
     changed,
     notices,
     ...(readingNotices ? { readingNotices } : {}),
     stats,
-    drawing: described(drawn, notices),
+    drawing: described(sourced(held ?? drawing), notices),
+    ...(held && reading ? { readingDrawing: sourced(drawing) } : {}),
   };
 }
 
 /**
- * A drawing whose own description ends with what it says of itself: a
- * chart's is its text alternative, and its exports'.
+ * A drawing whose own description says the amounts its marks' sentences
+ * are only near, and ends with what it says of itself: a chart's is its
+ * text alternative, and its exports'.
  */
 function described(drawing: Drawing, notices: readonly Notice[]): Drawing {
-  if (drawing.kind !== "chart" || notices.length === 0) return drawing;
+  if (drawing.kind !== "chart") return drawing;
+  if (notices.length === 0 && drawing.said === undefined) return drawing;
   const own = drawing.options.description;
-  const description = [typeof own === "string" ? own.trim() : "", ...noticeTexts(notices)]
+  const description = [
+    typeof own === "string" ? own.trim() : "",
+    drawing.said ?? "",
+    ...noticeTexts(notices),
+  ]
     .filter((text) => text !== "")
     .join(" ");
   return { ...drawing, options: { ...drawing.options, description } };
@@ -313,7 +342,7 @@ function staleOf(
     if (picker === undefined || issue.column === undefined) return [];
     if (issue.reason !== "gone" && issue.reason !== "unfit") return [];
     const column = columnNamed(result.columns, issue.column);
-    const saved = savedName({ stored }, issue.column, picker);
+    const saved = savedName({ stored, panel }, issue.column, picker);
     const other = issue.heldBy === undefined ? undefined : pickers.get(issue.heldBy);
     return [
       {
@@ -335,11 +364,18 @@ function staleMessage(stale: readonly StaleSetting[], context: VizContext): stri
   return stale
     .map((entry) =>
       entry.reason === "gone"
-        ? say(GONE, { setting: say(entry.label), column: entry.savedName ?? entry.column })
+        ? say(GONE, {
+            setting: say(entry.label),
+            column: entry.savedName ?? columnHint(entry.column) ?? say("Missing column"),
+          })
         : say(entry.otherLabel === undefined ? UNFIT : SHARED, {
             setting: say(entry.label),
             ...(entry.otherLabel !== undefined ? { other: say(entry.otherLabel) } : {}),
-            column: entry.savedName ?? entry.columnLabel ?? entry.column,
+            column:
+              entry.savedName ??
+              entry.columnLabel ??
+              columnHint(entry.column) ??
+              say("Missing column"),
           }),
     )
     .join(" ");

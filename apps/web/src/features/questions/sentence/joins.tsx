@@ -1,4 +1,10 @@
-import { type Join, type JoinSource, lit, type StructuredQuery } from "@novi/core";
+import {
+  type Join,
+  type JoinSource,
+  lit,
+  type SourceQuestion,
+  type StructuredQuery,
+} from "@novi/core";
 import {
   addJoin,
   type EditContext,
@@ -26,11 +32,12 @@ import {
   IconButton,
   RadioGroup,
 } from "../../../ui/index.ts";
-import type { DataListSource } from "../DataList.tsx";
+import { DataList, type DataListSource, type DataOption } from "../DataList.tsx";
 import { useDatasources } from "../metadata.ts";
+import { sourceFailure, useReadQuestion } from "../sources.ts";
 import { buildsQuestions } from "../start.ts";
-import { ChooseData, type EditorProps, Problems, StepHeader } from "./editors.tsx";
-import { applied, ColumnIcon, columnId, Refusal, useSentenceEnvironment } from "./environment.tsx";
+import { ColumnsUnknown, type EditorProps, Problems, StepHeader } from "./editors.tsx";
+import { ColumnIcon, columnId, useSentenceEnvironment } from "./environment.tsx";
 
 /**
  * Data from another table: a table or a saved question of the question's
@@ -64,6 +71,7 @@ const complete = (pairs: readonly PendingPair[], sides: JoinSides): JoinPair[] |
 /** Where the join editor is. */
 type Step =
   | { kind: "data" }
+  | { kind: "columns-unknown"; question: SourceQuestion }
   | { kind: "pair"; source: JoinSource; context: EditContext }
   /** Added through a key: the new join, by its alias, as it is now edited. */
   | { kind: "added"; alias: string };
@@ -84,7 +92,12 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
     ],
     [datasources.data, ownId, ownName],
   );
+  const readQuestion = useReadQuestion();
+  const attempts = useAttempts();
   const [step, setStep] = useState<Step>({ kind: "data" });
+  const [problem, setProblem] = useState<string | undefined>();
+  // The choice being opened: its tables are read before anything is added.
+  const [working, setWorking] = useState<DataOption | undefined>();
 
   if (at) return <ChangeJoin stage={stage} index={at.index} />;
   if (step.kind === "added") {
@@ -100,6 +113,9 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
       </>
     );
   }
+  if (step.kind === "columns-unknown") {
+    return <ColumnsUnknown question={step.question} onBack={() => setStep({ kind: "data" })} />;
+  }
   if (step.kind === "pair") {
     return (
       <PairNewJoin
@@ -112,37 +128,75 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
     );
   }
 
-  return (
-    <ChooseData
-      sources={sources}
-      open={async (chosen, datasourceId, signal) => {
+  const choose = async (option: DataOption) => {
+    if (option.kind === "question" && !option.question.columnsKnown) {
+      setStep({ kind: "columns-unknown", question: option.question });
+      return;
+    }
+    const attempt = attempts.start();
+    setProblem(undefined);
+    setWorking(option);
+    const name = option.kind === "table" ? option.table.name : option.question.name;
+    try {
+      let source: JoinSource;
+      if (option.kind === "question") {
+        await readQuestion(option.question.id);
+        source = { type: "question", questionId: option.question.id };
+      } else {
+        const table = {
+          type: "table" as const,
+          schema: option.table.schema,
+          table: option.table.name,
+        };
         // A table names its data source only where it is not the question's.
-        const source: JoinSource =
-          chosen.type === "table" && datasourceId !== ownId ? { ...chosen, datasourceId } : chosen;
-        // Whether a key links the data is known once the question that joins it is read.
-        const probe = addJoin(
-          env.query,
-          stage,
-          { source, strategy: "left", on: () => lit(true) },
-          env.context,
-        );
-        const context = await env.prepare(probe.query, signal);
-        if (signal.aborted) return undefined;
-        if (!joinCondition(env.query, stage, source, context)) {
-          return () => setStep({ kind: "pair", source, context });
-        }
-        // Through a foreign key, the pair is the key's: it is added at once, keeping every row.
+        source =
+          option.datasourceId === ownId ? table : { ...table, datasourceId: option.datasourceId };
+      }
+      if (!attempt.current()) return;
+      // Whether a key links the data is known once the question that joins it is read.
+      const probe = addJoin(
+        env.query,
+        stage,
+        { source, strategy: "left", on: () => lit(true) },
+        env.context,
+      );
+      const context = await env.prepare(probe.query, attempt.signal);
+      if (!attempt.current()) return;
+      // Through a foreign key, the pair is the key's: it is added at once, keeping every row.
+      if (joinCondition(env.query, stage, source, context)) {
         const result = await env.apply(
           (query, given) => addJoin(query, stage, { source, strategy: "left" }, given),
-          signal,
+          attempt.signal,
         );
-        if (result === undefined || result.refused !== undefined) return result?.refused;
-        const alias = result.name;
-        return () => {
-          if (alias) setStep({ kind: "added", alias });
-        };
-      }}
-    />
+        if (!attempt.current() || result === undefined) return;
+        setWorking(undefined);
+        if (result.refused !== undefined) setProblem(result.refused);
+        else if (result.name) setStep({ kind: "added", alias: result.name });
+        return;
+      }
+      setWorking(undefined);
+      setStep({ kind: "pair", source, context });
+    } catch (error) {
+      if (!attempt.current()) return;
+      setWorking(undefined);
+      setProblem(sourceFailure(error, name));
+    }
+  };
+
+  return (
+    <>
+      <DataList
+        sources={sources}
+        working={working}
+        emptyText={t("No table or saved question matches.")}
+        onChoose={(option) => void choose(option)}
+      />
+      {problem ? (
+        <p className="question-filter__error" role="alert">
+          {problem}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -375,7 +429,11 @@ function PairNewJoin({
         onChange={setStrategy}
       />
       <Problems diagnostics={said} />
-      <Refusal>{problem}</Refusal>
+      {problem ? (
+        <p className="question-filter__error" role="alert">
+          {problem}
+        </p>
+      ) : null}
       <div className="question-filter__actions">
         <Button type="submit" variant="primary" size="compact" loading={adding}>
           {t("Add {table}", { table: sides.joined })}
@@ -415,9 +473,15 @@ function ChangeJoin({ stage, index }: { stage: number; index: number }) {
   const replace = (change: Partial<Join>) => {
     const current = partAt(env.query, ref) as Join | undefined;
     if (!current) return;
-    setProblem(
-      applied(env, (query) => replacePart(query, ref, { ...current, ...change }, env.context)),
-    );
+    const edit = (query: typeof env.query) =>
+      replacePart(query, ref, { ...current, ...change }, env.context);
+    const result = edit(env.query);
+    if (result.refused !== undefined) {
+      setProblem(result.refused);
+      return;
+    }
+    setProblem(undefined);
+    env.apply(edit);
   };
   const readable = joinPairs(join.on, join.alias) !== undefined;
   let body: ReactNode;
@@ -453,7 +517,11 @@ function ChangeJoin({ stage, index }: { stage: number; index: number }) {
         joined={joined}
         onChange={(strategy) => replace({ strategy })}
       />
-      <Refusal>{problem}</Refusal>
+      {problem ? (
+        <p className="question-filter__error" role="alert">
+          {problem}
+        </p>
+      ) : null}
     </div>
   );
 }

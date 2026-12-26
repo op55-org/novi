@@ -11,12 +11,13 @@ import {
 } from "herceg";
 import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/model";
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
-import { type PivotValue, pivotRows, type RowPivot } from "herceg/pivot";
-import type { CellClick, PivotCellClick, RowClick } from "./click.ts";
-import type { VizColumn } from "./columns.ts";
+import { PIVOT_LIMITS, type PivotValue, pivotRows, type RowPivot } from "herceg/pivot";
+import { type CellClick, type PivotCellClick, type RowClick, rowsHolding } from "./click.ts";
+import { columnNamed, type VizColumn } from "./columns.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
 import { ExactGroups, ExactPivot, ExactTotals, GridSums } from "./grid-sums.ts";
+import { recordByName } from "./records.ts";
 import type { HercegTable } from "./table.ts";
 import { STATIC_FONT } from "./theme.ts";
 
@@ -186,6 +187,26 @@ export function gridModelOptions(
 }
 
 /**
+ * Whether a pivot of `table`'s rows makes more columns than Herceg's takes
+ * (`PIVOT_LIMITS`): one for each value across, the missing one too, and
+ * for a totals column, times its measures. Herceg refuses to make such a
+ * pivot. `table` is either table of the result: both keep its values apart.
+ */
+export function pivotTooWide(
+  drawing: Pick<PivotDrawing, "pivot" | "measures" | "totals">,
+  table: HercegTable,
+): boolean {
+  const most =
+    Math.floor(PIVOT_LIMITS.generatedColumns / drawing.measures.length) - (drawing.totals ? 1 : 0);
+  if (table.length <= most) return false;
+  const across = new Set<number | string | null>();
+  for (let row = 0; row < table.length && across.size <= most; row++) {
+    across.add(table.value(drawing.pivot, row));
+  }
+  return across.size > most;
+}
+
+/**
  * The options of a Herceg pivot grid model for a pivot drawing. A cell of
  * a measure that adds up is the sum of its rows' values, and totals add
  * the cells up; a cell of one kept apart (`PivotDrawing.apart`) is the one
@@ -193,14 +214,15 @@ export function gridModelOptions(
  * measure's display: its value, its missing text, or the drawing's words
  * for several. A missing key of either grouping is a row or column of its
  * own, written as the rules write the empty group. `table` is
- * `toHercegTable(result)`.
+ * `toHercegTable(result)`. Throws where the rows make more columns than
+ * the grid takes, which `PivotDrawing.held` is drawn for.
  */
 export function pivotModelOptions(
   drawing: PivotDrawing,
   table: HercegTable,
 ): PivotGridModelOptions {
   const view = rowView(table);
-  const aggregates: Record<string, { title: string; width?: number }> = {};
+  const aggregates = recordByName<{ title: string; width?: number }>();
   const apart = new Set((drawing.apart ?? []).map((entry) => entry.column));
   const sums = new GridSums(
     drawing,
@@ -299,7 +321,9 @@ export function pivotCellClick(
 /**
  * A click on a group's row of a table drawing's grid, as a `RowClick` of
  * its groupings' values as the result holds them (a number carried as
- * digits as its digits). Undefined for a row that is not a group's.
+ * digits as its digits), and which of its totals was clicked: a total of
+ * the result's rows holding them, which are every one there is unless the
+ * result was cut short. Undefined for a row that is not a group's.
  */
 export function gridGroupClick(
   model: {
@@ -308,16 +332,18 @@ export function gridGroupClick(
     row(rowIndex: number): { kind: "row" } | { kind: "group"; key: GroupKey };
   },
   at: GridCellAt,
-  result: Pick<ResultSet, "columns" | "data" | "rowCount">,
+  result: Pick<ResultSet, "columns" | "data" | "rowCount" | "truncated">,
 ): RowClick | undefined {
   if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
   const row = model.row(at.rowIndex);
   if (row.kind !== "group") return undefined;
   const by = model.groups?.by ?? [];
-  const values: Record<string, string | number | null> = {};
+  const values = recordByName<string | number | null>();
+  const keys: [column: string, key: string | number | null][] = [];
   for (const [level, value] of row.key.entries()) {
     const name = by[level];
     if (name === undefined) continue;
+    keys.push([name, value]);
     const index = result.columns.findIndex((column) => column.name === name);
     const column = result.columns[index];
     // Herceg groups an exact number by the double standing for its digits.
@@ -326,5 +352,13 @@ export function gridGroupClick(
         ? (exactColumn(result.data[index], result.rowCount).digits.get(value) ?? value)
         : value;
   }
-  return { kind: "row", values };
+  const total = columnNamed(result.columns, at.column)?.kind === "aggregation";
+  if (!total) return { kind: "row", values };
+  return {
+    kind: "row",
+    values,
+    column: at.column,
+    ...(result.truncated ? {} : { every: true as const }),
+    rows: rowsHolding(result, keys),
+  };
 }

@@ -1,5 +1,7 @@
 import type {
   MetadataProvider,
+  NoviError,
+  Query,
   QueryColumn,
   RelationInfo,
   StructuredQuery,
@@ -7,11 +9,12 @@ import type {
 } from "@novi/core";
 import { toRelationInfo } from "@novi/core";
 import { type ResolvedQuery, type ResolveOptions, resolve } from "@novi/query";
-import { and, asc, eq, isNull, or, type SQL } from "drizzle-orm";
+import { and, asc, eq, isNull, or } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { describeField } from "../datasources/field.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
+import { readEachRow } from "../db/each-row.ts";
 import { fields, tables } from "../db/schema.ts";
 
 /**
@@ -50,27 +53,12 @@ function relationOf(
     rowEstimate: row.rowEstimate,
     partitionKey: row.partitionKey,
     sortKey: row.sortKey,
+    mainTime: row.mainTime,
     fields: fieldRows
       .filter((field) => field.tableId === row.id)
       .map(describeField)
       .map((field) => (withoutProfiles ? { ...field, fingerprint: null } : field)),
   });
-}
-
-/** A data source's active tables that `which` holds for, and their active fields in order. */
-async function activeTables(db: Executor, datasourceId: string, which: SQL | undefined) {
-  const rows = await db
-    .select()
-    .from(tables)
-    .where(and(eq(tables.datasourceId, datasourceId), eq(tables.active, true), which));
-  if (rows.length === 0) return { rows, fieldRows: [] };
-  const ids = rows.map((row) => row.id);
-  const fieldRows = await db
-    .select()
-    .from(fields)
-    .where(and(inIds(fields.tableId, ids), eq(fields.active, true)))
-    .orderBy(asc(fields.position));
-  return { rows, fieldRows };
 }
 
 /**
@@ -86,7 +74,30 @@ export async function loadRelations(
   const found = new Map<string, { displayName: string; relation: RelationInfo }>();
   for (let start = 0; start < tableIds.length; start += LOOKUP_CHUNK) {
     const chunk = tableIds.slice(start, start + LOOKUP_CHUNK);
-    const { rows, fieldRows } = await activeTables(db, datasourceId, inIds(tables.id, chunk));
+    const rows = await db
+      .select()
+      .from(tables)
+      .where(
+        and(
+          eq(tables.datasourceId, datasourceId),
+          eq(tables.active, true),
+          inIds(tables.id, chunk),
+        ),
+      );
+    if (rows.length === 0) continue;
+    const fieldRows = await db
+      .select()
+      .from(fields)
+      .where(
+        and(
+          inIds(
+            fields.tableId,
+            rows.map((row) => row.id),
+          ),
+          eq(fields.active, true),
+        ),
+      )
+      .orderBy(asc(fields.position));
     for (const row of rows) {
       found.set(row.id, {
         displayName: row.displayName,
@@ -104,7 +115,7 @@ export interface TableRef {
 }
 
 /** The key of a table among a source's: its schema and name, exactly. */
-const tableKey = (ref: TableRef): string => JSON.stringify([ref.schema, ref.table]);
+export const tableKey = (ref: TableRef): string => JSON.stringify([ref.schema, ref.table]);
 
 /** A table a query reads, with its data source. */
 export interface SourceTableRef extends TableRef {
@@ -137,6 +148,8 @@ export interface QuestionColumns {
   datasourceId?: string | undefined;
   /** Whether it reads more than one data source. */
   combined?: boolean | undefined;
+  /** What it asks (`QuestionInfo.query`). */
+  query?: Query | undefined;
 }
 
 /**
@@ -166,6 +179,10 @@ export class SourceMetadata {
   readonly #checker: AccessChecker;
   /** By key; null when looked up and not found among the source's active tables. */
   readonly #loaded = new Map<string, LoadedTable | null>();
+  /** By key, why this version cannot read a table's documents or one of its fields'. */
+  readonly #refused = new Map<string, NoviError>();
+  /** Loads on their way, by the key of each table they bring. */
+  readonly #loading = new Map<string, Promise<void>>();
 
   readonly #project: (id: string, relation: RelationInfo) => RelationInfo;
 
@@ -198,29 +215,91 @@ export class SourceMetadata {
       );
   }
 
-  /** Loads the active tables among `refs` that were not looked up before, with their fields. */
+  /**
+   * Loads the active tables among `refs` that were not looked up before,
+   * with their fields. Refuses when one of them has a document this version
+   * cannot read.
+   */
   async load(refs: readonly TableRef[]): Promise<void> {
-    const wanted = new Map<string, TableRef>();
+    await this.prepare(refs);
+    for (const ref of refs) {
+      const refused = this.#refused.get(tableKey(ref));
+      if (refused) throw refused;
+    }
+  }
+
+  /**
+   * Reads together tables that several things about to be decided name, as
+   * `load` would for each. A table that cannot be read is no failure here:
+   * it refuses what asks for it, and nothing beside it. One that another
+   * caller is reading is waited for, not read again; a read that fails
+   * fails for all who wait, and what it was to bring is read again when
+   * next asked for.
+   */
+  async prepare(refs: readonly TableRef[]): Promise<void> {
+    const missing = new Map<string, TableRef>();
+    const waits = new Set<Promise<void>>();
     for (const ref of refs) {
       const key = tableKey(ref);
-      if (!this.#loaded.has(key)) wanted.set(key, ref);
+      if (this.#loaded.has(key) || this.#refused.has(key)) continue;
+      const loading = this.#loading.get(key);
+      if (loading) waits.add(loading);
+      else missing.set(key, ref);
     }
-    const missing = [...wanted.values()];
+    if (missing.size > 0) {
+      const loading = this.#read([...missing.values()]).finally(() => {
+        for (const key of missing.keys()) this.#loading.delete(key);
+      });
+      for (const key of missing.keys()) this.#loading.set(key, loading);
+      waits.add(loading);
+    }
+    await Promise.all(waits);
+  }
+
+  /** Reads tables not looked up yet, each named once, a chunk at a time. */
+  async #read(missing: readonly TableRef[]): Promise<void> {
     for (let start = 0; start < missing.length; start += LOOKUP_CHUNK) {
       const chunk = missing.slice(start, start + LOOKUP_CHUNK);
-      const { rows, fieldRows } = await activeTables(
+      const found = await readEachRow(
         this.#db,
-        this.datasourceId,
-        or(
-          ...chunk.map((ref) =>
-            and(
-              ref.schema === null ? isNull(tables.schema) : eq(tables.schema, ref.schema),
-              eq(tables.name, ref.table),
+        tables,
+        and(
+          eq(tables.datasourceId, this.datasourceId),
+          eq(tables.active, true),
+          or(
+            ...chunk.map((ref) =>
+              and(
+                ref.schema === null ? isNull(tables.schema) : eq(tables.schema, ref.schema),
+                eq(tables.name, ref.table),
+              ),
             ),
           ),
         ),
       );
-      for (const row of rows) {
+      const foundFields =
+        found.length === 0
+          ? []
+          : await readEachRow(
+              this.#db,
+              fields,
+              and(
+                inIds(
+                  fields.tableId,
+                  found.flatMap(({ known }) => known.id ?? []),
+                ),
+                eq(fields.active, true),
+              ),
+              [asc(fields.position)],
+            );
+      const fieldRows = foundFields.flatMap(({ row }) => row ?? []);
+      for (const { row, known, error } of found) {
+        const refused =
+          error ?? foundFields.find((f) => f.error && f.known.tableId === known.id)?.error;
+        if (refused || !row) {
+          const { schema = null, name = "" } = known;
+          if (refused) this.#refused.set(tableKey({ schema, table: name }), refused);
+          continue;
+        }
         const access = await this.#checker.tableAccess(this.datasourceId, {
           tableId: row.id,
           schema: row.schema,
@@ -241,7 +320,7 @@ export class SourceMetadata {
       }
       for (const ref of chunk) {
         const key = tableKey(ref);
-        if (!this.#loaded.has(key)) this.#loaded.set(key, null);
+        if (!this.#loaded.has(key) && !this.#refused.has(key)) this.#loaded.set(key, null);
       }
     }
   }

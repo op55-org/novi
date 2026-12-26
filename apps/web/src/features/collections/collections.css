@@ -77,6 +77,71 @@
   margin-bottom: var(--space-5);
 }
 
+/* What can be done with something in the trash, at the end of its row. */
+.app-trash-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.app-trash-name {
+  font-weight: 400;
+}
+
+/* When it was put there has a column of its own. */
+.app-trash-when {
+  display: none;
+}
+
+/* On a phone it is under the name, and a long name wraps, so both actions are always in sight. */
+@media (max-width: 639px) {
+  .app-trash-when {
+    display: block;
+    padding-bottom: 6px;
+  }
+
+  .app-trash-name {
+    align-items: flex-start;
+    padding-top: 6px;
+  }
+
+  /* Level with the first line of the name. */
+  .app-trash-name > svg {
+    margin-top: 2px;
+  }
+
+  .app-trash-name > span {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .app-trash-actions .app-item-meta {
+    min-width: 14ch;
+    white-space: normal;
+  }
+}
+
+/* What goes with something deleted for good: a line for each kind of thing. */
+.app-deletion {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.app-deletion__label {
+  font-weight: 650;
+}
+
+.app-deletion__lines {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+/* Each thing that stands in the way of a deletion is a line of its own. */
+.app-deletion__held {
+  display: block;
+}
+
 /* A collection picker with Retry beside it when the collections could not be loaded. */
 .app-picker {
   display: flex;
@@ -123,7 +188,10 @@
   background: var(--stone-2);
 }
 
-/* Who can open what is in a collection, beside its name: quiet, never in the way of the name. */
+/*
+ * Who can open what is in a collection, beside its name: quiet, never in the way of the name.
+ * Cut where it is long, and whole on hover and to a screen reader.
+ */
 .app-audience {
   flex: none;
   max-width: 50%;
@@ -135,6 +203,12 @@
   font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The sidebar is narrow, and a row's own gap parts the two: "You and admins" shows whole. */
+.app-nav__item > .app-audience {
+  max-width: 55%;
+  padding-left: 0;
 }
 
 .app-picker__value {

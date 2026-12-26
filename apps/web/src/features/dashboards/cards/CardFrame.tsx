@@ -32,7 +32,7 @@ export interface CardFrameProps {
 }
 
 /** What a card's menu ends with while editing. */
-export function editEntries(
+export function cardEntries(
   { dispatch, actions, phone }: Pick<DashboardEnvironment, "dispatch" | "actions" | "phone">,
   id: string,
 ): MenuEntry[] {

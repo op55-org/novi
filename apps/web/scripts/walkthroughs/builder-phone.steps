@@ -7,6 +7,7 @@
 /question/new
   click=role=option[name="Orders"]
   expect=css=.viz-grid
+  expect-none=css=.question-sentence__prompt
   wait=300
   shot=01-orders
   click=role=button[name="Add to the question"]
@@ -54,6 +55,7 @@
   expect=role=button[name="Show all"]
   expect=css=.viz-chart
   wait=600
+  targets=44::.question-result__bar
   shot=05-folded
   click=role=button[name="Show all"]
   expect=role=button[name="Show less"]

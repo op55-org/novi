@@ -95,12 +95,11 @@
   wait=300
   shot=10d-sql-saved
 
-# A new dashboard an agent drafted: the person makes it, named as the draft
-# says, and its editor opens with the draft's cards, unsaved.
+# A dashboard opens with the draft's name and cards. Save makes it whole.
 /drafts/${AGENTS_DRAFT_DASHBOARD}
   expect=role=dialog[name="New dashboard"]
   shot=11-new-dashboard
-  click=role=dialog >> role=button[name="Create dashboard"]
+  click=role=dialog >> role=button[name="Open editor"]
   expect=role=button[name="Discard"]
   expect=text=By status
   wait=1200

@@ -3,9 +3,9 @@ import type { StructuredQuery } from "@novi/core";
 import type { Drill } from "@novi/query";
 import { ChevronRight, Filter, RotateCw, Rows3, Split, ZoomIn } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { t } from "../../i18n/index.ts";
-import { useFloatingContainer, useItemsLoading } from "../../ui/index.ts";
+import { useEscape, useFloatingContainer, useItemsLoading } from "../../ui/index.ts";
 import type { ScreenRect } from "../visualization/index.ts";
 
 /**
@@ -63,6 +63,95 @@ const ICONS: Record<Drill["kind"], ReactNode> = {
 };
 
 /**
+ * The finger lifted last, by its touch's identifier, until the browser has
+ * ended its touch. A chart hears a tap as the finger lifts (`pointerup`),
+ * and a pointer's event does not say which touch it is: each finger is told
+ * by where it lands, which both its events say.
+ */
+function useLiftedTouch() {
+  const lifted = useRef<number | null>(null);
+  useEffect(() => {
+    const listening = new AbortController();
+    const heard = { capture: true, passive: true, signal: listening.signal };
+    const landed = new Map<number, { x: number; y: number; touch: number | null }>();
+    document.addEventListener(
+      "pointerdown",
+      ({ pointerType, pointerId, clientX: x, clientY: y }) => {
+        if (pointerType === "touch") landed.set(pointerId, { x, y, touch: null });
+      },
+      heard,
+    );
+    document.addEventListener(
+      "touchstart",
+      ({ changedTouches }) => {
+        for (const { identifier, clientX, clientY } of changedTouches) {
+          const from = ({ x, y }: { x: number; y: number }) => Math.hypot(x - clientX, y - clientY);
+          const [finger] = [...landed.values()]
+            .filter(({ touch }) => touch === null)
+            .sort((a, b) => from(a) - from(b));
+          if (finger) finger.touch = identifier;
+        }
+      },
+      heard,
+    );
+    document.addEventListener(
+      "pointerup",
+      ({ pointerId }) => {
+        const finger = landed.get(pointerId);
+        landed.delete(pointerId);
+        if (finger) lifted.current = finger.touch;
+      },
+      heard,
+    );
+    // A finger the page scrolls under is cancelled, and never lifted.
+    document.addEventListener("pointercancel", ({ pointerId }) => landed.delete(pointerId), heard);
+    for (const over of ["touchend", "touchcancel"] as const) {
+      document.addEventListener(
+        over,
+        (event) => {
+          if (isOf(event, lifted.current)) lifted.current = null;
+        },
+        heard,
+      );
+    }
+    return () => listening.abort();
+  }, []);
+  return lifted;
+}
+
+/** Whether a touch is among those an event is about. */
+const isOf = ({ changedTouches }: TouchEvent, touch: number | null) =>
+  [...changedTouches].some(({ identifier }) => identifier === touch);
+
+/**
+ * Ends the tap that opened the menu where it is. The browser is not done
+ * with a tap when the chart hears it: a mouse press and a click follow at
+ * the same place. The press puts the focus on the chart, which closes a
+ * menu, and the click would choose an entry opened under the finger.
+ * Preventing the touch's end keeps both from being sent: the end of that
+ * touch and no other, so a finger resting elsewhere still presses what it
+ * is on, and none where the keyboard, a mouse, or a pen opened the menu.
+ */
+function useTapEnded(anchor: ScreenRect | null) {
+  const lifted = useLiftedTouch();
+  useLayoutEffect(() => {
+    const opener = anchor === null ? null : lifted.current;
+    if (opener === null) return;
+    const ended = new AbortController();
+    const end = (event: TouchEvent) => {
+      if (!isOf(event, opener)) return;
+      if (event.cancelable) event.preventDefault();
+      ended.abort();
+    };
+    // Not passive: a passive listener cannot prevent anything.
+    const heard = { capture: true, passive: false, signal: ended.signal };
+    document.addEventListener("touchend", end, heard);
+    document.addEventListener("touchcancel", end, heard);
+    return () => ended.abort();
+  }, [anchor, lifted]);
+}
+
+/**
  * The menu a click on a result opens, at the place clicked: the page's own
  * actions, then filter by the value, see the rows, zoom in, split by
  * another column. Escape closes it and gives the focus back to what had it
@@ -85,11 +174,16 @@ export function DrillMenu({
   const container = useFloatingContainer();
   const content = useRef<HTMLDivElement>(null);
   const escaped = useRef(false);
+  const menu = useEscape(() => {
+    escaped.current = true;
+    onClose();
+  }, content);
   // The page clears what it passed as the menu closes, before the menu is asked where the focus
   // goes: the last one given stands until then.
   const giveBack = useRef(returnTo);
   if (returnTo !== null) giveBack.current = returnTo;
   useItemsLoading(content, waiting);
+  useTapEnded(open ? anchor : null);
   return (
     <DropdownMenu.Root
       open={open}
@@ -117,7 +211,7 @@ export function DrillMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal container={container}>
         <DropdownMenu.Content
-          ref={content}
+          ref={menu}
           className="ui-floating drill-menu"
           align="start"
           sideOffset={4}

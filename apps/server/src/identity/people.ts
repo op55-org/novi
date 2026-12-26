@@ -54,7 +54,11 @@ import type { Subject } from "./subject.ts";
  * and make one-time links. Routes reach these only as administrators.
  */
 
-async function describeUsers(executor: Executor, ids: readonly string[]): Promise<UserDetail[]> {
+async function describeUsers(
+  services: Pick<Services, "signIn" | "config">,
+  executor: Executor,
+  ids: readonly string[],
+): Promise<UserDetail[]> {
   const rows = await executor
     .select({
       id: users.id,
@@ -104,7 +108,7 @@ async function describeUsers(executor: Executor, ids: readonly string[]): Promis
     .innerJoin(signInProviders, eq(signInProviders.id, providedAttributes.providerId))
     .where(inIds(providedAttributes.userId, userIds));
   // Counted without the administrators' lock: deactivating counts again under it.
-  const admins = await administratorsWhoCanSignIn(executor, null);
+  const admins = await administratorsWhoCanSignIn(services, executor, null);
   return rows.map((row) => {
     const own = groupRows.filter((group) => group.userId === row.id);
     const isAdmin = own.some((group) => group.id === ADMIN_GROUP_ID);
@@ -153,7 +157,7 @@ async function describeUsers(executor: Executor, ids: readonly string[]): Promis
 
 /** People by name, a part at a time; with `q`, those whose name, email, or group holds it. */
 export async function listUsers(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "signIn" | "config">,
   reader: Subject,
   input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
 ): Promise<{ users: UserDetail[]; nextCursor: string | null; total: number }> {
@@ -185,7 +189,9 @@ export async function listUsers(
   );
   const part = read.slice(0, limit);
   const ids = part.map((entry) => entry.row.id);
-  const described = new Map((await describeUsers(services.db, ids)).map((user) => [user.id, user]));
+  const described = new Map(
+    (await describeUsers(services, services.db, ids)).map((user) => [user.id, user]),
+  );
   const [counted] = await services.db
     .select({ total: sql<number>`count(*)`.mapWith(Number) })
     .from(users)
@@ -206,8 +212,12 @@ export async function attributeNames(services: Pick<Services, "db">): Promise<st
   return rows.map((row) => row.name).sort();
 }
 
-export async function getUser(executor: Executor, id: string): Promise<UserDetail> {
-  const [user] = await describeUsers(executor, [id]);
+export async function getUser(
+  services: Services,
+  executor: Executor,
+  id: string,
+): Promise<UserDetail> {
+  const [user] = await describeUsers(services, executor, [id]);
   if (!user) throw new NoviError("not-found", "There is no such person.");
   return user;
 }
@@ -261,7 +271,10 @@ export async function inviteUser(
       entityId: userId,
       details: { groups: input.groupIds ?? [], link: link !== null },
     });
-    return { user: await getUser(tx, userId), invitation: link === null ? null : linkOf(link) };
+    return {
+      user: await getUser(services, tx, userId),
+      invitation: link === null ? null : linkOf(link),
+    };
   });
 }
 
@@ -430,6 +443,7 @@ export async function updateUser(
     const leaving = chosen?.remove.includes(ADMIN_GROUP_ID) ?? false;
     if (deactivating || leaving) {
       await assertAdministratorRemains(
+        services,
         tx,
         { deactivates: deactivating ? [id] : [], removesChosenAdministrators: leaving ? [id] : [] },
         deactivating
@@ -499,7 +513,7 @@ export async function updateUser(
         attributesChanged: changes.attributes !== undefined,
       },
     });
-    return getUser(tx, id);
+    return getUser(services, tx, id);
   });
 }
 

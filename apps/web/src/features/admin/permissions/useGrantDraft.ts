@@ -34,7 +34,7 @@ export interface GrantDraftOptions<G, R extends GrantsRead<G>> {
   /** Reads what the server holds now. */
   read: (signal: AbortSignal) => Promise<R>;
   /** Replaces the grants, naming the revision they were started from. */
-  replace: (body: { revision: number; grants: G[] }, signal: AbortSignal) => Promise<R>;
+  replace: (body: { revision: number; grants: G[] }) => Promise<R>;
 }
 
 /** A permissions screen's grants while they are changed, and what can be done with the changes. */
@@ -61,8 +61,8 @@ export interface GrantDraft<G> {
  * The grants of a permissions screen as a draft. Without changes it follows
  * what the page reads again in the background; with changes it keeps the
  * revision it was started from, so saving over someone else's save meets
- * the server's conflict instead of undoing it. Its requests end when the
- * screen goes away.
+ * the server's conflict instead of undoing it. Its reads end when the
+ * screen goes away; a save sent does not.
  */
 export function useGrantDraft<G, R extends GrantsRead<G>>({
   initial,
@@ -96,10 +96,7 @@ export function useGrantDraft<G, R extends GrantsRead<G>>({
     change: (next) => setState((current) => ({ ...current, held: next })),
     save: async () => {
       const sent = latest.current;
-      const saved = await replace(
-        { revision: sent.revision, grants: [...sent.held.values()] },
-        leaving(),
-      );
+      const saved = await replace({ revision: sent.revision, grants: [...sent.held.values()] });
       queryClient.setQueryData(queryKey, saved);
       setState((current) => {
         const next = fromRead(saved);

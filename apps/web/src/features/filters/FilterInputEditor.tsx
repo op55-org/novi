@@ -76,7 +76,6 @@ export function FilterInputEditor({
           onChange={(event) => onChange({ ...input, value: event.target.value })}
           invalid={errorId !== undefined}
           aria-describedby={errorId}
-          autoFocus
         />
       );
     case "two":
@@ -89,7 +88,6 @@ export function FilterInputEditor({
             inputMode="decimal"
             value={String(input.from)}
             onChange={(event) => onChange({ ...input, from: event.target.value })}
-            autoFocus
           />
           {dash ? <span aria-hidden>–</span> : null}
           <TextField

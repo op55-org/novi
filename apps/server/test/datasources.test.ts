@@ -268,7 +268,11 @@ describe("sync", () => {
     const status = orders.fields.find((field) => field.name === "status")!;
     await admin.ok(metadataRoutes.updateTable, {
       params: { id: orders.id },
-      body: { displayName: "Sales orders", description: "One row per checkout." },
+      body: {
+        expected: orders,
+        displayName: "Sales orders",
+        description: "One row per checkout.",
+      },
     });
     const edited = await admin.ok(metadataRoutes.updateField, {
       params: { id: status.id },
@@ -394,7 +398,7 @@ describe("putting edits back", () => {
 
     const named = await admin.ok(metadataRoutes.updateTable, {
       params: { id: orders.id },
-      body: { reset: ["displayName"] },
+      body: { expected: orders, reset: ["displayName"] },
     });
     expect(named).toMatchObject({
       displayName: "Orders",
@@ -403,7 +407,7 @@ describe("putting edits back", () => {
     });
     const described = await admin.ok(metadataRoutes.updateTable, {
       params: { id: orders.id },
-      body: { reset: ["description"], visible: false },
+      body: { expected: named, reset: ["description"], visible: false },
     });
     expect(described).toMatchObject({
       description: "Checkouts, from the shop's database.",
@@ -412,7 +416,7 @@ describe("putting edits back", () => {
     });
     const shown = await admin.ok(metadataRoutes.updateTable, {
       params: { id: orders.id },
-      body: { reset: ["visible"] },
+      body: { expected: described, reset: ["visible"] },
     });
     expect(shown).toMatchObject({ visible: true, edited: [] });
   });
@@ -560,7 +564,10 @@ describe("putting edits back", () => {
     const orders = byName(await tablesOf(admin), "orders");
     await admin.fails(
       metadataRoutes.updateTable,
-      { params: { id: orders.id }, body: { displayName: "Sales", reset: ["displayName"] } },
+      {
+        params: { id: orders.id },
+        body: { expected: orders, displayName: "Sales", reset: ["displayName"] },
+      },
       "invalid-request",
     );
     server.fake.tables = [ORDERS, CUSTOMERS, SALARIES];
@@ -645,6 +652,9 @@ describe("changing a data source", () => {
       },
     });
     expect(renamed).toMatchObject({ name: "Shop warehouse", timeZone: "Europe/Podgorica" });
+    // Whoever may use it is told too: its questions say their times on that clock.
+    const [seen] = (await member.ok(datasourceRoutes.list, {})).datasources;
+    expect(seen?.timeZone).toBe("Europe/Podgorica");
     await admin.ok(datasourceRoutes.testSaved, { params: { id: sourceId } });
     expect(server.fake.connects.at(-1)?.context.sourceTimeZone).toBe("Europe/Podgorica");
 
@@ -837,6 +847,59 @@ describe("asking for a sync", () => {
     expect(next.jobId).not.toBe(first.jobId);
     await server.services.jobs.runDue();
   });
+
+  it("is followed until its job has ended, whatever the source says meanwhile", async () => {
+    const { database, gate } = await openGatedDatabase();
+    const local = await createTestServer({ database });
+    try {
+      const owner = await local.setupAdmin();
+      const reader = await local.addUser(owner, { email: "reader@example.com", name: "Reader" });
+      local.fake.introspectError = new NoviError("datasource-unavailable", "The source is away.");
+      const { id } = await owner.ok(datasourceRoutes.create, {
+        body: {
+          name: "Shop",
+          engine: "fake",
+          settings: { host: "db.internal", database: "shop", password: "right" },
+          access: "query",
+        },
+      });
+      const sync = async () => (await owner.ok(datasourceRoutes.get, { params: { id } })).sync;
+      expect(await sync()).toMatchObject({ status: "pending", job: "queued" });
+
+      // A server has taken the job, and has yet to say so on the source.
+      const taken = gate.hold({ transaction: true });
+      const attempt = local.services.jobs.runNext();
+      await taken.reached;
+      expect(await sync()).toMatchObject({ status: "pending", job: "running" });
+      // The source says that the attempt failed, and the job has yet to say that another follows.
+      const ending = gate.hold({ statement: /^update "jobs" set "status"/ });
+      taken.release();
+      await ending.reached;
+      expect(await sync()).toMatchObject({ status: "failed", job: "running" });
+      const { datasources } = await owner.ok(datasourceRoutes.list, {});
+      expect(datasources[0]?.sync).toMatchObject({ status: "failed", job: "running" });
+      // Only administrators follow it.
+      const seen = await reader.ok(datasourceRoutes.list, {});
+      expect(seen.datasources[0]?.sync).toMatchObject({ status: "failed" });
+      expect(seen.datasources[0]?.sync).not.toHaveProperty("job");
+      ending.release();
+      await attempt;
+      expect(await sync()).toMatchObject({ status: "failed", job: "queued" });
+
+      // The next attempt runs whole while an answer is put together: its end is in the answer.
+      delete local.fake.introspectError;
+      local.clock.advance(60_000);
+      const asked = gate.hold({ statement: /^select .* from "jobs"/ });
+      const answer = sync();
+      await asked.reached;
+      expect(await local.services.jobs.runNext()).toBe(true);
+      asked.release();
+      expect(await answer).toMatchObject({ status: "ok" });
+      expect(await answer).not.toHaveProperty("job");
+    } finally {
+      await local.stop();
+    }
+  });
 });
 
 describe("what people see", () => {
@@ -917,7 +980,7 @@ describe("what people see", () => {
     expect((await tablesOf(admin)).map((table) => table.id)).toContain(salaries.id);
     await member.fails(
       metadataRoutes.updateTable,
-      { params: { id: salaries.id }, body: { displayName: "Pay" } },
+      { params: { id: salaries.id }, body: { expected: salaries, displayName: "Pay" } },
       "forbidden",
     );
     const customer = byName(limited, "orders").fields.find((f) => f.name === "customer_id");

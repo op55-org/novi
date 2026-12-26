@@ -5,8 +5,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, UserPlus, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { ReadFailure } from "../../../app/ReadFailure.tsx";
+import { keptRead } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import { useUnread } from "../../../app/shell/Page.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -28,7 +29,7 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { groupsQuery } from "../people/data.ts";
+import { groupsQuery, isForbidden } from "../people/data.ts";
 import {
   changeMembers,
   groupMembersQuery,
@@ -43,6 +44,7 @@ import { AddPeopleDialog, GroupNameDialog, RemoveGroupDialog } from "./dialogs.t
 export function GroupPage() {
   const { id = "" }: { id?: string } = useParams({ strict: false });
   const groups = useQuery(groupsQuery());
+  const kept = keptRead(groups);
   const group = groups.data?.groups.find((candidate) => candidate.id === id);
   const title = group?.name ?? t("Group");
   const crumbs = [
@@ -52,18 +54,23 @@ export function GroupPage() {
     title,
   ];
   return (
-    <AdminScreen area="groups" title={title} crumbs={crumbs}>
-      {groups.isPending ? (
+    <AdminScreen area="groups" title={title} crumbs={crumbs} unread={kept.unread}>
+      {kept.state === "pending" ? (
         <Loading label={t("Loading the group")}>
           <Skeleton width={240} height={28} />
         </Loading>
-      ) : groups.data === undefined ? (
-        <ReadFailure
-          reads={[groups]}
-          title={t("Novi could not load this group")}
-          noAccess={<EmptyState title={t("You don't have access to groups")} headingLevel={1} />}
-          headingLevel={1}
-        />
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
+          <EmptyState title={t("You don't have access to groups")} headingLevel={1} />
+        ) : (
+          <ErrorState
+            title={t("Novi could not load this group")}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
+            headingLevel={1}
+          />
+        )
       ) : group === undefined ? (
         <EmptyState
           title={t("This group does not exist")}
@@ -84,11 +91,12 @@ export function GroupPage() {
 
 function GroupView({ group }: { group: GroupDetail }) {
   const navigate = useNavigate();
-  const members = useQuery({
-    ...groupMembersQuery(group.id),
-    enabled: group.canManageMembers,
-  });
-  const list = useMemo(() => membersOf(members.data?.members ?? []), [members.data]);
+  const members = keptRead(
+    useQuery({ ...groupMembersQuery(group.id), enabled: group.canManageMembers }),
+  );
+  useUnread(members.unread);
+  const held = members.state === "shown" ? members.data.members : undefined;
+  const list = useMemo(() => membersOf(held ?? []), [held]);
   const [dialog, setDialog] = useState<"add" | "rename" | "remove" | null>(null);
   const setOpen = (which: "add" | "rename" | "remove") => (open: boolean) =>
     setDialog(open ? which : null);
@@ -110,11 +118,14 @@ function GroupView({ group }: { group: GroupDetail }) {
       <PageHeader
         title={group.name}
         description={
-          group.kind === "custom"
-            ? t("{count} people", { count: group.memberCount })
-            : t("Built in · {people}", {
-                people: t("{count} people", { count: group.memberCount }),
-              })
+          group.kind === "custom" ? (
+            <span className="app-facts">
+              {group.description ? <span>{group.description}</span> : null}
+              <span>{t("{count} people", { count: group.memberCount })}</span>
+            </span>
+          ) : (
+            t("Built in · {people}", { people: t("{count} people", { count: group.memberCount }) })
+          )
         }
         actions={
           <>
@@ -141,14 +152,14 @@ function GroupView({ group }: { group: GroupDetail }) {
           }
           size="compact"
         />
-      ) : members.isPending ? (
+      ) : members.state === "pending" ? (
         <ListSkeleton label={t("Loading members")} />
-      ) : members.data === undefined ? (
+      ) : members.state === "lost" ? (
         <ErrorState
           title={t("Novi could not load the members")}
           error={members.error}
-          onRetry={() => void members.refetch()}
-          retrying={members.isRefetching}
+          onRetry={members.retry}
+          retrying={members.retrying}
         />
       ) : list.length === 0 ? (
         <EmptyState title={t("No one is in {group} yet", { group: group.name })} size="compact" />
@@ -206,7 +217,7 @@ function MemberList({ group, members }: { group: GroupDetail; members: readonly 
             tone: "error",
             title: t("Novi could not remove {name}", { name: member.user.name }),
             ...(error instanceof Error ? { description: error.message } : {}),
-            action: { label: t("Retry"), onAction: () => void remove(member) },
+            action: { label: t("Retry"), onAction: () => void remove(member), until: signal },
           });
         }
       })

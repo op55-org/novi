@@ -1,5 +1,5 @@
 import { SERIES_SETTINGS_KEY } from "@novi/core";
-import { type ChartConfig, type ChartMark, point, rule } from "herceg";
+import { type ChartConfig, type ChartMark, point } from "herceg";
 import { boundedDomain, extentOf, rowsCut, usableBounds } from "../../charts/bounds.ts";
 import {
   axisTitle,
@@ -14,6 +14,7 @@ import {
   wholeTicks,
   withSeriesTitles,
 } from "../../charts/common.ts";
+import { type GoalAxis, goalOf, reaching } from "../../charts/goal.ts";
 import { chosenColor } from "../../colors.ts";
 import {
   columnNamed,
@@ -25,6 +26,7 @@ import {
 } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
+import { measureNames } from "../../names.ts";
 import {
   type AxesSettings,
   axesSection,
@@ -45,7 +47,7 @@ import {
   seriesSection,
   titleSection,
 } from "../../settings.ts";
-import { statsOf } from "../../stats.ts";
+import { oneRowAValue, statsOf } from "../../stats.ts";
 import { paletteColor } from "../../theme.ts";
 import { endsToTry, spanOf } from "../../variations.ts";
 
@@ -206,7 +208,9 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       settings: {
         ...common,
         ...axes,
-        ...readGoal(reader),
+        ...readGoal(reader, y === null ? [] : [y], (name) =>
+          columnTitle(columns, common.columns, name),
+        ),
         x,
         y,
         size,
@@ -248,14 +252,9 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       (column) => column.kind === "breakout" && column.name !== x.name && column.name !== y.name,
     );
     const [naming] = names;
-    const own = naming === undefined ? undefined : statsOf(stats, naming.name);
     const itemKey =
-      names.length === 1 &&
-      own !== undefined &&
-      !own.distinctCapped &&
-      own.distinct === stats.rowCount &&
-      own.missing === 0
-        ? naming?.name
+      names.length === 1 && naming !== undefined && oneRowAValue(stats, naming.name)
+        ? naming.name
         : undefined;
 
     const keys = color ? categoryValues(table, color.name) : [y.name];
@@ -306,25 +305,28 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         ...(names.length > 0 ? { tooltip: { fields: names.map((column) => column.name) } } : {}),
       }),
     ];
-    if (settings.goal !== null) {
-      marks.push(
-        rule({
-          id: "goal",
-          y: settings.goal,
-          dash: "--",
-          contributeDomain: true,
-          pick: false,
-          ...(settings.goalLabel.trim() ? { label: settings.goalLabel } : {}),
-        }),
-      );
-    }
+    const goalAxis: GoalAxis = {
+      side: "left",
+      measures: [y],
+      scale: settings.yScale,
+      min: settings.yMin,
+      max: settings.yMax,
+    };
+    const goal = goalOf(
+      input,
+      settings,
+      goalAxis,
+      measureNames([y.name], (name) => columnTitle(result.columns, settings.columns, name)),
+      issues,
+    );
+    if (goal) marks.push(goal.mark);
     // Ends a person set for the y axis: points past them are not drawn, and counted.
     let yDomain: [number, number] | undefined;
     if (settings.yMin !== null || settings.yMax !== null) {
       const ys = { low: rows.numbers(y.name), high: rows.numbers(y.name) };
       yDomain = boundedDomain(
         { min: settings.yMin, max: settings.yMax },
-        extentOf(ys),
+        reaching(extentOf(ys), settings.goal, goalAxis),
         settings.yScale,
         false,
       );
@@ -365,7 +367,9 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       kind: "chart",
       options,
       series,
-      ...(settings.goal !== null ? { annotations: ["goal"] } : {}),
+      ...(goal
+        ? { annotations: [goal.line.id], lines: [goal.line], settingIssues: goal.moved }
+        : {}),
       marks: {
         points: {
           table: rows,

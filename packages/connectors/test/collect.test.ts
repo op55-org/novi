@@ -1,4 +1,10 @@
-import { type ColumnData, type ColumnDecoding, valueAt, zonedToEpoch } from "@novi/core";
+import {
+  type ColumnData,
+  type ColumnDecoding,
+  SQLITE_FUNCTIONS,
+  valueAt,
+  zonedToEpoch,
+} from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   type CollectedColumn,
@@ -106,7 +112,8 @@ describe("integers", () => {
     const result = await one("integer", [2 ** 60]);
     expect(result.encoding).toBe("string");
     expect(result.data).toEqual([(2n ** 60n).toString()]);
-    expect(result.lossy).toBe(true);
+    expect(result).toMatchObject({ lossy: true });
+    expect(result.unread).toBeUndefined();
   });
 
   it("turns non-finite values into null and says so", async () => {
@@ -197,10 +204,10 @@ describe("integers", () => {
     }
   });
 
-  it("turns text that is not a number into null and marks the column lossy", async () => {
+  it("turns text that is not a number into null and marks the column as not all read", async () => {
     const result = await one("integer", ["abc", 7]);
     expect(result.data).toEqual([null, 7]);
-    expect(result.lossy).toBe(true);
+    expect(result).toMatchObject({ lossy: true, unread: true });
   });
 });
 
@@ -271,6 +278,33 @@ describe("floats and decimals", () => {
   });
 });
 
+describe("SQLite's own test of whether a number reads", () => {
+  // Registered by name, so its type says nothing of what it takes.
+  const read = SQLITE_FUNCTIONS.scalar.novi_read_number as (value: DriverValue) => unknown;
+  const present = (value: DriverValue) => read(value) !== null;
+  const largest = BigInt(Number.MAX_VALUE);
+  // Text keeps a leading no-break space as text in a column of numbers.
+  const kept = ["7", "-7.5", "1e3", String(largest), `\u00a0${largest - 1n}`, "9".repeat(300)];
+  const past = [String(largest + 2n ** 970n), `-${"9".repeat(400)}`, `\u00a0${"9".repeat(309)}`];
+
+  it("holds for what a result shows, and for no other", async () => {
+    for (const value of [...kept, ...past, "1e400", "x", "", "0x10", 7n, 7.5, 1 / 0]) {
+      for (const type of ["float", "decimal"] as const) {
+        const shown = valueAt((await one(type, [value])).data, 0) !== null;
+        expect(present(value), `${type} ${String(value).slice(0, 20)}`).toBe(shown);
+      }
+    }
+  });
+
+  it("takes a whole number with its digits up to the largest double", async () => {
+    expect((await one("integer", kept.slice(3))).data).toEqual(
+      kept.slice(3).map((text) => text.trim()),
+    );
+    expect(kept.map(present)).toEqual(kept.map(() => true));
+    expect(past.map(present)).toEqual(past.map(() => false));
+  });
+});
+
 describe("long text in a number column", () => {
   it("is read in time in proportion to its length, and not as a number when too long", async () => {
     const digits = "9".repeat(30_000);
@@ -310,7 +344,7 @@ describe("booleans", () => {
   it("marks words it does not know", async () => {
     const result = await one("boolean", ["maybe"]);
     expect(result.data).toEqual([null]);
-    expect(result.lossy).toBe(true);
+    expect(result).toMatchObject({ lossy: true, unread: true });
   });
 });
 
@@ -354,7 +388,7 @@ describe("dates", () => {
   it("marks text that is not a date", async () => {
     const result = await one("date", ["next tuesday", "2024-13-45x"]);
     expect(result.data).toEqual([null, null]);
-    expect(result.lossy).toBe(true);
+    expect(result).toMatchObject({ lossy: true, unread: true });
   });
 });
 

@@ -1,4 +1,5 @@
-import { type Field, type FieldDisplay, isJsonObject, type Json, typeFamily } from "@novi/core";
+import type { Field, FieldDisplay, Json } from "@novi/core";
+import { typeFamily } from "@novi/core";
 import { useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { InlineTextField, NumberField, Select } from "../../../ui/index.ts";
@@ -12,10 +13,13 @@ import { InlineTextField, NumberField, Select } from "../../../ui/index.ts";
 
 type Display = { [key: string]: Json };
 
+const isObject = (value: Json | undefined): value is { [key: string]: Json } =>
+  value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value);
+
 type NumberStyle = "auto" | "number" | "currency" | "percent" | "compact";
 
 function numberStyle(format: Json | undefined): NumberStyle {
-  if (!isJsonObject(format)) return "auto";
+  if (!isObject(format)) return "auto";
   if (format.style === "currency") return "currency";
   if (format.style === "percent") return "percent";
   if (format.notation === "compact") return "compact";
@@ -42,6 +46,7 @@ export interface FieldDisplayEditorProps {
   display: FieldDisplay | null;
   /** Saves a new display; null for none. */
   onChange: (display: FieldDisplay | null) => void;
+  disabled?: boolean;
 }
 
 /** Whether a field's values have a way of being written to choose: numbers and times. */
@@ -50,7 +55,12 @@ export function hasDisplayChoices(field: Field): boolean {
   return family === "number" || family === "temporal" || field.temporalStorage !== null;
 }
 
-export function FieldDisplayEditor({ field, display, onChange }: FieldDisplayEditorProps) {
+export function FieldDisplayEditor({
+  field,
+  display,
+  onChange,
+  disabled,
+}: FieldDisplayEditorProps) {
   const id = useId();
   const current: Display = display ?? {};
   const format = current.format;
@@ -65,7 +75,7 @@ export function FieldDisplayEditor({ field, display, onChange }: FieldDisplayEdi
 
   const isTime = typeFamily(field.baseType) === "temporal" || field.temporalStorage !== null;
   if (isTime) {
-    const pattern = isJsonObject(format) && typeof format.time === "string" ? format.time : "auto";
+    const pattern = isObject(format) && typeof format.time === "string" ? format.time : "auto";
     const options = [{ value: "auto", label: t("Automatic") }, ...timePatterns()];
     if (pattern !== "auto" && !options.some((option) => option.value === pattern)) {
       options.push({ value: pattern, label: pattern });
@@ -79,6 +89,7 @@ export function FieldDisplayEditor({ field, display, onChange }: FieldDisplayEdi
           id={id}
           size="compact"
           value={pattern}
+          disabled={disabled}
           onValueChange={(value) => setFormat(value === "auto" ? undefined : { time: value })}
           options={options}
         />
@@ -87,25 +98,26 @@ export function FieldDisplayEditor({ field, display, onChange }: FieldDisplayEdi
   }
 
   const style = numberStyle(format);
-  const options = isJsonObject(format) ? format : {};
+  const options = isObject(format) ? format : {};
   const decimals =
     typeof options.maximumFractionDigits === "number" ? options.maximumFractionDigits : null;
-  const write = (nextStyle: NumberStyle) => {
+  const write = (nextStyle: NumberStyle, patch: Display = {}) => {
     const digits: Display =
       decimals === null ? {} : { minimumFractionDigits: decimals, maximumFractionDigits: decimals };
     switch (nextStyle) {
       case "auto":
         return setFormat(undefined);
       case "number":
-        return setFormat(digits);
+        return setFormat({ ...digits, ...patch });
       case "currency":
         return setFormat({
           style: "currency",
           currency: typeof options.currency === "string" ? options.currency : "USD",
           ...digits,
+          ...patch,
         });
       case "percent":
-        return setFormat({ style: "percent", ...digits });
+        return setFormat({ style: "percent", ...digits, ...patch });
       case "compact":
         return setFormat({ notation: "compact", maximumFractionDigits: 1 });
     }
@@ -119,6 +131,7 @@ export function FieldDisplayEditor({ field, display, onChange }: FieldDisplayEdi
         id={id}
         size="compact"
         value={style}
+        disabled={disabled}
         onValueChange={(value) => write(value as NumberStyle)}
         options={[
           { value: "auto", label: t("Automatic") },
@@ -137,9 +150,12 @@ export function FieldDisplayEditor({ field, display, onChange }: FieldDisplayEdi
             id={`${id}-decimals`}
             size="compact"
             integer
+            // Each change is saved, for everyone.
+            finished
             min={0}
             max={10}
             value={decimals}
+            disabled={disabled}
             placeholder={t("Automatic")}
             onValueChange={(value) => {
               const next: Display = { ...options };
@@ -163,6 +179,7 @@ export function FieldDisplayEditor({ field, display, onChange }: FieldDisplayEdi
           <CurrencyCode
             id={`${id}-currency`}
             code={typeof options.currency === "string" ? options.currency : "USD"}
+            disabled={disabled}
             onSave={(code) => setFormat({ ...options, currency: code })}
           />
         </>
@@ -178,10 +195,12 @@ export function FieldDisplayEditor({ field, display, onChange }: FieldDisplayEdi
 function CurrencyCode({
   id,
   code,
+  disabled,
   onSave,
 }: {
   id: string;
   code: string;
+  disabled: boolean | undefined;
   onSave: (code: string) => void;
 }) {
   const [draft, setDraft] = useState<{ text: string; save: typeof onSave; start: string } | null>(
@@ -193,6 +212,7 @@ function CurrencyCode({
       size="compact"
       maxLength={3}
       value={draft?.text ?? code}
+      {...(disabled === undefined ? {} : { disabled })}
       spellCheck={false}
       placeholder="USD"
       onChange={(text) =>

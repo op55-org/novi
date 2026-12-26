@@ -31,6 +31,23 @@ export interface GateRules {
 }
 
 /**
+ * Refuses a statement that holds U+0000, for a driver whose library or
+ * protocol ends a statement's text there. The engine would read only what
+ * comes before it: SQLite's and DuckDB's libraries run that part, so a
+ * statement would answer without the filter written after it, and
+ * PostgreSQL's protocol loses its place and drops the connection. An
+ * engine that takes a statement by its length answers for it itself.
+ */
+export function checkWholeText(text: string): void {
+  if (text.includes("\0")) {
+    throw new NoviError(
+      "invalid-query",
+      "This query holds a character its data source cannot read: the hidden character U+0000. Remove it, or type the text again.",
+    );
+  }
+}
+
+/**
  * Refuses text that is not exactly one statement that reads, as far as
  * tokens can tell: more than one statement, an unterminated string or
  * comment, a MySQL comment the server would run, or a leading keyword that

@@ -2,9 +2,15 @@ import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { HISTORY_JOB, pruneHistoryOf, pruneOldHistory } from "../content/history.ts";
 import { queueDueReads, READS_JOB, refreshQuestionReads } from "../content/reads.ts";
 import { queueDueSyncs, SYNC_JOB_TIMEOUT_MS, syncDatasource } from "../datasources/sync.ts";
-import { syncCopy, tidyCopies } from "../datasources/synced.ts";
+import { maySync, showWorkingCopies, syncCopy, tidyCopies } from "../datasources/synced.ts";
 import { DB_NOW } from "../db/now.ts";
-import { dataSources, recentViews, sharedExecutions, signInTransactions } from "../db/schema.ts";
+import {
+  dataSources,
+  recentViews,
+  sharedExecutions,
+  signInAnswers,
+  signInTransactions,
+} from "../db/schema.ts";
 import { pruneLinks } from "../identity/links.ts";
 import { pruneRateLimits } from "../identity/rate-limit.ts";
 import { pruneSessions } from "../identity/sessions.ts";
@@ -14,6 +20,7 @@ import { registerReports } from "../subscriptions/worker.ts";
 import { tidyUploads } from "../uploads/files.ts";
 import { pruneJobs } from "./queue.ts";
 import { pruneKeptRecords } from "./retention.ts";
+import { emptyTrash } from "./trash.ts";
 
 /**
  * The kinds of background work and when they are queued:
@@ -26,6 +33,7 @@ import { pruneKeptRecords } from "./retention.ts";
  * | `profile` | Samples each field of one data source for its fingerprint (`pipeline/profile.ts`) | After each sync that succeeds |
  * | `subscription` | Reads an item as each recipient and records each handoff | At the next scheduled time, checked every 30 seconds, or on Send now |
  * | `prune` | Deletes expired sessions, links, counters, sign-in attempts, old jobs, recent items, stored results past their time or the bound, claims of statements ended an hour ago, history older than a year, and runs' records and audit events older than the settings keep (`retention.ts`) | Hourly |
+ * | `empty-trash` | Deletes for good what has been in the trash longer than the settings say, and nothing while they say nothing (`trash.ts`) | Hourly |
  * | `history` | Keeps one question's or dashboard's last 100 snapshots (`content/history.ts`) | After a save past its 100th revision |
  * | `question-reads` | Works out again what one data source's questions read through keys, where it may have changed (`content/reads.ts`) | When its metadata changes, or a question those are built on does; and within five minutes of any change none was queued for |
  */
@@ -45,6 +53,7 @@ export function registerJobs(services: Services): void {
         // its claim: one whose job was taken from it, or that was stopped, reads and writes none.
         await syncCopy(services, id, {
           jobId: run.id,
+          holdsJob: run.holds,
           signal: run.signal,
           afterPublish: (hold) => syncDatasource(services, id, { signal: run.signal, hold }),
         });
@@ -52,8 +61,9 @@ export function registerJobs(services: Services): void {
       }
       await syncDatasource(services, id, { signal: run.signal });
     },
-    { timeoutMs: SYNC_JOB_TIMEOUT_MS },
+    { timeoutMs: SYNC_JOB_TIMEOUT_MS, mayTake: () => maySync(services) },
   );
+  services.membership?.onBeat(() => showWorkingCopies(services));
 
   services.jobs.register(HISTORY_JOB, async (payload) => {
     const { entityType, entityId } = payload;
@@ -80,8 +90,12 @@ export function registerJobs(services: Services): void {
       await pruneSessions(services);
       await pruneLinks(services);
       await pruneRateLimits(services);
-      await pruneJobs(services.db, now);
+      await pruneJobs(services.db);
       await services.db.delete(signInTransactions).where(lt(signInTransactions.expiresAt, DB_NOW));
+      // A while past their end, so none goes while a sign-in that judged its time before is under way.
+      await services.db
+        .delete(signInAnswers)
+        .where(lt(signInAnswers.expiresAt, sql`${DB_NOW} - interval '1 hour'`));
       await services.db
         .delete(recentViews)
         .where(lt(recentViews.viewedAt, new Date(now.getTime() - 90 * 24 * 60 * 60_000)));
@@ -104,6 +118,16 @@ export function registerJobs(services: Services): void {
     { timeoutMs: 5 * 60_000 },
   );
 
+  services.jobs.register(
+    "empty-trash",
+    async (_payload, run) => {
+      const { deleted, held } = await emptyTrash(services, { signal: run.signal });
+      if (deleted > 0 || held > 0)
+        services.logger.info("The trash was emptied.", { deleted, held });
+    },
+    { timeoutMs: 30 * 60_000 },
+  );
+
   services.jobs.schedule("queue-syncs", 60_000, () => queueDueSyncs(services));
   services.jobs.schedule("queue-question-reads", 5 * 60_000, () => queueDueReads(services));
   // Each server, on the folder it has: copies no run reads any more, and those of sources gone.
@@ -111,5 +135,12 @@ export function registerJobs(services: Services): void {
   services.jobs.schedule("tidy-copies", 5 * 60_000, () => tidyCopies(services));
   services.jobs.schedule("queue-prune", 60 * 60_000, async () => {
     await services.jobs.enqueue(services.db, { kind: "prune", dedupeKey: "prune", maxAttempts: 1 });
+  });
+  services.jobs.schedule("queue-empty-trash", 60 * 60_000, async () => {
+    await services.jobs.enqueue(services.db, {
+      kind: "empty-trash",
+      dedupeKey: "empty-trash",
+      maxAttempts: 1,
+    });
   });
 }

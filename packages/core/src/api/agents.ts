@@ -5,6 +5,7 @@ import { parameterSchema, querySchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import {
   entityNameSchema,
+  givenPasswordSchema,
   idParamsSchema,
   instantSchema,
   okSchema,
@@ -33,7 +34,7 @@ export const accessTokenSchema = z.strictObject({
   scopes: z.array(agentScopeSchema),
   /** The data sources it may read; null for every one the person may. */
   dataSources: z.array(limitSchema).nullable(),
-  /** The collections it may read and write; null for every one the person may. */
+  /** The collections it may read and write, those inside them too; null for all the person may. */
   collections: z.array(limitSchema).nullable(),
   createdAt: instantSchema,
   expiresAt: instantSchema,
@@ -94,7 +95,7 @@ export const tokenRoutes = {
        * with one. Anyone else must have signed in within the last ten
        * minutes (`RECENT_SIGN_IN_MS`).
        */
-      password: z.string().min(1).max(256).optional(),
+      password: givenPasswordSchema.optional(),
     }),
     response: z.strictObject({
       token: accessTokenSchema,

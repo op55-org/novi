@@ -9,6 +9,7 @@ import {
   type Query,
   questionRoutes,
   type ResultSet,
+  ROOT_COLLECTION_ID,
   runRoutes,
   searchRoutes,
 } from "@novi/core";
@@ -312,6 +313,13 @@ describe("what an agent may do, by person and token", () => {
       if (row.never && answer.ok) expect(JSON.stringify(answer.value)).not.toMatch(row.never);
     });
   }
+
+  it("a token limited to a collection reaches the collections inside it", async () => {
+    const client = await agentOf("analyst", ALL, { collectionIds: [ROOT_COLLECTION_ID] });
+    for (const questionId of [world.ids.questions.byStatus, world.ids.questions.finance]) {
+      expect(await outcome(client, "read_question", { questionId })).toMatchObject({ ok: true });
+    }
+  });
 });
 
 /** What a person's own run answers: its rows as tools give them, or its refusal. */

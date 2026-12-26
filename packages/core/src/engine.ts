@@ -13,4 +13,5 @@ export * from "./keys.ts";
 export { withHiddenCharactersAs } from "./names.ts";
 export { SQL_LANGUAGE } from "./query.ts";
 export { SQLITE_FUNCTIONS } from "./sqlite-functions.ts";
+export { isStorable, quotable } from "./storable.ts";
 export { canonicalJson } from "./types.ts";

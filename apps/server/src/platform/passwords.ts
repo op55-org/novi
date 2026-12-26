@@ -1,5 +1,5 @@
 import { randomBytes, type ScryptOptions, scrypt, timingSafeEqual } from "node:crypto";
-import { NoviError } from "@novi/core";
+import { isStorable, NoviError } from "@novi/core";
 
 /**
  * Password hashing with scrypt. A hash is stored with its parameters,
@@ -30,7 +30,11 @@ export interface PasswordHasher {
   hash(password: string): Promise<string>;
   /**
    * Whether `password` matches `stored`, and whether `stored` should be
-   * replaced by a hash with the current parameters.
+   * replaced by a hash with the current parameters. Text no password can
+   * be (`isStorable`) matches none, for the work of any other: scrypt
+   * would take it for another password. Its HMAC ends a short key with
+   * zero bytes, so a password with U+0000 after it has the same hash, and
+   * half a character is hashed as U+FFFD.
    */
   verify(password: string, stored: string): Promise<{ ok: boolean; needsRehash: boolean }>;
   /**
@@ -126,7 +130,8 @@ export function createPasswordHasher(options: PasswordHasherOptions = {}): Passw
         const parsed = decode(stored);
         if (!parsed) return { ok: false, needsRehash: false };
         const key = await derive(password, parsed.salt, parsed.cost);
-        const ok = key.length === parsed.key.length && timingSafeEqual(key, parsed.key);
+        const same = key.length === parsed.key.length && timingSafeEqual(key, parsed.key);
+        const ok = same && isStorable(password);
         const needsRehash =
           parsed.cost.ln !== cost.ln || parsed.cost.r !== cost.r || parsed.cost.p !== cost.p;
         return { ok, needsRehash: ok && needsRehash };

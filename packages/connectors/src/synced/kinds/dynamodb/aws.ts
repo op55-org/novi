@@ -10,6 +10,9 @@ import {
   fromContainerMetadata,
   fromInstanceMetadata,
 } from "@smithy/credential-provider-imds";
+import { signingProblem } from "../../../aws/errors.ts";
+import { domainOf } from "../../../aws/regions.ts";
+import { awsEncoded } from "../../../aws/sigv4.ts";
 import { throttled } from "../../errors.ts";
 import type { ServiceResponse, SyncedContext } from "../../types.ts";
 
@@ -67,28 +70,8 @@ export interface AwsPlace {
   signIn: SignIn;
 }
 
-/** An AWS region's name, as AWS writes them (`eu-west-1`, `us-gov-west-1`, `eusc-de-east-1`). */
-export const REGION = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
-
 /** An IAM role's ARN, in any of AWS's partitions. */
 export const ROLE_ARN = /^arn:aws(-[a-z]+)*:iam::\d{12}:role\/[\w+=,.@/-]{1,512}$/;
-
-/**
- * The partitions whose endpoints Novi knows, with the regions of each as
- * the SDK's partition table writes them (`@aws-sdk/core`, `partitions`):
- * AWS's commercial regions and GovCloud under `amazonaws.com`, China's
- * under `amazonaws.com.cn`. Others (the ISO partitions, the European
- * Sovereign Cloud) are reached by an endpoint the administrator sets.
- */
-const PARTITIONS: readonly { regions: RegExp; domain: string }[] = [
-  { regions: /^(us|eu|ap|sa|ca|me|af|il|mx)-\w+-\d+$/, domain: "amazonaws.com" },
-  { regions: /^us-gov-\w+-\d+$/, domain: "amazonaws.com" },
-  { regions: /^cn-\w+-\d+$/, domain: "amazonaws.com.cn" },
-];
-
-/** The domain AWS's endpoints of a region are under; null for a partition Novi does not know. */
-export const domainOf = (region: string): string | null =>
-  PARTITIONS.find((partition) => partition.regions.test(region))?.domain ?? null;
 
 /** DynamoDB's address in a region; null for a partition Novi does not know. */
 export function regionEndpoint(region: string): URL | null {
@@ -141,17 +124,12 @@ interface SdkOptions {
 
 /** The query string as SigV4 encodes it (RFC 3986), so the address sent is the one signed. */
 function queryOf(query: SdkRequest["query"]): string {
-  const encode = (text: string) =>
-    encodeURIComponent(text).replace(
-      /[!'()*]/g,
-      (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-    );
   const parts: string[] = [];
   for (const [key, value] of Object.entries(query ?? {})) {
-    if (value === null) parts.push(encode(key));
+    if (value === null) parts.push(awsEncoded(key));
     else
       for (const each of Array.isArray(value) ? value : [value]) {
-        parts.push(`${encode(key)}=${encode(String(each))}`);
+        parts.push(`${awsEncoded(key)}=${awsEncoded(String(each))}`);
       }
   }
   return parts.length === 0 ? "" : `?${parts.join("&")}`;
@@ -532,23 +510,9 @@ export function awsError(error: unknown, doing: Doing): Error {
       : undefined;
   const unavailable = (message: string) => new NoviError("datasource-unavailable", message);
   const table = doing.table === undefined ? "" : ` ${doing.table}`;
+  const signing = signingProblem(name);
+  if (signing !== undefined) return unavailable(signing);
   switch (name) {
-    case "UnrecognizedClientException":
-    case "InvalidClientTokenId":
-    case "MissingAuthenticationTokenException":
-    case "MissingAuthenticationToken":
-      return unavailable(
-        "AWS did not recognize the access key. Check the access key ID, and that the key is active.",
-      );
-    case "InvalidSignatureException":
-    case "SignatureDoesNotMatch":
-    case "IncompleteSignatureException":
-      return unavailable("AWS refused the request's signature. Check the secret access key.");
-    case "ExpiredTokenException":
-    case "ExpiredToken":
-      return unavailable(
-        "The AWS credentials have expired. Give the source a current access key, or check the server's role.",
-      );
     case "AccessDeniedException":
     case "AccessDenied":
       return doing.action === "assume"

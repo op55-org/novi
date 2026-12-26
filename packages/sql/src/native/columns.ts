@@ -1,6 +1,8 @@
 import { type BaseType, NoviError, type QueryColumn } from "@novi/core";
+import { blankColumn, legacyFallback } from "@novi/query";
 import type { Dialect } from "../dialect.ts";
 import { ident, join, raw, render, type Sql, sql } from "../sql.ts";
+import { type DerivedTable, derivedTable, sharedName } from "./derived.ts";
 
 /** A reference to a SQL question, with the places used by the compiled select. */
 export interface NativeSource {
@@ -10,10 +12,12 @@ export interface NativeSource {
   text: Sql;
   columns: readonly QueryColumn[];
   used: Set<number>;
+  /** Whether the statement reads it in more than one place (`NativeColumns.again`). */
+  again?: boolean;
 }
 
 /** What to check at execution, once per SQL question even where the statement joins it to itself. */
-export interface NativeRead extends Omit<NativeSource, "cte"> {
+export interface NativeRead extends Omit<NativeSource, "cte" | "again"> {
   /** A used output can only be identified by its place in the ordered list. */
   positional: boolean;
   /** Occurrences in the statement, including each side of a self-join. */
@@ -70,9 +74,9 @@ export function nativePrefix(
 const label = (column: QueryColumn) => column.reportedName ?? column.displayName;
 
 /**
- * A column list renames every output by place. Use one only when a name
- * cannot identify a single output. With unqualified names, introduce the
- * aliases outside the SELECT so they cannot shadow its other inputs.
+ * Project single names explicitly, even alongside positions. In a mixed
+ * read the star supplies the original layout after the named projection.
+ * Only blank or repeated outputs can be read from that tail.
  */
 export function bindNative(
   sources: NativeSource[],
@@ -81,8 +85,17 @@ export function bindNative(
 ): { ctes: Sql[]; reads: NativeRead[] } {
   const rules = dialect.nativeColumns;
   const reads = new Map<string, NativeRead>();
-  const ctes = sources.map(({ id, cte, text, columns, used, prefix }, source) => {
+  const derived = rules.plainSubqueries ? derivedTables(sources, dialect) : undefined;
+  const ctes = sources.map(({ id, cte, text: whole, columns, used, prefix, again }, source) => {
+    const statement = derived?.get(id)?.query ?? whole;
     const table = raw(`${prefix}d0`);
+    const as = raw(again && rules.again !== undefined ? `AS ${rules.again}` : "AS");
+    // A dynamic value can be read for its kind, its bytes and its
+    // projection. A volatile expression must supply one value to all three.
+    const text =
+      used.size && rules.checkValue && dialect.fence
+        ? sql`SELECT * FROM (\n${statement}\n) AS ${table} ${raw(dialect.fence)}`
+        : statement;
     const column = (i: number) => raw(`${prefix}c${i}`);
     const seen = new Set<string>();
     const repeated = new Set<string>();
@@ -92,7 +105,8 @@ export function bindNative(
       if (seen.has(key)) repeated.add(key);
       seen.add(key);
     }
-    let positional = false;
+    const positions = new Set<number>();
+    const named: number[] = [];
     const select: Sql[] = [];
     for (const index of used) {
       const name = labels[index];
@@ -102,10 +116,20 @@ export function bindNative(
           "A column name contains a character that cannot be written. Give the column another name in the SQL question.",
         );
       }
-      if (!name || repeated.has(rules.key(name))) positional = true;
-      else if (rules.reference === "unqualified") select.push(ident(name));
+      if (
+        name === undefined ||
+        blankColumn(name) ||
+        rules.unnamed?.(name) ||
+        repeated.has(rules.key(name))
+      ) {
+        positions.add(index);
+        continue;
+      }
+      named.push(index);
+      if (rules.reference === "unqualified") select.push(ident(name));
       else select.push(sql`${table}.${ident(name)} AS ${column(index)}`);
     }
+    const positional = positions.size > 0;
     if (used.size > 0 || rules.uniqueRequired) {
       const prior = reads.get(id);
       if (prior) {
@@ -118,36 +142,56 @@ export function bindNative(
           prefix,
           columns,
           used: new Set(used),
-          text,
+          text: whole,
           positional,
           sources: [source],
         });
     }
-    if (positional) {
-      const names = columns.map((_, index) => column(index));
-      return sql`${raw(cte)} (${join(names, ", ")}) AS (\n${text}\n)`;
-    }
-    // Some engines refuse even unused repeats, or invent names that
-    // could shadow a real output. Give every place a distinct alias in
-    // the order just described, after checking each used name is unique.
+    // With no names to select, a plain column list suffices. A count
+    // can use a fresh layout on engines that reject even unused repeats.
     const layout = layouts?.get(id);
-    if (layout || (rules.uniqueRequired && repeated.size)) {
-      const wanted = new Map([...used].map((i) => [labels[i], i]));
-      const aliases = (layout ?? labels).map((name, i) => {
-        const index = wanted.get(name);
-        return index === undefined ? raw(`${prefix}u${i}`) : column(index);
-      });
-      return sql`${raw(cte)} (${join(aliases, ", ")}) AS (\n${text}\n)`;
+    if (!named.length && (positional || layout || (rules.uniqueRequired && repeated.size))) {
+      const names = (layout ?? labels).map((_, index) => column(index));
+      return sql`${raw(cte)} (${join(names, ", ")}) ${as} (\n${text}\n)`;
     }
-    if (select.length && rules.reference === "unqualified") {
-      const names = [...used].map(column);
-      return sql`${raw(cte)} (${join(names, ", ")}) AS (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
+    if (positional || (select.length && rules.reference === "unqualified")) {
+      const names = named.map(column);
+      if (positional) {
+        select.push(sql`${table}.*`);
+        for (const index of columns.keys())
+          names.push(positions.has(index) ? column(index) : raw(`${prefix}u${index}`));
+      }
+      return sql`${raw(cte)} (${join(names, ", ")}) ${as} (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
     }
     // COUNT(*) needs the rows alone.
     if (!select.length) select.push(sql`1 AS ${column(0)}`);
-    return sql`${raw(cte)} AS (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
+    return sql`${raw(cte)} ${as} (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
   });
-  return { ctes, reads: [...reads.values()] };
+  const heads = [...(derived?.values() ?? [])].flatMap(({ parts }) =>
+    parts.map((part) => part.sql),
+  );
+  return { ctes: [...heads, ...ctes], reads: [...reads.values()] };
+}
+
+/**
+ * Each question's text as a subquery, by its id: a question joined to
+ * itself is read once, so the parts of its `WITH` are named once.
+ */
+function derivedTables(
+  sources: readonly NativeSource[],
+  dialect: Dialect,
+): ReadonlyMap<string, DerivedTable> {
+  const tables = new Map<string, DerivedTable>();
+  for (const { id, text } of sources) {
+    if (!tables.has(id)) tables.set(id, derivedTable(text, dialect));
+  }
+  for (const [id, { parts }] of tables) {
+    for (const [other, { names }] of tables) {
+      const shared = other === id ? undefined : parts.find((part) => names.has(part.key));
+      if (shared !== undefined) throw sharedName(shared.name, dialect.displayName);
+    }
+  }
+  return tables;
 }
 
 /** The very same rendered SQL and tags, numbered from the start of this question. */
@@ -199,7 +243,7 @@ export function changedColumn(
   found: readonly DescribedColumn[],
   dialect: Dialect,
   confirmed?: readonly string[],
-): QueryColumn | ChangedKind | "shape" | null {
+): QueryColumn | ChangedKind | "shape" | "distinct" | null {
   const { columns, positional, used } = read;
   const rules = dialect.nativeColumns;
   const before = columns.map(label);
@@ -213,6 +257,8 @@ export function changedColumn(
     const key = rules.key(column.name);
     byName.set(key, byName.has(key) ? null : column);
   }
+  const repeats = byName.size !== names.length;
+  const shadowed = repeats ? rules.shadowed?.(names.map(rules.key)) : undefined;
   const same =
     (!positional && !columns.some((c) => c.reportedName === undefined)) ||
     (before.length === names.length &&
@@ -222,7 +268,9 @@ export function changedColumn(
     const column = columns[index];
     const name = before[index];
     if (!column || name === undefined) return "shape";
-    const named = byName.get(rules.key(name));
+    if (legacyFallback(column, index)) return column;
+    const key = rules.key(name);
+    const named = byName.get(key);
     if (
       named === undefined ||
       qualified.has(name) ||
@@ -231,12 +279,18 @@ export function changedColumn(
     )
       return column;
     if (!same) continue;
-    const now = positional ? found[index] : named;
+    // A positional read requires the full layout above to match. Only
+    // its blanks and repeats use that position for the kind check too.
+    const byPlace = positional && (blankColumn(name) || named === null);
+    if (!byPlace && repeats && (rules.uniqueRequired || shadowed?.has(key))) return "distinct";
+    const now = byPlace ? found[index] : named;
     if (!now) return "shape";
     if (now.baseType === undefined) continue;
     const old = column.databaseType ?? "";
     const current = now.databaseType ?? "";
-    if (!current && !old && rules.checkValue) continue;
+    // Nothing is declared now, so the check is of the values, as they are read. A decimal
+    // takes any number, so its declaration said no more than that; a whole number's does.
+    if (!current && rules.checkValue && (!old || column.baseType === "decimal")) continue;
     if (
       now.baseType !== column.baseType ||
       (old !== current && !rules.compatible?.(column.baseType, old, current))
@@ -247,19 +301,16 @@ export function changedColumn(
   return same ? null : "shape";
 }
 
-/** Whether this engine needs a column list even when every used name is unique. */
+/** Rebind a count of rows alone where duplicate names would prevent the read. */
 export function needsAliases(
   read: NativeRead,
   names: readonly string[],
   dialect: Dialect,
 ): boolean {
-  if (read.positional) return false;
-  const { key, synthetic, uniqueRequired } = dialect.nativeColumns;
-  if (!uniqueRequired && !synthetic) return false;
+  const { key, uniqueRequired } = dialect.nativeColumns;
+  if (!uniqueRequired || read.used.size) return false;
   const labels = read.columns.map(label);
-  if (uniqueRequired && new Set(labels.map(key)).size !== labels.length) return true;
-  if (new Set(names.map(key)).size === names.length) return false;
   return (
-    !!uniqueRequired || (!!synthetic && [...read.used].some((i) => synthetic(labels[i] ?? "")))
+    new Set(labels.map(key)).size !== labels.length || new Set(names.map(key)).size !== names.length
   );
 }

@@ -6,11 +6,13 @@ import {
   type CardWiring,
   type ChangedDashboard,
   type CollectionAudience,
+  checkDashboardDocument,
+  checkDashboardWires,
   type Dashboard,
   type DashboardDocument,
   type DashboardDraftRun,
   type DraftRunCard,
-  MAX_DASHBOARD_BYTES,
+  isNoviError,
   NoviError,
   nameSortKey,
   newId,
@@ -20,8 +22,11 @@ import {
   parameterAsks,
   type Query,
   type QueryColumn,
+  targetKey,
+  type Visualization,
 } from "@novi/core";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { outputColumns, requiredMetadata } from "@novi/query";
+import { type AnyColumn, and, asc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import {
   actionsOf,
   type ContentAction,
@@ -37,19 +42,24 @@ import {
   refusal,
   unseen,
 } from "../access/checker.ts";
-import { authorizeWire } from "../access/query-access.ts";
+import { authorizeWire, canSeeData, queryAccess } from "../access/query-access.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { readEachRow } from "../db/each-row.ts";
 import type { QuestionReads } from "../db/question-reads.ts";
-import { knownColumns } from "../db/result-columns.ts";
+import type { StoredColumns } from "../db/result-columns.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { columnsAfterEdit } from "../pipeline/native-names.ts";
-import { targetKey } from "../pipeline/parameters.ts";
+import { columnsFor } from "../pipeline/choices.ts";
+import { lostNames } from "../pipeline/lost-names.ts";
+import { columnsForSave, settingTexts } from "../pipeline/native-names.ts";
+import { scopeFor } from "../pipeline/scope.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { chartToSave, copiedColumns } from "./chart-choices.ts";
 import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
@@ -58,19 +68,19 @@ import {
   intoOf,
   makingOf,
   ownerDashboards,
+  questionPlace,
   questionTrash,
   trashWords,
 } from "./placement.ts";
 import {
   authorizeQueryChange,
+  authorizeSavedQuery,
   canSeeQuestion,
-  checkQuestionSize,
-  kilobytes,
   moveQuestionIn,
-  type WithinChange,
 } from "./questions.ts";
 import { questionReads } from "./reads.ts";
 import { writeDashboardRevision, writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
+import { type DraftSave, savePrepared, type WithinChange } from "./save.ts";
 import { NEWER_QUESTION, newerVersion } from "./unreadable.ts";
 
 /**
@@ -84,7 +94,8 @@ import { NEWER_QUESTION, newerVersion } from "./unreadable.ts";
 const PART_TAKEN =
   "Another dashboard has a card or tab with an id this save uses. Reload the dashboard, then make your change again.";
 
-const STALE =
+/** What a change, or a copy, of a dashboard at another revision than its latest is refused with. */
+export const STALE =
   "Someone saved this dashboard since you opened it. Reload it to see their changes, then make yours again.";
 
 /**
@@ -179,6 +190,8 @@ interface CardQuestions {
    * must be allowed to see a question, so a save may give it as the reason.
    */
   trashed: Map<string, string>;
+  /** Every one the subject may see, as stored, in the trash or not. */
+  seen: Map<string, QuestionRow>;
 }
 
 /**
@@ -187,7 +200,7 @@ interface CardQuestions {
  * shown on the live dashboard. Its own history can name a removed question.
  */
 export async function cardQuestions(
-  services: Pick<Services, "db">,
+  services: { db: Executor },
   checker: AccessChecker,
   ids: readonly string[],
   /** A dashboard's history may name its own removed questions, after the same access check. */
@@ -196,34 +209,30 @@ export async function cardQuestions(
   const visible = new Map<string, Shown>();
   const unavailable = new Map<string, string>();
   const trashed = new Map<string, string>();
-  if (ids.length === 0) return { visible, unavailable, trashed };
-  const wanted = [...new Set(ids)];
-  let rows: QuestionRow[];
-  try {
-    rows = await services.db.select().from(questions).where(inIds(questions.id, wanted));
-  } catch (error) {
-    if (!isUnreadableDocument(error)) throw error;
-    // One this version cannot read is not shown; it says why to someone who may see where it is.
-    rows = [];
-    for (const id of wanted) {
-      try {
-        const [row] = await services.db.select().from(questions).where(eq(questions.id, id));
-        if (row) rows.push(row);
-      } catch (each) {
-        if (!isUnreadableDocument(each)) throw each;
-        const [place] = await services.db
-          .select({ collectionId: questions.collectionId, dashboardId: questions.dashboardId })
-          .from(questions)
-          .where(eq(questions.id, id));
-        if (place && contentAllows(await checker.questionContentLevel(place), "view")) {
-          unavailable.set(id, NEWER_QUESTION);
-        }
-      }
-    }
+  const seen = new Map<string, QuestionRow>();
+  if (ids.length === 0) return { visible, unavailable, trashed, seen };
+  const read = await readEachRow(services.db, questions, inIds(questions.id, [...new Set(ids)]));
+  const owners = await ownerDashboards(
+    services.db,
+    read.map(({ known }) => known),
+  );
+  const placeOf = (known: Partial<QuestionRow>) => questionPlace(known, owners) ?? "";
+  const levels = await checker.collectionLevels(read.flatMap(({ known }) => placeOf(known) || []));
+  // Nothing more is read of one the subject may not open.
+  const open = read.filter(({ known }) =>
+    contentAllows(levels.get(placeOf(known)) ?? "none", "view"),
+  );
+  if (!checker.isAdmin) {
+    await scopeFor(services, checker).loadTablesOf(open.flatMap(({ row }) => row?.query ?? []));
   }
-  const owners = await ownerDashboards(services.db, rows);
-  for (const row of rows) {
-    if (!(await canSeeQuestion(services, checker, row))) continue;
+  for (const { row, known } of open) {
+    if (!row) {
+      // One this version cannot read is not shown; whoever may see where it is is told why.
+      if (known.id) unavailable.set(known.id, NEWER_QUESTION);
+      continue;
+    }
+    if (!canSeeData(await queryAccess(services, checker, row.query))) continue;
+    seen.set(row.id, row);
     const trash = await questionTrash(checker, row, owners.get(row.dashboardId ?? ""));
     if (isTrashed(trash) && row.dashboardId !== historyOf) {
       const words = trashWords(trash, row.dashboardId !== null);
@@ -231,9 +240,90 @@ export async function cardQuestions(
       trashed.set(row.id, words);
       continue;
     }
-    visible.set(row.id, { row, canEdit: (await checker.questionContentLevel(row)) === "edit" });
+    visible.set(row.id, { row, canEdit: levels.get(placeOf(row)) === "edit" });
   }
-  return { visible, unavailable, trashed };
+  return { visible, unavailable, trashed, seen };
+}
+
+/**
+ * Of the questions that belong to a dashboard and that a person may see
+ * (`seen`), those a copy they make of it holds: every one but those built,
+ * at any depth, on a question of a dashboard that is not in the copy. It
+ * may be one of this dashboard's that they may not see or that is in the
+ * trash, or another dashboard's: a save names none of those
+ * (`requireOwnSources` in `content/questions.ts`), a stored row may.
+ *
+ * So no question of a copy names a question of another dashboard: a copy is
+ * built on nothing of the one it was made from, and keeps no question there
+ * from being deleted. A question in a collection is named as it is, in
+ * whatever state.
+ */
+async function questionsInCopy(
+  executor: Executor,
+  seen: readonly Pick<QuestionRow, "id" | "query">[],
+): Promise<Set<string>> {
+  const named = new Map(seen.map(({ id, query }) => [id, requiredMetadata(query).questions]));
+  const held = new Set(named.keys());
+  const others = [...new Set([...named.values()].flat())].filter((id) => !held.has(id));
+  if (others.length === 0) return held;
+  const belonging = await executor
+    .select({ id: questions.id })
+    .from(questions)
+    .where(and(inIds(questions.id, others), isNotNull(questions.dashboardId)));
+  const missing = new Set(belonging.map((question) => question.id));
+  // One left out leaves out what is built on it, until nothing more is.
+  let before: number;
+  do {
+    before = held.size;
+    for (const id of held) {
+      if (!named.get(id)?.some((each) => missing.has(each))) continue;
+      held.delete(id);
+      missing.add(id);
+    }
+  } while (held.size < before);
+  return held;
+}
+
+/**
+ * What a copy of a dashboard holds of its cards when a person makes it, and
+ * the questions of the dashboard's own that come along. `seen` is what they
+ * may see of the questions the cards show (`cardQuestions`).
+ *
+ * One rule for every card: one whose question they may not see is not in
+ * the copy, wherever the question lives, for what the dashboard says of it
+ * there (its title, its settings, its wires) is not theirs to hand on
+ * either. Nor is one of the dashboard's own questions that does not come
+ * along (`questionsInCopy`).
+ */
+export async function cardsInCopy(
+  executor: Executor,
+  cards: readonly CardRow[],
+  seen: ReadonlyMap<string, QuestionRow>,
+): Promise<{ cards: CardRow[]; own: QuestionRow[] }> {
+  // One in the trash is not brought back by a copy of it.
+  const belonging = [...seen.values()].filter(
+    (question) => question.dashboardId !== null && question.archivedAt === null,
+  );
+  const held = await questionsInCopy(executor, belonging);
+  return {
+    cards: cards.filter((card) => {
+      if (card.questionId === null) return true;
+      const question = seen.get(card.questionId);
+      return question !== undefined && (question.dashboardId === null || held.has(question.id));
+    }),
+    own: belonging.filter((question) => held.has(question.id)),
+  };
+}
+
+/** The columns of each question shown, by its id, as the subject is told them. */
+async function columnsShown(
+  services: Services,
+  checker: AccessChecker,
+  { visible }: CardQuestions,
+): Promise<Map<string, QueryColumn[]>> {
+  const columns = new Map<string, QueryColumn[]>();
+  for (const [id, { row }] of visible) columns.set(id, await columnsFor(services, checker, row));
+  return columns;
 }
 
 /** A question that belongs to a dashboard, in the shape the dashboard's document reads and saves. */
@@ -258,6 +348,8 @@ function describeCard(
   shown: CardQuestions & {
     /** Who can open each question shown, by its id. */
     audiences: Map<string, CollectionAudience>;
+    /** The columns of each, by its id (`columnsShown`). */
+    columns: Map<string, QueryColumn[]>;
   },
   editing: "as-granted" | "read-only",
 ): Card {
@@ -277,7 +369,10 @@ function describeCard(
   const question = card.questionId ? shown.visible.get(card.questionId) : undefined;
   if (!question) {
     const why = card.questionId ? shown.unavailable.get(card.questionId) : undefined;
-    const unavailable: CardQuestion = { available: false, ...(why ? { message: why } : {}) };
+    const unavailable: CardQuestion = {
+      available: false,
+      ...(why ? { message: why } : {}),
+    };
     return {
       ...layout,
       kind: "question",
@@ -300,7 +395,7 @@ function describeCard(
       queryType: row.queryType,
       datasourceId: row.query.datasourceId,
       visualization: row.visualization,
-      resultColumns: knownColumns(row.resultColumns),
+      resultColumns: shown.columns.get(row.id) ?? [],
       ownedByDashboard: owned,
       canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
@@ -345,15 +440,16 @@ export async function draftCards(
   const nobody: CollectionAudience = { kind: "groups", groups: [], more: 0 };
   const audienceOf = (place: string | null) =>
     (place === null ? undefined : byPlace.get(place)) ?? nobody;
-  const columns = new Map<string, QueryColumn[]>();
+  const columns = await columnsShown(services, checker, shown);
   for (const question of owned) {
-    const described = await authorizeQueryChange(services, checker, question.query).catch(
+    const resolved = await authorizeQueryChange(services, checker, question.query).then(
+      ({ graph }) => graph.root.resolved,
       (error: unknown) => {
-        if (error instanceof NoviError) return { resultColumns: null };
+        if (error instanceof NoviError) return null;
         throw error;
       },
     );
-    columns.set(question.id, described.resultColumns ?? []);
+    columns.set(question.id, resolved ? outputColumns(resolved) : []);
   }
   return cards.map((card): Card => {
     if (card.kind !== "question") return card;
@@ -406,7 +502,7 @@ export async function draftCards(
         queryType: row.queryType,
         datasourceId: row.query.datasourceId,
         visualization: row.visualization,
-        resultColumns: knownColumns(row.resultColumns),
+        resultColumns: columns.get(row.id) ?? [],
         ownedByDashboard: dashboardId !== null && row.dashboardId === dashboardId,
         canEdit,
         revision: row.revision,
@@ -420,7 +516,7 @@ export async function draftCards(
 
 /** The dashboard document as the subject may see it. */
 export async function describeDashboard(
-  services: Pick<Services, "db">,
+  services: Services,
   checker: AccessChecker,
   row: DashboardRow,
 ): Promise<Dashboard> {
@@ -443,6 +539,7 @@ export async function describeDashboard(
     cards.flatMap((card) => (card.questionId ? [card.questionId] : [])),
   );
   const owned = [...shown.visible.values()].filter((each) => each.row.dashboardId === row.id);
+  const inCopy = await cardsInCopy(services.db, cards, shown.seen);
   // Each question shown is opened by who can open what is in its collection; the dashboard's
   // own, by who can open the dashboard.
   const placeOf = (question: QuestionRow) =>
@@ -459,6 +556,7 @@ export async function describeDashboard(
       return [each.row.id, (place === null ? undefined : byPlace.get(place)) ?? nobody] as const;
     }),
   );
+  const columns = await columnsShown(services, checker, shown);
   return {
     id: row.id,
     name: row.name,
@@ -471,7 +569,7 @@ export async function describeDashboard(
       describeCard(
         card,
         row.id,
-        { ...shown, audiences },
+        { ...shown, audiences, columns },
         isTrashed(facts.trash) ? "read-only" : "as-granted",
       ),
     ),
@@ -484,6 +582,7 @@ export async function describeDashboard(
     updatedAt: row.updatedAt.toISOString(),
     actions: actionsOf(facts),
     audience: byPlace.get(row.collectionId) ?? nobody,
+    copyLeavesOut: isTrashed(facts.trash) ? 0 : cards.length - inCopy.cards.length,
   };
 }
 
@@ -501,18 +600,21 @@ export async function getDashboard(
   options: { remember?: boolean } = {},
 ): Promise<Dashboard> {
   checker.requireReportItem("dashboard", id);
-  const row = await loadDashboard(services.db, checker, id);
-  await requireLevel(checker, row, "view");
+  const dashboard = await onSteadyAccess(checker, async () => {
+    const row = await loadDashboard(services.db, checker, id);
+    await requireLevel(checker, row, "view");
+    try {
+      return await describeDashboard(services, checker, row);
+    } catch (error) {
+      // A card's own documents this version cannot read: the dashboard cannot be shown whole.
+      if (isUnreadableDocument(error)) throw newerVersion("dashboard");
+      throw error;
+    }
+  });
   if (options.remember !== false) {
     await recordView(services, services.db, subject.userId, "dashboard", id);
   }
-  try {
-    return await describeDashboard(services, checker, row);
-  } catch (error) {
-    // A card's own documents this version cannot read: the dashboard cannot be shown whole.
-    if (isUnreadableDocument(error)) throw newerVersion("dashboard");
-    throw error;
-  }
+  return dashboard;
 }
 
 export async function createDashboard(
@@ -520,7 +622,6 @@ export async function createDashboard(
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   input: { name: string; description?: string | null; collectionId: string },
-  options: { within?: WithinChange } = {},
 ): Promise<Dashboard> {
   await requireWritableCollection(checker, input.collectionId);
   const now = services.clock.now();
@@ -550,10 +651,27 @@ export async function createDashboard(
       entityId: id,
       details: { collectionId: input.collectionId },
     });
-    await options.within?.(tx, { id, revision: 1 });
     return inserted!;
   });
   return describeDashboard(services, accessFor(services, actor.subject), row);
+}
+
+/**
+ * Refuses unless a dashboard may be made in the collection its first save,
+ * or the copy of another, names. The refusal says it is the place that was refused
+ * (`details.collectionId`, the id as sent), so the page asks for another.
+ */
+export async function requireDestination(
+  checker: AccessChecker,
+  collectionId: string,
+): Promise<void> {
+  try {
+    await requireWritableCollection(checker, collectionId);
+  } catch (error) {
+    if (!isNoviError(error)) throw error;
+    const { code, message, details } = error;
+    throw new NoviError(code, message, { details: { ...details, collectionId }, cause: error });
+  }
 }
 
 /**
@@ -561,185 +679,63 @@ export async function createDashboard(
  * its filters, tabs, cards, and own questions, or not at all, whatever
  * refuses or fails. Decided as a save of a dashboard not made yet is
  * (`prepareSave`), and again on where it goes under the tree's lock.
- * `within` runs in that transaction once it is all written (an agent's
- * draft is marked published there).
+ * A draft is decided before the write and finished with it.
  */
 export async function createDashboardWith(
   services: Services,
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   input: Omit<DashboardDocument, "revision"> & { collectionId: string },
-  options: { within?: WithinChange } = {},
+  options: { draft?: DraftSave | undefined } = {},
 ): Promise<Dashboard> {
   const { collectionId, ...fields } = input;
-  await requireWritableCollection(checker, collectionId);
   const id = newId(services.clock.now().getTime());
   const document: DashboardDocument = { ...fields, revision: 1 };
-  const prepared = await prepareSave(services, checker, id, null, document);
-  const { now } = prepared;
-  const userId = actor.subject.userId;
-  const row = await treeChange(services.db, "shared", async (tx) => {
-    await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
-    const [inserted] = await tx
-      .insert(dashboards)
-      .values({
-        id,
-        collectionId,
-        name: document.name,
-        sortKey: nameSortKey(document.name),
-        description: document.description,
-        parameters: document.parameters,
-        revision: 1,
-        createdBy: userId,
-        updatedBy: userId,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
-    await writeDocument(services, tx, actor, id, document, prepared);
-    await writeDashboardRevision(services, tx, id, 1, userId);
-    await audit(services, tx, actor, {
-      action: "dashboard.create",
-      entityType: "dashboard",
-      entityId: id,
-      details: {
-        collectionId,
-        cards: prepared.rows.length,
-        tabs: document.tabs.length,
-        questions: prepared.owned.map((change) => change.input.id),
-      },
-    });
-    await options.within?.(tx, { id, revision: 1 });
-    return inserted!;
-  });
+  const row = await savePrepared(
+    services.db,
+    id,
+    options.draft,
+    async () => {
+      await requireDestination(checker, collectionId);
+      return prepareSave(services, checker, id, null, document);
+    },
+    async (tx, prepared) => {
+      const { now } = prepared;
+      const userId = actor.subject.userId;
+      await requireDestination(accessFor({ db: tx }, checker.subject), collectionId);
+      const [inserted] = await tx
+        .insert(dashboards)
+        .values({
+          id,
+          collectionId,
+          name: document.name,
+          sortKey: nameSortKey(document.name),
+          description: document.description,
+          parameters: document.parameters,
+          revision: 1,
+          createdBy: userId,
+          updatedBy: userId,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      await writeDocument(services, tx, actor, id, document, prepared);
+      await writeDashboardRevision(services, tx, id, 1, userId);
+      await audit(services, tx, actor, {
+        action: "dashboard.create",
+        entityType: "dashboard",
+        entityId: id,
+        details: {
+          collectionId,
+          cards: prepared.rows.length,
+          tabs: document.tabs.length,
+          questions: prepared.owned.map((change) => change.input.id),
+        },
+      });
+      return inserted!;
+    },
+  );
   return describeDashboard(services, accessFor(services, actor.subject), row);
-}
-
-/** Checks a document's own consistency: its size, ids, tabs, parameters, and wiring. */
-function checkDocument(document: DashboardDocument): void {
-  const invalid = (message: string) => new NoviError("invalid-request", message);
-  const { questions: _questions, ...own } = document;
-  checkDashboardBytes(own);
-  const tabIds = new Set(document.tabs.map((tab) => tab.id));
-  if (tabIds.size !== document.tabs.length) throw invalid("Two tabs have the same id.");
-  const cardIds = checkCardIds(document.cards);
-  for (const id of cardIds) if (tabIds.has(id)) throw invalid("A card and a tab have the same id.");
-  for (const card of document.cards) {
-    if (card.x + card.w > 24) throw invalid("A card reaches past the 24th column.");
-    if (
-      document.tabs.length === 0
-        ? card.tabId !== null
-        : card.tabId === null || !tabIds.has(card.tabId)
-    ) {
-      throw invalid(
-        document.tabs.length === 0
-          ? "A card names a tab, but the dashboard has none."
-          : "Every card must be on one of the dashboard's tabs.",
-      );
-    }
-  }
-  checkFilters(document.parameters);
-  const parameterIds = new Set(document.parameters.map((parameter) => parameter.id));
-  const wirings = document.cards.flatMap((card) =>
-    card.kind === "question" ? [card.wiring ?? []] : [],
-  );
-  checkWires(parameterIds, wirings);
-  checkRepeatedWires(wirings);
-}
-
-/**
- * Refuses a dashboard whose own parts (its cards, tabs, and filters: the
- * questions of its own are held to their own bound) take more than
- * `MAX_DASHBOARD_BYTES` as JSON.
- */
-function checkDashboardBytes(own: unknown): void {
-  const bytes = Buffer.byteLength(JSON.stringify(own), "utf8");
-  if (bytes <= MAX_DASHBOARD_BYTES) return;
-  throw new NoviError(
-    "invalid-request",
-    `This dashboard is too large to save: its cards, tabs, and filters take ${kilobytes(bytes)}, and a dashboard can take up to ${kilobytes(MAX_DASHBOARD_BYTES)}. Split it, or remove some cards.`,
-  );
-}
-
-/** Refuses cards that share an id; their ids. */
-function checkCardIds(cards: readonly { id: string }[]): Set<string> {
-  const ids = new Set(cards.map((card) => card.id));
-  if (ids.size !== cards.length) {
-    throw new NoviError("invalid-request", "Two cards have the same id.");
-  }
-  return ids;
-}
-
-/**
- * Holds a dashboard's draft, as a run takes it, to the bounds a save holds
- * its document to, by the save's own checks and in its words, before
- * anything of it is judged or run: its size (the cards and filters, each
- * query of the draft held to a question's bound apart, as the save holds
- * the questions of the dashboard's own), its cards' ids, its filters, and
- * its wires to filters it has.
- */
-function checkDraft(draft: DashboardDraftRun): void {
-  checkDashboardBytes({
-    parameters: draft.parameters,
-    cards: draft.cards.map(({ query: _query, ...card }) => card),
-  });
-  for (const card of draft.cards) {
-    if (card.query !== undefined) checkQuestionSize(null, { query: card.query });
-  }
-  checkCardIds(draft.cards);
-  checkFilters(draft.parameters);
-  checkWires(
-    new Set(draft.parameters.map((parameter) => parameter.id)),
-    draft.cards.map((card) => card.wiring),
-  );
-  checkRepeatedWires(draft.cards.map((card) => card.wiring));
-}
-
-/** Refuses filters that share an id or a name in the address. */
-function checkFilters(parameters: readonly Parameter[]): void {
-  const invalid = (message: string) => new NoviError("invalid-request", message);
-  const ids = new Set(parameters.map((parameter) => parameter.id));
-  if (ids.size !== parameters.length) throw invalid("Two filters have the same id.");
-  const slugs = new Set(parameters.map((parameter) => parameter.slug));
-  if (slugs.size !== parameters.length)
-    throw invalid("Two filters have the same name in the address.");
-}
-
-/**
- * Refuses a card wired to one filter twice at the same target (`targetKey`:
- * the same tag, or the same column at the same step); one filter on two
- * targets of a card stays. Held to what a save or a draft sends, so
- * wiring stored before, on a card the sender may not see, refuses nobody.
- */
-function checkRepeatedWires(wirings: readonly (readonly CardWiring[])[]): void {
-  for (const wiring of wirings) {
-    const seen = new Set(
-      wiring.map((wire) => JSON.stringify([wire.parameterId, targetKey(wire.target)])),
-    );
-    if (seen.size !== wiring.length) {
-      throw new NoviError(
-        "invalid-request",
-        "A card is wired to the same filter twice in the same place.",
-      );
-    }
-  }
-}
-
-/** Refuses wiring to a filter the dashboard does not have. */
-function checkWires(
-  parameterIds: ReadonlySet<string>,
-  wirings: readonly (readonly CardWiring[])[],
-): void {
-  for (const wiring of wirings) {
-    for (const wire of wiring) {
-      if (!parameterIds.has(wire.parameterId)) {
-        throw new NoviError(
-          "invalid-request",
-          "A card is wired to a filter the dashboard does not have.",
-        );
-      }
-    }
-  }
 }
 
 /** Refuses a save whose new or changed wires the saver may not make; see `saveDashboard`. */
@@ -916,35 +912,38 @@ export interface DraftRunJudge {
   card(card: DraftRunCard): Promise<CardWiring[]>;
 }
 
+/** A dashboard being edited, or the collection where the editor would make it. */
+export type DashboardTarget = { id: string } | { collectionId: string };
+
 /**
- * Begins a run of a dashboard's draft (`runRoutes.dashboard` with
- * `draft`): the person must be able to save the dashboard (`edit` on it,
- * refused as the save refuses), the draft is held whole to the bounds the
- * save holds a document to (`checkDraft`), and each card is then judged by
- * the rules the save holds it to, read against the dashboard as it is
- * stored now, each wire once in the run.
- * A dashboard that does not exist, or that the person may not see, is one
- * that does not exist, as for the save: a draft of a dashboard not saved
- * yet has none of its own to run against.
+ * A draft run needs what saving it needs. Only an existing dashboard
+ * supplies stored filters and wires. A new one has no stored grants on
+ * wires, even when a card or question id matches one elsewhere.
  */
 export async function draftRunJudge(
   services: Services,
   checker: AccessChecker,
-  id: string,
+  target: DashboardTarget,
   draft: DashboardDraftRun,
 ): Promise<DraftRunJudge> {
-  const current = await loadDashboard(services.db, checker, id);
-  await requireCurrent(checker, current, null, "edit");
-  checkDraft(draft);
-  const storedCards = await services.db
-    .select()
-    .from(dashboardCards)
-    .where(eq(dashboardCards.dashboardId, id));
+  let current: DashboardRow | null = null;
+  if ("id" in target) {
+    current = await loadDashboard(services.db, checker, target.id);
+    await requireCurrent(checker, current, null, "edit");
+  } else await requireWritableCollection(checker, target.collectionId);
+  checkDashboardDocument(draft);
+  const storedCards = current
+    ? await services.db
+        .select()
+        .from(dashboardCards)
+        .where(eq(dashboardCards.dashboardId, current.id))
+    : [];
   const storedById = new Map(storedCards.map((card) => [card.id, card]));
   const shown = new Set(storedCards.flatMap((card) => (card.questionId ? [card.questionId] : [])));
-  requireStoredFilters(current.parameters, draft.parameters, {
-    seesEveryCard: seesEveryCard(storedCards, await cardQuestions(services, checker, [...shown])),
-  });
+  if (current)
+    requireStoredFilters(current.parameters, draft.parameters, {
+      seesEveryCard: seesEveryCard(storedCards, await cardQuestions(services, checker, [...shown])),
+    });
   const filters = wiredFilters(current, draft.parameters);
   const judged: Judged = new Map();
   return {
@@ -1005,8 +1004,12 @@ interface OwnedChange {
   stored: QuestionRow | undefined;
   /** For a structured query that is new or changed: its columns, as `describe()` gives them. */
   resultColumns: QueryColumn[] | null;
+  /** For a question the save makes: the columns it starts with, and its chart as stored. */
+  made: { resultColumns: StoredColumns; visualization: Visualization } | null;
   /** For a query that is new or changed: what it reads, for its row (`content/reads.ts`). */
   reads: QuestionReads | null;
+  /** The names the stored query no longer gives, which a changed one may not give out again. */
+  lost: ReadonlySet<string>;
   queryChanged: boolean;
 }
 
@@ -1015,7 +1018,8 @@ interface OwnedChange {
  * what is stored: each shown by a card, none belonging elsewhere, a new
  * one without a revision. Returns those the save makes or changes, each
  * authorized as a query the saver composed when its query is new or
- * changed. One listed as it is stored is left alone.
+ * changed, and built on no other dashboard's question. One listed as it is
+ * stored is left alone.
  */
 async function ownedChanges(
   services: Services,
@@ -1025,25 +1029,16 @@ async function ownedChanges(
   restoring: boolean,
 ): Promise<OwnedChange[]> {
   const listed = document.questions ?? [];
-  const invalid = (message: string) => new NoviError("invalid-request", message);
-  const shown = new Set(
-    document.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
-  );
-  const ids = new Set(listed.map((question) => question.id));
-  if (ids.size !== listed.length)
-    throw invalid("Two of the dashboard's questions have the same id.");
-  for (const question of listed) {
-    if (!shown.has(question.id)) {
-      throw invalid(
-        `The question “${question.name}” belongs to the dashboard but no card shows it.`,
-      );
-    }
-  }
   if (listed.length === 0) return [];
   const rows = await services.db
     .select()
     .from(questions)
-    .where(inIds(questions.id, [...ids]));
+    .where(
+      inIds(
+        questions.id,
+        listed.map((question) => question.id),
+      ),
+    );
   const stored = new Map(rows.map((row) => [row.id, row]));
   const changes: OwnedChange[] = [];
   for (const input of listed) {
@@ -1055,7 +1050,6 @@ async function ownedChanges(
     if (row && row.dashboardId !== dashboardId) throw ownIdTaken(input.name);
     if (row && !(await canSeeQuestion(services, checker, row))) throw unseen("question");
     if (!row && input.revision !== undefined) throw unseen("question");
-    checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
     const queryChanged = !row || !sameJson(row.query, input.query);
     const changed =
       queryChanged ||
@@ -1065,16 +1059,50 @@ async function ownedChanges(
       !sameJson(row.visualization, input.visualization);
     const described =
       queryChanged || restoring
-        ? (await authorizeQueryChange(services, checker, input.query, row ? row.id : undefined))
-            .resultColumns
+        ? (
+            await authorizeSavedQuery(services, checker, input.query, {
+              id: row?.id,
+              dashboardId,
+              stored: row?.query,
+            })
+          ).resultColumns
         : null;
     if (!changed) continue;
     const reads = queryChanged
       ? await questionReads(services.db, input.query, input.id, services.engines)
       : null;
-    changes.push({ input, stored: row, resultColumns: described, reads, queryChanged });
+    const lost = row && queryChanged ? await lostNames(services, checker, row) : new Set<string>();
+    changes.push({
+      input,
+      stored: row,
+      resultColumns: described,
+      made: row ? null : await madeWith(services, checker, input, described, restoring),
+      reads,
+      lost,
+      queryChanged,
+    });
   }
   return changes;
+}
+
+/** The columns a question the save makes starts with, and its chart as it is stored with them. */
+async function madeWith(
+  services: Services,
+  checker: AccessChecker,
+  { id, name, query, visualization }: OwnedQuestion,
+  described: QueryColumn[] | null,
+  restoring: boolean,
+): Promise<NonNullable<OwnedChange["made"]>> {
+  const { resultColumns: copied, held } = await copiedColumns(
+    services,
+    checker,
+    query,
+    visualization,
+  );
+  const resultColumns = described ?? copied;
+  if (restoring) return { resultColumns, visualization };
+  const row = { id, name, query, resultColumns };
+  return { resultColumns, visualization: await chartToSave(services, row, visualization, held) };
 }
 
 /** A question row as a change will leave it, for judging the cards and wires that show it. */
@@ -1159,6 +1187,8 @@ interface PreparedSave {
   rows: (typeof dashboardCards.$inferInsert)[];
   owned: OwnedChange[];
   storedCards: CardRow[];
+  /** The document is a version of the dashboard put back: its charts are stored as they were. */
+  restoring: boolean;
   now: Date;
 }
 
@@ -1177,7 +1207,7 @@ async function prepareSave(
   document: DashboardDocument,
   restoring = false,
 ): Promise<PreparedSave> {
-  checkDocument(document);
+  checkDashboardDocument(document);
 
   const storedCards =
     current === null
@@ -1258,12 +1288,12 @@ async function prepareSave(
   });
 
   // The document as it will be stored, hidden cards' wiring included, holds together.
-  checkWires(
+  checkDashboardWires(
     parameterIds,
     rows.map((card) => card.wiring ?? []),
   );
   await checkWiring(services, checker, filters, rows, visible, storedById, owned);
-  return { rows, owned, storedCards, now };
+  return { rows, owned, storedCards, restoring, now };
 }
 
 /**
@@ -1326,7 +1356,7 @@ async function requireUnseenCardsKept(
 export async function checkDashboardSave(
   services: Services,
   checker: AccessChecker,
-  target: { id: string } | { collectionId: string },
+  target: DashboardTarget,
   document: Omit<DashboardDocument, "revision">,
 ): Promise<void> {
   if ("id" in target) {
@@ -1373,60 +1403,63 @@ export async function saveDashboard(
   actor: Actor & { subject: UserSubject },
   id: string,
   document: DashboardDocument,
-  options: { within?: WithinChange; restoring?: boolean } = {},
+  options: { draft?: DraftSave | undefined; within?: WithinChange; restoring?: boolean } = {},
 ): Promise<Dashboard> {
-  const current = await loadDashboard(services.db, checker, id);
-  await requireCurrent(checker, current, document.revision, "edit");
-  const { rows, owned, storedCards, now } = await prepareSave(
-    services,
-    checker,
+  const row = await savePrepared(
+    services.db,
     id,
-    current,
-    document,
-    options.restoring,
+    options.draft,
+    async () => {
+      const current = await loadDashboard(services.db, checker, id);
+      await requireCurrent(checker, current, document.revision, "edit");
+      return prepareSave(services, checker, id, current, document, options.restoring);
+    },
+    async (tx, prepared) => {
+      const { rows, owned, storedCards, now } = prepared;
+      // Decided again on the dashboard's place as this transaction sees it.
+      const decide = accessFor({ db: tx }, checker.subject);
+      await requireCurrent(decide, await lockDashboard(tx, id), document.revision, "edit");
+      if (decide.changesOnlyWhatItSees) {
+        await requireUnseenCardsKept(tx, decide, storedCards, rows);
+      }
+      const [updated] = await tx
+        .update(dashboards)
+        .set({
+          name: document.name,
+          sortKey: nameSortKey(document.name),
+          description: document.description,
+          parameters: document.parameters,
+          revision: sql`${dashboards.revision} + 1`,
+          updatedBy: actor.subject.userId,
+          updatedAt: now,
+        })
+        .where(and(eq(dashboards.id, id), eq(dashboards.revision, document.revision)))
+        .returning();
+      if (!updated) throw new NoviError("conflict", STALE);
+
+      await writeDocument(services, tx, actor, id, document, prepared);
+
+      await writeDashboardRevision(services, tx, id, updated.revision, actor.subject.userId);
+      await audit(services, tx, actor, {
+        action: "dashboard.update",
+        entityType: "dashboard",
+        entityId: id,
+        details: {
+          revision: updated.revision,
+          cards: rows.length,
+          tabs: document.tabs.length,
+          questions: owned.map((change) => change.input.id),
+        },
+      });
+      await options.within?.(tx, { id, revision: updated.revision });
+      return updated;
+    },
   );
-
-  const row = await treeChange(services.db, "shared", async (tx) => {
-    // Decided again on the dashboard's place as this transaction sees it.
-    const decide = accessFor({ db: tx }, checker.subject);
-    await requireCurrent(decide, await lockDashboard(tx, id), document.revision, "edit");
-    if (decide.changesOnlyWhatItSees) {
-      await requireUnseenCardsKept(tx, decide, storedCards, rows);
-    }
-    const [updated] = await tx
-      .update(dashboards)
-      .set({
-        name: document.name,
-        sortKey: nameSortKey(document.name),
-        description: document.description,
-        parameters: document.parameters,
-        revision: sql`${dashboards.revision} + 1`,
-        updatedBy: actor.subject.userId,
-        updatedAt: now,
-      })
-      .where(and(eq(dashboards.id, id), eq(dashboards.revision, document.revision)))
-      .returning();
-    if (!updated) throw new NoviError("conflict", STALE);
-
-    await writeDocument(services, tx, actor, id, document, { rows, owned, storedCards, now });
-
-    await writeDashboardRevision(services, tx, id, updated.revision, actor.subject.userId);
-    await audit(services, tx, actor, {
-      action: "dashboard.update",
-      entityType: "dashboard",
-      entityId: id,
-      details: {
-        revision: updated.revision,
-        cards: rows.length,
-        tabs: document.tabs.length,
-        questions: owned.map((change) => change.input.id),
-      },
-    });
-    await options.within?.(tx, { id, revision: updated.revision });
-    return updated;
-  });
   return describeDashboard(services, accessFor(services, actor.subject), row);
 }
+
+/** What an insert gave a column of a row that is there already, for writing many rows at once. */
+const given = (column: AnyColumn): SQL => sql`excluded.${sql.identifier(column.name)}`;
 
 /**
  * Writes a dashboard's document in a save's transaction, after its row:
@@ -1443,9 +1476,11 @@ async function writeDocument(
   document: Pick<DashboardDocument, "cards" | "tabs">,
   prepared: PreparedSave,
 ): Promise<void> {
-  const { rows, owned, storedCards, now } = prepared;
+  const { storedCards, now } = prepared;
   // Its questions first, so the cards that show them can refer to them.
-  await writeOwned(services, tx, actor, id, owned, now);
+  await writeOwned(services, tx, actor, id, prepared);
+  const rows = await withCharts(services, tx, prepared);
+  await requireShownThere(tx, rows);
 
   const keepCards = document.cards.map((card) => card.id);
   await tx
@@ -1464,40 +1499,47 @@ async function writeDocument(
         : and(eq(dashboardTabs.dashboardId, id), notInIds(dashboardTabs.id, keepTabs)),
     );
   // A tab or card is written only as this dashboard's: one another dashboard holds is not.
-  for (const [position, tab] of document.tabs.entries()) {
+  if (document.tabs.length > 0) {
     const written = await tx
       .insert(dashboardTabs)
-      .values({ id: tab.id, dashboardId: id, name: tab.name, position })
+      .values(
+        document.tabs.map((tab, position) => ({
+          id: tab.id,
+          dashboardId: id,
+          name: tab.name,
+          position,
+        })),
+      )
       .onConflictDoUpdate({
         target: dashboardTabs.id,
-        set: { name: tab.name, position },
+        set: { name: given(dashboardTabs.name), position: given(dashboardTabs.position) },
         setWhere: eq(dashboardTabs.dashboardId, id),
       })
       .returning({ id: dashboardTabs.id });
-    if (written.length === 0) throw new NoviError("conflict", PART_TAKEN);
+    if (written.length < document.tabs.length) throw new NoviError("conflict", PART_TAKEN);
   }
-  for (const card of rows) {
+  if (rows.length > 0) {
     const written = await tx
       .insert(dashboardCards)
-      .values(card)
+      .values(rows)
       .onConflictDoUpdate({
         target: dashboardCards.id,
         setWhere: eq(dashboardCards.dashboardId, id),
         set: {
-          tabId: card.tabId,
-          kind: card.kind,
-          questionId: card.questionId,
-          x: card.x,
-          y: card.y,
-          w: card.w,
-          h: card.h,
-          content: card.content,
-          overrides: card.overrides,
-          wiring: card.wiring,
+          tabId: given(dashboardCards.tabId),
+          kind: given(dashboardCards.kind),
+          questionId: given(dashboardCards.questionId),
+          x: given(dashboardCards.x),
+          y: given(dashboardCards.y),
+          w: given(dashboardCards.w),
+          h: given(dashboardCards.h),
+          content: given(dashboardCards.content),
+          overrides: given(dashboardCards.overrides),
+          wiring: given(dashboardCards.wiring),
         },
       })
       .returning({ id: dashboardCards.id });
-    if (written.length === 0) throw new NoviError("conflict", PART_TAKEN);
+    if (written.length < rows.length) throw new NoviError("conflict", PART_TAKEN);
   }
 
   // Its questions that the cards read at the revision read showed, and that no card shows now.
@@ -1535,6 +1577,76 @@ async function writeDocument(
 }
 
 /**
+ * Refuses cards that show a question deleted for good since the save read
+ * it: the save holds the collection tree's lock, which a deletion takes
+ * alone, so what it finds here stays.
+ */
+async function requireShownThere(
+  tx: Executor,
+  rows: readonly { questionId?: string | null }[],
+): Promise<void> {
+  const shown = [...new Set(rows.flatMap((row) => (row.questionId ? [row.questionId] : [])))];
+  if (shown.length === 0) return;
+  const there = await tx
+    .select({ id: questions.id })
+    .from(questions)
+    .where(inIds(questions.id, shown));
+  if (there.length === shown.length) return;
+  throw new NoviError(
+    "conflict",
+    "A question on this dashboard was deleted while you were editing. Reload it, then make your changes again.",
+  );
+}
+
+/**
+ * The save's cards, each chart of a card's own checked against the question
+ * it draws, as the save leaves that one (`chartToSave`). One the dashboard
+ * already had on a card of that question is not chosen now, nor is what the
+ * question's own chart holds.
+ */
+async function withCharts(
+  services: Services,
+  tx: Executor,
+  { rows, storedCards, restoring }: PreparedSave,
+): Promise<PreparedSave["rows"]> {
+  if (restoring) return rows;
+  const had = (questionId: string) =>
+    storedCards.flatMap((card) =>
+      card.questionId === questionId && card.overrides.visualization
+        ? [card.overrides.visualization]
+        : [],
+    );
+  const given = rows.flatMap(({ questionId, overrides }) => {
+    const chart = overrides?.visualization;
+    if (!questionId || !chart) return [];
+    return had(questionId).some((each) => sameJson(each, chart)) ? [] : [questionId];
+  });
+  if (given.length === 0) return rows;
+  const drawn = await tx
+    .select()
+    .from(questions)
+    .where(inIds(questions.id, [...new Set(given)]));
+  const byId = new Map(drawn.map((question) => [question.id, question]));
+  const checked: PreparedSave["rows"] = [];
+  for (const card of rows) {
+    const chart = card.overrides?.visualization;
+    const question = byId.get(card.questionId ?? "");
+    if (!chart || !question) {
+      checked.push(card);
+      continue;
+    }
+    const held = new Set(
+      [question.visualization, ...had(question.id)].flatMap(({ settings }) => [
+        ...settingTexts(settings),
+      ]),
+    );
+    const visualization = await chartToSave(services, question, chart, held);
+    checked.push({ ...card, overrides: { ...card.overrides, visualization } });
+  }
+  return checked;
+}
+
+/**
  * Makes and changes the dashboard's questions a save brings, in its
  * transaction: each changed one locked and checked against the revision
  * read, written with a new revision and its snapshot.
@@ -1544,13 +1656,12 @@ async function writeOwned(
   tx: Executor,
   actor: Actor & { subject: UserSubject },
   dashboardId: string,
-  owned: readonly OwnedChange[],
-  now: Date,
+  { owned, restoring, now }: PreparedSave,
 ): Promise<void> {
   const userId = actor.subject.userId;
   for (const change of owned) {
     const { input } = change;
-    if (!change.stored) {
+    if (change.made) {
       const [made] = await tx
         .insert(questions)
         .values({
@@ -1564,8 +1675,7 @@ async function writeOwned(
           queryType: input.query.type,
           query: input.query,
           ...(change.reads ?? {}),
-          visualization: input.visualization,
-          resultColumns: change.resultColumns ?? [],
+          ...change.made,
           revision: 1,
           createdBy: userId,
           updatedBy: userId,
@@ -1589,13 +1699,28 @@ async function writeOwned(
       .from(questions)
       .where(and(eq(questions.id, input.id), eq(questions.dashboardId, dashboardId)))
       .for("update");
-    // Nothing changes a question in the trash, so one coming back takes what is sent.
-    if (!locked || (locked.archivedAt === null && locked.revision !== input.revision)) {
+    // Nothing changes a question in the trash, so one coming back takes what is sent. What was
+    // decided of a changed query was decided of the revision read before.
+    if (
+      !locked ||
+      (locked.archivedAt === null && locked.revision !== input.revision) ||
+      (change.queryChanged && locked.revision !== change.stored?.revision)
+    ) {
       throw new NoviError(
         "conflict",
         `Someone changed the question “${input.name}” since you opened the dashboard. Reload it to see their changes, then make yours again.`,
       );
     }
+    const resultColumns = change.queryChanged
+      ? await columnsForSave(
+          tx,
+          services.engines,
+          locked,
+          change.resultColumns,
+          input.query,
+          change.lost,
+        )
+      : locked.resultColumns;
     const [changed] = await tx
       .update(questions)
       .set({
@@ -1606,10 +1731,15 @@ async function writeOwned(
         queryType: input.query.type,
         query: input.query,
         ...(change.reads ?? {}),
-        visualization: input.visualization,
-        resultColumns: change.queryChanged
-          ? columnsAfterEdit(locked, change.resultColumns)
-          : locked.resultColumns,
+        visualization: restoring
+          ? input.visualization
+          : await chartToSave(
+              services,
+              { id: input.id, name: input.name, query: input.query, resultColumns },
+              input.visualization,
+              settingTexts(locked.visualization.settings),
+            ),
+        resultColumns,
         archivedAt: null,
         archivedBy: null,
         revision: sql`${questions.revision} + 1`,

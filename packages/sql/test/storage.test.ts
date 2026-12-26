@@ -2,7 +2,7 @@ import type { Expr, RelationInfo, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom, parseIsoText } from "@novi/core";
 import { resolve, resolveRelativeTimes } from "@novi/query";
 import { describe, expect, it } from "vitest";
-import { compile, ident, raw, render, sql } from "../src/index.ts";
+import { compile, type Dialect, ident, raw, render, sql, storedPresence } from "../src/index.ts";
 import { type EngineDescriptor, forEachDialect, forEachEngine, run } from "./engines.ts";
 import { DATASOURCE, schemaOf } from "./fixtures.ts";
 import { column, NOW, NY, STORAGES, timesQuery, timesRelation } from "./stored-times.ts";
@@ -52,20 +52,26 @@ const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The WHERE clause of a compiled filter on `times`. */
 function whereOf(descriptor: EngineDescriptor, name: string, filter: Expr): string {
+  const where = textOf(descriptor, filter)
+    .split("\n")
+    .find((line) => line.startsWith("WHERE "));
+  expect({ name, where }).not.toEqual({ name, where: undefined });
+  return where ?? "";
+}
+
+/** The statement of a filter on `times`. */
+function textOf(descriptor: EngineDescriptor, filter: Expr): string {
   const { dialect } = descriptor;
   const schema = descriptor.schema === null ? null : "shop";
   const metadata = metadataFrom([timesRelation(schema, descriptor.types)]);
   const query = resolveRelativeTimes(timesQuery(schema, filter), NOW, NY, 1);
   const resolved = resolve(query, metadata);
   expect(resolved.diagnostics).toEqual([]);
-  const text = compile(resolved, dialect, {
+  return compile(resolved, dialect, {
     reportTimeZone: NY,
     sourceTimeZone: NY,
     weekStart: 1,
   }).request.text;
-  const where = text.split("\n").find((line) => line.startsWith("WHERE "));
-  expect({ name, where }).not.toEqual({ name, where: undefined });
-  return where ?? "";
 }
 
 forEachDialect((descriptor) => {
@@ -88,10 +94,34 @@ forEachDialect((descriptor) => {
           baseType: spec.type,
           databaseType: descriptor.types[spec.kind],
         })?.present;
-        const check = present === undefined ? undefined : render(present, dialect).text;
+        // Only ignore the two declared presence tests, each bound at the same
+        // position whatever comes before it. A presence test can itself be a
+        // bound of the column, so each value is written beside its position:
+        // a filter's own bound is no presence test.
+        const shape: Dialect = {
+          ...dialect,
+          bind(_, value, ...rest) {
+            const bound = dialect.bind(1, value, ...rest);
+            return { ...bound, text: `${bound.text} /* ${String(value)} */` };
+          },
+        };
+        const field = column(spec.name, spec.type, spec.storage, descriptor.types[spec.kind]);
+        const visible = storedPresence(
+          shape,
+          { reportTimeZone: NY, sourceTimeZone: NY, weekStart: 1 },
+          sql`${raw("t0")}.${ident(spec.name)}`,
+          field,
+          "reference",
+        );
+        const checks = [present, visible].flatMap((check) =>
+          check ? [render(check, shape).text] : [],
+        );
         for (const [label, filter] of filters(spec.name)) {
-          const written = whereOf(descriptor, label, filter);
-          const where = check === undefined ? written : written.split(check).join("(present)");
+          const written = whereOf({ ...descriptor, dialect: shape }, label, filter);
+          const where = checks.reduce(
+            (text, check) => text.replaceAll(check, "(present)"),
+            written,
+          );
           const uses = where.split(stored).length - 1;
           const ranges = where.match(bare) ?? [];
           expect({ label, uses, ranges: ranges.length, where }).toEqual({
@@ -133,8 +163,13 @@ forEachDialect((descriptor) => {
       expect(dialect.time.ordered.has("iso-text")).toBe(false);
       for (const spec of STORAGES) {
         if (dialect.time.ordered.has(spec.storage)) continue;
-        const where = whereOf(descriptor, spec.storage, filters(spec.name)[0]?.[1] as Expr);
-        expect(where).toContain(dialect.quoteIdentifier(spec.name));
+        const filter = filters(spec.name)[0]?.[1] as Expr;
+        // Read in the condition, or beside the table by a name the condition reads.
+        const read =
+          dialect.applies === true
+            ? textOf(descriptor, filter).split("CROSS APPLY").slice(1).join()
+            : whereOf(descriptor, spec.storage, filter);
+        expect(read).toContain(dialect.quoteIdentifier(spec.name));
       }
     });
   });

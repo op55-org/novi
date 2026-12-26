@@ -17,6 +17,11 @@ import type { z } from "zod";
  * the status of its code. Bodies are JSON unless `stream` says otherwise.
  * A streaming route also answers with status 200 once its request is
  * accepted; what goes wrong after that arrives as values in the stream.
+ *
+ * Params, query, and body are read by the server's router, which first
+ * refuses text Novi's database cannot hold (`storable.ts`), whatever the
+ * schemas say: a contract has nothing to add for it. One whose request is
+ * not saved, or that asks for a password, says so (`textUse`).
  */
 export interface RouteContract<
   Params extends z.ZodType = z.ZodType,

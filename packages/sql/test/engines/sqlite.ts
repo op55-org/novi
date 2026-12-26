@@ -55,6 +55,9 @@ async function open(): Promise<Engine> {
   };
 }
 
+const BLANKS =
+  "SQLite keeps a blank as text in a column of numbers: each number read is compared with the empty text, so that a blank is missing";
+
 export const SQLITE: EngineDescriptor = {
   id: "sqlite",
   dialect: sqlite,
@@ -63,6 +66,9 @@ export const SQLITE: EngineDescriptor = {
   instances: [{ name: "sqlite", open }],
   // Times are text, as SQLite keeps them.
   keys: {
+    blankCalendar: ["bad", "bad", "bad"],
+    clockType: "DATETIME",
+    blankEpoch: ["bad", "bad"],
     catalog: (engine, table) => engine.raw("SELECT name,type FROM pragma_table_info(?)", [table]),
     spellings: [
       ["integer", "integer", "BIGINT", "INT"],
@@ -74,7 +80,7 @@ export const SQLITE: EngineDescriptor = {
       ["decimal", null, "NUMERIC", "DECIMAL(8,2)"],
       ["binary", null, "BLOB"],
     ],
-    changedGroups: ["DATETIME", "DATE"],
+    changedGroups: ["DATETIME", "DATE", "TEXT", "BOOLEAN", "BOOL", ["boolean", "INTEGER"]],
     probes: [
       ["date", "DATE", (n) => `date('2000-01-01',${n} || ' days')`],
       ["datetime", "DATETIME", (n) => `datetime('2000-01-01',${n} || ' seconds')`],
@@ -123,9 +129,16 @@ export const SQLITE: EngineDescriptor = {
     from: "seq",
     n: "n",
   }),
-  textTypes: {
-    lacking: "SQLite keeps text as text: a column's declared type makes no other kind of it",
-  },
+  textTypes: [
+    // A name SQLite does not know has a number's affinity, which keeps "7" and "2.5" as numbers.
+    {
+      name: "label",
+      type: "STRING",
+      values: ["pear", "7", null, "2.5"],
+      foreign: ["07", "7.0", " 7"],
+      stored: false,
+    },
+  ],
   flagTypes: {
     lacking:
       "Not described for SQLite: it keeps true and false as the whole numbers 1 and 0, in a type of no kind of its own",
@@ -151,6 +164,20 @@ export const SQLITE: EngineDescriptor = {
     ),
   differences: {
     costs: {
+      "count by day": {
+        states: 2,
+        why: "a column of dates may hold text that names no day, which reads as blank: the days are grouped as stored, then each group read once and those that name none counted with the missing ones",
+      },
+      "ratio of two sums": { aim: 1.4, why: BLANKS },
+      margin: { aim: 1.4, why: BLANKS },
+      growth: { aim: 1.4, why: BLANKS },
+      "weighted average": { aim: 1.45, why: BLANKS },
+      "grouped sum": { aim: 1.8, why: BLANKS },
+      "join on an integer": { aim: 1.5, why: BLANKS },
+      "three days": {
+        aim: 4,
+        why: "SQLite can store unreadable text between two indexed dates. Each matching day must still pass a calendar check.",
+      },
       "an hour a clock change repeats": {
         unnarrowed: "its instants are ISO text, read as R1 says, never as a range of the text",
         untimed:

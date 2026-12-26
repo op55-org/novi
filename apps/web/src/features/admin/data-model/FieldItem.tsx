@@ -1,5 +1,6 @@
 import {
   type Field,
+  type FieldDisplay,
   type FieldEdit,
   type FieldRef,
   type FieldVisibility,
@@ -10,7 +11,7 @@ import {
 } from "@novi/core";
 import { databaseName, keyMatch } from "@novi/query";
 import { ChevronDown } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { memo, type ReactNode, useEffect, useId, useState } from "react";
 import { useListParts, useTables } from "../../../api/index.ts";
 import { formatDate, formatDateTime } from "../../../i18n/format.ts";
 import { locale, t } from "../../../i18n/index.ts";
@@ -25,9 +26,9 @@ import {
 } from "../../../ui/index.ts";
 
 import { EditedMark, InlineText, SaveError } from "./controls.tsx";
-import { type FieldChange, keyOf } from "./edits.ts";
+import type { FieldChange } from "./edits.ts";
 import { FieldDisplayEditor, hasDisplayChoices } from "./FieldDisplayEditor.tsx";
-import { type Property, shownOf, useFieldProperties, usePendingSaves } from "./saves.tsx";
+import { type PendingSave, useModelSaves, usePendingSave, usePendingSavesOf } from "./saves.tsx";
 import {
   hidingNote,
   meaningChoices,
@@ -43,6 +44,10 @@ import {
  * and, opened, its description, the key it points to, how its values are
  * written, how it stores times, and what a sample of it showed. Each is
  * labelled and nothing more: what they mean is in the documentation.
+ *
+ * It is drawn again when the field changes or one of its own changes is
+ * made, saved, or fails, not when another field's is: a table can have
+ * hundreds, each with its own controls.
  */
 
 export interface FieldItemProps {
@@ -55,27 +60,58 @@ export interface FieldItemProps {
   datasourceId: string;
 }
 
+/** Saves a change of one property of a field; `what` names it, a `note` says what it means. */
+type SaveField = (
+  property: FieldEdit,
+  change: FieldChange,
+  what: string,
+  value: { shown: unknown } | null,
+  note?: string,
+) => void;
+
+/** The value a control shows: a change not saved yet, or what is saved. */
+function shownOf<T>(saved: T, pending: PendingSave | undefined): T {
+  return pending?.value ? (pending.value.shown as T) : saved;
+}
+
+/** Whether a change of a property is on its way (not failed). */
+const busyWith = (pending: PendingSave | undefined) =>
+  pending !== undefined && pending.status !== "failed";
+
 /** The properties shown only when the row is open. */
 const CLOSED: readonly FieldEdit[] = ["description", "foreignKey", "display", "temporalStorage"];
 
-export function FieldItem({ field, tableId, datasourceId, keyTypes, unusable }: FieldItemProps) {
-  const property = useFieldProperties(field, tableId);
+export const FieldItem = memo(function FieldItem({
+  field,
+  tableId,
+  datasourceId,
+  keyTypes,
+  unusable,
+}: FieldItemProps) {
+  const saves = useModelSaves();
   const [open, setOpen] = useState(false);
   const id = useId();
-  const named = { field: field.displayName };
-  const displayName = property("displayName", t("Display name of {field}", named));
-  const meaning = property("semanticType", t("Meaning of {field}", named));
-  const visibility = property("visibility", t("Where {field} is shown", named));
-  const description = property("description", t("Description of {field}", named));
-  const meaningShown = shownOf(field.semanticType, meaning.pending);
+  const thing = `field:${field.id}`;
+  const edited = (key: FieldEdit) => field.edited?.includes(key) === true;
+  const name = field.displayName;
+  const labels = {
+    displayName: t("Display name of {field}", { field: name }),
+    meaning: t("Meaning of {field}", { field: name }),
+    visibility: t("Where {field} is shown", { field: name }),
+    description: t("Description of {field}", { field: name }),
+  };
+  const save: SaveField = (property, change, what, value, note) =>
+    saves.saveField(field, tableId, property, change, what, { value, note });
+  const putBack = (key: FieldEdit, what: string) => () =>
+    save(key, { reset: [key] }, t("{what} put back to what sync found", { what }), null);
+
+  const displayName = usePendingSave(thing, "displayName");
+  const meaning = usePendingSave(thing, "semanticType");
+  const visibility = usePendingSave(thing, "visibility");
+  const meaningShown = shownOf(field.semanticType, meaning);
+  const visibilityShown = shownOf(field.visibility, visibility);
   // A change in the closed part of the row that failed shows under the row while it is closed.
-  const failedInside = usePendingSaves().filter(
-    ({ target, status, property }) =>
-      target.kind === "field" &&
-      target.id === field.id &&
-      status === "failed" &&
-      (CLOSED as readonly string[]).includes(property),
-  );
+  const failedInside = useSyncFailed(thing);
 
   return (
     <li className="dm-field" data-visibility={field.visibility}>
@@ -83,13 +119,15 @@ export function FieldItem({ field, tableId, datasourceId, keyTypes, unusable }: 
         <div className="dm-field__name">
           <InlineText
             value={field.displayName}
-            pending={displayName.pending}
+            pending={displayName}
             label={t("Display name of the field {name}", { name: field.name })}
             look="name"
             requiredMessage={t("A field needs a name people read.")}
             maxLength={255}
             describedBy={`${id}-db`}
-            onSave={(text) => displayName.save({ displayName: text }, text)}
+            onSave={(text) =>
+              save("displayName", { displayName: text }, labels.displayName, { shown: text })
+            }
           />
           <p className="dm-field__db" id={`${id}-db`}>
             <code>{field.name}</code>
@@ -97,41 +135,58 @@ export function FieldItem({ field, tableId, datasourceId, keyTypes, unusable }: 
             {unusable ? <Badge>{t("Check link")}</Badge> : null}
             {field.primaryKey ? <Badge>{t("Primary key")}</Badge> : null}
           </p>
-          <EditedMark property={displayName} />
+          <EditedMark
+            edited={edited("displayName")}
+            what={labels.displayName}
+            busy={busyWith(displayName)}
+            onPutBack={putBack("displayName", labels.displayName)}
+          />
         </div>
         <div className="dm-field__cell">
           <Combobox
             size="compact"
-            aria-label={meaning.what}
+            aria-label={labels.meaning}
             value={meaningShown ?? NO_MEANING}
             onValueChange={(value) => {
               const next = value === NO_MEANING ? null : value;
-              meaning.save({ semanticType: next }, next);
+              save("semanticType", { semanticType: next }, labels.meaning, { shown: next });
             }}
             options={meaningChoices(meaningShown)}
             searchLabel={t("Search meanings")}
             emptyText={t("No meaning matches.")}
           />
-          <EditedMark property={meaning} />
-          <SaveError save={meaning.pending} />
+          <EditedMark
+            edited={edited("semanticType")}
+            what={labels.meaning}
+            busy={busyWith(meaning)}
+            onPutBack={putBack("semanticType", labels.meaning)}
+          />
+          <SaveError save={meaning} />
         </div>
         <div className="dm-field__cell">
           <Select
             size="compact"
-            aria-label={visibility.what}
-            value={shownOf(field.visibility, visibility.pending)}
+            aria-label={labels.visibility}
+            value={visibilityShown}
             onValueChange={(value) => {
               const next = value as FieldVisibility;
-              visibility.save(
+              save(
+                "visibility",
                 { visibility: next },
-                next,
+                labels.visibility,
+                { shown: next },
                 next === "hidden" ? hidingNote() : undefined,
               );
             }}
             options={visibilityChoices()}
           />
-          <EditedMark property={visibility} />
-          <SaveError save={visibility.pending} />
+          <EditedMark
+            edited={edited("visibility")}
+            what={labels.visibility}
+            busy={busyWith(visibility)}
+            onPutBack={putBack("visibility", labels.visibility)}
+          />
+          <SaveError save={visibility} />
         </div>
         <IconButton
           className="dm-field__toggle ui-list-target ui-list-square"
@@ -159,28 +214,76 @@ export function FieldItem({ field, tableId, datasourceId, keyTypes, unusable }: 
       ) : null}
       {open ? (
         <div className="dm-field__more" id={`${id}-more`}>
-          <PropertyPart label={t("Description")} property={description}>
-            <InlineText
-              value={field.description ?? ""}
-              pending={description.pending}
-              label={description.what}
-              multiline
-              placeholder={t("What this field holds, in a sentence")}
-              onSave={(text) => description.save({ description: text === "" ? null : text }, text)}
-            />
-          </PropertyPart>
+          <DescriptionProperty
+            field={field}
+            label={labels.description}
+            save={save}
+            putBack={putBack("description", labels.description)}
+          />
           <ForeignKey
             keyTypes={keyTypes}
             datasourceId={datasourceId}
             field={field}
-            tableId={tableId}
+            save={save}
+            putBack={putBack("foreignKey", t("What {field} points to", { field: name }))}
           />
-          {hasDisplayChoices(field) ? <DisplayProperty field={field} tableId={tableId} /> : null}
-          <StorageProperty field={field} tableId={tableId} />
+          {hasDisplayChoices(field) ? (
+            <DisplayProperty
+              field={field}
+              save={save}
+              putBack={putBack("display", t("How {field} is written", { field: name }))}
+            />
+          ) : null}
+          <StorageProperty
+            field={field}
+            save={save}
+            putBack={putBack("temporalStorage", t("How {field} stores times", { field: name }))}
+          />
           <Sample field={field} />
         </div>
       ) : null}
     </li>
+  );
+});
+
+/** The failed changes of a field's closed part, kept current. */
+function useSyncFailed(thing: string): PendingSave[] {
+  return usePendingSavesOf(thing).filter(
+    (each) => each.status === "failed" && (CLOSED as readonly string[]).includes(each.property),
+  );
+}
+
+function DescriptionProperty({
+  field,
+  label,
+  save,
+  putBack,
+}: {
+  field: Field;
+  label: string;
+  save: SaveField;
+  putBack: () => void;
+}) {
+  const pending = usePendingSave(`field:${field.id}`, "description");
+  return (
+    <Property
+      label={t("Description")}
+      edited={field.edited?.includes("description") === true}
+      what={label}
+      busy={busyWith(pending)}
+      onPutBack={putBack}
+    >
+      <InlineText
+        value={field.description ?? ""}
+        pending={pending}
+        label={label}
+        multiline
+        placeholder={t("What this field holds, in a sentence")}
+        onSave={(text) =>
+          save("description", { description: text === "" ? null : text }, label, { shown: text })
+        }
+      />
+    </Property>
   );
 }
 
@@ -188,21 +291,27 @@ export function FieldItem({ field, tableId, datasourceId, keyTypes, unusable }: 
  * A part of an opened field: its label (left out where its control brings
  * its own) and the mark of an edit.
  */
-function PropertyPart({
+function Property({
   label,
-  property,
+  edited,
+  what,
+  busy,
+  onPutBack,
   children,
 }: {
   label?: string;
-  property?: Property<FieldChange>;
+  edited: boolean;
+  what: string;
+  busy?: boolean;
+  onPutBack: () => void;
   children: ReactNode;
 }) {
   return (
     <div className="dm-property">
-      {label || property?.edited ? (
+      {label || edited ? (
         <div className="dm-property__head">
           {label ? <span className="dm-label">{label}</span> : null}
-          {property ? <EditedMark property={property} /> : null}
+          <EditedMark edited={edited} what={what} busy={busy} onPutBack={onPutBack} />
         </div>
       ) : null}
       {children}
@@ -231,21 +340,29 @@ function ForeignKey({
   keyTypes,
   datasourceId,
   field,
-  tableId,
-}: Pick<FieldItemProps, "keyTypes" | "datasourceId" | "field" | "tableId">) {
+  save,
+  putBack,
+}: {
+  datasourceId: string;
+  keyTypes: KeyTypes | undefined;
+  field: Field;
+  save: SaveField;
+  putBack: () => void;
+}) {
+  const label = t("Points to");
   const what = t("What {field} points to", { field: field.displayName });
-  const property = useFieldProperties(field, tableId)("foreignKey", what);
-  const { pending } = property;
-  const shown = shownOf(keyOf(field), pending);
-  // A table chosen whose key is not chosen yet.
-  const [chosen, setChosen] = useState<{
-    schema: string | null;
-    name: string;
-    field: Field;
-  } | null>(null);
-  const started = useFieldProperties(chosen?.field ?? field, tableId)("foreignKey", what);
+  const pending = usePendingSave(`field:${field.id}`, "foreignKey");
+  const saved: FieldRef | null =
+    field.foreignKey === null
+      ? null
+      : {
+          schema: field.foreignKey.schema,
+          table: field.foreignKey.table,
+          column: field.foreignKey.column,
+        };
   const commit = (next: FieldRef | null) =>
-    started.save(
+    (chosen?.save ?? save)(
+      "foreignKey",
       {
         foreignKey: next,
         // A field that points to another table's key is a foreign key.
@@ -253,8 +370,16 @@ function ForeignKey({
           ? { semanticType: "foreign-key" }
           : {}),
       },
-      next,
+      what,
+      { shown: next },
     );
+  const shown = shownOf(saved, pending);
+  // A table chosen whose key is not chosen yet.
+  const [chosen, setChosen] = useState<{
+    schema: string | null;
+    name: string;
+    save: SaveField;
+  } | null>(null);
   const place = chosen ?? (shown ? { schema: shown.schema, name: shown.table } : null);
   const [search, setSearch] = useState("");
 
@@ -318,16 +443,22 @@ function ForeignKey({
   if (declared && !pending && shown && targetField && !reason) {
     const targetText = `${target?.displayName ?? shown.table} → ${targetField.displayName}`;
     return (
-      <PropertyPart label={t("Points to")}>
+      <Property label={label} edited={false} what={what} onPutBack={putBack}>
         <p className="dm-text">{t("{target}, declared by the database", { target: targetText })}</p>
-      </PropertyPart>
+      </Property>
     );
   }
   const keyValue = shown && !chosen && !reason ? refValue(shown) : null;
   const tableName = target?.displayName ?? place?.name ?? "";
 
   return (
-    <PropertyPart label={t("Points to")} property={property}>
+    <Property
+      label={label}
+      edited={field.edited?.includes("foreignKey") === true}
+      what={what}
+      onPutBack={putBack}
+      busy={busyWith(pending)}
+    >
       {reason && shown ? (
         <p className="dm-text" role="alert">
           {t("{field} points to {target}. {reason}", {
@@ -339,7 +470,7 @@ function ForeignKey({
           <Button
             size="compact"
             variant="quiet"
-            disabled={property.busy}
+            disabled={busyWith(pending)}
             onClick={() => commit(null)}
           >
             {t("Clear link")}
@@ -366,7 +497,7 @@ function ForeignKey({
             if (!Array.isArray(parsed) || parsed.length !== 2) return;
             const [schema, name] = parsed;
             if ((schema !== null && typeof schema !== "string") || typeof name !== "string") return;
-            setChosen({ schema, name, field });
+            setChosen({ schema, name, save });
           }}
         />
         {place === null ? null : entry === undefined || entry.isPending ? (
@@ -416,38 +547,55 @@ function ForeignKey({
         )}
       </div>
       <SaveError save={pending} />
-    </PropertyPart>
+    </Property>
   );
 }
 
-function DisplayProperty({ field, tableId }: Pick<FieldItemProps, "field" | "tableId">) {
-  const property = useFieldProperties(field, tableId)(
-    "display",
-    t("How {field} is written", { field: field.displayName }),
-  );
+function DisplayProperty({
+  field,
+  save,
+  putBack,
+}: {
+  field: Field;
+  save: SaveField;
+  putBack: () => void;
+}) {
+  const what = t("How {field} is written", { field: field.displayName });
+  const pending = usePendingSave(`field:${field.id}`, "display");
   return (
-    <PropertyPart property={property}>
+    <Property
+      edited={field.edited?.includes("display") === true}
+      what={what}
+      busy={busyWith(pending)}
+      onPutBack={putBack}
+    >
       <FieldDisplayEditor
         field={field}
-        display={shownOf(field.display, property.pending)}
-        onChange={(next) => property.save({ display: next }, next)}
+        display={shownOf<FieldDisplay | null>(field.display, pending)}
+        onChange={(next) => save("display", { display: next }, what, { shown: next })}
       />
-      <SaveError save={property.pending} />
-    </PropertyPart>
+      <SaveError save={pending} />
+    </Property>
   );
 }
 
-function StorageProperty({ field, tableId }: Pick<FieldItemProps, "field" | "tableId">) {
-  const property = useFieldProperties(field, tableId)(
-    "temporalStorage",
-    t("How {field} stores times", { field: field.displayName }),
-  );
-  const shown = shownOf(field.temporalStorage, property.pending);
+function StorageProperty({
+  field,
+  save,
+  putBack,
+}: {
+  field: Field;
+  save: SaveField;
+  putBack: () => void;
+}) {
+  const what = t("How {field} stores times", { field: field.displayName });
+  const pending = usePendingSave(`field:${field.id}`, "temporalStorage");
+  const storage = { shown: shownOf<TemporalStorage | null>(field.temporalStorage, pending) };
   const { kinds, optional } = storagesFor(field.baseType);
   if (kinds.length === 0 && field.temporalStorage === null) return null;
   const words = storageChoices();
   const values = [...kinds];
-  if (shown !== null && !values.includes(shown)) values.unshift(shown);
+  if (storage.shown !== null && !values.includes(storage.shown)) values.unshift(storage.shown);
   const options = [
     ...(optional ? [{ value: NOT_TIME, label: t("It does not hold times") }] : []),
     ...values.map((kind) => ({
@@ -457,19 +605,25 @@ function StorageProperty({ field, tableId }: Pick<FieldItemProps, "field" | "tab
     })),
   ];
   return (
-    <PropertyPart label={t("Times stored as")} property={property}>
+    <Property
+      label={t("Times stored as")}
+      edited={field.edited?.includes("temporalStorage") === true}
+      what={what}
+      busy={busyWith(pending)}
+      onPutBack={putBack}
+    >
       <Select
         size="compact"
-        aria-label={property.what}
-        value={shown ?? NOT_TIME}
+        aria-label={what}
+        value={storage.shown ?? NOT_TIME}
         onValueChange={(value) => {
           const next = value === NOT_TIME ? null : (value as TemporalStorage);
-          property.save({ temporalStorage: next }, next);
+          save("temporalStorage", { temporalStorage: next }, what, { shown: next });
         }}
         options={options}
       />
-      <SaveError save={property.pending} />
-    </PropertyPart>
+      <SaveError save={pending} />
+    </Property>
   );
 }
 
@@ -480,9 +634,9 @@ function Sample({ field }: { field: Field }) {
   const percent = new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 1 });
   if (print === null) {
     return (
-      <PropertyPart label={t("Sample")}>
+      <Property label={t("Sample")} edited={false} what="" onPutBack={() => undefined}>
         <p className="dm-text dm-muted">{t("Not sampled yet.")}</p>
-      </PropertyPart>
+      </Property>
     );
   }
   const isTime = typeFamily(field.baseType) === "temporal" || field.temporalStorage !== null;
@@ -509,7 +663,7 @@ function Sample({ field }: { field: Field }) {
   if (print.max !== null) facts.push({ term: t("Largest"), value: value(print.max) });
   const listed = print.values ?? [];
   return (
-    <PropertyPart label={t("Sample")}>
+    <Property label={t("Sample")} edited={false} what="" onPutBack={() => undefined}>
       <p className="dm-text dm-muted">{source}</p>
       {facts.length > 0 ? (
         <dl className="dm-facts">
@@ -530,6 +684,6 @@ function Sample({ field }: { field: Field }) {
           })}
         </p>
       ) : null}
-    </PropertyPart>
+    </Property>
   );
 }

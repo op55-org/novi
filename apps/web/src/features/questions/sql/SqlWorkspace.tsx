@@ -8,8 +8,10 @@ import {
   type Parameter,
   type ParameterValue,
   type ParameterValues,
+  type ResultSet,
   type SourceLanguage,
   type Visualization as StoredVisualization,
+  storedName,
   type TemplateTag,
 } from "@novi/core";
 import { textPlace } from "@novi/query";
@@ -27,6 +29,7 @@ import {
 } from "react";
 import { PHONE, useMediaQuery } from "../../../app/media.ts";
 import { t } from "../../../i18n/index.ts";
+import { upperLayer, watchCoverage } from "../../../ui/floating.tsx";
 import {
   Button,
   Dialog,
@@ -40,7 +43,7 @@ import {
 import { useLatest } from "../../../ui/refs.ts";
 import { FilterBar } from "../../dashboards/filterbar/FilterBar.tsx";
 import { fieldValuesSource, type ValuesSource } from "../../filters/index.ts";
-import type { DownloadSort } from "../../runs/index.ts";
+import type { DownloadSort, Downloads } from "../../runs/index.ts";
 import { ResultArea } from "../result/ResultArea.tsx";
 import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
 import type { EditorHandle } from "./CodeEditor.tsx";
@@ -86,6 +89,8 @@ export interface SqlWorkspaceProps {
   snapshot: RunSnapshot;
   /** The saved question's run as saved, while the draft is the saved question: the page runs it. */
   savedRequest: RunRequest | null;
+  /** The saved question the draft is over: its answers name their columns as that one will. */
+  draftOf?: string | undefined;
   answerKey: number;
   values: ParameterValues;
   onValues: (values: ParameterValues) => void;
@@ -95,7 +100,14 @@ export interface SqlWorkspaceProps {
     | undefined;
   /** The question's name: the answer's accessible name. */
   label: string;
-  onDownload: (request: RunRequest, format: DownloadFormat, sort?: DownloadSort) => void;
+  onDownload: (
+    request: RunRequest,
+    format: DownloadFormat,
+    sort: DownloadSort | undefined,
+    answer: ResultSet | null,
+  ) => void;
+  /** The page's downloads, for what is said of them under the answer. */
+  downloads: Downloads;
   /** The report's zone, the one answers are in. */
   timeZone: string;
 }
@@ -129,6 +141,7 @@ export function SqlWorkspace({
   runner,
   snapshot,
   savedRequest,
+  draftOf,
   answerKey,
   values,
   onValues,
@@ -136,6 +149,7 @@ export function SqlWorkspace({
   onVisualizationChange,
   label,
   onDownload,
+  downloads,
   timeZone,
 }: SqlWorkspaceProps) {
   const phone = useMediaQuery(PHONE);
@@ -157,10 +171,16 @@ export function SqlWorkspace({
     if (text !== query.text) setText(query.text);
   }
   const found = useMemo(() => (syntax ? tagsInText(text, syntax) : null), [text, syntax]);
-  const tags = useMemo(
-    () => (found ? followText(query.tags, found.names) : query.tags),
-    [found, query.tags],
-  );
+  // Every variable as the draft last had it, for as long as the question is being changed: one
+  // renamed and named back, or taken out and typed again, is what it was.
+  const settled = useRef(new Map<string, TemplateTag>());
+  for (const tag of query.tags) settled.current.set(tag.name, tag);
+  const tags = useMemo(() => {
+    if (!found || !syntax) return query.tags;
+    // One set as a field filter comes back as a value in a language that takes none.
+    const before = tagsFor([...settled.current.values()], syntax);
+    return followText(query.tags, found.names, new Map(before.map((tag) => [tag.name, tag])));
+  }, [found, syntax, query.tags]);
   const latest = useLatest({ query, tags, onQuery });
   const step = useRef({ at: 0, count: 0 });
   /** Gives the draft the text as typed, with the tags it holds. */
@@ -215,6 +235,7 @@ export function SqlWorkspace({
   const asking = (asked: NativeQuery, withValues: ParameterValues): RunRequest => ({
     kind: "query",
     answerKey,
+    draftOf,
     query: asked,
     parameters: valuesFor(asked, withValues),
   });
@@ -314,18 +335,32 @@ export function SqlWorkspace({
     return tags.map((tag) => tagParameter(tag, needed.has(tag.name)));
   }, [tags, found]);
   // A run refused for a tag's value opens that tag's control: a required tag the request
-  // left without one (`details.tag`), or a tag the text cannot run without (a diagnostic).
+  // left without one (`details.tag`), or a tag the text cannot run without (a diagnostic). It
+  // takes focus, so it waits until nothing lies over the page: opened under a dialog or the
+  // search, it would take the rest of what is being typed there.
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!isNoviError(failure)) return;
     const named = [
-      failure.details?.tag,
+      typeof failure.details?.tag === "string" ? failure.details.tag : undefined,
       ...pathsOf(failure).map((path) => /^tags\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(path)?.[1]),
     ];
-    const name = named.find((each) => tags.some((tag) => tag.name === each));
-    if (typeof name === "string") {
-      setOpened((before) => ({ id: name, nonce: (before?.nonce ?? 0) + 1 }));
+    const tag = named.find((name) => tags.some((candidate) => candidate.name === name));
+    if (tag === undefined || !root.current) return;
+    let waits = true;
+    const open = () => {
+      waits = false;
+      setOpened((before) => ({ id: tag, nonce: (before?.nonce ?? 0) + 1 }));
+    };
+    // On a phone the controls are a sheet over the page: it goes on to the tag by itself.
+    if (upperLayer(document)?.querySelector(".dash-sheet")) {
+      open();
+      return;
     }
+    return watchCoverage(root.current, (covered) => {
+      if (waits && !covered) open();
+    });
   }, [failure]);
   const sourceFor = useValuesSources(source.id, tags);
   const current = answersRequest(snapshot, request);
@@ -371,7 +406,7 @@ export function SqlWorkspace({
         if (phone) setReference(false);
       }}
       onField={(_table, field) => {
-        if (syntax) editor.current?.insert(nameInSql(field.name, syntax));
+        if (syntax) editor.current?.insert(nameInSql(storedName(field), syntax));
         if (phone) setReference(false);
       }}
     />
@@ -440,11 +475,12 @@ export function SqlWorkspace({
         tableFirst
         onDownload={
           current && snapshot.answers
-            ? (format, sort) => {
-                if (snapshot.answers) onDownload(snapshot.answers, format, sort);
+            ? (format, sort, answer) => {
+                if (snapshot.answers) onDownload(snapshot.answers, format, sort, answer);
               }
             : undefined
         }
+        downloads={downloads}
         notice={errorView}
       />
     );
@@ -469,7 +505,7 @@ export function SqlWorkspace({
   if (language === undefined && languages.length > 0) {
     const mayChoose = source.access.canWriteNative;
     return (
-      <div className="sql-workspace">
+      <div className="sql-workspace" ref={root}>
         <p className="sql-workspace__notice">
           {mayChoose
             ? t(
@@ -493,7 +529,7 @@ export function SqlWorkspace({
   // Someone who may see the question and not write its SQL: its controls and its answer.
   if (!editable) {
     return (
-      <div className="sql-workspace">
+      <div className="sql-workspace" ref={root}>
         {filterBar}
         {asSaved ? (
           answer
@@ -505,7 +541,7 @@ export function SqlWorkspace({
   }
 
   return (
-    <div className="sql-workspace">
+    <div className="sql-workspace" ref={root}>
       <div className="sql-workspace__bar">
         {writable.length > 1 ? (
           <Select

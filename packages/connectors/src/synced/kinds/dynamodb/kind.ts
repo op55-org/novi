@@ -6,6 +6,7 @@ import {
   type TableDescription,
 } from "@aws-sdk/client-dynamodb";
 import { type FormSpec, type FormValue, listedRow, listedRows, NoviError } from "@novi/core";
+import { domainOf, REGION } from "../../../aws/regions.ts";
 import type {
   Pull,
   PullRequest,
@@ -18,10 +19,8 @@ import {
   type AwsPlace,
   awsError,
   credentialsFor,
-  domainOf,
   dynamoClient,
   isDynamoEndpoint,
-  REGION,
   ROLE_ARN,
   regionEndpoint,
   SCAN_ANSWER_BYTES,
@@ -633,6 +632,8 @@ export function amazonDynamoDb(options: DynamoDbOptions = {}): SyncedKind {
   return {
     id: "amazon-dynamodb",
     displayName: "Amazon DynamoDB",
+    // Its suites have read a stand-in for the service, never the service.
+    experimental: true,
     form: FORM,
     // Every sync reads each table whole, spending read units: hourly by default, at most every 15 minutes.
     limits: { defaultIntervalMinutes: 60, minIntervalMinutes: 15 },

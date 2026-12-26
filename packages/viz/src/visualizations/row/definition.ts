@@ -26,7 +26,7 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const shape = shapeOf(columns, stats);
   if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
   const y = shape.names[0];
-  if (!y) return misfit("Needs a grouping of names, such as a category, and a number to measure.");
+  if (!y) return misfit("Needs a grouping of names, such as a category.");
   const along = axisGrouping(columns, stats, "row");
   const thin = along && barsAlong(along);
   if (thin) return misfit(thin);

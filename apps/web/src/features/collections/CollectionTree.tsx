@@ -96,7 +96,12 @@ export function CollectionTree() {
         >
           <span className="app-nav__text">{nameOf(node)}</span>
           {says ? (
-            <span className="app-audience" id={described} aria-hidden>
+            <span
+              className="app-audience"
+              id={described}
+              title={audienceWords(node, me)}
+              aria-hidden
+            >
               {audienceWords(node, me)}
             </span>
           ) : null}

@@ -13,12 +13,14 @@ import {
   partShape,
   userAttributesSchema,
 } from "./common.ts";
+import { confirmedDeletionSchema, countedThingsSchema, deletionAccountSchema } from "./deletion.ts";
 
 /**
  * People and groups, for administrators. People are invited with a one-time
  * link (no email server is needed: the administrator passes the link on),
- * deactivated rather than deleted, and given attributes that row policies
- * read. Every person is in Everyone, which has no member list of its own.
+ * deactivated, and given attributes that row policies read. Someone
+ * deactivated can be removed for good, with everything that identifies
+ * them. Every person is in Everyone, which has no member list of its own.
  */
 
 /** A one-time link an administrator passes on: an invitation or a password reset. */
@@ -168,6 +170,39 @@ export const invitationAccessQuerySchema = z.strictObject({
     .transform((ids) => (ids === undefined ? [] : typeof ids === "string" ? [ids] : ids)),
 });
 
+/**
+ * What removing a deactivated person for good ends, and what is in their
+ * personal collection: how much of it there is, and what deleting it with
+ * them would take or be held by.
+ */
+export const removalPreviewSchema = z.strictObject({
+  revision: z.number().int().min(1),
+  seal: z.string(),
+  /**
+   * What goes if their personal collection's contents are deleted with
+   * them: `inside` counts what it holds. Moved, none of it does.
+   */
+  items: deletionAccountSchema,
+  /**
+   * Other people's agents' tokens limited to their personal collection and
+   * nothing else. They end with it, whether what it held is moved, deleted,
+   * or was nothing; `items.tokens` does not count them.
+   */
+  tokens: z.number().int().min(0),
+  /** Subscriptions they made, by the name of what each sends; they end. */
+  subscriptions: countedThingsSchema,
+  /** Public links published as them, by label and reference; they stop. */
+  publicLinks: countedThingsSchema,
+});
+export type RemovalPreview = z.infer<typeof removalPreviewSchema>;
+
+/** What becomes of a removed person's own items: moved into a collection, or deleted for good. */
+export const removedItemsSchema = z.discriminatedUnion("do", [
+  z.strictObject({ do: z.literal("move"), collectionId: idSchema }),
+  z.strictObject({ do: z.literal("delete") }),
+]);
+export type RemovedItems = z.infer<typeof removedItemsSchema>;
+
 const memberParams = z.strictObject({ id: idSchema, userId: idSchema });
 const identityParams = z.strictObject({ id: idSchema, providerId: idSchema });
 
@@ -282,6 +317,25 @@ export const userRoutes = {
     params: idParamsSchema,
     response: okSchema,
     summary: "Ends every session a person has.",
+  }),
+  removePreview: defineRoute({
+    method: "GET",
+    path: "/api/v1/users/:id/remove-preview",
+    access: "admin",
+    params: idParamsSchema,
+    response: removalPreviewSchema,
+    summary:
+      "What removing a deactivated person for good would end, and how much is in their personal collection.",
+  }),
+  remove: defineRoute({
+    method: "POST",
+    path: "/api/v1/users/:id/remove",
+    access: "admin",
+    params: idParamsSchema,
+    body: confirmedDeletionSchema.extend({ items: removedItemsSchema }),
+    response: okSchema,
+    summary:
+      "Removes a deactivated person for good: their name, address, attributes, identities, sessions, and tokens are erased, their subscriptions and public links end, and Activity keeps its events without them. What they made in shared collections stays; their own items are moved to `items.collectionId` or deleted. All of it or none. Refused with `conflict` while they are active, and when they or what goes with them changed since `remove-preview`; nobody removes themselves.",
   }),
   disconnect: defineRoute({
     method: "DELETE",

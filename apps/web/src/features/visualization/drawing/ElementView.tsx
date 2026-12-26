@@ -6,12 +6,12 @@ import {
   type ElementRenderer,
   type ElementView as MountedView,
 } from "@novi/viz";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { locale } from "../../../i18n/index.ts";
 import { useLatest } from "../../../ui/refs.ts";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { clickEvent } from "./clicks.ts";
-import { DrawFailure } from "./DrawFailure.tsx";
+import type { ReportFailure } from "./DrawBoundary.tsx";
 
 export interface ElementViewProps {
   drawing: ElementDrawing;
@@ -25,6 +25,8 @@ export interface ElementViewProps {
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   takesClick?: TakesClick | undefined;
   onRender: (() => void) | undefined;
+  /** Hears what the renderer threw as it mounted or was updated. */
+  onFailure: ReportFailure;
   /**
    * The id of the notice beside the drawing (what it does not show, and
    * settings drawn otherwise), which describes a drawing that writes no
@@ -52,19 +54,18 @@ export function ElementView({
   onClick,
   takesClick,
   onRender,
+  onFailure,
   describedBy,
 }: ElementViewProps) {
   const box = useRef<HTMLElement>(null);
   const mounted = useRef<{ renderer: ElementRenderer; view: MountedView } | null>(null);
-  const [failure, setFailure] = useState<{ error: unknown; drawing: ElementDrawing } | null>(null);
   const latestClick = useLatest({ onClick, takesClick });
   const clickable = onClick !== undefined;
   const { width, height } = size;
-  const failed = failure !== null && failure.drawing === drawing;
 
   useLayoutEffect(() => {
     const element = box.current;
-    if (element === null || failed) return;
+    if (element === null) return;
     const input: ElementInput = {
       result,
       settings,
@@ -104,9 +105,9 @@ export function ElementView({
     } catch (error) {
       unmount(mounted.current);
       mounted.current = null;
-      setFailure({ error, drawing });
+      onFailure(error, drawing);
     }
-  }, [drawing, settings, result, width, height, clickable, failed, onRender]);
+  }, [drawing, settings, result, width, height, clickable, onRender, onFailure]);
 
   // Taken down when the view goes; strict mode's second mount mounts again.
   useLayoutEffect(
@@ -117,7 +118,6 @@ export function ElementView({
     [],
   );
 
-  if (failed) return <DrawFailure error={failure.error} />;
   return (
     <figure className="viz-element" ref={box} aria-label={label} aria-describedby={describedBy} />
   );
