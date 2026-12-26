@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { DataDirectoryError, openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
+import { opening } from "./support/waiting.ts";
 
 /**
  * The embedded data directory's lock, against real second processes. A
@@ -421,6 +422,22 @@ describe("the data directory's lock", () => {
     ]);
   });
 
+  /** A process held up just before it writes its lock, once `about` it, until it may `goOn`. */
+  function heldUp(dir: string) {
+    const about = opening();
+    const free = opening();
+    const refused = expect(
+      openDataDirectory(dir, KEY, memoryLogger(), {
+        ...CONTENDED,
+        beforePlace: () => {
+          about.open();
+          return free.promise;
+        },
+      }),
+    ).rejects.toThrow(/is still changing/);
+    return { about: about.promise, goOn: free.open, refused };
+  }
+
   it.each([
     { found: "no lock", stale: 0 },
     { found: "an abandoned one", stale: 1 },
@@ -429,22 +446,7 @@ describe("the data directory's lock", () => {
     async ({ stale }) => {
       const dir = await temp();
       if (stale > 0) await abandonedLock(dir, `novi.lock.${stale}`, 999_999_999);
-      let placing!: () => void;
-      let goOn!: () => void;
-      const about = new Promise<void>((resolve) => {
-        placing = resolve;
-      });
-      const free = new Promise<void>((resolve) => {
-        goOn = resolve;
-      });
-      const heldUp = openDataDirectory(dir, KEY, memoryLogger(), {
-        ...CONTENDED,
-        beforePlace: () => {
-          placing();
-          return free;
-        },
-      });
-      const refused = expect(heldUp).rejects.toThrow(/is still changing/);
+      const { about, goOn, refused } = heldUp(dir);
       await about;
       // One took the name it is about to write, and died; the next holds the directory, tidied.
       await abandonedLock(dir, `novi.lock.${stale + 1}`, 999_999_998);
@@ -457,6 +459,22 @@ describe("the data directory's lock", () => {
       await holder.release();
     },
   );
+
+  it("is not taken by a process held up while the lock it watched was given up, and the numbers began again", async () => {
+    const dir = await temp();
+    await abandonedLock(dir, "novi.lock.2", 999_999_999);
+    const { about, goOn, refused } = heldUp(dir);
+    await about;
+    await rm(join(dir, "novi.lock.2"));
+    // It looks at its lock once the other has given its own back: a look between would end it.
+    const slow = { heartbeatMs: 60_000, watchMs: 180_000, pollMs: 20 };
+    const holder = await openDataDirectory(dir, KEY, memoryLogger(), slow);
+    goOn();
+    await refused;
+    expect(await locks(dir)).toEqual(["novi.lock.1"]);
+    await holder.release();
+    expect(await locks(dir)).toEqual([]);
+  });
 
   it("leaves no temporary file behind when a heartbeat cannot be written whole", async () => {
     const dir = await temp();

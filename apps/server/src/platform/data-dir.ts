@@ -309,7 +309,13 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
       // lock after it renews its own (`beatOnce`), and this looks at the renewal after placing
       // the newer one, so at least one of the two sees the other.
       const since = await readLock(newest.path);
-      if (since !== null && (since.text !== lock.text || since.mtimeMs !== lock.mtimeMs)) {
+      if (since === null) {
+        // Given up cleanly meanwhile, after which the numbers begin again: another may hold the
+        // directory by a lower one. Look again, as if nothing had been found.
+        await unlink(next).catch(() => {});
+        continue;
+      }
+      if (since.text !== lock.text || since.mtimeMs !== lock.mtimeMs) {
         await unlink(next).catch(() => {});
         throw busy(newest.path, since.content, since.mtimeMs);
       }

@@ -191,7 +191,21 @@ describe("starting a copy over", () => {
       });
       service.refuse = null;
       await admin.ok(datasourceRoutes.stopSync, { params: { id } });
+      // Gone before the job is due: a server may take it the moment it is.
+      const { jobs: queue } = server.services;
+      const enqueue = queue.enqueue;
+      const stops: unknown[] = [];
+      vi.spyOn(queue, "enqueue").mockImplementation(async (executor, options) => {
+        const [row] = await executor
+          .select({ stop: syncedCopies.stopJobId })
+          .from(syncedCopies)
+          .where(eq(syncedCopies.datasourceId, id));
+        if (options.kind === "sync") stops.push(row?.stop);
+        return enqueue(executor, options);
+      });
       await admin.ok(route, { params: { id } });
+      vi.restoreAllMocks();
+      expect(stops).toEqual([null]);
       await runJobs();
       expect((await detail(id)).copy?.lastRun?.outcome).toBe("published");
     },

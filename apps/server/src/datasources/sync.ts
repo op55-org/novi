@@ -1037,13 +1037,8 @@ export async function queueSync(
   datasourceId: string,
   { sooner = false }: { sooner?: boolean } = {},
 ): Promise<string | null> {
-  const added = await services.jobs.enqueue(executor, {
-    kind: "sync",
-    payload: { datasourceId },
-    dedupeKey: syncKey(datasourceId),
-    sooner,
-  });
-  if (added === null && sooner) {
+  if (sooner) {
+    // First, so that a server that takes the job once it is due finds the stop gone.
     const waiting = executor
       .select({ id: jobs.id })
       .from(jobs)
@@ -1055,5 +1050,10 @@ export async function queueSync(
         and(eq(syncedCopies.datasourceId, datasourceId), inArray(syncedCopies.stopJobId, waiting)),
       );
   }
-  return added;
+  return services.jobs.enqueue(executor, {
+    kind: "sync",
+    payload: { datasourceId },
+    dedupeKey: syncKey(datasourceId),
+    sooner,
+  });
 }
