@@ -400,6 +400,18 @@ it("ends a drawing that never ends, and starts another thread for the next part"
   }
 });
 
+it("goes on with another thread where one fails after it has drawn", async () => {
+  const { pictures, part } = await threadOf("./endless-visualizations.ts", PATIENT_DRAWING);
+  try {
+    expect((await pictures.answer(part("leaving"))).kind).toBe("table");
+    // Unheard, what fails in the thread now would end this process.
+    await waitFor(() => !pictures.running, "the thread's end");
+    expect((await pictures.answer(part("bar"))).kind).toBe("picture");
+  } finally {
+    await pictures.close();
+  }
+});
+
 it("ends a thread that never comes to draw", async () => {
   const { startMs } = DRAWING_LIMITS;
   const limits = { startMs, drawingMs: NEVER };

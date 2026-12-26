@@ -76,6 +76,10 @@ export class Pictures {
     this.#visualizations = visualizations;
     this.#limits = limits;
   }
+  /** Whether a thread is there to draw the next part, which starts one where none is. */
+  get running() {
+    return this.#worker !== undefined;
+  }
   /** Called after authorization and the run, even for a cache hit. */
   async answer(input: PictureRequest): Promise<Answer> {
     this.#signal.throwIfAborted();
@@ -89,11 +93,7 @@ export class Pictures {
       coverage: fontCoverage(),
       visualizations: this.#visualizations.href,
     };
-    this.#worker ??= new Worker(new URL("./drawing-thread.ts", import.meta.url), {
-      execArgv: [],
-      workerData: setup,
-      resourceLimits: { maxOldGenerationSizeMb: 192 },
-    });
+    this.#worker ??= this.#start(setup);
     const worker = this.#worker;
     const part = await new Promise<Answer>((resolve, reject) => {
       const stop = () => {
@@ -136,6 +136,25 @@ export class Pictures {
       this.#bytes += bytes;
     }
     return part;
+  }
+  /**
+   * Starts the thread. It is listened to for as long as it lives: what fails
+   * in it between two drawings (a visualization of a build's own may leave
+   * work behind) ends the thread, and unheard would end the server. The next
+   * part has a new one.
+   */
+  #start(setup: DrawingSetup): Worker {
+    const worker = new Worker(new URL("./drawing-thread.ts", import.meta.url), {
+      execArgv: [],
+      workerData: setup,
+      resourceLimits: { maxOldGenerationSizeMb: 192 },
+    });
+    const ended = () => {
+      if (this.#worker === worker) this.#worker = undefined;
+    };
+    worker.on("error", ended);
+    worker.on("exit", ended);
+    return worker;
   }
   /** Release the worker before the next job takes its place. */
   async close() {
