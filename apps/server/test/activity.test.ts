@@ -1,11 +1,4 @@
-import {
-  ADMIN_GROUP_ID,
-  activityRoutes,
-  authRoutes,
-  groupRoutes,
-  newId,
-  userRoutes,
-} from "@novi/core";
+import { ADMIN_GROUP_ID, activityRoutes, authRoutes, groupRoutes, newId } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents } from "../src/db/schema.ts";
 import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
@@ -148,6 +141,5 @@ describe("what it says", () => {
       query: { limit: 1, cursor: part.nextCursor ?? "" },
     });
     expect(elsewhere.status).toBe(400);
-    await admin.ok(userRoutes.get, { params: { id: boId } });
   });
 });

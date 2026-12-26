@@ -112,6 +112,14 @@ export const ON_POSTGRES =
 export const CLUSTER_DATABASES: readonly ClusterDatabaseKind[] =
   POSTGRES_URL === null ? ["pglite"] : ["pglite", "postgres"];
 
+/**
+ * The one database for tests of several servers whose faults show on either:
+ * PostgreSQL where the run has a server, as an installation of several
+ * servers has, and PGlite where it has none. A test that holds one server's
+ * statement (`stage.ts`) names PGlite itself.
+ */
+export const CLUSTER_DATABASE: ClusterDatabaseKind = POSTGRES_URL === null ? "pglite" : "postgres";
+
 export type ClusterDatabaseKind = "pglite" | "postgres";
 
 export interface ClusterServer {

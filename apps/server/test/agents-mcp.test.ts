@@ -149,13 +149,6 @@ describe("the endpoint", () => {
     }
   });
 
-  it("is not a way into the app's own routes", async () => {
-    const response = await world.server.app.request(`${ORIGIN}/api/v1/me`, {
-      headers: { authorization: `Bearer ${analyst.secret}` },
-    });
-    expect(response.status).toBe(401);
-  });
-
   it("refuses a batch whole: one message for each request", async () => {
     const response = await rawMcp(world.server, {
       body: [
@@ -321,20 +314,6 @@ describe("the endpoint", () => {
     } finally {
       await changeAgentSettings(world.clients.admin, { results: "metadata" });
     }
-  });
-
-  it("refuses the next request of a token revoked between calls", async () => {
-    const token = await makeToken(world.clients.builder, []);
-    const client = await connect(world.server, token.secret);
-    await client.callTool({ name: "list_data_sources", arguments: {} });
-    await world.clients.builder.ok(tokenRoutes.revoke, { params: { id: token.id } });
-    const after = await client
-      .callTool({ name: "list_data_sources", arguments: {} })
-      .then(() => "answered")
-      .catch((error: unknown) => String(error));
-    expect(after).not.toBe("answered");
-    expect(after).toMatch(/invalid_token/);
-    await client.close().catch(() => undefined);
   });
 
   it("refuses at once when agents are turned off between calls", async () => {

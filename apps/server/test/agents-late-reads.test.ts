@@ -8,6 +8,7 @@ import { agentUsage, queryExecutions } from "../src/db/schema.ts";
 import { connect, makeToken, turnOnAgents } from "./support/agents.ts";
 import { countingState, createCountingDriver } from "./support/counting-driver.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * What an agent's call is charged for what its statement read, by a data
@@ -106,13 +107,6 @@ const charged = async () => {
   return row?.bytesRead ?? 0;
 };
 
-async function until(check: () => Promise<boolean>): Promise<void> {
-  for (let waited = 0; !(await check()); waited += 20) {
-    if (waited > 5000) throw new Error("It did not come about in time.");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
 describe("what an agent's call is charged for what it read", () => {
   it("is what its data source billed, said with the rows", async () => {
     starting = () => report(billed(5000));
@@ -124,7 +118,7 @@ describe("what an agent's call is charged for what it read", () => {
     expect((await ask()).isError).not.toBe(true);
     expect(await charged()).toBe(0);
     report(billed(7000));
-    await until(async () => (await charged()) > 0);
+    await waitFor(async () => (await charged()) > 0);
     // Said again, it is no more.
     report(billed(7000));
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -141,7 +135,7 @@ describe("what an agent's call is charged for what it read", () => {
     await ask();
     expect(await charged()).toBe(1000);
     report(billed(9000));
-    await until(async () => (await charged()) > 1000);
+    await waitFor(async () => (await charged()) > 1000);
     expect(await charged()).toBe(9000);
   });
 
@@ -150,7 +144,7 @@ describe("what an agent's call is charged for what it read", () => {
     expect((await ask()).isError).toBe(true);
     expect(await charged()).toBe(0);
     report(billed(3000));
-    await until(async () => (await charged()) > 0);
+    await waitFor(async () => (await charged()) > 0);
     expect(await charged()).toBe(3000);
   });
 });

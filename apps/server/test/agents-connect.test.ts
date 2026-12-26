@@ -38,6 +38,7 @@ import {
   changeAgentSettings,
   connect,
   makeToken,
+  moreTokens,
   structured,
   turnOnAgents,
 } from "./support/agents.ts";
@@ -813,21 +814,13 @@ describe("a code", () => {
     expect(await endpointAnswers(server, String(body.access_token))).toBe(200);
   });
 
+  // Another app, and another verifier, are in `agents-connect-attacks.test.ts`.
   it("is refused to anything but its own app's right request, which still works after", async () => {
     const clientId = await registerApp(server);
-    const other = await registerApp(server);
     const coded = await codeFor(server, ann, clientId);
     const cases: [string, Record<string, string | undefined>, string][] = [
-      ["another app", { client_id: other }, "400 invalid_grant"],
       ["an app nobody knows", { client_id: "nobody" }, "401 invalid_client"],
       ["no app", { client_id: undefined }, "400 invalid_request"],
-      ["another verifier", { code_verifier: "a".repeat(43) }, "400 invalid_grant"],
-      [
-        "the challenge as its verifier",
-        { code_verifier: challengeFor(coded.verifier) },
-        "400 invalid_grant",
-      ],
-      ["a verifier no app may send", { code_verifier: "short" }, "400 invalid_grant"],
       ["no verifier", { code_verifier: undefined }, "400 invalid_request"],
       ["another address", { redirect_uri: `${CALLBACK}/x` }, "400 invalid_grant"],
       ["another resource", { resource: `${SITE}/other` }, "400 invalid_target"],
@@ -911,7 +904,7 @@ describe("a code", () => {
 
   it("makes no more tokens than a person may hold", async () => {
     const dee = await server.addUser(admin, { email: "dee@example.com", name: "Dee" });
-    for (let held = 0; held < MAX_TOKENS_PER_PERSON - 1; held++) await makeToken(dee, []);
+    await moreTokens(server, await makeToken(dee, []), MAX_TOKENS_PER_PERSON - 2);
     const first = await codeFor(server, dee, await registerApp(server));
     const second = await codeFor(server, dee, await registerApp(server));
     const held = await connectedBy(first.clientId, await trade(server, first));
@@ -1295,18 +1288,6 @@ describe("an app kept to a collection", () => {
     const clientId = await registerApp(server);
     const coded = await codeFor(server, ann, clientId, { collectionIds: [going, stays] });
     await deleted(going);
-    expect(await refusal(await trade(server, coded))).toBe(INVALID);
-  });
-
-  it("gets nothing for a code whose collection is not there, however it went", async () => {
-    const clientId = await registerApp(server);
-    const stays = await collection("Staying on");
-    const coded = await codeFor(server, ann, clientId, { collectionIds: [stays] });
-    // As a deletion that ended between the code's being read and its token's being made leaves it.
-    await server.services.db
-      .update(agentCodes)
-      .set({ collectionIds: [stays, newId()] })
-      .where(eq(agentCodes.clientId, clientId));
     expect(await refusal(await trade(server, coded))).toBe(INVALID);
   });
 

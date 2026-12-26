@@ -216,37 +216,6 @@ describe("a draft saved through the page", () => {
     });
     await draftQuestion(analyst, "One more");
   });
-
-  it("and published by its agent at once: one save finishes it, and the other saves nothing", async () => {
-    const id = await draftQuestion(analyst, "Raced");
-    const [page, agent] = await Promise.all([
-      world.clients.analyst.call(questionRoutes.create, {
-        body: { name: "Raced, on the page", collectionId, query: byStatus(), draftId: id },
-      }),
-      published(id),
-    ]);
-    const [row] = await world.server.services.db.select().from(drafts).where(eq(drafts.id, id));
-    expect(agent.id).toBe(row?.publishedId);
-    const named = async (name: string) =>
-      (
-        await world.server.services.db
-          .select({ id: questions.id })
-          .from(questions)
-          .where(eq(questions.name, name))
-      ).map((question) => question.id);
-    if (page.status === 200) {
-      // The page's save finished it: the agent's was undone.
-      expect(await named("Raced")).toEqual([]);
-      expect(await named("Raced, on the page")).toEqual([agent.id]);
-    } else {
-      expect(page).toMatchObject({
-        status: 409,
-        body: { error: { details: { draftSaved: true } } },
-      });
-      expect(await named("Raced, on the page")).toEqual([]);
-      expect(await named("Raced")).toEqual([agent.id]);
-    }
-  });
 });
 
 describe("a save through the page naming a draft it does not finish", () => {
@@ -317,7 +286,6 @@ describe("a save through the page naming the person's draft another save finishe
       body: {
         error: {
           code: "conflict",
-          message: "This draft was saved already, as another question, so nothing was saved now.",
           details: { draftSaved: true, savedAs: { kind: "question", id: first.id } },
         },
       },

@@ -580,7 +580,6 @@ describe("who may move something into their own items", () => {
       ["eve", "mixedCollection", "own", 403],
       ["admin", "mixedCollection", "own", 200],
     ];
-    const table: string[] = [];
     for (const [who, thing, where, expected] of rows) {
       const client = people[who];
       const kind = kindOf(thing);
@@ -609,7 +608,6 @@ describe("who may move something into their own items", () => {
         routesOf[kind].move as typeof collectionRoutes.move,
         { params: { id }, body: body(to, revision) } as never,
       );
-      table.push(`${who} ${thing} ${where}: ${moved.status} (account ${account.allowed})`);
       expect({ who, thing, where, status: moved.status }).toEqual({
         who,
         thing,
@@ -635,7 +633,6 @@ describe("who may move something into their own items", () => {
         );
       }
     }
-    expect(table).toHaveLength(rows.length);
     // Putting a colleague's work in the trash stays as it was: the trash is where others find it.
     await fay.ok(questionRoutes.trash, {
       params: { id: made.eveQuestion },

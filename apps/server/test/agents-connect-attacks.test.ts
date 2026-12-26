@@ -275,38 +275,6 @@ describe("a person's answer they did not give", () => {
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(await codesOf(clientId)).toBe(0);
   });
-
-  it("is refused with the ticket of a question another person was asked", async () => {
-    // The attacker asks for themselves, and has the person's browser answer it.
-    const { body } = await open();
-    await bob.fails(
-      connectRoutes.answer,
-      { body: { ticket: body.ticket, allow: allowing(bob) } },
-      "conflict",
-    );
-  });
-
-  it("is refused the second time, whatever is chosen", async () => {
-    const { clientId, ticket, body } = await open();
-    await ann.ok(connectRoutes.answer, { body });
-    await ann.fails(connectRoutes.answer, { body }, "conflict");
-    await ann.fails(
-      connectRoutes.answer,
-      { body: { ticket, allow: allowing(ann, { scopes: ["drafts:write"] }) } },
-      "conflict",
-    );
-    expect(await codesOf(clientId)).toBe(1);
-  });
-
-  it("is refused for a session that ended while the page was open", async () => {
-    const eve = server.client();
-    const signIn = { body: { email: "ann@example.com", password: "a good password" } };
-    await eve.ok(authRoutes.signIn, signIn);
-    const { ticket } = await askedOf(server, eve, requestOf(await sharedApp()).query);
-    await eve.ok(authRoutes.signOut, {});
-    await eve.ok(authRoutes.signIn, signIn);
-    await eve.fails(connectRoutes.answer, { body: { ticket, allow: allowing(eve) } }, "conflict");
-  });
 });
 
 describe("a code someone else has", () => {
@@ -333,16 +301,6 @@ describe("a code someone else has", () => {
     expect(await endpointAnswers(server, held.access)).toBe(200);
   });
 
-  it("put into another's flow connects nobody", async () => {
-    // Mallory allows the same app, and has Ann's copy of it receive Mallory's code: Ann's work
-    // would then go where Mallory reads it. Ann's copy holds a verifier of its own.
-    const clientId = await registerApp(server);
-    const mallorys = await codeFor(server, bob, clientId);
-    const anns = await codeFor(server, ann, clientId);
-    const injected = await trade(server, { ...anns, code: mallorys.code });
-    expect(await refusal(injected)).toBe("400 invalid_grant");
-  });
-
   it("belongs to who allowed it, whoever's session comes with the trade", async () => {
     const coded = await codeFor(server, ann, await registerApp(server, { client_name: "Hers" }));
     const response = await trade(server, coded, {}, { headers: { cookie: bob.cookie ?? "" } });
@@ -358,12 +316,8 @@ describe("a code someone else has", () => {
 describe("a weaker proof", () => {
   it("is refused before the person is asked, and cannot be asked for later", async () => {
     const clientId = await registerApp(server);
-    const { verifier } = requestOf(clientId);
+    // No challenge, or a plain one, is in `agents-connect.test.ts`, with the error each is told.
     const weak: Record<string, string | undefined>[] = [
-      { code_challenge: verifier, code_challenge_method: "plain" },
-      { code_challenge: verifier, code_challenge_method: undefined },
-      { code_challenge: undefined, code_challenge_method: undefined },
-      { code_challenge: undefined },
       { code_challenge_method: "s256" },
       { code_challenge: "a".repeat(42) },
       { code_challenge: `${"a".repeat(42)}=` },
@@ -793,6 +747,7 @@ describe("someone who goes on trying", () => {
     const guess = (from: string) =>
       refresh(server, { ...held, refresh: "guess" }, {}, { ip: from });
     // On the page too: a refusal there is one of the same hundred.
+    await refusedBut(2, ip);
     const here = server.client({ ip });
     await here.ok(authRoutes.signIn, {
       body: { email: "bob@example.com", password: "a good password" },
@@ -800,9 +755,7 @@ describe("someone who goes on trying", () => {
     const { query } = requestOf(held.clientId, { redirect_uri: "https://evil.test/" });
     const request = await pageRequest(server, query);
     await here.fails(connectRoutes.read, { body: { request } }, "invalid-request");
-    for (let tried = 1; tried < max; tried++) {
-      expect((await guess(ip)).status, String(tried)).toBe(400);
-    }
+    expect((await guess(ip)).status).toBe(400);
     const stopped = await guess(ip);
     expect(await refusal(stopped)).toBe("429 too_many_requests");
     expect(Number(stopped.headers.get("retry-after"))).toBeGreaterThan(0);

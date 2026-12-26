@@ -444,7 +444,8 @@ describe("a question drafted in SQL", () => {
 
 describe("what a draft may propose", () => {
   it("refuses to replace a question the person may not change", async () => {
-    const token = await makeToken(world.clients.viewer, ["drafts:write"]);
+    // A builder may query the source, so what is refused is the change: they only view Shared.
+    const token = await makeToken(world.clients.builder, ["drafts:write"]);
     const client = await connect(world.server, token.secret);
     const id = world.ids.questions.plainOrders;
     const refused = await callRefused(client, "draft_question", {
@@ -452,8 +453,7 @@ describe("what a draft may propose", () => {
       query: byCountry(),
       replaces: { questionId: id, revision: 1 },
     });
-    // The viewer may not query the source, so the query is refused before the question is read.
-    expect(["forbidden", "not-found"]).toContain(refused.error.code);
+    expect(refused.error.code).toBe("forbidden");
     await client.close();
   });
 
