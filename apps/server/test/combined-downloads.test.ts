@@ -17,6 +17,7 @@ import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type Holds } from "./support/holds.ts";
 import { rawRequest, runResult } from "./support/sample-world.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * A combined download's answer is held as a result is bounded: counted at
@@ -85,6 +86,12 @@ describe("one person's combined downloads", () => {
   /** A result holds at most 1 MB; the server 8.2 MB, so one person keeps at most 4.1 MB. */
   const RESULT = 1_000_000;
   const SHARE = 4_100_000;
+  /** How long a run waits for room: less than its time limit. */
+  const WAIT_MS = 60_000;
+  let builder: string;
+  const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+  /** What the builder held once each of the downloads was open. */
+  const held: number[] = [];
   beforeAll(async () => {
     world = await buildCombinedWorld({
       numbers: 5_000,
@@ -94,45 +101,46 @@ describe("one person's combined downloads", () => {
         heldResultBytes: 2 * SHARE,
         // A tenth of a result, so a result's growing, not its first grant, meets the share.
         resultGrantBytes: RESULT / 10,
-        queueWaitMs: 3_000,
+        queueWaitMs: WAIT_MS,
         perUser: 1,
       },
     });
-  });
-  afterAll(() => world?.stop());
-
-  /** Five downloads the builder reads a little of and then leaves, with what each holds. */
-  const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
-  let builder: string;
-
-  it("keep at most their share", async () => {
-    const { memory } = world.server.services.pipeline;
     builder = (await world.clients.builder.me()).user.id;
-    const first = await download(world, numbersOfCustomers(world));
-    expect(first.status).toBe(200);
-    // What one held answer of 4,286 rows is counted at. While a download runs, its person keeps
-    // what they kept before, and the inputs' values as they grow, then the answer as it grows:
-    // four answers and a fifth's inputs, then its answer, fit 4.1 MB; five answers and a sixth's
-    // do not.
-    const one = memory.heldBy(builder);
-    expect(one).toBeGreaterThan(SHARE / 6);
-    expect(one).toBeLessThan(SHARE / 5);
-    const open = [first];
-    for (let at = 2; at <= 5; at++) {
-      const next = await download(world, numbersOfCustomers(world));
-      expect(next.status).toBe(200);
-      open.push(next);
-    }
-    for (const { body } of open) {
+    // Five downloads they read a little of and then leave.
+    for (let at = 1; at <= 5; at++) {
+      const { status, body } = await download(world, numbersOfCustomers(world));
+      expect(status).toBe(200);
+      held.push(world.server.services.pipeline.memory.heldBy(builder));
       const reader = (body as ReadableStream<Uint8Array>).getReader();
       await reader.read();
       readers.push(reader);
     }
-    expect(memory.heldBy(builder)).toBe(5 * one);
+  });
+  afterAll(() => world?.stop());
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Holds the clock waits end by, so what the test does meanwhile takes nothing from them. */
+  const holdWaits = () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  };
+
+  it("keep at most their share", async () => {
+    // What one held answer of 4,286 rows is counted at. While a download runs, its person keeps
+    // what they kept before, and the inputs' values as they grow, then the answer as it grows:
+    // four answers and a fifth's inputs, then its answer, fit 4.1 MB; five answers and a sixth's
+    // do not.
+    const [one = 0] = held;
+    expect(one).toBeGreaterThan(SHARE / 6);
+    expect(one).toBeLessThan(SHARE / 5);
+    expect(held).toEqual([1, 2, 3, 4, 5].map((downloads) => downloads * one));
+    expect(world.server.services.pipeline.memory.heldBy(builder)).toBe(5 * one);
   });
 
   it("leave their own next question waiting, refused in words of its own, and serve another person at once", async () => {
     const { memory } = world.server.services.pipeline;
+    holdWaits();
     let theirsAnswered = false;
     const theirs = rawRequest(world.server, world.clients.builder, runRoutes.adHoc, {
       body: { query: numbersOfCustomers(world) },
@@ -142,7 +150,7 @@ describe("one person's combined downloads", () => {
         theirsAnswered = true;
         return text;
       });
-    await waitUntil(
+    await waitFor(
       () => memory.waiting === 1 && memory.growing === 1,
       "the builder's question to wait for their share",
     );
@@ -151,6 +159,7 @@ describe("one person's combined downloads", () => {
       body: { query: world.table("shop", "customers") },
     });
     expect({ rows: other.rowCount, theirsAnswered }).toEqual({ rows: 6, theirsAnswered: false });
+    vi.advanceTimersByTime(WAIT_MS);
     const refusal = (await theirs)
       .split("\n")
       .filter((line) => line.trim() !== "")
@@ -160,7 +169,13 @@ describe("one person's combined downloads", () => {
   });
 
   it("refuse a sixth in the same words, and hold nothing once closed", async () => {
-    const sixth = await download(world, numbersOfCustomers(world));
+    const { memory } = world.server.services.pipeline;
+    holdWaits();
+    const asked = download(world, numbersOfCustomers(world));
+    await waitFor(() => memory.waiting === 1, "the sixth download to wait for their share");
+    vi.advanceTimersByTime(WAIT_MS);
+    const sixth = await asked;
+    vi.useRealTimers();
     expect(sixth.status).toBe(429);
     expect(((await sixth.json()) as { error: unknown }).error).toMatchObject({
       code: "rate-limited",
@@ -404,11 +419,3 @@ describe("what a held answer costs", () => {
     expect(await nothingHeld(world.server, [])).toMatchObject({ memory: 0 });
   });
 });
-
-async function waitUntil(check: () => boolean, what: string): Promise<void> {
-  for (let round = 0; round < 2_000; round++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error(`Timed out waiting for ${what}.`);
-}
