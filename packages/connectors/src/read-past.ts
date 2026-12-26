@@ -43,10 +43,11 @@ const ESCAPES: ReadonlySet<number> = new Set(Buffer.from('"\\/bfnrt'));
  * nothing of it. It is held to JSON's grammar, the separators within it
  * included: a value whose end is only guessed at takes what follows it along
  * unseen, be it the error of the statement that was asked about. `wrong`
- * makes the error for what is no JSON.
+ * makes the error for what is no JSON, or, told `true`, nests deeper than
+ * `DEEPEST_SKIPPED`.
  */
 export class ReadPast {
-  readonly #wrong: () => Error;
+  readonly #wrong: (deep: boolean) => Error;
   /** The containers open around the next byte: true for an array. */
   readonly #open: boolean[] = [];
   /** What may come next: a value, one or an array's end, a key, one or an object's end, a colon, or a comma or an end. */
@@ -57,7 +58,7 @@ export class ReadPast {
   /** The number or word being read. */
   #scalar = "";
 
-  constructor(wrong: () => Error) {
+  constructor(wrong: (deep: boolean) => Error) {
     this.#wrong = wrong;
   }
 
@@ -76,7 +77,7 @@ export class ReadPast {
           this.#scalar += String.fromCharCode(byte);
           continue;
         }
-        if (!SCALAR.test(this.#scalar)) throw this.#wrong();
+        if (!SCALAR.test(this.#scalar)) throw this.#wrong(false);
         this.#scalar = "";
         // The byte after it is no part of it.
         if (this.#valueEnds()) return at;
@@ -94,43 +95,43 @@ export class ReadPast {
       if (byte === COMMA) this.#due = array ? "value" : "key";
       else return this.#closes(byte);
     } else if (due === "colon") {
-      if (byte !== COLON) throw this.#wrong();
+      if (byte !== COLON) throw this.#wrong(false);
       this.#due = "value";
     } else if (due === "key" || due === "keys") {
       if (byte === QUOTE) this.#inText = true;
       else if (due === "keys") return this.#closes(byte);
-      else throw this.#wrong();
+      else throw this.#wrong(false);
     } else if (byte === QUOTE) this.#inText = true;
     else if (byte === OPEN_ARRAY || byte === OPEN_OBJECT) {
-      if (this.#open.length >= DEEPEST_SKIPPED) throw this.#wrong();
+      if (this.#open.length >= DEEPEST_SKIPPED) throw this.#wrong(true);
       this.#open.push(byte === OPEN_ARRAY);
       this.#due = byte === OPEN_ARRAY ? "first" : "keys";
     } else if (due === "first" && byte === CLOSE_ARRAY) return this.#closes(byte);
     else if (isScalar(byte)) this.#scalar = String.fromCharCode(byte);
-    else throw this.#wrong();
+    else throw this.#wrong(false);
     return false;
   }
 
   /** Closes the innermost container, which `byte` has to be the end of; whether that ends the value. */
   #closes(byte: number): boolean {
     const array = this.#open.pop();
-    if (byte !== (array ? CLOSE_ARRAY : CLOSE_OBJECT)) throw this.#wrong();
+    if (byte !== (array ? CLOSE_ARRAY : CLOSE_OBJECT)) throw this.#wrong(false);
     return this.#valueEnds();
   }
 
   /** Takes a byte of a text; whether it ends it. */
   #textEnds(byte: number): boolean {
     if (this.#escape === 5) {
-      if (byte !== SMALL_U && !ESCAPES.has(byte)) throw this.#wrong();
+      if (byte !== SMALL_U && !ESCAPES.has(byte)) throw this.#wrong(false);
       this.#escape = byte === SMALL_U ? 4 : 0;
     } else if (this.#escape > 0) {
-      if (!isHex(byte)) throw this.#wrong();
+      if (!isHex(byte)) throw this.#wrong(false);
       this.#escape -= 1;
     } else if (byte === BACKSLASH) this.#escape = 5;
     else if (byte === QUOTE) {
       this.#inText = false;
       return true;
-    } else if (byte < 0x20) throw this.#wrong();
+    } else if (byte < 0x20) throw this.#wrong(false);
     return false;
   }
 
