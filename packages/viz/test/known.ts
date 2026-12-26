@@ -1,4 +1,5 @@
 import type { ResultSet } from "@novi/core";
+import { makeResult } from "../src/fixtures.ts";
 import type { StoredSettings } from "../src/index.ts";
 
 /**
@@ -51,4 +52,29 @@ export function knows(entry: KnownFault, label: string, fault: string): boolean 
   return entry.fault.test(fault) && (entry.where === undefined || entry.where.test(label));
 }
 
-export const KNOWN: readonly KnownFault[] = [];
+export const KNOWN: readonly KnownFault[] = [
+  {
+    name: "a picture places what is thinner than a tenth of a pixel at the nearest tenth, or leaves it out",
+    reason:
+      "Herceg writes a picture's coordinates to a tenth of a pixel: thousands of names along an axis have less than that each, and a bar of less than half of it has no height. It is Herceg's to mend; on the page, drawn on a canvas, each has its own share.",
+    visualizations: ["line", "area", "bar", "row"],
+    fault:
+      /bars stand where the axis names another row$|^0 bars are drawn for|have no point on the line|have no area/,
+    where: /^count by 5,000 teams/,
+    example: {
+      type: "row",
+      result: () =>
+        makeResult(
+          [
+            { name: "team", displayName: "Team", baseType: "string" },
+            { name: "count", baseType: "integer", kind: "aggregation", additive: true },
+          ],
+          Array.from({ length: 5000 }, (_, index) => [
+            `Team ${index + 1}`,
+            1 + ((index * 37) % 101),
+          ]),
+        ),
+      settings: {},
+    },
+  },
+];
