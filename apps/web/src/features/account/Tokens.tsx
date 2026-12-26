@@ -12,7 +12,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Copy, KeyRound, LogIn } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { lateLine, useSubmit } from "../../app/saving.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -402,6 +402,7 @@ function NewTokenDialog({
       title={made ? made.name : t("New token")}
       description={made ? undefined : t("What an agent reads with this token leaves Novi.")}
       held={make.busy}
+      late={lateLine(make)}
     >
       {made ? (
         <div className="app-dialog-form">

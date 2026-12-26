@@ -1,7 +1,8 @@
 import { ROOT_COLLECTION_ID } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ANSWER_WAIT_MS } from "../../src/app/saving.tsx";
 import { changedRows } from "../conflict.ts";
 import { pickCollection } from "../pick.ts";
 import { ok, refuse } from "../wire.ts";
@@ -19,6 +20,23 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+afterEach(() => vi.restoreAllMocks());
+
+/** From here on, a wait for an answer is over when the returned function is called, not by the clock. */
+function answerWaits() {
+  const real = globalThis.setTimeout;
+  const waits: (() => void)[] = [];
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+    if (ms !== ANSWER_WAIT_MS) return real(run, ms);
+    waits.push(run);
+    return real(() => {}, 0);
+  }) as typeof setTimeout);
+  return () =>
+    act(() => {
+      for (const over of waits.splice(0)) over();
+    });
+}
+
 function office() {
   const api = new FakeBrowserNovi();
   const ana = api.addPerson("Ana");
@@ -31,11 +49,22 @@ function office() {
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function newCollection(user: ReturnType<typeof userEvent.setup>, tab: Tab) {
+async function newThing(
+  user: ReturnType<typeof userEvent.setup>,
+  tab: Tab,
+  kind: "collection" | "dashboard",
+) {
   await user.click(tab.page().getAllByRole("button", { name: "New" })[0] as HTMLElement);
-  await user.click(await screen.findByRole("menuitem", { name: "Collection" }));
-  return screen.findByRole("dialog", { name: "New collection" });
+  await user.click(
+    await screen.findByRole("menuitem", {
+      name: kind === "collection" ? "Collection" : "Dashboard",
+    }),
+  );
+  return screen.findByRole("dialog", { name: `New ${kind}` });
 }
+
+const newCollection = (user: ReturnType<typeof userEvent.setup>, tab: Tab) =>
+  newThing(user, tab, "collection");
 
 /** Goes to the trash, as Back and Forward go to a page whatever dialog is open. */
 const toTrash = (tab: Tab) =>
@@ -88,6 +117,92 @@ describe("a dialog that is saving", () => {
     expect(screen.getByRole("dialog", { name: "Rename collection" })).toBe(renaming);
     saved.end();
     await tab.page().findByRole("heading", { name: "First of all" });
+  });
+
+  describe.each(["collection", "dashboard"] as const)("a new %s", (kind) => {
+    const sent = async () => {
+      const user = userEvent.setup();
+      const { api, sales } = office();
+      const tab = openTab(api, `/collection/${sales}`);
+      await tab.page().findByRole("heading", { name: "Sales" });
+      const waitOver = answerWaits();
+      const made = api.wire.hold("POST", new RegExp(`^/api/v1/${kind}s$`));
+      const dialog = await newThing(user, tab, kind);
+      await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
+      await user.click(within(dialog).getByRole("button", { name: `Create ${kind}` }));
+      await waitFor(() => expect(made.count()).toBe(1));
+      return { user, sales, tab, made, dialog, waitOver };
+    };
+
+    it("can be cancelled while it waits, and a line says that it was made", async () => {
+      const { user, sales, tab, made, dialog } = await sent();
+      const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+      expect(cancel.closest("[inert]")).toBeNull();
+      await user.click(cancel);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      made.end();
+      expect(await screen.findByText("Created “First”")).toBeTruthy();
+      await settle();
+      expect(tab.path()).toBe(`/collection/${sales}`);
+    });
+
+    it("says that it may have been made once its answer is late, and can be closed", async () => {
+      const { user, sales, dialog, waitOver } = await sent();
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      waitOver();
+      const said = within(dialog).getByRole("alert");
+      expect(said.textContent).toContain("“First” may have been created.");
+      const look = within(said).getByRole("link", { name: /^Look before you create it again/ });
+      expect([look.getAttribute("href"), look.getAttribute("target")]).toEqual([
+        `/collection/${sales}`,
+        "_blank",
+      ]);
+      // What was sent is there still, and cannot be made to say something else.
+      const name = within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Name" });
+      expect([name.value, name.closest("[inert]") !== null]).toEqual(["First", true]);
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("can be sent again once its answer is late, and each answer is told", async () => {
+      const { user, tab, made, dialog, waitOver } = await sent();
+      waitOver();
+      const again = within(dialog).getByRole("button", { name: `Create ${kind}` });
+      expect(again.closest("[inert]")).toBeNull();
+      await user.click(again);
+      await waitFor(() => expect(made.count()).toBe(2));
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      // The first one's answer is not the one waited for: a line says it.
+      made.release(0);
+      expect(await screen.findByText("Created “First”")).toBeTruthy();
+      expect(screen.getByRole("dialog", { name: `New ${kind}` })).toBe(dialog);
+      made.end();
+      await waitFor(() => expect(tab.path()).toMatch(new RegExp(`^/${kind}/`)));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("goes on to what it made when its answer comes late after all", async () => {
+      const { sales, tab, made, waitOver } = await sent();
+      waitOver();
+      made.end();
+      await waitFor(() => expect(tab.path()).not.toBe(`/collection/${sales}`));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  it("can be closed once the answer to a change is late, and says to look", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const waitOver = answerWaits();
+    const saved = api.wire.hold("PATCH", /^\/api\/v1\/collections\//);
+    const dialog = await rename(user, tab, "Revenue");
+    await waitFor(() => expect(saved.count()).toBe(1));
+    waitOver();
+    expect(within(dialog).getByRole("alert").textContent).toContain("It may have been done");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

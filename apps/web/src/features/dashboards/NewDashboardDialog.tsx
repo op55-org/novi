@@ -16,7 +16,7 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
-import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
+import { invalidateContent, MayBeMade, withWhoCanChange } from "../collections/dialogs.tsx";
 
 export interface NewDashboardDialogProps {
   open: boolean;
@@ -72,6 +72,8 @@ export function NewDashboardDialog({
       description: description.trim() || null,
       collectionId: collection,
     };
+    // Sent again once its answer was late: whatever the first one made is told when it answers.
+    if (create.late) create.end();
     void create.run(() => call(dashboardRoutes.create, { body }), {
       settle: () => invalidateContent(queryClient),
       done: (dashboard) => {
@@ -98,6 +100,7 @@ export function NewDashboardDialog({
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("New dashboard")}
       held={create.busy}
+      late={create.late ? <MayBeMade name={name} in={collection} /> : null}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>
@@ -120,10 +123,15 @@ export function NewDashboardDialog({
         </Field>
         <DialogError error={create.error ? withWhoCanChange(create.error) : null} />
         <DialogFooter>
-          <Button disabled={create.busy} onClick={close}>
+          <Button data-while-held="" onClick={close}>
             {t("Cancel")}
           </Button>
-          <Button type="submit" variant="primary" loading={create.busy}>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={create.busy && !create.late}
+            data-while-held={create.late ? "" : undefined}
+          >
             {t("Create dashboard")}
           </Button>
         </DialogFooter>

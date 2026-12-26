@@ -13,7 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { call, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { lateLine, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -152,6 +152,7 @@ export function SaveDialog({
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={title}
       held={save.busy}
+      late={lateLine(save)}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>

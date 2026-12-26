@@ -3,7 +3,7 @@ import { collectionRoutes, publicLinkRoutes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
-import { type Conflict, SavingDialog, useSubmit } from "../../app/saving.tsx";
+import { type Conflict, lateLine, SavingDialog, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -222,6 +222,7 @@ export function ShareDialog({
       title={t("Share “{name}”", { name })}
       conflict={conflict}
       held={move.busy}
+      late={lateLine(move)}
       size="medium"
     >
       <div className="app-dialog-form">

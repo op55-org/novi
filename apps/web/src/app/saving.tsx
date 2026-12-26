@@ -82,8 +82,9 @@ export interface SubmitHandlers<T> {
   /**
    * What follows the answer while the person still waits: reading again
    * what it changed. Whether the dialog or form is still open is decided
-   * after it, so closing during it counts as leaving; if it fails, or takes
-   * longer than a few seconds, the answer stands all the same.
+   * after it, so closing during it counts as leaving; if it fails, or is
+   * not done a few seconds after the submission was sent, the answer stands
+   * all the same.
    */
   settle?: (result: T) => Promise<void>;
   /**
@@ -100,14 +101,12 @@ export interface SubmitHandlers<T> {
 }
 
 /**
- * How long the reads that follow a change's answer are waited for, in
- * milliseconds. The change is made by then; a read that takes longer is
- * left to arrive by itself, so nothing that waits on it (a dialog held
- * open) waits without end.
+ * How long a submission is waited for before the person has a way on, in
+ * milliseconds from when it was sent: a server that never answers must not
+ * keep them in a dialog that holds. With no answer by then it is `late`;
+ * with one, the reads that follow it are left to arrive by themselves.
  */
-const SETTLE_WAIT_MS = 4000;
-
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const ANSWER_WAIT_MS = 4000;
 
 /** A dialog's or form's submissions (see `useSubmit`). */
 export interface Submit {
@@ -118,11 +117,30 @@ export interface Submit {
   run: <T>(work: (attempt: Attempt) => Promise<T>, handlers: SubmitHandlers<T>) => Promise<void>;
   /** Whether a submission is on its way. */
   busy: boolean;
+  /**
+   * Whether that submission has had no answer for `ANSWER_WAIT_MS`. It may
+   * have been done and may be yet, so a dialog that holds says so with a
+   * way to look, can be closed, and may send it again: `end` first, which
+   * leaves the answer of the one before to `doneAfterLeaving`. Until then
+   * it is the one in force, and its answer is taken when it comes.
+   */
+  late: boolean;
   /** Why the last submission failed, while it is the one shown. */
   error: unknown;
   /** Ends this opening: what is on its way is disowned, and its error forgotten. */
   end: () => void;
 }
+
+/**
+ * What a dialog that holds says once its answer is late (`Dialog`'s
+ * `late`), where closing it shows what it changes.
+ */
+export const lateLine = (submit: Submit): string | null =>
+  submit.late
+    ? t(
+        "There is no answer yet. It may have been done, so close this and look before you try again.",
+      )
+    : null;
 
 /**
  * The submissions of one dialog or form, for each time it is opened: one at
@@ -135,11 +153,13 @@ export function useSubmit(): Submit {
   const attempts = useAttempts();
   const live = useRef<Attempt | null>(null);
   const [busy, setBusy] = useState(false);
+  const [late, setLate] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const end = useCallback(() => {
     attempts.end();
     live.current = null;
     setBusy(false);
+    setLate(false);
     setError(null);
   }, [attempts]);
   const run = useCallback(
@@ -149,10 +169,19 @@ export function useSubmit(): Submit {
       live.current = attempt;
       setBusy(true);
       setError(null);
+      let answered = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const waited = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          if (!answered && attempt.current()) setLate(true);
+          resolve();
+        }, ANSWER_WAIT_MS);
+      });
       try {
         const result = await work(attempt);
+        answered = true;
         if (attempt.current() && handlers.settle) {
-          await Promise.race([handlers.settle(result).catch(() => {}), pause(SETTLE_WAIT_MS)]);
+          await Promise.race([handlers.settle(result).catch(() => {}), waited]);
         }
         if (!attempt.current()) {
           handlers.doneAfterLeaving?.(result);
@@ -162,15 +191,17 @@ export function useSubmit(): Submit {
       } catch (caught) {
         if (attempt.current() && !isAbort(caught)) setError(caught);
       } finally {
+        clearTimeout(timer);
         if (attempt.current()) {
           live.current = null;
           setBusy(false);
+          setLate(false);
         }
       }
     },
     [attempts],
   );
-  return { run, busy, error, end };
+  return { run, busy, late, error, end };
 }
 
 /** Whether an error is a request ended on purpose (the screen went away), not a failure. */

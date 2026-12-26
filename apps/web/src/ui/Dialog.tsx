@@ -42,17 +42,25 @@ export interface DialogProps {
    * `data-while-held` and can be pressed still.
    */
   held?: boolean;
+  /**
+   * Said once what a held dialog sent has had no answer for as long as one
+   * is waited for (`late` of a `Submit`): that it may have been done, and
+   * how to look. From then on the dialog can be closed; what it sent stays
+   * in view, held.
+   */
+  late?: ReactNode;
 }
 
 /**
  * What every dialog that holds while a change is on its way does: the
- * person cannot close it, and assistive technology hears it is busy.
+ * person cannot close it while it is `kept`, and assistive technology
+ * hears it is busy.
  */
-function heldContent(held: boolean) {
+function heldContent(held: boolean, kept = held) {
   return {
     "aria-busy": held || undefined,
     onEscapeKeyDown: (event: KeyboardEvent) => {
-      if (held) event.preventDefault();
+      if (kept) event.preventDefault();
     },
   };
 }
@@ -131,14 +139,17 @@ export function Dialog({
   size = "small",
   children,
   held = false,
+  late,
 }: DialogProps) {
+  const overdue = held && Boolean(late);
+  const kept = held && !overdue;
   const body = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(open);
   const container = useFloatingContainer();
   return (
     <Primitive.Root
       open={open}
-      onOpenChange={(next) => (next || !held ? onOpenChange(next) : null)}
+      onOpenChange={(next) => (next || !kept ? onOpenChange(next) : null)}
     >
       {trigger ? <Primitive.Trigger asChild>{trigger}</Primitive.Trigger> : null}
       <Primitive.Portal container={container}>
@@ -147,9 +158,9 @@ export function Dialog({
           className="ui-dialog"
           data-size={size}
           onCloseAutoFocus={returnFocus}
-          {...heldContent(held)}
+          {...heldContent(held, kept)}
           onInteractOutside={(event) => {
-            if (held) event.preventDefault();
+            if (kept) event.preventDefault();
           }}
           // Start in the dialog's content, not on its close button, whose tooltip would open.
           onOpenAutoFocus={(event) => {
@@ -175,10 +186,15 @@ export function Dialog({
                 className="ui-dialog__close"
                 label={t("Close")}
                 icon={<X />}
-                disabled={held}
+                disabled={kept}
               />
             </Primitive.Close>
           </div>
+          {overdue ? (
+            <p className="ui-dialog__late" role="alert">
+              {late}
+            </p>
+          ) : null}
           <DialogInput className="ui-dialog__body" area={body} held={held}>
             {children}
           </DialogInput>

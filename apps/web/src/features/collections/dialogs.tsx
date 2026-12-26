@@ -6,6 +6,7 @@ import {
   isNoviError,
   NoviError,
   questionRoutes,
+  ROOT_COLLECTION_ID,
   searchRoutes,
   trashRoutes,
 } from "@novi/core";
@@ -13,7 +14,13 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
-import { type Conflict, SavingDialog, shortValues, useSubmit } from "../../app/saving.tsx";
+import {
+  type Conflict,
+  lateLine,
+  SavingDialog,
+  shortValues,
+  useSubmit,
+} from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -21,6 +28,7 @@ import {
   DialogError,
   DialogFooter,
   Field,
+  Link,
   serverFieldErrors,
   TextArea,
   TextField,
@@ -94,6 +102,27 @@ export interface NewCollectionDialogProps {
   onCreated?: (collection: Collection) => void;
 }
 
+/**
+ * Said when nothing answers what was sent to make something (`Dialog`'s
+ * `late`): it may be there by now, and the way to look, in a tab of its
+ * own, leaves what was typed where it is.
+ */
+export function MayBeMade({ name, in: collectionId }: { name: string; in: string | null }) {
+  return (
+    <>
+      {t("There is no answer yet. “{name}” may have been created.", { name: name.trim() })}{" "}
+      <Link
+        to="/collection/$id"
+        params={{ id: collectionParam(collectionId ?? ROOT_COLLECTION_ID) }}
+        target="_blank"
+      >
+        {t("Look before you create it again")}
+        <span className="visually-hidden"> {t("(opens in a new tab)")}</span>
+      </Link>
+    </>
+  );
+}
+
 /** Makes a collection: a name, a sentence about it, and where it goes. */
 export function NewCollectionDialog({
   open,
@@ -141,6 +170,8 @@ export function NewCollectionDialog({
       description: description.trim() || null,
       parentId: parent,
     };
+    // Sent again once its answer was late: whatever the first one made is told when it answers.
+    if (create.late) create.end();
     void create.run(() => call(collectionRoutes.create, { body }), {
       settle: () => invalidateContent(queryClient),
       done: (collection) => {
@@ -171,6 +202,7 @@ export function NewCollectionDialog({
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("New collection")}
       held={create.busy}
+      late={create.late ? <MayBeMade name={name} in={parent} /> : null}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>
@@ -195,10 +227,15 @@ export function NewCollectionDialog({
           error={create.error && !nameError && !parentError ? withWhoCanChange(create.error) : null}
         />
         <DialogFooter>
-          <Button disabled={create.busy} onClick={close}>
+          <Button data-while-held="" onClick={close}>
             {t("Cancel")}
           </Button>
-          <Button type="submit" variant="primary" loading={create.busy}>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={create.busy && !create.late}
+            data-while-held={create.late ? "" : undefined}
+          >
             {t("Create collection")}
           </Button>
         </DialogFooter>
@@ -341,6 +378,7 @@ export function RenameCollectionDialog({
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("Rename collection")}
       held={save.busy}
+      late={lateLine(save)}
       conflict={
         theirs
           ? {
@@ -397,7 +435,7 @@ export function RenameCollectionDialog({
           error={save.error && !nameError && !conflict ? withWhoCanChange(save.error) : null}
         />
         <DialogFooter>
-          <Button disabled={save.busy} onClick={close}>
+          <Button data-while-held="" onClick={close}>
             {t("Cancel")}
           </Button>
           <Button type="submit" variant="primary" loading={save.busy}>
@@ -489,6 +527,7 @@ export function MoveDialog({
       title={t("Move “{name}”", { name: item.name })}
       conflict={conflict}
       held={move.busy}
+      late={lateLine(move)}
       description={
         item.type === "collection"
           ? t("Everything in it moves too, and takes the access of where it goes.")

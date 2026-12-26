@@ -6948,8 +6948,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   same). So does every dialog with a button that shows it is working:
   `test/ui/held-dialogs.test.ts` reads them all from the source and fails
   for one that does not hold. A way to stop waiting, as publishing a link
-  has, carries `data-while-held` and can be pressed still. The page beneath
-  takes no edits;
+  has, carries `data-while-held` and can be pressed still, and so can
+  Cancel where a collection or a dashboard is made or a collection is
+  renamed. What a dialog sends through `useSubmit` is waited for four
+  seconds from when it was sent: with no answer by then (`late`), the
+  dialog says that it may have been done, keeps in view what it sent, and
+  can be closed; its answer is still taken when it comes. New collection
+  and New dashboard then link to where it goes, in a tab of its own, and
+  can send it again. The page beneath takes no edits;
   leaving the page first disowns its answer, and a line says what was
   made. A test and the save after it act on what
   the form held when the button was pressed; a change before the save is
