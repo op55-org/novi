@@ -145,9 +145,30 @@ export interface FunctionDef {
   /** The options it takes, checked when resolving. Absent: it takes none. */
   options?: z.ZodType<Record<string, Json>> | undefined;
   returns: ReturnRule;
-  /** Arguments whose values can pass through to the result unchanged.
-   * Absent for functions which only compute a value from their inputs. */
-  valueArguments?: "all" | ((call: CallInfo) => readonly number[]);
+  /** Arguments whose values the result might reveal, including part of a value.
+   * Assume all unless the function rules some out. */
+  valueArguments?: "all" | "none" | ((call: CallInfo) => readonly number[]);
+  /**
+   * Set where it asks only whether its argument is there (a count, a test for
+   * missing), so a column of no one kind can be given to it. Anything else
+   * computes from its arguments, and refuses such a column.
+   */
+  presence?: true;
+  /**
+   * Set where its writers are given a time no result shows, which reads as
+   * blank, as it is kept: they make its test themselves (`Compiled.present`
+   * of `@novi/sql`), as a comparison does beside its bounds so an index
+   * still serves it, or compute from it as from any other. Without it such
+   * a time is made missing before the call.
+   */
+  takesBlankTimes?: true;
+  /**
+   * Set where no value of a column given to it as it is makes the engine
+   * fail: a count, a smallest, a comparison with a constant; not a sum,
+   * which can overflow, or a conversion. The compiler may then compute it
+   * for a row that a filter would have dropped. Without it, it never does.
+   */
+  neverFails?: true;
   /**
    * Arguments that are conditions it only tells holding from not holding, as
    * `and` and `case` do, so a missing one may be handed to its writers as

@@ -37,6 +37,7 @@ import {
 import { runResult } from "./support/sample-world.ts";
 import { ORIGIN, TestClient } from "./support/server.ts";
 import { clientOf } from "./support/sso.ts";
+import { confirmed } from "./support/subscribing.ts";
 import { listedTables } from "./support/tables.ts";
 
 /**
@@ -223,25 +224,23 @@ describe("a build of Novi with parts of its own", () => {
     });
     // Tried before it is saved, and its secret never sent back.
     expect(pages).toEqual([{ key: PAGER_KEY, to: "admin@example.com", text: "A test from Novi." }]);
-    expect(saved).toMatchObject({ ready: true, secrets: ["key"] });
+    expect(saved).toMatchObject({ ready: true, secrets: { key: { set: true } } });
     expect(JSON.stringify(saved)).not.toContain(PAGER_KEY);
 
-    const { id } = await admin.ok(subscriptionRoutes.save, {
-      body: {
-        edit: null,
-        spec: {
-          version: 1,
-          item: { kind: "question", id: question.id },
-          channel: "pager",
-          tabId: null,
-          parameters: {},
-          people: [(await admin.me()).user.id],
-          groups: [],
-          csv: false,
-          schedule: { frequency: "hourly", minute: 5 },
-        },
-      },
-    });
+    const { id } = await admin.ok(
+      subscriptionRoutes.save,
+      await confirmed(admin, null, {
+        version: 1,
+        item: { kind: "question", id: question.id },
+        channel: "pager",
+        tabId: null,
+        parameters: {},
+        people: [(await admin.me()).user.id],
+        groups: [],
+        csv: false,
+        schedule: { frequency: "hourly", minute: 5 },
+      }),
+    );
     await admin.ok(subscriptionRoutes.change, {
       params: { id },
       body: { action: "send", revision: 1 },

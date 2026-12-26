@@ -127,6 +127,29 @@
   color: var(--danger);
 }
 
+/* A filter's own list, in its settings: a line for each choice, its value, label, and menu. */
+.dash-choices {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-choices__line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--control-height-compact);
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.dash-choices__error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--danger);
+  font: var(--text-small);
+}
+
 /* On a phone: the filters in a sheet. */
 .dash-sheet {
   display: grid;
@@ -170,18 +193,21 @@
 @media (pointer: coarse) {
   .dash-filters,
   .dash-filter__form,
+  .dash-drawer,
   .ui-dialog:has(.dash-sheet) {
     --control-height: 44px;
     --control-height-compact: 44px;
   }
 
   .dash-filter__form .ui-button,
-  .dash-filter__form .ui-choice {
+  .dash-filter__form .ui-choice,
+  .dash-drawer .ui-choice {
     min-width: 44px;
     min-height: 44px;
   }
 
-  .dash-filter__form .ui-choice {
+  .dash-filter__form .ui-choice,
+  .dash-drawer .ui-choice {
     align-items: center;
   }
 }

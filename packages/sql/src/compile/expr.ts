@@ -1,4 +1,4 @@
-import { type FieldOrigin, parseTime } from "@novi/core";
+import { type FieldOrigin, parseTime, RESULT_READERS } from "@novi/core";
 import {
   type Diagnostic,
   type DiagnosticCode,
@@ -16,8 +16,10 @@ import {
 import type { CallContext, Compiled, Dialect, TimeOps, TimeSettings } from "../dialect.ts";
 import { writerFor } from "../functions.ts";
 import { numberParam, param, raw, type Sql, sql } from "../sql.ts";
+import { IS_CHOICE, isChoice } from "./choices.ts";
 import { affirmation } from "./functions.ts";
 import { placeWriter } from "./place.ts";
+import { readable } from "./presence.ts";
 import { AS_INSTANT } from "./share.ts";
 import { asInstant, timeOps } from "./time.ts";
 
@@ -31,6 +33,32 @@ import { asInstant, timeOps } from "./time.ts";
 /** The expression a table column came from, before reading it for display. */
 export function storedColumn(value: Compiled): Sql {
   return value.storedText?.column ?? value.storedRead?.column ?? value.stored?.column ?? value.sql;
+}
+
+/** A configured reader can hide a stored value on either side.
+ * Keep equality on the original columns and test visibility separately. */
+export function storedPresence(
+  dialect: Dialect,
+  settings: TimeSettings,
+  value: Sql,
+  field: JoinColumn,
+  side: "reference" | "target",
+  reference?: JoinColumn,
+): Sql | undefined {
+  const storage = field.temporalStorage;
+  const configured =
+    storage === "iso-text" || storage === "epoch-ms" || storage === "epoch-seconds";
+  const check = dialect.keyPresent?.(value, field, settings, side, reference);
+  if (check || !configured) return check;
+  const read = dialect.time.read(value, storage, {
+    type: field.baseType === "date" ? "date" : "datetime",
+    sourceZone: settings.sourceTimeZone,
+  });
+  if (storage === "iso-text") return sql`${read.sql} IS NOT NULL`;
+  // An engine can have either a narrower clock than the result
+  // reader or a wider one. Require a date on both calendars.
+  const limit = param(RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000), "number");
+  return sql`(${value} BETWEEN -${limit} AND ${limit} AND ${read.sql} IS NOT NULL)`;
 }
 
 /** Shared by everything compiled into one statement. */
@@ -61,12 +89,11 @@ export class Statement {
     origin?: FieldOrigin,
   ): Sql {
     let equal = this.equality(field, key, left, right, path);
-    const present = this.dialect.keyPresent;
-    if (present) {
-      const zone = this.settings.sourceTimeZone;
-      for (const check of [present(left, field, zone), present(right, key, zone)]) {
-        if (check) equal = sql`(${equal} AND ${check})`;
-      }
+    for (const check of [
+      storedPresence(this.dialect, this.settings, left, field, "reference"),
+      storedPresence(this.dialect, this.settings, right, key, "target", field),
+    ]) {
+      if (check) equal = sql`((${equal}) AND ${check})`;
     }
     const guard = this.dialect.keyGuard?.(left, right, field, key, origin);
     return guard ? sql`(${equal} AND ${guard})` : equal;
@@ -120,6 +147,16 @@ export class Statement {
 
   report(path: string, code: DiagnosticCode, message: string): void {
     this.diagnostics.push({ path, code, message, severity: "error" });
+  }
+
+  /** How far the statement is written, for `rewind` where a part tried is left out. */
+  written(): { aliases: number; diagnostics: number } {
+    return { aliases: this.aliases, diagnostics: this.diagnostics.length };
+  }
+
+  rewind(to: { aliases: number; diagnostics: number }): void {
+    this.aliases = to.aliases;
+    this.diagnostics.length = to.diagnostics;
   }
 }
 
@@ -183,6 +220,15 @@ function mayNotBeFinite(call: ResolvedCall, args: readonly Compiled[], dialect: 
   );
 }
 
+/**
+ * Whether a call is given a value that reads as blank as missing
+ * (`readable`): every one that does not say it takes such a time as it is
+ * kept (`FunctionDef.takesBlankTimes`). One that tells a missing value from
+ * another must be, and so must a choice between values: what it gives is of
+ * no one column, so no test of a column can be made of it later.
+ */
+const takesReadable = (call: ResolvedCall): boolean => call.fn.takesBlankTimes !== true;
+
 /** How a function uses an argument, by its position. */
 function argumentUse(call: ResolvedCall, index: number): Use {
   const { conditionArguments } = call.fn;
@@ -240,10 +286,15 @@ export class ExprCompiler {
 
   compile(expr: ResolvedExpr, use: Use = "value"): Compiled {
     switch (expr.kind) {
-      case "column":
-        return this.reader.column(expr.column);
-      case "custom":
-        return this.reader.custom?.(expr.index) ?? this.compile(expr.definition, use);
+      case "column": {
+        const value = this.reader.column(expr.column);
+        return use === "condition" ? this.ofOneKind(value) : value;
+      }
+      case "custom": {
+        const value = this.reader.custom?.(expr.index);
+        if (value === undefined) return this.compile(expr.definition, use);
+        return use === "condition" ? this.ofOneKind(value) : value;
+      }
       case "output":
         return this.reader.output(expr.index);
       case "literal":
@@ -265,6 +316,19 @@ export class ExprCompiler {
         );
         return { sql: raw("NULL"), type: "unknown" };
     }
+  }
+
+  /**
+   * A value something is computed from. Values of no one kind
+   * (`Compiled.mixed`) are read through the dialect's check here, before the
+   * engine can take a text for a number, and refused by it.
+   */
+  ofOneKind(value: Compiled): Compiled {
+    const { mixed, ...rest } = value;
+    const check = this.statement.dialect.nativeColumns.checkValue;
+    if (!mixed || !check) return value;
+    const { source, index } = mixed;
+    return { ...rest, sql: check(value.sql, value.type, source, index, value.databaseType) };
   }
 
   private literal(expr: Extract<ResolvedExpr, { kind: "literal" }>): Compiled {
@@ -297,8 +361,8 @@ export class ExprCompiler {
     const [a, b] = call.args;
     if (call.keyPair && a?.kind === "column" && b?.kind === "column") {
       const [field, key] = call.keyPair;
-      const x = this.reader.column(a.column);
-      const y = this.reader.column(b.column);
+      const x = this.ofOneKind(this.reader.column(a.column));
+      const y = this.ofOneKind(this.reader.column(b.column));
       const left = x.keyValue ?? storedColumn(x);
       const right = y.keyValue ?? storedColumn(y);
       return {
@@ -313,14 +377,23 @@ export class ExprCompiler {
     );
     if (formula !== undefined) return this.compile(formula, use);
     const writer =
-      call.fn === AS_INSTANT ? asInstant : (placeWriter(call.fn) ?? writerFor(call.fn, dialect));
+      call.fn === AS_INSTANT
+        ? asInstant
+        : call.fn === IS_CHOICE
+          ? isChoice
+          : (placeWriter(call.fn) ?? writerFor(call.fn, dialect));
     let compiled: Compiled;
     if (writer) {
       // Read as they are only by a function that carries a value that is not finite on, or counts it.
       const { reads } = nonFiniteRule(call.fn);
       const args = call.args.map((arg, index) => {
-        const value = this.compile(arg, argumentUse(call, index));
-        return reads ? value : bounded(value, dialect);
+        // From the column out: that the value is of one kind, that it reads, that it is
+        // finite. The first is asked of the value as the SQL question gave it, and refuses
+        // only one that is there; what reads as blank or is not finite is then missing.
+        const kept = this.compile(arg, argumentUse(call, index));
+        const value = call.fn.presence ? kept : this.ofOneKind(kept);
+        const read = takesReadable(call) ? readable(value) : value;
+        return reads ? read : bounded(read, dialect);
       });
       const context: CallContext = {
         call,

@@ -28,13 +28,13 @@ export interface PartCall {
 /**
  * Runs `run`, a call of a part, and throws only what may be told of what it
  * throws: a `NoviError` with its code and its words, `secrets` taken out in
- * each form an honest echo of them takes, or a `SignInError`, which holds
- * nothing but names of Novi's own. Anything else becomes `failed`, and the
- * log keeps the name of its class alone.
+ * each form an honest echo of them takes, or a `SignInError`, without them
+ * too. Anything else becomes `failed`, and the log keeps the name of its
+ * class alone.
  */
 export function callPart<T>(services: Pick<Services, "logger">, call: PartCall, run: () => T): T {
   const told = (error: unknown): Error => {
-    if (error instanceof SignInError) return error;
+    if (error instanceof SignInError) return keptFailure(error, call);
     if (isNoviError(error)) return keptWords(error, call);
     services.logger.warn("A part of this installation failed without saying why.", {
       ...call.about,
@@ -60,13 +60,14 @@ type Told = Pick<PartCall, "failed" | "secrets">;
  * What a part threw, as it may be thrown on, answered, and logged. One that
  * holds none of `secrets` (`errorHoldsSecret`) goes on as it is, whatever
  * kind of error it is. One that does is told anew without them, with
- * nothing it was caused by: a `NoviError` with its code and its details;
- * any other with its class's name, and, where the log tells it by a code
+ * nothing it was caused by: a `NoviError` with its code and its details; a
+ * `SignInError` with its failure; any other with its class's name, and, where the log tells it by a code
  * and not by its words (`logsWords`), with a code still.
  */
 export function withoutItsSecrets(error: unknown, call: Told): unknown {
   if (!errorHoldsSecret(error, call.secrets)) return error;
   if (isNoviError(error)) return keptWords(error, call);
+  if (error instanceof SignInError) return keptFailure(error, call);
   const { short, long } = byLength(call.secrets);
   const said = errorWithoutSecrets(error, long);
   const kept = holdsSecret(said.message, short) ? new Error(call.failed) : said;
@@ -91,6 +92,18 @@ const byLength = (secrets: readonly string[]) => ({
   short: secrets.filter((secret) => !keepsServiceWords([secret])),
   long: secrets.filter((secret) => keepsServiceWords([secret])),
 });
+
+/** A sign-in that failed, without `secrets` in the kind's own words for it. */
+function keptFailure(error: SignInError, call: Told): SignInError {
+  const { failure, problem, said } = error;
+  const texts = [problem, said].filter((text) => text !== null);
+  if (!texts.some((text) => holdsSecret(text, call.secrets))) return error;
+  return new SignInError(
+    failure,
+    problem !== null && holdsSecret(problem, call.secrets) ? null : problem,
+    said === null ? null : wordsWithoutItsSecrets(said, call),
+  );
+}
 
 /**
  * A part's `NoviError` without `secrets`. One too short to take out of

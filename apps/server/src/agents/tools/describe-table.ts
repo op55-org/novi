@@ -1,4 +1,5 @@
-import { describeTableInput, describeTableOutput } from "@novi/core";
+import { describeTableInput, describeTableOutput, toRelationInfo } from "@novi/core";
+import { mainTimeColumn } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { tableWithFields } from "../../datasources/metadata.ts";
 import { dataSources } from "../../db/schema.ts";
@@ -10,7 +11,7 @@ export const describeTable = defineTool({
   name: "describe_table",
   title: "Describe a table",
   description:
-    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, and what its data source's engine supports: whether questions can be built on it, the functions a query document may call there, and the languages a query may be written in by hand. Use the field names in query documents. Where the person may run queries on it, a query of another data source may join it by naming its data source (see check_query). A table with more fields than one answer holds is described in parts: `part` says which these are, and where the next begins.",
+    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, its main time column and whether it counts as large, and what its data source's engine supports: whether questions can be built on it, the functions a query document may call there, and the languages a query may be written in by hand. Use the field names in query documents. Where the person may run queries on it, a query of another data source may join it by naming its data source (see check_query). A table with more fields than one answer holds is described in parts: `part` says which these are, and where the next begins.",
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
@@ -30,6 +31,7 @@ export const describeTable = defineTool({
       const profile = field.fingerprint;
       return {
         name: field.name,
+        ...(field.storedAs === undefined ? {} : { storedAs: field.storedAs }),
         displayName: field.displayName,
         description: field.description,
         databaseType: field.databaseType,
@@ -78,6 +80,9 @@ export const describeTable = defineTool({
           description: table.description,
           kind: table.kind,
           rowEstimate: table.rowEstimate,
+          large: table.large,
+          // One a question can use, not only the one stored: a column may have gone since.
+          mainTime: mainTimeColumn(toRelationInfo(table))?.name ?? null,
           access: table.access.level === "query" ? ("query" as const) : ("view" as const),
           rowsLimited: table.access.rowsLimited,
           partitionKey: table.partitionKey,

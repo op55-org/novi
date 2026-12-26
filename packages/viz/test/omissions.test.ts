@@ -13,8 +13,14 @@ import { SIZE } from "./read.ts";
  * to Herceg's report (`omissions.ts`).
  */
 export const UNREPORTED: Readonly<Record<string, string>> = {
+  change:
+    "Herceg counts no segment it leaves out: the suite holds each row to both its ends, drawn or said.",
   gauge:
     "A dial shows its one value: the suite counts the first row as shown and the rest as said.",
+  network:
+    "Herceg says what it leaves out of a network in its description alone: the suite counts a row as shown where it names two things, or one with no link.",
+  timeline:
+    "Its bars are a mark it draws itself: the suite holds each row to its start, end, and line, drawn or said.",
 };
 
 describe("Herceg's account of what it left out", () => {

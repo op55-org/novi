@@ -1,5 +1,5 @@
 import type { NativeQuery, StructuredQuery, Visualization } from "@novi/core";
-import type { DroppedPart, EditResult } from "@novi/query";
+import type { DroppedPart, EditContext, EditResult } from "@novi/query";
 import { keepFieldChangesSince } from "../../app/drafts.ts";
 import type { QuestionDraft } from "./draft.ts";
 
@@ -33,9 +33,18 @@ export type EditNotice =
   | { kind: "dropped"; parts: DroppedPart[] }
   | { kind: "refused"; reason: string };
 
+/**
+ * One of the query library's edits, made on the query as it is when the
+ * edit is applied, told whether that is untouched since it opened.
+ */
+export type QuestionEdit = (
+  query: StructuredQuery,
+  now: Pick<EditContext, "asOpened">,
+) => EditResult;
+
 export type EditorAction =
   /** One of the query library's edits, applied to the present query when it is built. */
-  | { type: "edit"; edit: (query: StructuredQuery) => EditResult }
+  | { type: "edit"; edit: QuestionEdit }
   /** SQL written or its tags set; `merge` joins it to the step before of the same kind. */
   | { type: "sql"; query: NativeQuery; merge?: string | undefined }
   /** The visualization chosen or its settings; `merge` joins it to the step before of the same kind. */
@@ -77,14 +86,16 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
   switch (action.type) {
     case "edit": {
       if (state.present.query.type !== "structured") return state;
-      const result = action.edit(state.present.query);
+      const result = action.edit(state.present.query, { asOpened: state.present.asOpened });
       if (result.refused !== undefined) {
         return { ...state, notice: { kind: "refused", reason: result.refused }, merging: null };
       }
       if (result.query === state.present.query) return { ...state, merging: null };
       const notice: EditNotice | null =
         result.dropped.length > 0 ? { kind: "dropped", parts: result.dropped } : null;
-      return step(state, { ...state.present, query: result.query }, notice);
+      const { asOpened: _before, ...present } = state.present;
+      const asOpened = result.asOpened ? { asOpened: true as const } : {};
+      return step(state, { ...present, query: result.query, ...asOpened }, notice);
     }
     case "sql": {
       if (state.present.query.type !== "native") return state;

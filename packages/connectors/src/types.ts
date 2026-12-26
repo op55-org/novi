@@ -1,6 +1,7 @@
 import type {
   BaseType,
   ColumnDecoding,
+  ColumnInfo,
   FormChoices,
   FormList,
   FormSpec,
@@ -89,10 +90,19 @@ import type { SyncedSourceContext } from "./synced/driver.ts";
  *   engine sorts them, and ends only once it has listed every table of its
  *   schemas. A caller that stops early has therefore listed in full each
  *   schema it has moved past, and only those.
+ * - **One table that cannot be read does not end a listing.** The driver
+ *   lists it where it stands with why (`IntrospectedTable.unread`) in place
+ *   of its columns, and goes on. What it cannot read is never listed as a
+ *   table without columns, which says that they are gone, nor left out,
+ *   which says that the table is. `introspect` rejects where the catalog, a
+ *   schema of it, or the way there fails.
  * - **Keys are reported as the engine keeps them.** `primaryKey` marks only
  *   a key the engine enforces as unique; a key it only declares is
  *   `declaredPrimaryKey`, and a sort key that is not unique is neither
  *   (it is `sortKey`).
+ * - **A main time column is one the engine keeps the table by**
+ *   (`mainTime`): a time in its partition or sort key, never a guess from a
+ *   column's name.
  * - **No connection is left behind** by a run that ends, fails, or is
  *   stopped, and connections return to the pool with their session reset.
  */
@@ -117,7 +127,9 @@ export type Cancellation = "confirmed" | "disconnect" | "abandon";
  * (`limits.time` false) that cannot confirm a stop settles it, not
  * confirmed, once the run's own time limit with its margin has passed
  * (`RunControl.engineLimit`): the longest Novi would have let the
- * statement run. The run's place is held until then.
+ * statement run. The run's place is held until then. The server writes
+ * `reason` into its log, so it is a sentence of the driver's own for each
+ * cause and never holds what the engine said.
  */
 export type StopOutcome = { confirmed: true } | { confirmed: false; reason: string };
 
@@ -307,8 +319,14 @@ export type ListChoices<Context> = (
 export interface Driver {
   /** Its registry id, stored on each data source (`postgres`, `sqlite`). */
   id: string;
-  /** Its name in the list of engines ("PostgreSQL"). */
+  /** Its name in the list of engines ("PostgreSQL"), which never says its status. */
   displayName: string;
+  /**
+   * Whether it has never run against the engine or service itself, only
+   * against documentation, a relative, or a stand-in: it is offered as
+   * experimental until its suites have.
+   */
+  experimental: boolean;
   /** The connection form. Controls of kind `secret` are stored encrypted. */
   form: FormSpec;
   /** The sync's schema filter, where the engine can suggest names. */
@@ -330,6 +348,23 @@ export interface Driver {
    * protected by dividing it. False where the servers read one database.
    */
   statementLimitPerServer: boolean;
+  /**
+   * The revision of how this engine's values are read, 1 where left out. A
+   * saved result holds values as the driver of its day read them, so the
+   * server makes the revision part of what every saved result and every
+   * input of a question over several data sources is known by: one read
+   * under another revision is never found.
+   *
+   * Raise it by one in the change that makes any stored value arrive as
+   * something else than before: as other text, another number or time, or
+   * as missing, refused, or taken in where it was not; or that reports
+   * another type for a column. It covers whatever reads through this
+   * driver's files (a combiner of the same engine, a synced source's copy).
+   * Not for a change of the SQL a dialect writes, which is part of what a
+   * result is known by already, nor of `collect` or `keep`, which read
+   * every engine's values alike: the server's cache has a version for those.
+   */
+  readingRevision?: number | undefined;
   /**
    * Opens a pool for one data source. `config` is the form's value with
    * secrets in place. It does not have to reach the database yet: `test`
@@ -391,7 +426,18 @@ export interface IntrospectedColumn {
   name: string;
   /** The type as the database names it. */
   databaseType: string;
+  /** The catalog proves that grouping this text column preserves exact equality. */
+  exactGrouping?: ColumnInfo["exactGrouping"];
   baseType: BaseType;
+  /**
+   * Set where the type the database names says nothing of the column's
+   * values: `baseType` is then what the engine takes such a column for. A
+   * listing reads no rows, so it says no more; the sync reads what the
+   * column holds with the statement the dialect declares
+   * (`Dialect.readKinds`). It closes the listing meanwhile and goes on after
+   * the page, so a driver that sets this declares `resumesListing`.
+   */
+  typeAssumed?: true;
   /** For temporal columns, how the time is stored. */
   temporalStorage: TemporalStorage | null;
   nullable: boolean;
@@ -440,6 +486,24 @@ export interface IntrospectedTable {
    * not say. Filters on its first columns read the least.
    */
   sortKey: string[];
+  /**
+   * The table's main time column: the one the engine keeps its rows by in
+   * time, so a filter on a recent period of it reads the least (a time it
+   * partitions by, or else sorts by; `timeOfKeys` finds it among the keys).
+   * One of the table's columns that hold dates or dates and times; null
+   * where the engine keeps the table by none, or does not say. A large
+   * table opens on a recent period of it.
+   */
+  mainTime: string | null;
+  /**
+   * Why the table could not be read, where the catalog names it and the
+   * engine does not give its columns: the engine's words, bounded and with
+   * the form's secrets taken out as those of an error are
+   * (`databaseDetails`), or the driver's own where it gives none. Only
+   * `schema` and `name` are then read of the rest: a sync keeps the table as
+   * it has it, and goes on.
+   */
+  unread?: string;
 }
 
 /** A parameter of a statement, in the form the dialect bound it (see `ParamKind`). */
@@ -458,6 +522,17 @@ export type RunRequest =
       text: string;
       params: readonly SqlParam[];
       kinds: readonly ParamKind[];
+      /** Schema revisions that must still hold for grouping by a stored key. */
+      groupingRevisions?: readonly string[];
+      /**
+       * The text is a person's own, not one Novi compiled from tables and
+       * fields. An engine whose columns can hold values of another kind than
+       * their declared type refuses such a value here (`strayValue`): whoever
+       * wrote the SQL can convert the column. In a compiled statement the
+       * value reads as missing where it cannot be read as its type, and the
+       * compiler has the dialect check what it reads of a SQL question.
+       */
+      byHand?: true;
       /** A dialect whose driver describes before running may ask it to stop after the description. */
       describeOnly?: true;
     }
@@ -584,10 +659,13 @@ export interface OversizeValue {
 }
 
 export interface RunColumn {
-  /** As the engine reports it. Statements compiled by Novi name their columns `c0`, `c1`, ... */
+  /** As the engine reports it. Compiler aliases can have a prefix. Match outputs by position. */
   name: string;
   databaseType: string;
   baseType: BaseType;
+  /** No declaration. Infer from all retained values unless the compiler supplies a decoding.
+   * Integers arrive as bigint or safe numbers. Text is always text, including digits. */
+  inferFromValues?: true;
 }
 
 /**
@@ -655,6 +733,10 @@ export interface ReadAhead {
  * "the engine that combines" and names none.
  */
 export interface Combiner {
+  /** The collation of text in the input tables the combiner creates preserves exact equality. */
+  exactTextGrouping?: true;
+  /** Expected type before the values are available. The actual load determines the final type. */
+  inputType(base: BaseType, time: ColumnDecoding["time"]): string;
   /** The engine and its version, as the cache's keys hold it: an answer computed by another is not reused. */
   version(ended?: (end: EngineEnd) => void): Promise<string>;
   /** A database for one combining step, nothing else in it and nothing outside reachable from it. */

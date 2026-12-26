@@ -9,6 +9,22 @@ import {
 } from "./contracts.ts";
 import type { ResultStats } from "./stats.ts";
 
+/**
+ * How a definition says it fits a result. One that throws does not fit: all
+ * are asked before any is chosen, so it takes only itself out.
+ */
+function fitOf(
+  definition: VisualizationDefinition,
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+): Suitability {
+  try {
+    return definition.suitability(columns, stats);
+  } catch {
+    return { fits: false, reason: "It could not check whether it fits these results." };
+  }
+}
+
 /** A visualization with how well it fits a result, as the picker lists them. */
 export interface RankedVisualization {
   definition: VisualizationDefinition;
@@ -33,7 +49,8 @@ export interface VisualizationRegistry {
   groups(): VisualizationGroup[];
   /**
    * Every visualization with its fit to a result: those that fit, best
-   * first (ties in the picker's group order), then those that do not.
+   * first (ties in the picker's group order), then those that do not, one
+   * that cannot say among them.
    */
   ranked(columns: readonly VizColumn[], stats: ResultStats): RankedVisualization[];
   /**
@@ -93,7 +110,7 @@ export function createVisualizationRegistry(
         .map((definition, index) => ({
           definition,
           index,
-          suitability: definition.suitability(columns, stats),
+          suitability: fitOf(definition, columns, stats),
         }))
         .sort((a, b) => {
           if (a.suitability.fits !== b.suitability.fits) return a.suitability.fits ? -1 : 1;
@@ -131,7 +148,8 @@ export function createVisualizationRegistry(
       }
       let pending = loading.get(id);
       if (!pending) {
-        pending = definition.load();
+        // One that throws at once has failed to load, as one whose promise is refused.
+        pending = (async () => definition.load())();
         // A failed load is tried again next time.
         pending.catch(() => loading.delete(id));
         loading.set(id, pending);

@@ -1,3 +1,4 @@
+import { canBuildOn } from "@novi/query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { useMe, useTables } from "../../api/index.ts";
@@ -6,17 +7,27 @@ import { ButtonLink, EmptyState, ErrorState, Loading, SkeletonText } from "../..
 import { DataList, type DataOption } from "./DataList.tsx";
 import { useDatasources } from "./metadata.ts";
 import { recentTables, rememberTable } from "./recent.ts";
-import { buildsQuestions, newQuestionSearch, queryableTables } from "./start.ts";
+import { buildsQuestions, newQuestionSearch } from "./start.ts";
 
 /**
  * "New question" asks one thing: what data? Every data source's tables the
  * person may build on, searchable, the ones they used recently first (each
  * checked against what the server says of it now), each with its
  * description, then the saved questions they may build on.
- * `forDashboard` is the dashboard the question is built for, kept in the
- * address of the question that follows.
+ * `forDashboard` is the dashboard the question is built for, `owned` the
+ * dashboard's own question it changes, when it is one, and `startedIn` the
+ * collection it was started in, all kept in the address of the question
+ * that follows.
  */
-export function DataPicker({ forDashboard }: { forDashboard?: string | undefined } = {}) {
+export function DataPicker({
+  forDashboard,
+  owned,
+  startedIn,
+}: {
+  forDashboard?: string | undefined;
+  owned?: string | undefined;
+  startedIn?: string | undefined;
+} = {}) {
   const navigate = useNavigate();
   const me = useMe();
   const datasources = useDatasources();
@@ -42,7 +53,8 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
   const checked = useTables(remembered);
   const recent: DataOption[] = remembered.flatMap((address, index) => {
     const table = checked[index]?.data;
-    return table && !checked[index]?.isError && queryableTables([table]).length > 0
+    const source = usable.find((each) => each.id === address.datasourceId);
+    return table && !checked[index]?.isError && canBuildOn(table, source?.capabilities)
       ? [{ kind: "table" as const, datasourceId: address.datasourceId, table }]
       : [];
   });
@@ -89,7 +101,7 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
         empty={nothing}
         onChoose={(option) => {
           if (option.kind === "question") {
-            // SQL whose columns are not known yet is opened, to be run first.
+            // One whose columns cannot be read is opened: SQL to be run first, a builder to be copied.
             if (!option.question.columnsKnown) {
               void navigate({ to: "/question/$id", params: { id: option.question.id } });
               return;
@@ -99,6 +111,8 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
               search: {
                 ...newQuestionSearch(option.datasourceId, { questionId: option.question.id }),
                 dashboard: forDashboard,
+                owned,
+                collection: startedIn,
               },
             });
             return;
@@ -113,6 +127,8 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
             search: {
               ...newQuestionSearch(option.datasourceId, option.table),
               dashboard: forDashboard,
+              owned,
+              collection: startedIn,
             },
           });
         }}

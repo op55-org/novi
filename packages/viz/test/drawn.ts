@@ -560,6 +560,28 @@ function subpaths(d: string): Subpath[] {
   return out;
 }
 
+/**
+ * The bars with a head at their right end a drawing holds: an outline of
+ * five corners, level at its top and foot and upright at its left, read as
+ * the box it goes to the tip of.
+ */
+export function headedBars(read: DrawingRead): Box[] {
+  return read.polygons.flatMap(({ points, fill, plot }) => {
+    const corners = points.filter(
+      ([x, y], index) => !points.slice(0, index).some(([a, b]) => a === x && b === y),
+    );
+    const xs = corners.map(([x]) => x);
+    const ys = corners.map(([, y]) => y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const tips = corners.filter(([x]) => x === x1);
+    const square = corners.filter(([x, y]) => x === x0 && (y === y0 || y === y1));
+    const pointed = tips.length === 1 && Math.abs((tips[0]?.[1] ?? 0) - (y0 + y1) / 2) <= ROUNDING;
+    return corners.length === 5 && square.length === 2 && pointed
+      ? [{ x0, x1, y0, y1, fill, opacity: 1, plot }]
+      : [];
+  });
+}
+
 /** The largest a point's symbol is drawn, in pixels across: bigger shapes are no point. */
 const LARGEST_GLYPH = 48;
 

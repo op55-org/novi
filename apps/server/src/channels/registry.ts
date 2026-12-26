@@ -12,6 +12,12 @@ export interface DeliveryPerson {
 export interface Sending {
   /** A fresh encoded-size allowance, charged in reading order until the first omission. */
   budget?(open: string): (part: Report["parts"][number]) => boolean;
+  /**
+   * Returns once the message is accepted. A failure is a `NoviError` whose
+   * `details.kind` is `unknown` when the message may have been taken all the
+   * same, also when the signal ended the wait for an answer. Any other says
+   * it was not, and the same copy may be sent again.
+   */
   send(
     target: string,
     delivery: { id: string; report: Report; token: string; origin: string },

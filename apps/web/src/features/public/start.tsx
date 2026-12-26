@@ -3,9 +3,9 @@ import "@fontsource-variable/atkinson-hyperlegible-next";
 import "../../ui/tokens.css";
 import "../../ui/base.css";
 import type { VisualizationRegistry } from "@novi/viz";
-import { createRoot } from "react-dom/client";
 import { adoptStyleNonce } from "../../ui/styleNonce.ts";
 import { PublicView } from "./PublicView.tsx";
+import { publicRoot } from "./root.ts";
 
 /** What a build's public pages offer beyond Novi's own. */
 export interface StartPublicPageOptions {
@@ -22,7 +22,7 @@ export function startPublicPage(options: StartPublicPageOptions = {}): void {
   adoptStyleNonce(document);
   const element = document.getElementById("root");
   if (!element) throw new Error("Missing page root.");
-  const root = createRoot(element);
+  const root = publicRoot(element);
   let visit = 0;
   function open() {
     const fragment = window.location.hash.slice(1);

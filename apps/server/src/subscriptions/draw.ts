@@ -1,5 +1,6 @@
 import { NoviError, REPORT_LIMITS } from "@novi/core";
 import {
+  asTable,
   checkPicture,
   drawPicture,
   drawsAsPicture,
@@ -8,6 +9,7 @@ import {
   noticeTexts,
   pivotModelOptions,
   TABLE_VISUALIZATION,
+  type ToldAsTable,
   toHercegTable,
   upgradeSettings,
   type VisualizationRegistry,
@@ -15,7 +17,7 @@ import {
 import { Resvg } from "@resvg/resvg-js";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
-import { canDraw, coveredText, fontFiles } from "./fonts.ts";
+import { canDraw, coveredText, fontCoverage, fontFiles } from "./fonts.ts";
 import type { Answer, PictureRequest } from "./pictures.ts";
 
 const font = "Atkinson Hyperlegible Next";
@@ -37,7 +39,7 @@ export function rasterize(svg: string) {
 export async function draw(
   registry: VisualizationRegistry,
   { title, result, choice, locale }: PictureRequest,
-  coverage: Uint8Array,
+  coverage: Uint8Array = fontCoverage(),
 ): Promise<Answer> {
   const context = {
     theme: "light" as const,
@@ -50,25 +52,31 @@ export async function draw(
   const drawn = await drawVisualization(registry, result, choice, context);
   const { type } = drawn;
   let { drawing } = drawn;
+  let chart: ToldAsTable | null = null;
   if (drawsAsPicture(drawing)) {
     const impl = await registry.load(type);
+    const stored = upgradeSettings(impl, choice.settings, choice.version);
     const picture = drawPicture(
       impl,
       type,
       result,
-      upgradeSettings(impl, choice.settings, choice.version),
+      stored,
       { ...context, title, separateNotes: true },
       drawn.stats,
     );
-    const labelsFit = result.data.every((data) =>
-      (Array.isArray(data) ? data : data.dictionary).every(
+    chart = asTable(impl, drawn, result, stored);
+    const shown = new Set(chart.columns);
+    const labelsFit = result.data.every((data, i) => {
+      if (!shown.has(result.columns[i]?.name ?? "")) return true;
+      return (Array.isArray(data) ? data : data.dictionary).every(
         (value) => typeof value !== "string" || coveredText(coverage, value),
-      ),
-    );
+      );
+    });
     if (labelsFit && canDraw(coverage, picture.svg))
       return {
         kind: "picture",
-        title,
+        // What the picture says it is: the chart's own title, or the one given for it.
+        title: chart.title || title,
         content: rasterize(picture.svg),
         description: picture.description,
         summary:
@@ -78,7 +86,7 @@ export async function draw(
       await drawVisualization(
         registry,
         result,
-        { type: TABLE_VISUALIZATION, settings: {} },
+        { type: TABLE_VISUALIZATION, settings: chart.settings },
         context,
       )
     ).drawing;
@@ -95,7 +103,8 @@ export async function draw(
     const layout = model.columnLayout;
     const pivot = drawing.kind === "pivot" ? drawing : null;
     const measures = pivot?.measures.length ?? 1;
-    const columns = layout.slice(0, pivot ? 11 : 3).map((_, i) => i);
+    // Rows of a table are read across. A pivot's and a chart's columns each stand for a part of it.
+    const columns = layout.slice(0, pivot || chart ? 11 : 3).map((_, i) => i);
     if (layout.length > columns.length) {
       // Keep complete groups where possible. If even one group and its totals
       // exceed ten cells, show the same five measures from each.
@@ -130,7 +139,18 @@ export async function draw(
     const totals = model.totalsRow;
     if (totals) lines.push(columns.map((i) => cell(totals.cellAt(i).text)));
     if (omitted) notes.push("Some values were too long to show. Open in Novi for the whole table.");
-    return { kind: "table", lines, align: columns.map((i) => layout[i]?.align ?? "start"), notes };
+    if (chart)
+      notes.unshift(
+        "This chart is shown as a table because a picture could not write all its text.",
+      );
+    return {
+      kind: "table",
+      ...(chart?.title ? { title: chart.title } : {}),
+      ...(chart?.description ? { description: chart.description } : {}),
+      lines,
+      align: columns.map((i) => layout[i]?.align ?? "start"),
+      notes,
+    };
   } finally {
     model.dispose();
   }

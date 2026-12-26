@@ -3,6 +3,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 /** The tests that put several engines side by side: their servers start only when one of them runs. */
 const ENGINES = [
   "test/combined-engines.test.ts",
+  "test/pivot-engines.test.ts",
   "test/windows-engines.test.ts",
   "test/sql-columns-engines.test.ts",
 ];

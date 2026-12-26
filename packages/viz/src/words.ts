@@ -1,3 +1,5 @@
+import { ownValue } from "./records.ts";
+
 /**
  * The words a drawing writes itself: the empty group's name, the slice
  * that gathers small ones, and what a drawing says of rows it leaves out.
@@ -32,6 +34,10 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} row has no {column} and is not shown.",
     other: "{count} rows have no {column} and are not shown.",
   },
+  "{count} rows have a {column} too large to draw and are not shown.": {
+    one: "{count} row has a {column} too large to draw and is not shown.",
+    other: "{count} rows have a {column} too large to draw and are not shown.",
+  },
   "{count} rows have an infinite {column} and are not shown.": {
     one: "{count} row has an infinite {column} and is not shown.",
     other: "{count} rows have an infinite {column} and are not shown.",
@@ -56,9 +62,17 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
       other:
         "{setting} could not be used as saved; {count} bands' colors cannot be used, and the automatic ones are shown.",
     },
+  "{count} rows have a {column} that is not on the map and are not shown.": {
+    one: "{count} row has a {column} that is not on the map and is not shown.",
+    other: "{count} rows have a {column} that is not on the map and are not shown.",
+  },
   "{count} rows have a {column} that no place has and are not shown.": {
     one: "{count} row has a {column} that no place has and is not shown.",
     other: "{count} rows have a {column} that no place has and are not shown.",
+  },
+  "{count} rows have no other {column} to compare with and are not shown.": {
+    one: "{count} row has no other {column} to compare with and is not shown.",
+    other: "{count} rows have no other {column} to compare with and are not shown.",
   },
   "{count} rows have the same {place} as a later row; the later one is shown.": {
     one: "{count} row has the same {place} as a later row; the later one is shown.",
@@ -80,6 +94,22 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} earlier period is not shown.",
     other: "{count} earlier periods are not shown.",
   },
+  "{count} rows end before they start and are not shown.": {
+    one: "{count} row ends before it starts and is not shown.",
+    other: "{count} rows end before they start and are not shown.",
+  },
+  "{count} earlier days are not shown, for want of room.": {
+    one: "{count} earlier day is not shown, for want of room.",
+    other: "{count} earlier days are not shown, for want of room.",
+  },
+  "{count} rows are not shown, for want of room.": {
+    one: "{count} row is not shown, for want of room.",
+    other: "{count} rows are not shown, for want of room.",
+  },
+  "{count} rows have no {column} and are drawn as still open.": {
+    one: "{count} row has no {column} and is drawn as still open.",
+    other: "{count} rows have no {column} and are drawn as still open.",
+  },
   "{count} rows go past the ends set for the axis and are cut off.": {
     one: "{count} row goes past the ends set for the axis and is cut off.",
     other: "{count} rows go past the ends set for the axis and are cut off.",
@@ -100,6 +130,28 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} smaller slice is gathered as “{other}”.",
     other: "{count} smaller slices are gathered as “{other}”.",
   },
+  "{count} rows are not shown: their {column} is not among the {limit} with the most rows.": {
+    one: "{count} row is not shown: its {column} is not among the {limit} with the most rows.",
+    other:
+      "{count} rows are not shown: their {column} is not among the {limit} with the most rows.",
+  },
+  "{count} rows are drawn in their group alone: their {column} is not among the {limit} largest.": {
+    one: "{count} row is drawn in its group alone: its {column} is not among the {limit} largest.",
+    other:
+      "{count} rows are drawn in their group alone: their {column} is not among the {limit} largest.",
+  },
+  "{count} rows are not shown: their links are not among the {limit} widest.": {
+    one: "{count} row is not shown: its link is not among the {limit} widest.",
+    other: "{count} rows are not shown: their links are not among the {limit} widest.",
+  },
+  "{count} rows link something to itself and are not shown.": {
+    one: "{count} row links something to itself and is not shown.",
+    other: "{count} rows link something to itself and are not shown.",
+  },
+  "{count} rows have no {column}: what they name is drawn with no link.": {
+    one: "{count} row has no {column}: what it names is drawn with no link.",
+    other: "{count} rows have no {column}: what they name is drawn with no link.",
+  },
   "Showing the first {count} rows.": {
     one: "Showing the first row.",
     other: "Showing the first {count} rows.",
@@ -119,7 +171,7 @@ export function english(locale = "en-US"): Translate {
   const plurals = new Intl.PluralRules("en-US");
   const numbers = new Intl.NumberFormat(locale);
   return (source, values) => {
-    const forms = VIZ_MESSAGES[source];
+    const forms = ownValue(VIZ_MESSAGES, source);
     const count = values?.count;
     const text =
       forms === undefined

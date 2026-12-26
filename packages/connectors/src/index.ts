@@ -1,3 +1,5 @@
+export { trustedBeside } from "./authorities.ts";
+export { certificatesProblem } from "./certificates.ts";
 export {
   type Collected,
   type CollectedColumn,
@@ -12,7 +14,9 @@ export {
   splitList,
 } from "./context.ts";
 export * from "./driver-kit.ts";
+export { athenaDriver } from "./drivers/athena/driver.ts";
 export { clickhouseDriver } from "./drivers/clickhouse/driver.ts";
+export { databricksDriver } from "./drivers/databricks/driver.ts";
 export { duckdbCombiner } from "./drivers/duckdb/combine.ts";
 export {
   type DuckdbDriverOptions,
@@ -24,7 +28,9 @@ export { mariadbDriver } from "./drivers/mariadb/driver.ts";
 export { mysqlDriver } from "./drivers/mysql/driver.ts";
 export { postgresDriver } from "./drivers/postgres/driver.ts";
 export { redshiftDriver } from "./drivers/redshift/driver.ts";
+export { type SnowflakeOptions, snowflakeDriver } from "./drivers/snowflake/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
+export { trinoDriver } from "./drivers/trino/driver.ts";
 export { executionFailure, readExecutionFailure } from "./errors.ts";
 export {
   type HoldOptions,
@@ -37,26 +43,32 @@ export {
   type KeptValue,
   keep,
   keptInstant,
-  plainDecimal,
+  transportBytes,
 } from "./keep.ts";
+export { engineText } from "./message.ts";
 export {
   isLoopbackAddress,
   isLoopbackName,
   type LoopbackHttp,
   type LoopbackPlace,
+  LoopbackPlaceError,
   type OutboundAnswer,
   type OutboundCaller,
   OutboundError,
+  type OutboundOpen,
   type OutboundProblem,
   type OutboundRules,
   type OutboundSend,
+  type OutboundStream,
   type OutboundTarget,
+  openOutbound,
   outboundCause,
   outboundSocket,
   parseLoopbackPlaces,
   prepareOutbound,
   SERVICE_CALLER,
   SIGN_IN_CALLER,
+  STORAGE_CALLER,
   sendOutbound,
 } from "./outbound.ts";
 export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sample.ts";
@@ -83,7 +95,7 @@ export { createServiceFetch, retryAfterSeconds, type ServiceFetchOptions } from 
 export { type AzureDevOpsOptions, azureDevOpsBoards } from "./synced/kinds/azure-devops/index.ts";
 export { amazonDynamoDb, type DynamoDbOptions } from "./synced/kinds/dynamodb/index.ts";
 export { uploadedColumn, uploadedFiles } from "./synced/kinds/files/index.ts";
-export { allowedName, copyNames, NAME_MAX } from "./synced/names.ts";
+export { allowedName, copyNames, NAME_MAX, nameInCopySql } from "./synced/names.ts";
 export { createSyncedKindRegistry, type SyncedKindRegistry } from "./synced/registry.ts";
 export { checkScope, roundSettings } from "./synced/scope.ts";
 export {

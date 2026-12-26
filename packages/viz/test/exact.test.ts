@@ -2,6 +2,7 @@ import type { ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
 import { createGridModel } from "herceg/grid/model";
 import { describe, expect, it } from "vitest";
+import { canonicalDigits } from "../src/exact.ts";
 import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
 import {
   builtinVisualizations,
@@ -106,6 +107,17 @@ function hardResults(): { name: string; result: ResultSet }[] {
           ["A", digits(BIG + 1n), digits(BIG + 7n)],
           ["B", digits(BIG + 3n), digits(BIG + 9n)],
           ["C", digits(BIG + 5n), digits(BIG + 11n)],
+        ],
+      ),
+    },
+    {
+      name: "two measures a digit apart",
+      result: makeResult(
+        [TEAM, BIG_COLUMN, exact("other", "Other")],
+        [
+          ["A", digits(BIG), digits(BIG + 1n)],
+          ["B", digits(BIG + 1n), digits(BIG + 1n)],
+          ["C", digits(BIG + 3n), digits(BIG + 2n)],
         ],
       ),
     },
@@ -227,6 +239,17 @@ describe("numbers carried as their digits", () => {
     }
   });
 
+  it("are written digit for digit where their double is written as another number", async () => {
+    // 2^60 is a double, whose shortest decimal is 1152921504606847000.
+    const result = makeResult([TEAM, BIG_COLUMN], [["A", digits(2n ** 60n)]]);
+    for (const type of ["table", "bar", "number"]) {
+      const { drawing } = await draw(type, result);
+      const written = render(drawing, result);
+      expect(written, type).toContain("1,152,921,504,606,846,976");
+      expect(written, type).not.toContain("1,152,921,504,606,847,000");
+    }
+  });
+
   it("sort by their values in a table, however many digits they have", async () => {
     const result = makeResult(
       [TEAM, exact("amount", "Amount", { baseType: "decimal" }), exact("count", "Count")],
@@ -251,6 +274,22 @@ describe("numbers carried as their digits", () => {
     expect(teams()).toEqual(["E", "B", "D", "C", "A"]);
     model.setSort([{ field: "amount", order: "descending" }]);
     expect(teams()).toEqual(["A", "C", "D", "B", "E"]);
+  });
+
+  it("are read at the cost of their length, zeroes inside or not", () => {
+    // PostgreSQL keeps 16,383 digits after the point.
+    const zeroes = `0.1${"0".repeat(16_381)}1`;
+    expect(canonicalDigits(`${zeroes}00`)).toBe(zeroes);
+    const least = (text: string) =>
+      Math.min(
+        ...Array.from({ length: 5 }, () => {
+          const start = performance.now();
+          canonicalDigits(text);
+          return performance.now() - start;
+        }),
+      );
+    // Work that starts again at each zero is thousands of times that of other digits.
+    expect(least(zeroes) / least(`0.${"1".repeat(16_383)}`)).toBeLessThan(50);
   });
 
   it("order a chart's categories by their values exactly", async () => {

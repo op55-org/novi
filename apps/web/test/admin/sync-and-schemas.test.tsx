@@ -86,6 +86,36 @@ describe("a sync the server will continue", () => {
   }, 10_000);
 });
 
+describe("a sync that could not read some tables", () => {
+  const said =
+    '1 table could not be read. What Novi had of it is kept as it was, and the next sync tries it again. "lake.events": <b>No such file</b>';
+
+  it("is a sync that finished, and names them", async () => {
+    const api = new FakeNovi();
+    const source = savedSource(engine("postgres"), {
+      sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: said, progress: null },
+    });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    const title = await screen.findByText("Some of this data source could not be read");
+    // The engine's words are text, whatever they hold.
+    expect(title.closest('[role="status"]')?.textContent).toContain(said);
+    expect(screen.getByText(/^Synced/)).toBeTruthy();
+    expect(screen.queryByText(/test the connection, then sync again/)).toBeNull();
+  });
+
+  it("says nothing where every table was read", async () => {
+    const api = new FakeNovi();
+    const source = savedSource(engine("postgres"), {
+      sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null, progress: null },
+    });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    expect(await screen.findByText(/^Synced/)).toBeTruthy();
+    expect(screen.queryByText("Some of this data source could not be read")).toBeNull();
+  });
+});
+
 describe("the schemas a source syncs", () => {
   it("are all of them unless some are chosen, under Advanced options, and say so where tables are counted", async () => {
     const user = userEvent.setup();

@@ -1,11 +1,12 @@
 import { call, col, custom, lit, metadataFrom, type Stage } from "@novi/core";
 import { define, type FunctionDef, resolve } from "@novi/query";
-import { describe, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   type Compiled,
   compile,
   createFunctions,
   type FunctionWriter,
+  postgres,
   raw,
   type SqlFunction,
   sql,
@@ -17,7 +18,9 @@ import { relations, tableQuery } from "./fixtures.ts";
 /**
  * How the compiler treats a function added to it by what the function says
  * of itself, and what it assumes of one that says nothing: that a double it
- * gives may be infinite, and that it tells false from missing.
+ * gives may be infinite, that it tells false from missing, that it cannot
+ * tell a time no result shows from one it does, and that a value can make
+ * it fail.
  */
 
 const SETTINGS = { reportTimeZone: "UTC", weekStart: 1 as const };
@@ -30,6 +33,73 @@ const added = (
 ): SqlFunction => ({
   definition: define({ category: "math", displayName: definition.name, ...definition }),
   writers: { [engine.id]: writer },
+});
+
+/** A question over PostgreSQL's orders, which keeps times past any calendar, that may call `fn`. */
+function written(fn: SqlFunction, ...stages: Stage[]): string {
+  const query = tableQuery("postgres", "orders", ...stages);
+  const functions = createFunctions([fn]);
+  const resolved = resolve(query, metadataFrom(relations("postgres")), { functions });
+  expect(resolved.diagnostics).toEqual([]);
+  const { request } = compile(resolved, postgres, { ...SETTINGS, maxRows: 10 });
+  return String(request.text);
+}
+
+describe("a function of times", () => {
+  const moment = (says: Partial<FunctionDef>): SqlFunction => ({
+    definition: define({
+      name: "moment",
+      category: "time",
+      displayName: "Moment",
+      params: [{ name: "time", type: "temporal" }],
+      returns: "string",
+      ...says,
+    }),
+    writers: { postgres: ({ args }) => ({ sql: sql`MOMENT(${only(args)})`, type: "string" }) },
+  });
+  const asked: Stage = {
+    custom: [{ name: "v", expr: call("moment", [col("created_at")]) }],
+    fields: [custom("v")],
+  };
+
+  it("is given one that reads as blank as missing, unless it says it takes it", () => {
+    expect(written(moment({}), asked)).toContain("MOMENT(CASE WHEN ");
+    const taken = written(moment({ takesBlankTimes: true }), asked);
+    expect(taken).toContain("MOMENT(");
+    expect(taken).not.toContain("MOMENT(CASE WHEN ");
+  });
+});
+
+describe("an aggregate over rows a filter would have dropped", () => {
+  const spread = (says: Partial<FunctionDef>): SqlFunction => ({
+    definition: define({
+      name: "spread",
+      kind: "aggregate",
+      category: "aggregate",
+      displayName: "Spread",
+      params: [{ name: "value", type: "number" }],
+      returns: "integer",
+      missing: "no-values",
+      ...says,
+    }),
+    writers: { postgres: ({ args }) => ({ sql: sql`SPREAD(${only(args)})`, type: "integer" }) },
+  });
+  const asked: Stage[] = [
+    {
+      breakouts: [{ name: "at", expr: col("created_at") }],
+      aggregations: [{ name: "n", expr: call("count", []) }],
+    },
+    {
+      filters: [call(">", [col("n"), lit(1)])],
+      breakouts: [{ name: "at", expr: col("at") }],
+      aggregations: [{ name: "s", expr: call("spread", [col("n")]) }],
+    },
+  ];
+
+  it("is computed for them only where it says no value makes it fail", () => {
+    expect(written(spread({}), ...asked)).not.toContain(" AS whole FROM ");
+    expect(written(spread({ neverFails: true }), ...asked)).toContain(" AS whole FROM ");
+  });
 });
 
 const only = (args: readonly (Compiled | undefined)[]) => (args[0] as Compiled).sql;

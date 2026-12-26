@@ -126,13 +126,19 @@ describe("what a function declares of itself", () => {
     const rows = (says: Partial<FunctionDef>): StructuredQuery | undefined => {
       const functions = registryWith(aggregate("rate", { params: [number, condition], ...says }));
       const query = ordersQuery(stage);
-      const found = drills(query, [{ column: "v", value: 1 }], metadata, { functions });
+      const clicked = [
+        { column: "status", value: "paid" },
+        { column: "v", value: 1 },
+      ];
+      const found = drills(query, clicked, metadata, { functions });
       return found.find((drill) => drill.kind === "underlying")?.query;
     };
+    const group = call("=", [col("status"), lit("paid")]);
     expect(rows({ rowsWhere: 1 })?.stages[0]?.filters).toEqual([
+      group,
       call(">", [col("total"), lit(10)]),
     ]);
-    expect(rows({})?.stages[0]?.filters ?? []).toEqual([]);
+    expect(rows({})?.stages[0]?.filters).toEqual([group]);
   });
 
   it("brackets one sign inside another", () => {

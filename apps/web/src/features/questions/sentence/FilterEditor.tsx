@@ -21,7 +21,14 @@ import {
 } from "@novi/query";
 import { type FormEvent, type ReactNode, useId, useMemo, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, Checkbox, DateField, Select, TextField } from "../../../ui/index.ts";
+import {
+  Button,
+  Checkbox,
+  DateField,
+  Select,
+  TextField,
+  useValueFocus,
+} from "../../../ui/index.ts";
 import {
   DateRange,
   fieldValuesSource,
@@ -179,7 +186,7 @@ function carried(
 
 /**
  * An operator and its values, as a form: the operator from a list, then the
- * editor it needs. Enter applies.
+ * editor it needs, which has the keyboard. Enter applies.
  */
 function OperatorForm({
   column,
@@ -198,6 +205,7 @@ function OperatorForm({
   const [input, setInput] = useState<FilterInput | null>(initial?.input ?? emptyInput(choice));
   const [tried, setTried] = useState(false);
   const errorId = useId();
+  const form = useValueFocus<HTMLFormElement>();
   // Only a filter that matches case says so, and can stop: text filters have no such control.
   const matchesCase = initial?.input.editor === "one" && initial.input.caseSensitive === true;
   const field = column.field ? env.metadata.field(column.field) : undefined;
@@ -225,7 +233,6 @@ function OperatorForm({
           onChange={(event) => setInput({ ...input, value: event.target.value })}
           invalid={tried && error !== null}
           aria-describedby={tried && error ? errorId : undefined}
-          autoFocus
         />
         {matchesCase ? (
           <Checkbox
@@ -247,7 +254,6 @@ function OperatorForm({
           inputMode="decimal"
           value={String(input.from)}
           onChange={(event) => setInput({ ...input, from: event.target.value })}
-          autoFocus
         />
         <span aria-hidden>–</span>
         <TextField
@@ -300,6 +306,7 @@ function OperatorForm({
 
   return (
     <form
+      ref={form}
       className="question-filter"
       onSubmit={submit}
       noValidate={input?.editor !== "date" && input?.editor !== "date-range"}
@@ -320,6 +327,7 @@ function OperatorForm({
             );
             setTried(false);
           }}
+          leadsTo={form}
           options={operators.map((option) => ({ value: option.fn, label: option.label }))}
         />
       ) : null}
@@ -366,6 +374,7 @@ function BooleanFilter(props: ColumnFilterProps) {
           variant={current === true ? "secondary" : "quiet"}
           aria-pressed={current === true}
           onClick={() => choose(true)}
+          autoFocus={props.reading === undefined}
         >
           {t("True")}
         </Button>
@@ -433,7 +442,7 @@ function TimeFilter(props: ColumnFilterProps) {
   const [range, setRange] = useState<Extract<FilterInput, { editor: "date-range" }>>(
     readRange ?? { editor: "date-range", from: null, to: null },
   );
-  // A range is kept as it was read (a drill's instants, say) until a day is changed.
+  // Kept as it was read (a drill's instants, say) until a day is changed; then the other end is.
   const [changedDays, setChangedDays] = useState(false);
   const [period, setPeriod] = useState<RelativeOptions>(
     readPeriod ?? { direction: "last", amount: 3, unit: "month", includeCurrent: false },
@@ -455,7 +464,11 @@ function TimeFilter(props: ColumnFilterProps) {
     }
     const from = range.from?.trim() || null;
     const to = range.to?.trim() || null;
-    if (from && to && between) apply(build(typed, between.fn, { editor: "date-range", from, to }));
+    // "Is within" stays so: "is between" would let through the instant an untouched end stops at.
+    if (within && reading?.operator === within.fn && (from || to))
+      apply(build(typed, within.fn, { editor: "date-range", from, to }));
+    else if (from && to && between)
+      apply(build(typed, between.fn, { editor: "date-range", from, to }));
     else if (from && atLeast) apply(build(typed, atLeast.fn, { editor: "date", value: from }));
     else if (to && atMost) apply(build(typed, atMost.fn, { editor: "date", value: to }));
     else setError(t("Choose a first day, a last day, or both."));
@@ -468,7 +481,7 @@ function TimeFilter(props: ColumnFilterProps) {
       {relative ? (
         <fieldset className="question-filter__presets">
           <legend className="visually-hidden">{t("Quick periods")}</legend>
-          {pickPeriods(QUICK_PERIODS).map((preset) => (
+          {pickPeriods(QUICK_PERIODS).map((preset, index) => (
             <Button
               key={preset.label}
               size="compact"
@@ -477,6 +490,7 @@ function TimeFilter(props: ColumnFilterProps) {
               onClick={() =>
                 apply(build(typed, relative.fn, { editor: "relative", period: preset.period }))
               }
+              autoFocus={reading === undefined && index === 0}
             >
               {preset.label}
             </Button>

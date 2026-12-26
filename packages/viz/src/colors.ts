@@ -1,4 +1,5 @@
 import { pairKey } from "./pairs.ts";
+import { ownValue, recordByName } from "./records.ts";
 import { EMPTY } from "./table.ts";
 import {
   type Appearance,
@@ -81,9 +82,9 @@ export function seriesColors(
   overrides?: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {
   const slots = seriesSlots(values);
-  const colors: Record<string, string> = {};
+  const colors = recordByName<string>();
   const color = (value: string, own: string) => {
-    const chosen = overrides?.[value];
+    const chosen = ownValue(overrides, value);
     colors[value] = chosen === undefined ? own : chosenColor(chosen, appearance);
   };
   for (const [value, slot] of slots) color(value, paletteColor(slot, appearance));
@@ -111,9 +112,9 @@ export function pairColors(
   const named = values.filter((value) => value !== EMPTY);
   const slots = seriesSlots(named);
   const taken = new Set(slots.values());
-  const colors: Record<string, string> = {};
+  const colors = recordByName<string>();
   const put = (key: string, own: string) => {
-    const chosen = overrides?.[key];
+    const chosen = ownValue(overrides, key);
     colors[key] = chosen === undefined ? own : chosenColor(chosen, appearance);
   };
   if (first !== undefined) {
@@ -149,6 +150,33 @@ export function colorScale(
 ): { type: "ordinal"; domain: string[]; map: Record<string, string> } {
   const domain = [...new Set(values)];
   return { type: "ordinal", domain, map: seriesColors(domain, appearance, overrides) };
+}
+
+/**
+ * The ink a name is written in over a color, as Herceg writes inside its
+ * bars: white wherever it reaches 3:1 against the color, else black.
+ * `colorIn` is the color in each mode, a hex color.
+ */
+export function inkOver(
+  colorIn: (mode: "light" | "dark") => string,
+  appearance: Appearance,
+): string {
+  const ink = (mode: "light" | "dark") =>
+    1.05 / (luminance(colorIn(mode)) + 0.05) >= 3 ? "#ffffff" : "#000000";
+  if (appearance !== "auto") return ink(appearance);
+  const [light, dark] = [ink("light"), ink("dark")];
+  return light === dark ? light : `light-dark(${light}, ${dark})`;
+}
+
+/** A hex color's relative luminance, as WCAG defines it. */
+function luminance(color: string): number {
+  const digits = color.slice(1);
+  const wide = digits.length === 3 ? digits.replace(/./g, "$&$&") : digits;
+  const [red = 0, green = 0, blue = 0] = [0, 2, 4].map((at) => {
+    const share = Number.parseInt(wide.slice(at, at + 2), 16) / 255;
+    return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 }
 
 /** A CSS color a person may give: a hex color. Anything else is not taken. */

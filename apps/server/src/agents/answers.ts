@@ -1,10 +1,11 @@
 import type { QueryColumn, ResultSet, ToolColumn } from "@novi/core";
+import { takesBuiltQuestions } from "@novi/query";
 import { type EngineDefinition, engineLanguages } from "../engines.ts";
 import { BODY_LIMIT_BYTES } from "../http/body.ts";
 
 /**
  * Pieces of tools' answers: columns as tools describe them, rows read out
- * of a result within a bound, sentences as text, and links into the app.
+ * of a result within a bound, and links into the app.
  */
 
 /**
@@ -49,7 +50,7 @@ export function engineTakes(engine: EngineDefinition | undefined): {
   if (engine === undefined) return { structured: false, languages: [] };
   const { capabilities } = engine.driver;
   return {
-    structured: capabilities.structured && engine.dialect !== undefined,
+    structured: takesBuiltQuestions(capabilities),
     languages: capabilities.native
       ? engineLanguages(engine).map((language) => ({
           id: language.id,
@@ -68,6 +69,7 @@ export function toolColumn(column: QueryColumn): ToolColumn {
     displayName: column.displayName,
     baseType: column.baseType,
     semanticType: column.semanticType ?? null,
+    ...(column.unit ? { unit: column.unit } : {}),
   };
 }
 
@@ -112,8 +114,6 @@ export function rowsWithin(
   }
   return { rows, bytes, cut: false };
 }
-
-export { resolvedSentence, sentenceText } from "@novi/query";
 
 /** A link into the app at `path`, on the site people open. */
 export function appLink(site: string, path: string): string {

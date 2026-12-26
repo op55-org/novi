@@ -12,6 +12,7 @@ import { createQueryClient } from "../api/queries.ts";
 import { forgetRecentTables } from "../features/questions/recent.ts";
 // The provider's own module, not the feature's index: what draws is loaded by the pages that draw.
 import { VisualizationRegistryProvider } from "../features/visualization/registry.tsx";
+import { SignedInProvider } from "../features/visualization/signedIn.tsx";
 import { FunctionRegistryProvider } from "../functions.tsx";
 import { createToaster, ToastProvider, TooltipProvider } from "../ui/index.ts";
 import { KeptWork } from "./keep.ts";
@@ -111,21 +112,23 @@ export function createNoviApp(options: NoviAppOptions = {}): NoviAppInstance {
 export function NoviApp({ app }: { app: NoviAppInstance }) {
   const view = useSyncExternalStore(app.session.subscribe, app.session.view);
   return (
-    <VisualizationRegistryProvider registry={app.visualizations}>
-      <FunctionRegistryProvider registry={app.functions}>
-        <TooltipProvider>
-          <ToastProvider toaster={app.toaster}>
-            {view.leaving ? (
-              <Leaving onLeft={app.session.left} />
-            ) : (
-              <QueryClientProvider key={view.epoch} client={view.queryClient}>
-                <RouterProvider router={view.router} />
-              </QueryClientProvider>
-            )}
-          </ToastProvider>
-        </TooltipProvider>
-      </FunctionRegistryProvider>
-    </VisualizationRegistryProvider>
+    <SignedInProvider signedIn>
+      <VisualizationRegistryProvider registry={app.visualizations}>
+        <FunctionRegistryProvider registry={app.functions}>
+          <TooltipProvider>
+            <ToastProvider toaster={app.toaster}>
+              {view.leaving ? (
+                <Leaving onLeft={app.session.left} />
+              ) : (
+                <QueryClientProvider key={view.epoch} client={view.queryClient}>
+                  <RouterProvider router={view.router} />
+                </QueryClientProvider>
+              )}
+            </ToastProvider>
+          </TooltipProvider>
+        </FunctionRegistryProvider>
+      </VisualizationRegistryProvider>
+    </SignedInProvider>
   );
 }
 

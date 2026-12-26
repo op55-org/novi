@@ -59,13 +59,9 @@ export const PARTS = {
     many: "sign-in providers",
     key: {
       label: "type",
-      of: (provider) => (provider.shape === "redirect" ? provider.type : provider.id),
+      of: (provider) => (provider.shape === "password" ? provider.id : provider.type),
     },
-    // One that recognizes requests is never shown to anybody.
-    name: {
-      label: "display name",
-      of: (provider) => (provider.shape === "per-request" ? provider.id : provider.displayName),
-    },
+    name: { label: "display name", of: ({ displayName }) => displayName },
   } satisfies PartKind<SignInProvider>,
 };
 

@@ -8,6 +8,7 @@ import {
   createConnectContext,
   createServiceFetch,
   createSyncedKindRegistry,
+  duckdbDriver,
   errorWithoutSecrets,
   holdsSecret,
   MAX_SERVICE_TEXT,
@@ -63,6 +64,12 @@ function withRegion(
     ...placed,
   };
 }
+
+it("reads a copy under the revision of the driver that opens it", () => {
+  // Otherwise an answer saved from a copy would outlive a change in how DuckDB is read.
+  expect(syncedDriver(feedKind(new Feed())).readingRevision).toBe(duckdbDriver().readingRevision);
+  expect(duckdbDriver().readingRevision).toBeGreaterThan(1);
+});
 
 describe("a kind's scope", () => {
   it("is refused when it leaves out a setting that changes what is read", () => {

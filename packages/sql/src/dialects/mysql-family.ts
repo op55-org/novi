@@ -1,4 +1,4 @@
-import { type BaseType, formatLocal, ZONED_EVERYWHERE } from "@novi/core";
+import { formatLocal, ZONED_EVERYWHERE } from "@novi/core";
 import {
   binWriter,
   likePattern,
@@ -12,6 +12,7 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
+  StoredFacts,
   StoredRead,
   TextMatch,
 } from "../dialect.ts";
@@ -39,7 +40,8 @@ import {
   spaced,
 } from "./common.ts";
 import { groupArithmetic, rootOfVariance } from "./doubles.ts";
-import { exactProduct, exactResults, exactSum, exactTotal } from "./mysql-exact.ts";
+import { exactResults } from "./exact.ts";
+import { digitsOf, exactProduct, exactSum, exactTotal } from "./mysql-exact.ts";
 
 /**
  * What MySQL and MariaDB share: the SQL both products run with the same
@@ -163,9 +165,8 @@ const TEXT_TYPE =
   /^(?:(?:var)?char|(?:tiny|medium|long)?text|enum|set)\b(?:.*\bcharacter set (\w+))?(?:.*\bcollate (\w+))?/i;
 
 /**
- * Binary collations without padding, under which stored text is equal
- * exactly when its characters are: MariaDB's `_nopad_bin` collations and
- * MySQL's `utf8mb4_0900_bin`. Other `_bin` collations ignore trailing spaces.
+ * Only MariaDB's `_nopad_bin` suffix selects direct equality here.
+ * Other collations keep the exact comparison, including trailing spaces.
  */
 const NO_PAD_BINARY = /_nopad_bin$/i;
 
@@ -443,16 +444,19 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
   const writer = (name: string) => functions[name] as FunctionWriter;
   Object.assign(
     functions,
-    exactResults({
-      abs: writer("abs"),
-      min: writer("min"),
-      max: writer("max"),
-      round: writer("round"),
-      floor: writer("floor"),
-      ceil: writer("ceil"),
-      coalesce: writer("coalesce"),
-      case: writer("case"),
-    }),
+    exactResults(
+      {
+        abs: writer("abs"),
+        min: writer("min"),
+        max: writer("max"),
+        round: writer("round"),
+        floor: writer("floor"),
+        ceil: writer("ceil"),
+        coalesce: writer("coalesce"),
+        case: writer("case"),
+      },
+      digitsOf,
+    ),
   );
 
   /**
@@ -499,10 +503,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * zero, and one on a time compares the stored column and checks the day
    * beside it, so indexes still serve both.
    */
-  function storedRead(
-    column: Sql,
-    stored: { baseType: BaseType; databaseType: string | undefined },
-  ): StoredRead | undefined {
+  function storedRead(column: Sql, stored: StoredFacts): StoredRead | undefined {
     const type = stored.databaseType;
     if (stored.baseType === "string")
       return type === undefined ? undefined : textRead(column, type);
@@ -735,16 +736,29 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     limit: limitClause,
     offset: offsetClause,
     // Its collations set case, accents, and trailing blanks aside.
+    transferChecks: {
+      flag: {
+        project: (_, stored) => stored,
+        accepts: (value) => value === 0 || value === 1 || value === 0n || value === 1n,
+      },
+    },
     keyTypes: [
       ...product.keyTypes,
       {
         baseType: "boolean",
+        keepsKeyOnTransfer: "flag",
         pattern: "tinyint\\(1\\)",
         group: "same",
         identical: true,
         losesKeyOnGrouping: true,
       },
-      { baseType: "boolean", pattern: "bit\\(1\\)", group: "same", identical: true },
+      {
+        baseType: "boolean",
+        keepsKeyOnTransfer: true,
+        pattern: "bit\\(1\\)",
+        group: "same",
+        identical: true,
+      },
       { baseType: "binary", pattern: "varbinary\\(\\d+\\)", group: "bytes" },
     ],
     keyText: (left, right, a, b) => {

@@ -12,10 +12,18 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiKey, apiQuery, call, endSourceTables, tablesKey, useMe } from "../../api/index.ts";
+import {
+  apiKey,
+  apiQuery,
+  call,
+  endSourceTables,
+  keptRead,
+  tablesKey,
+  useMe,
+} from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { useShell } from "../../app/shell/context.ts";
-import { Page } from "../../app/shell/Page.tsx";
+import { Page, useUnread } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
@@ -76,10 +84,12 @@ function MyTables() {
     ...apiQuery(uploadRoutes.mine, { query: after ? { after } : {} }),
     enabled: !me.isAdmin,
   });
+  const mine = keptRead(read);
+  useUnread(mine.unread);
   if (me.isAdmin) return null;
-  if (read.isError)
+  if (mine.state === "lost")
     return (
-      <ListFailure retrying={read.isFetching} onRetry={() => void read.refetch()}>
+      <ListFailure retrying={mine.retrying} onRetry={mine.retry}>
         {t("Your uploaded tables could not be loaded.")}
       </ListFailure>
     );
@@ -169,6 +179,7 @@ function Work({
     ...apiQuery(uploadRoutes.manage, { params: { id: tableId ?? "" } }),
     enabled: !!tableId,
   });
+  const managed = keptRead(manage);
   const options = useQuery(apiQuery(uploadRoutes.options));
   const [draft, setDraft] = useState<{ table: UploadedTable; mode: Mode } | null>(null);
   const [name, setName] = useState("");
@@ -386,18 +397,19 @@ function Work({
       </Button>
     ) : null;
   function management() {
-    if (manage.isPending)
+    if (managed.state === "pending")
       return (
         <Loading>
           <SkeletonText />
         </Loading>
       );
-    if (manage.isError || !table)
+    if (managed.state === "lost" || !table)
       return (
         <ErrorState
           title={t("This table is unavailable")}
           error={manage.error}
           onRetry={() => void manage.refetch()}
+          retrying={manage.isRefetching}
         />
       );
     if (!draft)
@@ -469,7 +481,7 @@ function Work({
   }
   const picking = !row && !resume && (!tableId || mode === "replace" || mode === "append");
   return (
-    <Page title={title}>
+    <Page title={title} unread={managed.unread}>
       <PageHeader
         title={title}
         description={row?.fileName || undefined}

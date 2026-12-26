@@ -35,6 +35,7 @@ export class Ledger {
 export const ledgerKind = (ledger: Ledger): SyncedKind => ({
   id: "ledger",
   displayName: "Ledger",
+  experimental: true,
   form: {
     sections: [
       {

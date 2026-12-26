@@ -7,6 +7,7 @@ import {
   drawsAsPicture,
   drawVisualization,
 } from "@novi/viz";
+import { makeResult, revenueByMonth } from "@novi/viz/fixtures";
 import { Resvg } from "@resvg/resvg-js";
 import { afterAll, expect, it, vi } from "vitest";
 import { emailMessage } from "../src/channels/email-message.ts";
@@ -35,6 +36,23 @@ it("the rasterizer refuses a file reference itself", () => {
 });
 
 const registry = createVisualizationRegistry(builtinVisualizations());
+
+/** One number by category and by a year of just two, as the builder gives this year and last. */
+const revenueOfTwoYears = (): ResultSet =>
+  makeResult(
+    [
+      { name: "category", displayName: "Category", baseType: "string" },
+      { name: "year", displayName: "Year", baseType: "string" },
+      { name: "revenue", displayName: "Revenue", baseType: "decimal", kind: "aggregation" },
+    ],
+    [
+      ["Books", "2025", 38_400],
+      ["Books", "2026", 35_100],
+      ["Toys", "2025", 22_700],
+      ["Toys", "2026", 31_900],
+    ],
+  );
+
 it.each(registry.list())(
   "writes the app's static picture or displayed rows for $id",
   async (definition) => {
@@ -95,6 +113,26 @@ it.each(registry.list())(
   },
 );
 
+it.each([
+  { id: "calendar", what: "weeks across" },
+  { id: "calendar", what: "a row a month", settings: { layout: "months" } },
+  { id: "timeline", what: "lanes" },
+  { id: "change", what: "two numbers" },
+  { id: "change", what: "two years of one number", result: revenueOfTwoYears },
+  { id: "countries", what: "a continent" },
+])("draws a $id of $what in an email, and says what it is of", async (one) => {
+  const example = await registry.get(one.id)?.example?.();
+  if (!example) throw new Error();
+  const result = one.result?.() ?? example.result;
+  const choice = { type: one.id, settings: one.settings ?? {} };
+  const part = await answerPart("Shop", result, choice);
+  expect(part.answer.kind).toBe("picture");
+  expect(part.file?.content.readUInt32BE(16)).toBeGreaterThanOrEqual(1120);
+  expect(part.html).not.toContain("<table");
+  expect(part.text).toContain(`${result.rowCount} rows. Open in Novi to see the chart.`);
+  expect(part.text).toContain("Data as of");
+});
+
 it("reuses an identical authorized picture within one sending only and draws for a phone", async () => {
   const example = await registry
     .list()
@@ -140,6 +178,25 @@ const barLabelled = async (label: string): Promise<ResultSet> => {
     ],
   };
 };
+
+it("says a chart's goal in a report's words by its measure and in its measure's format", async () => {
+  const settings = { y: ["sum_total", "count"], goalLabel: "Target" };
+  const drawn = await answerPart("Sales", revenueByMonth(), {
+    type: "line",
+    settings: { ...settings, goal: 500, goalFor: "count" },
+  });
+  expect(drawn.file).toBeDefined();
+  expect(drawn.text).toContain("Target for Count: 500.");
+  const outside = await answerPart("Sales", revenueByMonth(), {
+    type: "line",
+    settings: { ...settings, goal: 2_000_000, yMax: 1_000_000 },
+  });
+  expect(outside.text).toContain(
+    "Target for Sum of Total (2,000,000.00) is outside what the chart shows.",
+  );
+  // Of a line that is not drawn, nothing else is said.
+  expect(outside.text.split("Target")).toHaveLength(2);
+});
 
 it("keeps XML controls and apparent markup in a category out of the drawing", async () => {
   const markup = '</text><image href="/tmp/report.png"/> online = 1';
@@ -196,7 +253,14 @@ it("keeps controls out of message fields, alternative text and cells", () => {
             summary: name,
             content: Buffer.from("png"),
           },
-          { kind: "table", lines: [[name], [name]], align: ["start"], notes: [name] },
+          {
+            kind: "table",
+            title: name,
+            description: name,
+            lines: [[name], [name]],
+            align: ["start"],
+            notes: [name],
+          },
         ],
       },
       id: "id",
@@ -375,5 +439,96 @@ it.each([1, 6, 12])("matches the totals to the displayed groups for %i measures"
     expect(body).toContain("Total, Count 0");
     expect(body).toContain("8,616");
     if (n > 1) expect(body).toContain("Only some columns");
+  }
+});
+
+it("keeps what named a chart its fonts cannot draw, and says why it is a table", async () => {
+  const result = await exampleOf("bar");
+  const show = (title: string, description = "Orders not cancelled") =>
+    answerPart("Sales", result, { type: "bar", settings: { title, description } });
+  const tokyo = await show("東京");
+  const osaka = await show("大阪");
+  expect(tokyo.answer).toMatchObject({ kind: "table", title: "東京" });
+  for (const [part, name] of [
+    [tokyo, "東京"],
+    [osaka, "大阪"],
+  ] as const) {
+    expect(part.files).toEqual([]);
+    for (const body of [part.text, part.html]) {
+      expect(body).toContain(name);
+      expect(body).toContain("Orders not cancelled");
+      expect(body).toMatch(/shown as a table/i);
+    }
+  }
+  expect(tokyo.text).not.toBe(osaka.text);
+  // A description alone can hold what the fonts lack.
+  const described = await show("Sales by city", "東京を除く");
+  expect(described.text).toContain("Sales by city");
+  expect(described.text).toContain("東京を除く");
+  // A table chosen as one needs no such words.
+  const table = await answerPart("Sales", result, { type: "table", settings: {} });
+  expect(table.text).not.toMatch(/shown as a table/i);
+});
+
+it("shows the columns the chart was drawn from, by the names it gave them", async () => {
+  const example = await exampleOf("bar");
+  const [category, amount] = example.columns;
+  if (!category || !amount) throw new Error();
+  const rows = Array.from({ length: example.rowCount }, (_, i) => `東京 ${i}`);
+  const result: ResultSet = {
+    ...example,
+    columns: [
+      { ...category, name: "first", displayName: "First" },
+      { ...category, name: "second", displayName: "Second" },
+      { ...category, name: "third", displayName: "Third" },
+      { ...category, name: "city", displayName: "City" },
+      { ...amount, name: "a", displayName: "Amount A" },
+      { ...amount, name: "b", displayName: "Amount B" },
+    ],
+    data: [
+      ...[0, 1, 2].map(() => rows.map((_, i) => `plain ${i}`)),
+      rows,
+      example.data[1] ?? [],
+      example.data[1] ?? [],
+    ],
+  };
+  const settings = {
+    x: "city",
+    y: ["a", "b"],
+    columns: { a: { title: "Paid" } },
+    seriesSettings: { b: { title: "Refunded" } },
+  };
+  const { answer } = await answerPart("Sales", result, { type: "bar", settings });
+  if (answer.kind !== "table") throw new Error(answer.kind);
+  expect(answer.lines[0]).toEqual(["City", "Paid", "Refunded"]);
+  expect(answer.lines[1]?.[0]).toBe("東京 0");
+  // Text in a column the chart does not show takes no picture away.
+  const elsewhere = { ...result, data: [rows, ...result.data.slice(1, 3), result.data[0] ?? []] };
+  const other = { ...elsewhere, data: [...elsewhere.data, ...result.data.slice(4)] };
+  expect((await answerPart("Sales", other, { type: "bar", settings })).answer.kind).toBe("picture");
+});
+
+it("writes a pivot too wide for its grid as its rows, saying why", async () => {
+  const example = await exampleOf("pivot");
+  const [down, across, count] = example.columns;
+  if (!down || !across || !count) throw new Error();
+  const statuses = Array.from({ length: 1025 }, (_, i) => `Status ${i + 1}`);
+  const result: ResultSet = {
+    ...example,
+    columns: [{ ...down, encoding: "string" }, { ...across, encoding: "string" }, count],
+    data: [statuses.map(() => "Books"), statuses, statuses.map(() => 7)],
+    rowCount: statuses.length,
+  };
+  const part = await answerPart("Shipments", result, {
+    type: "pivot",
+    settings: { rows: down.name, pivot: across.name, measures: [count.name], totals: false },
+  });
+  if (part.answer.kind !== "table") throw new Error("Expected a table.");
+  expect(part.answer.lines.slice(1, 3)).toEqual([
+    ["Books", "Status 1", "7"],
+    ["Books", "Status 2", "7"],
+  ]);
+  for (const body of [part.text, part.html]) {
+    expect(body).toContain("Too many columns for a pivot, so its rows are shown as a table.");
   }
 });

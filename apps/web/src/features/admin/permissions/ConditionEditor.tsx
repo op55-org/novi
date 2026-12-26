@@ -9,10 +9,10 @@ import {
   operatorsFor,
   readFilterExpr,
 } from "@novi/query";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, type ReactNode, type RefObject, useId, useState } from "react";
 import { useFunctions } from "../../../functions.tsx";
 import { t } from "../../../i18n/index.ts";
-import { Button, DateField, Select, TextField } from "../../../ui/index.ts";
+import { Button, DateField, Select, TextField, useValueFocus } from "../../../ui/index.ts";
 import {
   DateRange,
   fieldValuesSource,
@@ -127,19 +127,21 @@ export function ConditionEditor(props: ConditionEditorProps) {
   const functions = useFunctions();
   const read = condition ? readCondition(condition, relation, functions) : undefined;
   const [column, setColumn] = useState<string | null>(read?.column ?? null);
+  const part = useValueFocus<HTMLDivElement>();
   if (condition && !read) {
     return (
       <p className="perm-note">{t("This condition cannot be changed here. It can be removed.")}</p>
     );
   }
   return (
-    <div className="perm-condition">
+    <div ref={part} className="perm-condition">
       <Select
         aria-label={t("Column")}
         size="compact"
         value={column}
         placeholder={t("Choose a column")}
         onValueChange={setColumn}
+        leadsTo={part}
         options={relation.columns.map((each) => ({ value: each.name, label: each.displayName }))}
       />
       {column ? (
@@ -147,6 +149,7 @@ export function ConditionEditor(props: ConditionEditorProps) {
           key={column}
           {...props}
           column={column}
+          part={part}
           reading={read?.column === column ? read.reading : undefined}
         />
       ) : null}
@@ -163,8 +166,14 @@ function Comparison({
   applyLabel,
   onApply,
   column,
+  part,
   reading,
-}: ConditionEditorProps & { column: string; reading: Reading | undefined }) {
+}: ConditionEditorProps & {
+  column: string;
+  /** What holds the comparison: the control that takes its value has the keyboard. */
+  part: RefObject<HTMLElement | null>;
+  reading: Reading | undefined;
+}) {
   const errorId = useId();
   const listId = useId();
   const info = relation.columns.find((each) => each.name === column);
@@ -227,7 +236,6 @@ function Comparison({
           aria-describedby={invalid ? errorId : undefined}
           autoComplete="off"
           spellCheck={false}
-          autoFocus
         />
         <datalist id={listId}>
           {attributes.map((name) => (
@@ -246,7 +254,6 @@ function Comparison({
         onChange={(event) => setInput({ ...input, value: event.target.value })}
         invalid={invalid}
         aria-describedby={invalid ? errorId : undefined}
-        autoFocus
       />
     );
   } else if (input?.editor === "two") {
@@ -259,7 +266,6 @@ function Comparison({
           inputMode="decimal"
           value={String(input.from)}
           onChange={(event) => setInput({ ...input, from: event.target.value })}
-          autoFocus
         />
         <TextField
           aria-label={t("To")}
@@ -291,7 +297,15 @@ function Comparison({
       />
     );
   } else if (input?.editor === "date-range") {
-    editor = <DateRange input={input} onChange={setInput} timeZone={timeZone} />;
+    // "Is within" stops at an instant it names; "is between" includes it.
+    editor = (
+      <DateRange
+        input={input}
+        onChange={setInput}
+        timeZone={timeZone}
+        inclusiveEnd={operator !== "time-range"}
+      />
+    );
   } else if (input?.editor === "relative") {
     editor = (
       <RelativePeriod period={input.period} onChange={(period) => setInput({ ...input, period })} />
@@ -327,6 +341,7 @@ function Comparison({
           );
           setTried(false);
         }}
+        leadsTo={part}
         options={options}
       />
       {editor}

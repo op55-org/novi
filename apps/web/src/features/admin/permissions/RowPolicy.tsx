@@ -9,6 +9,7 @@ import { useId } from "react";
 import { useFunctions } from "../../../functions.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Phrase, PhraseAdd } from "../../../ui/index.ts";
+import { useReportZone } from "../../filters/index.ts";
 import { ConditionEditor, readAttributeCondition } from "./ConditionEditor.tsx";
 
 /**
@@ -31,11 +32,14 @@ export function policyOf(conditions: readonly Expr[]): Expr | undefined {
   return { type: "call", fn: "and", args: [...conditions] };
 }
 
-/** A condition in words: "Region is the person's region", "Status is Paid". */
+/**
+ * A condition in words: "Region is the person's region", "Status is Paid",
+ * its times said on `timeZone`'s clock, the one they are edited on.
+ */
 export function conditionText(
   condition: Expr,
   relation: RelationInfo,
-  functions: FunctionRegistry,
+  { functions, timeZone }: { functions: FunctionRegistry; timeZone: string },
 ): string {
   const attribute = readAttributeCondition(condition);
   if (attribute) {
@@ -48,7 +52,7 @@ export function conditionText(
           attribute: attribute.name,
         });
   }
-  return filterText(resolveTableExpression(condition, relation, { functions }).expr);
+  return filterText(resolveTableExpression(condition, relation, { functions }).expr, timeZone);
 }
 
 export interface RowPolicyProps {
@@ -83,6 +87,7 @@ export function RowPolicy({
   const functions = useFunctions();
   const problemId = useId();
   const conditions = conditionsOf(policy);
+  const timeZone = useReportZone(undefined);
   const problems = conditions.map((each) => uncomputable(each, relation, { functions, supports }));
   const wrong = [...new Set(problems.filter((each) => each !== undefined))].join(" ");
   const replace = (index: number, next: Expr | null) => {
@@ -118,9 +123,10 @@ export function RowPolicy({
       <p className="perm-policy">
         <span>{t("only rows where")}</span>{" "}
         {conditions.map((condition, index) => {
-          const text = conditionText(condition, relation, functions);
+          const text = conditionText(condition, relation, { functions, timeZone });
           return (
-            <span key={`${index}:${text}`}>
+            // By what it holds, not its words, which the report's zone, once known, may change.
+            <span key={`${index}:${JSON.stringify(condition)}`}>
               {index > 0 ? <span> {t("and")} </span> : null}
               <Phrase
                 kind={t("Row condition")}

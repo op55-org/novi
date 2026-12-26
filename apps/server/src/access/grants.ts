@@ -574,10 +574,13 @@ export async function explainAccess(
   const groupList = await groupSummaries(executor, groupIds);
   /** Groups by id, in the order the screens list them. */
   const named = (ids: readonly string[]) => groupList.filter((group) => ids.includes(group.id));
+  // Their own groups' alone: each table is judged by going through all of these.
   const rows = await executor
     .select()
     .from(dataGrants)
-    .where(eq(dataGrants.datasourceId, datasourceId));
+    .where(
+      and(eq(dataGrants.datasourceId, datasourceId), inIds(dataGrants.groupId, [...groupIds])),
+    );
   const grants = rows.map(toDataGrant);
   const tableList = (await sourceTables(executor, datasourceId)).filter((table) => table.active);
 

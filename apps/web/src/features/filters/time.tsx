@@ -1,5 +1,5 @@
 import "./filters.css";
-import { settingsRoutes } from "@novi/core";
+import { settingsRoutes, type WeekStart } from "@novi/core";
 import { type RelativeOptions, UNIT_WORDS } from "@novi/query";
 import { useQuery } from "@tanstack/react-query";
 import { apiQuery } from "../../api/index.ts";
@@ -27,25 +27,42 @@ export const quickPeriods = () => quick(t);
 export const pickPeriods = (ids: readonly string[]) => periods(ids, t);
 
 /**
- * The zone a report's days are in, for the calendar and the words of its
- * time filters: the zone its answers are in once one has come, else the
- * zone its query names, else the instance's report zone; UTC until that is
- * known.
+ * The instance's report zone: undefined while it is read, which is only
+ * where `needed`, and UTC where it could not be.
  */
-export function useReportZone(answered: string | undefined, named?: string | undefined): string {
-  const settings = useQuery({
-    ...apiQuery(settingsRoutes.get),
-    enabled: answered === undefined && named === undefined,
-  });
-  return answered ?? named ?? settings.data?.reportTimeZone ?? "UTC";
+export function useInstanceZone(needed = true): string | undefined {
+  const settings = useQuery({ ...apiQuery(settingsRoutes.get), enabled: needed });
+  return settings.data?.reportTimeZone ?? (settings.isError ? "UTC" : undefined);
 }
 
 /**
- * Two days on the calendar, either of which may be left open. A range
- * given with instants (a bucket drilled into, a range brushed on a chart)
- * shows as its days in `timeZone` and stays as it is until a day is
- * changed; then the range becomes those whole days. `inclusiveEnd` says
- * how an instant that ends it reads (see `rangeDays`).
+ * The zone a report's days are in, for the calendar and the words of its
+ * time filters: the zone its answers are in (`answered`), else the one its
+ * data source has (`named`), else the instance's report zone; UTC until
+ * that is known.
+ */
+export function useReportZone(answered: string | undefined, named?: string | undefined): string {
+  const instance = useInstanceZone(answered === undefined && named === undefined);
+  return answered ?? named ?? instance ?? "UTC";
+}
+
+/**
+ * The day the report's weeks start on: the one its query names, else the
+ * instance's; Monday until that is known.
+ */
+export function useWeekStart(named?: WeekStart | undefined): WeekStart {
+  const settings = useQuery({ ...apiQuery(settingsRoutes.get), enabled: named === undefined });
+  return named ?? (settings.data?.weekStart as WeekStart | undefined) ?? 1;
+}
+
+/**
+ * Two days on the calendar, either of which may be left open. An end
+ * given as an instant (of a bucket drilled into, a range brushed on a
+ * chart, a row policy) shows as its day in `timeZone`. Changing an end
+ * writes that end alone: the other stays exactly as it was given, an
+ * instant that instant, so nobody lets rows in or out at an end they did
+ * not touch. `inclusiveEnd` says how an instant that ends the range reads
+ * (see `rangeDays`).
  */
 export function DateRange<R extends DayRange>({
   input,
@@ -59,8 +76,10 @@ export function DateRange<R extends DayRange>({
   inclusiveEnd?: boolean;
 }) {
   const shown = rangeDays(input, timeZone, inclusiveEnd);
-  const change = (end: "from" | "to", day: string | null) =>
-    onChange({ ...input, ...shown, [end]: day });
+  const change = (end: "from" | "to", day: string | null) => {
+    // A day left half typed and put back as it was shown is no change.
+    if (day !== shown[end]) onChange({ ...input, [end]: day });
+  };
   return (
     <div className="filter-pair">
       <DateField
@@ -113,10 +132,8 @@ export function RelativePeriod({
           min={1}
           max={10_000}
           integer
-          onValueChange={(amount) => {
-            // An emptied field keeps the last amount until a new one is typed.
-            if (amount !== null) onChange({ ...value, amount });
-          }}
+          needed
+          onValueChange={(amount) => onChange({ ...value, amount })}
         />
         <Select
           aria-label={t("Unit")}

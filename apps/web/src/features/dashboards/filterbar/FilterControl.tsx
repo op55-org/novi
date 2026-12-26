@@ -5,7 +5,7 @@ import {
   type ParameterValue,
   type DateRange as RangeValue,
 } from "@novi/core";
-import { hasValue } from "@novi/query";
+import { hasValue, parameterValuesFor } from "@novi/query";
 import { type FormEvent, useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, DateField, TextField } from "../../../ui/index.ts";
@@ -18,8 +18,7 @@ import {
   ValuesEditor,
   type ValuesSource,
 } from "../../filters/index.ts";
-import { numberValue } from "../filters.ts";
-import { QUICK_RANGES } from "./words.ts";
+import { QUICK_RANGES, valueWords } from "./words.ts";
 
 export interface FilterControlProps {
   parameter: Parameter;
@@ -42,31 +41,53 @@ export interface FilterControlProps {
  * quick range or yes and no), so typing never starts a run per keystroke.
  */
 export function FilterControl(props: FilterControlProps) {
-  switch (props.parameter.type) {
+  const { parameter } = props;
+  const input = parameterValuesFor(parameter);
+  const value = input.read(props.value) ?? props.value;
+  // A fixed list offers only the choices the filter can apply, one without a label by its value:
+  // "Previous 7 days", "Yes", a day as days are written, text with its blanks marked.
+  const plain: Parameter = { ...parameter, operator: undefined };
+  const source = input.options
+    ? {
+        source: "list" as const,
+        options: input.options.map(({ value, label }) => ({
+          value,
+          label: label ?? (valueWords(plain, value, props.timeZone) || String(value)),
+        })),
+      }
+    : props.source;
+  const control = {
+    ...props,
+    source,
+    value,
+    onApply: (next: ParameterValue) => {
+      // Accepting what is there changes nothing: a value stays as it was given.
+      props.onApply(input.same(value, next) ? props.value : next);
+    },
+  };
+  switch (input.control) {
     case "date-range":
-      return <RangeControl {...props} />;
+      return <RangeControl {...control} />;
     case "boolean":
-      return <BooleanControl {...props} />;
+      return <BooleanControl {...control} />;
     case "date":
-      return <DayControl {...props} />;
+      return <DayControl {...control} />;
     case "number":
-      return (props.parameter.operator ?? "equals") === "equals" ? (
-        <ListControl {...props} />
-      ) : (
-        <NumberControl {...props} />
-      );
-    default:
-      return <ListControl {...props} />;
+      return <NumberControl {...control} />;
+    case "values":
+      return <ListControl {...control} />;
   }
 }
 
 /** The buttons under a control: Clear, then the action that takes the value. */
 function Actions({
   canClear,
+  disabled,
   onClear,
   applyLabel,
 }: {
   canClear: boolean;
+  disabled?: boolean;
   onClear: () => void;
   applyLabel: string;
 }) {
@@ -77,17 +98,14 @@ function Actions({
           {t("Clear")}
         </Button>
       ) : null}
-      <Button type="submit" size="compact" variant="primary">
+      <Button type="submit" size="compact" variant="primary" disabled={disabled}>
         {applyLabel}
       </Button>
     </div>
   );
 }
 
-const listOf = (value: ParameterValue): ChosenValue[] =>
-  value === null ? [] : Array.isArray(value) ? value : typeof value === "object" ? [] : [value];
-
-/** Text or numbers: chosen from the list of values, or typed. */
+/** A fixed list keeps the same shape as the corresponding typed input. */
 function ListControl({
   parameter,
   value,
@@ -95,32 +113,65 @@ function ListControl({
   onApply,
   applyLabel = t("Apply"),
 }: FilterControlProps) {
-  const [chosen, setChosen] = useState<ChosenValue[]>(listOf(value));
-  const operator = parameter.operator ?? "equals";
-  const listed = operator === "equals" || operator === "not-equals";
-  const numeric = parameter.type === "number";
+  const input = parameterValuesFor(parameter);
+  const initial = input.choices(value);
+  const [chosen, setChosen] = useState<ChosenValue[]>(input.pair ? initial.slice(0, 1) : initial);
+  const [end, setEnd] = useState<ChosenValue[]>(input.pair ? initial.slice(1) : []);
+  const items = [...chosen, ...end];
+  const outside = input.outside(items);
+  const selected = input.selected(items);
+  const error = outside
+    ? t("The selection includes a value outside the list. Clear it or choose again.")
+    : end.length && !chosen.length
+      ? t("Choose where the range starts.")
+      : selected === undefined
+        ? t("Choose a value that fits this filter.")
+        : undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    // Numbers keep the text they were typed or listed as: no digit is read through a double.
-    const typed = numeric
-      ? chosen.flatMap((item) => {
-          const number = numberValue(item);
-          return number === undefined ? [] : [number];
-        })
-      : chosen.map(String);
-    onApply(typed.length === 0 ? null : parameter.multiple ? typed : (typed[0] ?? null));
+    if (!error && selected !== undefined) onApply(selected);
   };
+  const field = (label: string, values: ChosenValue[], change: (values: ChosenValue[]) => void) => (
+    <ValuesEditor
+      source={source}
+      values={values}
+      onChange={change}
+      numeric={parameter.type === "number"}
+      label={label}
+      single={!input.many}
+      valueKey={input.key}
+      placeholder={
+        parameter.type === "date" ? t("Type a day, such as 2026-01-15, then Enter") : undefined
+      }
+    />
+  );
   return (
     <form className="dash-filter__form" onSubmit={submit} noValidate>
-      <ValuesEditor
-        source={listed ? source : null}
-        values={chosen}
-        onChange={setChosen}
-        numeric={numeric}
-        label={parameter.name}
-        single={!parameter.multiple}
+      {input.pair ? (
+        <div className="filter-pair">
+          <div>
+            {t("From")}
+            {field(t("From"), chosen, setChosen)}
+          </div>
+          <div>
+            {t("To")}
+            {field(t("To"), end, setEnd)}
+          </div>
+        </div>
+      ) : (
+        field(parameter.name, chosen, setChosen)
+      )}
+      {error ? (
+        <p className="dash-filter__error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <Actions
+        disabled={!!error}
+        canClear={hasValue(value)}
+        onClear={() => onApply(null)}
+        applyLabel={applyLabel}
       />
-      <Actions canClear={hasValue(value)} onClear={() => onApply(null)} applyLabel={applyLabel} />
     </form>
   );
 }
@@ -131,26 +182,26 @@ function ListControl({
  * reaches the server exact.
  */
 function NumberControl({ parameter, value, onApply, applyLabel = t("Apply") }: FilterControlProps) {
-  const list = listOf(value).map(String);
-  const between = parameter.operator === "between";
+  const input = parameterValuesFor(parameter);
+  const list = input.choices(value).map(String);
+  const between = input.pair;
   const [from, setFrom] = useState(list[0] ?? "");
   const [to, setTo] = useState(list[1] ?? "");
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const read = (text: string) => (text.trim() === "" ? null : numberValue(text));
-    const first = read(from);
-    const last = between ? read(to) : null;
-    if (first === undefined || last === undefined) {
+    const items = (between ? [from, to] : [from]).filter((text) => text.trim() !== "");
+    const selected = input.selected(items);
+    if (selected === undefined) {
       setError(t("Type a number, such as 1500 or 12.5."));
       return;
     }
-    if (between) {
-      if (first === null && last === null) onApply(null);
-      else if (first !== null && last !== null) onApply([first, last]);
-      else onApply(first ?? last);
-    } else onApply(first);
+    if (between && to.trim() && !from.trim()) {
+      setError(t("Choose where the range starts."));
+      return;
+    }
+    onApply(selected);
   };
   const field = (label: string, text: string, set: (text: string) => void, focus: boolean) => (
     <TextField
@@ -188,19 +239,37 @@ function NumberControl({ parameter, value, onApply, applyLabel = t("Apply") }: F
   );
 }
 
-/** One day. */
+/** A single day or the two ends of an inclusive range. */
 function DayControl({ parameter, value, onApply, applyLabel = t("Apply") }: FilterControlProps) {
-  const [day, setDay] = useState(typeof value === "string" ? value : null);
+  const input = parameterValuesFor(parameter);
+  const days = input.choices(value).map(String);
+  const [day, setDay] = useState(days[0] ?? null);
+  const [to, setTo] = useState(days[1] ?? null);
   return (
     <form
       className="dash-filter__form"
       onSubmit={(event) => {
         event.preventDefault();
-        onApply(day);
+        if (to && !day) return;
+        const selected = input.selected([day, to].filter((v): v is string => v !== null));
+        if (selected !== undefined) onApply(selected);
       }}
     >
-      <DateField size="compact" aria-label={parameter.name} day={day} onDayChange={setDay} />
-      <Actions canClear={hasValue(value)} onClear={() => onApply(null)} applyLabel={applyLabel} />
+      <DateField
+        size="compact"
+        aria-label={input.pair ? t("From") : parameter.name}
+        day={day}
+        onDayChange={setDay}
+      />
+      {input.pair ? (
+        <DateField size="compact" aria-label={t("To")} day={to} onDayChange={setTo} />
+      ) : null}
+      <Actions
+        disabled={!!to && !day}
+        canClear={hasValue(value)}
+        onClear={() => onApply(null)}
+        applyLabel={applyLabel}
+      />
     </form>
   );
 }
@@ -239,8 +308,8 @@ function BooleanControl({ value, onApply }: FilterControlProps) {
 
 /**
  * A range of dates: quick ranges first, taken at once, then two days on
- * the calendar. A range of instants (brushed on a chart) is kept as it is
- * until a day is changed.
+ * the calendar. An end that is an instant (brushed on a chart) stays that
+ * instant until its own day is changed.
  */
 function RangeControl({ value, onApply, applyLabel = t("Apply"), timeZone }: FilterControlProps) {
   const parsed = dateRangeSchema.safeParse(value);

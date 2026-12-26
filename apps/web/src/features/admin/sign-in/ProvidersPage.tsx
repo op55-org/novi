@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, Settings2 } from "lucide-react";
 import { useState } from "react";
-import { call } from "../../../api/index.ts";
+import { allUnread, call, keptRead } from "../../../api/index.ts";
 import { useOneAtATime } from "../../../app/saving.tsx";
 import { locale, t } from "../../../i18n/index.ts";
 import {
@@ -37,14 +37,21 @@ export function ProvidersPage() {
       {t("Add a provider")}
     </ButtonLink>
   );
+  const kept = keptRead(providers);
+  const keptSettings = keptRead(settings);
   const error = providers.error ?? settings.error;
   return (
-    <AdminScreen area="sign-in" title={t("Sign-in")} crumbs={[t("Sign-in")]}>
+    <AdminScreen
+      area="sign-in"
+      title={t("Sign-in")}
+      crumbs={[t("Sign-in")]}
+      unread={allUnread(kept.unread, keptSettings.unread)}
+    >
       <PageHeader
         title={t("Sign-in")}
         actions={providers.data && providers.data.providers.length > 0 ? add : undefined}
       />
-      {providers.isPending || settings.isPending ? (
+      {kept.state === "pending" || keptSettings.state === "pending" ? (
         <Loading label={t("Loading the sign-in providers")}>
           <div className="app-list-skeleton">
             {Array.from({ length: 2 }, (_, index) => (
@@ -55,7 +62,7 @@ export function ProvidersPage() {
             ))}
           </div>
         </Loading>
-      ) : providers.data === undefined || settings.data === undefined ? (
+      ) : kept.state === "lost" || keptSettings.state === "lost" ? (
         isForbidden(error) ? (
           <EmptyState title={t("You don't have access to sign-in")} headingLevel={1} />
         ) : (
@@ -71,12 +78,12 @@ export function ProvidersPage() {
         )
       ) : (
         <div className="signin-page">
-          {providers.data.providers.length === 0 ? (
+          {kept.data.providers.length === 0 ? (
             <EmptyState title={t("No sign-in providers yet")} action={add} />
           ) : (
-            <ProviderTable providers={providers.data.providers} />
+            <ProviderTable providers={kept.data.providers} />
           )}
-          <Requirement settings={settings.data} />
+          <Requirement settings={keptSettings.data} />
         </div>
       )}
     </AdminScreen>
@@ -165,7 +172,7 @@ function Requirement({ settings }: { settings: SignInSettings }) {
   const [asking, setAsking] = useState<boolean | null>(null);
   const why =
     settings.cannotRequire === "no-provider"
-      ? t("Turn a provider on first.")
+      ? t("First turn on a provider people can sign in through.")
       : settings.cannotRequire === "not-through-provider"
         ? t("Sign in through a provider that is on first, so you know it works.")
         : undefined;

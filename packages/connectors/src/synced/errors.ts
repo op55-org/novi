@@ -4,6 +4,7 @@ import {
   isNoviError,
   type Json,
   NoviError,
+  quotable,
   secretKeys,
 } from "@novi/core";
 import type { SyncedContext } from "./types.ts";
@@ -184,8 +185,9 @@ const escapedEchoes = (secret: string): RegExp[] => [jsonEchoOf(secret), urlEcho
  * service or name its projects), as Novi keeps or shows them: with every
  * secret taken out, as saved and without the blanks around it (`textsOf`),
  * in each form an honest echo of it takes (`escapedEchoes`, then
- * `echoesOf`), and at most `MAX_SERVICE_TEXT` characters. With a secret
- * shorter than `MIN_REMOVED_SECRET`, none of the words are kept. Used wherever a sync's
+ * `echoesOf`), at most `MAX_SERVICE_TEXT` characters, and none the
+ * application database cannot hold (`quotable`). With a secret shorter than
+ * `MIN_REMOVED_SECRET`, none of the words are kept. Used wherever a sync's
  * or a test's words are stored, logged, or answered, whatever the kind.
  * `secrets` are the form's (`secretsOf`) and those the kind holds
  * (`SyncedContext.heldSecret`).
@@ -197,6 +199,8 @@ export function withoutSecrets(
   if (!keepsServiceWords(secrets)) return NOT_KEPT;
   const known = secrets
     .flatMap((secret) => (typeof secret === "string" ? textsOf(secret) : []))
+    // No form is shorter than its secret, so a longer one (an answer posted whole) is not in the text.
+    .filter((secret) => secret.length <= text.length)
     .sort((a, b) => b.length - a.length);
   // Longest first, so a form that holds another is taken out whole.
   const forms = [...new Set(known.flatMap((secret) => echoesOf(secret)))].sort(
@@ -214,6 +218,7 @@ export function withoutSecrets(
     for (const echo of escapedEchoes(secret)) out = out.replace(echo, "[hidden]");
   }
   for (const form of forms) out = out.split(form).join("[hidden]");
+  out = quotable(out);
   const chars = Array.from(out);
   return chars.length <= MAX_SERVICE_TEXT
     ? out
@@ -226,13 +231,13 @@ export function withoutSecrets(
  * a caller that then keeps none of the text.
  */
 export function holdsSecret(text: string, secrets: readonly string[]): boolean {
-  return secrets
-    .flatMap(textsOf)
-    .some(
-      (secret) =>
-        escapedEchoes(secret).some((echo) => echo.test(text)) ||
-        echoesOf(secret, 1).some((form) => text.includes(form)),
-    );
+  return secrets.flatMap(textsOf).some(
+    (secret) =>
+      // No form is shorter than its secret: a longer one is not in the text.
+      secret.length <= text.length &&
+      (escapedEchoes(secret).some((echo) => echo.test(text)) ||
+        echoesOf(secret, 1).some((form) => text.includes(form))),
+  );
 }
 
 /** Said in place of the version a server or a service names itself by, where that holds a secret. */

@@ -34,6 +34,7 @@ import { sqlite } from "@novi/sql";
 import { expect } from "vitest";
 import type { ToolRegistry } from "../../src/agents/registry.ts";
 import type { ChannelRegistry } from "../../src/channels/registry.ts";
+import type { EngineDefinition } from "../../src/engines.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
 import {
   changePerson,
@@ -133,6 +134,7 @@ export async function buildSampleWorld(
     channels?: ChannelRegistry;
     tools?: ToolRegistry;
     functions?: FunctionRegistry;
+    engines?: EngineDefinition[];
   } = {},
 ): Promise<SampleWorld> {
   const dir = mkdtempSync(join(tmpdir(), "novi-pipeline-"));
@@ -140,7 +142,7 @@ export async function buildSampleWorld(
   await createSampleDatabase(path, { now: CLOCK_START.getTime() });
   const sample = new DatabaseSync(path, { readOnly: true });
   const server = await createTestServer({
-    engines: [{ driver: sqliteDriver(), dialect: sqlite }],
+    engines: options.engines ?? [{ driver: sqliteDriver(), dialect: sqlite }],
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.channels ? { channels: options.channels } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
@@ -509,7 +511,7 @@ export async function runError<R extends RouteContract>(
 
 /** A request for a route as the client sends it, for reading a stream by hand. */
 export async function rawRequest<R extends RouteContract>(
-  server: TestServer,
+  server: Pick<TestServer, "app">,
   client: TestClient,
   route: R,
   input: RouteInput<R>,

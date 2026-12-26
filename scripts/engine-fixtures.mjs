@@ -4,7 +4,10 @@
 // app's tests render the forms that exist: the engines, exactly as
 // `GET /api/v1/engines` lists them, and the kinds of sign-in provider with
 // their settings forms, as `GET /api/v1/sign-in-provider-kinds` lists them
-// (less the address each would be given, which depends on what is saved).
+// (with what each registers at the address a first provider of it is given,
+// on a site at https://novi.example.com), and the settings that say whose
+// subjects its people's identities are, which a fake keeps as the server
+// does.
 // The compiler's and the drivers' tests hold the engines they run on to the
 // engines the server registers: each engine's driver, dialect, the
 // languages its questions are written in, with their lexical rules, and
@@ -47,19 +50,34 @@ const registered = registry.list().map((engine) => ({
   })),
 }));
 const kinds = builtinSignInProviders()
-  .filter((provider) => provider.shape === "redirect")
+  .filter((provider) => provider.shape !== "password")
   .map((provider) => ({
     type: provider.type,
     displayName: provider.displayName,
+    shape: provider.shape,
+    ...(provider.shape === "credentials" ? { prompt: { name: provider.nameLabel } } : {}),
     form: provider.form,
+    registration:
+      provider.registration?.({
+        callback: `https://novi.example.com/auth/${provider.type}/callback`,
+        metadata: `https://novi.example.com/auth/${provider.type}/metadata`,
+      }) ?? [],
+    identifies: provider.identifies,
+    resetOn: provider.resetOn ?? [],
   }));
 
 let failed = false;
+const { uploads, reviews } = await uploadRequests(root);
 for (const { file, value, what } of [
   {
     file: "apps/web/test/upload-requests.json",
-    value: await uploadRequests(root),
+    value: uploads,
     what: "upload requests",
+  },
+  {
+    file: "apps/web/test/public-review-requests.json",
+    value: reviews,
+    what: "publication reviews",
   },
   { file: "apps/web/test/admin/engines.json", value: engines, what: "engines" },
   { file: "apps/web/test/admin/sign-in-kinds.json", value: kinds, what: "sign-in provider kinds" },

@@ -786,6 +786,25 @@ describe("how the rest uses each column", () => {
     );
   };
 
+  it("requests checks only for stored comparisons, leaving projected fields alone", () => {
+    const w = world();
+    const keys = (join: Join) =>
+      combined(
+        plan(
+          w.graph(
+            query(SHOP, ordersTable, {
+              joins: [join],
+              fields: [col("created_at"), col("started_at", { join: "c" })],
+            }),
+          ),
+          NONE,
+        ),
+      ).inputs.map((i) => [...i.keys]);
+    expect(keys(campaignsOf())).toEqual([["user_id"], ["id"]]);
+    expect(
+      keys({ ...campaignsOf(), on: call(">", [col("user_id"), col("id", { join: "c" })]) }),
+    ).toEqual([[], []]);
+  });
   it("says what each use needs of a time", () => {
     // The join's keys are compared with each other: every digit counts.
     const keys = [{ user_id: "exact" }, { id: "exact" }];

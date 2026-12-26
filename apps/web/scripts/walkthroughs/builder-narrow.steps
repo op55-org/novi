@@ -1,0 +1,7 @@
+# A new question's prompts and Add share a line in the narrowest window that shows them beside the
+# sidebar, and the words of each keep off its box.
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  eval=(() => { const parts = [...document.querySelectorAll(".question-sentence__prompt, .question-sentence__add")]; const tops = parts.map((part) => Math.round(part.getBoundingClientRect().top)); if (parts.length !== 4) throw new Error(`Expected three prompts and Add, not ${parts.length}.`); if (new Set(tops).size !== 1) throw new Error(`The prompts and Add stand at ${tops.join(", ")} px.`); for (const part of parts.slice(0, 3)) { const range = document.createRange(); range.selectNodeContents(part); const words = range.getBoundingClientRect(); const box = part.getBoundingClientRect(); const space = Math.min(words.left - box.left, box.right - words.right); if (space < 3.5) throw new Error(`“${part.textContent}” is ${space} px from its box.`); } })()
+  shot=01-prompts

@@ -20,6 +20,7 @@ export function myDriver(): Driver {
   return {
     id: "till",
     displayName: "Till",
+    experimental: false,
     form: { sections: [{ controls: [{ key: "shop", kind: "text", label: "Shop" }] }] },
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
     statementLimitPerServer: false,
@@ -81,6 +82,7 @@ export function myDriver(): Driver {
               foreignKeys: [],
               partitionKey: [],
               sortKey: [],
+              mainTime: null,
             },
           ];
         },

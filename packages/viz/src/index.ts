@@ -3,6 +3,7 @@
  * query result and settings into something Herceg draws.
  */
 
+export { asTable, type ToldAsTable } from "./as-table.ts";
 export {
   FALLBACK,
   PREFERRED,
@@ -17,6 +18,7 @@ export {
   categoryValues,
   isSmall,
   legendOption,
+  MOVABLE_VIEW,
   requireColumn,
   valueAxisFormat,
   valueNames,
@@ -63,6 +65,7 @@ export type {
   DrawingElement,
   DrawingIssue,
   DrawingIssueReason,
+  DrawnLine,
   ElementClickReport,
   ElementDrawing,
   ElementInput,
@@ -142,7 +145,8 @@ export {
   type Needed,
   rowsMeeting,
 } from "./issues.ts";
-export { noticesOf, noticeTexts } from "./notices.ts";
+export { measureNames } from "./names.ts";
+export { linesText, noticesOf, noticeTexts } from "./notices.ts";
 export { omissionNotices } from "./omissions.ts";
 export { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "./pairs.ts";
 export type {
@@ -163,6 +167,7 @@ export type {
 } from "./panel.ts";
 export {
   accepts,
+  acceptsColumn,
   apartKeys,
   columnPickers,
   holdersOf,
@@ -184,14 +189,17 @@ export {
   type Picture,
   type PictureOptions,
 } from "./picture.ts";
+export { ownValue, recordByName } from "./records.ts";
 export {
   createVisualizationRegistry,
   type RankedVisualization,
   type VisualizationRegistry,
 } from "./registry.ts";
 export {
+  pivotAggregates,
   ReadingRefused,
   type ReadingState,
+  ReadingTooLarge,
   remoteCellClick,
   remoteFieldKind,
   remoteFieldRules,
@@ -207,7 +215,6 @@ export {
 } from "./remote.ts";
 export {
   PivotHeadingMismatch,
-  pivotAggregates,
   ReadingPivotModel,
   remotePivotClick,
 } from "./remote-pivot.ts";

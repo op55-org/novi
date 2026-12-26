@@ -1,3 +1,4 @@
+import { RESULT_READERS } from "@novi/core";
 import {
   binWriter,
   quantileOf,
@@ -9,6 +10,8 @@ import {
 import type { Compiled, Dialect, FunctionWriter, StoredRead, StoredText } from "../dialect.ts";
 import { ident, join, param, raw, type Sql, sql } from "../sql.ts";
 import {
+  calendarPast,
+  calendarPresent,
   dateTrunc,
   doubleDivide,
   doubleQuotient,
@@ -315,6 +318,7 @@ export const postgres: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    readableWithinCalendar: true,
     // Microseconds, unless the type names three digits or fewer (`timestamp(3) with time zone`).
     finerThanMilliseconds: (type) => !/\(\s*[0-3]\s*\)/.test(type),
     storedInstant: null,
@@ -374,7 +378,12 @@ export const postgres: Dialect = {
   offset: offsetClause,
   keyTypes: [
     { baseType: "float", pattern: "double precision|float8", group: "double" },
-    { baseType: "integer", pattern: "smallint|integer|bigint|int[248]", group: "number" },
+    {
+      baseType: "integer",
+      keepsKeyOnTransfer: true,
+      pattern: "smallint|integer|bigint|int[248]",
+      group: "number",
+    },
     {
       baseType: "decimal",
       pattern: "(?:numeric|decimal)(?:\\(\\d+,\\s*-?\\d+\\))?",
@@ -382,11 +391,13 @@ export const postgres: Dialect = {
     },
     {
       baseType: "string",
+      keepsKeyOnTransfer: true,
       pattern: "text|(?:character varying|varchar)(?:\\(\\d+\\))?",
       group: "text",
       text: true,
+      losesKeyOnGrouping: "collation",
     },
-    { baseType: "string", pattern: "uuid", group: "uuid" },
+    { baseType: "string", keepsKeyOnTransfer: true, pattern: "uuid", group: "uuid" },
     { baseType: "binary", pattern: "bytea", group: "bytes" },
     { baseType: "time", pattern: "time(?:\\(\\d\\))?(?: without time zone)?", group: "time" },
     {
@@ -399,9 +410,57 @@ export const postgres: Dialect = {
       pattern: "timestamptz|timestamp(?:\\(\\d\\))? with time zone",
       group: "instant",
     },
-    { baseType: "date", pattern: "date", group: "day" },
-    { baseType: "boolean", pattern: "bool|boolean", group: "flag" },
+    { baseType: "date", keepsKeyOnTransfer: true, pattern: "date", group: "day" },
+    { baseType: "boolean", keepsKeyOnTransfer: true, pattern: "bool|boolean", group: "flag" },
   ],
+  keyPresent(value, field, settings, side) {
+    const base = field.baseType;
+    const storage = field.temporalStorage;
+    if (storage === "iso-text")
+      return sql`${postgres.time.read(value, storage, { type: base === "date" ? "date" : "datetime", sourceZone: settings.sourceTimeZone }).sql} IS NOT NULL`;
+    if (storage === "epoch-ms" || storage === "epoch-seconds") {
+      // TO_TIMESTAMP takes double precision seconds. A decimal just
+      // beyond the last millisecond can round to that very instant.
+      if (base === "decimal") {
+        const seconds = storage === "epoch-ms" ? sql`${value} / 1000.0` : value;
+        const end = param(RESULT_READERS.EPOCH_LIMIT / 1000, "number");
+        return sql`(CAST(${seconds} AS double precision) BETWEEN -${end} AND ${end})`;
+      }
+      const limit = param(
+        RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000),
+        "integer",
+      );
+      return sql`(${value} BETWEEN -${limit} AND ${limit})`;
+    }
+    if (field.baseType === "decimal") {
+      // With bounded precision both length and magnitude fit. The
+      // stored reader already rules out its non-finite sentinels.
+      const fixed = /\((\d+),\s*(-?\d+)\)/.exec(field.databaseType ?? "");
+      if (fixed) {
+        const digits = Number(fixed[1]),
+          scale = Number(fixed[2]);
+        const whole = Math.max(digits - scale, 1);
+        if (whole < 309 && whole + Math.max(0, scale) + 2 <= RESULT_READERS.MAX_NUMBER_TEXT) return;
+      }
+      // PostgreSQL retains trailing zeroes even for numerically equal
+      // values. Check each printed length and the first integer that
+      // rounds to infinity in a binary64 result (half an ulp past MAX).
+      const overflow = param(String(BigInt(Number.MAX_VALUE) + (1n << 970n)), "text");
+      return sql`(LENGTH(CAST(${value} AS text)) <= ${param(RESULT_READERS.MAX_NUMBER_TEXT, "integer")} AND ABS(${value}) < CAST(${overflow} AS numeric))`;
+    }
+    const within = calendarPresent(value, field, settings, side);
+    // `-infinity` lies before every bound and reads as missing. A key equal
+    // to one is ruled out by `keyEquality`, and a date is read without it (`dateRead`).
+    return within !== undefined && base === "datetime" && side === "reference"
+      ? sql`(ISFINITE(${value}) AND ${within})`
+      : within;
+  },
+  // A B-tree gives a time in order, from `-infinity`, the one blank value
+  // before those that read, to the ones past the calendar and `infinity`.
+  keyAbsent(value, field, settings) {
+    const past = calendarPast(value, field, settings);
+    return past && sql`(${value} IS NULL OR ${value} = '-infinity' OR ${past})`;
+  },
   // Check numeric promotions against the bound types. The table's row
   // type gives the referencing column's type without reading a row. The
   // condition then depends only on the target, so a left join can still
@@ -477,6 +536,7 @@ export const postgres: Dialect = {
   defaultTemporalStorage: "instant",
   nativeColumns: {
     ...namedColumns,
+    again: "NOT MATERIALIZED",
     compatible: (type, before, after) =>
       type === "integer" && /^int[248]$/.test(before) && /^int[248]$/.test(after),
   },

@@ -25,6 +25,11 @@ CREATE TABLE orders (
   created_at DATETIME
 );
 CREATE VIEW big_orders AS SELECT * FROM orders WHERE total > 100;
+CREATE TABLE branches (region INTEGER NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (region, number));
+CREATE TABLE visits (
+  id INTEGER PRIMARY KEY, region INTEGER, branch INTEGER,
+  FOREIGN KEY (region, branch) REFERENCES branches (region, number)
+);
 CREATE TABLE types_demo (
   id INTEGER PRIMARY KEY, small_int INTEGER, big_int BIGINT, ratio REAL, amount DECIMAL(12, 2),
   wide TEXT, flag BOOLEAN, day DATE, local_ts DATETIME, instant DATETIME, clock TIME, doc JSON,

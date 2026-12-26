@@ -23,6 +23,7 @@ import { Browser } from "./support/browser.ts";
 import { createFakeDriver, fakeState } from "./support/fake-driver.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
+import { confirmed } from "./support/subscribing.ts";
 
 /**
  * What a channel, a sign-in provider, or a driver throws, whoever wrote it,
@@ -151,22 +152,20 @@ describe("a channel that throws what it was given", () => {
     "keeps no key and no token in a delivery's problem: %s",
     async (_what, error, closing, problem) => {
       const { db, jobs } = world.server.services;
-      const { id } = await admin.ok(subscriptionRoutes.save, {
-        body: {
-          edit: null,
-          spec: {
-            version: 1,
-            item: { kind: "question", id: world.ids.questions.byStatus },
-            channel: "wire",
-            tabId: null,
-            parameters: {},
-            people: [(await admin.me()).user.id],
-            groups: [],
-            csv: false,
-            schedule: { frequency: "hourly", minute: 5 },
-          },
-        },
-      });
+      const { id } = await admin.ok(
+        subscriptionRoutes.save,
+        await confirmed(admin, null, {
+          version: 1,
+          item: { kind: "question", id: world.ids.questions.byStatus },
+          channel: "wire",
+          tabId: null,
+          parameters: {},
+          people: [(await admin.me()).user.id],
+          groups: [],
+          csv: false,
+          schedule: { frequency: "hourly", minute: 5 },
+        }),
+      );
       thrown = error;
       atClose = closing;
       tokens.length = 0;
@@ -202,20 +201,23 @@ describe("a sign-in provider that throws what it was given", () => {
       sections: [{ controls: [{ kind: "text", key: "desk", label: "Desk" }, keyControl] }],
     },
     identifies: [],
+    verifiesAddresses: false,
+    registration: () => [],
+    answers: { by: "query" },
     async normalize(_services, value, secrets) {
       at("normalize", secrets.key);
-      return value;
+      return { settings: value };
     },
     async check() {
       at("check", KEY);
       return { ok: true };
     },
-    async begin(_services, { secrets }, { state, redirectUri }) {
+    async begin(_services, { secrets, addresses }, { state }) {
       at("begin", secrets.key);
-      return { redirectUrl: `${redirectUri}?${new URLSearchParams({ state, slip })}` };
+      return { redirectUrl: `${addresses.callback}?${new URLSearchParams({ state, slip })}` };
     },
-    async complete(_services, { secrets }, { callbackUrl }) {
-      at("complete", secrets.key, callbackUrl.searchParams.get("slip"));
+    async complete(_services, { secrets }, { url }) {
+      at("complete", secrets.key, url.searchParams.get("slip"));
       throw new SignInError("invalid-response");
     },
   };
@@ -253,7 +255,11 @@ describe("a sign-in provider that throws what it was given", () => {
 
   /** Runs a trial to where the administrator's page completes it; what the route answers. */
   async function trial() {
-    const { redirectUrl } = await browser.ok(signInProviderRoutes.startTrial, { params: { id } });
+    const { revision } = await admin.ok(signInProviderRoutes.get, { params: { id } });
+    const { redirectUrl } = await browser.ok(signInProviderRoutes.startTrial, {
+      params: { id },
+      body: { revision },
+    });
     const back = await browser.follow(redirectUrl);
     const response = decodeURIComponent(new URL(back.url).hash.replace(/^#trial=/, ""));
     return browser.call(signInProviderRoutes.completeTrial, { params: { id }, body: { response } });

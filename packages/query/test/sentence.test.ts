@@ -1,7 +1,15 @@
-import type { Stage, StructuredQuery } from "@novi/core";
+import type { Expr, NamedExpr, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { drills, resolve, type SentencePart, sentence } from "../src/index.ts";
+import {
+  describe as describeColumns,
+  drills,
+  resolve,
+  resolvedSentence,
+  type SentenceOptions,
+  type SentencePart,
+  sentence,
+} from "../src/index.ts";
 import { MISSING_QUESTION, metadata, ordersQuery, sampleQuestions } from "./fixtures.ts";
 
 const text = (query: StructuredQuery) =>
@@ -210,6 +218,43 @@ describe("the sentence of the rest of the builder", () => {
     ).toBe("Sum of Total from Orders by Created at: Month , then Average of Sum of Total");
   });
 
+  it("says a grouping by time is automatic, and what it came to once there is an answer", () => {
+    const summary: Stage = {
+      breakouts: [{ name: "at", expr: call("time-bucket", [col("created_at")], { unit: "auto" }) }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    };
+    const query = ordersQuery(summary);
+    const more = ordersQuery(summary, { filters: [call(">", [col("count"), lit(5)])] });
+    const answer = describeColumns(query, metadata).map((column) =>
+      column.name === "at" ? { ...column, unit: "week" as const } : column,
+    );
+    const said = (of: StructuredQuery, options?: SentenceOptions) =>
+      sentence(of, metadata, options)
+        .map((part) => part.text)
+        .join(" ");
+    expect(said(query)).toBe("Count from Orders by Created at: Automatic");
+    expect(said(query, { answer })).toBe("Count from Orders by Created at: Automatic (Week)");
+    // The rows a later step keeps are weeks once they are known to be.
+    expect(said(more)).toBe(
+      "Count from Orders by Created at: Automatic , keeping rows where Count is more than 5",
+    );
+    expect(said(more, { answer })).toBe(
+      "Count from Orders by Created at: Automatic (Week) , keeping weeks where Count is more than 5",
+    );
+    // A question's name says neither: it stays when the period shown changes.
+    const grouping = sentence(query, metadata, { answer }).find((part) => part.kind === "grouping");
+    expect(grouping?.name).toBe("Created at");
+    // One that a person named keeps its name, and says its unit beside it.
+    const named = ordersQuery({
+      ...summary,
+      breakouts: [{ ...(summary.breakouts?.[0] as NamedExpr), displayName: "When" }],
+    });
+    expect(said(named, { answer })).toBe("Count from Orders by When: Automatic (Week)");
+    expect(
+      sentence(named, metadata, { answer }).find((part) => part.kind === "grouping")?.name,
+    ).toBe("When");
+  });
+
   it("writes words between parts only where the parts on both sides say something", () => {
     const monthly: Stage = {
       breakouts: [
@@ -344,9 +389,114 @@ describe("the sentence of the rest of the builder", () => {
       "Created at is from March 5, 2026 at 09:30 up to March 5, 2026 at 17:00",
     );
   });
+
+  it("says a time inside a day as the report's clock reads it, however the filter compares it", () => {
+    const at = lit("2026-03-05T14:30:00.000Z", "datetime");
+    const later = lit("2026-03-06T02:00:00.000Z", "datetime");
+    const created = col("created_at");
+    const said = (filter: Expr, timeZone?: string) =>
+      sentence(ordersQuery({ filters: [filter] }), metadata, { timeZone }).find(
+        (part) => part.kind === "filter",
+      )?.text;
+    const zone = "America/New_York";
+    const range = call("time-range", [created, at, later]);
+    expect(said(range, zone)).toBe(
+      "Created at is from March 5, 2026 at 09:30 up to March 5, 2026 at 21:00",
+    );
+    expect(said(range)).toBe(
+      "Created at is from March 5, 2026 at 14:30 up to March 6, 2026 at 02:00",
+    );
+    expect(said(call("time-range", [created, at, lit(null, "datetime")]), zone)).toBe(
+      "Created at is on or after March 5, 2026 at 09:30",
+    );
+    expect(said(call("time-range", [created, lit(null, "datetime"), at]), zone)).toBe(
+      "Created at is before March 5, 2026 at 09:30",
+    );
+    expect(said(call("=", [created, at]), zone)).toBe("Created at is on March 5, 2026 at 09:30");
+    expect(said(call("in", [created, at, later]), zone)).toBe(
+      "Created at is March 5, 2026 at 09:30 or March 5, 2026 at 21:00",
+    );
+    // Inside others, and in a part of the day a bucket starts.
+    expect(said(call("not", [call("=", [created, at])]), zone)).toBe(
+      "not (Created at is on March 5, 2026 at 09:30)",
+    );
+    const month = call("time-bucket", [created], { unit: "month" });
+    expect(
+      said(call("=", [month, lit("2026-02-28T23:00:00.000Z", "datetime")]), "Europe/Zagreb"),
+    ).toBe("Created at: Month is March 2026");
+  });
 });
 
 describe("a time in a filter's words", () => {
+  it("is on the report's clock in the sentence as one line, as in its parts", () => {
+    const resolved = resolve(
+      ordersQuery({
+        aggregations: [{ name: "count", expr: call("count", []) }],
+        filters: [call("<", [col("created_at"), lit("2026-03-05T14:30:00.000Z", "datetime")])],
+      }),
+      metadata,
+    );
+    expect(resolvedSentence(resolved, { timeZone: "America/New_York" })).toBe(
+      "Count from Orders where Created at is before March 5, 2026 at 09:30",
+    );
+    expect(resolvedSentence(resolved)).toContain("March 5, 2026 at 14:30");
+  });
+
+  it("tells the two ends of a range apart in the hour a clock shows twice", () => {
+    const range = call("time-range", [
+      col("created_at"),
+      lit("2026-11-01T05:55:00.000Z", "datetime"),
+      lit("2026-11-01T06:05:00.000Z", "datetime"),
+    ]);
+    const said = sentence(ordersQuery({ filters: [range] }), metadata, {
+      timeZone: "America/New_York",
+    }).find((part) => part.kind === "filter");
+    expect(said?.text).toBe(
+      "Created at is from November 1, 2026 at 01:55 (UTC−4) up to November 1, 2026 at 01:05 (UTC−5)",
+    );
+  });
+
+  it("decides the offsets of what a time is between for its two ends together", () => {
+    const said = (subject: Expr, from: string, to: string, timeZone: string) =>
+      sentence(
+        ordersQuery({
+          filters: [call("between", [subject, lit(from, "datetime"), lit(to, "datetime")])],
+        }),
+        metadata,
+        { timeZone },
+      ).find((part) => part.kind === "filter")?.text;
+    const created = col("created_at");
+    // An hour and five minutes apart, which 01:55 and 02:00 alone do not say.
+    expect(said(created, "2026-11-01T05:55Z", "2026-11-01T07:00Z", "America/New_York")).toBe(
+      "Created at is between November 1, 2026 at 01:55 (UTC−4) and November 1, 2026 at 02:00 (UTC−5)",
+    );
+    expect(said(created, "2026-11-01T04:00Z", "2026-11-01T05:00Z", "America/Havana")).toBe(
+      "Created at is between November 1, 2026 at 00:00 (UTC−4) and November 1, 2026 at 00:00 (UTC−5)",
+    );
+    expect(said(created, "2026-11-01T04:30Z", "2026-11-01T07:30Z", "America/New_York")).toBe(
+      "Created at is between November 1, 2026 at 00:30 and November 1, 2026 at 02:30",
+    );
+    // An hour of the clock is one bucket, which holds both of its readings.
+    const hour = call("time-bucket", [created], { unit: "hour" });
+    expect(said(hour, "2026-11-01T05:00Z", "2026-11-01T07:00Z", "America/New_York")).toBe(
+      "Created at: Hour is between November 1, 2026 at 01:00 and November 1, 2026 at 02:00",
+    );
+  });
+
+  it("is the same on the drill menu and in the sentence, on the report's clock", () => {
+    const rows = ordersQuery({ fields: [col("id"), col("created_at")] });
+    const timeZone = "America/New_York";
+    const value = Date.parse("2026-03-05T02:15:00.000Z");
+    const filter = drills(rows, [{ column: "created_at", value }], metadata, { timeZone }).find(
+      (drill) => drill.kind === "filter" && drill.label.includes(" on "),
+    );
+    expect(filter?.label).toBe("Created at is on March 4, 2026 at 21:15");
+    const said =
+      filter?.query &&
+      sentence(filter.query, metadata, { timeZone }).find((part) => part.kind === "filter")?.text;
+    expect(said).toBe(filter?.label);
+  });
+
   it("is written to its finest part, so times a second and a millisecond apart read apart", () => {
     const rows = ordersQuery({ fields: [col("id"), col("created_at")] });
     const times = [

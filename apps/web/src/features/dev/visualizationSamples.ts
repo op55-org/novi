@@ -112,6 +112,16 @@ export const SHOP: readonly Sample[] = [
     result: once("category-status", fixtures.revenueByCategoryAndStatus),
   },
   {
+    key: "orders-by-total-discount",
+    title: "Orders by total and discount, in bins",
+    result: once("orders-by-total-discount", fixtures.ordersByTotalAndDiscountBins),
+  },
+  {
+    key: "items-between-shops",
+    title: "Items moved between shops",
+    result: once("items-between-shops", fixtures.itemsBetweenShops),
+  },
+  {
     key: "revenue-trend",
     title: "Revenue by month, for a trend",
     result: once("revenue-trend", fixtures.revenueTrend),

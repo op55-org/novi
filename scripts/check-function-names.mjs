@@ -134,7 +134,10 @@ function named(text, ids) {
       tokens[index + 2]?.text === "(" &&
       tokens[index + 4]?.text === ")"
     ) {
-      take(tokens[index + 3]);
+      // A sign is a key of other tables too ("*" in a header): it is a function's name in a registry only.
+      const key = tokens[index + 3];
+      if (/\w/.test(key?.value ?? "") || /functions|registry/i.test(tokens[index - 1]?.text ?? ""))
+        take(key);
     } else if (token.text === "[" && next?.value !== undefined) {
       const inside = tokens.slice(index + 1, closing(tokens, index));
       const names = inside.filter((each) => each.value !== undefined);
@@ -170,6 +173,7 @@ const EXAMPLES = [
   ['const count = functions.get("count") ?? context.registry?.get("sum");', ["count", "sum"]],
   ['["sum", "min"].includes(name)', ["sum", "min"]],
   ['const MERGES = { count: "SUM", sum: "SUM", min: "MIN" };', ["count", "sum", "min"]],
+  ['functions.get("*"); weights.get("*");', ["*"]],
   // Adding a route, writing a call, a setting of the same word, and words in a comment or a text name no function.
   ['app.get("*", page);', []],
   ['add(call("sum", [col("total")])); // "sum" === fn.name', []],

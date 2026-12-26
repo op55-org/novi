@@ -39,6 +39,13 @@ export interface ViewDrawer {
 }
 
 /**
+ * Why a pivot stays the rows its answer holds: a statement of it is larger
+ * than the engine takes, in the server's words, or two readings in a row
+ * lost records under its headings.
+ */
+export type Bounded = { why: "too-large"; message: string } | { why: "headings" };
+
+/**
  * A table's view as the page keeps it (`TableReads.view`). The grids that
  * read the table on draw it: the last one to start is on top (the card
  * opened large over the card), and says how the table looks; when one
@@ -47,10 +54,29 @@ export interface ViewDrawer {
 export interface KeptView {
   /** The pivot on screen, shared until its last grid leaves. */
   pivot?: PivotSession;
-  /** Record a heading mismatch once per answer, even with two views mounted. */
-  mismatch(key: string, runId: string): void;
-  /** Whether even a fresh reading of these axes lost records under its headings. */
-  bounded(key: string, runId: string): boolean;
+  /**
+   * A reading of this answer (`runId`) of these axes (`key`) lost records
+   * under its headings: once for an answer, however many views show it.
+   */
+  lost(key: string, runId: string): void;
+  /**
+   * A reading of this answer drew what its view asks for. What a reading
+   * of an earlier answer lost was a change in the data, now behind it.
+   */
+  drew(key: string, runId: string): void;
+  /**
+   * A window of this answer's axes needs a statement larger than the
+   * engine takes, which `message` says. It holds for this answer alone:
+   * another can have fewer headings, and is asked for once in its turn.
+   */
+  tooLarge(key: string, runId: string, message: string): void;
+  /**
+   * Why the pivot stays the rows this answer holds, or null while it reads
+   * on: it is too large, or the reading that retried a loss lost records in
+   * its turn, none between the two having drawn. Data that changed twice
+   * and a key the database does not find again look the same from here.
+   */
+  bounded(key: string, runId: string): Bounded | null;
   /** The view as the grid on top draws it now, or as the last one left it; null before either. */
   current(): LeftView | null;
   /**
@@ -92,7 +118,8 @@ export function orderKey(sorted: readonly ColumnSort[]): string {
 export function keptView(): KeptView {
   let left: LeftView | null = null;
   let count = 0;
-  let mismatch: { key: string; runId: string; repeated: boolean } | undefined;
+  let loss: { key: string; runId: string; repeated: boolean } | undefined;
+  let refused: { key: string; runId: string; message: string } | undefined;
   const drawers: ViewDrawer[] = [];
   const listeners = new Set<() => void>();
   const changed = () => {
@@ -100,16 +127,29 @@ export function keptView(): KeptView {
     for (const listener of [...listeners]) listener();
   };
   const current = (): LeftView | null => drawers.at(-1)?.look() ?? left;
+  const bounded = (key: string, runId: string): Bounded | null => {
+    if (refused?.key === key && refused.runId === runId)
+      return { why: "too-large", message: refused.message };
+    const lost = loss?.key === key && loss.runId === runId && loss.repeated;
+    return lost ? { why: "headings" } : null;
+  };
   return {
     current,
-    mismatch(key, runId) {
-      if (mismatch?.key === key && mismatch.runId === runId) return;
-      mismatch = { key, runId, repeated: mismatch?.key === key };
+    lost(key, runId) {
+      const again = loss?.key === key;
+      if (again && loss?.runId === runId) return;
+      loss = { key, runId, repeated: again };
       changed();
     },
-    bounded(key, runId) {
-      return mismatch?.key === key && mismatch.runId === runId && mismatch.repeated;
+    drew(key, runId) {
+      if (loss?.key === key && loss.runId !== runId) loss = undefined;
     },
+    tooLarge(key, runId, message) {
+      if (bounded(key, runId)?.why === "too-large") return;
+      refused = { key, runId, message };
+      changed();
+    },
+    bounded,
     downloadSort() {
       const top = drawers.at(-1);
       if (top === undefined) return undefined;

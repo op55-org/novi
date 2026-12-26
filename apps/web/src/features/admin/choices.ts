@@ -24,15 +24,19 @@ export function choicesFor(
   return (list, search, signal) => {
     if (!canListChoices(spec, list, value, secrets)) return null;
     // An empty replacement is an edit in progress, even for an optional password.
-    // Omitting it from the request would ask with the saved one.
+    // Omitting it from the request would ask with the saved one, which the server may not
+    // be able to read.
     if (
-      formControls(spec).some(
-        (control) =>
+      formControls(spec).some((control) => {
+        const saved = secrets?.[control.key];
+        const current = value[control.key];
+        return (
           control.kind === "secret" &&
-          secrets?.[control.key]?.set &&
-          value[control.key] === "" &&
-          isVisible(control, value),
-      )
+          saved?.set &&
+          (current === "" || (saved.lost && current === undefined)) &&
+          isVisible(control, value)
+        );
+      })
     )
       return null;
     return call(

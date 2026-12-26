@@ -19,10 +19,12 @@ import {
   outputColumns,
   partAt,
   pathWithin,
+  rangeWords,
   rawRole,
   relativeText,
   resolve,
   resolveTableExpression,
+  timeRangeText,
 } from "../src/index.ts";
 import { metadata, orders, ordersQuery } from "./fixtures.ts";
 
@@ -76,6 +78,114 @@ describe("words", () => {
     expect(formatTimeText("2026-04-01", "quarter")).toBe("Q2 2026");
     expect(formatTimeText("2026-03-02", "week")).toBe("the week of March 2, 2026");
     expect(formatTimeText("soon")).toBe("soon");
+  });
+
+  it("writes an instant as the zone's clock reads it, and a day or a reading as it is", () => {
+    const newYork = (text: string, unit?: TimeUnit) =>
+      formatTimeText(text, unit, "America/New_York");
+    expect(newYork("2026-03-05T14:30:00Z")).toBe("March 5, 2026 at 09:30");
+    // An offset names an instant too, on whichever day the zone has then.
+    expect(newYork("2026-03-05T01:30:05.250+01:00")).toBe("March 4, 2026 at 19:30:05.250");
+    expect(newYork("2026-03-05T14:30")).toBe("March 5, 2026 at 14:30");
+    expect(newYork("2026-03-05")).toBe("March 5, 2026");
+    // São Paulo's clock went from 23:59 to 01:00 as November 4, 2018 began: it is a day all the same.
+    expect(formatTimeText("2018-11-04", undefined, "America/Sao_Paulo")).toBe("November 4, 2018");
+    // A bucket starts where its period does on the zone's clock, east of UTC the day before in UTC.
+    expect(formatTimeText("2026-02-28T23:00:00.000Z", "month", "Europe/Zagreb")).toBe("March 2026");
+    expect(newYork("2026-04-01T04:00:00.000Z", "quarter")).toBe("Q2 2026");
+    expect(newYork("2026-03-02T05:00:00.000Z", "week")).toBe("the week of March 2, 2026");
+    expect(newYork("2026-03-05T14:00:00.000Z", "hour")).toBe("March 5, 2026 at 09:00");
+  });
+
+  it("writes an instant with its offset where the clock shows its reading twice", () => {
+    const newYork = (text: string, unit?: TimeUnit) =>
+      formatTimeText(text, unit, "America/New_York");
+    // New York's clock goes from 01:59 back to 01:00 at 06:00 UTC.
+    expect(newYork("2026-11-01T05:30:00Z")).toBe("November 1, 2026 at 01:30 (UTC−4)");
+    expect(newYork("2026-11-01T06:30:00Z")).toBe("November 1, 2026 at 01:30 (UTC−5)");
+    expect(newYork("2026-11-01T06:59:59.999Z")).toBe("November 1, 2026 at 01:59:59.999 (UTC−5)");
+    // The readings on either side come once.
+    expect(newYork("2026-11-01T04:59:59Z")).toBe("November 1, 2026 at 00:59:59");
+    expect(newYork("2026-11-01T07:00:00Z")).toBe("November 1, 2026 at 02:00");
+    // A reading without an offset is the first of the two.
+    expect(newYork("2026-11-01T01:30")).toBe("November 1, 2026 at 01:30 (UTC−4)");
+    // The hour is one bucket holding both; a minute is one of them.
+    expect(newYork("2026-11-01T05:00:00Z", "hour")).toBe("November 1, 2026 at 01:00");
+    expect(newYork("2026-11-01T06:30:00Z", "minute")).toBe("November 1, 2026 at 01:30 (UTC−5)");
+    const at = (text: string, zone: string) => formatTimeText(text, undefined, zone);
+    expect(at("2026-10-25T01:30:00Z", "Europe/London")).toBe("October 25, 2026 at 01:30 (UTC+0)");
+    // Lord Howe's clock goes back half an hour.
+    expect(at("2026-04-04T14:45:00Z", "Australia/Lord_Howe")).toBe(
+      "April 5, 2026 at 01:45 (UTC+11)",
+    );
+    expect(at("2026-04-04T15:15:00Z", "Australia/Lord_Howe")).toBe(
+      "April 5, 2026 at 01:45 (UTC+10:30)",
+    );
+  });
+
+  it("writes both ends of a range with their offsets where either's reading comes twice", () => {
+    const range = (from: string | undefined, to: string | undefined) =>
+      timeRangeText(from, to, "America/New_York");
+    expect(range("2026-11-01T05:30Z", "2026-11-01T06:30Z")).toBe(
+      "is from November 1, 2026 at 01:30 (UTC−4) up to November 1, 2026 at 01:30 (UTC−5)",
+    );
+    expect(range("2026-11-01T05:55Z", "2026-11-01T06:05Z")).toBe(
+      "is from November 1, 2026 at 01:55 (UTC−4) up to November 1, 2026 at 01:05 (UTC−5)",
+    );
+    // Two hours apart, which 00:30 and 01:30 alone do not say.
+    expect(range("2026-11-01T04:30Z", "2026-11-01T06:30Z")).toBe(
+      "is from November 1, 2026 at 00:30 (UTC−4) up to November 1, 2026 at 01:30 (UTC−5)",
+    );
+    expect(range("2026-11-01T06:30Z", undefined)).toBe(
+      "is on or after November 1, 2026 at 01:30 (UTC−5)",
+    );
+    expect(range(undefined, "2026-11-01T05:30Z")).toBe(
+      "is before November 1, 2026 at 01:30 (UTC−4)",
+    );
+    // Neither end is in the hour, or the range is the day that holds it.
+    expect(range("2026-11-01T04:30Z", "2026-11-01T07:30Z")).toBe(
+      "is from November 1, 2026 at 00:30 up to November 1, 2026 at 02:30",
+    );
+    expect(range("2026-11-01T04:00Z", "2026-11-02T05:00Z")).toBe("is on November 1, 2026");
+    // A dashboard filter's words for the same range.
+    expect(rangeWords("2026-11-01T05:55Z", "2026-11-01T06:05Z", "America/New_York")).toMatch(
+      /^Nov 1, 2026, 1:55\sAM \(UTC−4\) – Nov 1, 2026, 1:05\sAM \(UTC−5\)$/,
+    );
+  });
+
+  it("decides a filter's offsets for its two ends together, before either is a day", () => {
+    const words = (from: string, to: string, zone: string) =>
+      rangeWords(from, to, zone).replace(/\s(?=[AP]M)/g, " ");
+    const newYork = "America/New_York";
+    // An hour and five minutes apart, which 1:55 and 2:00 alone do not say.
+    expect(words("2026-11-01T05:55Z", "2026-11-01T07:00Z", newYork)).toBe(
+      "Nov 1, 2026, 1:55 AM (UTC−4) – Nov 1, 2026, 2:00 AM (UTC−5)",
+    );
+    // An end at midnight keeps its time where the other needs its offset, at either end.
+    expect(words("2026-11-01T04:00Z", "2026-11-01T06:05Z", newYork)).toBe(
+      "Nov 1, 2026, 12:00 AM (UTC−4) – Nov 1, 2026, 1:05 AM (UTC−5)",
+    );
+    expect(words("2026-11-01T05:30Z", "2026-11-02T05:00Z", newYork)).toBe(
+      "Nov 1, 2026, 1:30 AM (UTC−4) – Nov 2, 2026, 12:00 AM (UTC−5)",
+    );
+    // Havana's clock goes from 00:59 back to 00:00: its day has two midnights, an hour apart.
+    expect(words("2026-11-01T04:00Z", "2026-11-01T05:00Z", "America/Havana")).toBe(
+      "Nov 1, 2026, 12:00 AM (UTC−4) – Nov 1, 2026, 12:00 AM (UTC−5)",
+    );
+    expect(timeRangeText("2026-11-01T04:00Z", "2026-11-01T05:00Z", "America/Havana")).toBe(
+      "is from November 1, 2026 at 00:00 (UTC−4) up to November 1, 2026 at 00:00 (UTC−5)",
+    );
+    // Whole days are said as days, the day with two midnights too; a day a person chose stays one.
+    expect(words("2026-11-01T04:00Z", "2026-11-02T05:00Z", "America/Havana")).toBe(
+      "Nov 1, 2026 – Nov 1, 2026",
+    );
+    expect(words("2026-10-31", "2026-11-01T05:30Z", newYork)).toBe(
+      "Oct 31, 2026 – Nov 1, 2026, 1:30 AM (UTC−4)",
+    );
+    // Neither reading comes twice: a midnight is its day.
+    expect(words("2026-11-01T04:00Z", "2026-11-01T08:00Z", newYork)).toBe(
+      "Nov 1, 2026 – Nov 1, 2026, 3:00 AM",
+    );
   });
 
   it("says what a relative period covers, for every unit, in words that cannot be misread", () => {

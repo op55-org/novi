@@ -5,8 +5,10 @@ import {
   type ErrorCode,
   isNoviError,
   type Json,
+  listedIssues,
   NoviError,
   type ToolRefusal,
+  textProblems,
 } from "@novi/core";
 import { z } from "zod";
 import { type AccessChecker, accessFor } from "../access/checker.ts";
@@ -305,6 +307,13 @@ function asSent(value: unknown): { text: string; bytes: number } {
 }
 
 const kilobytes = (bytes: number) => `${Math.ceil(bytes / 1024)} KB`;
+/** The refusal of a tool's input: what is wrong, by path. */
+const invalidInput = (
+  problems: readonly { path: readonly PropertyKey[]; message: string }[],
+): NoviError =>
+  refuse("invalid-request", "The input is not valid. data.problems says where.", {
+    issues: listedIssues(problems, { whole: "(input)" }),
+  });
 
 /** What a call needs besides the tool's name and input. */
 export interface CallOptions {
@@ -317,7 +326,8 @@ export interface CallOptions {
 /**
  * Calls one tool for an agent: the call is counted against the budgets; the
  * tool must be one the invocation may call where results may hold what the
- * settings say; its input is parsed; the handler runs with a checker and an
+ * settings say; its input is parsed, once its text is known to be text
+ * Novi's database can hold; the handler runs with a checker and an
  * allowance of rows for the call; its output is checked against its schema.
  * An answer past what one call may answer with is refused, and a refusal
  * past it is told in fewer words. What the call used, and the bytes it is
@@ -383,15 +393,11 @@ export async function callTool(
           `There is no tool named “${name.slice(0, 64)}” for this token. List the tools to see those it may call.`,
         );
       }
+      // Before the schema, as the router reads a request: no tool says of itself what text can be saved.
+      const unstorable = textProblems(input, tool.input);
+      if (unstorable.length > 0) throw invalidInput(unstorable);
       const parsed: z.ZodSafeParseResult<unknown> = tool.input.safeParse(input);
-      if (!parsed.success) {
-        throw refuse("invalid-request", "The input is not valid. data.problems says where.", {
-          issues: parsed.error.issues.slice(0, 20).map((issue) => ({
-            path: issue.path.map(String).join(".") || "(input)",
-            message: issue.message,
-          })),
-        });
-      }
+      if (!parsed.success) throw invalidInput(parsed.error.issues);
       // What names and structure alone leave out is decided here for every tool, not by any.
       const shownOf = (output: unknown) =>
         results === "metadata" ? withheldNote(withhold(tool.output, output)) : output;

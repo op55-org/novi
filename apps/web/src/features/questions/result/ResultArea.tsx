@@ -12,6 +12,7 @@ import {
   type Drill,
   drills,
   type EditResult,
+  onlyPeriod,
   removePart,
   resultSort,
   sentence,
@@ -35,7 +36,9 @@ import {
 } from "../../../ui/index.ts";
 import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
 import {
+  DownloadNotices,
   type DownloadSort,
+  type Downloads,
   downloadSortOf,
   formatDuration,
   queryTarget,
@@ -59,6 +62,16 @@ import {
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
 import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
+
+/** What the library needs of the answer clicked: the zone its times were cut in, and its columns. */
+const drillOptions = (result: ResultSet | null, { functions }: QuestionMetadata) => ({
+  functions,
+  timeZone: result?.timeZone,
+  answer: result?.columns,
+});
+
+/** The place the page's downloads are started from, and what is said of them shows. */
+export const ANSWER = "answer";
 
 export interface ResultAreaProps {
   snapshot: RunSnapshot;
@@ -100,6 +113,8 @@ export interface ResultAreaProps {
    * when the question cannot run.
    */
   onDownload?: ((format: DownloadFormat, sort?: DownloadSort) => void) | undefined;
+  /** The page's downloads: what is said of the answer's (`ANSWER`) shows under it. */
+  downloads: Downloads;
   /** Shown instead of the answer: why the question cannot run yet. */
   notice?: ReactNode;
 }
@@ -128,6 +143,7 @@ export function ResultArea({
   onEdit,
   onDrill,
   onDownload,
+  downloads,
   notice,
   tableFirst = false,
 }: ResultAreaProps) {
@@ -170,17 +186,14 @@ export function ResultArea({
   const current = answersRequest(snapshot, request);
   if (menu && !current) setMenu(null);
   const answered = snapshot.answers?.query;
-  const latestAnswer = useRef({ query: answered, timeZone: result?.timeZone });
-  latestAnswer.current = { query: answered, timeZone: result?.timeZone };
+  const latestAnswer = useRef({ query: answered, result });
+  latestAnswer.current = { query: answered, result };
   const onClick = useCallback((event: VisualizationClickEvent) => {
     const { metadata: known, onDrill: drill } = latest.current;
-    const { query: asked, timeZone: zone } = latestAnswer.current;
+    const { query: asked, result: given } = latestAnswer.current;
     if (!drill || !known || asked?.type !== "structured") return;
-    // A bucket is filtered as the zone the answer was cut in reads it.
-    const found = drills(asked, event.values, known.provider, {
-      functions: known.functions,
-      timeZone: zone,
-    });
+    // A bucket is filtered as the zone the answer was cut in reads it, by the unit it was cut in.
+    const found = drills(asked, event.values, known.provider, drillOptions(given, known));
     const returnTo = menuReturn(event.cause);
     const opened: MenuState = { drills: found, anchor: event.anchor, returnTo };
     setMenu(opened);
@@ -192,14 +205,14 @@ export function ResultArea({
   // A target the question offers no drill for takes no click (`canDrill`, asked of a kind of target).
   const takesClick = useCallback((values: readonly ClickedValue[]) => {
     const { metadata: known } = latest.current;
-    const { query: asked } = latestAnswer.current;
+    const { query: asked, result: given } = latestAnswer.current;
     return (
       asked !== undefined &&
       known !== undefined &&
       canDrill(asked, {
         clicked: values,
         metadata: known.provider,
-        options: { functions: known.functions },
+        options: drillOptions(given, known),
       })
     );
   }, []);
@@ -281,9 +294,35 @@ export function ResultArea({
       : { sorted };
   }, [sorted, truncated, canSort, current, reads]);
 
+  // A table's recent period alone (the one a large table opens on, or the person's own) left the
+  // rows out: the state names it, and offers every date.
+  const period = useMemo(
+    () =>
+      drawn.type === "structured" && metadata ? onlyPeriod(drawn, metadata.provider) : undefined,
+    [drawn, metadata],
+  );
+  const allDates = useMemo(
+    () =>
+      period && current && onEdit && metadata ? (
+        <Button
+          onClick={() =>
+            onEdit((edited) =>
+              removePart(edited, period.ref, {
+                metadata: metadata.provider,
+                functions: metadata.functions,
+              }),
+            )
+          }
+        >
+          {t("Show all dates")}
+        </Button>
+      ) : undefined,
+    [period, current, onEdit, metadata],
+  );
   // "No rows match", with the filters that left every row out; nothing more when there are none.
   const emptyDescription = useMemo(
     () =>
+      period === undefined &&
       query.type === "structured" &&
       metadata &&
       sentence(query, metadata.provider, { functions: metadata.functions }).some(
@@ -296,7 +335,7 @@ export function ResultArea({
           timeZone={result?.timeZone}
         />
       ) : undefined,
-    [query, metadata, onEdit, result?.timeZone],
+    [period, query, metadata, onEdit, result?.timeZone],
   );
 
   const run = snapshot.run;
@@ -358,7 +397,9 @@ export function ResultArea({
             : undefined
         }
         onReading={setReading}
+        emptyTitle={period ? t("No rows from {period}", { period: period.text }) : undefined}
         emptyDescription={emptyDescription}
+        emptyAction={allDates}
         onPicture={setPicture}
       />
     );
@@ -473,6 +514,7 @@ export function ResultArea({
           </aside>
         ) : null}
       </div>
+      <DownloadNotices downloads={downloads} place={ANSWER} />
       {result && !notice && run?.status !== "failed" ? (
         current ? (
           reading ? null : (
@@ -547,7 +589,9 @@ function EmptyFilters({
                   type="button"
                   aria-label={t("Remove the filter {filter}", { filter: part.text })}
                   onClick={() =>
-                    onEdit((current) => removePart(current, ref, { metadata: provider, functions }))
+                    onEdit((current) =>
+                      removePart(current, ref, { metadata: provider, functions, timeZone }),
+                    )
                   }
                 >
                   <X aria-hidden />

@@ -38,6 +38,7 @@ export function exampleDriver(): Driver {
   return {
     id: "example",
     displayName: "Example",
+    experimental: false,
     form: serverForm(FORM_OPTIONS),
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
@@ -127,6 +128,7 @@ class ExampleConnection implements Connection {
           foreignKeys: [],
           partitionKey: [],
           sortKey: [],
+          mainTime: null,
         };
         tables.set(key, table);
       }

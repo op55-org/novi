@@ -1,6 +1,7 @@
 import {
   type ActivityEvent,
   ADMIN_GROUP_ID,
+  type AgentSettings,
   type AttributeValue,
   activityRoutes,
   type CollectionNode,
@@ -9,6 +10,7 @@ import {
   compareSortKeys,
   type DataGrant,
   type DatasourceSummary,
+  DEFAULT_AGENT_SETTINGS,
   DEFAULT_INSTANCE_SETTINGS,
   EVERYONE_GROUP_ID,
   explainTableAccess,
@@ -22,6 +24,8 @@ import {
   ROOT_COLLECTION_ID,
   resolveContentLevel,
   resolveSourceAccess,
+  type SettingsAdministered,
+  settingsForEveryone,
   settingsRoutes,
   type TableMetadata,
   tileAddressIssues,
@@ -29,12 +33,10 @@ import {
 } from "@novi/core";
 import { uncomputable } from "@novi/query";
 import { vi } from "vitest";
+import { LIMITS } from "../../files.ts";
 import { tableFieldsAnswer, tableListAnswer } from "../../tables.ts";
 import { listScope, partOf, readRequest } from "../../wire.ts";
 import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx";
-
-/** The server's limits, as its settings say them. */
-const LIMITS = { downloadRows: 1_000_000, combineValues: 100_000 };
 
 /**
  * Novi's people, groups, permissions, and settings in memory, answering as
@@ -80,11 +82,15 @@ export interface Person {
   lastWayIn?: boolean;
 }
 
+/** Whose personal collection is whose: each person's has an id of its own. */
+export const personalCollectionOf = (personId: string) => personId.replace("-8000-", "-9000-");
+
 interface Group {
   id: string;
   name: string;
   kind: "everyone" | "administrators" | "custom";
-  /** Raised by every change of its name, as the server does. */
+  description?: string | null;
+  /** Raised by every change of its name or description, as the server does. */
   revision: number;
 }
 
@@ -126,8 +132,17 @@ export class FakePeopleNovi {
   ];
   settings: InstanceSettings = { ...DEFAULT_INSTANCE_SETTINGS };
   settingsRevision = 0;
+  /** The release the server says it is. */
+  release = "9.8.7";
+  /** What agents may do, with the revision a change of it must name. */
+  agents: { revision: number; settings: AgentSettings } = {
+    revision: 0,
+    settings: { ...DEFAULT_AGENT_SETTINGS },
+  };
   /** One-time links made so far. */
   links = 0;
+  /** Whether the server lets the administrator open other people's personal collections. */
+  opensPersonal = true;
   /** Whether single sign-on is required: no invitations and no one-time links. */
   ssoRequired = false;
   /** What was done, newest first, as the audit log gives it. */
@@ -201,6 +216,7 @@ export class FakePeopleNovi {
       engine: "sqlite",
       engineName: "SQLite",
       engineAvailable: true,
+      timeZone: null,
       access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
       sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null, progress: null },
       capabilities: null,
@@ -370,7 +386,7 @@ export class FakePeopleNovi {
         name: this.groups.get(groupId)?.name ?? "?",
         origins: this.originsOf(groupId, person.id),
       })),
-      personalCollectionId: "01a24000-0000-7000-8000-00000000c001",
+      personalCollectionId: personalCollectionOf(person.id),
       createdAt: LAST_WEEK,
       lastSignInAt: person.lastSignInAt,
       canDeactivate: !lastAdmin,
@@ -412,7 +428,7 @@ export class FakePeopleNovi {
     return {
       id: group.id,
       name: group.name,
-      description: null,
+      description: group.description ?? null,
       kind: group.kind,
       memberCount,
       canEdit: group.kind === "custom",
@@ -467,7 +483,7 @@ export class FakePeopleNovi {
         email: person.email,
         name: person.name,
         attributes: {},
-        personalCollectionId: "01a24000-0000-7000-8000-00000000c001",
+        personalCollectionId: personalCollectionOf(person.id),
         lastSignInAt: null,
       },
       groups: [...this.groupIdsOf(ME_ID)].map((id) => ({
@@ -753,9 +769,14 @@ export class FakePeopleNovi {
             `Someone changed ${found.name} while you were editing. Reload it and make your changes again.`,
           );
         }
-        if (found.kind !== "custom")
+        if (found.kind !== "custom" && body.name !== undefined)
           return refuse(403, "forbidden", "Built-in groups keep their names.");
-        found.name = String(body.name ?? found.name);
+        const name = String(body.name ?? found.name);
+        const taken = this.nameTaken(name, found);
+        if (taken) return taken;
+        found.name = name;
+        if (body.description !== undefined)
+          found.description = (body.description as string | null) || null;
         found.revision++;
         return ok(this.groupDetail(found));
       }
@@ -802,6 +823,28 @@ export class FakePeopleNovi {
       return ok({
         collections: tops.map((node) => this.withChildren(node)),
         canAddShared: this.collections.some((node) => node.canEdit && !node.personalOwnerId),
+      });
+    }
+    const personal = /^\/api\/v1\/collections\/([^/]+)(\/items)?$/.exec(path);
+    if (method === "GET" && personal?.[1]) {
+      const owner = [...this.people.values()].find(
+        (person) => personalCollectionOf(person.id) === personal[1],
+      );
+      // One a person may not see answers as one that does not exist.
+      if (!owner || (owner.id !== ME_ID && !this.opensPersonal))
+        return refuse(404, "not-found", "There is no such collection.");
+      if (personal[2]) return ok({ items: [], nextCursor: null });
+      return ok({
+        id: personal[1],
+        name: `${owner.name}'s personal collection`,
+        description: null,
+        parentId: null,
+        personalOwnerId: owner.id,
+        path: [],
+        archived: false,
+        revision: 1,
+        actions: { rename: false, edit: true, move: false, trash: false, restore: false },
+        audience: { kind: "personal" },
       });
     }
     const children = /^\/api\/v1\/collections\/([^/]+)\/children$/.exec(path);
@@ -884,7 +927,17 @@ export class FakePeopleNovi {
       }
     }
     if (route === "GET /api/v1/settings") {
-      return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
+      return ok(settingsForEveryone(this.administered()));
+    }
+    // As the server does: every one of them is an administrator's to read.
+    if (route === "GET /api/v1/settings/all") {
+      return this.isAdmin(ME_ID)
+        ? ok(this.administered())
+        : refuse(403, "forbidden", "Only administrators can do this.");
+    }
+    if (route === "GET /api/v1/settings/release") {
+      if (!this.isAdmin(ME_ID)) return refuse(403, "forbidden", "Only administrators can do this.");
+      return ok({ release: this.release });
     }
     if (route === "PATCH /api/v1/settings") {
       // As the server does: what the contract refuses is refused before the revision is read.
@@ -912,9 +965,25 @@ export class FakePeopleNovi {
         );
       }
       this.changeSettings(changes as Partial<InstanceSettings>);
-      return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
+      return ok(this.administered());
+    }
+    if (route === "GET /api/v1/agents/settings") return ok(this.agents);
+    if (route === "GET /api/v1/agents/tokens") return ok({ tokens: [], nextCursor: null });
+    if (route === "PUT /api/v1/agents/settings") {
+      if (body.revision !== this.agents.revision) {
+        return refuse(409, "conflict", "Someone changed the settings while you were editing.");
+      }
+      this.agents = {
+        revision: this.agents.revision + 1,
+        settings: body.settings as AgentSettings,
+      };
+      return ok(this.agents);
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
+  }
+
+  private administered(): SettingsAdministered {
+    return { ...this.settings, revision: this.settingsRevision, limits: LIMITS };
   }
 
   private conflict(): Answer {
@@ -1049,12 +1118,19 @@ export class FakePeopleNovi {
 
   private makeGroup(body: Record<string, unknown>): Answer {
     const name = String(body.name);
-    if (
-      [...this.groups.values()].some((group) => group.name.toLowerCase() === name.toLowerCase())
-    ) {
-      return refuse(409, "conflict", `A group named "${name}" already exists.`);
-    }
-    return ok(this.groupDetail(this.group(name)));
+    const taken = this.nameTaken(name);
+    if (taken) return taken;
+    const made = this.group(name);
+    made.description = (body.description as string | null | undefined) || null;
+    return ok(this.groupDetail(made));
+  }
+
+  /** Refuses a name another group has, ignoring case. */
+  private nameTaken(name: string, but?: Group): Answer | null {
+    const has = [...this.groups.values()].some(
+      (group) => group !== but && group.name.toLowerCase() === name.toLowerCase(),
+    );
+    return has ? refuse(409, "conflict", `A group named "${name}" already exists.`) : null;
   }
 
   private members(group: Group): Answer {

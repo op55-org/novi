@@ -2,6 +2,10 @@
   "name": "ours",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "start": "node main.ts"
+  },
   "dependencies": {
     "@novi/connectors": "link:../Novi/packages/connectors",
     "@novi/core": "link:../Novi/packages/core",

@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import {
   ChartColumnBig,
   ChevronDown,
@@ -20,7 +19,6 @@ import { useShell } from "./context.ts";
  * collection.
  */
 export function NewMenu() {
-  const navigate = useNavigate();
   const me = useMe();
   const shell = useShell();
   const sql = useCanWriteSql();
@@ -51,7 +49,7 @@ export function NewMenu() {
         {
           label: t("Question"),
           icon: <ChartColumnBig aria-hidden />,
-          onSelect: () => void navigate({ to: "/question/new", search: {} }),
+          onSelect: () => shell.newQuestion(),
         },
         ...(me.can.uploadFiles
           ? [
@@ -67,7 +65,7 @@ export function NewMenu() {
               {
                 label: t("SQL query"),
                 icon: <SquareCode aria-hidden />,
-                onSelect: () => void navigate({ to: "/question/new", search: { mode: "sql" } }),
+                onSelect: () => shell.newQuestion({ mode: "sql" }),
               } satisfies MenuEntry,
             ]
           : []),

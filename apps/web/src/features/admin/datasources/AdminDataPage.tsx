@@ -1,6 +1,6 @@
 import "./datasources.css";
 import type { ReactNode } from "react";
-import { useMe } from "../../../api/index.ts";
+import { type ReadAgain, useMe } from "../../../api/index.ts";
 import { adminAreas } from "../../../app/shell/AdminSidebar.tsx";
 import { Page } from "../../../app/shell/Page.tsx";
 import { t } from "../../../i18n/index.ts";
@@ -11,6 +11,8 @@ export interface AdminDataPageProps {
   /** The path after "Admin": links, then this page's name. */
   crumbs: ReactNode[];
   width?: "measure" | "full";
+  /** What the page shows could not be read again (`keptRead`). */
+  unread?: ReadAgain | undefined;
   children: ReactNode;
 }
 
@@ -28,7 +30,7 @@ export function adminCrumb(): ReactNode {
  * model. Someone the server does not let administer data sources is told
  * so, and who can help, instead of the page.
  */
-export function AdminDataPage({ title, crumbs, width, children }: AdminDataPageProps) {
+export function AdminDataPage({ title, crumbs, width, unread, children }: AdminDataPageProps) {
   const me = useMe();
   const allowed = adminAreas(me).some((area) => area.to === "/admin/datasources" && area.shown);
   const path = [adminCrumb(), ...crumbs];
@@ -40,7 +42,7 @@ export function AdminDataPage({ title, crumbs, width, children }: AdminDataPageP
     );
   }
   return (
-    <Page title={title} crumbs={path} width={width}>
+    <Page title={title} crumbs={path} width={width} unread={unread}>
       {children}
     </Page>
   );

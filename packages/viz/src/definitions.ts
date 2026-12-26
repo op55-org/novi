@@ -2,14 +2,19 @@ import type { VisualizationDefinition } from "./contracts.ts";
 import { area } from "./visualizations/area/definition.ts";
 import { bar } from "./visualizations/bar/definition.ts";
 import { boxplot } from "./visualizations/boxplot/definition.ts";
+import { calendar } from "./visualizations/calendar/definition.ts";
 import { candlestick } from "./visualizations/candlestick/definition.ts";
+import { change } from "./visualizations/change/definition.ts";
 import { combo } from "./visualizations/combo/definition.ts";
+import { countries } from "./visualizations/countries/definition.ts";
+import { density } from "./visualizations/density/definition.ts";
 import { funnel } from "./visualizations/funnel/definition.ts";
 import { gauge } from "./visualizations/gauge/definition.ts";
 import { heatmap } from "./visualizations/heatmap/definition.ts";
 import { histogram } from "./visualizations/histogram/definition.ts";
 import { line } from "./visualizations/line/definition.ts";
 import { map } from "./visualizations/map/definition.ts";
+import { network } from "./visualizations/network/definition.ts";
 import { number } from "./visualizations/number/definition.ts";
 import { pie } from "./visualizations/pie/definition.ts";
 import { pivot } from "./visualizations/pivot/definition.ts";
@@ -20,8 +25,11 @@ import { sankey } from "./visualizations/sankey/definition.ts";
 import { scatter } from "./visualizations/scatter/definition.ts";
 import { sunburst } from "./visualizations/sunburst/definition.ts";
 import { table } from "./visualizations/table/definition.ts";
+import { timeline } from "./visualizations/timeline/definition.ts";
+import { tree } from "./visualizations/tree/definition.ts";
 import { treemap } from "./visualizations/treemap/definition.ts";
 import { trend } from "./visualizations/trend/definition.ts";
+import { violin } from "./visualizations/violin/definition.ts";
 import { waterfall } from "./visualizations/waterfall/definition.ts";
 
 /**
@@ -44,6 +52,9 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   row,
   combo,
   waterfall,
+  calendar,
+  timeline,
+  change,
   pie,
   funnel,
   treemap,
@@ -53,9 +64,14 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   boxplot,
   heatmap,
   sankey,
+  violin,
+  density,
+  network,
+  tree,
   radar,
   candlestick,
   map,
+  countries,
 ];
 
 /** The ids of the built-in visualizations. */

@@ -2,6 +2,7 @@ import {
   binEnd,
   binRange,
   bucketEnd,
+  type ClickedGrouping,
   type ClickedValue,
   type ResultColumn,
   type ResultSet,
@@ -19,13 +20,18 @@ import {
   type TileDrawing,
   toHercegTable,
 } from "../src/index.ts";
-import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
+import { originalRow } from "../src/issues.ts";
+import { FALSE_LABEL, MARK, TRUE_LABEL } from "../src/table.ts";
 import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
+import { isBranching } from "./branches.ts";
+import { dayOf } from "./days.ts";
 import type { Rect } from "./drawn.ts";
+import { isEdged } from "./edges.ts";
+import { compareNumbers, rowDigits, sourceResult } from "./numbers.ts";
 import type { ItemList } from "./omissions.ts";
 import type { DataMark } from "./placed.ts";
 import { seriesField, valueFields } from "./placed.ts";
-import { channelFields, NONE, resultKey, tableKey } from "./prepared.ts";
+import { channelFields, NONE, placesOf, resultKey, tableKey } from "./prepared.ts";
 
 /**
  * Clicks, held to the rows they stand for. The suite clicks every item
@@ -41,8 +47,8 @@ import { channelFields, NONE, resultKey, tableKey } from "./prepared.ts";
  * What a click must stand for is the suite's own: the result's rows the
  * item stands for (those holding its values of what places it), each
  * grouping the mark reads that is the same in all of them (a range for a
- * time bucket or a bin, none for the empty group), and where it is one
- * row's, the measure it shows. A row the chart filled in stands for its
+ * time bucket or a bin, none for the empty group), and the number it shows:
+ * one row's value, or the groups it counts (`numberFault`). A row the chart filled in stands for its
  * groupings alone, and an item of rows the result does not hold (a pie's
  * "Other") for nothing. A click that stands for nothing where its rows
  * name values fails, as does one that names other values.
@@ -70,7 +76,11 @@ interface Item {
   row?: number | undefined;
   /** An item of every row sharing its `itemKey` value: no one row's, however many share it. */
   keyed?: boolean | undefined;
-  /** A Sankey node: the flows in and out of it, which no grouping says, so a click names nothing. */
+  /**
+   * A Sankey node, the flows in and out of it; a hexagon, the rows near
+   * its center; or a link of rows both ways that shows no number of the
+   * result's: no grouping says which, so a click names nothing.
+   */
   node?: boolean | undefined;
 }
 
@@ -137,7 +147,7 @@ export function chartClickFaults(
     const index = drawing.options.marks.findIndex(
       (one) => (one as { spec?: { id?: unknown } }).spec?.id === id,
     );
-    const items = itemsOf(mark);
+    const items = itemsOf(mark, result.timeZone);
     if (listed !== undefined && !unlisted.has(id)) {
       const own = listed.items.filter((item) => item.markId === id && item.rowTable === "data");
       // Bins Herceg made: the rows each interval its keys name holds.
@@ -148,6 +158,10 @@ export function chartClickFaults(
       }
       const axis = largestOn.get(axisOf(mark.spec)) ?? 0;
       faults.push(...listedFaults(drawing, mark, index, binned, own, result, plot, cutOff, axis));
+      const nodes = listed.items.filter((item) => item.markId === id && item.rowTable === "nodes");
+      if (mark.spec.type === "graph") {
+        faults.push(...nodeFaults(drawing, mark, index, nodes, result));
+      }
       continue;
     }
     if (items === undefined) continue;
@@ -157,7 +171,7 @@ export function chartClickFaults(
     let first: string | undefined;
     for (const item of spread(items)) {
       const target = targetOf(mark, index, item);
-      const clicked = clickedValues({ target }, { result, drawing });
+      const clicked = clickedValues({ target }, { result: sourceResult(result), drawing });
       const fault = clickFault(mark, item, clicked, result, rowsOf);
       if (fault === "nothing") nothing++;
       else if (fault !== undefined) {
@@ -174,6 +188,119 @@ export function chartClickFaults(
   }
   return faults;
 }
+
+/**
+ * Faults of the things a network draws (`nodes`, as Herceg lists them) and
+ * of the clicks on them: each thing the links drawn join is there once, and
+ * no other but one a row of the result names; and a click on it selects,
+ * of every row of the result, exactly those its number counts, the links
+ * drawn from it and to it (or where it has none, the rows that name it
+ * and nothing it is linked to): said as those of any number of several
+ * rows (`countedFault`). Where links count rows there is no such number,
+ * and it may select nothing only where neither end those rows share, nor
+ * both, would select them alone.
+ */
+function nodeFaults(
+  drawing: ChartDrawing,
+  mark: DataMark,
+  index: number,
+  nodes: readonly DrawnItem[],
+  result: ResultSet,
+): string[] {
+  const { spec, table } = mark;
+  const id = String(spec.id);
+  const [from, to] = mark.info.dimensions;
+  if (from === undefined || to === undefined) return [`${id} says no ends of its links`];
+  const built = drawing.options.marks[index] as unknown as { nodes?: DataMark["table"] };
+  const named = built.nodes;
+  if (named === undefined) return [`${id} hands Herceg no table of its things`];
+  // The rows of the result by their ends, and those of them that are drawn.
+  const ends = Array.from({ length: result.rowCount }, (_, row) =>
+    [from, to].map((field) => typedKey(valueIn(result, field, row))),
+  );
+  const drawnRows = new Set(
+    Array.from({ length: table.length }, (_, row) => originalRow(table, row)),
+  );
+  const isLink = ([a, b]: readonly string[]) => a !== b && a !== NONE_HELD && b !== NONE_HELD;
+  const linked = new Map<string, number[]>();
+  const alone = new Map<string, number[]>();
+  ends.forEach((pair, row) => {
+    if (!drawnRows.has(row)) return;
+    for (const name of new Set(pair)) {
+      if (name === NONE_HELD) continue;
+      const own = isLink(pair) ? linked : alone;
+      own.set(name, [...(own.get(name) ?? []), row]);
+    }
+  });
+  const inTwo = [from, to].map((field) => columnOf(result, field)?.baseType === "boolean");
+  const typed = inTwo[0] !== inTwo[1];
+  const column = String(spec.node);
+  const drawn = nodes.map((node) => {
+    const key = tableKey(named, column, node.rows[0] ?? -1);
+    // Of a text and a yes or no that read alike, the second is under a key of Novi's own.
+    const own = String(named.value(column, node.rows[0] ?? -1));
+    const yes = typed ? own.startsWith(MARK) && !own.startsWith(MARK + MARK) : inTwo[0] === true;
+    return typedKey(yes ? own.replace(MARK, "") === TRUE_LABEL : key);
+  });
+  const names = new Set(ends.flat());
+  const missing = [...linked.keys(), ...alone.keys()].filter((name) => !drawn.includes(name));
+  const strays = drawn.filter((name) => !names.has(name));
+  const faults: string[] = [];
+  if (missing.length > 0) faults.push(`${id} draws no thing for ${missing.slice(0, 3).join(", ")}`);
+  if (strays.length > 0) {
+    faults.push(`${id} draws ${strays.slice(0, 3).join(", ")}, in no row of the result`);
+  }
+  if (new Set(drawn).size !== drawn.length) faults.push(`${id} draws a thing twice`);
+  let wrong = 0;
+  let first: string | undefined;
+  nodes.forEach((node, at) => {
+    const name = drawn[at] ?? NONE_HELD;
+    const target = {
+      kind: "item",
+      mark: index,
+      markId: id,
+      item: node.key,
+      row: node.row,
+      panel: node.panel,
+      box: node.box,
+      provenance: { groups: [], condition: null, source: undefined },
+      rows: () => ({ table: named, positions: Uint32Array.from(node.rows) }),
+    } as unknown as ItemTarget;
+    const values = clickedValues({ target }, { result: sourceResult(result), drawing });
+    const counted = linked.get(name) ?? alone.get(name) ?? [];
+    const picks = (keep: (row: number) => boolean) =>
+      JSON.stringify(ends.flatMap((_, row) => (keep(row) ? [row] : [])));
+    const want = JSON.stringify(counted);
+    const numbered = mark.info.measures.length > 0 && counted.length > 0;
+    const fault = numbered ? countedFault(mark, values, new Set(counted), result) : undefined;
+    const ok = numbered
+      ? fault === undefined
+      : values.length > 0
+        ? picks((row) => values.every((value) => selects(value, row, result))) === want
+        : counted.length === 0 ||
+          // Nothing is right where no end, nor both, would do.
+          ([[0], [1], [0, 1]] as const).every((parts) => {
+            const [one = 0] = counted;
+            const shared =
+              parts.length > 1 || counted.every((row) => ends[row]?.[parts[0]] === name);
+            const same = (row: number) =>
+              parts.every((part) => ends[row]?.[part] === ends[one]?.[part]);
+            return !shared || picks(same) !== want;
+          });
+    if (!ok) {
+      wrong++;
+      const rows = counted.slice(0, 5).join(", ") || "none";
+      first ??= `${name}, of rows ${rows}: ${written(values)}${fault ? `, ${fault}` : ""}`;
+    }
+  });
+  if (wrong > 0) faults.push(`${wrong} clicks on things of ${id} select other rows (${first})`);
+  return faults;
+}
+
+/** A name with its type, so the text "true" and a yes are two; none for a missing one. */
+const typedKey = (value: unknown): string =>
+  value === null || value === undefined ? NONE_HELD : `${typeof value}:${String(value)}`;
+const NONE_HELD = "none";
 
 /** The value axis a mark draws along. */
 const axisOf = (spec: Spec): string => (typeof spec.axis === "string" ? spec.axis : "left");
@@ -283,7 +410,7 @@ function listedFaults(
       provenance: { groups: item.groups, condition: null, source: undefined },
       rows: () => ({ table: mark.table, positions: Uint32Array.from(drawn.rows) }),
     } as unknown as ItemTarget;
-    const clicked = clickedValues({ target }, { result, drawing });
+    const clicked = clickedValues({ target }, { result: sourceResult(result), drawing });
     const fault = clickFault(mark, { ...item, row: drawn.row }, clicked, result, rowsOf);
     if (fault === "nothing") nothing++;
     else if (fault !== undefined) {
@@ -313,6 +440,7 @@ function binsOf(
   faults: string[],
 ): Item[] | undefined {
   const x = fieldOf(mark.spec, "x");
+  if (mark.spec.type === "hexbin") return hexagonsOf(mark, own, drawing, faults);
   if (mark.spec.type !== "histogram" || x === undefined || !has(mark.table, x)) return undefined;
   const intervals: [number, number][] = [];
   for (const drawn of own) {
@@ -351,6 +479,87 @@ function binsOf(
   if (astray > 0)
     faults.push(`${astray} rows of ${String(mark.spec.id)} are in no bin Herceg lists`);
   return items;
+}
+
+/**
+ * The hexagons Herceg counted rows into, read from what its items' keys
+ * name (the grid's extent and size, and the hexagon's lattice, column, and
+ * row): each holds the rows nearer its center than any other's, measured
+ * in hexagons (Herceg's guide, "Hexagonal bins"), and stands for no value
+ * of either number, so a click on one names nothing. A row nearer another
+ * center than its own, or in no hexagon, is a fault.
+ */
+function hexagonsOf(
+  mark: DataMark,
+  own: readonly DrawnItem[],
+  drawing: ChartDrawing,
+  faults: string[],
+): Item[] | undefined {
+  const x = fieldOf(mark.spec, "x");
+  const y = fieldOf(mark.spec, "y");
+  if (x === undefined || y === undefined) return undefined;
+  const xs = mark.table.numbers(x);
+  const ys = mark.table.numbers(y);
+  const hexagons: { column: number; row: number; positions: number[] }[] = [];
+  let grid: { x: [number, number]; y: [number, number]; across: number; up: number } | undefined;
+  for (const drawn of own) {
+    const parts =
+      drawn.key === null ? [] : (referenceOf("item", drawn.key, drawing.options.marks)?.item ?? []);
+    const [along, upward, across, up, lattice, column, row] = parts as unknown[];
+    if (
+      !Array.isArray(along) ||
+      !Array.isArray(upward) ||
+      ![across, up, lattice, column, row].every((part) => typeof part === "number")
+    ) {
+      return undefined;
+    }
+    grid = {
+      x: along as [number, number],
+      y: upward as [number, number],
+      across: Number(across),
+      up: Number(up),
+    };
+    // The second lattice's centers stand half a column and half a row on.
+    const half = Number(lattice) / 2;
+    hexagons.push({
+      column: Number(column) + half,
+      row: Number(row) + half,
+      positions: [...drawn.rows],
+    });
+  }
+  if (grid === undefined) return [];
+  const { x: alongEnds, y: upEnds, across, up } = grid;
+  const at = (value: number, [low, high]: [number, number], count: number) =>
+    high > low ? ((value - low) / (high - low)) * count : 0;
+  // Two rows of a lattice stand √3 columns apart, so regular hexagons hold what is nearest.
+  const distance = (row: number, centerX: number, centerY: number) => {
+    const dx = at(xs[row] ?? 0, alongEnds, across) - centerX;
+    const dy = at(ys[row] ?? 0, upEnds, up) - centerY;
+    return dx * dx + 3 * dy * dy;
+  };
+  const covered = new Set<number>();
+  let astray = 0;
+  for (const hexagon of hexagons) {
+    for (const row of hexagon.positions) {
+      covered.add(row);
+      const mine = distance(row, hexagon.column, hexagon.row);
+      const cx = at(xs[row] ?? 0, alongEnds, across);
+      const cy = at(ys[row] ?? 0, upEnds, up);
+      const nearest = Math.min(
+        distance(row, Math.round(cx), Math.round(cy)),
+        distance(row, Math.floor(cx) + 0.5, Math.floor(cy) + 0.5),
+      );
+      if (mine > nearest + 1e-9) astray++;
+    }
+  }
+  if (astray > 0) {
+    faults.push(`${astray} rows of ${String(mark.spec.id)} are nearer another hexagon's center`);
+  }
+  const lost = Array.from({ length: mark.table.length }, (_, row) => row).filter(
+    (row) => Number.isFinite(xs[row]) && Number.isFinite(ys[row]) && !covered.has(row),
+  ).length;
+  if (lost > 0) faults.push(`${lost} rows of ${String(mark.spec.id)} are in no hexagon`);
+  return hexagons.map(({ positions }) => ({ fields: [], positions, groups: [], node: true }));
 }
 
 /** Whether a listed item's box lies in a plot, within a pixel. */
@@ -399,7 +608,8 @@ export function gridClickFaults(drawing: GridDrawing, result: ResultSet): string
 /**
  * Faults of the clicks on a grouped table's group rows, every group open:
  * a group's click stands for its groupings' values, which each row below it
- * holds.
+ * holds, and a click on one of its totals for a number of the groups of
+ * those rows.
  */
 function groupClickFaults(drawing: GridDrawing, result: ResultSet): string[] {
   const by = drawing.groupBy ?? [];
@@ -419,9 +629,17 @@ function groupClickFaults(drawing: GridDrawing, result: ResultSet): string[] {
   let wrong = 0;
   let first: string | undefined;
   let group: { level: number; values: readonly ClickedValue[] } | undefined;
+  /** Every group's row, with the rows of the result below it. */
+  const groups: { rowIndex: number; level: number; own: number[] }[] = [];
+  const open: { rowIndex: number; level: number; own: number[] }[] = [];
   for (let rowIndex = 0; rowIndex < model.rowCount; rowIndex++) {
     const shown = model.row(rowIndex);
     if (shown.kind === "group") {
+      const { level } = shown;
+      while ((open.at(-1)?.level ?? -1) >= level) open.pop();
+      const each = { rowIndex, level, own: [] };
+      open.push(each);
+      groups.push(each);
       const click = gridGroupClick(model, { rowIndex, column: "" }, result);
       group = {
         level: shown.level,
@@ -430,14 +648,46 @@ function groupClickFaults(drawing: GridDrawing, result: ResultSet): string[] {
       continue;
     }
     if (shown.kind !== "row" || group === undefined) continue;
-    const own = held(model.rowAt(rowIndex), group.level);
+    const row = model.rowAt(rowIndex);
+    for (const each of open) each.own.push(row);
+    const own = held(row, group.level);
     if (!sameSet(group.values, own)) {
       wrong++;
       first ??= `${written(group.values)} for ${written(own)}`;
     }
   }
+  const dimensions = result.columns.filter((column) => column.role === "dimension");
+  for (const { rowIndex, level, own } of spread(groups)) {
+    for (const measure of result.columns) {
+      const [row = 0] = own;
+      if (measure.kind !== "aggregation" || by.slice(0, level).includes(measure.name)) continue;
+      const click = gridGroupClick(model, { rowIndex, column: measure.name }, result);
+      const clicked = click === undefined ? [] : clickedValues(click, context);
+      const named = held(row, level);
+      const of = own.map((each) =>
+        dimensions.map((column) =>
+          clickedOf(column, valueIn(result, column.name, each), result.timeZone),
+        ),
+      );
+      const value = clickedOf(measure, valueIn(result, measure.name, row), result.timeZone);
+      // One row that the groupings name in full is its value; any other total, of its groups.
+      const full = dimensions.every((column) => by.slice(0, level).includes(column.name));
+      const required: ClickedValue =
+        own.length === 1 && full
+          ? value
+          : {
+              ...(own.length === 1 && "value" in value ? value : { column: measure.name }),
+              of: [...new Map(of.map((one) => [JSON.stringify(one), one])).values()],
+              ...(result.truncated ? {} : { whole: true as const }),
+            };
+      if (!sameSet(clicked, [...named, required])) {
+        wrong++;
+        first ??= `${written(clicked)} for ${written([...named, required])}`;
+      }
+    }
+  }
   return wrong > 0
-    ? [`${wrong} rows are not what the clicks on their groups stand for (${first})`]
+    ? [`${wrong} clicks on groups stand for what their rows are not (${first})`]
     : [];
 }
 
@@ -474,11 +724,28 @@ export function pivotClickFaults(drawing: PivotDrawing, result: ResultSet): stri
         measure: column,
       };
       const clicked = clickedValues(click, { result, drawing });
-      // A cell of one row stands for that row's value too.
-      const required =
+      // A cell of one row stands for that row's value too; one of several says their groups.
+      // Two rows of one group are that group, once.
+      const groups = own.map((each) =>
+        result.columns
+          .filter((one) => one.role === "dimension")
+          .map((one) => clickedOf(one, valueIn(result, one.name, each), result.timeZone)),
+      );
+      const of = [...new Map(groups.map((group) => [JSON.stringify(group), group])).values()];
+      const grouped = result.columns.some((one) => one.kind !== "raw");
+      const required: ClickedValue[] =
         own.length === 1
           ? [...groupings, clickedOf(measure, valueIn(result, column, row), result.timeZone)]
-          : groupings;
+          : grouped || result.truncated
+            ? [
+                ...groupings,
+                {
+                  column,
+                  of: grouped ? of : [],
+                  ...(result.truncated ? {} : { whole: true as const }),
+                },
+              ]
+            : groupings;
       if (!sameSet(clicked, required)) {
         wrong++;
         first ??= `${written(clicked)} for ${written(required)}`;
@@ -500,7 +767,9 @@ export function tileClickFaults(drawing: TileDrawing, result: ResultSet): string
   const shows = (one: ClickedValue) =>
     "value" in one
       ? one.value === value || (one.value === null && !Number.isFinite(value))
-      : Number(one.from) <= value && (value < Number(one.to) || Number(one.from) === value);
+      : "from" in one &&
+        Number(one.from) <= value &&
+        (value < Number(one.to) || Number(one.from) === value);
   return clicked.some(shows)
     ? []
     : [`a click on the tile stands for ${written(clicked)}, not the ${value} it shows`];
@@ -511,7 +780,7 @@ export function tileClickFaults(drawing: TileDrawing, result: ResultSet): string
  * made: undefined for a mark whose items the suite cannot make (a
  * histogram of bins Herceg chooses).
  */
-function itemsOf({ spec, table }: DataMark): Item[] | undefined {
+function itemsOf({ spec, table, info }: DataMark, timeZone: string): Item[] | undefined {
   const own = (field: string | undefined): field is string =>
     field !== undefined && has(table, field);
   const series = seriesField(spec);
@@ -590,20 +859,55 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
         groups: [{ field: x, from: from + bin * step, to: from + (bin + 1) * step }],
       }));
     }
+    case "hexbin":
+      // Which hexagon holds a row, its items' keys say (`hexagonsOf`).
+      return undefined;
     case "pie":
     case "funnel":
       return sized(by([fieldOf(spec, "category")]));
     case "heatmap": {
       const color = fieldOf(spec, "color");
-      return groupedItems(
-        table,
-        [fieldOf(spec, "x"), fieldOf(spec, "y")].filter(own),
-        {},
-        (row) => !own(color) || finite(table, color, row),
-      );
+      // A cell between edges is a row of the table, whose edges are its places.
+      if (isEdged(spec)) {
+        return Array.from({ length: table.length }, (_, row) => ({
+          fields: [],
+          positions: [row],
+          groups: [],
+          row,
+        }));
+      }
+      const drawn = (row: number) => !own(color) || finite(table, color, row);
+      const date = fieldOf(spec, "date");
+      if (own(date)) {
+        // A calendar's cell is a day of the chart's zone, which carries no
+        // groups (the guide, "Interaction"), only its rows.
+        const times = table.numbers(date);
+        const days = new Map<number, number[]>();
+        for (let row = 0; row < table.length; row++) {
+          if (!drawn(row) || !finite(table, date, row)) continue;
+          const day = dayOf(times[row] ?? Number.NaN, timeZone);
+          days.set(day, [...(days.get(day) ?? []), row]);
+        }
+        return [...days.values()].map((positions) => ({
+          fields: [date],
+          positions,
+          groups: [],
+          row: positions.length === 1 ? positions[0] : undefined,
+        }));
+      }
+      return groupedItems(table, [fieldOf(spec, "x"), fieldOf(spec, "y")].filter(own), {}, drawn);
     }
-    case "boxplot": {
-      // A box counts the rows with a value of what it measures.
+    case "geoshape":
+      // A region for each row, one with no number among them, drawn as the ground is.
+      return Array.from({ length: table.length }, (_, row) => ({
+        fields: [fieldOf(spec, "labelField")].filter(own),
+        positions: [row],
+        groups: [],
+        row,
+      }));
+    case "boxplot":
+    case "violin": {
+      // A box, or a violin, counts the rows with a value of what it measures.
       const measured = fieldOf(spec, "y");
       return groupedItems(
         table,
@@ -633,6 +937,32 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
           node: true,
         })),
       ];
+    }
+    case "graph": {
+      // A link: the rows from one thing to another, or without arrows, the
+      // rows either way. The things are clicked apart (`nodeFaults`).
+      const from = fieldOf(spec, "source");
+      const to = fieldOf(spec, "target");
+      if (!own(from) || !own(to)) return [];
+      const links = new Map<string, { positions: number[]; ways: Set<string> }>();
+      for (let row = 0; row < table.length; row++) {
+        const ends = [tableKey(table, from, row), tableKey(table, to, row)];
+        if (ends.includes(NONE) || ends[0] === ends[1]) continue;
+        if (own(value) && !((table.numbers(value)[row] ?? Number.NaN) > 0)) continue;
+        const way = JSON.stringify(ends);
+        const key = spec.directed === true ? way : JSON.stringify([...ends].sort());
+        const link = links.get(key) ?? { positions: [], ways: new Set() };
+        link.positions.push(row);
+        link.ways.add(way);
+        links.set(key, link);
+      }
+      // Of rows both ways no grouping says which, but the groups of a number.
+      return [...links.values()].map(({ positions, ways }) => ({
+        fields: [from, to],
+        positions,
+        groups: [],
+        node: ways.size > 1 && info.measures.length === 0,
+      }));
     }
     case "waterfall": {
       // A step's body for each row the mark is handed, a total's too,
@@ -779,15 +1109,25 @@ function heldRows(
     (field) =>
       !info.members || result.columns.find((column) => column.name === field)?.role === "dimension",
   );
+  // A calendar's sum of a day's rows holds the day, not any row's time, and a
+  // region's the country, not any row's name for it.
+  const placeOf = info.members ? placesOf(spec, result.timeZone) : (_: string, key: string) => key;
   const index = new Map<string, number[]>();
   for (let row = 0; row < result.rowCount; row++) {
-    const key = JSON.stringify(shared.map((field) => resultKey(valueIn(result, field, row))));
+    const key = JSON.stringify(
+      shared.map((field) => placeOf(field, resultKey(valueIn(result, field, row)))),
+    );
     index.set(key, [...(index.get(key) ?? []), row]);
   }
   const rows = (position: number) =>
     info.filled?.[position] === 1
       ? []
-      : (index.get(JSON.stringify(shared.map((field) => tableKey(table, field, position)))) ?? []);
+      : isEdged(spec) || isBranching(spec, info)
+        ? // The rows a cell's edges or a group hold, which `preparedFaults` holds these to.
+          [...(info.members?.[position] ?? [])]
+        : (index.get(
+            JSON.stringify(shared.map((field) => placeOf(field, tableKey(table, field, position)))),
+          ) ?? []);
   // The rows drawn of each value field a mark draws apart, or of all.
   const drawn = new Map<string | undefined, Set<number>>();
   const x = fieldOf(spec, "x");
@@ -828,10 +1168,12 @@ function clickFault(
   held: ReturnType<typeof heldRows>,
 ): string | "nothing" | undefined {
   const { spec, table, info } = mark;
+  // What the click names, and the number it says the groups of.
+  const named = clicked.filter((value) => "value" in value || "from" in value);
   if (item.node === true) {
     return clicked.length === 0
       ? undefined
-      : `a node names ${written(clicked)}, which no grouping of its flows says`;
+      : `it names ${written(clicked)}, which no grouping of its rows says`;
   }
   const filled = item.positions.filter((position) => info.filled?.[position] === 1);
   // A bin the query made: the item's rows are the result's in its range.
@@ -855,12 +1197,37 @@ function clickFault(
   } else {
     for (const position of item.positions) for (const row of held.rows(position)) rows.add(row);
   }
+  // A country its rows write two ways is no one value of its column: a click
+  // names none, and says the rows of both.
+  const region = spec.type === "geoshape" ? fieldOf(spec, "labelField") : undefined;
+  if (region !== undefined) {
+    const written = new Set([...rows].map((row) => resultKey(valueIn(result, region, row))));
+    if (written.size > 1) {
+      return named.length === 0
+        ? numberFault(mark, clicked, rows, result)
+        : "a country written two ways names one of them";
+    }
+  }
   const unheld = item.positions.length - filled.length > 0 && rows.size === 0;
   if (unheld) return clicked.length === 0 ? undefined : `its rows are none of the result's`;
-  // A range is where the rows' values lie, a grouping of them whatever its column.
+  // Rows both ways between two things, and a cell of several rows of a
+  // summary, are of groups no axis or end may tell from others: those of
+  // the number are said, and of a cell that counts rows, which has none,
+  // the bins they share, or nothing where it is of several.
+  const summary = result.columns.some((column) => column.kind === "aggregation");
+  if (rows.size > 1 && (spec.type === "graph" || (isEdged(spec) && summary))) {
+    if (info.measures.length > 0) return countedFault(mark, clicked, rows, result);
+    if (clicked.length === 0 && info.dimensions.some((name) => !isShared(name, rows, result))) {
+      return undefined;
+    }
+  }
+  // A range is where the rows' values lie, a grouping of them whatever its
+  // column, as is the one number a cell stands at along an axis.
   const measured = (value: ClickedValue) =>
-    !("from" in value) && columnOf(result, value.column)?.role === "measure";
-  const groupings = clicked.filter((value) => !measured(value));
+    !("from" in value) &&
+    columnOf(result, value.column)?.role === "measure" &&
+    !(isEdged(spec) && info.dimensions.includes(value.column));
+  const groupings = named.filter((value) => !measured(value));
   if (filled.length > 0 && rows.size === 0) {
     // A row filled in: the groupings it holds, as the result holds them (a
     // period with no rows names its place); a name no row of the result
@@ -885,10 +1252,14 @@ function clickFault(
       ];
     });
     if (clicked.length === 0 && want.length > 0) return "nothing";
-    const strays = clicked.filter((value) => !want.some((one) => same(one, value)));
-    return strays.length > 0 || want.some((one) => !clicked.some((value) => same(one, value)))
-      ? `a row filled in holds ${written(want)}`
-      : undefined;
+    const strays = named.filter((value) => !want.some((one) => same(one, value)));
+    if (strays.length > 0 || want.some((one) => !named.some((value) => same(one, value)))) {
+      return `a row filled in holds ${written(want)}`;
+    }
+    // Its number is of no group of the result's.
+    return clicked.every((value) => !("of" in value) || value.of?.length === 0)
+      ? undefined
+      : "a row filled in says the groups of its number";
   }
   if (
     interval === undefined &&
@@ -929,15 +1300,15 @@ function clickFault(
   // A measure named is its one row's value; one shown alone is named.
   // Rows alike in every field it reads hold one value of each.
   const single = item.positions.length === 1 && (info.members ? rows.size === 1 : rows.size > 0);
-  for (const value of clicked.filter(measured)) {
+  for (const value of named.filter(measured)) {
     if (!single || ![...rows].every((row) => selects(value, row, result))) {
       return `${written([value])} is no one row's value of it`;
     }
   }
   if (single && item.shows === undefined && item.keyed !== true) {
-    const shown = valueFieldsOf(spec).filter(
-      (field) => columnOf(result, field)?.role === "measure",
-    );
+    // A cell between edges shows its row's amount where that is one of a summary.
+    const values = isEdged(spec) && summary ? fieldsOf(spec, "color") : valueFieldsOf(spec);
+    const shown = values.filter((field) => columnOf(result, field)?.role === "measure");
     const [only] = shown;
     if (
       shown.length === 1 &&
@@ -947,25 +1318,122 @@ function clickFault(
       return `it does not name the ${only} it shows`;
     }
   }
-  return undefined;
+  return numberFault(mark, clicked, rows, result);
+}
+
+/** Whether a field holds one value in all of some rows. */
+const isShared = (field: string, rows: ReadonlySet<number>, result: ResultSet): boolean =>
+  new Set([...rows].map((row) => resultKey(valueIn(result, field, row)))).size <= 1;
+
+/**
+ * What is wrong with a click on a number of rows whatever its mark places
+ * them by may not tell from others: it names each of the mark's groupings
+ * they share and nothing they do not all hold, and says the groups the
+ * number counts (`numberFault`).
+ */
+function countedFault(
+  mark: DataMark,
+  clicked: readonly ClickedValue[],
+  rows: ReadonlySet<number>,
+  result: ResultSet,
+): string | undefined {
+  const named = clicked.filter((value) => "value" in value || "from" in value);
+  for (const value of named) {
+    if (![...rows].every((row) => selects(value, row, result))) {
+      return `not every row it is drawn from holds ${written([value])}`;
+    }
+    if (rows.size > 1 && mark.info.measures.includes(value.column)) {
+      return `${written([value])} is no one row's value of it`;
+    }
+  }
+  const lost = mark.info.dimensions.find(
+    (name) => isShared(name, rows, result) && !named.some((value) => value.column === name),
+  );
+  if (lost !== undefined) return `it does not name the ${lost} its rows share`;
+  return numberFault(mark, clicked, rows, result);
+}
+
+/**
+ * What is wrong with what a click says of the groups its number counts: a
+ * number of a summary's rows is of theirs, no more and no fewer, said by the
+ * values of all their groupings, unless the click names those of its one
+ * row already; and it is of every group the click's other values name
+ * (`whole`) exactly where no other row with a number holds them, of a result
+ * that was not cut. Of rows that are no groups, a number says only that
+ * others hold the same.
+ */
+function numberFault(
+  { info }: DataMark,
+  clicked: readonly ClickedValue[],
+  rows: ReadonlySet<number>,
+  result: ResultSet,
+): string | undefined {
+  const [only, ...others] = info.measures;
+  if (only === undefined || rows.size === 0) return undefined;
+  const numbers = clicked.filter((value) => "of" in value && value.of !== undefined);
+  const [number] = numbers;
+  const said = number !== undefined && "of" in number ? number : undefined;
+  if (numbers.length > 1 || (said !== undefined && !info.measures.includes(said.column))) {
+    return `it says the groups of ${written(numbers)}`;
+  }
+  // Which of several measures an item shows may not be known (`Item.shows`).
+  if (said === undefined && others.length > 0) return undefined;
+  const measure = said?.column ?? only;
+  const named = clicked.filter((value) => "value" in value || "from" in value);
+  const grouped = result.columns.some((column) => column.kind !== "raw");
+  const groupOf = (row: number) =>
+    result.columns
+      .filter((column) => column.role === "dimension")
+      .map((column) => clickedOf(column, valueIn(result, column.name, row), result.timeZone));
+  const whole =
+    !result.truncated &&
+    !Array.from({ length: result.rowCount }, (_, row) => row).some(
+      (row) =>
+        !rows.has(row) &&
+        valueIn(result, measure, row) !== null &&
+        named.every((value) => selects(value, row, result)),
+    );
+  if (!grouped) {
+    return whole === (said === undefined) || rows.size === 1
+      ? undefined
+      : "it does not say whether its rows are all that hold its values";
+  }
+  const key = (group: readonly unknown[]) =>
+    JSON.stringify(group.map((one) => JSON.stringify(one)).sort());
+  const own = new Set([...rows].map((row) => key(groupOf(row))));
+  if (said === undefined) {
+    const [row = 0] = rows;
+    const says = named.map((value) => JSON.stringify(value));
+    return own.size === 1 && groupOf(row).every((one) => says.includes(JSON.stringify(one)))
+      ? undefined
+      : `it does not say which groups its ${measure} counts`;
+  }
+  const given = new Set((said.of ?? []).map(key));
+  if (given.size !== own.size || [...own].some((group) => !given.has(group))) {
+    return `it says ${given.size} groups of the ${own.size} its ${measure} counts`;
+  }
+  return whole === (said.whole === true) ? undefined : "it says others hold its values wrongly";
 }
 
 /**
  * Whether a row holds what a clicked value names: the value, or a start
- * within its range. A click carries an endless number as none, as JSON
- * has no other way to.
+ * within its range, compared as the result holds them. A number the result
+ * carries as its digits is named by those, never by the double a drawing
+ * places it at, which can stand for another. A click carries an endless
+ * number as none, as JSON has no other way to.
  */
 function selects(value: ClickedValue, row: number, result: ResultSet): boolean {
   const held = valueIn(result, value.column, row);
   const own = typeof held === "number" && !Number.isFinite(held) ? null : held;
-  if ("value" in value) return resultKey(own) === resultKey(value.value);
-  if (typeof own !== "number") return false;
-  return (
-    own >= Number(value.from) &&
-    (own < Number(value.to) ||
-      own === Number(value.from) ||
-      (value.closed === true && own === Number(value.to)))
-  );
+  const digits = rowDigits(result, value.column, row);
+  if ("value" in value) {
+    if (digits !== undefined) return digits === value.value;
+    return resultKey(own) === resultKey(value.value);
+  }
+  if (typeof own !== "number" || !("from" in value)) return false;
+  const [start, end] = [value.from, value.to].map((edge) => compareNumbers(digits ?? own, edge));
+  if (start === undefined || end === undefined || !(start >= 0)) return false;
+  return end < 0 || (value.closed === true && end === 0);
 }
 
 /** The fields a mark reads: those its channels place, size, or color by, and its rows' `itemKey`. */
@@ -982,19 +1450,25 @@ function valueFieldsOf(spec: Spec): string[] {
     case "area":
       return valueFields(spec);
     case "heatmap":
-      return fieldsOf(spec, "color");
+      // A cell between edges shows what its rows add up to, as a bin does.
+      return isEdged(spec) ? [] : fieldsOf(spec, "color");
     case "boxplot":
+    case "violin":
     case "histogram":
-      // A box's statistics and a bin's count are no row's value.
+    case "hexbin":
+      // A box's statistics, a violin's density, and a bin's count are no row's value.
       return [];
     case "pie":
     case "funnel":
     case "treemap":
     case "sunburst":
     case "sankey":
+    case "graph":
     case "radar":
     case "gauge":
       return fieldsOf(spec, "value");
+    case "segment":
+      return fieldsOf(spec, "x");
     default:
       return channelFields(spec);
   }
@@ -1014,7 +1488,7 @@ function clickedOf(
   column: ResultColumn,
   value: string | number | boolean | null,
   timeZone: string,
-): ClickedValue {
+): ClickedGrouping {
   if (typeof value === "number" && column.unit !== undefined) {
     return { column: column.name, from: value, to: bucketEnd(value, column.unit, timeZone) };
   }
@@ -1098,7 +1572,9 @@ function written(values: readonly ClickedValue[]): string {
         .map((one) =>
           "value" in one
             ? `${one.column} ${String(one.value)}`
-            : `${one.column} ${one.from}–${one.to}`,
+            : "from" in one
+              ? `${one.column} ${one.from}–${one.to}`
+              : `${one.column} of ${one.of.length} groups`,
         )
         .join(", ");
 }

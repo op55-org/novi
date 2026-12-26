@@ -17,12 +17,13 @@ import {
 import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
-import { type Database, olderServerMessage, type Readiness } from "./db/database.ts";
+import { type Database, OLDER_SERVER_MESSAGE, type Readiness } from "./db/database.ts";
 import { momentaryFailure } from "./db/errors.ts";
 import { createSchemaWatch } from "./db/schema-watch.ts";
 import type { Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
-import { createAddressResolver, peerAddress } from "./http/client-address.ts";
+import { createAddressList, createAddressResolver, peerAddress } from "./http/client-address.ts";
+import { loggedPath } from "./http/logged-path.ts";
 import { type AppEnv, createRouter } from "./http/router.ts";
 import { crossSiteCheck, securityHeaders } from "./http/security.ts";
 import { mountWebApp } from "./http/web.ts";
@@ -133,12 +134,7 @@ export function createApp(deps: AppDependencies): NoviApp {
   );
   // The built-in providers, where a registry given does not have its own of that kind.
   for (const provider of builtinSignInProviders()) {
-    const present =
-      provider.shape === "credentials"
-        ? signIn.credentials(provider.id)
-        : provider.shape === "redirect"
-          ? signIn.redirect(provider.type)
-          : undefined;
+    const present = provider.shape === "password" ? signIn.password() : signIn.kind(provider.type);
     if (!present) signIn.register(provider);
   }
   const cluster = deps.cluster ?? null;
@@ -218,15 +214,18 @@ export function createApp(deps: AppDependencies): NoviApp {
 
   const app = new Hono<AppEnv>();
   const clientAddress = createAddressResolver(deps.config.trustedProxies);
+  const isSignInProxy = createAddressList(deps.config.signInProxies);
 
   app.use("*", async (c, next) => {
     const started = performance.now();
     const requestId = newId();
+    const peer = peerAddress(c.env);
     c.set("request", {
       requestId,
-      ipAddress: clientAddress(peerAddress(c.env), c.req.header("x-forwarded-for")),
+      ipAddress: clientAddress(peer, c.req.header("x-forwarded-for")),
       userAgent: c.req.header("user-agent") ?? null,
     });
+    c.set("fromSignInProxy", isSignInProxy(peer));
     await next();
     c.res.headers.set("X-Request-Id", requestId);
     if (c.req.path.startsWith("/api/")) c.res.headers.set("Cache-Control", "no-store");
@@ -235,7 +234,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     services.logger[level]("request", {
       requestId,
       method: c.req.method,
-      path: c.req.path,
+      path: loggedPath(c.req),
       status: c.res.status,
       durationMs: Math.round(performance.now() - started),
       userId: auth?.subject.userId,
@@ -248,16 +247,14 @@ export function createApp(deps: AppDependencies): NoviApp {
   // its API, nor its agents' endpoint and its sign-ins, which read and write the database
   // too (in plain words there, which their callers show as they are).
   app.use("/api/*", async (c, next) => {
-    const needs = services.schema.needs();
-    if (needs !== null && !c.req.path.startsWith("/api/v1/health/")) {
-      throw new NoviError("unavailable", olderServerMessage(needs));
+    if (services.schema.needs() !== null && !c.req.path.startsWith("/api/v1/health/")) {
+      throw new NoviError("unavailable", OLDER_SERVER_MESSAGE);
     }
     await next();
   });
   for (const path of ["/mcp", "/auth/*", "/unsubscribe"]) {
     app.use(path, async (c, next) => {
-      const needs = services.schema.needs();
-      if (needs !== null) return c.text(olderServerMessage(needs), 503);
+      if (services.schema.needs() !== null) return c.text(OLDER_SERVER_MESSAGE, 503);
       await next();
     });
   }
@@ -295,11 +292,11 @@ export function createApp(deps: AppDependencies): NoviApp {
       if (momentary !== null) {
         services.logger.warn(
           "A request could not finish: the application database was busy, or a connection to it was lost.",
-          { requestId, path: c.req.path, error },
+          { requestId, path: loggedPath(c.req), error },
         );
         failure = momentary;
       } else {
-        services.logger.error("A request failed.", { requestId, path: c.req.path, error });
+        services.logger.error("A request failed.", { requestId, path: loggedPath(c.req), error });
         failure = new NoviError(
           "internal",
           `Something went wrong on the server. The error was logged${requestId ? ` with request id ${requestId}` : ""}.`,

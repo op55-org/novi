@@ -1,0 +1,11 @@
+/* The field's own control has a name and a size to press; the browser draws none beside it. */
+.ui-search > input::-webkit-search-cancel-button {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .ui-search .ui-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

@@ -16,10 +16,12 @@ export { builtinChannels, type Channel, type ChannelRules } from "./channels/reg
 export { builtinEngines, type EngineDefinition, syncedEngine } from "./engines.ts";
 // Sign-in providers.
 export { builtinSignInProviders } from "./identity/builtin.ts";
-export { createOutbound } from "./identity/outbound.ts";
+export { outboundFor } from "./identity/outbound.ts";
 export {
+  type CredentialsProvider,
+  type PerRequestProvider,
+  type ProviderConfig,
   type RedirectProvider,
-  type RedirectProviderConfig,
   SignInError,
 } from "./identity/providers.ts";
 // Starting.

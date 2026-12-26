@@ -255,6 +255,7 @@ export const AS_INSTANT: FunctionDef = {
   params: [{ name: "time", type: "temporal" }],
   returns: "datetime",
   missing: "any",
+  takesBlankTimes: true,
 };
 
 /**

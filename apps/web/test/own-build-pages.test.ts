@@ -61,7 +61,7 @@ describe("the pages of a build's web app", () => {
   it("are built into what the server serves, its charts among them", async () => {
     // What the pages load beside their scripts, and the mark the server puts a nonce at.
     expect(await readdir(dist)).toEqual(
-      expect.arrayContaining(["index.html", "public.html", "theme.js", "favicon.svg"]),
+      expect.arrayContaining(["index.html", "public.html", "first.js", "favicon.svg"]),
     );
     const scripts = (await readdir(join(dist, "assets"))).filter((name) => name.endsWith(".js"));
     const texts = await Promise.all(

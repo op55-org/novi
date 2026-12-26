@@ -8,21 +8,35 @@ import {
   type FieldVisibility,
   fieldEditSchema,
   fieldStateSchema,
+  type InstanceSettings,
   jsonSchema,
   NoviError,
   sameFieldState,
+  sameTableState,
   type TableAccess,
   type TableEdit,
+  type TableMatch,
   type TableMetadata,
   type TableName,
+  type TableState,
   type TableSummary,
   type TemporalStorage,
   tableEditSchema,
+  tableStateSchema,
+  toRelationInfo,
 } from "@novi/core";
-import { keyMatch } from "@novi/query";
+import {
+  type BuildingEngine,
+  canBuildOn,
+  holdsTimes,
+  isLargeTable,
+  keyMatch,
+  mainTimeColumn,
+} from "@novi/query";
 import { and, asc, eq, getTableColumns, ilike, isNull, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, seesAllRows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { canUpload } from "../access/uploads.ts";
 import { queueReads } from "../content/reads.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
@@ -31,6 +45,7 @@ import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "..
 import { dataSources, fields, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
+import { readInstanceSettings } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { describeField } from "./field.ts";
 import { keyColumn, keyIssues, sourceKeyTypes, storedKeys } from "./keys.ts";
@@ -60,7 +75,8 @@ export function describeFieldForAdmin(row: FieldRow): Field {
  * A table as `access` lets it be told. What is learnt from all its rows
  * (how many there are, and each field's profile of values) is told only to
  * someone who sees all its rows (`seesAllRows`): under a row policy,
- * neither, whatever the list or tool asking. The one place a table's
+ * neither, whatever the list or tool asking. One thing learnt from them is
+ * told: that the table is large (`openingOf`). The one place a table's
  * metadata is given out from.
  */
 function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean): TableSummary {
@@ -78,18 +94,60 @@ function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean):
     rowEstimate: limited ? null : row.rowEstimate,
     partitionKey: row.partitionKey,
     sortKey: row.sortKey,
+    mainTime: row.mainTime,
     access: { level: access.level, rowsLimited: limited },
     ...(forAdmin && row.uploadedBy ? { canManageUpload: true } : {}),
     ...(forAdmin ? { edited: knownEdits(row.edited, tableEditSchema.options) } : {}),
+    ...(forAdmin && row.found.unread !== undefined ? { unread: true } : {}),
   };
 }
 
+/** How a new question on a table opens, as far as its person is told. */
+export interface TableOpening {
+  /**
+   * The name of the main time column a question can use: null where the
+   * table has none, or the one it had has gone, been hidden, or holds no
+   * time any more, whatever an administrator chose.
+   */
+  mainTime: string | null;
+  /** Whether it opens on a recent period of it (`TableMetadata.large`). */
+  large: boolean;
+}
+
+/**
+ * How a question on a table opens for someone with `access` to it: the one
+ * rule, for their pages and for an agent of theirs. That a table is large
+ * is told only where they can build a question on it (`canBuildOn`: the
+ * grant, the data model, and what its data source's engine takes) and it
+ * has a main time column to open on. The period in the sentence then says
+ * it anyway, so someone under a row policy, who is not told how many rows
+ * there are, is told this: a table many tenants share opens on a recent
+ * period for each of them. Anywhere else it would tell them something of
+ * the rows they may not see for nothing. `fieldRows` are the table's active
+ * fields, or the one of them its main time names.
+ */
+function openingOf(
+  row: TableRow,
+  fieldRows: readonly FieldRow[],
+  access: TableAccess,
+  engine: BuildingEngine,
+  settings: InstanceSettings,
+): TableOpening {
+  const table = { ...describeSummary(row, access, false), fields: fieldRows.map(describeField) };
+  const mainTime = mainTimeColumn(toRelationInfo(table))?.name ?? null;
+  const opens = canBuildOn(table, engine) && mainTime !== null;
+  return { mainTime, large: opens && isLargeTable(row, settings) };
+}
+
+/** A table with its fields, as `access` lets it be told, and whether it is large (`openingOf`). */
 function describeTable(
   row: TableRow,
   fieldRows: FieldRow[],
   access: TableAccess,
   checker: AccessChecker,
   secrets: Services["secrets"],
+  engine: BuildingEngine,
+  settings: InstanceSettings,
 ): TableMetadata {
   const summary = describeSummary(row, access, checker.isAdmin);
   const describe = checker.isAdmin ? describeFieldForAdmin : describeField;
@@ -99,7 +157,13 @@ function describeTable(
       ...describe(field),
       ...(summary.access.rowsLimited ? { fingerprint: null } : {}),
     }));
-  return { ...summary, fields, accessKey: checker.tableAccessKey(secrets, row.id, access, fields) };
+  return {
+    ...summary,
+    ...(summary.unread ? { unreadReason: row.found.unread } : {}),
+    fields,
+    large: openingOf(row, fieldRows, access, engine, settings).large,
+    accessKey: checker.tableAccessKey(secrets, row.id, access, fields),
+  };
 }
 
 async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<string, FieldRow[]>> {
@@ -122,22 +186,27 @@ async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<str
 const unseenTable = () => new NoviError("not-found", "There is no such table.");
 
 /**
- * Refuses a source that does not exist, or one the subject has no data
- * access to, alike (`unseenSource`): access is decided before the source is
- * looked for.
+ * The id of a source's engine. Refuses a source that does not exist, or one
+ * the subject has no data access to, alike (`unseenSource`): access is
+ * decided before the source is looked for.
  */
 async function requireSource(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   datasourceId: string,
-): Promise<void> {
+): Promise<string> {
   if (!(await checker.hasAnyDataAccess(datasourceId))) throw unseenSource();
   const [source] = await services.db
-    .select({ id: dataSources.id })
+    .select({ engine: dataSources.engine })
     .from(dataSources)
     .where(eq(dataSources.id, datasourceId));
   if (!source) throw unseenSource();
+  return source.engine;
 }
+
+/** What the engine `id` takes; undefined for one this server does not have. */
+const taking = (services: Pick<Services, "engines">, id: string): BuildingEngine =>
+  services.engines.get(id)?.driver.capabilities;
 
 /** The subject's access to a table, when they may see it. */
 async function seenAccess(
@@ -159,20 +228,31 @@ async function seenAccess(
  * those hidden in the data model and those they may not build on: a
  * picker's part is never emptied after it is read.
  */
-export async function tableList(
+export const tableList = (
   services: Pick<Services, "db" | "secrets" | "engines">,
   checker: AccessChecker,
   datasourceId: string,
-  input: {
-    q?: string | undefined;
-    buildable?: "true" | undefined;
-    checkKeys?: "true" | undefined;
-    schema?: string | undefined;
-    name?: string | undefined;
-    ignoreCase?: "true" | undefined;
-    cursor?: string | undefined;
-    limit?: number | undefined;
-  },
+  input: TableListInput,
+): Promise<{ tables: TableSummary[]; nextCursor: string | null }> =>
+  onSteadyAccess(checker, () => tableListOnce(services, checker, datasourceId, input));
+
+/** Which of a source's tables a list gives, and which part of them. */
+interface TableListInput {
+  q?: string | undefined;
+  buildable?: "true" | undefined;
+  checkKeys?: "true" | undefined;
+  schema?: string | undefined;
+  name?: string | undefined;
+  ignoreCase?: "true" | undefined;
+  cursor?: string | undefined;
+  limit?: number | undefined;
+}
+
+async function tableListOnce(
+  services: Pick<Services, "db" | "secrets" | "engines">,
+  checker: AccessChecker,
+  datasourceId: string,
+  input: TableListInput,
 ): Promise<{ tables: TableSummary[]; nextCursor: string | null }> {
   const buildable = input.buildable === "true";
   await requireSource(services, checker, datasourceId);
@@ -264,6 +344,103 @@ export async function tableList(
   return { tables: part.items, nextCursor: part.nextCursor };
 }
 
+/** How many characters of a name a search's order reads: a cursor holds the key, which has a size. */
+const ORDERED_NAME = 200;
+
+/**
+ * The tables of any data source whose name or display name holds the
+ * words, among those the subject may start a question on: shown in the
+ * data model, on an engine that builds questions, and with `query`, which
+ * the statement decides for every source at once. The name that is the
+ * words comes first, then names that start with them, then the others,
+ * each by display name. A substring has no index to use, so each part
+ * reads the name of every table there is.
+ */
+export async function searchTables(
+  services: Pick<Services, "db" | "secrets" | "engines">,
+  checker: AccessChecker,
+  input: { q: string; cursor?: string | undefined; limit?: number | undefined },
+): Promise<{ tables: TableMatch[]; nextCursor: string | null }> {
+  const { q } = input;
+  const starts = `${likeLiteral(q)}%`;
+  const parts: KeyPart[] = [
+    {
+      expr: sql`(case when lower(${tables.displayName}) = lower(${q}) or lower(${tables.name}) = lower(${q}) then 0 when ${tables.displayName} ilike ${starts} or ${tables.name} ilike ${starts} then 1 else 2 end)`,
+      kind: "number",
+      direction: "asc",
+    },
+    {
+      expr: sql`lower(left(${tables.displayName}, ${sql.raw(String(ORDERED_NAME))})) collate "C"`,
+      kind: "text",
+      direction: "asc",
+    },
+    { expr: sql`${tables.id}`, kind: "text", direction: "asc" },
+  ];
+  const building = services.engines
+    .list()
+    .filter((engine) => engine.driver.capabilities.structured)
+    .map((engine) => engine.driver.id);
+  const where = and(
+    eq(tables.active, true),
+    eq(tables.visible, true),
+    or(ilike(tables.displayName, `%${starts}`), ilike(tables.name, `%${starts}`)),
+    sql`${tables.datasourceId} in (select ${dataSources.id} from ${dataSources} where ${inTexts(dataSources.engine, building)})`,
+    tableAllows(await checker.dataReach("query"), {
+      id: sql`${tables.id}`,
+      datasourceId: sql`${tables.datasourceId}`,
+      schema: sql`${tables.schema}`,
+    }),
+  );
+  const part = await judgedPart<TableRow, TableRow>({
+    parts,
+    sources: [
+      (cursor, limit) =>
+        readKeyed<TableRow>(
+          services.db,
+          tables,
+          getTableColumns(tables),
+          parts,
+          where,
+          cursor,
+          limit,
+        ),
+    ],
+    cursor: input.cursor,
+    limit: input.limit ?? 50,
+    // The ranking reads the words, so a cursor goes on only under the words that gave it.
+    seal: cursorSeal(services.secrets, checker.subject, JSON.stringify(["search-tables", q])),
+    judge: (rows) =>
+      Promise.all(
+        rows.map(async (row) => ((await seenAccess(checker, row))?.level === "query" ? row : null)),
+      ),
+  });
+  const named =
+    part.items.length === 0
+      ? []
+      : await services.db
+          .select({ id: dataSources.id, name: dataSources.name })
+          .from(dataSources)
+          .where(inIds(dataSources.id, [...new Set(part.items.map((row) => row.datasourceId))]));
+  const sources = new Map(named.map((source) => [source.id, source.name] as const));
+  return {
+    tables: part.items.flatMap((row) => {
+      // One removed since the tables were read has no tables to offer.
+      const datasourceName = sources.get(row.datasourceId);
+      if (datasourceName === undefined) return [];
+      return {
+        id: row.id,
+        datasourceId: row.datasourceId,
+        datasourceName,
+        schema: row.schema,
+        name: row.name,
+        displayName: row.displayName,
+        description: row.description,
+      };
+    }),
+    nextCursor: part.nextCursor,
+  };
+}
+
 /**
  * Tables of a source by id, without their fields, as `checker` lets them be
  * seen: those of `ids` that are there and that they may see, by schema and
@@ -293,6 +470,38 @@ export async function tableSummaries(
   return out;
 }
 
+/**
+ * How a question on each of the tables `ids` opens for the subject
+ * (`openingOf`), for a list that says so of tables without their fields:
+ * only the field each one's main time names is read. A table that is not
+ * there, or that they may not see, is left out.
+ */
+export async function tableOpenings(
+  services: Pick<Services, "db" | "engines">,
+  checker: AccessChecker,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, TableOpening>> {
+  const openings = new Map<string, TableOpening>();
+  if (ids.length === 0) return openings;
+  const settings = await readInstanceSettings(services.db);
+  const rows = await services.db
+    .select({ table: tables, field: fields, engine: dataSources.engine })
+    .from(tables)
+    .innerJoin(dataSources, eq(dataSources.id, tables.datasourceId))
+    .leftJoin(
+      fields,
+      and(eq(fields.tableId, tables.id), eq(fields.name, tables.mainTime), eq(fields.active, true)),
+    )
+    .where(and(inIds(tables.id, [...ids]), eq(tables.active, true)));
+  for (const { table, field, engine } of rows) {
+    const access = await seenAccess(checker, table);
+    if (!access) continue;
+    const named = field ? [field] : [];
+    openings.set(table.id, openingOf(table, named, access, taking(services, engine), settings));
+  }
+  return openings;
+}
+
 /** Tables asked for by id, and by schema and name as questions name them. */
 export interface TablesAsked {
   ids?: readonly string[] | undefined;
@@ -307,12 +516,12 @@ export interface TablesAsked {
  * key to a table they may not see is left out.
  */
 export async function tablesWithFields(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "engines">,
   checker: AccessChecker,
   datasourceId: string,
   asked: TablesAsked,
 ): Promise<TableMetadata[]> {
-  await requireSource(services, checker, datasourceId);
+  const engine = taking(services, await requireSource(services, checker, datasourceId));
   const ids = asked.ids ?? [];
   const names = asked.names ?? [];
   // Nothing asked reads nothing (an empty condition would read every table).
@@ -355,13 +564,22 @@ export async function tablesWithFields(
     const key = JSON.stringify([name.schema, name.name]);
     if (!order.has(key)) order.set(key, ids.length + index);
   });
+  const settings = await readInstanceSettings(services.db);
   const place = (row: TableRow) =>
     order.get(row.id) ?? order.get(JSON.stringify([row.schema, row.name])) ?? 0;
   return visible
     .sort((a, b) => place(a.row) - place(b.row))
     .map(({ row, access }) =>
       shownTo(
-        describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets),
+        describeTable(
+          row,
+          byTable.get(row.id) ?? [],
+          access,
+          checker,
+          services.secrets,
+          engine,
+          settings,
+        ),
         checker.isAdmin ? undefined : seen,
       ),
     );
@@ -442,6 +660,28 @@ export async function holdSource(executor: Executor, datasourceId: string): Prom
 }
 
 /**
+ * Holds a source's row as `holdSource` does, if `round` is still its round
+ * (`dataSources.syncRound`). A pass of a sync asks this first in each of its
+ * transactions, and a profile before it writes what it read: false means
+ * the round is over (another began, the connection or the schemas changed,
+ * or the source is gone), and nothing may be written. Held until the
+ * transaction ends, so no change of the round, and no edit of the source's
+ * tables or fields, comes between the check and the writes.
+ */
+export async function holdRound(
+  executor: Executor,
+  datasourceId: string,
+  round: number,
+): Promise<boolean> {
+  const held = await executor
+    .select({ id: dataSources.id })
+    .from(dataSources)
+    .where(and(eq(dataSources.id, datasourceId), eq(dataSources.syncRound, round)))
+    .for("no key update");
+  return held.length > 0;
+}
+
+/**
  * Raises a source's metadata generation: what its tables and fields are
  * has changed. What questions read through its keys may have changed too,
  * and until that is worked out again a list hides those questions from
@@ -490,7 +730,29 @@ function syncedTable(row: TableRow, reset: readonly TableEdit[]) {
     ...(reset.includes("displayName") ? { displayName: humanize(row.name) } : {}),
     ...(reset.includes("description") ? { description: row.found.description ?? null } : {}),
     ...(reset.includes("visible") ? { visible: true } : {}),
+    // One last synced before Novi kept it has none until the next sync sets it.
+    ...(reset.includes("mainTime") ? { mainTime: row.found.mainTime ?? null } : {}),
   };
+}
+
+/** A table's main time column is one of its fields that hold times: any other would open nothing. */
+async function requireTimeField(tx: Executor, table: TableRow, name: string): Promise<void> {
+  const [field] = await tx
+    .select()
+    .from(fields)
+    .where(and(eq(fields.tableId, table.id), eq(fields.name, name), eq(fields.active, true)));
+  if (!field) {
+    throw new NoviError(
+      "invalid-request",
+      `${table.displayName} has no field ${name}. Choose a field that holds dates or times.`,
+    );
+  }
+  if (!holdsTimes(describeField(field))) {
+    throw new NoviError(
+      "invalid-request",
+      `${field.displayName} does not hold dates or times. Choose a field that does, or say how this one stores times first.`,
+    );
+  }
 }
 
 /** An administrator's changes to how a table is presented, which sync then leaves alone. */
@@ -500,27 +762,42 @@ export async function updateTable(
   actor: Actor,
   id: string,
   input: {
+    expected: TableState;
     displayName?: string;
     description?: string | null;
     visible?: boolean;
+    mainTime?: string | null;
     reset?: TableEdit[];
   },
 ): Promise<TableMetadata> {
-  const { reset = [], ...changes } = input;
+  const { expected, reset = [], ...changes } = input;
   const changed = Object.keys(changes);
   // Read under the source's lock, so neither a sync nor another edit committed meanwhile is undone.
-  const row = await transaction(services.db, async (tx) => {
+  const { row, engine } = await transaction(services.db, async (tx) => {
     const [owner] = await tx
-      .select({ datasourceId: tables.datasourceId })
+      .select({ datasourceId: tables.datasourceId, engine: dataSources.engine })
       .from(tables)
+      .innerJoin(dataSources, eq(dataSources.id, tables.datasourceId))
       .where(eq(tables.id, id));
     if (!owner || !(await holdSource(tx, owner.datasourceId))) {
       throw unseenTable();
     }
     const [current] = await tx.select().from(tables).where(eq(tables.id, id));
     if (!current) throw unseenTable();
+    const state = tableStateSchema.parse({
+      ...current,
+      edited: knownEdits(current.edited, tableEditSchema.options),
+    });
+    if (!sameTableState(expected, state)) {
+      throw new NoviError(
+        "conflict",
+        "This table changed. Check the saved values before saving again.",
+        { details: { current: jsonSchema.parse(state) } },
+      );
+    }
     if (current.uploadedBy && (changes.displayName !== undefined || reset.includes("displayName")))
       throw new NoviError("invalid-request", "Rename this uploaded table from Browse data.");
+    if (typeof changes.mainTime === "string") await requireTimeField(tx, current, changes.mainTime);
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
       .update(tables)
@@ -539,14 +816,23 @@ export async function updateTable(
       entityId: id,
       details: { changed, reset },
     });
-    return updated!;
+    return { row: updated!, engine: owner.engine };
   });
   const access = await checker.tableAccess(row.datasourceId, {
     tableId: row.id,
     schema: row.schema,
   });
   const byTable = await fieldsOf(services.db, [row.id]);
-  return describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets);
+  const settings = await readInstanceSettings(services.db);
+  return describeTable(
+    row,
+    byTable.get(row.id) ?? [],
+    access,
+    checker,
+    services.secrets,
+    taking(services, engine),
+    settings,
+  );
 }
 
 /**

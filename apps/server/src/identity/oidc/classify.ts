@@ -1,7 +1,7 @@
-import type { TrialProblem } from "@novi/core";
 import * as client from "openid-client";
 import { outboundCause } from "../outbound.ts";
 import { SignInError } from "../providers.ts";
+import type { OidcProblem } from "./problems.ts";
 
 /**
  * What an error from `openid-client` means, in Novi's terms. It reads the
@@ -41,7 +41,7 @@ export function classifyCompletion(error: unknown): SignInError {
   }
   if (error instanceof client.ResponseBodyError) {
     // The token or user information endpoint answered with an OAuth error.
-    const problem: TrialProblem | null =
+    const problem: OidcProblem | null =
       error.error === "invalid_client" || error.error === "unauthorized_client"
         ? "client"
         : error.error === "invalid_grant"
@@ -60,7 +60,7 @@ export function classifyCompletion(error: unknown): SignInError {
   return new SignInError("invalid-response", problemOf(seen));
 }
 
-function problemOf(seen: Seen): TrialProblem {
+function problemOf(seen: Seen): OidcProblem {
   if (seen.codes.has("OAUTH_JWT_TIMESTAMP_CHECK_FAILED")) return "token-expired";
   if (seen.codes.has("OAUTH_KEY_SELECTION_FAILED")) return "unknown-key";
   if (seen.codes.has("OAUTH_UNSUPPORTED_OPERATION") || has(seen, 'unexpected JWT "alg"')) {

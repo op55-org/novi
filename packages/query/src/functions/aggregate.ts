@@ -11,10 +11,13 @@ const aggregate = (def: Omit<Parameters<typeof define>[0], "kind" | "category">)
 export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   aggregate({
     name: "count",
+    valueArguments: "none",
+    presence: true,
     displayName: "Count",
     description: "The number of rows; given a value, the number of rows where it is present.",
     params: [param("value", "any", { optional: true })],
     returns: "integer",
+    neverFails: true,
     missing: "never",
     additive: true,
     mergedBy: "sum",
@@ -26,6 +29,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   }),
   aggregate({
     name: "count-distinct",
+    valueArguments: "none",
     displayName: "Distinct values",
     description: "The number of different values present.",
     params: [param("value", "any")],
@@ -62,10 +66,11 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   }),
   aggregate({
     name: "min",
-    valueArguments: "all",
     displayName: "Minimum",
     params: [param("value", "ordered")],
     returns: "same",
+    takesBlankTimes: true,
+    neverFails: true,
     mergedBy: "min",
     changedByRepeats: false,
     keepsMeaning: true,
@@ -76,10 +81,11 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   }),
   aggregate({
     name: "max",
-    valueArguments: "all",
     displayName: "Maximum",
     params: [param("value", "ordered")],
     returns: "same",
+    takesBlankTimes: true,
+    neverFails: true,
     mergedBy: "max",
     changedByRepeats: false,
     keepsMeaning: true,
@@ -114,25 +120,28 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   aggregate({
     name: "variance",
     displayName: "Variance",
-    description: "The sample variance.",
+    description: "The sample variance; missing with fewer than two values.",
     params: [param("value", "number")],
     returns: "float",
     changedByRepeats: true,
     nonFinite: NON_FINITE.totalling,
+    missing: "described",
     format: ([a]) => `Variance of ${a}`,
   }),
   aggregate({
     name: "stddev",
     displayName: "Standard deviation",
-    description: "The sample standard deviation.",
+    description: "The sample standard deviation; missing with fewer than two values.",
     params: [param("value", "number")],
     returns: "float",
     changedByRepeats: true,
     nonFinite: NON_FINITE.totalling,
+    missing: "described",
     format: ([a]) => `Standard deviation of ${a}`,
   }),
   aggregate({
     name: "count-if",
+    valueArguments: "none",
     displayName: "Count where",
     description: "The number of rows where a condition holds.",
     params: [param("condition", "boolean")],
@@ -148,6 +157,8 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   }),
   aggregate({
     name: "sum-if",
+    valueArguments: ({ args }) =>
+      args[1]?.kind === "literal" && args[1].value !== true ? [] : [0],
     displayName: "Sum where",
     description: "The sum of a value over the rows where a condition holds.",
     params: [param("value", "number"), param("condition", "boolean")],
@@ -163,6 +174,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   }),
   aggregate({
     name: "share",
+    valueArguments: "none",
     displayName: "Share where",
     description:
       "The share of rows (0 to 1) where a condition holds; missing for a group without rows.",
@@ -178,6 +190,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   }),
   aggregate({
     name: "approx-distinct",
+    valueArguments: "none",
     displayName: "Approximate number of distinct values",
     description:
       "The number of different values present, estimated: it may differ from the exact count by a few percent, and is much faster on large tables.",

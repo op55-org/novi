@@ -2,7 +2,6 @@ import "../dashboards/dashboard.css";
 import "./public.css";
 import {
   CLOSED_LINK,
-  col,
   isNoviError,
   NoviError,
   type ParameterValues,
@@ -10,14 +9,26 @@ import {
   type ResultSet,
   visitorRoutes,
 } from "@novi/core";
-import { parameterFilter } from "@novi/query";
+import { visitorMayAsk } from "@novi/query";
 import {
   builtinVisualizations,
   createVisualizationRegistry,
   type VisualizationRegistry,
 } from "@novi/viz";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import {
+  keepPreviousData,
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
+import {
+  type FocusEvent,
+  type MouseEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type ApiClient, createApiClient } from "../../api/client.ts";
 import { t } from "../../i18n/index.ts";
 import { Button, Loading, SkeletonText, TooltipProvider } from "../../ui/index.ts";
@@ -33,9 +44,29 @@ import {
   useVisualizationRegistry,
   VisualizationRegistryProvider,
 } from "../visualization/registry.tsx";
+import { SignedInProvider } from "../visualization/signedIn.tsx";
 import { Visualization } from "../visualization/Visualization.tsx";
 
 type Question = Extract<PublicPage["cards"][number], { kind: "question" }>;
+
+/** Why a copy's requests are stopped: the link was published again, and a new copy is read. */
+const REPLACED = new DOMException("The page was published again.", "AbortError");
+
+/**
+ * What a card or a list asks of its copy of the page. Asked of a copy that
+ * has been replaced, it neither comes nor fails: what asked goes on waiting
+ * until the new copy asks in its place.
+ */
+async function ofCopy<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error === REPLACED || (isNoviError(error) && error.code === "conflict")) {
+      return new Promise<T>(() => {});
+    }
+    throw error;
+  }
+}
 
 /** One isolated client per fragment. The token is never in a URL, a query key or persistent storage. */
 export function PublicView({
@@ -83,7 +114,7 @@ export function PublicView({
           if (response.status === 409 && init?.method === "POST") {
             // All cards and choice lists belong to this reading. Abort together
             // before another response can schedule a second document read.
-            visitor.endRequests();
+            visitor.endRequests(REPLACED);
             setReading((r) => ({ number: r.number + 1, automatic: true, blocked: r.automatic }));
           }
         }
@@ -101,29 +132,71 @@ export function PublicView({
   );
   return (
     <QueryClientProvider client={client}>
-      <VisualizationRegistryProvider registry={registry}>
-        <TooltipProvider>
-          {closed ? (
-            <main className="public-state">
-              <p>{CLOSED_LINK}</p>
-            </main>
-          ) : (
-            <Page api={api} reading={reading.number} blocked={reading.blocked} reload={reload} />
-          )}
-        </TooltipProvider>
-      </VisualizationRegistryProvider>
+      <SignedInProvider signedIn={false}>
+        <VisualizationRegistryProvider registry={registry}>
+          <TooltipProvider>
+            {closed ? (
+              <main className="public-state">
+                <p>{CLOSED_LINK}</p>
+              </main>
+            ) : (
+              <Page
+                api={api}
+                reading={reading.number}
+                automatic={reading.automatic}
+                blocked={reading.blocked}
+                reload={reload}
+              />
+            )}
+          </TooltipProvider>
+        </VisualizationRegistryProvider>
+      </SignedInProvider>
     </QueryClientProvider>
   );
 }
 
+/**
+ * Keeps the keyboard's place as a new copy takes the old one's. What had
+ * focus stays, and keeps it, wherever the new copy has it too. Where it went
+ * (a value of an open filter, whose list is read again; a filter there is no
+ * more), focus goes to the filter it was in, if that is still open, or else
+ * to the page: never to the top of the document.
+ */
+function useKeptPlace(publicationId: string | undefined) {
+  const page = useRef<HTMLElement>(null);
+  const last = useRef<{ element: Element; filter: HTMLElement | null } | null>(null);
+  useLayoutEffect(() => {
+    const was = last.current;
+    if (!was || was.element.isConnected || document.activeElement !== document.body) return;
+    const place = was.filter?.isConnected ? was.filter : page.current;
+    place?.focus({ preventScroll: true });
+  }, [publicationId]);
+  return {
+    ref: page,
+    // An open filter, though drawn over the page, is within it here too.
+    onFocusCapture: ({ target }: FocusEvent) => {
+      last.current = { element: target, filter: target.closest<HTMLElement>("[role=dialog]") };
+    },
+  };
+}
+
+/**
+ * The page as its publisher last published it. When it is published again,
+ * the copy on screen stays while the new one is read, out of date: it takes
+ * no clicks and asks for nothing more. The new copy then takes its place in
+ * one step, so focus and an open filter stay where what they are on remains.
+ */
 function Page({
   api,
   reading,
+  automatic,
   blocked,
   reload,
 }: {
   api: ApiClient;
   reading: number;
+  /** Whether the page is being read again of itself, not because someone asked. */
+  automatic: boolean;
   blocked: boolean;
   reload: () => void;
 }) {
@@ -134,7 +207,10 @@ function Page({
     queryKey: ["page", reading],
     enabled: !blocked,
     queryFn: ({ signal }) => api.call(visitorRoutes.page, {}, { signal }),
+    placeholderData: automatic ? keepPreviousData : undefined,
   });
+  const outdated = query.isPlaceholderData;
+  const place = useKeptPlace(query.data?.publicationId);
   const title = query.data?.name;
   useEffect(() => {
     document.title = title ?? t("Shared view");
@@ -167,12 +243,10 @@ function Page({
       </main>
     );
   const page = query.data;
-  // A removed filter must not return with its old value on a later publication.
+  // A removed filter or choice must not return with its old value on a later publication.
   const choices = Object.entries(values).filter(([id, value]) => {
     const parameter = page.parameters.find((p) => p.id === id);
-    if (!parameter) return false;
-    const filter = parameterFilter(parameter, col("value"), value);
-    return !filter || !("error" in filter);
+    return parameter !== undefined && visitorMayAsk(parameter, value);
   });
   if (choices.length !== Object.keys(values).length) {
     setValues(Object.fromEntries(choices));
@@ -194,7 +268,17 @@ function Page({
   }));
   const single = page.kind === "question";
   return (
-    <main className="dash public-page" data-single={single ? "" : undefined}>
+    <main
+      {...place}
+      tabIndex={-1}
+      className="dash public-page"
+      data-single={single ? "" : undefined}
+      aria-busy={outdated || undefined}
+      onClickCapture={outdated ? stop : undefined}
+    >
+      <p className="visually-hidden" role="status">
+        {outdated ? t("Loading the latest version") : null}
+      </p>
       <h1>{page.name}</h1>
       <FilterBar
         parameters={page.parameters}
@@ -217,18 +301,22 @@ function Page({
                 key: ["public-values", page.publicationId, p.id, values],
                 whole: true,
                 list: (search, limit, signal) =>
-                  api.call(
-                    visitorRoutes.values,
-                    {
-                      body: {
-                        publicationId: page.publicationId,
-                        filterId: p.id,
-                        parameters: values,
-                        search,
-                        limit,
-                      },
-                    },
-                    { signal },
+                  ofCopy(
+                    outdated
+                      ? Promise.reject(REPLACED)
+                      : api.call(
+                          visitorRoutes.values,
+                          {
+                            body: {
+                              publicationId: page.publicationId,
+                              filterId: p.id,
+                              parameters: values,
+                              search,
+                              limit,
+                            },
+                          },
+                          { signal },
+                        ),
                   ),
               }
             : null
@@ -237,7 +325,9 @@ function Page({
       <DashboardTabs
         tabs={page.tabs}
         current={tab}
-        onSelect={select}
+        onSelect={(id) => {
+          if (!outdated) select(id);
+        }}
         editing={false}
         dispatch={() => {}}
         cardCount={(id) => page.cards.filter((c) => c.tabId === id).length}
@@ -248,12 +338,18 @@ function Page({
           const card = items.find((c) => c.id === id);
           if (!card) return null;
           if (card.kind !== "question") return <StaticCard card={card} />;
-          return <Answer api={api} card={card} values={values} page={page} />;
+          return <Answer api={api} card={card} values={values} page={page} outdated={outdated} />;
         }}
       />
       {!items.length ? <p>{t("Nothing here yet.")}</p> : null}
     </main>
   );
+}
+
+/** Takes a click before anything it was meant for. */
+function stop(event: MouseEvent) {
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 function busy(error: unknown) {
@@ -267,11 +363,13 @@ function Answer({
   card,
   values,
   page,
+  outdated,
 }: {
   api: ApiClient;
   card: Question;
   values: ParameterValues;
   page: PublicPage;
+  outdated: boolean;
 }) {
   const element = useRef<HTMLElement>(null);
   const [seen, setSeen] = useState(typeof IntersectionObserver === "undefined");
@@ -293,20 +391,22 @@ function Answer({
   const body = { cardId: card.id, publicationId: page.publicationId, parameters };
   const query = useQuery({
     queryKey: ["answer", body],
-    enabled: seen && !missing,
+    enabled: seen && !missing && !outdated,
     queryFn: async ({ signal }) => {
       let answer: ResultSet | undefined;
-      await api.runStream(visitorRoutes.run.path, body, {
-        signal,
-        onEvent: (event) => {
-          if (event.type === "result") answer = event.result;
-          if (event.type === "error")
-            throw new NoviError(
-              event.error.code === "rate-limited" ? "rate-limited" : "unavailable",
-              event.error.message,
-            );
-        },
-      });
+      await ofCopy(
+        api.runStream(visitorRoutes.run.path, body, {
+          signal,
+          onEvent: (event) => {
+            if (event.type === "result") answer = event.result;
+            if (event.type === "error") {
+              const { code, message } = event.error;
+              const told = code === "rate-limited" || code === "invalid-query";
+              throw new NoviError(told ? code : "unavailable", message);
+            }
+          },
+        }),
+      );
       if (!answer) throw new Error("The answer did not arrive.");
       return answer;
     },
@@ -322,6 +422,8 @@ function Answer({
       <div className="dash-card__body">
         {missing ? (
           <p className="dash-card__state">{t("Choose a value for the required filter.")}</p>
+        ) : isNoviError(error) && error.code === "invalid-query" ? (
+          <p className="dash-card__state">{error.message}</p>
         ) : error ? (
           <div className="dash-card__state">
             <span>{busy(error) ?? t("This question cannot be shown.")}</span>
@@ -336,7 +438,6 @@ function Answer({
           </div>
         ) : (
           <Visualization
-            visitor
             {...card.visualization}
             label={card.title}
             run={query.data ? { status: "done", result: query.data } : { status: "waiting" }}

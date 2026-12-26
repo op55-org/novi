@@ -5,11 +5,16 @@ import {
   type FormValue,
   NoviError,
   REPORT_LIMITS,
+  type SecretStates,
   secretKeys,
   subscriptionRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { deliveryPerson } from "../access/subscriptions.ts";
+import { noteLeftOut } from "../content/unreadable.ts";
+import { refuseLostSecrets, savedSecrets } from "../datasources/forms.ts";
+import type { Executor } from "../db/database.ts";
+import { isUnreadableDocument } from "../db/documents.ts";
 import { channelConfigs } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
@@ -20,17 +25,70 @@ import type { Services } from "../services.ts";
 import type { Channel } from "./registry.ts";
 
 type Config = typeof channelConfigs.$inferSelect;
-function describe(channel: Channel, row?: Config): ChannelSettings {
+
+/** What is saved for a channel, as this server can use it: every use of a channel asks this. */
+export type SavedChannel =
+  | { state: "none" }
+  /** Saved by a newer release, or damaged: `error` says so. */
+  | { state: "unreadable"; error: unknown }
+  | { state: "saved"; row: Config; secrets: SecretStates };
+
+const binding = (id: string) => (field: string) => ({ entity: "channel", id, field });
+
+/**
+ * What is saved for `channel`, and which of its secrets this server cannot
+ * read; one that `given`, new settings, replaces is not looked at. A record
+ * the server cannot read is logged once.
+ */
+export async function savedChannel(
+  services: Pick<Services, "secrets" | "logger">,
+  db: Executor,
+  channel: Channel,
+  given?: FormValue,
+): Promise<SavedChannel> {
+  const { id } = channel;
+  try {
+    const [row] = await db.select().from(channelConfigs).where(eq(channelConfigs.id, id));
+    if (row === undefined) return { state: "none" };
+    const secrets = savedSecrets(services.secrets, row.settings.secrets, binding(id), given);
+    return { state: "saved", row, secrets };
+  } catch (error) {
+    if (!isUnreadableDocument(error)) throw error;
+    noteLeftOut(services.logger, "delivery channel", id);
+    return { state: "unreadable", error };
+  }
+}
+
+/** Whether reports can go out by it: tested settings are saved, and the server can read them all. */
+const isReady = (saved: SavedChannel): boolean =>
+  saved.state === "saved" && !Object.values(saved.secrets).some(({ lost }) => lost === true);
+
+/** The channels that may be chosen, and that reports are sent by. */
+export async function readyChannels(services: Services, db: Executor): Promise<Channel[]> {
+  const ready: Channel[] = [];
+  for (const channel of services.channels.values()) {
+    if (isReady(await savedChannel(services, db, channel))) ready.push(channel);
+  }
+  return ready;
+}
+
+function describe(channel: Channel, saved: SavedChannel): ChannelSettings {
+  const row = saved.state === "saved" ? saved.row : undefined;
   return {
     id: channel.id,
     name: channel.name,
     form: channel.form,
     resetOn: channel.resetOn,
-    ready: !!row,
+    ready: isReady(saved),
     revision: row?.revision ?? 0,
     value: row?.settings.value ?? {},
-    secrets: Object.keys(row?.settings.secrets ?? {}),
+    secrets: saved.state === "saved" ? saved.secrets : {},
   };
+}
+/** A field by the name its channel's own form gives it. */
+function labelOf({ form }: Channel, key: string) {
+  const controls = form.sections.flatMap((section) => section.controls);
+  return controls.find((control) => control.key === key)?.label ?? key;
 }
 function open(
   services: Services,
@@ -47,9 +105,9 @@ function open(
     if (channel.resetOn.some((key) => value[key] !== row.settings.value[key]))
       throw new NoviError(
         "invalid-request",
-        "The connection changed. Enter the password again or clear it.",
+        `The connection changed. Enter “${labelOf(channel, field)}” again or clear it.`,
       );
-    value[field] = services.secrets.open(sealed, { entity: "channel", id: channel.id, field });
+    value[field] = services.secrets.open(sealed, binding(channel.id)(field));
   }
   return value;
 }
@@ -75,10 +133,12 @@ const checked = (services: Services, channel: Channel, value: FormValue) =>
  */
 export async function configured(services: Services, id: string) {
   const channel = services.channels.get(id);
-  const [row] = await services.db.select().from(channelConfigs).where(eq(channelConfigs.id, id));
-  if (!channel || !row)
+  const saved = channel && (await savedChannel(services, services.db, channel));
+  if (!channel || !saved || saved.state === "none")
     throw new NoviError("invalid-request", "Ask an administrator to set up delivery in Admin.");
-  const value = checked(services, channel, open(services, channel, row));
+  if (saved.state === "unreadable") throw saved.error;
+  refuseLostSecrets(channel.form, saved.row.settings.value, saved.secrets);
+  const value = checked(services, channel, open(services, channel, saved.row));
   return { channel, value, call: callOf(channel, value, "Delivery failed.") };
 }
 
@@ -112,13 +172,10 @@ export async function messagePlace(services: Services, signal?: AbortSignal) {
 export function registerChannels(router: Router, services: Services) {
   const { db } = services;
   router.route(subscriptionRoutes.channels, async () => {
-    const rows = await db.select().from(channelConfigs);
-    return Array.from(services.channels.values(), (c) =>
-      describe(
-        c,
-        rows.find((r) => r.id === c.id),
-      ),
-    );
+    const all: ChannelSettings[] = [];
+    for (const channel of services.channels.values())
+      all.push(describe(channel, await savedChannel(services, db, channel)));
+    return all;
   });
   router.route(subscriptionRoutes.test, async ({ body, subject, actor, c }) => {
     const { id, revision } = body;
@@ -126,13 +183,16 @@ export function registerChannels(router: Router, services: Services) {
     if (!channel) throw new NoviError("not-found", "Choose an available channel.");
     const person = await deliveryPerson(db, subject);
     if (!person) throw new NoviError("forbidden", "Sign in again before sending a test.");
-    const [before] = await db.select().from(channelConfigs).where(eq(channelConfigs.id, id));
+    const saved = await savedChannel(services, db, channel, body.value);
+    if (saved.state === "unreadable") throw saved.error;
+    const before = saved.state === "saved" ? saved.row : undefined;
     const conflict = () =>
       new NoviError(
         "conflict",
         "Someone changed these settings. Reload them before testing again.",
       );
     if ((before?.revision ?? 0) !== revision) throw conflict();
+    if (saved.state === "saved") refuseLostSecrets(channel.form, body.value, saved.secrets);
     const settings = checked(
       services,
       channel,
@@ -144,7 +204,7 @@ export function registerChannels(router: Router, services: Services) {
       const secret = settings[field];
       delete value[field];
       if (typeof secret === "string" && secret)
-        secrets[field] = services.secrets.seal(secret, { entity: "channel", id, field });
+        secrets[field] = services.secrets.seal(secret, binding(id)(field));
     }
     await messagePlace(services);
     try {
@@ -161,7 +221,7 @@ export function registerChannels(router: Router, services: Services) {
       throw error;
     }
     return transaction(db, async (tx) => {
-      const [saved] = await tx
+      const [row] = await tx
         .insert(channelConfigs)
         .values({ id, revision: revision + 1, settings: { version: 1, value, secrets } })
         .onConflictDoUpdate({
@@ -170,13 +230,13 @@ export function registerChannels(router: Router, services: Services) {
           setWhere: eq(channelConfigs.revision, revision),
         })
         .returning();
-      if (!saved) throw conflict();
+      if (!row) throw conflict();
       await audit(services, tx, actor, {
         action: "channel.update",
         entityType: "channel",
         entityId: id,
       });
-      return describe(channel, saved);
+      return describe(channel, await savedChannel(services, tx, channel));
     });
   });
 }

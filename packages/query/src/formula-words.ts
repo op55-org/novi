@@ -4,15 +4,17 @@ import { formulaName } from "./functions/formula-name.ts";
 import type { FunctionDef, FunctionRegistry, ParamType } from "./functions/registry.ts";
 import { arity, paramAt } from "./functions/registry.ts";
 import type { ResolvedExpr } from "./resolved.ts";
+import { kindOf } from "./type-words.ts";
 import { familyOf } from "./types.ts";
 
 /**
  * The query library's diagnostics of a formula, said to the person writing
  * it: what is wrong, by what they wrote, and what to write instead. The
  * resolver names parts as the question's sentence does ("Subtract needs a
- * number."); a formula's reader says it in the formula's own terms ("- needs
- * a number on each side, and "x" is text: write a number, such as 10, or a
- * column of numbers."). The page shows these as they are.
+ * number, and Status is text."); a formula's reader says it in the formula's
+ * own terms ("- needs a number on each side, and "x" is text: write a
+ * number, such as 10, or a column of numbers."). The page shows these as
+ * they are.
  */
 
 /** What a formula's diagnostic is said with. */
@@ -105,24 +107,6 @@ function fnWords(def: FunctionDef, said: FormulaSaid): string {
 /** What was written, quoted unless it is text in quotation marks already. */
 function quoted(written: string): string {
   return written.startsWith('"') ? written : `“${written}”`;
-}
-
-/** What a value of a type is, in words: "a number", "text"; undefined when it is not known. */
-function kindOf(type: BaseType): string | undefined {
-  switch (familyOf(type)) {
-    case "number":
-      return "a number";
-    case "string":
-      return "text";
-    case "boolean":
-      return "a condition (true or false)";
-    case "temporal":
-      return "a date or time";
-    case "other":
-      return "a value that is not a number, text, or a time";
-    default:
-      return undefined;
-  }
 }
 
 /** What a parameter of a type needs, and what to write for it. */

@@ -30,7 +30,11 @@ const logged = new WeakMap<Logger, Set<string>>();
  * Logs, once for each logger, that a listing left out a thing it could not
  * read: its kind and id, never its documents.
  */
-export function noteLeftOut(logger: Logger, kind: StoredKind, id: string): void {
+export function noteLeftOut(
+  logger: Logger,
+  kind: StoredKind | "data source" | "delivery channel",
+  id: string,
+): void {
   let seen = logged.get(logger);
   if (!seen) {
     seen = new Set();

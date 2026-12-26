@@ -8,6 +8,8 @@ import type {
   TemporalStorage,
 } from "@novi/core";
 import { metadataFrom } from "@novi/core";
+import { schemaPath } from "@novi/query";
+import type { Dialect } from "../src/index.ts";
 import { type ColumnTypes, type EngineDescriptor, isLacking } from "./engines/descriptor.ts";
 import { DESCRIPTORS } from "./engines/index.ts";
 
@@ -297,12 +299,12 @@ export const metadataFor = (engine: EngineId): MetadataProvider => metadataFrom(
 
 /** A test table's name as native SQL on an engine writes it: in its schema, quoted as its dialect quotes names. */
 export function nativeTable(
-  engine: { id: EngineId; dialect: { quoteIdentifier(name: string): string } },
+  engine: { id: EngineId; dialect: Pick<Dialect, "quoteIdentifier" | "syntax"> },
   name: string,
 ): string {
   const schema = descriptorOf(engine.id).schema;
-  const quote = (part: string) => engine.dialect.quoteIdentifier(part);
-  return schema === null ? quote(name) : `${quote(schema)}.${quote(name)}`;
+  const path = schema === null ? [] : schemaPath(schema, engine.dialect.syntax);
+  return [...path, name].map((part) => engine.dialect.quoteIdentifier(part)).join(".");
 }
 
 /** A structured query over one of the test tables, in one engine's schema. */

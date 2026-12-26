@@ -47,6 +47,34 @@ export function syncWords(
   now = new Date(),
   schemas: readonly string[] | null = null,
 ): SyncWords {
+  const words = lastSyncWords(sync, tableCount, now, schemas);
+  if (sync.job === undefined || words.running) return words;
+  const waits = sync.job === "queued";
+  // What went wrong last is still what to read; that another sync comes is said with it.
+  if (words.tone === "danger") {
+    return waits
+      ? {
+          ...words,
+          detail: [words.detail, t("Another sync is waiting to start.")].filter(Boolean).join(" "),
+        }
+      : words;
+  }
+  // Taken by a server that has yet to say so on the source, or to end it.
+  return {
+    ...words,
+    running: true,
+    title: waits ? t("Waiting to sync") : t("Syncing"),
+    detail: null,
+  };
+}
+
+/** `syncWords` by what the source says alone: of the sync running, or the last there was. */
+function lastSyncWords(
+  sync: SyncState,
+  tableCount: number | undefined,
+  now: Date,
+  schemas: readonly string[] | null,
+): SyncWords {
   const when = (iso: string) => formatRelative(iso, now);
   switch (sync.status) {
     case "pending":

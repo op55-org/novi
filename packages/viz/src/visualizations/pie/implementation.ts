@@ -8,7 +8,7 @@ import {
   table,
   text,
 } from "herceg";
-import { layoutAmounts, partsOf, summedRows } from "../../charts/amounts.ts";
+import { layoutAmounts, partsOf, summedRows, sumsNeedDigits } from "../../charts/amounts.ts";
 import {
   baseOptions,
   categoryValues,
@@ -33,9 +33,10 @@ import type {
   StoredSettings,
   VisualizationImplementation,
 } from "../../contracts.ts";
-import { belowShare, carriedAsDigits, compareDigits, sumDigits, writeDigits } from "../../exact.ts";
+import { belowShare, compareDigits, sumDigits, writeDigits } from "../../exact.ts";
 import { formatOf } from "../../fields.ts";
-import { IssueList } from "../../issues.ts";
+import { IssueList, originalRow } from "../../issues.ts";
+import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -233,8 +234,8 @@ export const implementation: VisualizationImplementation<PieSettings> = {
         ]
       : totals;
     const keys = gathered ? parts.map((part) => part.name) : categoryValues(rows, dimension.name);
-    const overrides: Record<string, string> = {};
-    const titles: Record<string, string> = {};
+    const overrides = recordByName<string>();
+    const titles = recordByName<string>();
     for (const key of keys) {
       const own = settings.seriesSettings[key];
       if (own?.color) overrides[key] = own.color;
@@ -250,8 +251,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
     const named =
       gathered && titles[OTHER] === undefined ? { ...titles, [OTHER]: say("Other") } : titles;
     const fields = withSeriesTitles(input.fields, dimension.name, named);
-    const approximate = layoutAmounts(input, issues, rows, measure, fields, [by]);
-    const reduced = carriedAsDigits(measure)
+    const reduced = sumsNeedDigits(input, rows, measure, fields, parts, { whole: true })
       ? summedRows(input, rows, by, measure, fields, {
           parts,
           names: parts.map((part) => part.name),
@@ -269,6 +269,15 @@ export const implementation: VisualizationImplementation<PieSettings> = {
             { origin: input.table },
           )
         : rows);
+    const approximate = layoutAmounts(
+      input,
+      issues,
+      rows,
+      measure,
+      fields,
+      [by],
+      slices.numbers(measure.name),
+    );
     const name = valueNames(fields, dimension.name);
     const series: SeriesInfo[] = keys.map((key) => ({
       key,
@@ -342,7 +351,12 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       marks: {
         pie: {
           table: slices,
-          members: reduced?.members,
+          // A table of slices holds none of the result's rows as it is.
+          members:
+            reduced?.members ??
+            (gathered
+              ? parts.map((part) => part.rows.map((row) => originalRow(rows, row)))
+              : undefined),
           dimensions: [dimension.name],
           measures: [measure.name],
           // "Other" stands for several values: a click on it names none of them.

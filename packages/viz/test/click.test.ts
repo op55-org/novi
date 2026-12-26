@@ -1,7 +1,9 @@
 import { addUnits, type ResultSet, valueAt, zonedToEpoch } from "@novi/core";
+import { category } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import { type ChartDrawing, clickedValues, type Drawing } from "../src/index.ts";
+import { tableOf } from "../src/issues.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { draw, itemClick, rowWhere } from "./helpers.ts";
 
@@ -36,6 +38,55 @@ describe("clickedValues", () => {
       { column: "product__category", value: "Garden" },
       { column: "sum_total", value: 287_115.9 },
     ]);
+  });
+
+  it("reads a row a chart's own table draws from none of the result's as a group with no number", async () => {
+    const result = fixtures.revenueByCategory();
+    const drawn = chart((await draw("bar", result)).drawing);
+    const mark = drawn.marks.bar;
+    if (!mark) throw new Error("no bar mark");
+    const own = tableOf(
+      {
+        product__category: category(["Garden", "Nowhere"]),
+        sum_total: Float64Array.of(287_115.9, 0),
+      },
+      mark.table,
+      [rowWhere(mark.table, { product__category: "Garden" }), undefined],
+    );
+    const drawing = { ...drawn, marks: { bar: { ...mark, table: own } } };
+    const click = (row: number) =>
+      clickedValues(itemClick(own, { markId: "bar", row, groups: [] }), { result, drawing });
+    expect(click(0)).toContainEqual({ column: "sum_total", value: 287_115.9 });
+    expect(click(1)).toEqual([
+      { column: "product__category", value: "Nowhere" },
+      { column: "sum_total", of: [], whole: true },
+    ]);
+  });
+
+  it("reads a bar along a number as its whole row, whatever order the result's rows came in", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "city", baseType: "string", kind: "breakout" },
+        { name: "latitude", baseType: "float", kind: "breakout" },
+        { name: "count", baseType: "integer", kind: "aggregation" },
+      ],
+      [
+        ["Novi Sad", 45.267, 7],
+        ["Podgorica", 42.441, 12],
+      ],
+    );
+    for (const type of ["bar", "line"]) {
+      const drawing = chart((await draw(type, result, { x: "latitude" })).drawing);
+      const mark = drawing.marks[type];
+      if (!mark) throw new Error(`no ${type} mark`);
+      const row = rowWhere(mark.table, { latitude: 42.441, count: 12 });
+      const click = itemClick(mark.table, { markId: type, row, groups: [] });
+      expect(clickedValues(click, { result, drawing })).toEqual([
+        { column: "latitude", value: 42.441 },
+        { column: "city", value: "Podgorica" },
+        { column: "count", value: 12 },
+      ]);
+    }
   });
 
   it("reads a point of a series split by a number as the number, not its name", async () => {
@@ -94,6 +145,65 @@ describe("clickedValues", () => {
     });
     expect(clickedValues(click, { result, drawing })).toEqual([
       { column: "created_at_month", from: october, to: november },
+    ]);
+  });
+
+  it("reads an item of a time drawn by a coarser unit as that whole period, however it was found", async () => {
+    // Orders by the hour in Berlin, over the day of 23 hours its summer time starts on.
+    const hours = fixtures.periods({ year: 2026, month: 3, day: 28 }, 60, "hour", BERLIN);
+    const result = fixtures.makeResult(
+      [
+        { name: "hour", baseType: "datetime", unit: "hour" },
+        { name: "count", baseType: "integer", kind: "aggregation", additive: true },
+      ],
+      hours.map((hour, index) => [hour, index]),
+      { timeZone: BERLIN },
+    );
+    const line = chart((await draw("line", result, {}, staticBerlin())).drawing);
+    const mark = line.marks.line;
+    if (!mark) throw new Error("no line mark");
+    const drawing: ChartDrawing = {
+      ...line,
+      marks: { line: { ...mark, drawnBy: { hour: "day" } } },
+    };
+    const day = zonedToEpoch({ year: 2026, month: 3, day: 29 }, BERLIN);
+    const next = zonedToEpoch({ year: 2026, month: 3, day: 30 }, BERLIN);
+    expect(next - day).toBe(23 * 3_600_000);
+    const range = { column: "hour", from: day, to: next };
+    // One of its hours; several, which share the day and nothing finer.
+    const one = itemClick(mark.table, { markId: "line", row: 30, groups: [] });
+    // Its number is that hour's, and other hours of the day hold others.
+    const hourAt = (row: number) => [
+      {
+        column: "hour",
+        from: resultValue(result, "hour", row),
+        to: Number(resultValue(result, "hour", row)) + 3_600_000,
+      },
+    ];
+    expect(clickedValues(one, { result, drawing })).toEqual([
+      range,
+      { column: "count", value: 30, of: [hourAt(30)] },
+    ]);
+    const several = itemClick(mark.table, { markId: "line", groups: [], positions: [24, 30, 46] });
+    expect(clickedValues(several, { result, drawing })).toEqual([
+      range,
+      { column: "count", of: [24, 30, 46].map(hourAt) },
+    ]);
+    // All 23 of them are the day's.
+    const all = Array.from({ length: 23 }, (_, index) => index + 24);
+    const whole = itemClick(mark.table, { markId: "line", groups: [], positions: all });
+    expect(clickedValues(whole, { result, drawing })).toEqual([
+      range,
+      { column: "count", of: all.map(hourAt), whole: true },
+    ]);
+    // A group Herceg names by one of its hours is the day too.
+    const group = { field: "hour", value: day + 5 * 3_600_000, time: true };
+    const grouped = itemClick(mark.table, { markId: "line", groups: [group], positions: [] });
+    expect(clickedValues(grouped, { result, drawing })).toEqual([range]);
+    // Hours of two days share no day: the number says them by themselves.
+    const across = itemClick(mark.table, { markId: "line", groups: [], positions: [23, 24] });
+    expect(clickedValues(across, { result, drawing })).toEqual([
+      { column: "count", of: [hourAt(23), hourAt(24)] },
     ]);
   });
 
@@ -250,7 +360,7 @@ describe("clickedValues", () => {
     expect(bars.brush).toBeUndefined();
   });
 
-  it("reads a pivot's cell of several rows as its groupings, never one row's number", async () => {
+  it("reads a pivot's cell of several rows as its groupings and the group they are, never one row's number", async () => {
     const result = fixtures.averageByTeamAndRegion();
     const { drawing } = await draw("pivot", result, { rows: "team", pivot: "region" });
     const context = { result, drawing };
@@ -262,6 +372,16 @@ describe("clickedValues", () => {
     ).toEqual([
       { column: "team", value: "A" },
       { column: "region", value: "East" },
+      {
+        column: "avg_total",
+        of: [
+          [
+            { column: "team", value: "A" },
+            { column: "region", value: "East" },
+          ],
+        ],
+        whole: true,
+      },
     ]);
     expect(
       clickedValues(
@@ -293,10 +413,25 @@ describe("clickedValues", () => {
       { column: "status", value: "Paid" },
       { column: "sum_total", value: resultValue(result, "sum_total", row) },
     ]);
-    // A totals column's cell, and the cell naming the row: the row's grouping.
+    // A totals column's cell: the row's grouping, and the cells it adds. The
+    // cell naming the row: its grouping alone.
+    const statuses = Array.from({ length: result.rowCount }, (_, each) => each)
+      .filter((each) => resultValue(result, "product__category", each) === "Outdoor")
+      .map((each) => resultValue(result, "status", each));
+    expect(statuses.length).toBeGreaterThan(1);
     expect(
       clickedValues({ kind: "pivot-cell", rows: "Outdoor", measure: "sum_total" }, context),
-    ).toEqual([{ column: "product__category", value: "Outdoor" }]);
+    ).toEqual([
+      { column: "product__category", value: "Outdoor" },
+      {
+        column: "sum_total",
+        of: statuses.map((value) => [
+          { column: "product__category", value: "Outdoor" },
+          { column: "status", value },
+        ]),
+        whole: true,
+      },
+    ]);
     expect(clickedValues({ kind: "pivot-cell", rows: "Outdoor" }, context)).toEqual([
       { column: "product__category", value: "Outdoor" },
     ]);
@@ -306,6 +441,45 @@ describe("clickedValues", () => {
         context,
       ),
     ).toEqual([]);
+  });
+
+  it("says the rows of no groups a part adds by their numbers, where a row beside them is left out", async () => {
+    const rows = (...amounts: [string, number | null][]) =>
+      fixtures.makeResult(
+        [
+          { name: "region", baseType: "string", kind: "raw" },
+          { name: "amount", baseType: "float", kind: "raw", role: "measure" },
+        ],
+        amounts,
+      );
+    const clicked = async (result: ReturnType<typeof rows>) => {
+      const drawing = chart((await draw("pie", result)).drawing);
+      const mark = drawing.marks.pie;
+      if (!mark) throw new Error("no slices");
+      const positions = Array.from({ length: mark.table.length }, (_, row) => row).filter(
+        (row) => mark.table.value("region", row) === "Retail",
+      );
+      const click = itemClick(mark.table, { markId: "pie", positions, groups: [] });
+      return clickedValues(click, { result, drawing });
+    };
+    const retail = { column: "region", value: "Retail" };
+    const number = (...values: number[]) => ({
+      column: "amount",
+      of: values.map((value) => [{ column: "amount", value }]),
+    });
+    const others: [string, number][] = [
+      ["Retail", 4],
+      ["Corporate", 9],
+      ["Retail", 7],
+      ["Retail", 4],
+    ];
+    // One below zero is not drawn: the two 4s are said once.
+    expect(await clicked(rows(["Retail", -2], ...others))).toEqual([retail, number(4, 7)]);
+    // Every row of the name but one with no number, which adds none: the name says them.
+    expect(await clicked(rows(["Retail", null], ...others))).toEqual([retail]);
+    // Rows the database cut off may hold the same numbers.
+    const cut = { ...rows(["Retail", -2], ...others), truncated: true };
+    expect(await clicked(cut)).toEqual([retail, number()]);
   });
 
   it("reads clicks on nothing that stands for values as nothing", async () => {
@@ -390,7 +564,16 @@ describe("the result rows behind a mark", () => {
         expect(clickedValues(click, { result, drawing })).toEqual([
           { column: "skill", value: "Speed" },
           ...(additive
-            ? []
+            ? [
+                {
+                  column: "amount",
+                  of: [january, february].map((from, month) => [
+                    { column: "skill", value: "Speed" },
+                    { column: "at", from, to: Date.UTC(2026, month + 1, 1) },
+                  ]),
+                  whole: true,
+                },
+              ]
             : [
                 { column: "at", from: february, to: Date.UTC(2026, 2, 1) },
                 { column: "amount", value: 10 },

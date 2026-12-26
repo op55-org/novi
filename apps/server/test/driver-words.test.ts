@@ -136,6 +136,7 @@ const ORDERS: IntrospectedTable = {
   foreignKeys: [],
   partitionKey: [],
   sortKey: [],
+  mainTime: null,
 };
 
 /** `engine` as it is but for what its driver does, which is to speak. */
@@ -199,9 +200,10 @@ function speaking(engine: EngineDefinition): EngineDefinition {
 let places = 0;
 
 /** A kind of synced source by that id, which speaks as it connects, is tested, and is read. */
-const speakingKind = ({ id, displayName, limits }: SyncedKind): SyncedKind => ({
+const speakingKind = ({ id, displayName, experimental, limits }: SyncedKind): SyncedKind => ({
   id,
   displayName,
+  experimental,
   limits,
   form: FORM,
   scope: ({ host }) => ({ host: String(host ?? "") }),

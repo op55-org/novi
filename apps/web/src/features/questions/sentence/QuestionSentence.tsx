@@ -1,4 +1,4 @@
-import type { StructuredQuery } from "@novi/core";
+import type { QueryColumn, StructuredQuery, WeekStart } from "@novi/core";
 import {
   type EditContext,
   type EditResult,
@@ -23,6 +23,7 @@ import {
 import { useMediaQuery } from "../../../app/media.ts";
 import { t } from "../../../i18n/index.ts";
 import { Button, cx, Phrase, PhraseAdd, Sentence } from "../../../ui/index.ts";
+import type { QuestionEdit } from "../history.ts";
 import {
   planTables,
   type QuestionMetadata,
@@ -55,13 +56,22 @@ import { JoinEditor } from "./joins.tsx";
 export interface QuestionSentenceProps {
   query: StructuredQuery;
   metadata: QuestionMetadata;
+  /** Whether the question is untouched since it opened (`QuestionDraft.asOpened`). */
+  asOpened?: boolean | undefined;
   /** Applies one of the query library's edits; absent when the person may not change the question. */
-  onEdit?: ((edit: (query: StructuredQuery) => EditResult) => void) | undefined;
+  onEdit?: ((edit: QuestionEdit) => void) | undefined;
   /** The sentence names the page: a heading. */
   as?: "h1" | "p";
   className?: string;
   /** The report's zone, the one its answers are in: dates and times are edited in it. */
   timeZone: string;
+  /** The day the report's weeks start on; Monday where absent. */
+  weekStart?: WeekStart | undefined;
+  /**
+   * The columns of the answer on screen, while it answers the question as
+   * it stands: a grouping whose unit is left to Novi says the one it took.
+   */
+  answer?: readonly QueryColumn[] | undefined;
   /**
    * The id of the line that says why the question cannot run, where its
    * answer would be: each part with a problem is described by it.
@@ -141,15 +151,18 @@ interface Addition {
 export function QuestionSentence({
   query,
   metadata,
+  asOpened,
   onEdit,
   as = "p",
   className,
   timeZone,
+  weekStart,
+  answer,
   problemId,
 }: QuestionSentenceProps) {
   const parts = useMemo(
-    () => sentence(query, metadata.provider, { ...metadata.calls, timeZone }),
-    [query, metadata, timeZone],
+    () => sentence(query, metadata.provider, { ...metadata.calls, timeZone, answer }),
+    [query, metadata, timeZone, answer],
   );
   const root = useRef<HTMLDivElement>(null);
   const narrow = useMediaQuery(COMPACT_SENTENCE[0]);
@@ -167,6 +180,9 @@ export function QuestionSentence({
       metadata: metadata.provider,
       buildableOnly: true,
       ...metadata.calls,
+      asOpened,
+      timeZone,
+      weekStart,
     };
     const questions = (given: EditContext) => (id: string) => given.metadata.question(id);
     return {
@@ -195,7 +211,7 @@ export function QuestionSentence({
           if (plan.missing.length === 0) {
             const ready = withTables(given, plan.held, result.query.datasourceId);
             focusAfter.current ??= "any";
-            onEdit((current) => edit(current, ready));
+            onEdit((current, now) => edit(current, { ...ready, ...now }));
             return result;
           }
           try {
@@ -214,8 +230,9 @@ export function QuestionSentence({
         }
       },
       timeZone,
+      answer,
     };
-  }, [query, metadata, onEdit, timeZone, queryClient]);
+  }, [query, metadata, asOpened, onEdit, timeZone, weekStart, answer, queryClient]);
 
   // After an edit, a phrase that had focus may be gone (removed, or a prompt
   // that became a phrase): focus the phrase of the kind changed, so the
@@ -439,7 +456,7 @@ function PromptButton({
           </SentenceEnvironmentProvider>
         )}
       >
-        {prompt.words}
+        {prompt.words === undefined ? undefined : <span>{prompt.words}</span>}
       </PhraseAdd>
       {glued ? null : " "}
     </>

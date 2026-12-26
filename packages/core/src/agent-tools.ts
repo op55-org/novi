@@ -6,13 +6,15 @@ import {
   historyTargetSchema,
   ownedQuestionInputSchema,
   parameterInputSchema,
+  queryInputSchema,
   tabInputSchema,
   visualizationInputSchema,
   visualizationSchema,
 } from "./api/index.ts";
 import { idSchema } from "./ids.ts";
 import { parameterValuesSchema, querySchema } from "./query.ts";
-import { baseTypeSchema, jsonSchema, semanticTypeSchema } from "./types.ts";
+import { textUse } from "./storable.ts";
+import { baseTypeSchema, jsonSchema, semanticTypeSchema, timeUnitSchema } from "./types.ts";
 
 /**
  * The input and output of the first tools for agents. Every output keeps
@@ -97,6 +99,9 @@ export const toolColumnSchema = z.strictObject({
   displayName: holds("name", z.string()),
   baseType: baseTypeSchema,
   semanticType: holds("structure", semanticTypeSchema.nullable()),
+  unit: timeUnitSchema
+    .optional()
+    .describe("For times put in buckets: the unit of time, chosen by a person or by Novi."),
 });
 export type ToolColumn = z.infer<typeof toolColumnSchema>;
 
@@ -435,6 +440,14 @@ const tableSummaryOutput = {
   description: holds("content", z.string().nullable()),
   kind: holds("structure", z.string()),
   rowEstimate: z.number().nullable(),
+  large: z
+    .boolean()
+    .describe(
+      "Whether it has so many rows, by what this installation counts as large, that a question on it is best started on a recent period of `mainTime`: a person who starts one sees such a period first. A query document gets nothing it does not say: filter one on a large table by `mainTime` unless every row is wanted. False does not mean that it is small: it is also false of a table without a `mainTime`, and of one the person may not build questions on. `rowEstimate` says how many rows it has, where they see all of them.",
+    ),
+  mainTime: holds("name", z.string().nullable()).describe(
+    "The field whose time says when a row is from, by its name; null where the table has none that a question can use.",
+  ),
   access: z.enum(["view", "query"]),
   rowsLimited: z.boolean().describe("Whether the person sees only some of its rows."),
 };
@@ -471,6 +484,9 @@ export const describeTableOutput = z.strictObject({
         fields: z.array(
           z.strictObject({
             name: holds("name", z.string()),
+            storedAs: holds("name", z.string())
+              .optional()
+              .describe("What SQL calls it, where that is not `name`."),
             displayName: holds("name", z.string()),
             description: holds("content", z.string().nullable()),
             databaseType: holds("structure", z.string()),
@@ -533,7 +549,7 @@ export const describeTableOutput = z.strictObject({
 // check_query, run_query
 // ---------------------------------------------------------------------------
 
-export const checkQueryInput = z.strictObject({ query: querySchema });
+export const checkQueryInput = textUse("unsaved", z.strictObject({ query: querySchema }));
 
 export const checkQueryOutput = z.strictObject({
   ok: z.boolean().describe("Whether the query would run."),
@@ -547,25 +563,28 @@ export const checkQueryOutput = z.strictObject({
   note: toolNoteSchema,
 });
 
-export const runQueryInput = z
-  .strictObject({
-    query: querySchema.optional().describe("A query document to run."),
-    questionId: idSchema.optional().describe("Or a saved question to run as it is saved."),
-    parameters: parameterValuesSchema
-      .optional()
-      .describe("Values of the variables of a query written by hand, by name."),
-    limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(2_000)
-      .optional()
-      .describe("At most this many rows; the installation's own limit applies too."),
-  })
-  .refine((input) => (input.query === undefined) !== (input.questionId === undefined), {
-    message: "Give a query or a questionId, not both.",
-    path: ["query"],
-  });
+export const runQueryInput = textUse(
+  "unsaved",
+  z
+    .strictObject({
+      query: querySchema.optional().describe("A query document to run."),
+      questionId: idSchema.optional().describe("Or a saved question to run as it is saved."),
+      parameters: parameterValuesSchema
+        .optional()
+        .describe("Values of the variables of a query written by hand, by name."),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(2_000)
+        .optional()
+        .describe("At most this many rows; the installation's own limit applies too."),
+    })
+    .refine((input) => (input.query === undefined) !== (input.questionId === undefined), {
+      message: "Give a query or a questionId, not both.",
+      path: ["query"],
+    }),
+);
 
 /** A cell of a row: numbers too large for a double, and times, come as text. */
 const cellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
@@ -626,7 +645,7 @@ const draftOutput = z.strictObject({
 export const draftQuestionInput = z.strictObject({
   name: entityNameSchema,
   description: descriptionSchema.optional(),
-  query: querySchema,
+  query: queryInputSchema,
   visualization: visualizationInputSchema
     .optional()
     .describe(

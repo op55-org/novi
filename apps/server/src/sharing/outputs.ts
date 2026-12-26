@@ -1,5 +1,6 @@
 import { EngineFailure } from "@novi/connectors";
 import {
+  asQueryColumn,
   isNoviError,
   type NativeQuery,
   NoviError,
@@ -9,19 +10,21 @@ import {
   type PublicPreview,
   type QueryColumn,
 } from "@novi/core";
-import { hasValue, sameExpr } from "@novi/query";
+import { reviewValuesError, sameExpr } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { StoredColumns } from "../db/result-columns.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { runQuery } from "../pipeline/run.ts";
+import { type RunSpec, runQuery } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 
 /** One reading of each SQL question, private to a single management request. */
 export type NativeOutputs = Map<string, { query: NativeQuery; columns: QueryColumn[] }>;
 
+type NamedAs = NonNullable<RunSpec["namedAs"]>;
+
 class Observe extends Error {
-  queries = new Map<string, { query: NativeQuery; name: string; keys: StoredColumns }>();
+  queries = new Map<string, { query: NativeQuery; name: string; namedAs: NamedAs }>();
 }
 
 /** Only questions included in the authorized candidate can ask for a reading. */
@@ -37,27 +40,24 @@ export function requestOutputs(
   for (const [
     id,
     {
-      snapshot: { query, name, resultColumns },
+      snapshot: { query, name, resultColumns, visualization },
     },
   ] of questions) {
     const parameters = inputs.get(id) ?? [];
     if (parameters.length) reviewInputs.push({ id, name, parameters });
     if (query.type === "native" && !sameExpr(observed?.get(id)?.query, query))
-      needed.queries.set(id, { query, name, keys: reviewKeys.get(id) ?? resultColumns });
+      needed.queries.set(id, {
+        query,
+        name,
+        namedAs: {
+          id,
+          columns: reviewKeys.get(id) ?? resultColumns,
+          settings: visualization.settings,
+        },
+      });
   }
-  if (
-    reviewInputs.some(({ id, parameters }) =>
-      parameters.some((p) => !hasValue(values?.[id]?.[p.id])),
-    )
-  )
-    throw new NoviError("invalid-request", "Choose values to review the SQL.", {
-      details: { reviewInputs },
-    });
-  for (const [id, supplied] of Object.entries(values ?? {})) {
-    const parameters = inputs.get(id);
-    if (!parameters || Object.keys(supplied).some((key) => !parameters.some((p) => p.id === key)))
-      throw new NoviError("conflict", "The variables changed. Review the page again.");
-  }
+  const error = reviewValuesError(reviewInputs, values);
+  if (error) throw error;
   if (!needed.queries.size) return;
   if (observed) throw new NoviError("conflict", "The SQL changed. Review the page again.");
   throw needed;
@@ -69,13 +69,13 @@ type Observation =
   | { kind: "failed"; reason: string };
 
 // Never run a data source statement inside a transaction on the application
-// database. A single-row run still uses the ordinary time, memory and turn
-// limits. No result is written back to the saved question.
+// database. The run uses the ordinary time, memory and turn limits. No
+// result is written back to the saved question.
 async function observe(
   services: Services,
   subject: UserSubject,
   query: NativeQuery,
-  reviewKeys: StoredColumns,
+  namedAs: NamedAs,
   signal: AbortSignal,
   values: ParameterValues,
 ): Promise<Observation> {
@@ -95,14 +95,12 @@ async function observe(
         origin: "composed",
         source: { type: "query", query },
         values,
-        rowLimit: 1,
-        reviewKeys,
+        describes: true,
+        namedAs,
         fresh: true,
       },
     );
-    const columns = result.columns.map(
-      ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
-    );
+    const columns = result.columns.map(asQueryColumn);
     if (!columns.length) return { kind: "failed", reason: "The SQL returned no columns." };
     return { kind: "observed", columns };
   } catch (error) {
@@ -136,9 +134,9 @@ export async function withOutputs<T>(
   } catch (error) {
     if (!(error instanceof Observe)) throw error;
     const observed: NativeOutputs = new Map();
-    for (const [id, { query, name, keys }] of error.queries) {
+    for (const [id, { query, name, namedAs }] of error.queries) {
       signal.throwIfAborted();
-      const result = await observe(services, subject, query, keys, signal, values?.[id] ?? {});
+      const result = await observe(services, subject, query, namedAs, signal, values?.[id] ?? {});
       if (result.kind === "interrupted") throw result.error;
       if (result.kind === "failed")
         throw new NoviError(
