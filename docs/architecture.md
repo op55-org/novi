@@ -7968,7 +7968,8 @@ startup.
   one stops the server with a message naming it. Settings an admin may
   change at run time are in the application database. `NOVI_SITE_URL` is
   the one source of the public origin: for cookies, redirects, and the
-  cross-site check.
+  cross-site check. [Environment variables](guide/reference/settings.md)
+  lists every one, from the code.
 
 | Variable | Default | Holds |
 | --- | --- | --- |

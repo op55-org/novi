@@ -451,9 +451,9 @@ A cluttered screen is a failed one. Before adding words, remove some.
 | Once | A thing is said once per screen. Nothing on screen repeats what a title, a label, or a button already says. |
 | Advanced is closed | Options most people never change are behind one disclosure, closed, with a plain name: one per form, at its end ("Advanced options"). |
 
-Explanations, background, and how-to belong in the documentation site
-(planned, separate from the app); until it is written,
-[guide-notes.md](guide-notes.md) collects them by screen. Planned with the site: the app
+Explanations, background, and how-to belong in the documentation site,
+separate from the app, which is made from [the guide](guide/README.md) and
+the documents beside it. Planned: the app
 links to it from one Help entry, and from a "Learn more" link only where a
 decision has consequences a person cannot undo or see: who can read what,
 credentials, deleting.

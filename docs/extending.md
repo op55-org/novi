@@ -1,14 +1,17 @@
 # Extending Novi
 
-How to add to Novi through its public contracts. Each section is one kind
-of addition: the files to write, the contract of each part, and the tests
+How to add to Novi through its public contracts. Each section but the first
+and the last is one kind of addition: the files to write, the contract of each part, and the tests
 that prove it works.
 
+- [Changing a stored document](#changing-a-stored-document)
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
+- [Adding a synced source](#adding-a-synced-source)
 - [Adding a sign-in provider](#adding-a-sign-in-provider)
 - [Adding a channel](#adding-a-channel)
 - [Adding a tool for agents](#adding-a-tool-for-agents)
+- [Checking a web fake against the server](#checking-a-web-fake-against-the-server)
 
 ## Changing a stored document
 
@@ -23,7 +26,9 @@ a saved document and check that an older server refuses to write.
 A chart type is a **visualization**: a definition the picker reads at once,
 and an implementation loaded when the visualization is first used. The web
 app, the settings panel, the states, clicks, and exports know a
-visualization from the registry alone; nothing else names it.
+visualization from the registry alone; nothing else names it. Public pages
+and emailed reports draw the built-in ones only: each makes a registry of
+its own.
 
 ### The files to write
 
@@ -1299,7 +1304,7 @@ covers. What most often needs care:
   it from each data source's languages in `GET /api/v1/datasources`
   (`SourceLanguage.syntax`). No reader names an engine.
 - **Errors** (`mapError`): codes for timeouts, cancellation, missing
-  objects, and refused access. The server does not call it yet: what
+  objects, and refused access. The server does not call it: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
 - **No infinity inside a statement** (`finite`, `overflow`, `divide`):
@@ -1617,7 +1622,7 @@ Things to settle for a language, as InfluxQL did:
 | What only reads | Statements the driver lets through (`SELECT`, `SHOW`), with the server the second lock |
 | Built on | Never: only SQL is embedded in SQL |
 
-**What the contract cannot say yet (planned).** Two kinds of language
+**What the contract cannot say.** Two kinds of language
 need the contract extended, not only a new page:
 
 - A language whose request has parts outside its text, as PromQL's range
@@ -1898,7 +1903,10 @@ there, as the charts' example is:
   (`packages/connectors/src/index.ts`), one of its dialect
   (`packages/sql/src/dialects/index.ts`), one entry in `builtinEngines()`,
   one line registering each of its two test descriptors, and the fixtures
-  `pnpm fixtures` writes. Nothing else names it.
+  `pnpm fixtures` writes.
+- An engine tested on a server of its own: the script that starts it, named
+  in the `vitest.config.ts` of `packages/connectors`, `packages/sql`, and
+  `apps/server`, and its walkthrough's entry in `scripts/walkthroughs.mjs`.
 - The sample data source is a SQLite file, and its module names SQLite
   (`apps/server/src/datasources/sample.ts`): the sample is that module's
   own, not something an engine provides.
@@ -2278,10 +2286,10 @@ What every kind must hold to:
 ## Adding a channel
 
 Write a module under `apps/server/src/channels/` implementing `Channel`
-from `registry.ts`. Add one entry to `builtinChannels`. A build or test can
-also pass a registry to `createApp`. Use a stable id and a name people
-will recognize. Shared forms, settings, subscriptions and workers read
-the registry.
+from `registry.ts`. Add one entry to `builtinChannels`. A test can also pass
+a registry to `createApp`; a build of its own cannot, since `startNovi`
+takes engines alone. Use a stable id and a name people will recognize.
+Shared forms, settings, subscriptions and workers read the registry.
 
 - Declare a core `FormSpec`. Use secret controls for credentials. Include
   every field capable of changing the destination or account in
@@ -2348,8 +2356,9 @@ names it. Read [Agents](architecture.md#agents) first.
 | `apps/server/src/agents/builtin.ts` | One entry in `builtinTools()`. |
 | `apps/server/test/agents-*.test.ts` | Its rows in the access table, and its own tests. |
 
-A build of its own registers on the registry it passes to `createApp`
-(`tools`) instead; `agents-tools.test.ts` does so with `who_am_i`:
+A test registers on the registry it passes to `createApp` (`tools`)
+instead, as `agents-tools.test.ts` does with `who_am_i`. A build of its own
+cannot, since `startNovi` takes engines alone.
 
 ```ts
 const whoAmI = defineTool({

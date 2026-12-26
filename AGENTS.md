@@ -21,8 +21,9 @@ and code the next person can extend. Do not optimize for volume of code.
 | `packages/viz` | Visualization registry and definitions over Herceg. No React, no Node-only APIs. |
 | `apps/server` | The HTTP API, sign-in, access rules, query pipeline, application database. |
 | `apps/web` | The React app. |
+| `apps/docs` | The documentation site, made from `docs/`. |
 | `deploy` | Dockerfile, compose file, AWS templates. |
-| `docs` | Permanent documentation. |
+| `docs` | Permanent documentation; `docs/guide` is the guide for the people who use and administer Novi. |
 | `vendor` | Herceg tarballs (see [Herceg](#herceg)). |
 | `tmp` | Gitignored scratch space: briefs, reviews, experiments. Never commit from it. |
 
@@ -36,7 +37,7 @@ core <- query <- web
 ```
 
 - Packages never import apps. `web` never imports `server`, `sql`, or
-  `connectors`.
+  `connectors`. `docs` imports nothing of the others.
 - If two packages need the same thing, it belongs in the lower one. Do not
   copy a type or a rule: move it. Query knowledge (what columns exist at a
   point, which operators fit a type, how a part is named) lives in
@@ -58,6 +59,12 @@ pnpm test                # the fixtures check, then every package's tests
 pnpm boundaries          # check the import rules above
 pnpm fixtures            # write the web app's engine fixtures from the server's engines
 pnpm fixtures:check      # fail when those fixtures are out of date
+pnpm docs:dev            # the documentation site, following the documents as they are written
+pnpm docs:build          # build the site into apps/docs/dist/site, and check its links
+pnpm docs:bases          # build it for two paths in turn: neither may keep the other's addresses
+pnpm docs:reference      # write the guide's reference pages from the code
+pnpm docs:reference:check # fail when those pages are out of date
+pnpm docs:pictures       # make the guide's pictures from the served app
 pnpm walkthroughs        # build, serve on an empty data directory, and walk every screen with --strict
 pnpm several-servers     # real server processes on one PostgreSQL: the limit, takeovers, a suspension, memory
 pnpm vendor:herceg       # rebuild vendor/ from a Herceg checkout
@@ -208,6 +215,21 @@ These hold on every screen; each was a real defect found in review.
   it from elsewhere.
 - When behavior changes, the doc that describes it changes in the same
   commit.
+- `docs/guide` and `docs/running.md` name the app's controls as its screens
+  do: bold is a control's own name, or a sentence that begins a list item
+  or a paragraph.
+- A page of the guide answers one question, and is on the site once
+  `apps/docs/src/map.ts` lists it, as a `##` section of `running.md` or
+  `extending.md` is; a `###` under "Connecting data sources" is on the site
+  once it is written. `apps/docs/screens.json` names the page of each screen
+  of the app: one of the things a screen lists (`/admin/groups/$id`) is
+  explained by that screen's page, and any other new route needs its line.
+- `docs/guide/reference` is written by `pnpm docs:reference` from the code;
+  what an environment variable is for is in `scripts/docs/settings.mjs`.
+- `@novi/docs`'s tests hold every document to the repository: links and
+  anchors, commands, environment variables, the names of controls, and the
+  pictures. What they cannot tell is written at the top of
+  `apps/docs/test/documents.test.ts`.
 
 ## Herceg
 

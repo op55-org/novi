@@ -310,6 +310,13 @@ const WALKTHROUGHS = [
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
   },
+  {
+    name: "guide-pictures",
+    script: "guide-pictures.steps",
+    sizes: "guide",
+    viewportOnly: true,
+    prepare: { script: "guide-pictures-prepare.mjs" },
+  },
   // It adds sign-in providers too, which the sign-in walkthrough expects none of.
   ...["desktop", "phone"].map((size) => ({
     name: size === "desktop" ? "leaving" : "leaving-phone",
@@ -459,6 +466,31 @@ function startServing(serve, base, env, log) {
   });
 }
 
+/** Waits until the sample data's tables are read: a preparation saves questions on them at once. */
+async function sampleRead(base) {
+  const { email, password } = ADMIN;
+  const signedIn = await fetch(`${base}/api/v1/auth/sign-in`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: base, "X-Novi-Request": "1" },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!signedIn.ok) throw new Error(`Signing in failed: ${signedIn.status}`);
+  const cookies = signedIn.headers.getSetCookie().map((line) => line.split(";")[0]);
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const read = await fetch(`${base}/api/v1/datasources`, {
+      headers: { Cookie: cookies.join("; ") },
+    });
+    if (!read.ok) throw new Error(`Reading the data sources failed: ${read.status}`);
+    const { datasources } = await read.json();
+    const sample = datasources.find((source) => source.name === "Sample data");
+    if (sample === undefined) throw new Error("The new installation has no Sample data.");
+    if (sample.sync.lastSyncedAt) return;
+    if (Date.now() > deadline) throw new Error("Sample data was not read within a minute.");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 /** The variables a preparation printed as `export NAME=value` lines. */
 function exported(printed) {
   const variables = {};
@@ -501,7 +533,10 @@ async function installation(theme, walkthroughs, options) {
   };
   const outcomes = [];
   try {
-    if (!walkthroughs.some((each) => each.setsUp)) await setUp(server.base, server.token);
+    if (!walkthroughs.some((each) => each.setsUp)) {
+      await setUp(server.base, server.token);
+      await sampleRead(server.base);
+    }
     const failed = new Set();
     for (const each of walkthroughs) {
       const log = join(out, `${each.name}.log`);
@@ -620,6 +655,7 @@ async function installation(theme, walkthroughs, options) {
           { cwd: WEB, env, log },
         );
         outcome(walked.code === 0);
+        if (each.setsUp && walked.code === 0) await sampleRead(server.base);
       } finally {
         await served?.stop();
       }

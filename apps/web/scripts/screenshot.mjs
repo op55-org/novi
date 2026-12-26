@@ -9,7 +9,7 @@
 //                     built app (`pnpm build` first) is started and stopped
 //   --out <dir>       where to write (default: tmp/screenshots at the repository root)
 //   --sizes <list>    desktop, laptop, narrow, phone, small, zoomed (a desktop window
-//                     zoomed to 200%) (default: desktop,phone)
+//                     zoomed to 200%), guide (the guide's pictures) (default: desktop,phone)
 //   --themes <list>   light, dark (default: light,dark)
 //   --viewport-only   the window only, not the whole page
 //   --strict          console errors and warnings fail the run, as page errors do,
@@ -43,7 +43,10 @@
 //          name=<label> (names the file instead of a hash of the steps),
 //          shot=<label> (shoots the page now, as <route>-<label>, and carries
 //            on: a walkthrough shoots each state it passes; a route with
-//            shot= steps is not shot again at its end),
+//            shot= or crop= steps is not shot again at its end),
+//          crop=<label>::<selector>[::<selector>...] (shoots, as <route>-<label>,
+//            the part of the window that holds the first match of each, with
+//            a little room around: a popover with what it opened from),
 //          goto=<path> (opens another page of the app),
 //          fill=<selector>::<text> (replaces what a field holds; \n is a new line),
 //          targets=<minimum pixels>::<containers> (check visible controls; the
@@ -134,6 +137,9 @@ const SIZES = {
   },
   // A 1280 by 800 window at 200% zoom: half the CSS pixels, each drawn twice as large.
   zoomed: { viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 },
+  // The window of the guide's pictures: narrow enough that its words can still be read
+  // where a page of the guide shows the picture smaller, and sharp on a dense screen.
+  guide: { viewport: { width: 1080, height: 760 }, deviceScaleFactor: 2 },
 };
 
 /** How long `expect=` and `expect-none=` wait, in milliseconds. */
@@ -324,9 +330,10 @@ async function downloadedText(page, path, titles) {
 
 /**
  * Runs a route's steps; returns the selector of the element to shoot, if a
- * step names one. `shoot(label)` takes a picture of the page as it is.
+ * step names one. `shoot(label)` takes a picture of the page as it is, and
+ * `crop(label, selectors)` of the part that holds what they match.
  */
-async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
+async function runSteps(page, steps, { base, shoot, crop, tree, expected, out }) {
   let element = null;
   /** Where the mouse is held, during a drag. */
   let pointer = null;
@@ -414,6 +421,9 @@ async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
     } else if (name === "tree") {
       const [label, selector] = pair(value, "tree");
       await tree(label, selector);
+    } else if (name === "crop") {
+      const [label, ...selectors] = value.split("::");
+      await crop(label, selectors);
     } else if (name === "type") await page.keyboard.type(value);
     else if (name === "wait") await page.waitForTimeout(Number(value));
     else if (name === "expect")
@@ -639,6 +649,31 @@ async function shootElement(page, selector, path) {
   await page.setViewportSize(viewport);
 }
 
+/** The room left around what `crop=` shoots, in CSS pixels. */
+const CROP_MARGIN = 12;
+
+/** The part of the window that holds the first match of each selector. */
+async function cropOf(page, selectors) {
+  const viewport = page.viewportSize();
+  let [left, top, right, bottom] = [viewport.width, viewport.height, 0, 0];
+  for (const selector of selectors) {
+    const target = page.locator(selector).first();
+    await target.waitFor({ state: "visible", timeout: EXPECT_TIMEOUT });
+    const box = await target.boundingBox();
+    if (box === null) throw new Error(`${selector} is not on the page.`);
+    left = Math.min(left, box.x - CROP_MARGIN);
+    top = Math.min(top, box.y - CROP_MARGIN);
+    right = Math.max(right, box.x + box.width + CROP_MARGIN);
+    bottom = Math.max(bottom, box.y + box.height + CROP_MARGIN);
+  }
+  left = Math.max(0, Math.floor(left));
+  top = Math.max(0, Math.floor(top));
+  right = Math.min(viewport.width, Math.ceil(right));
+  bottom = Math.min(viewport.height, Math.ceil(bottom));
+  if (right <= left || bottom <= top) throw new Error(`${selectors.join(", ")} is out of view.`);
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
 /** Creates the first administrator of a new installation, when given its setup token. */
 async function setUp(browser, base) {
   const token = process.env.NOVI_SCREENSHOT_SETUP_TOKEN;
@@ -717,16 +752,27 @@ async function main() {
           await page.evaluate(() => document.fonts.ready);
           // Past the 200 ms before skeletons show, so a loading page looks loaded or loading, not blank.
           await page.waitForTimeout(400);
-          const shoot = async (label) => {
+          const settled = async () => {
             await page.evaluate(() => document.fonts.ready);
             // Two frames, so what the last step changed is drawn.
             await page.evaluate(
               () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
             );
+          };
+          const picture = (label) =>
+            join(options.out, `${slug(route)}-${label}-${size}-${theme}.png`);
+          const shoot = async (label) => {
+            await settled();
             // A whole page is shot from its top: shot scrolled, fixed elements land mid-page.
             if (options.fullPage) await page.evaluate(() => window.scrollTo(0, 0));
-            const path = join(options.out, `${slug(route)}-${label}-${size}-${theme}.png`);
+            const path = picture(label);
             await page.screenshot({ path, fullPage: options.fullPage });
+            console.log(path);
+          };
+          const crop = async (label, selectors) => {
+            await settled();
+            const path = picture(label);
+            await page.screenshot({ path, clip: await cropOf(page, selectors) });
             console.log(path);
           };
           const tree = async (label, selector) => {
@@ -739,13 +785,14 @@ async function main() {
           const element = await runSteps(page, steps, {
             base,
             shoot,
+            crop,
             tree,
             expected,
             out: options.out,
           });
           await page.unrouteAll({ behavior: "ignoreErrors" });
           expected.length = 0;
-          if (steps.some((step) => step.startsWith("shot=")) && !element) continue;
+          if (steps.some((step) => /^(shot|crop)=/.test(step)) && !element) continue;
           const name = `${fileName(written)}-${size}-${theme}.png`;
           const path = join(options.out, name);
           if (element) await shootElement(page, element, path);
