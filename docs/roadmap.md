@@ -24,7 +24,7 @@ layers finished one at a time.
 
 | Area | Planned |
 | --- | --- |
-| Engines | Trino, Amazon Athena, Databricks, Snowflake, Google BigQuery, SQL Server, and Azure SQL Database are written and wait for servers, accounts, and a warehouse to run against; Windows and Microsoft Entra sign-in for SQL Server; Athena signing in with a role; suggestions of Databricks' catalogs. signing in to BigQuery without a key; structured queries on InfluxDB 1 and 2; Prometheus and Elasticsearch as native-only sources. |
+| Engines | Trino, Amazon Athena, Databricks, Snowflake, Google BigQuery, SQL Server, and Azure SQL Database are written and wait for servers, accounts, and a warehouse to run against; Windows and Microsoft Entra sign-in for SQL Server; Athena signing in with a role; suggestions of Databricks' catalogs; signing in to BigQuery without a key; structured queries on InfluxDB 1 and 2; Prometheus and Elasticsearch as native-only sources. |
 | Synced sources | Azure DevOps Boards and Amazon DynamoDB tried against the real services; DynamoDB exports to S3 for tables too large to scan at each sync; Jira; workbook sheets. See [Synced sources](architecture.md#synced-sources). |
 | Large data | Summary tables that answer covered questions without reading the table, first those a warehouse already keeps; scheduled refresh of dashboards; the bytes a run read and a limit on them, where an engine bills by data read. |
 | Agents | An assistant in the app whose model each person connects (signing in with ChatGPT, or a key an administrator sets), with what results may hold chosen per model provider. The tools, drafts, the endpoint, personal tokens, and connecting an app by signing in exist. See [Agents](architecture.md#agents). |
