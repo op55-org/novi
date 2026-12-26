@@ -35,7 +35,8 @@ so that nobody reads years of data by a click.
   quarters, or 100 years.
 - Only administrators can read the number of rows. People who may build
   questions on a table, but see only some of its rows, can still tell that
-  it is large. To keep that from them, choose **None** as its main time.
+  it is large. To keep that from them, give it
+  [no main time](data-model.md#main-time).
 
 ## Which zone a question is counted in
 
