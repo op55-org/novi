@@ -350,7 +350,7 @@ describe("Trino statements", { meta: { engine: "trino" } }, () => {
       databaseType: string,
       temporalStorage: TemporalStorage,
     ) => {
-      const kept = { baseType, databaseType, temporalStorage };
+      const kept = { displayName: "T", baseType, databaseType, temporalStorage };
       const test = trino.keyPresent?.(raw("t"), kept, zones, "reference");
       if (test === undefined) return undefined;
       const { text, params } = render(test, trino);
@@ -388,7 +388,7 @@ describe("Trino statements", { meta: { engine: "trino" } }, () => {
       of(time.toLocal(local, "Europe/Paris")),
       of(time.epochMilliseconds(local)),
       ...["UTC", "Europe/Paris"].map((zone) => of(time.fromLocal(local, zone))),
-      of(time.shownLocal(local, "Europe/Paris")),
+      of(time.shownLocal?.(local, "Europe/Paris") ?? raw("no reading")),
     ]) {
       expect(text).toContain(
         "TRY_CAST(DATE_TRUNC('millisecond', t) AS timestamp(3) with time zone)",
