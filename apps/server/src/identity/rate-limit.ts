@@ -93,6 +93,18 @@ export const PROVIDER_CALLBACK_PER_ADDRESS: RateLimit = {
   windowMs: WINDOW_MS,
 };
 
+/**
+ * Answers nobody here asked for (sign-ins started at a provider) that did
+ * not sign anyone in, per address: 50 in 15 minutes. Any page can make its
+ * visitors' browsers send them, so they have a limit of their own: filling
+ * it keeps no one from signing in from here.
+ */
+export const PROVIDER_UNASKED_PER_ADDRESS: RateLimit = {
+  name: "provider-unasked-address",
+  max: 50,
+  windowMs: WINDOW_MS,
+};
+
 /** Attempts at setup per client address: 20 in 15 minutes. */
 export const SETUP_PER_ADDRESS: RateLimit = {
   name: "setup-address",

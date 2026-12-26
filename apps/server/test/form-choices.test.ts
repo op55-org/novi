@@ -104,7 +104,7 @@ beforeAll(async () => {
       ...createOidcProvider(),
       type,
       form,
-      normalize: async (_, settings) => settings,
+      normalize: async (_, settings) => ({ settings }),
       async listChoices(config, fetch) {
         if (config.token !== secret) throw new Error("No saved token");
         return { choices: [await (await fetch(String(config.address))).text(), secret], more: 0 };

@@ -163,6 +163,31 @@ describe("making a token", () => {
     expect(api.liveTokens(ana).map((token) => token.name)).toEqual(["Claude"]);
   });
 
+  it("sends someone whose provider signs no one in any more through another of theirs", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const acme = { id: newId(), name: "Acme", shape: "redirect" as const };
+    const okta = { id: newId(), name: "Okta", shape: "redirect" as const };
+    api.providers.push({ ...okta, enabled: true });
+    api.signInWays.set(ana.id, {
+      canChangePassword: false,
+      password: false,
+      providers: [okta],
+      sessionProvider: acme,
+    });
+    api.signedIn = ana.id;
+    api.signedInRecently = false;
+    openTab(api, "/account");
+    const dialog = await newTokenDialog(user, "Claude");
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(within(alert).queryByRole("button", { name: "Continue with Acme" })).toBeNull();
+    await user.click(within(alert).getByRole("button", { name: "Continue with Okta" }));
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    expect(api.starts.map((start) => start.providerId)).toEqual([okta.id]);
+  });
+
   it("offers to revoke none once the list is refused, though the next reading fails", async () => {
     const api = new FakeBrowserNovi();
     const ana = api.addPerson("Ana");

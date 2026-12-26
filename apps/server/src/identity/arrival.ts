@@ -18,6 +18,7 @@ import type { ProviderRow } from "./sign-in-providers.ts";
 import {
   believable,
   describeTrial,
+  failedTrial,
   notOffered,
   notSetUp,
   refusedSignIn,
@@ -208,11 +209,6 @@ export async function tryArrival(
     };
   } catch (error) {
     if (!(error instanceof SignInError)) throw error;
-    return {
-      status: "failed",
-      failure: error.failure,
-      problem: error.problem,
-      ...(error.said === null ? {} : { said: error.said }),
-    };
+    return failedTrial(services, row, error);
   }
 }

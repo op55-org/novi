@@ -5,8 +5,8 @@ import {
   type Json,
   normalizeEmail,
   type ProviderCheck,
+  type Registration,
   type SignInFailure,
-  type TrialProblem,
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
@@ -75,12 +75,37 @@ export interface ExternalIdentity {
   name: string | null;
   /** Every claim, for admission rules and group and attribute mappings. */
   claims: Record<string, Json>;
+  /**
+   * For a protocol whose answer proves itself, with nothing exchanged at
+   * the provider that would refuse it a second time: what names this
+   * answer among the provider's, and until when it would pass the checks.
+   * The server records it with the session, while that time runs, and
+   * refuses it again on every server.
+   */
+  once?: { id: string; until: Date };
+  /** When the provider says the person must sign in again, where it does: the session never lasts longer. */
+  endsAt?: Date | null;
+  /**
+   * What an administrator should know of the answer although it is good:
+   * names of its kind's `problems`. A trial says them in words; a sign-in
+   * goes on.
+   */
+  warnings?: readonly string[];
+}
+
+/** A provider's addresses on this site. */
+export interface ProviderAddresses {
+  /** Where a provider that sends the browser back sends it: `/auth/<slug>/callback`. */
+  callback: string;
+  /** Where the kind's `metadata` is served, for a kind that has it: `/auth/<slug>/metadata`. */
+  metadata: string;
 }
 
 /** A configured provider, as its implementation receives it. */
 export interface ProviderConfig {
   id: string;
   slug: string;
+  addresses: ProviderAddresses;
   /** Raised by each saved change: what an implementation caches is good for one revision. */
   revision: number;
   /** Its kind's form's value, without the secret ones. */
@@ -94,35 +119,40 @@ export interface ProviderConfig {
   claims: readonly string[];
 }
 
-/** A configured redirect provider, as its implementation receives it. */
-export type RedirectProviderConfig = ProviderConfig;
-
 /**
  * A sign-in through a provider that did not sign anyone in, in Novi's terms
  * (`SIGN_IN_FAILURES`). Its message is Novi's own words for the server's
  * log; nothing the provider sent is in it. `problem` says more of what was
- * wrong, for the administrator who runs a trial.
+ * wrong, for the log and the administrator who runs a trial: one of the
+ * names its kind says in words (`ProviderKind.problems`).
  */
 export class SignInError extends Error {
   readonly failure: SignInFailure;
-  readonly problem: TrialProblem | null;
+  readonly problem: string | null;
   /**
    * What was wrong in the kind's own words, for the administrator who runs
-   * a trial or a check, where no shared problem says it. The kind writes
-   * it: nothing the provider sent, nor anything the person typed, is in it.
+   * a trial or a check, where no named problem says it (it holds a number,
+   * or a setting's name). The kind writes it: nothing the provider sent,
+   * nor anything the person typed, is in it.
    */
   readonly said: string | null;
-  constructor(
-    failure: SignInFailure,
-    problem: TrialProblem | null = null,
-    said: string | null = null,
-  ) {
+  constructor(failure: SignInFailure, problem: string | null = null, said: string | null = null) {
     super(`A sign-in through a provider failed: ${failure}${problem ? ` (${problem})` : ""}.`);
     this.name = "SignInError";
     this.failure = failure;
     this.problem = problem;
     this.said = said;
   }
+}
+
+/** A form's value as it is kept, once a kind has checked and tidied it. */
+export interface KeptForm {
+  settings: FormValue;
+  /**
+   * What reading it found that does not keep it from being saved and may
+   * still keep everyone out, in words that say what to do. A check says it.
+   */
+  doubt?: string;
 }
 
 /**
@@ -166,6 +196,24 @@ export interface ProviderKind {
    */
   cannotUse?(services: Pick<Services, "config">, settings: FormValue): string | null;
   /**
+   * Whether what a provider of this kind says of someone can include that
+   * their address is verified (`ExternalIdentity.emailVerified`). Where it
+   * never does, an address counts only by the provider's rules, for a
+   * sign-in and for who is said to be able to sign in alike.
+   */
+  verifiesAddresses: boolean;
+  /**
+   * What an administrator registers at the provider, in the order the form
+   * shows it. Absent for a kind whose provider is told nothing of Novi.
+   */
+  registration?(addresses: ProviderAddresses): Registration;
+  /**
+   * The names of what a trial can find wrong with what the provider said,
+   * or doubtful in it, each said in words for the administrator: what it
+   * is, and what to do.
+   */
+  problems?: Readonly<Record<string, string>>;
+  /**
    * The form's value as it is kept: checked and tidied. Throws a
    * `NoviError` (`invalid-request`, with `details.field`) naming what is
    * wrong. `secrets` holds the secret settings it will have once saved; one
@@ -175,10 +223,11 @@ export interface ProviderKind {
     services: Services,
     value: FormValue,
     secrets: Record<string, string>,
-  ): Promise<FormValue>;
+  ): Promise<KeptForm>;
   /**
    * Asks the provider about itself and says what is wrong, for an
-   * administrator. `secrets` holds the secret settings typed, and the
+   * administrator, once `normalize` has read the form and `cannotUse` has
+   * nothing against it. `secrets` holds the secret settings typed, and the
    * stored ones left alone.
    */
   check(
@@ -188,6 +237,39 @@ export interface ProviderKind {
   ): Promise<ProviderCheck>;
 }
 
+/** The random values of an attempt, kept in its transaction until its answer comes. */
+export interface SignInAttempt {
+  /** Names the attempt: the provider sends it back beside its answer. */
+  state: string;
+  /** Ties the answer itself to the attempt, where the protocol has the provider repeat one. */
+  nonce: string;
+  /** Proves to the provider that who exchanges the answer began the attempt (PKCE). */
+  verifier: string;
+}
+
+/** What came back to the callback. */
+export interface ProviderAnswer {
+  /** The callback's address, with what the provider put in its query. */
+  url: URL;
+  /** The fields the browser posted, of a kind whose answer is a form; empty for any other. */
+  form: ReadonlyMap<string, string>;
+  /** When it came, on the database's clock, which every server shares: what it is judged at. */
+  at: Date;
+}
+
+/**
+ * How a kind's answer reaches the callback:
+ *
+ * - `query`: the provider redirects the browser there, with the attempt's
+ *   state as `state` in the query.
+ * - `form`: a page of the provider's has the browser post a form there,
+ *   with the attempt's state in the field `state` names. Over HTTPS the
+ *   cookie that binds the attempt to the browser is then one a browser
+ *   sends with a post from another site (`SameSite=None`); over plain http
+ *   there is none, so such a kind's `cannotUse` says so (`cannotPostBack`).
+ */
+export type AnswersBy = { by: "query" } | { by: "form"; state: string };
+
 /**
  * Sends the browser to a provider and checks what comes back. The server
  * keeps each attempt as a single-use sign-in transaction bound to the
@@ -196,26 +278,44 @@ export interface ProviderKind {
  */
 export interface RedirectProvider extends ProviderKind {
   shape: "redirect";
+  /** It is always told where to send the browser back. */
+  registration(addresses: ProviderAddresses): Registration;
   /**
-   * Where to send the browser, given the attempt's random `state` and
-   * `nonce`, its PKCE `verifier`, and the callback address it must come
-   * back to. Throws `SignInError` (`unreachable`) when the provider cannot
-   * be reached.
+   * What Novi publishes about itself to a provider of this kind, served to
+   * anyone at `addresses.metadata`: nothing in it is a secret or a
+   * setting. Absent for a protocol without such a document.
+   */
+  metadata?(addresses: ProviderAddresses): { contentType: string; body: string };
+  /** How the provider's answer reaches the callback. */
+  answers: AnswersBy;
+  /**
+   * Whether these settings let people start at the provider, whose answer
+   * then comes to a browser that asked for none. Absent for a protocol, or
+   * an implementation, without such answers.
+   */
+  startsThere?(settings: FormValue): boolean;
+  /**
+   * Where to send the browser for `attempt`, to come back to
+   * `provider.addresses.callback`. Throws `SignInError` (`unreachable`)
+   * when the provider cannot be reached.
    */
   begin(
     services: Services,
-    provider: RedirectProviderConfig,
-    attempt: { state: string; nonce: string; verifier: string; redirectUri: string },
+    provider: ProviderConfig,
+    attempt: SignInAttempt,
   ): Promise<{ redirectUrl: string }>;
   /**
-   * Checks the callback (`callbackUrl`, with what the provider sent in its
-   * query) against the attempt, exchanges what it carries, and returns who
-   * signed in. Throws `SignInError` for every way it can fail.
+   * Checks `answer` against the attempt it answers, exchanges what it
+   * carries, and returns who signed in. `attempt` is null for an answer
+   * nobody here asked for, which comes only where `startsThere` allows it
+   * and must say what makes it good for one use (`ExternalIdentity.once`).
+   * Throws `SignInError` for every way it can fail.
    */
   complete(
     services: Services,
-    provider: RedirectProviderConfig,
-    attempt: { callbackUrl: URL; state: string; nonce: string; verifier: string },
+    provider: ProviderConfig,
+    answer: ProviderAnswer,
+    attempt: SignInAttempt | null,
   ): Promise<ExternalIdentity>;
 }
 

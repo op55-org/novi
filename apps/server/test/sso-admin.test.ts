@@ -209,16 +209,18 @@ describe("saving", () => {
     world.provider = on;
   });
 
-  it("offers each kind with its form, and the one address to register where it sends people away", async () => {
+  it("offers each kind with its form and what to register at the provider, where it is told of Novi", async () => {
     const { kinds } = await world.admin.ok(signInProviderRoutes.kinds, {});
     const oidc = kinds.find((kind) => kind.type === "oidc");
     expect(oidc).toMatchObject({
       shape: "redirect",
       slug: "oidc-2",
-      callbackUrl: `${ORIGIN}/auth/oidc-2/callback`,
+      registration: [{ label: "Callback address", value: `${ORIGIN}/auth/oidc-2/callback` }],
     });
-    for (const { shape, slug, callbackUrl } of kinds) {
-      expect(callbackUrl).toBe(shape === "redirect" ? `${ORIGIN}/auth/${slug}/callback` : null);
+    for (const { shape, slug, registration } of kinds) {
+      expect(registration.map((one) => one.value).includes(`${ORIGIN}/auth/${slug}/callback`)).toBe(
+        shape === "redirect",
+      );
     }
     expect(new Set(kinds.map((kind) => kind.shape))).toEqual(
       new Set(["redirect", "credentials", "per-request"]),
@@ -339,7 +341,11 @@ describe("a trial", () => {
       params: { id: world.provider.id },
       body: { response: decodeURIComponent(back.hash.replace(/^#trial=/, "")) },
     });
-    expect(answer).toEqual({ status: "failed", failure: "invalid-response", problem: "nonce" });
+    expect(answer).toEqual({
+      status: "failed",
+      failure: "invalid-response",
+      problem: { name: "nonce", words: "The ID token does not belong to this sign-in." },
+    });
   });
 
   it("goes nowhere when the provider changed since the page showed it", async () => {

@@ -5,6 +5,7 @@ import type { AppEnv } from "../http/router.ts";
 import { hashToken } from "../platform/tokens.ts";
 import type { Services } from "../services.ts";
 import type { SignedIn } from "./accounts.ts";
+import { namesLoopback } from "./outbound.ts";
 import { sessionCookieName } from "./sessions.ts";
 
 /**
@@ -15,6 +16,15 @@ import { sessionCookieName } from "./sessions.ts";
  * `__Host-` cookies (no `Domain`, path `/`, `Secure`); over plain http, as
  * on a loopback address, they have no prefix, which browsers would refuse.
  */
+
+/**
+ * How long the cookie of a session with `lifetimeMs` left lasts, in the
+ * whole seconds a cookie's age is given in, so it never outlives the
+ * session. At none the browser keeps no cookie, so there is no session to
+ * start.
+ */
+export const cookieSeconds = (lifetimeMs: number): number =>
+  Math.max(0, Math.floor(lifetimeMs / 1000));
 
 /**
  * The session cookie of a session just started, lasting as long as the
@@ -32,7 +42,7 @@ export function setSessionCookie(
     httpOnly: true,
     sameSite: "Lax",
     secure,
-    maxAge: Math.max(0, Math.floor(signedIn.lifetimeMs / 1000)),
+    maxAge: cookieSeconds(signedIn.lifetimeMs),
   });
 }
 
@@ -81,24 +91,51 @@ export function bindingCookieName(secure: boolean, state: string): string {
 }
 
 /**
- * Binds an attempt to this browser: `HttpOnly`, `SameSite=Lax` (sent when
- * the provider sends the browser back), `Secure` and host-only over HTTPS,
- * for the attempt's lifetime.
+ * Binds an attempt to this browser: `HttpOnly`, `Secure` and host-only
+ * over HTTPS, for the attempt's lifetime. `SameSite=Lax`, which a browser
+ * sends when the provider redirects it back; for a provider whose page
+ * posts the answer (`crossSitePost`) `SameSite=None`, which it needs to
+ * send a cookie with a post from another site and takes only with
+ * `Secure`. Sent so, the cookie gives another site nothing: it is a random
+ * value that counts only beside the state of the attempt it was made for.
+ * Over plain http such an answer finds its cookie only from the same site
+ * (`cannotPostBack`).
  */
 export function setBindingCookie(
   c: Context<AppEnv>,
   config: Config,
   state: string,
   value: string,
-  maxAgeSeconds: number,
+  { maxAgeSeconds, crossSitePost }: { maxAgeSeconds: number; crossSitePost: boolean },
 ): void {
-  setCookie(c, bindingCookieName(config.site.secure, state), value, {
+  const secure = config.site.secure;
+  setCookie(c, bindingCookieName(secure, state), value, {
     path: BINDING_PATH,
     httpOnly: true,
-    sameSite: "Lax",
-    secure: config.site.secure,
+    sameSite: crossSitePost && secure ? "None" : "Lax",
+    secure,
     maxAge: maxAgeSeconds,
   });
+}
+
+/**
+ * Why no one could come back to this server from the provider's `page`,
+ * which posts the answer of a provider named `provider`, in words that say
+ * what to do; null when they can. What a kind that answers so says as its
+ * `cannotUse`: over plain http the browser keeps the binding cookie from a
+ * form posted by another site. One is tried on this machine all the same,
+ * from the same site as Novi: also over plain http, and at the same host
+ * as written, its port aside (`localhost` and `127.0.0.1` are two sites).
+ */
+export function cannotPostBack(config: Config, provider: string, page: URL): string | null {
+  const { origin, secure } = config.site;
+  if (secure) return null;
+  const novi = new URL(origin);
+  if (!namesLoopback(novi.hostname)) {
+    return `People could not come back from a ${provider} provider to ${origin}: browsers let its page send them on to Novi only over https. Give Novi an https address, and set NOVI_SITE_URL to it.`;
+  }
+  if (page.protocol === novi.protocol && page.hostname === novi.hostname) return null;
+  return `People could not come back from ${page.origin} to ${origin}: while Novi's address is not https, browsers let a ${provider} provider's page send them on only from http://${novi.hostname}. Give Novi an https address, and set NOVI_SITE_URL to it; or, for a provider on this machine, use its address at ${novi.hostname}.`;
 }
 
 export function clearBindingCookie(c: Context<AppEnv>, config: Config, state: string): void {

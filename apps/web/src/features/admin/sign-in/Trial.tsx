@@ -29,7 +29,7 @@ import {
   TextField,
 } from "../../../ui/index.ts";
 import { goAway } from "../../auth/away.ts";
-import { failureWords, problemWords } from "../../auth/failures.ts";
+import { failureWords } from "../../auth/failures.ts";
 import type { TrialTools } from "./ProviderForm.tsx";
 
 /**
@@ -289,17 +289,20 @@ function TrialResult({
     return (
       <Notice tone="danger" role="alert" title={t("The trial did not sign anyone in")}>
         {answer.said ?? failureWords(answer.failure, provider.name)}
-        {answer.problem ? ` ${problemWords(answer.problem)}` : null}
+        {answer.problem ? ` ${answer.problem.words}` : null}
       </Notice>
     );
   }
-  const { identity, claims, decision } = answer;
+  const { identity, claims, warnings, decision } = answer;
   const columns: TableColumn<Claim>[] = [
     { key: "name", header: t("Claim"), rowHeader: true, cell: (claim) => claim.name },
     { key: "value", header: t("Value"), cell: (claim) => <ClaimValue value={claim.value} /> },
   ];
   return (
     <div className="signin-trial__result">
+      {warnings.map((warning) => (
+        <Notice key={warning.name}>{warning.words}</Notice>
+      ))}
       <dl className="signin-facts">
         <dt>{t("Subject")}</dt>
         <dd>{identity.subject}</dd>

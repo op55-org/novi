@@ -96,9 +96,12 @@ export const meSchema = z.strictObject({
     canChangePassword: z.boolean(),
     /** Whether they have a password they may sign in with now. */
     password: z.boolean(),
-    /** The providers they sign in through. */
+    /** The providers they can sign in through now. */
     providers: z.array(ownProviderSchema),
-    /** The provider this session began through; null for a password or a one-time link. */
+    /**
+     * The provider this session began through; null for a password or a one-time link. Not
+     * among `providers` when they could not sign in through it again.
+     */
     sessionProvider: ownProviderSchema.nullable(),
   }),
 });

@@ -330,6 +330,13 @@
       "when": 1798250365816,
       "tag": "0046_download_cut",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798251387792,
+      "tag": "0047_sign_in_answers",
+      "breakpoints": true
     }
   ]
 }

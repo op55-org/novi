@@ -216,6 +216,8 @@ export function createProxyProvider(): PerRequestProvider {
     identifies: ["userHeader"],
 
     cannotUse: trustProblem,
+    // A header holds an address and no word on whether it is verified.
+    verifiesAddresses: false,
 
     async normalize(_services, value) {
       const settings = readSettings(value);
@@ -224,13 +226,11 @@ export function createProxyProvider(): PerRequestProvider {
         const name = settings[field];
         if (name !== null) kept[field] = name;
       }
-      return kept;
+      return { settings: kept };
     },
 
-    async check(services) {
-      const problem = trustProblem(services);
-      return problem === null ? { ok: true } : { ok: false, problem };
-    },
+    // What could be asked of a proxy is whether this server believes one, which `cannotUse` says.
+    check: async () => ({ ok: true }),
 
     read(value, arrival): ExternalIdentity | null {
       if (!arrival.fromSignInProxy) return null;

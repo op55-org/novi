@@ -221,6 +221,14 @@ describe("signing in through a provider", () => {
     );
   });
 
+  it("says to start here when the provider's own page began it", async () => {
+    const { api, okta } = browser();
+    const tab = openTab(api, `/auth/sign-in?failed=started-elsewhere&provider=${okta.id}`);
+    expect((await tab.page().findByRole("alert")).textContent).toBe(
+      "Signing in starts here, not at Okta. Choose Okta below.",
+    );
+  });
+
   it("says nothing of a failure the address names that Novi does not know", async () => {
     const { api } = browser();
     const tab = openTab(api, "/auth/sign-in?failed=%3Cb%3Eoops%3C%2Fb%3E&provider=x");

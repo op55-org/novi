@@ -1,6 +1,7 @@
 import {
   type AccountRef,
   ADMIN_GROUP_ID,
+  type Admission,
   type AttributeValue,
   attributeValueSchema,
   EVERYONE_GROUP_ID,
@@ -42,6 +43,8 @@ import type { ProviderRules } from "./sign-in-providers.ts";
  *   account joins it only when the provider lets existing accounts join,
  *   names its domain, and the account has no identity there. Otherwise
  *   they are refused: an address alone never opens an account.
+ *   `addressStanding` is the one place these two rules are written; who is
+ *   said to be able to sign in were it required is read by it too.
  * - Anyone else gets a new account (no password, in Everyone) only as the
  *   provider's rules for new people allow; an address no one verified is
  *   kept on it as unverified.
@@ -114,19 +117,50 @@ export function newName(identity: Pick<ExternalIdentity, "name">, email: string)
 /** An address's domain; addresses are normalized, and domains compared as they are. */
 const domainOf = (email: string) => email.slice(email.lastIndexOf("@") + 1);
 
-/**
- * The address, if it counts as verified: the provider says it is, or the
- * rules vouch for the provider's addresses at its domain and the provider
- * does not say it is not.
- */
-export function verifiedEmailOf(rules: ProviderRules["admission"], identity: ExternalIdentity) {
-  const email = identity.email;
-  if (email === null) return null;
-  if (identity.emailVerified === true) return email;
-  const vouched =
-    rules.vouches && identity.emailVerified !== false && rules.domains.includes(domainOf(email));
-  return vouched ? email : null;
+/** What a provider's rules make of an address. */
+export interface AddressStanding {
+  /** Whether it counts as verified. Only then is it looked for among the accounts. */
+  verified: boolean;
+  /** Why it does not open the account that has it, or null when it does. */
+  refusal: "unverified-email" | "account-exists" | "domain-not-named" | null;
 }
+
+/**
+ * What a provider's rules make of an address at `domain` of which the
+ * provider says `said`: that it is verified, that it is not, or nothing
+ * (null). It counts as verified when the provider says so, or when the
+ * rules vouch for the provider's addresses at its domain and the provider
+ * does not say otherwise.
+ */
+export function addressStanding(
+  rules: Admission,
+  domain: string,
+  said: boolean | null,
+): AddressStanding {
+  const named = rules.domains.includes(domain);
+  const verified = said === true || (said === null && rules.vouches && named);
+  return {
+    verified,
+    refusal: !verified
+      ? "unverified-email"
+      : !rules.existingAccounts
+        ? "account-exists"
+        : !named
+          ? "domain-not-named"
+          : null,
+  };
+}
+
+/**
+ * The domains whose people's addresses can open their accounts here,
+ * through a provider with these rules, when it says the most its kind can
+ * (`RedirectProvider.verifiesAddresses`).
+ */
+export const joiningDomains = (rules: Admission, kind: { verifiesAddresses: boolean }): string[] =>
+  rules.domains.filter(
+    (domain) =>
+      addressStanding(rules, domain, kind.verifiesAddresses ? true : null).refusal === null,
+  );
 
 interface Account extends AccountRef {
   active: boolean;
@@ -171,7 +205,10 @@ export async function planSignIn(
     user: user ? ref(user) : null,
     byAddress,
   });
-  const verifiedEmail = verifiedEmailOf(rules, identity);
+  const { email } = identity;
+  const domain = email === null ? null : domainOf(email);
+  const standing = domain === null ? null : addressStanding(rules, domain, identity.emailVerified);
+  const verifiedEmail = standing?.verified ? email : null;
 
   /** The account this very identity signs in to. */
   const itsAccount = async () => {
@@ -203,13 +240,10 @@ export async function planSignIn(
     if (!claimHolds) return refused("not-admitted", user);
     account = { kind: "existing", user: ref(user) };
   } else {
-    const email = identity.email;
-    const named = email !== null && rules.domains.includes(domainOf(email));
     if (owner) {
       const found = owner;
       const byAddress = (failure: SignInFailure) => refused(failure, found, true);
-      if (!rules.existingAccounts) return byAddress("account-exists");
-      if (!named) return byAddress("domain-not-named");
+      if (standing?.refusal) return byAddress(standing.refusal);
       const [other] = await executor
         .select({ id: identities.id })
         .from(identities)
@@ -223,7 +257,7 @@ export async function planSignIn(
       if (email === null) return refused("no-email");
       if (rules.newPeople === "domains") {
         if (verifiedEmail === null) return refused("unverified-email");
-        if (!named) return refused("domain-not-named");
+        if (domain === null || !rules.domains.includes(domain)) return refused("domain-not-named");
       }
       if (!claimHolds) return refused("not-admitted");
       account = {

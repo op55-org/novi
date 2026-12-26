@@ -49,6 +49,7 @@ import {
 } from "./rate-limit.ts";
 import { createSession, endUserSessions, type SessionInfo } from "./sessions.ts";
 import type { UserSubject } from "./subject.ts";
+import { isWayIn } from "./ways-in.ts";
 
 /**
  * Accounts: setup, sign-in, one-time links, and the signed-in person's own
@@ -567,7 +568,7 @@ export async function recoveryLink(
 
 /** What `GET /api/v1/me` answers. */
 export async function describeMe(
-  services: Pick<Services, "db" | "signIn">,
+  services: Pick<Services, "db" | "signIn" | "config">,
   subject: UserSubject,
   sessionExpiresAt: Date,
 ): Promise<Me> {
@@ -578,14 +579,23 @@ export async function describeMe(
     })
     .from(users)
     .where(eq(users.id, subject.userId));
-  const providers = (
-    await services.db
-      .select({ id: signInProviders.id, name: signInProviders.name, type: signInProviders.type })
-      .from(identities)
-      .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
-      .where(eq(identities.userId, subject.userId))
-      .orderBy(signInProviders.name)
-  ).map(({ id, name, type }) => ({ id, name, shape: services.signIn.kind(type)?.shape ?? null }));
+  const connected = await services.db
+    .select({
+      id: signInProviders.id,
+      name: signInProviders.name,
+      type: signInProviders.type,
+      enabled: signInProviders.enabled,
+      settings: signInProviders.settings,
+    })
+    .from(identities)
+    .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
+    .where(eq(identities.userId, subject.userId))
+    .orderBy(signInProviders.name);
+  const own = ({ id, name, type }: (typeof connected)[number]) => ({
+    id,
+    name,
+    shape: services.signIn.kind(type)?.shape ?? null,
+  });
   const [session] =
     subject.sessionId === null
       ? []
@@ -595,7 +605,8 @@ export async function describeMe(
           .where(eq(sessions.id, subject.sessionId));
   const required = await readSignInRequired(services.db);
   const hasPassword = user?.hasPassword ?? false;
-  const sessionProvider = providers.find((provider) => provider.id === session?.method) ?? null;
+  // What the session began through stays so, whether or not it is a way in still.
+  const begunThrough = connected.find((provider) => provider.id === session?.method);
   const groupRows = await services.db
     .select({ id: groups.id, name: groups.name })
     .from(groups)
@@ -625,8 +636,8 @@ export async function describeMe(
     signIn: {
       canChangePassword: hasPassword && !required,
       password: hasPassword && !required,
-      providers,
-      sessionProvider,
+      providers: connected.filter((provider) => isWayIn(services, provider)).map(own),
+      sessionProvider: begunThrough ? own(begunThrough) : null,
     },
   };
 }

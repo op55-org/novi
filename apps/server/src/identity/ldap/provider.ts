@@ -130,12 +130,14 @@ export function createLdapProvider(options: LdapOptions = {}): CredentialsProvid
     identifies: ["idAttribute"],
     // Where Novi's own password goes, and how safely it gets there.
     resetOn: ["host", "port", "security", "caCertificate"],
+    // A directory says what an address is, not whether it is verified.
+    verifiesAddresses: false,
 
     async normalize(_services, value, secrets) {
       const settings = readSettings(value);
       if (settings.bindDn === null) delete secrets.bindPassword;
       else assertAccountPassword(secrets.bindPassword);
-      return writeSettings(settings);
+      return { settings: writeSettings(settings) };
     },
 
     async check(services, value, secrets) {

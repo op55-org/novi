@@ -1,4 +1,4 @@
-import type { SignInFailure, TrialProblem } from "@novi/core";
+import type { SignInFailure } from "@novi/core";
 import { t } from "../../i18n/index.ts";
 
 /**
@@ -30,6 +30,10 @@ export function failureWords(failure: SignInFailure, name: string | undefined): 
       return t("That sign-in was already used. Start again.");
     case "other-browser":
       return t("That sign-in was started in another browser or window. Start again here.");
+    case "started-elsewhere":
+      return t("Signing in starts here, not at {provider}. Choose {provider} below.", {
+        provider,
+      });
     case "changed":
       return t("The settings for {provider} changed while you were signing in. Start again.", {
         provider,
@@ -84,39 +88,5 @@ export function failureWords(failure: SignInFailure, name: string | undefined): 
       return t("Too many attempts to sign in from here. Wait a few minutes, then try again.");
     case "interrupted":
       return t("Novi could not finish signing you in. Start again.");
-  }
-}
-
-/** What a trial found wrong, for the administrator who ran it. */
-export function problemWords(problem: TrialProblem): string {
-  switch (problem) {
-    case "signature":
-      return t("The ID token's signature does not verify against the issuer's keys.");
-    case "unknown-key":
-      return t("The ID token is signed with a key the issuer does not publish.");
-    case "unsigned":
-      return t(
-        "The ID token is not signed, or is signed with a shared secret, which Novi does not accept.",
-      );
-    case "issuer":
-      return t("The response names another issuer than the one set here.");
-    case "audience":
-      return t("The ID token is for another client. Check the client ID.");
-    case "nonce":
-      return t("The ID token does not belong to this sign-in.");
-    case "token-expired":
-      return t("The ID token has expired or is not valid yet. Check the server's clock.");
-    case "client":
-      return t("The provider refused the client ID or secret.");
-    case "code":
-      return t(
-        "The provider refused the sign-in's code. Check that the callback address is registered exactly as shown.",
-      );
-    case "subject":
-      return t("The provider's user information is about someone else.");
-    case "no-id-token":
-      return t("The provider sent no ID token. Check that the scopes include openid.");
-    case "malformed":
-      return t("A response from the provider is not what the protocol says it is.");
   }
 }

@@ -156,7 +156,7 @@ export const signInProviders = pgTable(
   "sign_in_providers",
   {
     id: uuid("id").primaryKey(),
-    /** The provider implementation in the registry (`oidc`). */
+    /** The provider implementation in the registry. */
     type: text("type").notNull(),
     name: text("name").notNull(),
     /** In the callback path: `/auth/<slug>/callback`. */
@@ -253,6 +253,12 @@ export const signInTransactions = pgTable(
     expiresAt: at("expires_at").notNull(),
     /** When its callback came: from then on it is used, and a second callback is refused. */
     consumedAt: at("consumed_at"),
+    /**
+     * The form a trial's provider posted, sealed by the secret box, until the
+     * administrator's page completes the trial, which deletes the row. Always
+     * null for a sign-in, and for a provider whose answer comes in the query.
+     */
+    answer: text("answer"),
   },
   (t) => [
     index("sign_in_transactions_expires_idx").on(t.expiresAt),
@@ -261,6 +267,27 @@ export const signInTransactions = pgTable(
       "sign_in_transactions_trial_check",
       sql`(${t.purpose} = 'trial') = (${t.userId} is not null)`,
     ),
+  ],
+);
+
+/**
+ * Answers of providers that are good for one use (a signed assertion), used
+ * up here so no server takes one again while it would still pass the checks.
+ */
+export const signInAnswers = pgTable(
+  "sign_in_answers",
+  {
+    providerId: uuid("provider_id")
+      .notNull()
+      .references(() => signInProviders.id, { onDelete: "cascade" }),
+    /** Hash of what the provider names the answer. */
+    answerHash: text("answer_hash").notNull(),
+    /** When the checks begin to refuse it anyway. The row goes an hour after. */
+    expiresAt: at("expires_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "sign_in_answers_pkey", columns: [t.providerId, t.answerHash] }),
+    index("sign_in_answers_expires_idx").on(t.expiresAt),
   ],
 );
 

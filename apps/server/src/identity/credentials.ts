@@ -29,6 +29,7 @@ import { configOf, findProvider, type ProviderRow, secretsLost } from "./sign-in
 import {
   believable,
   describeTrial,
+  failedTrial,
   notOffered,
   notReached,
   notSetUp,
@@ -252,11 +253,6 @@ export async function tryCredentials(
     return await describeTrial(services, row, identity);
   } catch (error) {
     if (!(error instanceof SignInError)) throw error;
-    return {
-      status: "failed",
-      failure: error.failure,
-      problem: error.problem,
-      ...(error.said === null ? {} : { said: error.said }),
-    };
+    return failedTrial(services, row, error);
   }
 }

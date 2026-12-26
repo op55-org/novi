@@ -8,11 +8,13 @@ import {
   type FormValue,
   type GroupMapping,
   isNoviError,
+  isStorable,
   NoviError,
   newId,
   type ProviderCheck,
   type ProviderImpact,
   type ProviderRefusal,
+  SETTINGS_UNUSABLE,
   type SecretStates,
   type SignInProvider,
   type SignInProviderKind,
@@ -41,7 +43,7 @@ import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { administratorsWhoCanSignIn, assertAdministratorRemains } from "./administrators.ts";
-import type { ConfiguredProvider, ProviderConfig } from "./providers.ts";
+import type { ConfiguredProvider, ProviderAddresses, ProviderConfig } from "./providers.ts";
 import {
   capProviderSessions,
   countProviderSessions,
@@ -49,7 +51,7 @@ import {
   isProviderSession,
   noteSessionsEnded,
 } from "./sessions.ts";
-import { wayInIds } from "./ways-in.ts";
+import { isWayIn, wayInIds } from "./ways-in.ts";
 
 /**
  * Sign-in providers of every shape, for administrators: their rows, their
@@ -126,12 +128,16 @@ function savedSecrets(
 }
 
 /** The configuration its implementation receives. */
-export function configOf(services: Pick<Services, "secrets">, row: ProviderRow): ProviderConfig {
+export function configOf(
+  services: Pick<Services, "secrets" | "config">,
+  row: ProviderRow,
+): ProviderConfig {
   const { requiredClaim } = row.admission.rules;
   const mappings = [...row.groupMappings.mappings, ...row.attributeMappings.mappings];
   return {
     id: row.id,
     slug: row.slug,
+    addresses: addressesOf(services, row.slug),
     revision: row.revision,
     settings: row.settings,
     secrets: openSecrets(services, row),
@@ -148,14 +154,11 @@ export function configOf(services: Pick<Services, "secrets">, row: ProviderRow):
 export const secretsLost = (services: Pick<Services, "secrets">, row: ProviderRow): boolean =>
   row.secret !== null && !services.secrets.canOpen(row.secret, secretBinding(row.id));
 
-/** The one address to register at the provider. */
-export function callbackUrl(services: Pick<Services, "config">, slug: string): string {
-  return `${services.config.site.origin}/auth/${slug}/callback`;
+/** The addresses of the provider named `slug` in them. */
+export function addressesOf(services: Pick<Services, "config">, slug: string): ProviderAddresses {
+  const at = `${services.config.site.origin}/auth/${slug}`;
+  return { callback: `${at}/callback`, metadata: `${at}/metadata` };
 }
-
-/** Whether a kind sends the browser away and back; one no longer on this server might have. */
-const comesBack = (kind: ConfiguredProvider | undefined) =>
-  kind === undefined || kind.shape === "redirect";
 
 export async function findProvider(executor: Executor, id: string): Promise<ProviderRow | null> {
   const [row] = await executor.select().from(signInProviders).where(eq(signInProviders.id, id));
@@ -230,7 +233,7 @@ async function describe(
     ...summaryOf(services, row, people),
     typeAvailable: implementation !== undefined,
     slug: row.slug,
-    callbackUrl: comesBack(implementation) ? callbackUrl(services, row.slug) : null,
+    registration: implementation?.registration?.(addressesOf(services, row.slug)) ?? [],
     settings: row.settings,
     secrets: savedSecrets(services, implementation, row).states,
     admission: row.admission.rules,
@@ -273,10 +276,36 @@ export async function listKinds(services: Services): Promise<SignInProviderKind[
       ...(kind.shape === "credentials" ? { prompt: { name: kind.nameLabel } } : {}),
       form: kind.form,
       slug,
-      callbackUrl: comesBack(kind) ? callbackUrl(services, slug) : null,
+      registration: kind.registration?.(addressesOf(services, slug)) ?? [],
     });
   }
   return kinds;
+}
+
+/**
+ * What Novi publishes about itself at the address of the provider named
+ * `slug`: of the provider there, on or off, or of the kind whose next
+ * provider would be given that address, so it can be registered at the
+ * provider before it is added here. Null for neither, and for a kind that
+ * publishes nothing.
+ */
+export async function publishedMetadata(
+  services: Services,
+  slug: string,
+): Promise<{ contentType: string; body: string } | null> {
+  // No provider has a name the database cannot hold; anyone may ask for one.
+  if (!isStorable(slug)) return null;
+  const [row] = await services.db
+    .select({ type: signInProviders.type })
+    .from(signInProviders)
+    .where(eq(signInProviders.slug, slug));
+  const addresses = addressesOf(services, slug);
+  if (row) return services.signIn.redirect(row.type)?.metadata?.(addresses) ?? null;
+  for (const kind of services.signIn.kinds()) {
+    if (kind.shape !== "redirect" || !kind.metadata) continue;
+    if ((await nextSlug(services.db, kind.type)) === slug) return kind.metadata(addresses);
+  }
+  return null;
 }
 
 export async function listProviders(services: Services): Promise<SignInProviderSummary[]> {
@@ -349,6 +378,7 @@ const sameValue = (a: FormValue[string] | undefined, b: FormValue[string] | unde
 /** A form as read: what will be saved, and the stored secrets it leaves alone, by key. */
 interface ReadForm extends Settled {
   kept: readonly string[];
+  doubt?: string | undefined;
 }
 
 /**
@@ -369,11 +399,11 @@ async function readForm(
     if (secret === null) delete secrets[key];
     else secrets[key] = secret;
   }
-  const settings = await implementation.normalize(services, split.settings, secrets);
+  const { settings, doubt } = await implementation.normalize(services, split.settings, secrets);
   const kept = Object.keys(saved.secrets).filter(
     (key) => secrets[key] !== undefined && split.secrets[key] === undefined,
   );
-  return { settings, secrets, kept };
+  return { settings, secrets, kept, doubt };
 }
 
 /**
@@ -465,6 +495,7 @@ export async function updateProvider(
     groupMappings?: GroupMapping[] | undefined;
     attributeMappings?: AttributeMapping[] | undefined;
     sessionHours?: number | undefined;
+    evenIfUnusable?: boolean | undefined;
   },
 ): Promise<SignInProvider> {
   const read = await loadProvider(services.db, id);
@@ -482,7 +513,11 @@ export async function updateProvider(
             ? noneSaved(read.settings)
             : savedOf(services, implementation, read),
         );
+  const cannot =
+    form === null ? null : (implementation.cannotUse?.(services, form.settings) ?? null);
   return transaction(services.db, async (tx) => {
+    // It can end a way in, as turning a provider off does: held first, as there.
+    if (cannot !== null) await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
     const [current] = await tx
       .select()
       .from(signInProviders)
@@ -500,18 +535,34 @@ export async function updateProvider(
       await assertSubjectsKept(tx, implementation, current, form.settings);
       assertSecretsStay(implementation, current.settings, form);
     }
-    if (changes.groupMappings !== undefined) {
-      await checkGroupMappings(tx, changes.groupMappings);
-      // Nothing mapped to Administrators any more: what it gave there goes at each next sign-in.
-      const maps = (all: readonly GroupMapping[]) => all.some((m) => m.groupId === ADMIN_GROUP_ID);
-      if (maps(current.groupMappings.mappings) && !maps(changes.groupMappings)) {
-        await assertAdministratorRemains(
-          services,
-          tx,
-          { provider: { providerId: id, signIn: false, memberships: true } },
-          `Mapping nothing to Administrators from ${current.name}`,
-        );
-      }
+    if (changes.groupMappings !== undefined) await checkGroupMappings(tx, changes.groupMappings);
+    const maps = (all: readonly GroupMapping[]) => all.some((m) => m.groupId === ADMIN_GROUP_ID);
+    // Nothing mapped to Administrators any more: what it gave there goes at each next sign-in.
+    const unmaps =
+      changes.groupMappings !== undefined &&
+      maps(current.groupMappings.mappings) &&
+      !maps(changes.groupMappings);
+    const endsWayIn = cannot !== null && isWayIn(services, current);
+    if (endsWayIn) {
+      await assertNotLastRequired(services, tx, id, "given settings no one can sign in with");
+    }
+    if (endsWayIn || unmaps) {
+      // Counted together: either alone may leave an administrator whom the other takes away.
+      await assertAdministratorRemains(
+        services,
+        tx,
+        { provider: { providerId: id, signIn: endsWayIn, memberships: unmaps } },
+        endsWayIn
+          ? `Giving ${current.name} settings no one can sign in with`
+          : `Mapping nothing to Administrators from ${current.name}`,
+      );
+    }
+    if (endsWayIn && changes.evenIfUnusable !== true) {
+      throw new NoviError(
+        "conflict",
+        `No one could sign in through ${current.name} with these settings. ${cannot}`,
+        { details: { reason: SETTINGS_UNUSABLE } },
+      );
     }
     const now = services.clock.now();
     await tx
@@ -543,7 +594,11 @@ export async function updateProvider(
       action: "sign-in-provider.update",
       entityType: "sign-in-provider",
       entityId: id,
-      details: { changed: Object.keys(changes).filter((key) => key !== "revision") },
+      details: {
+        changed: Object.keys(changes).filter(
+          (key) => key !== "revision" && key !== "evenIfUnusable",
+        ),
+      },
     });
     return describe(services, tx, await loadProvider(tx, id));
   });
@@ -626,8 +681,9 @@ async function lockProvider(executor: Executor, id: string): Promise<ProviderRow
 }
 
 /**
- * Turns a provider on or off. Turning it off ends the sessions begun
- * through it, and is refused when it is the only way in while single
+ * Turns a provider on or off. Turning it on is refused where this server
+ * cannot use it (its kind's `cannotUse`). Turning it off ends the sessions
+ * begun through it, and is refused when it is the only way in while single
  * sign-on is required, or when no administrator who can sign in would be
  * left.
  */
@@ -844,7 +900,8 @@ export async function providerImpact(
 /**
  * Asks a provider about itself with settings not saved yet: a new one's,
  * or a change of a saved one's, whose stored secrets stand in for those
- * left alone. What the form or the kind refuses is what is wrong.
+ * left alone. What the form or the kind refuses, or this server cannot
+ * use, is what is wrong.
  */
 export async function checkProvider(
   services: Services,
@@ -878,5 +935,7 @@ export async function checkProvider(
     }
     throw error;
   }
+  const problem = implementation.cannotUse?.(services, form.settings) ?? form.doubt;
+  if (problem) return { ok: false, problem };
   return implementation.check(services, form.settings, form.secrets);
 }

@@ -44,7 +44,7 @@ import { buildWebApp, ROOT, run, tail, WEB } from "./served-app.mjs";
  * those whose work one builds on; `prepare` is run first, signed in as the
  * administrator, and the variables it prints are given to the steps;
  * `serve` is a program started before that and kept running until the
- * walkthrough ends (the sign-in walkthroughs' test provider and directory), given the
+ * walkthrough ends (the sign-in walkthroughs' test providers and directory), given the
  * server's address, whose printed variables are given to the preparation
  * and the steps once it prints `ready`, or which prints `skip` and why when what it
  * serves is not on this machine (a database server's binary), so the
@@ -245,6 +245,13 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     serve: { cwd: SERVER, script: "test/support/oidc-serve.ts" },
     prepare: { script: "sign-in-prepare.mjs" },
+  },
+  {
+    name: "sign-in-saml",
+    script: "sign-in-saml.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    serve: { cwd: SERVER, script: "test/support/saml-serve.ts" },
   },
   {
     name: "sign-in-directory",

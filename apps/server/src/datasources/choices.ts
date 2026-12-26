@@ -22,7 +22,7 @@ import {
   secretKeys,
 } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
-import { createOutbound } from "../identity/outbound.ts";
+import { outboundFor } from "../identity/outbound.ts";
 import { takeAttempt } from "../identity/rate-limit.ts";
 import { configOf, findProvider } from "../identity/sign-in-providers.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -109,12 +109,7 @@ async function prepare(services: Services, { owner, settings, list }: Input) {
       }
     }
     checkList(kind.form, config, list);
-    const outbound = createOutbound({
-      allowedHosts: services.config.allowedHosts,
-      loopbackHttp: services.config.signInLoopbackHttp,
-      timeoutMs: TIMEOUT_MS,
-      maxBytes: ANSWER_BYTES,
-    });
+    const outbound = outboundFor(services, { timeoutMs: TIMEOUT_MS, maxBytes: ANSWER_BYTES });
     return {
       secrets: secretsOf(kind.form, config),
       ask: (request: Request) =>

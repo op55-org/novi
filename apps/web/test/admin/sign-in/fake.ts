@@ -12,6 +12,8 @@ import {
   type ProviderCheck,
   type ProviderImpact,
   type ProviderRefusal,
+  type Registration,
+  SETTINGS_UNUSABLE,
   type SignInProviderKind,
   signInProviderKindSchema,
   signInProviderRoutes,
@@ -20,6 +22,7 @@ import {
 } from "@novi/core";
 import { type Answer, type Call, messageOf, ok, refuse, Wire } from "../../wire.ts";
 import served from "../sign-in-kinds.json" with { type: "json" };
+import { CERTIFICATE, NEXT_CERTIFICATE } from "./certificates.ts";
 
 /**
  * Novi's sign-in administration in memory, answering as the server does:
@@ -36,23 +39,146 @@ import served from "../sign-in-kinds.json" with { type: "json" };
  * again where the settings that say where it goes change, saving and
  * checking alike; the password of an account Novi has at a provider is one
  * the provider could check, unless the settings say it has no account; a
- * kind this server cannot use (`cannotUse`) is not turned on; a trial
- * completes once, for the administrator who began it, and one that sends
- * the browser nowhere is answered where it is asked, never for a password
- * that is missing. Only administrators get answers. The kinds and their
- * forms are the server's own (`sign-in-kinds.json`, written by
- * `pnpm fixtures`).
+ * kind this server cannot use (`cannotUse`), or settings it cannot
+ * (`cannotUseWith`), make no way in, and are neither turned on nor tried;
+ * such settings over ones people can sign in with are refused where
+ * turning the provider off is, and otherwise until they are sent with the
+ * word that they are meant; a trial completes once, for the administrator who
+ * began it, and one that sends the browser nowhere is answered where it is
+ * asked, never for a password that is missing. Only administrators get
+ * answers. The kinds, their forms, what each registers, and which settings
+ * identify people or say where secrets go are the server's own
+ * (`sign-in-kinds.json`, written by `pnpm fixtures`); how a kind tidies its
+ * settings (`TIDIES`) is written here as its `normalize` does it.
  */
 
 export const ADMIN_ID = "01a24000-0000-7000-8000-000000000a01";
 export const SALES_ID = "01a24000-0000-7000-8000-000000000b01";
 const NOW = "2026-12-05T10:00:00.000Z";
-const SITE = "https://novi.example.com";
 
-const KINDS = signInProviderKindSchema
-  .omit({ slug: true, callbackUrl: true })
-  .array()
-  .parse(served);
+/** The kinds as served, but for the address each is given, which depends on what is saved. */
+const KINDS = served.map(({ identifies, resetOn, ...kind }) => ({
+  ...signInProviderKindSchema.omit({ slug: true }).parse(kind),
+  identifies,
+  resetOn,
+}));
+
+const changedAmong = (keys: readonly string[], from: FormValue, to: FormValue) =>
+  keys.filter((key) => JSON.stringify(from[key] ?? null) !== JSON.stringify(to[key] ?? null));
+
+/** What `kind` registers at the address `slug`: as served, for the address a first provider is given. */
+const registrationAt = (kind: { type: string; registration: Registration }, slug: string) =>
+  kind.registration.map(({ label, value }) => ({
+    label,
+    value: value.replace(`/auth/${kind.type}/`, `/auth/${slug}/`),
+  }));
+
+/** A setting a kind refuses, in the server's shape: the field it names, and the words. */
+interface Refused {
+  field: string;
+  message: string;
+}
+
+const textIn = (value: FormValue[string] | undefined): string =>
+  typeof value === "string" ? value.trim() : "";
+
+const pemOf = (base64: string) =>
+  `-----BEGIN CERTIFICATE-----\n${(base64.match(/.{1,64}/g) ?? []).join("\n")}\n-----END CERTIFICATE-----`;
+
+const BLOCK = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
+
+const base64In = (pem: string) => pem.replace(BLOCK, "$1").replace(/\s+/g, "");
+
+/** The certificates there are, by their base64. Telling whether another is one is the server's to do. */
+const KNOWN_CERTIFICATES = new Set([CERTIFICATE, NEXT_CERTIFICATE].map(base64In));
+
+/**
+ * A certificates field, read whole or refused as the server refuses it: PEM
+ * blocks and nothing beside them, or one certificate's bare base64, each
+ * one of the tests' own (`certificates.ts`) and no other. Kept as PEM, each
+ * once.
+ */
+function tidyCertificates(text: string): string | Refused {
+  const refused = (message: string): Refused => ({ field: "certificates", message });
+  if (text.includes("PRIVATE KEY")) return refused("This holds a private key.");
+  const blocks = [...text.matchAll(BLOCK)].map((match) => match[1] ?? "");
+  if (blocks.length > 0 && text.replace(BLOCK, "").trim() !== "") {
+    return refused("This holds more than whole certificates: one may be cut short.");
+  }
+  const found = (blocks.length > 0 ? blocks : [text]).map((one) => one.replace(/\s+/g, ""));
+  if (!found.every((one) => KNOWN_CERTIFICATES.has(one)))
+    return refused("This is not a certificate Novi can read.");
+  return [...new Set(found)].map(pemOf).join("\n");
+}
+
+/** The one SAML provider there is to read: where its metadata is, and what that says. */
+export const SAML_METADATA = {
+  address: "https://login.example.com/metadata",
+  document: '<EntityDescriptor entityID="https://login.example.com/saml">…</EntityDescriptor>',
+  says: {
+    signOnUrl: "https://login.example.com/sso",
+    issuer: "https://login.example.com/saml",
+    certificates: CERTIFICATE,
+  },
+};
+
+/** SAML's settings: read from metadata or as entered, and kept as if entered. */
+function tidySaml(settings: FormValue): { settings: FormValue } | Refused {
+  let read: FormValue;
+  if (settings.source === "address") {
+    if (textIn(settings.metadataUrl) !== SAML_METADATA.address) {
+      return {
+        field: "metadataUrl",
+        message: "login.example.com answered 404 at this address, not with metadata.",
+      };
+    }
+    read = SAML_METADATA.says;
+  } else if (settings.source === "document") {
+    if (textIn(settings.metadata) !== SAML_METADATA.document) {
+      return { field: "metadata", message: "This is not SAML metadata." };
+    }
+    read = SAML_METADATA.says;
+  } else {
+    const signOnUrl = textIn(settings.signOnUrl);
+    if (!signOnUrl.startsWith("https://")) {
+      return { field: "signOnUrl", message: "The sign-on address starts with https://." };
+    }
+    const issuer = textIn(settings.issuer);
+    if (issuer === "") return { field: "issuer", message: "Enter the provider's entity ID." };
+    const certificates = tidyCertificates(textIn(settings.certificates));
+    if (typeof certificates !== "string") return certificates;
+    read = { signOnUrl, issuer, certificates };
+  }
+  const names = ["emailAttribute", "nameAttribute", "subjectAttribute"]
+    .map((key) => [key, textIn(settings[key])] as const)
+    .filter(([, name]) => name !== "");
+  return {
+    settings: {
+      source: "entered",
+      ...read,
+      ...Object.fromEntries(names),
+      startsThere: settings.startsThere === true,
+    },
+  };
+}
+
+/** What each kind makes of the settings it is given, as its `normalize` does; as they are when absent. */
+const TIDIES: Record<string, (settings: FormValue) => { settings: FormValue } | Refused> = {
+  saml: tidySaml,
+  oidc: (settings) =>
+    typeof settings.issuer === "string" && settings.issuer.startsWith("https://")
+      ? { settings }
+      : { field: "issuer", message: "An issuer's address starts with https://." },
+};
+
+/** The settings as `type` keeps them, or the server's refusal of them. */
+function tidy(type: string, settings: FormValue): { settings: FormValue } | { refused: Answer } {
+  const tidied = TIDIES[type]?.(settings) ?? { settings };
+  if ("settings" in tidied) return tidied;
+  return {
+    refused: refuse(400, "invalid-request", tidied.message, { field: tidied.field }),
+  };
+}
 
 let counter = 0;
 function newId(): string {
@@ -85,19 +211,6 @@ export interface StoredProvider {
 /** What is saved of a provider that its new settings are judged against. */
 type Stored = Pick<StoredProvider, "type" | "settings" | "secrets">;
 
-/** The settings whose change re-identifies a provider's people, by kind (its `identifies`). */
-const IDENTIFYING: Record<string, readonly string[]> = {
-  oidc: ["issuer", "clientId"],
-  ldap: ["idAttribute"],
-  proxy: ["userHeader"],
-};
-
-/** The settings that say where a kind's secrets go, by kind (its `resetOn`). */
-const RESETTING: Record<string, readonly string[]> = {
-  oidc: ["issuer"],
-  ldap: ["host", "port", "security", "caCertificate"],
-};
-
 /** The password of Novi's own account at a provider, by kind, and the setting that says there is none. */
 const ACCOUNTS: Record<
   string,
@@ -105,9 +218,6 @@ const ACCOUNTS: Record<
 > = {
   ldap: { password: "bindPassword", without: ["bindAs", "anonymous"] },
 };
-
-const changedAmong = (keys: readonly string[], from: FormValue, to: FormValue) =>
-  keys.filter((key) => JSON.stringify(from[key] ?? null) !== JSON.stringify(to[key] ?? null));
 
 /** What a contract found wrong with a body. */
 interface Issues {
@@ -151,6 +261,8 @@ export class FakeSignInNovi {
     () => ({ status: "failed", failure: "refused", problem: null });
   /** Why this server cannot use a kind, by its type, in the server's words. */
   cannotUse = new Map<string, string>();
+  /** Why no one could sign in with a provider's settings here, in the server's words. */
+  cannotUseWith: (settings: FormValue) => string | null = () => null;
   /** Trials begun, by the state the provider sends back: whose, and whether completed. */
   trials = new Map<string, { providerId: string; by: string; done: boolean }>();
   readonly wire = new Wire((call) => this.answer(call));
@@ -169,7 +281,7 @@ export class FakeSignInNovi {
     const provider: StoredProvider = {
       id: newId(),
       type: "oidc",
-      slug: this.nextSlug("oidc"),
+      slug: this.nextSlug(changes.type ?? "oidc"),
       enabled: false,
       settings: {
         issuer: "https://login.example.com",
@@ -260,14 +372,9 @@ export class FakeSignInNovi {
   private kinds(): SignInProviderKind[] {
     return KINDS.map((kind) => {
       const slug = this.nextSlug(kind.type);
-      return { ...kind, slug, callbackUrl: this.callbackUrl(kind.type, slug) };
+      const { identifies: _identifies, resetOn: _resetOn, ...offered } = kind;
+      return { ...offered, slug, registration: registrationAt(kind, slug) };
     });
-  }
-
-  /** Where a kind that sends the browser away has it come back to; null for one that does not. */
-  private callbackUrl(type: string, slug: string): string | null {
-    const shape = this.kindOf(type)?.shape ?? "redirect";
-    return shape === "redirect" ? `${SITE}/auth/${slug}/callback` : null;
   }
 
   private kindOf(type: string) {
@@ -295,11 +402,12 @@ export class FakeSignInNovi {
   }
 
   private detail(provider: StoredProvider) {
+    const kind = this.kindOf(provider.type);
     return {
       ...this.summary(provider),
-      typeAvailable: this.kindOf(provider.type) !== undefined,
+      typeAvailable: kind !== undefined,
       slug: provider.slug,
-      callbackUrl: this.callbackUrl(provider.type, provider.slug),
+      registration: kind ? registrationAt(kind, provider.slug) : [],
       settings: provider.settings,
       secrets: Object.fromEntries(
         Object.entries(provider.secrets).map(([key, set]) => [key, { set }]),
@@ -317,11 +425,18 @@ export class FakeSignInNovi {
     };
   }
 
-  /** The providers people can sign in through: on, and of a kind this server can use. */
+  /** Why this server cannot use a provider of `type` with `settings`; null when it can. */
+  private whyUnusable({ type, settings }: Pick<Stored, "type" | "settings">): string | null {
+    return this.cannotUse.get(type) ?? this.cannotUseWith(settings);
+  }
+
+  private isWayIn(provider: StoredProvider): boolean {
+    return provider.enabled && this.whyUnusable(provider) === null;
+  }
+
+  /** The providers people can sign in through: on, and ones this server can use. */
   private waysIn(): StoredProvider[] {
-    return [...this.providers.values()].filter(
-      (provider) => provider.enabled && !this.cannotUse.has(provider.type),
-    );
+    return [...this.providers.values()].filter((provider) => this.isWayIn(provider));
   }
 
   private settingsAnswer() {
@@ -342,16 +457,13 @@ export class FakeSignInNovi {
 
   /** Splits a body's settings into what is kept and the secrets it sets or removes. */
   private takeSettings(provider: StoredProvider, settings: FormValue): Answer | null {
-    if (typeof settings.issuer === "string" && !settings.issuer.startsWith("https://")) {
-      return refuse(400, "invalid-request", "The issuer must be an https address.", {
-        issues: [{ path: "body.settings.issuer", message: "The issuer must be an https address." }],
-      });
-    }
+    const tidied = tidy(provider.type, settings);
+    if ("refused" in tidied) return tidied.refused;
     const secrets = this.secretKeys(provider.type);
     const refused = this.secretsRefused(provider, settings);
     if (refused) return refused;
     const kept: Record<string, FormValue[string]> = {};
-    for (const [key, value] of Object.entries(settings)) {
+    for (const [key, value] of Object.entries(tidied.settings)) {
       if (secrets.includes(key)) {
         // Left out keeps it, text replaces it, null removes it.
         provider.secrets[key] = value !== null;
@@ -407,7 +519,11 @@ export class FakeSignInNovi {
     const left = this.secretKeys(stored.type).find(
       (key) => secrets[key] && settings[key] === undefined,
     );
-    const changed = changedAmong(RESETTING[stored.type] ?? [], stored.settings, settings);
+    const changed = changedAmong(
+      this.kindOf(stored.type)?.resetOn ?? [],
+      stored.settings,
+      settings,
+    );
     if (left === undefined || changed.length === 0) return null;
     return refuse(400, "invalid-request", `Enter the ${left} again.`, { field: left });
   }
@@ -480,9 +596,13 @@ export class FakeSignInNovi {
       if (from && from.revision !== saved?.revision) {
         return refuse(409, "conflict", `Someone changed ${from.name} while you were editing.`);
       }
+      const tidied = tidy(type, settings);
+      if ("refused" in tidied) return ok({ ok: false, problem: messageOf(tidied.refused) });
       // One not saved yet has nothing stored.
       const refused = this.secretsRefused(from ?? { type, settings: {}, secrets: {} }, settings);
       if (refused) return ok({ ok: false, problem: messageOf(refused) });
+      const cannot = this.whyUnusable({ type, settings: tidied.settings });
+      if (cannot) return ok({ ok: false, problem: cannot });
       return ok(this.check(settings));
     }
     if (route === "POST /api/v1/sign-in-providers") return this.create(body);
@@ -520,7 +640,7 @@ export class FakeSignInNovi {
         if (shape === "redirect") {
           return refuse(501, "unsupported", "This provider is tried by signing in at it.");
         }
-        const cannot = this.cannotUse.get(provider.type);
+        const cannot = this.whyUnusable(provider);
         if (cannot) return refuse(409, "conflict", cannot);
         if (shape === "credentials" && !canSendPassword(parsed.data.password ?? "")) {
           return refuse(400, "invalid-request", "Enter your password.");
@@ -534,6 +654,8 @@ export class FakeSignInNovi {
         const parsed = signInProviderRoutes.startTrial.body?.safeParse(body);
         if (!parsed?.success) return invalid(parsed?.error ?? missing());
         if (parsed.data.revision !== provider.revision) return this.changedSinceRead(provider);
+        const cannot = this.whyUnusable(provider);
+        if (cannot) return refuse(409, "conflict", cannot);
         const state = `t${this.trials.size + 1}`;
         this.trials.set(state, { providerId: provider.id, by: ADMIN_ID, done: false });
         return ok({ redirectUrl: `https://login.example.com/authorize?state=${state}` });
@@ -607,8 +729,10 @@ export class FakeSignInNovi {
     // Checked first, then done whole, as one transaction is.
     const next = structuredClone(provider);
     if (input.settings !== undefined) {
-      const identifying = IDENTIFYING[provider.type] ?? [];
-      const changed = changedAmong(identifying, provider.settings, input.settings);
+      const tidied = tidy(provider.type, input.settings);
+      if ("refused" in tidied) return tidied.refused;
+      const identifying = this.kindOf(provider.type)?.identifies ?? [];
+      const changed = changedAmong(identifying, provider.settings, tidied.settings);
       if (changed.length > 0 && provider.people > 0) {
         return refuse(
           409,
@@ -617,8 +741,22 @@ export class FakeSignInNovi {
           { field: changed[0] ?? "settings" },
         );
       }
+      // After it, as a secret entered again would not let that change through.
       const refused = this.takeSettings(next, input.settings);
       if (refused) return refused;
+      const cannot = this.whyUnusable(next);
+      if (cannot && this.isWayIn(provider)) {
+        const ends = this.refused(provider, "turnOff");
+        if (ends) return ends;
+        if (input.evenIfUnusable !== true) {
+          return refuse(
+            409,
+            "conflict",
+            `No one could sign in through ${provider.name} with these settings. ${cannot}`,
+            { reason: SETTINGS_UNUSABLE },
+          );
+        }
+      }
     }
     if (input.sessionHours !== undefined) next.sessionHours = input.sessionHours;
     if (input.name !== undefined) next.name = input.name;
@@ -639,7 +777,7 @@ export class FakeSignInNovi {
       // Its sessions end with it.
       provider.impact = { ...provider.impact, signedOut: 0, endsYourSession: false };
     }
-    const cannot = parsed.data.enabled ? this.cannotUse.get(provider.type) : undefined;
+    const cannot = parsed.data.enabled ? this.whyUnusable(provider) : null;
     if (cannot) return refuse(409, "conflict", cannot);
     provider.enabled = parsed.data.enabled;
     return ok(this.detail(provider));
