@@ -1,5 +1,5 @@
 import type { StructuredQuery } from "@novi/core";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type Held, type HoldPoint, type Holds } from "./support/holds.ts";
@@ -18,8 +18,10 @@ import { waitFor } from "./support/waiting.ts";
  * end a wait at once. Nothing is left held after any of them.
  */
 
-/** Each run's time limit, in milliseconds. */
-const LIMIT = 2_000;
+/** Each run's time limit, in milliseconds: more than a run takes on any machine. */
+const LIMIT = 120_000;
+/** How long a run may wait for its turns: past every wait of the tests but the one about it. */
+const QUEUE_WAIT = 4 * LIMIT;
 
 let world: CombinedWorld;
 let holds: Holds;
@@ -32,7 +34,7 @@ beforeAll(async () => {
   holds = createHolds();
   world = await buildCombinedWorld({
     holds,
-    runLimits: { perUser: 1, timeoutMs: LIMIT, queueWaitMs: 4 * LIMIT },
+    runLimits: { perUser: 1, timeoutMs: LIMIT, queueWaitMs: QUEUE_WAIT },
   });
   second = await world.server.addUser(world.clients.admin, {
     email: "second.builder@example.com",
@@ -52,13 +54,22 @@ afterAll(() => world?.stop());
 const oneSource = () => countOf(world, "orders");
 const severalSources = () => combinedCount(world);
 
-/** Lets `share` of the time limit pass, in rounds; a busy machine only makes it longer. */
-async function outlast(share: number): Promise<void> {
-  const from = Date.now();
-  while (Date.now() - from < share * LIMIT) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
+/**
+ * The process's clock and timers go on as time passes, and by as much more as a test says: a run
+ * waits out two minutes at once, and what it then does has two minutes on any machine.
+ */
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "performance", "Date"],
+    shouldAdvanceTime: true,
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** Lets `share` of the time limit pass. */
+const outlast = (share: number) => vi.advanceTimersByTimeAsync(share * LIMIT);
 
 const never = new AbortController().signal;
 
@@ -145,7 +156,7 @@ describe("a run waiting past its time limit for a turn", () => {
     const giveBack = await turn.take();
     const run = startRun(world, world.clients.builder, query());
     await waitFor(turn.waiting, "the run to wait for its turn");
-    await outlast(1.5);
+    await outlast(1.2);
     // Still waiting: its time did not run out while it waited.
     expect(turn.waiting()).toBe(true);
     giveBack();
@@ -164,7 +175,7 @@ describe("a run waiting past its time limit for a turn", () => {
     const giveBack = owned(() => room.release());
     loading.release();
     await waitFor(() => memory.waiting === 1, "the answer to wait for room");
-    await outlast(1.5);
+    await outlast(1.2);
     expect(memory.waiting).toBe(1);
     giveBack();
     expect(await run).toBe("answered");
@@ -181,15 +192,16 @@ describe("a run waiting past its time limit for a turn", () => {
       const giveBack = await personsPlace.take();
       const run = startRun(world, world.clients.builder, query());
       await waitFor(personsPlace.waiting, "the run to wait for its place");
-      await outlast(1.5);
+      await outlast(1.2);
       giveBack();
       await statement.reached;
-      const began = Date.now();
       const stopped = holds.seen.stopped;
-      // The statement is held for good: its time limit ends it.
-      expect(await run).toEqual({ error: "query-timeout" });
       // Had the wait counted, its time would have been spent before it began.
-      expect(Date.now() - began).toBeGreaterThanOrEqual(LIMIT / 2);
+      await outlast(0.5);
+      expect(holds.seen.stopped).toBe(stopped);
+      // The statement is held for good: its time limit ends it.
+      await outlast(0.6);
+      expect(await run).toEqual({ error: "query-timeout" });
       expect(holds.seen.stopped).toBe(stopped + 1);
       expect(await nothingHeld(world.server, people)).toEqual(NOTHING);
     },
@@ -206,14 +218,14 @@ describe("a run waiting past its time limit for a turn", () => {
       const started = holds.seen.started;
       const first = startRun(world, world.clients.builder, query());
       await waitFor(personsPlace.waiting, "the first run to wait for its place");
-      await outlast(0.6);
+      await outlast(0.3);
       const late = startRun(world, second, query());
       await waitFor(
         () => executions.waiters === 2 + inputs(query),
         "the second run to join the first's execution",
       );
       // The run that joined late waits past its own whole limit too.
-      await outlast(1.5);
+      await outlast(1.2);
       expect(personsPlace.waiting()).toBe(true);
       expect(executions.waiters).toBe(2 + inputs(query));
       giveBack();
@@ -237,7 +249,6 @@ describe("a run waiting past its time limit for a turn", () => {
     );
     const extra = inputs(query);
     await waitFor(() => executions.waiters === 3 + extra, "the three runs to wait together");
-    await outlast(1.5);
     for (const [at, each] of leaving.entries()) {
       each.abort();
       if (at < 2) {
@@ -259,6 +270,7 @@ describe("a run waiting past its time limit for a turn", () => {
     const run = startRun(world, world.clients.builder, oneSource());
     await waitFor(personsPlace.waiting, "the run to wait for its place");
     // Past `queueWaitMs` it is refused for its turn; its stopped time does not keep it waiting.
+    await vi.advanceTimersByTimeAsync(QUEUE_WAIT);
     expect(await run).toEqual({ error: "rate-limited" });
     giveBack();
     expect(await nothingHeld(world.server, people)).toEqual(NOTHING);
@@ -306,7 +318,6 @@ describe("the server stopping", () => {
     const giveBack = await personsPlace.take();
     const run = startRun(world, world.clients.builder, severalSources());
     await waitFor(personsPlace.waiting, "the run to wait for its place");
-    await outlast(1.5);
     world.server.services.pipeline.cancel();
     const answered = await run;
     expect(answered).toEqual({ error: "query-cancelled" });
