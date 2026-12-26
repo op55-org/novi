@@ -132,7 +132,7 @@ describe("what an agent sends", () => {
     expect(places).toBeGreaterThan(300);
     expect(failuresOf(server)).toEqual([]);
     expect(JSON.stringify(server.logs.lines)).not.toContain(MARK);
-  }, 120_000);
+  });
 
   it("is refused over the protocol in words the client reads", async () => {
     const client = await connect(server, token.secret);
@@ -247,7 +247,7 @@ describe("what a sign-in provider answers", () => {
         { claim: "teams", attribute: "teams" },
       ],
     });
-  }, 60_000);
+  });
   afterAll(() => world?.stop());
 
   const someone = (n: string, claims: Record<string, unknown> = {}) => ({
@@ -371,7 +371,7 @@ describe("who a provider that sends the browser nowhere says someone is", () => 
         }),
       );
     }
-  }, 60_000);
+  });
   afterAll(() => server?.stop());
 
   const from = (subject: string, name: string): ExternalIdentity => ({
@@ -460,7 +460,7 @@ describe("text a data source compares or runs", () => {
     });
     source = made.id;
     await server.services.jobs.runDue();
-  }, 60_000);
+  });
   afterAll(async () => {
     await server?.stop();
     rmSync(dir, { recursive: true, force: true });

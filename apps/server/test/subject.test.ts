@@ -13,7 +13,7 @@ let world: World;
 beforeAll(async () => {
   counted = await openCountedDatabase();
   world = await buildWorld({ database: counted.database });
-}, 120_000);
+});
 afterAll(() => world.server.stop());
 
 describe("a person as a subject", () => {
