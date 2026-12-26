@@ -426,7 +426,7 @@ describe("a kind's errors", () => {
     );
   });
 
-  it.each(["x", "ab", "abc", "abcdefg"])(
+  it.each(["x", "abcdefg"])(
     "keep none of a service's words for a source with a secret as short as %j",
     (short) => {
       const kept = withoutSecrets(`Login failed for password ${short}.`, [

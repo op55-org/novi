@@ -214,13 +214,19 @@ export interface Engine {
 const NY = "America/New_York";
 const utc = (text: string) => Date.parse(text);
 const signal = () => new AbortController().signal;
+/**
+ * A run's time limit where the limit is not what a test checks: no engine and
+ * no busy machine takes as long.
+ */
+const AMPLE_MS = 600_000;
+
 let runs = 0;
 /** A fresh run id, as the pipeline gives one to every run. */
 const runId = () => `0193a000-0000-7000-8000-${String(++runs).padStart(12, "0")}`;
 const options = (extra: Partial<RunOptions> = {}): RunOptions => ({
   runId: runId(),
   signal: signal(),
-  timeoutMs: 20_000,
+  timeoutMs: AMPLE_MS,
   ...extra,
 });
 const run = (
@@ -228,7 +234,7 @@ const run = (
   text: string,
   params: (string | number | boolean | null)[] = [],
   kinds: ParamKind[] = [],
-  timeoutMs = 20_000,
+  timeoutMs = AMPLE_MS,
 ) => connection.run({ kind: "sql", text, params, kinds }, options({ timeoutMs }));
 const limits = { maxRows: 10_000, maxBytes: 10_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
 
@@ -715,7 +721,9 @@ export function describeConformance(
 
     it("ends a result complete, or saying it was cut, whatever bytes the engine counts", async () => {
       // A budget the rows fit exactly, by Novi's measure, as the pipeline sets one.
-      const count = 1_000_000;
+      // Rows enough for several blocks of an engine that cuts at the end of one (ClickHouse's
+      // hold 65,409): a limit an engine counts otherwise cuts the last of them unsaid.
+      const count = 200_000;
       const text = engine.denseRows(count);
       const unbounded = { ...limits, maxRows: count, maxBytes: Number.MAX_SAFE_INTEGER };
       const whole = await collect(await run(connection, text), unbounded);
@@ -1426,14 +1434,14 @@ export function describeConformance(
       const sent = stops();
       const started = connection.run(
         { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
-        { runId: id, signal: controller.signal, timeoutMs: 60_000, lingering: sent.lingering },
+        { runId: id, signal: controller.signal, timeoutMs: AMPLE_MS, lingering: sent.lingering },
       );
       started.catch(() => undefined);
       // Stopped while it reads in the engine, where the test can see that.
       if (isLacking(engine.running)) {
         await sleep(200);
       } else {
-        const reading = await eventually(async () => ((await seen(id)) ?? 0) > 0, 5000);
+        const reading = await eventually(async () => ((await seen(id)) ?? 0) > 0, 60_000);
         expect(reading).toBe(true);
       }
       const aborted = Date.now();
@@ -1454,7 +1462,7 @@ export function describeConformance(
       const sent = stops();
       const handle = await connection.run(
         { kind: "sql", text: engine.manyRows(endless()), params: [], kinds: [] },
-        { runId: id, signal: controller.signal, timeoutMs: 60_000, lingering: sent.lingering },
+        { runId: id, signal: controller.signal, timeoutMs: AMPLE_MS, lingering: sent.lingering },
       );
       const started = Date.now();
       let code: string | undefined;
@@ -1556,7 +1564,7 @@ export function describeConformance(
         const sent = stops();
         const handle = await connection.run(
           { kind: "sql", text: engine.manyRows(endless()), params: [], kinds: [] },
-          { runId: id, signal: signal(), timeoutMs: 60_000, lingering: sent.lingering },
+          { runId: id, signal: signal(), timeoutMs: AMPLE_MS, lingering: sent.lingering },
         );
         expect(handle.columns).toHaveLength(2);
         for await (const batch of handle.batches) {

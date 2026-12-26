@@ -327,7 +327,7 @@ describe("DuckDB's disk for queries that outgrow memory", { timeout: 120_000 }, 
     },
   });
   /** Distinct values of more rows than 128 MB of memory can count at once. */
-  const HEAVY = "SELECT count(DISTINCT i) AS n FROM range(30000000) t(i)";
+  const HEAVY = "SELECT count(DISTINCT i) AS n FROM range(12000000) t(i)";
   const limits = { maxRows: 10, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
   const run = async (connection: Connection, text: string) =>
     collect(
@@ -376,7 +376,7 @@ describe("DuckDB's disk for queries that outgrow memory", { timeout: 120_000 }, 
       // Emptied when the source opened.
       expect(readdirSync(work)).not.toContain("left-over.tmp");
       const result = await run(connection, HEAVY);
-      expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(30_000_000);
+      expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(12_000_000);
     } finally {
       await connection.close();
     }
@@ -428,7 +428,7 @@ it("interrupts just one of two statements in a single host", async () => {
     hosts.unsubscribe(observe);
     await connection.close();
   }
-}, 15000);
+});
 
 it("names its pool's size in what it refuses, apart from the queries Novi runs at once", async () => {
   const open = async () => duckdbDriver().connect({ path, maxConnections: 17 }, context);

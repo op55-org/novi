@@ -22,6 +22,17 @@ import { EMPTY } from "../src/index.ts";
 
 type Value = string | number | null;
 
+/**
+ * A result to draw, and what is particular about it: how it is grouped,
+ * what it measures, and what is wrong in it. The suite draws a setting over
+ * a result for each trait, not over every result that has it (`plan.ts`).
+ */
+export interface CrossResult {
+  name: string;
+  result: ResultSet;
+  traits: readonly string[];
+}
+
 interface Grouping {
   spec: ColumnSpec;
   values: readonly Value[];
@@ -131,18 +142,24 @@ function grid(groupings: readonly Grouping[], measures: readonly ColumnSpec[]): 
   ]);
 }
 
-/** A result's name in a failure: its groupings and measures. */
-function nameOf(groupings: readonly Grouping[], measures: readonly ColumnSpec[]): string {
+/** What a result is of and by, as traits of it: its measures, and its groupings. */
+function traitsOf(groupings: readonly Grouping[], measures: readonly ColumnSpec[]): string[] {
   const by = groupings.map((grouping) => grouping.spec.name).join(" and ") || "nothing";
-  return `${measures.map((measure) => measure.name).join(" and ")} by ${by}`;
+  return [measures.map((measure) => measure.name).join(" and "), `by ${by}`];
+}
+
+/** A result's name in a failure: its measures and groupings. */
+function nameOf(groupings: readonly Grouping[], measures: readonly ColumnSpec[]): string {
+  return traitsOf(groupings, measures).join(" ");
 }
 
 /** The base results: each shape with each set of measures, as they are. */
-export function crossBases(): { name: string; result: ResultSet }[] {
+export function crossBases(): CrossResult[] {
   return [
     ...SHAPES.flatMap((groupings) =>
       MEASURES.map((measures) => ({
         name: nameOf(groupings, measures),
+        traits: traitsOf(groupings, measures),
         result: makeResult(
           [...groupings.map((grouping) => grouping.spec), ...measures],
           grid(groupings, measures),
@@ -159,9 +176,10 @@ export function crossBases(): { name: string; result: ResultSet }[] {
  * Places named two ways (a city, and its country), where each lies, and a
  * count: what a map's pickers can choose among.
  */
-function placed(): { name: string; result: ResultSet } {
+function placed(): CrossResult {
   return {
     name: "count by city and country, placed",
+    traits: ["places"],
     result: makeResult(
       [
         { name: "city", displayName: "City", baseType: "string", semanticType: "city" },
@@ -186,34 +204,45 @@ function placed(): { name: string; result: ResultSet } {
 }
 
 /** Every result of the cross: the bases, and each with what can go wrong. */
-export function crossResults(): { name: string; result: ResultSet }[] {
+export function crossResults(): CrossResult[] {
   return SHAPES.flatMap((groupings) =>
     MEASURES.flatMap((measures) => {
       const specs = [...groupings.map((grouping) => grouping.spec), ...measures];
       const rows = grid(groupings, measures);
       const name = nameOf(groupings, measures);
-      const out = [{ name, result: makeResult(specs, rows) }];
-      const changed = (label: string, change: (copy: Value[][]) => Value[][]) =>
+      const traits = traitsOf(groupings, measures);
+      const out: CrossResult[] = [{ name, traits, result: makeResult(specs, rows) }];
+      // `wrong` is the label without the column it is wrong in.
+      const changed = (label: string, change: (copy: Value[][]) => Value[][], wrong = label) =>
         out.push({
           name: `${name}, ${label}`,
+          traits: [...traits, wrong],
           result: makeResult(specs, change(rows.map((row) => [...row]))),
         });
       specs.forEach((spec, column) => {
-        changed(`${spec.name} missing in a row`, (copy) => {
-          const row = copy[Math.min(1, copy.length - 1)];
-          if (row) row[column] = null;
-          return copy;
-        });
+        changed(
+          `${spec.name} missing in a row`,
+          (copy) => {
+            const row = copy[Math.min(1, copy.length - 1)];
+            if (row) row[column] = null;
+            return copy;
+          },
+          column < groupings.length ? "a group missing" : "a measure missing",
+        );
       });
       measures.forEach((measure, which) => {
         const column = groupings.length + which;
-        changed(`${measure.name} negative and zero`, (copy) => {
-          const first = copy[0];
-          const last = copy.at(-1);
-          if (first) first[column] = -4;
-          if (last && copy.length > 1) last[column] = 0;
-          return copy;
-        });
+        changed(
+          `${measure.name} negative and zero`,
+          (copy) => {
+            const first = copy[0];
+            const last = copy.at(-1);
+            if (first) first[column] = -4;
+            if (last && copy.length > 1) last[column] = 0;
+            return copy;
+          },
+          "negative and zero",
+        );
       });
       if (measures.length > 1 || groupings.length > 1) {
         // A stack of the measures, or of the series at each place, holds both signs.
@@ -267,17 +296,24 @@ export function crossResults(): { name: string; result: ResultSet }[] {
       }
       measures.forEach((measure, which) => {
         const column = groupings.length + which;
-        changed(`${measure.name} missing at the end`, (copy) => {
-          const last = copy.at(-1);
-          if (last) last[column] = null;
-          return copy;
-        });
+        changed(
+          `${measure.name} missing at the end`,
+          (copy) => {
+            const last = copy.at(-1);
+            if (last) last[column] = null;
+            return copy;
+          },
+          "missing at the end",
+        );
         if (measure.additive) {
           // Sizes far below and far above what a double writes plainly.
-          changed(`${measure.name} of 1e-12 and 1e18`, (copy) =>
-            copy.map((row, index) =>
-              row.map((value, at) => (at === column ? (index % 2 === 0 ? 1e-12 : 1e18) : value)),
-            ),
+          changed(
+            `${measure.name} of 1e-12 and 1e18`,
+            (copy) =>
+              copy.map((row, index) =>
+                row.map((value, at) => (at === column ? (index % 2 === 0 ? 1e-12 : 1e18) : value)),
+              ),
+            "1e-12 and 1e18",
           );
         }
       });
@@ -302,11 +338,20 @@ export function crossResults(): { name: string; result: ResultSet }[] {
       }
       out.push({
         name: `${name}, cut short`,
+        traits: [...traits, "cut short"],
         result: makeResult(specs, rows, { truncated: true }),
       });
       return out;
     }),
   ).concat(placed(), spans(), byCountry(), hardResults());
+}
+
+/** Results of one kind, which one trait names together: a setting is drawn over one of them. */
+function withTrait(
+  trait: string,
+  results: readonly { name: string; result: ResultSet }[],
+): CrossResult[] {
+  return results.map((entry) => ({ ...entry, traits: [trait] }));
 }
 
 /**
@@ -316,7 +361,7 @@ export function crossResults(): { name: string; result: ResultSet }[] {
  * average, whose rows of one country cannot be added up; and by a second
  * grouping, a country on several rows.
  */
-function byCountry(): { name: string; result: ResultSet }[] {
+function byCountry(): CrossResult[] {
   const country: ColumnSpec = {
     name: "country",
     displayName: "Country",
@@ -334,7 +379,7 @@ function byCountry(): { name: string; result: ResultSet }[] {
     ["Korea", 1],
     ["Côte d'Ivoire", -2],
   ];
-  return [
+  return withTrait("countries", [
     {
       name: "count by country",
       result: makeResult(
@@ -391,7 +436,7 @@ function byCountry(): { name: string; result: ResultSet }[] {
         ],
       ),
     },
-  ];
+  ]);
 }
 
 /**
@@ -403,7 +448,7 @@ function byCountry(): { name: string; result: ResultSet }[] {
  * across its clock change, each end the whole of its day; and lanes that
  * are numbers, one row with none.
  */
-function spans(): { name: string; result: ResultSet }[] {
+function spans(): CrossResult[] {
   const team = GROUPINGS.name.spec;
   const at = (day: number, hour = 0) => Date.UTC(2026, 0, day, hour);
   const column = (
@@ -436,7 +481,7 @@ function spans(): { name: string; result: ResultSet }[] {
   ];
   // Midnights in New York, whose clocks go forward on March 8, 2026.
   const day = (date: number) => Date.UTC(2026, 2, date, date > 8 ? 4 : 5);
-  return [
+  return withTrait("spans", [
     { name: "tasks from a start to an end", result: makeResult(specs, rows) },
     {
       name: "tasks from a start to an end, with what can go wrong",
@@ -512,16 +557,18 @@ function spans(): { name: string; result: ResultSet }[] {
     },
     { name: "tasks from a start to an end, no rows", result: makeResult(specs, []) },
     { name: "tasks from a start to an end, one row", result: makeResult(specs, rows.slice(4, 5)) },
-  ];
+  ]);
 }
 
 /**
  * Results hard by their size or their times, each once rather than crossed:
- * 5,000 groups; 200 series; a grouping of dates (a category of times);
+ * 5,000 groups; 200 groups, and 200 series; a grouping of dates (a category of times);
  * days, hours, and Sunday weeks across New York's clock change, in that
- * zone, with a bucket missing; one bucket.
+ * zone, with a bucket missing; one bucket. The 5,000 take a second to draw
+ * and read: they have no trait, so no setting but those of a whole crossing
+ * (`plan.ts`) is drawn over them, and the 200 stand for many groups.
  */
-function hardResults(): { name: string; result: ResultSet }[] {
+function hardResults(): CrossResult[] {
   const team = GROUPINGS.name.spec;
   const region = GROUPINGS.other.spec;
   const count = (index: number) => 1 + ((index * 37) % 101);
@@ -536,14 +583,14 @@ function hardResults(): { name: string; result: ResultSet }[] {
     baseType: "datetime" as const,
     unit: unit as "day",
   });
-  return [
-    {
-      name: "count by 5,000 teams",
-      result: makeResult(
-        [team, COUNT],
-        Array.from({ length: 5000 }, (_, index) => [`Team ${index + 1}`, count(index)]),
-      ),
-    },
+  const teams = (length: number) =>
+    makeResult(
+      [team, COUNT],
+      Array.from({ length }, (_, index) => [`Team ${index + 1}`, count(index)]),
+    );
+  const many = { name: "count by 5,000 teams", traits: [], result: teams(5000) };
+  const others = withTrait("hard", [
+    { name: "count by 200 teams", result: teams(200) },
     {
       name: "count by month and 200 teams",
       result: makeResult(
@@ -594,5 +641,6 @@ function hardResults(): { name: string; result: ResultSet }[] {
       name: "count by week, one week",
       result: makeResult([by("week"), COUNT], [[Date.UTC(2025, 0, 5), 4]]),
     },
-  ];
+  ]);
+  return [many, ...others];
 }

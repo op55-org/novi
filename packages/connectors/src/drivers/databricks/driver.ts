@@ -46,9 +46,10 @@ import type {
 } from "../../types.ts";
 import { type CatalogRows, listTables } from "./catalog.ts";
 import { type State, unreadable } from "./errors.ts";
+import { atMost } from "./pause.ts";
 import { type Disposition, type Result, ServiceStatement } from "./statement.ts";
 import { databricksBaseType, databricksReader } from "./types.ts";
-import { type Credentials, pause, Workspace, type WorkspaceSettings } from "./workspace.ts";
+import { type Credentials, Workspace, type WorkspaceSettings } from "./workspace.ts";
 
 /**
  * Databricks SQL: a SQL warehouse, through the SQL Statement Execution API,
@@ -646,7 +647,7 @@ class DatabricksConnection implements Connection {
     // Runs in flight end at once, and the service is told, which a moment is given to answer.
     const stops = [...this.#leases].map((lease) => this.#stop(lease));
     this.#leases.clear();
-    await Promise.race([Promise.allSettled([...stops, ...this.#stopping]), pause(CLOSE_MS)]);
+    await atMost(CLOSE_MS, Promise.allSettled([...stops, ...this.#stopping]));
     this.#workspace.close();
   }
 }

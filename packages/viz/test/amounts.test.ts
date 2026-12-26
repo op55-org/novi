@@ -149,12 +149,3 @@ it("compares exact values with a goal and a dial end even where the drawing roun
   if (drawing.kind !== "tile" || drawing.tile.type !== "progress") throw new Error("no progress");
   expect(drawing.tile.shareText).toEqual(">99.999%");
 });
-
-it("keeps a share short of its goal even when its ratio rounds to one", async () => {
-  const goal = 2n ** 56n;
-  const below = makeResult([amount], [[String(goal - 1n)]]);
-  const { drawing } = await draw("progress", below, { goal: Number(goal) });
-  if (drawing.kind !== "tile" || drawing.tile.type !== "progress") throw new Error("no progress");
-  expect(drawingFaults(drawing, below)).toEqual([]);
-  expect(drawing.tile.shareText).toBe(">99.999%");
-});

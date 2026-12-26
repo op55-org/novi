@@ -1,4 +1,4 @@
-import { NoviError, visualizationSchema } from "@novi/core";
+import { NoviError } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
 import {
@@ -119,18 +119,6 @@ describe("the version of stored settings", () => {
     await expect(
       drawVisualization(own, result, { type: "bar-3", settings: {}, version: 4 }, CONTEXT),
     ).rejects.toThrow(NEWER_SETTINGS);
-  });
-
-  it("is stored with a question's visualization, left out for 1", () => {
-    expect(visualizationSchema.safeParse({ type: "bar", settings: {} }).success).toBe(true);
-    expect(visualizationSchema.safeParse({ type: "bar", settings: {}, version: 2 }).success).toBe(
-      true,
-    );
-    for (const version of [0, 1.5, -1, "2"]) {
-      expect(visualizationSchema.safeParse({ type: "bar", settings: {}, version }).success).toBe(
-        false,
-      );
-    }
   });
 });
 

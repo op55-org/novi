@@ -18,6 +18,7 @@ import { type Scope, type ServiceAccount, type TokenAnswer, Tokens, tokenRequest
 import { isBusy, readRefusal, ServiceError } from "./failures.ts";
 import { TOKEN_HOST, TOKEN_PATH } from "./hosts.ts";
 import { answerOf, type JsonObject, objectOf, refuseEcho, UnreadableAnswer } from "./json.ts";
+import { pause } from "./pause.ts";
 import { SILENCE_MS, StalledAnswer, whileItComes } from "./silence.ts";
 
 /**
@@ -107,20 +108,6 @@ export interface Answer {
 /** A path of the API, its parts encoded: a dataset's or a job's name is never read as more of the path. */
 export const pathOf = (...parts: readonly string[]): string =>
   parts.map((part) => `/${encodeURIComponent(part)}`).join("");
-
-/** Resolves after `ms`, or as soon as `signal` aborts; whoever waits checks which. */
-export function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener("abort", done, { once: true });
-  });
-}
 
 /** The error a request ends with when its signal closes it. */
 const aborted = (): Error =>

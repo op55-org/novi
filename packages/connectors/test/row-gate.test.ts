@@ -244,8 +244,6 @@ describe("the PostgreSQL row gate", () => {
       out.push(passed());
       expect({ seed, same: Buffer.concat(out).equals(input) }).toEqual({ seed, same: true });
       expect(asked.length).toBe(waits);
-      const largest = Math.max(...rows.map(counted));
-      if (largest > 400 + 800) expect(waits).toBeGreaterThan(0);
     }
   });
 

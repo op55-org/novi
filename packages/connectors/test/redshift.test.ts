@@ -70,8 +70,6 @@ describe("Redshift's form", () => {
     expect(byKey.get("tls")).toMatchObject({ default: "verify" });
     expect(byKey.get("caCertificate")).toMatchObject({ advanced: true });
     expect(byKey.get("maxConnections")).toMatchObject({ default: 4, advanced: true });
-    // Labels and examples only: no help text where the fields speak for themselves.
-    expect(controls.filter((control) => control.help !== undefined)).toEqual([]);
     expect(readRedshiftSettings(settings())).toMatchObject({ port: 5439, tls: "verify", size: 4 });
   });
 

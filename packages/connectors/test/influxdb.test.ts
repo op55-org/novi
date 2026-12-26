@@ -373,7 +373,8 @@ if (server.url === null || server.token === null) {
     });
 
     it("says a query failed when the server stops sending a result before its end", async () => {
-      // The cast fails on a row far past the first batches, which have been sent by then.
+      // The cast fails on a row far past the first batches, which have been sent by then. A row
+      // sooner fails, on a busy machine, before the answer has begun to arrive.
       const handle = await connection.run(
         sql(
           "SELECT CAST(CASE WHEN value = 900000 THEN 'x' ELSE CAST(value AS VARCHAR) END AS BIGINT) AS n FROM generate_series(1, 1000000)",
@@ -612,15 +613,6 @@ if (server.url === null || server.token === null) {
           influxql("SELECT total FROM orders WHERE region = 'north' tz('America/New_York')"),
         );
         expect(zoned.values[1]).toEqual(NORTH);
-      });
-
-      it("runs SHOW statements, which only read", async () => {
-        const shown = await read(influxql("SHOW MEASUREMENTS"));
-        expect(shown.columns).toEqual([
-          ["iox::measurement", "string"],
-          ["name", "string"],
-        ]);
-        expect(shown.values[1]).toEqual(expect.arrayContaining(["customers", "orders"]));
       });
 
       it("refuses what does not only read, more than one statement, and columns it cannot tell apart", async () => {

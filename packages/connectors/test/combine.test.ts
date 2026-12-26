@@ -720,7 +720,7 @@ describe("combining in DuckDB", { timeout: 30_000 }, () => {
         const refused = await failure(
           rowsOf(
             database,
-            "SELECT count(DISTINCT range::VARCHAR || 'padding-padding') FROM range(3000000)",
+            "SELECT count(DISTINCT range::VARCHAR || 'padding-padding') FROM range(600000)",
           ),
         );
         expect(refused).toEqual({ code: "query-too-large", message: OUT_OF_MEMORY });
@@ -732,9 +732,9 @@ describe("combining in DuckDB", { timeout: 30_000 }, () => {
   it("fails loading an input past the memory it is given, in the same words", async () => {
     await withDatabase(
       async (database) => {
-        const wide = Array.from({ length: 4_000 }, (_, at) => `${"x".repeat(10_000)}${at}`);
+        const wide = Array.from({ length: 2_200 }, (_, at) => `${"x".repeat(10_000)}${at}`);
         const refused = await failure(
-          database.load("i1", [{ column: column("string", wide), label: "Body of Wide" }], 4_000, {
+          database.load("i1", [{ column: column("string", wide), label: "Body of Wide" }], 2_200, {
             position: false,
           }),
         );

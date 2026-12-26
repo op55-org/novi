@@ -6,9 +6,9 @@ import type { StoredSettings } from "../src/index.ts";
  * Faults the suite finds in built-in visualizations that are not mended
  * yet, each with why it is left and a case that shows it. The suite
  * (`every.ts`) leaves a fault that one names out of a visualization's
- * failures, and fails where an entry no longer matches anything it draws,
- * so an entry goes once its fault is mended; `known.test.ts` keeps each
- * case as a skipped test under its name.
+ * failures; `known.test.ts` holds each case to show it, and so does the
+ * suite where it draws every setting (`plan.ts`), so an entry goes once its
+ * fault is mended.
  */
 export interface KnownFault {
   /** What is wrong, as a test's name. */

@@ -778,10 +778,22 @@ fails until it has one.
 
 Every visualization in a registry is held to one suite without a test of
 its own: `describeEveryVisualization(registry)` in
-`packages/viz/test/every.ts`. The built-in ones run in five parts
+`packages/viz/test/every.ts`. The built-in ones run in eight parts
 (`PARTS`, one file each: `test/accounting*.test.ts`) so test workers
-share the run: each part every fifth of the registry's visualizations,
+share the run: each part every eighth of the registry's visualizations,
 so a chart added falls in one with no list to edit.
+
+Every result is drawn with no settings, and each setting over results that
+have, between them, every trait the results have: each grouping, each set
+of measures, each thing wrong (`test/plan.ts`). A chart whose drawings are
+few has all of them, and a result of 5,000 groups, which takes a second to
+draw and read, is drawn with no settings alone. To draw every setting over every result, for a chart
+you change much or another build of Herceg (about twenty minutes of the
+processor's time):
+
+```sh
+NOVI_TEST_DRAWINGS=all pnpm --filter @novi/viz test
+```
 
 **What is drawn.** Every result a visualization says it fits, of:
 
@@ -948,10 +960,11 @@ not named that draws itself.
 
 **Known faults.** A fault the suite finds that is not mended yet is
 listed in `test/known.ts` (and `KNOWN_SMALL` in `test/sizes.ts`) with
-why it is left and an example that shows it; `test/known.test.ts` keeps
-each as a skipped test under its name. A listed fault is left out of its
-visualization's failures, under the results and settings its `where`
-names if it names any, and is a failure itself once nothing shows it.
+why it is left and an example that shows it. A listed fault is left out
+of its visualization's failures, under the results and settings its
+`where` names if it names any. One that is mended is taken out:
+`test/known.test.ts` fails once its example does not show it, and the
+suite, where it draws every setting, once no drawing does.
 
 **Too small for any screen.** A part a billionth or less of the largest
 its axis or mark draws (a bar of 1e-12 beside one of 1e18) is drawn true
@@ -2471,7 +2484,7 @@ read it, in the engine's descriptor (`declare module "vitest"`).
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
-| Driver conformance | `packages/connectors/test/support/conformance.ts`, run by `test/conformance.test.ts` on every descriptor in `test/engines/index.ts` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared; only the schemas asked for; and, where it declares `resumesListing`, a listing begun after any table it listed gives exactly the rest), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
+| Driver conformance | `packages/connectors/test/support/conformance.ts`, run by `test/conformance*.test.ts` on every descriptor in `test/engines/index.ts` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared; only the schemas asked for; and, where it declares `resumesListing`, a listing begun after any table it listed gives exactly the rest), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
 | Function vectors | `packages/sql/test/vectors.test.ts` | Each function's expected results. |
 | Typed-column vectors | `packages/sql/test/typed-vectors.test.ts` | Every number function over real columns of each engine's number types, at their extremes, around zero, and at halves: the expected value, a failure only past 64 bits, never another number. |
 | Missing values | `packages/sql/test/missing.test.ts` | Each function with a missing argument in each place, against its `missing` rule. |

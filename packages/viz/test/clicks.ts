@@ -1293,7 +1293,7 @@ function clickFault(
     );
   const others = [...drawn].filter(
     (row) =>
-      !rows.has(row) && !alike(row) && groupings.every((value) => selects(value, row, result)),
+      !rows.has(row) && groupings.every((value) => selects(value, row, result)) && !alike(row),
   );
   if (others.length > 0)
     return groupings.length === 0 ? "nothing" : `it selects ${others.length} rows more`;

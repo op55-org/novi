@@ -15,11 +15,11 @@ import {
   type State,
   unreadable,
 } from "./errors.ts";
+import { pause } from "./pause.ts";
 import { databricksType, paramType } from "./types.ts";
 import {
   type ApiRequest,
   brokeOff,
-  pause,
   readDocument,
   record,
   StorageRefused,

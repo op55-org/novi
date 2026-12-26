@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FormValue } from "@novi/core";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   amazonDynamoDb,
   checkScope,
@@ -17,6 +17,11 @@ import { ItemColumns, jsonOf, plainNumber } from "../src/synced/kinds/dynamodb/i
 import { CopyHarness } from "./support/copy-harness.ts";
 import { DynamoStandIn, item, STAND_IN_KEY, wire } from "./support/dynamodb-standin.ts";
 import { closeNetwork, refused, throughFetch } from "./support/no-network.ts";
+
+// Its many copies are written and read within this process (`support/hosts-within.ts`).
+vi.mock("node:child_process", async (original) =>
+  (await import("./support/hosts-within.ts")).withHostsWithin(await original()),
+);
 
 /**
  * Amazon DynamoDB against a stand-in serving DynamoDB's and STS's

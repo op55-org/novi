@@ -921,7 +921,7 @@ onStandIn("on a stand-in that speaks TDS", () => {
         ],
         rows: [
           [1, "<a/>"],
-          [2, { repeat: "<a/>", count: 40_000_000 }],
+          [2, { repeat: "<a/>", count: 500_000 }],
         ],
       }),
     });

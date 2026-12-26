@@ -37,6 +37,12 @@ export interface TrinoStandInOptions {
   version?: string;
   /** At most this many rows a page. */
   pageRows?: number;
+  /**
+   * Describes a statement's columns with its first rows only. Trino may name
+   * them once it planned the statement, on a page without rows: with this, a
+   * statement still reading has given none, however long it is waited for.
+   */
+  columnsWithRows?: boolean;
   /** Waited for before a statement whose first page was asked for is created; at once when absent. */
   creation?: () => Promise<void>;
 }
@@ -463,7 +469,10 @@ export class TrinoStandIn {
       while (bytes < PAGE_BYTES && rows.length < most) {
         held.coming ??= statement.rows();
         const next = await Promise.race([held.coming, late]);
-        if (next === "late") break;
+        if (next === "late") {
+          if (rows.length === 0 && this.#options.columnsWithRows === true) held.columns = null;
+          break;
+        }
         held.coming = null;
         if (next === null) {
           // Rows first, and then a page that says there are no more.

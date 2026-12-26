@@ -53,13 +53,15 @@ export type Scripted =
       partitionRows?: number;
       /** How long it runs, in milliseconds; for ever with `Infinity`. */
       runsFor?: number;
+      /** How often it is asked for before it is over, however soon that is. */
+      asks?: number;
       /**
        * How long after it was accepted it starts, in milliseconds: until then
        * its handle is one the service does not find, to stop it included.
        */
       startsAfter?: number;
     }
-  | { refusal: Refusal; runsFor?: number; startsAfter?: number };
+  | { refusal: Refusal; runsFor?: number; asks?: number; startsAfter?: number };
 
 export interface Refusal {
   code: string;
@@ -148,6 +150,8 @@ interface Held {
   scripted: Scripted;
   tag: string | null;
   state: State;
+  /** How often it was asked for. */
+  asked: number;
   timers: NodeJS.Timeout[];
 }
 
@@ -467,6 +471,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
       scripted,
       tag: typeof tag === "string" ? tag : null,
       state: "running",
+      asked: 0,
       timers: [],
     };
     (isApart(arrived) ? sessions : statements).push(held);
@@ -690,6 +695,10 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
         send(status, body);
       } else if (arrived.method === "GET" && handle !== undefined && action === undefined) {
         const held = heldOf(handle);
+        const { asks } = held.scripted;
+        if (held.state === "running" && asks !== undefined && ++held.asked > asks) {
+          held.state = "done";
+        }
         if (held.state === "running") {
           const { status, body } = running(held);
           send(status, body);

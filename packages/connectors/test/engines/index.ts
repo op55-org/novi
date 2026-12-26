@@ -40,4 +40,16 @@ export const REGISTERED: readonly ConformanceDescriptor[] = [
 export const EXAMPLES: readonly ConformanceDescriptor[] = [EXAMPLE];
 
 /** Every engine the conformance suite runs on. */
-export const CONFORMANCE: readonly ConformanceDescriptor[] = [...REGISTERED, ...EXAMPLES];
+const CONFORMANCE: readonly ConformanceDescriptor[] = [...REGISTERED, ...EXAMPLES];
+
+/** The files the conformance suite runs in (`conformance*.test.ts`), so test workers share it. */
+const PARTS = 6;
+
+/**
+ * The instances of a part, each with its engine: every `PARTS`-th from the `part`th, so an engine's
+ * own fall in parts apart, and one added falls in a part with no list to edit.
+ */
+export const conformancePart = (part: number) =>
+  CONFORMANCE.flatMap((engine) =>
+    engine.instances.map((instance) => ({ engine, instance })),
+  ).filter((_, index) => index % PARTS === part);

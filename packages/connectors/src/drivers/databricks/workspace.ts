@@ -20,6 +20,7 @@ import {
   statementError,
   unreadable,
 } from "./errors.ts";
+import { aborted, pause } from "./pause.ts";
 
 /**
  * A Databricks workspace over HTTPS: its REST API, the tokens Novi signs
@@ -99,31 +100,6 @@ export interface ApiRequest {
    * that it was not done (`RefusedRequest.declined`).
    */
   taken?: (maybe: boolean) => void;
-}
-
-/** The error a request ends with when its signal stops it. */
-function aborted(): Error {
-  return Object.assign(new Error("The request was aborted."), { name: "AbortError" });
-}
-
-/** Waits `ms`, holding nothing; rejects once `signal` aborts. */
-export function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(aborted());
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(aborted());
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    timer.unref();
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 const BROKEN = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "ERR_STREAM_PREMATURE_CLOSE"]);

@@ -34,6 +34,7 @@ import { KNOWN, type KnownFault, knows } from "./known.ts";
 import { NOTICES } from "./notices.ts";
 import { reported } from "./omissions.ts";
 import { colorScaleOf } from "./placed.ts";
+import { type PlannedResult, planned } from "./plan.ts";
 import { drawingFaults, MARK_KINDS, MARKS_READ, SIZE } from "./read.ts";
 import { columnsRead, columnsTold, roleFaults } from "./roles.ts";
 
@@ -93,7 +94,7 @@ export interface SuiteOptions {
   /**
    * Faults found and not mended yet, each named with why (`KNOWN` for the
    * built-in ones): left out of a visualization's failures, and a failure
-   * themselves once nothing drawn shows them.
+   * themselves once nothing shows them, where every setting is drawn.
    */
   known?: readonly KnownFault[];
 }
@@ -898,20 +899,29 @@ export interface Held {
   declared: StoredSettings[];
   /** The kinds of mark drawn that the suite does not read (`ITSELF` for a drawing of its own). */
   unread: Set<string>;
+  /** Whether every setting worth trying was drawn over every result it is worth trying on. */
+  whole: boolean;
+}
+
+/** A result to hold a visualization to, with settings of its own where it brings some. */
+export interface SuiteResult extends Omit<PlannedResult, "settings"> {
+  name: string;
+  settings?: readonly StoredSettings[];
 }
 
 /**
- * A visualization held to the suite over the results it fits, with every
- * setting worth trying (`settingsToTry`): what each drawing shows wrong,
+ * A visualization held to the suite over the results it fits, with the
+ * settings worth trying (`settingsToTry`), each over the results that
+ * between them have every trait (`planned`): what each drawing shows wrong,
  * and every control no setting moves (`movedControls`, then `moveTheRest`).
  */
 export function heldToSuite(
   implementation: VisualizationImplementation,
   id: string,
-  results: readonly { name: string; result: ResultSet; settings?: readonly StoredSettings[] }[],
+  results: readonly SuiteResult[],
   fits: (result: ResultSet, stats: ResultStats) => boolean,
 ): Held {
-  const held: Held = { faults: [], tried: [], declared: [], unread: new Set() };
+  const held: Held = { faults: [], tried: [], declared: [], unread: new Set(), whole: true };
   const moved = new Set<string>();
   // The column pickers a person sees over some result: one with no choice
   // to make there (`shownWhen`) cannot be moved, and is not held to.
@@ -923,7 +933,10 @@ export function heldToSuite(
   const hold = (label: string, faults: readonly string[]) => {
     for (const fault of faults) held.faults.push({ label, fault });
   };
-  for (const { name, result, settings: own = [] } of results) {
+  const worthTrying: (Omit<Run, "none" | "tried"> & PlannedResult)[] = [];
+  /** The settings results bring of their own: each is drawn over its result. */
+  const brought = new Map<ResultSet, readonly StoredSettings[]>();
+  for (const { name, result, traits, settings: own = [] } of results) {
     const stats = resultStats(result);
     if (!fits(result, stats)) continue;
     let first: Drawn | undefined;
@@ -946,9 +959,17 @@ export function heldToSuite(
     }
     const variations = implementation.variations?.(result.columns, stats) ?? [];
     held.declared.push(...variations);
+    brought.set(result, own);
+    const settings = settingsToTry(implementation, id, result, stats, first);
+    worthTrying.push({ name, result, traits, stats, variations, settings });
+  }
+  planned(worthTrying).forEach((chosen, index) => {
+    const { settings, traits: _, ...entry } = worthTrying[index] as (typeof worthTrying)[number];
+    if (chosen.length < settings.length) held.whole = false;
+    const { name, result, stats } = entry;
     let none: Seen | undefined;
-    const run: Run = { name, result, stats, none: { faults: [] }, tried: [], variations };
-    for (const settings of [...settingsToTry(implementation, id, result, stats, first), ...own]) {
+    const run: Run = { ...entry, none: { faults: [] }, tried: [] };
+    for (const settings of [...chosen, ...(brought.get(result) ?? [])]) {
       held.tried.push(settings);
       run.tried.push(settings);
       const seen = examine(implementation, id, result, settings, stats);
@@ -961,7 +982,7 @@ export function heldToSuite(
       hold(labelOf(name, settings), seen.faults);
     }
     runs.push(run);
-  }
+  });
   // Controls left where they were are moved apart from the rest.
   for (const path of moveTheRest(implementation, id, runs, moved, hold)) moved.add(path);
   const unseen = pickers.map(({ path }) => path).filter((path) => !seenPickers.has(path));
@@ -1030,7 +1051,7 @@ const EXAMPLES = new WeakMap<
  * charts that take longest, which the registry lists together, fall in
  * parts apart, and one added falls in a part with no list to edit.
  */
-export const PARTS = 5;
+export const PARTS = 8;
 
 /** Describes the suite every visualization of a registry is held to (`SuiteOptions`). */
 export function describeEveryVisualization(
@@ -1085,11 +1106,14 @@ export function describeEveryVisualization(
         const { tried, declared, unread } = held;
         const { panel } = implementation;
         expect(failures).toEqual([]);
-        // A known fault nothing shows any more is mended: take it out of the list.
-        expect(
-          own.filter((entry) => !shown.has(entry)).map((entry) => entry.name),
-          "known faults no drawing shows",
-        ).toEqual([]);
+        // A known fault nothing shows any more is mended: take it out of the list. Where only
+        // some drawings are made, its example tells (`known.test.ts`).
+        if (held.whole) {
+          expect(
+            own.filter((entry) => !shown.has(entry)).map((entry) => entry.name),
+            "known faults no drawing shows",
+          ).toEqual([]);
+        }
         // Every control a person can set is moved, and changes the drawing as
         // its value says (above); numbers and bands by its variations.
         expect(untriedControls(panel, tried), "controls of the panel no setting sets").toEqual([]);

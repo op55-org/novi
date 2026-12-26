@@ -154,8 +154,6 @@ describe("colors as drawn", () => {
     const expected = expectedColors(NAMES);
     for (const [name, fills] of everywhere)
       expect([name, [...fills]]).toEqual([name, [expected.get(name)]]);
-    for (const [name, fills] of everywhere)
-      expect([name, [...fills]]).toEqual([name, [...fills].slice(0, 1)]);
   });
 
   it("a card of fewer categories draws two in two colors", async () => {

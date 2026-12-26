@@ -221,6 +221,8 @@ export function apart(
  * the shortest decimal that names it, as it travels.
  */
 export function compareNumbers(a: string | number, b: string | number): number {
+  // The shortest decimals that name two doubles stand in the order of the doubles.
+  if (Number.isFinite(a) && Number.isFinite(b)) return Math.sign(Number(a) - Number(b));
   const [x, y] = [a, b].map((value) => {
     const text = String(value);
     if (!/e/i.test(text)) return text;

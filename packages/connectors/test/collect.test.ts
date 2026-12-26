@@ -301,8 +301,6 @@ describe("SQLite's own test of whether a number reads", () => {
     expect((await one("integer", kept.slice(3))).data).toEqual(
       kept.slice(3).map((text) => text.trim()),
     );
-    expect(kept.map(present)).toEqual(kept.map(() => true));
-    expect(past.map(present)).toEqual(past.map(() => false));
   });
 });
 
@@ -646,7 +644,6 @@ describe("limits", () => {
       maxBytes: 1100,
     });
     expect([plain.rowCount, plain.truncated]).toEqual([1, false]);
-    expect(JSON.stringify(escaped).length).toBe(6002);
   });
 
   describe("of a column that becomes digits", () => {

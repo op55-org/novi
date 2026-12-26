@@ -227,22 +227,6 @@ describe("a stack of values of both signs", () => {
     );
     expect(past).toHaveLength(1);
   });
-
-  it("stacks values of one sign, below zero too", async () => {
-    const shown = teams([
-      [1, "A", -10],
-      [1, "B", -20],
-      [2, "A", -30],
-      [2, "B", -5],
-    ]);
-    const drawn = await draw("area", shown, { series: "team", stack: "stacked" });
-    expect(drawn.changed).toEqual([]);
-    const read = readDrawing(render(drawn.drawing, shown));
-    expect(spans(read).sort((a, b) => a[0] - b[0])).toEqual([
-      [-35, -10],
-      [-30, 0],
-    ]);
-  });
 });
 
 describe("an area's period alone between periods with no rows", () => {

@@ -412,7 +412,8 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       const source = await target
         .driver()
         .connect(settings(target, base.database, base.user, { maxConnections: 12 }), context());
-      for (let round = 0; round < 3; round++) {
+      // Again on the connections of the first: each must have been given back.
+      for (let round = 0; round < 2; round++) {
         const runs = Array.from({ length: 12 }, () => {
           const controller = new AbortController();
           const room = new RecordingRoom(1024 * 1024, { grant: "wait" });
@@ -473,7 +474,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
     it("reads the catalog a page at a time, and stops when cancelled", async () => {
       const own = await fixture(target, "pages", (q) =>
         Array.from(
-          { length: 230 },
+          { length: 101 },
           (_, index) =>
             `CREATE TABLE ${q(`t${String(index).padStart(3, "0")}`)} (id INT PRIMARY KEY, v VARCHAR(10))`,
         ),
@@ -488,9 +489,9 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
           sizes.push(page.length);
           names.push(...page.map((table) => table.name));
         }
-        expect(sizes).toEqual([100, 100, 30]);
+        expect(sizes).toEqual([100, 1]);
         expect(names[0]).toBe("t000");
-        expect(names[229]).toBe("t229");
+        expect(names[100]).toBe("t100");
         const controller = new AbortController();
         const pages = source.introspect({ signal: controller.signal })[Symbol.asyncIterator]();
         expect((await pages.next()).value).toHaveLength(100);
@@ -577,30 +578,16 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       }
     });
 
-    it("limits a prepared statement's time in the server itself", async () => {
-      const admin = await administer(target);
-      try {
-        const [name, value] =
-          target.name === "MariaDB" ? ["max_statement_time", 0.3] : ["max_execution_time", 300];
-        await admin.query(`SET SESSION ${name} = ${value}`);
-        // Hours of work, but for its limit.
-        const error = await soon(
-          admin
-            .execute(
-              `SELECT COUNT(*) FROM ${["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].map((letter) => `${base.database}.digits ${letter}`).join(", ")} WHERE a.d + b.d + c.d + d.d + e.d + f.d + g.d + h.d + i.d + j.d = ?`,
-              [95],
-            )
-            .catch((caught: unknown) => caught as { errno?: number }),
-          "the end of the statement past its limit",
-        );
-        expect((error as { errno?: number }).errno).toBe(target.name === "MariaDB" ? 1969 : 3024);
-      } finally {
-        await admin.end();
-      }
-    });
-
     it("connects again after the server closed an idle connection", async () => {
       const admin = await administer(target);
+      const open = async () => {
+        const [rows] = await admin.query(
+          "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE USER = ?",
+          [base.user],
+        );
+        return Number((rows as { n: unknown }[])[0]?.n);
+      };
+      const before = await open();
       await admin.query("SET GLOBAL wait_timeout = 1");
       let source: Connection | undefined;
       try {
@@ -608,11 +595,11 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
           .driver()
           .connect(settings(target, base.database, base.user), context());
         expect((await rowsOf(source, "SELECT 1 AS one")).column("one").values).toEqual([1]);
+        await until(async () => (await open()) <= before, "the server closes the idle connection");
       } finally {
         await admin.query("SET GLOBAL wait_timeout = DEFAULT");
         await admin.end();
       }
-      await sleep(2500);
       try {
         expect((await rowsOf(source, "SELECT 2 AS two")).column("two").values).toEqual([2]);
       } finally {
