@@ -4,7 +4,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
-import { type Conflict, SavingDialog, useSayEnded, useSubmit } from "../../app/saving.tsx";
+import {
+  type Conflict,
+  lateLine,
+  SavingDialog,
+  useSayEnded,
+  useSubmit,
+} from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -245,6 +251,7 @@ export function ShareDialog({
       title={t("Share “{name}”", { name })}
       conflict={conflict}
       held={move.busy}
+      late={lateLine(move)}
       size="medium"
     >
       <div className="app-dialog-form">

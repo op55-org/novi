@@ -13,4 +13,5 @@ export { postgres } from "./postgres.ts";
 export { redshift } from "./redshift.ts";
 export { snowflake } from "./snowflake.ts";
 export { sqlite } from "./sqlite.ts";
+export { sqlserver } from "./sqlserver.ts";
 export { trino } from "./trino.ts";

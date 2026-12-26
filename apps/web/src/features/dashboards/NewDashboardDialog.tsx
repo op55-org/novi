@@ -20,7 +20,7 @@ import {
   type PickedCollection,
   useShownCollection,
 } from "../collections/CollectionPicker.tsx";
-import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
+import { invalidateContent, MayBeMade, withWhoCanChange } from "../collections/dialogs.tsx";
 
 export interface NewDashboardDialogProps {
   open: boolean;
@@ -152,6 +152,8 @@ export function NewDashboardDialog({
       onStart(chosen);
       return;
     }
+    // Sent again once its answer was late: whatever the first one made is told when it answers.
+    if (create.late) create.end();
     void create.run(() => make(chosen), {
       settle: () => invalidateContent(queryClient),
       done: ({ dashboard, note }) => {
@@ -180,6 +182,8 @@ export function NewDashboardDialog({
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={words?.title ?? t("New dashboard")}
       description={words?.description}
+      held={create.busy}
+      late={create.late ? <MayBeMade name={name} in={collection} /> : null}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={fieldError("name")} required>
@@ -205,8 +209,15 @@ export function NewDashboardDialog({
           error={create.error && placeRefused === undefined ? withWhoCanChange(create.error) : null}
         />
         <DialogFooter>
-          <Button onClick={close}>{t("Cancel")}</Button>
-          <Button type="submit" variant="primary" loading={create.busy || place.reading}>
+          <Button data-while-held="" onClick={close}>
+            {t("Cancel")}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={(create.busy && !create.late) || place.reading}
+            data-while-held={create.late ? "" : undefined}
+          >
             {words?.confirm ?? (onStart ? t("Open editor") : t("Create dashboard"))}
           </Button>
         </DialogFooter>

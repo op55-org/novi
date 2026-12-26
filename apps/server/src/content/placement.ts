@@ -98,6 +98,10 @@ export async function ownerDashboards(
   return owners;
 }
 
+/** Whether something acts with a person's access rather than the person (`ContentFacts.agent`). */
+const actsForSomeone = (checker: AccessChecker): boolean =>
+  checker.invocation !== null || checker.link !== undefined || checker.report !== undefined;
+
 /** The collection that decides a question's access: its own, or its dashboard's; null for none. */
 export const questionPlace = (
   row: Partial<Pick<QuestionPlaceRow, "collectionId" | "dashboardId">>,
@@ -114,6 +118,7 @@ export async function collectionFacts(
   if (!node) throw unseen("collection");
   return {
     kind: "collection",
+    agent: actsForSomeone(checker),
     level: await checker.collectionLevel(collectionId),
     parentLevel: node.parentId === null ? null : await checker.collectionLevel(node.parentId),
     top: node.id === ROOT_COLLECTION_ID ? "root" : node.parentId === null ? "personal" : null,
@@ -130,6 +135,7 @@ export async function dashboardFacts(
 ): Promise<ContentFacts & { kind: "dashboard" }> {
   return {
     kind: "dashboard",
+    agent: actsForSomeone(checker),
     level: await checker.collectionLevel(row.collectionId),
     trash: await dashboardTrash(checker, row),
   };
@@ -144,6 +150,7 @@ export async function questionFacts(
   const collectionId = row.collectionId ?? owner?.collectionId ?? null;
   return {
     kind: "question",
+    agent: actsForSomeone(checker),
     level: collectionId === null ? "none" : await checker.collectionLevel(collectionId),
     owned: row.dashboardId !== null,
     trash: await questionTrash(checker, row, owner),

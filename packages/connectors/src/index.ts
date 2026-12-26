@@ -30,6 +30,7 @@ export { postgresDriver } from "./drivers/postgres/driver.ts";
 export { redshiftDriver } from "./drivers/redshift/driver.ts";
 export { type SnowflakeOptions, snowflakeDriver } from "./drivers/snowflake/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
+export { type SqlServerDriverOptions, sqlserverDriver } from "./drivers/sqlserver/driver.ts";
 export { trinoDriver } from "./drivers/trino/driver.ts";
 export { executionFailure, readExecutionFailure } from "./errors.ts";
 export {

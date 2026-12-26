@@ -371,9 +371,18 @@ export function bucketIsSpan(bucketStart: number, unit: TimeUnit, timeZone: stri
   return !crossedBack(label, timeZone) && !crossedBack(moveLabel(label, 1, unit), timeZone);
 }
 
-/** The span `skippedLabelDistances` reads a zone's changes over: before it the zone database holds none, after it its rules repeat. */
-const SCAN_FROM = Date.UTC(1800, 0, 1);
-const SCAN_TO = Date.UTC(2100, 0, 1);
+/**
+ * The span `clockChanges` finds a zone's changes over (epoch
+ * milliseconds, the end not included). Before it the zone database holds
+ * none. The changes it lists one by one end by 2087 (Morocco's and Gaza's),
+ * and after them a zone's clock follows one rule a year or none, so the 28
+ * years from 2101 to 2128, which have a year of every length and every day
+ * of the week to begin on, show each year there can be after them.
+ */
+export const CLOCK_CHANGES_SPAN: readonly [number, number] = [
+  Date.UTC(1800, 0, 1),
+  Date.UTC(2129, 0, 1),
+];
 /**
  * The step the scan reads the offset at. Two changes of a zone's clock in
  * the zone database are at least seven days apart (Recife's summer time of
@@ -403,27 +412,34 @@ function changesBetween(start: number, end: number, timeZone: string): ClockChan
       else high = middle;
     }
     const next = zoneOffset(high, timeZone);
-    changes.push({ at: high, before, after: next });
+    // The last step may reach past the end.
+    if (high < end) changes.push({ at: high, before, after: next });
     from = high;
     before = next;
   }
   return changes;
 }
 
-/** The changes forward of each zone's clock over the span of the scan, found once per zone. */
-const forwardChanges = new Map<string, ClockChange[]>();
+/** The changes of each zone's clock over the span of the scan, found once per zone. */
+const zoneChanges = new Map<string, readonly ClockChange[]>();
 
-/** The changes of `timeZone`'s clock that skip readings, from 1800 to 2100. */
-function changesForward(timeZone: string): ClockChange[] {
-  let changes = forwardChanges.get(timeZone);
+/**
+ * The changes of `timeZone`'s clock over `CLOCK_CHANGES_SPAN`, in order, to
+ * the millisecond: what a dialect needs to read a zone where its engine
+ * has no zone data, or has other data than the zone database's.
+ */
+export function clockChanges(timeZone: string): readonly ClockChange[] {
+  let changes = zoneChanges.get(timeZone);
   if (changes === undefined) {
-    changes = changesBetween(SCAN_FROM, SCAN_TO, timeZone).filter(
-      ({ before, after }) => after > before,
-    );
-    forwardChanges.set(timeZone, changes);
+    changes = changesBetween(...CLOCK_CHANGES_SPAN, timeZone);
+    zoneChanges.set(timeZone, changes);
   }
   return changes;
 }
+
+/** The changes of `timeZone`'s clock that skip readings, over `CLOCK_CHANGES_SPAN`. */
+const changesForward = (timeZone: string): ClockChange[] =>
+  clockChanges(timeZone).filter((change) => change.after > change.before);
 
 /** How far a zone's clock goes forward and back at once, in milliseconds: 0 where it does not. */
 export interface ClockShifts {

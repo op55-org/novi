@@ -27,7 +27,8 @@ import {
 import type { Compiled, Dialect, Presence, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
 import { nativeFragment } from "../native/render.ts";
-import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
+import { chunkSize, empty, ident, join, raw, type Sql, sql, word } from "../sql.ts";
+import { AppliedValues } from "./applied.ts";
 import {
   bounded,
   type ColumnReader,
@@ -47,6 +48,7 @@ import {
   shareFinder,
   withShared,
 } from "./share.ts";
+import { limited } from "./window.ts";
 
 /**
  * Statements: stages as nested `SELECT`s over the source, explicit and
@@ -117,22 +119,6 @@ export interface StatementOptions {
    * native question nested here reads its fields as it does when run alone.
    */
   field?: ((field: NonNullable<TemplateTag["field"]>) => ColumnInfo | undefined) | undefined;
-}
-
-/** `OFFSET rows` in the dialect's words; refused where the dialect writes none. */
-function offsetOf(dialect: Dialect, rows: number): Sql {
-  if (dialect.offset === null)
-    throw new NoviError(
-      "unsupported",
-      `${dialect.displayName} cannot read a table a part at a time, so this table shows its first rows only.`,
-    );
-  return dialect.offset(rows);
-}
-
-/** A limit past the first `offset` rows, in the order the dialect writes the two. */
-function limitAndOffset(dialect: Dialect, limit: number, offset: number): Sql {
-  const [first, second] = [offsetOf(dialect, offset), dialect.limit(limit)];
-  return dialect.offsetFirst === true ? sql`${first} ${second}` : sql`${second} ${first}`;
 }
 
 /** How many saved question bodies one statement may hold, repeats counted. */
@@ -651,6 +637,7 @@ export class QueryCompiler {
     const limit = maxRows === undefined ? last?.limit : Math.min(last?.limit ?? maxRows, maxRows);
     if (
       dialect.keyAbsent === undefined ||
+      dialect.applies === true ||
       limit === undefined ||
       !groupsBeforeLast(resolved, this.options.questions ?? {})
     ) {
@@ -702,14 +689,15 @@ export class QueryCompiler {
     );
     const sorted = by.map((key) => dialect.orderKey(sql`${all}.${raw(key.alias)}`, key.direction));
     return {
-      sql: join(
-        [
-          sql`SELECT ${join(outputs, ", ")}`,
-          sql`FROM (${body}) AS ${all}`,
-          ...(sorted.length === 0 ? [] : [sql`ORDER BY ${join(sorted, ", ")}`]),
-          offset === 0 ? dialect.limit(limit) : limitAndOffset(dialect, limit, offset),
-        ],
-        "\n",
+      sql: limited(
+        dialect,
+        {
+          columns: join(outputs, ", "),
+          clauses: [sql`FROM (${body}) AS ${all}`],
+          order: sorted,
+        },
+        limit,
+        offset,
       ),
       columns: whole.columns,
       order: [],
@@ -1021,6 +1009,7 @@ export class QueryCompiler {
     const read = this.statement.dialect.time.read(through?.sql ?? reference, storage, {
       sourceZone: this.statement.settings.sourceTimeZone,
       type: column.baseType === "date" ? "date" : "datetime",
+      databaseType,
     });
     return {
       sql: read.sql,
@@ -1163,10 +1152,61 @@ export class QueryCompiler {
     if (known !== undefined) return known;
     let size = 0;
     for (const part of fragment.parts) {
-      size += "kind" in part ? chunkSize(part) : this.mergedSize(part);
+      if (!("kind" in part)) size += this.mergedSize(part);
+      else size += part.kind === "once" ? this.mergedSize(part.of) : chunkSize(part);
     }
     this.mergedSizes.set(fragment, size);
     return size;
+  }
+
+  /**
+   * A select from what it reads (`from`), limited to `rows` rows where
+   * given. On an engine that names values beside its input
+   * (`Dialect.applies`), the values its parts repeat are computed there
+   * once, and then its groupings (`applied`), which may read them.
+   */
+  private select(
+    parts: {
+      columns: Sql;
+      distinct?: boolean | undefined;
+      from: Sql;
+      applied?: { alias: string; columns: readonly Sql[] } | undefined;
+      clauses: readonly Sql[];
+      order?: readonly Sql[] | undefined;
+    },
+    rows?: number | undefined,
+    skip = 0,
+  ): Sql {
+    const { dialect } = this.statement;
+    const { distinct, from, applied, order = [] } = parts;
+    if (dialect.applies !== true) {
+      const clauses = [sql`FROM ${from}`, ...parts.clauses];
+      return limited(dialect, { columns: parts.columns, distinct, clauses, order }, rows, skip);
+    }
+    const values = new AppliedValues(
+      () => this.statement.alias("x"),
+      (index) => this.statement.name("v", index),
+      (reference, value) => this.merged.set(reference, this.mergedSize(value)),
+    );
+    // The groupings and what they read first: the rest may read a grouping by its name.
+    const beside: Sql[] = [];
+    if (applied !== undefined) {
+      const groupings = applied.columns.map((column) => values.lift(column));
+      beside.push(
+        ...values.take(),
+        sql`CROSS APPLY (SELECT ${join(groupings, ", ")}) AS ${raw(applied.alias)}`,
+      );
+    }
+    const columns = values.lift(parts.columns);
+    const clauses = parts.clauses.map((clause) => values.lift(clause));
+    const sorted = order.map((key) => values.lift(key));
+    const input = join([sql`FROM ${from}`, ...beside, ...values.take()], "\n");
+    return limited(
+      dialect,
+      { columns, distinct, clauses: [input, ...clauses], order: sorted },
+      rows,
+      skip,
+    );
   }
 
   /** A table's column, read as it stores times. */
@@ -1456,7 +1496,11 @@ export class QueryCompiler {
               order: stage.someRows
                 ? free.map((column) => sql`${freeKey(inputReader.column(column))} ASC`)
                 : tableKey.map((column) =>
-                    dialect.orderKey(bounded(inputReader.column(column), dialect).sql, "asc"),
+                    dialect.orderKey(
+                      bounded(inputReader.column(column), dialect).sql,
+                      "asc",
+                      column.read.type === "table",
+                    ),
                   ),
             }
           : undefined;
@@ -1650,6 +1694,39 @@ export class QueryCompiler {
         "This step returns no columns.",
       );
     }
+    // Some of the values of groupings alone are written `DISTINCT`: the same
+    // groups, of the same select list, which an engine may stop reading at
+    // once it has as many as the limit, as MySQL, MariaDB, and ClickHouse
+    // do, where it reads every row to group them.
+    const distinct =
+      stage.someRows &&
+      stage.grouped &&
+      stage.aggregations.length === 0 &&
+      stage.breakouts.length > 0 &&
+      limit !== undefined &&
+      merged === undefined;
+    // What each output reads, before a grouping is read by its applied name.
+    const written = [...compiled];
+    /** The groupings computed beside the input, for an engine that groups by them so. */
+    const applied =
+      dialect.applies === true && stage.breakouts.length > 0 && !distinct && whole === undefined
+        ? { alias: this.statement.alias("g"), columns: [] as Sql[], names: [] as Sql[] }
+        : undefined;
+    /** `value` computed beside the input, and the name it is grouped by. */
+    const apply = (value: Sql): Sql => {
+      if (applied === undefined) return value;
+      const name = raw(this.statement.name("v", applied.columns.length));
+      applied.columns.push(sql`${value} AS ${name}`);
+      const reference = sql`${raw(applied.alias)}.${name}`;
+      applied.names.push(reference);
+      return reference;
+    };
+    if (applied !== undefined) {
+      for (let index = 0; index < stage.breakouts.length; index++) {
+        const value = compiled[index] as Compiled;
+        compiled[index] = { sql: apply(value.sql), ...carried(value) };
+      }
+    }
     // The order: the stage's own when it groups or sorts, else the one its input keeps.
     // Each key, with the output it is when it sorts as that output does, or
     // whether it is computed from outputs alone (`derived`).
@@ -1660,15 +1737,17 @@ export class QueryCompiler {
       derived?: boolean;
       /** Written as it is (`freeKey`), not through `Dialect.orderKey`. */
       written?: boolean;
+      /** Never missing (`Dialect.orderKey`). */
+      present?: boolean;
       /** Whether it is a time as it is kept (`AsKept`). */
       time?: boolean;
     };
     const isTime = (value: Compiled) => missingAt(value) !== undefined;
     const outputKey = (index: number, direction: "asc" | "desc"): Key => {
-      const written = sortedOutput(index) as Compiled;
-      const sorted = this.statement.time.sortable(written);
-      if (sorted === written)
-        return { value: outputRef(index), direction, output: index, time: isTime(written) };
+      const shown = sortedOutput(index) as Compiled;
+      const sorted = this.statement.time.sortable(shown);
+      if (sorted === shown)
+        return { value: outputRef(index), direction, output: index, time: isTime(shown) };
       // Times sort in time order, which readings near a skipped hour are not in;
       // an output sorted another way is sorted by its expression, not its alias.
       // Of a grouping, that expression is the same for the whole group, and is
@@ -1708,12 +1787,12 @@ export class QueryCompiler {
         const identity =
           expr.kind === "custom" && merged === undefined ? underlyingColumn(expr) : undefined;
         const behind = identity && reader.column(identity);
-        const value = behind ? (stage.grouped ? groupedBy(behind) : behind) : compiled[i];
+        const value = behind ? (stage.grouped ? groupedBy(behind) : behind) : written[i];
         if (!value || !joinedLater(i, value)) return;
         const original = value.keyValue ?? storedColumn(value);
         if (original === value.sql) return;
         const alias = this.statement.name("k", i);
-        select.push(sql`${original} AS ${raw(alias)}`);
+        select.push(sql`${apply(original)} AS ${raw(alias)}`);
         extras.push(alias);
         keyAliases.set(i, alias);
       });
@@ -1737,34 +1816,21 @@ export class QueryCompiler {
       extras.push(markAlias);
     }
 
-    // The select list is written last, at the head (`writeSelect`).
-    const clauses: Sql[] = [empty, sql`FROM ${from}`];
-    // Some of the values of groupings alone are written `DISTINCT`: the same
-    // groups, of the same select list, which an engine may stop reading at
-    // once it has as many as the limit, as MySQL, MariaDB, and ClickHouse
-    // do, where it reads every row to group them.
-    const distinct =
-      stage.someRows &&
-      stage.grouped &&
-      stage.aggregations.length === 0 &&
-      stage.breakouts.length > 0 &&
-      limit !== undefined &&
-      merged === undefined;
-    const writeSelect = () => {
-      const outputs = compiled.map((value, index) => {
-        const shown = final ? dialect.output(value) : value.sql;
-        const project = checked(index);
-        const output = project ? project(shown, value.keyValue ?? storedColumn(value)) : shown;
-        return sql`${output} AS ${raw(outputAliases[index] as string)}`;
-      });
-      const all = join([...outputs, ...select], ", ");
-      clauses[0] = distinct ? sql`SELECT DISTINCT ${all}` : sql`SELECT ${all}`;
-    };
-    /**
-     * Where sort keys that are not outputs are read in a select around this
-     * one (`Dialect.orderByInputs`): its alias, and its `ORDER BY`.
-     */
-    let around: { alias: string; orderBy: Sql } | undefined;
+    const clauses: Sql[] = [];
+    /** The columns of the select, written once its order has added its own. */
+    const columns = () =>
+      join(
+        [
+          ...compiled.map((value, index) => {
+            const shown = final ? dialect.output(value) : value.sql;
+            const project = checked(index);
+            const output = project ? project(shown, value.keyValue ?? storedColumn(value)) : shown;
+            return sql`${output} AS ${raw(outputAliases[index] as string)}`;
+          }),
+          ...select,
+        ],
+        ", ",
+      );
     const filters = remaining
       .filter((filter) => !layered || filter.level === deepest)
       .map((filter) => {
@@ -1772,7 +1838,8 @@ export class QueryCompiler {
         return marked ? sql`(${condition} OR ${marked} = ${raw(String(BLANK))})` : condition;
       });
     if (filters.length > 0) clauses.push(sql`WHERE ${join(filters, " AND ")}`);
-    if (stage.breakouts.length > 0 && !distinct && whole === undefined) {
+    if (applied !== undefined) clauses.push(sql`GROUP BY ${join(applied.names, ", ")}`);
+    else if (stage.breakouts.length > 0 && !distinct && whole === undefined) {
       const positions = stage.breakouts.map((_, index) => index + 1);
       for (let i = 0; i < keyAliases.size; i++) positions.push(compiled.length + i + 1);
       clauses.push(sql`GROUP BY ${raw(positions.join(", "))}`);
@@ -1809,43 +1876,20 @@ export class QueryCompiler {
           complete.push({
             value: bounded(read, dialect).sql,
             direction: "asc",
+            present: column.read.type === "table",
             time: isTime(read),
           });
         }
       }
     }
-    if (complete.length > 0) {
-      if (
-        dialect.orderByInputs === "subquery" &&
-        complete.some((key) => key.output === undefined)
-      ) {
-        // Sort keys that are not outputs become extra columns of this select,
-        // which a select around it reads, sorts by, and leaves out.
-        const alias = this.statement.alias();
-        const sorted = complete.map((key, index) => {
-          let name = key.output === undefined ? undefined : outputAliases[key.output];
-          if (name === undefined) {
-            name = this.statement.name("o", index);
-            select.push(sql`${key.value} AS ${raw(name)}`);
-          }
-          const value = sql`${raw(alias)}.${raw(name)}`;
-          return key.written ? sql`${value} ASC` : dialect.orderKey(value, key.direction);
-        });
-        around = { alias, orderBy: sql`ORDER BY ${join(sorted, ", ")}` };
-      } else {
-        const sorted = complete.map((key) =>
-          key.written ? sql`${key.value} ASC` : dialect.orderKey(key.value, key.direction),
-        );
-        if (sorted.length > 0) clauses.push(sql`ORDER BY ${join(sorted, ", ")}`);
-      }
-    }
-    // Written before the select list is, which returns them.
+    // Extra columns of this select, returned with its own.
     const sortedBy = how.sorted
       ? complete.map((key, index): OrderKey => {
           const name = key.output === undefined ? undefined : outputAliases[key.output];
           if (name !== undefined) return { alias: name, direction: key.direction };
           const alias = this.statement.name("o", index);
           select.push(sql`${key.value} AS ${raw(alias)}`);
+          extras.push(alias);
           return { alias, direction: key.direction };
         })
       : undefined;
@@ -1857,39 +1901,63 @@ export class QueryCompiler {
     // One more than asked for, where one blank time before the rest leaves enough, or where
     // rows tie and only the last of them says that all are reached.
     const spare = kept !== undefined && (timeFirst || !total) ? 1 : 0;
-    const limitClause =
-      limit === undefined
-        ? empty
-        : how.sorted
-          ? dialect.limit(limit + offset + spare)
-          : offset > 0
-            ? limitAndOffset(dialect, limit, offset)
-            : dialect.limit(limit);
+    // A select around this one skips the rows itself.
+    const [most, skip] =
+      limit !== undefined && how.sorted ? [limit + offset + spare, 0] : [limit, offset];
     if (limit !== undefined) this.limited += 1;
-    writeSelect();
-    const inner = join(
-      [...clauses, ...(around === undefined ? [limitClause] : [])].filter(
-        (clause) => !isEmpty(clause),
-      ),
-      "\n",
-    );
-    let written = inner;
-    if (around !== undefined) {
-      const { alias } = around;
-      const columns = [...outputAliases, ...extras].map(
-        (name) => sql`${raw(alias)}.${raw(name)} AS ${raw(name)}`,
+    let statement: Sql;
+    if (
+      dialect.orderByInputs === "always"
+        ? complete.length > 0
+        : dialect.orderByInputs === "subquery" && complete.some((key) => key.output === undefined)
+    ) {
+      // Sorted in a select around this one: sort keys that are not outputs
+      // become extra columns of this one, which that select leaves out.
+      const alias = this.statement.alias();
+      const sorted = new Map<string, Sql>();
+      complete.forEach((key, index) => {
+        let name = key.output === undefined ? sortedBy?.[index]?.alias : outputAliases[key.output];
+        if (name === undefined) {
+          name = this.statement.name("o", index);
+          select.push(sql`${key.value} AS ${raw(name)}`);
+        }
+        // A name sorted by already decides nothing more.
+        if (sorted.has(name)) return;
+        const value = sql`${raw(alias)}.${raw(name)}`;
+        sorted.set(
+          name,
+          key.written ? sql`${value} ASC` : dialect.orderKey(value, key.direction, key.present),
+        );
+      });
+      const inner = this.select({ columns: columns(), distinct, from, applied, clauses });
+      statement = limited(
+        dialect,
+        {
+          columns: join(
+            [...outputAliases, ...extras].map(
+              (name) => sql`${raw(alias)}.${raw(name)} AS ${raw(name)}`,
+            ),
+            ", ",
+          ),
+          clauses: [sql`FROM (${inner}) AS ${raw(alias)}`],
+          order: [...sorted.values()],
+        },
+        most,
+        skip,
       );
-      written = join(
-        [
-          sql`SELECT ${join(columns, ", ")}`,
-          sql`FROM (${inner}) AS ${raw(alias)}`,
-          around.orderBy,
-          limitClause,
-        ].filter((clause) => !isEmpty(clause)),
-        "\n",
+    } else {
+      const order = complete.map((key) =>
+        key.written
+          ? sql`${key.value} ASC`
+          : dialect.orderKey(key.value, key.direction, key.present),
+      );
+      statement = this.select(
+        { columns: columns(), distinct, from, applied, clauses, order },
+        most,
+        skip,
       );
     }
-    if (dialect.mergesSubqueries && this.mergedSize(written) > MAX_MERGED_SIZE) {
+    if (dialect.mergesSubqueries && this.mergedSize(statement) > MAX_MERGED_SIZE) {
       this.statement.report(
         `stages[${stage.index}]`,
         "too-large",
@@ -1897,7 +1965,7 @@ export class QueryCompiler {
       );
     }
     return {
-      sql: written,
+      sql: statement,
       columns: compiled.map((value, index) => ({
         alias: outputAliases[index] as string,
         keyAlias: keyAliases.get(index),
@@ -1958,6 +2026,7 @@ export class QueryCompiler {
   ): { from: Sql; values: Compiled[] } | undefined {
     const { dialect, time } = this.statement;
     const groupings = stage.breakouts.length;
+    if (dialect.applies === true) return undefined;
     if (stage.outputs.length !== values.length || this.limited > before.limited) return undefined;
     /** The groupings by a time as it is kept in a column, and the condition that it is missing. */
     const kept = new Map<number, { column: Sql; absent: Sql }>();
@@ -1985,7 +2054,7 @@ export class QueryCompiler {
     const passed = [...outputs, ...hidden.map((each) => each.name)];
     const where = filters.map((filter) => compiler.compile(filter.expr, "condition").sql);
     /** The step's groups of the rows `conditions` keep, by its times as stored or as read. */
-    const groups = (as: "stored" | "read", conditions: readonly Sql[]): Sql => {
+    const groups = (as: "stored" | "read", conditions: readonly Sql[]) => {
       const select = [
         ...keys.map((key, index) => (as === "stored" && kept.get(index)?.column) || key.sql),
         ...values.slice(groupings).map((value) => readable(value).sql),
@@ -1993,21 +2062,22 @@ export class QueryCompiler {
       ].map((value, index) => sql`${value} AS ${passed[index] as Sql}`);
       const by = [...keys.keys(), ...hidden.map((_, index) => values.length + index)];
       const filtered = [...where, ...conditions];
-      return join(
-        [
-          sql`SELECT ${join(select, ", ")}`,
+      return {
+        columns: join(select, ", "),
+        clauses: [
           sql`FROM ${from}`,
           ...(filtered.length === 0 ? [] : [sql`WHERE ${join(filtered, " AND ")}`]),
           raw(`GROUP BY ${by.map((index) => index + 1).join(", ")}`),
         ],
-        "\n",
-      );
+      };
     };
     const sorted = order.map(({ index, direction }) =>
       dialect.orderKey(outputs[index] as Sql, direction),
     );
-    const firstOfThem = (body: Sql, rows: number): Sql =>
-      sql`${body}\nORDER BY ${join(sorted, ", ")}\n${dialect.limit(rows)}`;
+    const firstOfThem = (body: ReturnType<typeof groups>, rows: number): Sql =>
+      limited(dialect, { ...body, order: sorted }, rows);
+    const allOfThem = (body: ReturnType<typeof groups>): Sql =>
+      limited(dialect, { ...body, order: [] }, undefined);
 
     const alias = () => raw(this.statement.alias("g"));
     const [stored, reached, enough, again, all] = [alias(), alias(), alias(), alias(), alias()];
@@ -2053,14 +2123,17 @@ export class QueryCompiler {
       sql`${reached} AS (SELECT ${join(read, ", ")}\nFROM (${firstOfThem(groups("stored", []), taken)}) AS ${stored})`,
       sql`${enough} AS (SELECT ${join(ways, " OR ")} AS whole FROM ${reached})`,
     ];
-    if (natives.length > 0) parts.push(sql`(${groups("read", [sql`NOT ${whole}`])})`);
+    if (natives.length > 0) parts.push(sql`(${allOfThem(groups("read", [sql`NOT ${whole}`]))})`);
     else {
       const absent = [...kept.values()].map((each) => each.absent);
       const reads = [...absent.map((each) => sql`NOT ${each}`), sql`NOT ${whole}`];
       const missing = [sql`(${join(absent, " OR ")})`, sql`NOT ${whole}`];
       if (last) missing.push(sql`(SELECT COUNT(*) FROM ${again}) < ${most}`);
       common.push(sql`${again} AS (${firstOfThem(groups("stored", reads), count)})`);
-      parts.push(sql`SELECT ${columns} FROM ${again}`, sql`(${groups("read", missing)})`);
+      parts.push(
+        sql`SELECT ${columns} FROM ${again}`,
+        sql`(${allOfThem(groups("read", missing))})`,
+      );
     }
     const body = sql`WITH ${join(common, ",\n")}\n${join(parts, "\nUNION ALL\n")}`;
     return {
@@ -2084,6 +2157,7 @@ export class QueryCompiler {
     const time = dialect.time.read(read?.sql ?? column, storage, {
       sourceZone: settings.sourceTimeZone,
       type: value.type === "date" ? "date" : "datetime",
+      databaseType: value.databaseType,
     });
     return {
       ...value,
@@ -2101,10 +2175,11 @@ export class QueryCompiler {
    * the stored column, which an index or a sort key serves, and then by the
    * column as read in a select around it, which checks each group once and
    * merges those that are missing. Only where each other output is a count,
-   * a sum, a smallest, or a largest, which merge; undefined otherwise. The
-   * filters go into the inner select. A grouping that is read once more by
-   * the column it came from (`readByColumn`: a later join's key) hands that
-   * column on through both selects.
+   * a sum, a smallest, or a largest, which merge, and where the engine
+   * groups by position; undefined otherwise. The filters go into the inner
+   * select. A grouping that is read once more by the column it came from
+   * (`readByColumn`: a later join's key) hands that column on through both
+   * selects.
    */
   private groupedAsStored(
     stage: ResolvedStage,
@@ -2115,6 +2190,7 @@ export class QueryCompiler {
     readByColumn: (index: number, value: Compiled) => boolean,
   ): { from: Sql; values: Compiled[] } | undefined {
     const groupings = stage.breakouts.length;
+    if (this.statement.dialect.applies === true) return undefined;
     if (!stage.grouped || groupings === 0 || stage.outputs.length !== values.length)
       return undefined;
     const keys = values.slice(0, groupings);
@@ -2217,14 +2293,22 @@ export class QueryCompiler {
               order.direction,
             ),
           ),
-        ...tableKey.map((key) => dialect.orderKey(bounded(reader.column(key), dialect).sql, "asc")),
+        ...tableKey.map((key) =>
+          dialect.orderKey(bounded(reader.column(key), dialect).sql, "asc", true),
+        ),
       ];
       const direction = raw(first.direction === "asc" ? "ASC" : "DESC");
       const order = finite ? [sql`${read.column} ${direction}`, ...rest] : rest;
-      const body = [sql`SELECT * FROM ${item.sql}`, sql`WHERE ${join(where, " AND ")}`];
-      if (order.length > 0) body.push(sql`ORDER BY ${join(order, ", ")}`);
-      body.push(dialect.limit(limit));
-      return sql`SELECT * FROM (${join(body, "\n")}) AS ${raw(this.statement.alias("b"))}`;
+      const body = limited(
+        dialect,
+        {
+          columns: sql`* FROM ${item.sql}`,
+          clauses: [sql`WHERE ${join(where, " AND ")}`],
+          order,
+        },
+        limit,
+      );
+      return sql`SELECT * FROM (${body}) AS ${raw(this.statement.alias("b"))}`;
     };
     const alias = this.statement.alias();
     return {
@@ -2294,14 +2378,14 @@ export class QueryCompiler {
         ...stage.filters.map((filter) => values.compiler.compile(filter, "condition").sql),
         values.read.present as Sql,
       ];
-      const leading = join(
-        [
-          sql`SELECT ${values.read.column} AS v FROM ${values.item.sql}`,
-          sql`WHERE ${join(where, " AND ")}`,
-          sql`ORDER BY ${values.read.column} ${raw(ascending ? "ASC" : "DESC")}`,
-          dialect.limit(limit),
-        ],
-        "\n",
+      const leading = limited(
+        dialect,
+        {
+          columns: sql`${values.read.column} AS v FROM ${values.item.sql}`,
+          clauses: [sql`WHERE ${join(where, " AND ")}`],
+          order: [sql`${values.read.column} ${raw(ascending ? "ASC" : "DESC")}`],
+        },
+        limit,
       );
       const listed = this.statement.alias("d");
       return sql`(SELECT ${raw(aggregate)}(${raw(listed)}.v) FROM (${leading}) AS ${raw(listed)})`;
@@ -2446,17 +2530,19 @@ export class QueryCompiler {
         .filter((filter) => filter.level === level - 1)
         .map((filter) => compiler.compile(filter.expr, "condition").sql);
       const alias = this.statement.alias("l");
-      const body = [sql`SELECT ${join(select, ", ")}`, sql`FROM ${from}`];
-      if (where.length > 0) body.push(sql`WHERE ${join(where, " AND ")}`);
-      const fence = this.statement.dialect.fence;
-      if (level === 0 && start.limit !== undefined) {
-        // A limit keeps the planner from merging the select as a fence does.
-        if (start.limit.order.length > 0) {
-          body.push(sql`ORDER BY ${join([...start.limit.order], ", ")}`);
-        }
-        body.push(this.statement.dialect.limit(start.limit.rows));
-      } else if (fence !== null) body.push(raw(fence));
-      from = sql`(${join(body, "\n")}) AS ${raw(alias)}`;
+      // Its rows alone are counted: most engines take no empty select list.
+      if (select.length === 0) select.push(sql`1 AS ${raw(this.statement.name("a", 0))}`);
+      const clauses: Sql[] = [];
+      if (where.length > 0) clauses.push(sql`WHERE ${join(where, " AND ")}`);
+      // A limit keeps the planner from merging the select as a fence does.
+      const rows = level === 0 ? start.limit : undefined;
+      const { fence } = this.statement.dialect;
+      if (rows === undefined && fence !== null) clauses.push(raw(fence));
+      const body = this.select(
+        { columns: join(select, ", "), from, clauses, order: rows?.order },
+        rows?.rows,
+      );
+      from = sql`(${body}) AS ${raw(alias)}`;
       carrier = alias;
       for (const [index, value] of computed) known.set(index, value);
       // What the next select (or the stage's own) reads: this one's columns.

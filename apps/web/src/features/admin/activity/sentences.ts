@@ -153,6 +153,7 @@ const SETTINGS: Record<keyof InstanceSettings, SettingWords> = {
   },
   runsKeptDays: { label: () => t("Runs kept"), value: keptFor },
   auditKeptDays: { label: () => t("Audit trail kept"), value: keptFor },
+  trashKeptDays: { label: () => t("Trash kept"), value: keptFor },
 };
 
 /** A budget's parts, by the names the agents' page gives them. */
@@ -294,6 +295,32 @@ const app = (e: ActivityEvent) => what(e, () => t("an app that was removed"));
 const ofApp = (e: ActivityEvent) => typeof e.details.sentTo === "string";
 const user = (e: ActivityEvent) => what(e, someone);
 
+/**
+ * Something deleted for good, by `kind`: its name as it was, and the name
+ * of what it went with, where it went as part of something else.
+ */
+function deletedForGood(event: ActivityEvent, kind: "collection" | "dashboard" | "question") {
+  const said =
+    kind === "collection"
+      ? t("{who} deleted the collection {name} for good", {
+          who: who(event),
+          name: collection(event),
+        })
+      : kind === "dashboard"
+        ? t("{who} deleted the dashboard {name} for good", {
+            who: who(event),
+            name: dashboard(event),
+          })
+        : t("{who} deleted the question {name} for good", {
+            who: who(event),
+            name: question(event),
+          });
+  const within = event.details.with;
+  return typeof within === "string"
+    ? t("{said}, with {name}", { said, name: shownName(within) })
+    : said;
+}
+
 interface Kind {
   /** Its name in the kind filter. */
   label: () => string;
@@ -434,6 +461,10 @@ const KINDS: Record<AuditAction, Kind> = {
     label: () => t("Collection made"),
     sentence: (e) => t("{who} made the collection {name}", { who: who(e), name: collection(e) }),
   },
+  "collection.delete": {
+    label: () => t("Collection deleted for good"),
+    sentence: (e) => deletedForGood(e, "collection"),
+  },
   "collection.move": {
     label: () => t("Collection moved"),
     sentence: (e) => t("{who} moved the collection {name}", { who: who(e), name: collection(e) }),
@@ -458,6 +489,10 @@ const KINDS: Record<AuditAction, Kind> = {
   "dashboard.create": {
     label: () => t("Dashboard made"),
     sentence: (e) => t("{who} made the dashboard {name}", { who: who(e), name: dashboard(e) }),
+  },
+  "dashboard.delete": {
+    label: () => t("Dashboard deleted for good"),
+    sentence: (e) => deletedForGood(e, "dashboard"),
   },
   "dashboard.move": {
     label: () => t("Dashboard moved"),
@@ -565,6 +600,10 @@ const KINDS: Record<AuditAction, Kind> = {
   "question.create": {
     label: () => t("Question made"),
     sentence: (e) => t("{who} made the question {name}", { who: who(e), name: question(e) }),
+  },
+  "question.delete": {
+    label: () => t("Question deleted for good"),
+    sentence: (e) => deletedForGood(e, "question"),
   },
   "question.move": {
     label: () => t("Question moved"),
@@ -783,6 +822,14 @@ const KINDS: Record<AuditAction, Kind> = {
             name: user(e),
           })
         : t("The recovery command made a link for {name}", { name: user(e) }),
+  },
+  "user.remove": {
+    // Nothing kept says who it was: the event names no one.
+    label: () => t("Person removed for good"),
+    sentence: (e) =>
+      e.details.items === "moved"
+        ? t("{who} removed a person for good and moved their own items", { who: who(e) })
+        : t("{who} removed a person for good", { who: who(e) }),
   },
   "user.reset-password": {
     label: () => t("Password reset"),

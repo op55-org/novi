@@ -283,6 +283,13 @@ export interface Compiled {
   /** For a condition: set when its SQL is never missing (true or false for every row). */
   definite?: boolean | undefined;
   /**
+   * For a true or false: set where its SQL is a predicate (a comparison, an
+   * `IS NULL`, several joined), not a value (a column, a parameter, a
+   * `CASE`). Only an engine that keeps the two apart reads it
+   * (`Dialect.truth`).
+   */
+  condition?: boolean | undefined;
+  /**
    * For a double: set where its SQL may be an infinity or not a number (a
    * stored double read as it is stored, a result of arithmetic on an engine
    * that holds infinity, an aggregate of either). By the rules such a value
@@ -406,6 +413,8 @@ export interface ReadContext {
   sourceZone: string;
   /** Whether the column holds days or dates and times. */
   type: "date" | "datetime";
+  /** The column's type as the driver names it, where it is known. */
+  databaseType?: string | undefined;
 }
 
 /**
@@ -495,6 +504,18 @@ export interface TimeDialect {
     | ((at: number, databaseType: string | undefined) => Sql | "before" | "after")
     | null;
   /**
+   * The same for a column of wall-clock readings: a reading (epoch
+   * milliseconds, read as if on UTC) as the engine compares it with a
+   * column of `databaseType`, where a bound reading (`ParamKind` `local`)
+   * would not compare with the column as Novi reads it. T-SQL's `datetime`
+   * holds three-hundredths of a second, read to the nearest millisecond:
+   * the first one read as the constant or later is what the column is
+   * compared with. Absent where a bound reading is compared as it is.
+   */
+  storedReading?:
+    | ((reading: number, databaseType: string | undefined) => Sql | "before" | "after")
+    | undefined;
+  /**
    * A time or a date as the engine holds it, written as text that reads
    * back as the same value, so a place in a table's reading stands exactly
    * at a time the engine may hold finer than the millisecond it is shown to,
@@ -550,6 +571,25 @@ export interface TimeDialect {
    * computed from times grow by a step, not a multiple, a calculation.
    */
   shownLocal?: ((local: Sql, zone: string) => Sql) | undefined;
+  /**
+   * The reading `to`'s clock shows at the instant a reading of `from`'s
+   * clock stands for, neither of them UTC:
+   * `toLocal(fromLocal(local, from), to)` where absent; a dialect gives it
+   * when it can write it in one step.
+   */
+  betweenZones?: ((local: Sql, from: string, to: string) => Sql) | undefined;
+  /**
+   * The first moment of the bucket whose first reading on `zone`'s clock is
+   * `label` (R3), and the reading the clock shows then: the reading's own
+   * instant and itself, or where the zone skips the reading part of the way
+   * into a change, the change and the reading after it. `label` starts a
+   * minute, an hour, a day, or longer. Worked out from the conversions
+   * above where absent, each read several times; a dialect gives them when
+   * it can write each in one step.
+   */
+  bucketStart?:
+    | { at(label: Sql, zone: string): Sql; shown(label: Sql, zone: string): Sql }
+    | undefined;
   /** A calendar day as wall-clock time at its midnight. */
   dateToLocal(date: Sql): Sql;
   /** The calendar day of a wall-clock time. */
@@ -696,8 +736,13 @@ export interface Dialect extends RenderTarget {
   aggregateConflict:
     | ((functions: ReadonlySet<string>) => readonly [string, string] | undefined)
     | null;
-  /** A sort key with missing values last, in either direction. */
-  orderKey(value: Sql, direction: "asc" | "desc"): Sql;
+  /**
+   * A sort key with missing values last, in either direction. `present`
+   * where the key is a column of a table's primary key: an engine whose
+   * primary keys hold no missing value need not sort by its being missing
+   * first, and can then read an index in order.
+   */
+  orderKey(value: Sql, direction: "asc" | "desc", present?: boolean): Sql;
   /**
    * How `ORDER BY` refers to a column of the select: by its alias, or by
    * its expression (a grouping's being the one the statement groups by,
@@ -715,8 +760,21 @@ export interface Dialect extends RenderTarget {
    * engine that finds an output's name ambiguous beside a column of the
    * input with that name which it sorts by but does not output
    * (DataFusion: `SELECT CAST(t2.c0 AS VARCHAR) AS c0 … ORDER BY t2.c0`).
+   * With `always`, a statement that sorts always does so in a select of its
+   * own, by the names of the columns of the one it reads: for an engine
+   * that reads an output's name in `ORDER BY` only where it stands alone,
+   * and takes no constant and no key twice there (T-SQL).
    */
-  orderByInputs: "select" | "subquery";
+  orderByInputs: "select" | "subquery" | "always";
+  /**
+   * Whether the engine names a value for the rest of a select with
+   * `CROSS APPLY (SELECT …)` after its input (T-SQL). A step then groups by
+   * names given so, since such an engine takes no position in `GROUP BY`,
+   * nor an expression that reads no column; and a value a writer marks as
+   * computed once (`once` of `sql.ts`) is. Where absent, a step groups by
+   * the positions of its select's columns (`GROUP BY 1, 2`).
+   */
+  applies?: true | undefined;
   /**
    * For an engine whose catalog can name a type that says nothing of a
    * column's values (`IntrospectedColumn.typeAssumed`): a select that tells
@@ -811,6 +869,11 @@ export interface Dialect extends RenderTarget {
    * no guard around the division, which is then used.
    */
   quotient?: ((dividend: Sql, divisor: Sql) => Sql) | undefined;
+  /**
+   * How the engine counts a step's rows as a whole number of 64 bits,
+   * where its `COUNT(*)` is narrower and fails past what it holds.
+   */
+  countRows?: Sql | undefined;
   /** Whole-number division of whole numbers, rounding toward zero. */
   intDivide(dividend: Sql, divisor: Sql): Sql;
   /** A number rounded toward zero to a whole number. */
@@ -840,11 +903,34 @@ export interface Dialect extends RenderTarget {
    * clause writes them another way.
    */
   definite: ((condition: Sql, negate: boolean) => Sql) | null;
+  /**
+   * A text constant of a question built from parts, given its placeholder:
+   * for an engine that compares a bare placeholder by the database's own
+   * collation, the placeholder under the collation text is compared by.
+   * The value of a tag in a question a person wrote stays bare, so their
+   * SQL means what it says. Absent where a placeholder compares as the
+   * dialect's text does.
+   */
+  textConstant?: ((placeholder: Sql) => Sql) | undefined;
+  /**
+   * How a predicate is made a value and a value a predicate, for an engine
+   * whose predicates are not values (T-SQL: `SELECT a = b` is no true or
+   * false, and `WHERE flag` no condition). The compiler writes each where
+   * the other is needed (`Compiled.condition`). `value` is true where the
+   * predicate holds and false where it does not or is missing; `condition`
+   * holds where the value is true. Absent where the engine takes either
+   * for the other.
+   */
+  truth?: { value(condition: Sql): Sql; condition(value: Sql): Sql } | undefined;
   /** Text joined, missing when any part is missing. */
   joinText(parts: readonly Sql[]): Sql;
   /** A value in the final select list: how the driver receives booleans and the like. */
   output(value: Compiled): Sql;
-  /** The row limit clause. `rows` is a checked whole number. */
+  /**
+   * The row limit clause. `rows` is a checked whole number. The compiler
+   * writes it through `limited` (`compile/window.ts`), so that `window` has
+   * its say.
+   */
   limit(rows: number): Sql;
   /**
    * The clause that skips `rows` rows, written after the limit clause
@@ -852,6 +938,15 @@ export interface Dialect extends RenderTarget {
    * where the engine has none; its tables then show their first rows only.
    */
   offset: ((rows: number) => Sql) | null;
+  /**
+   * How a select is limited, for an engine whose limit is not one clause at
+   * its end (T-SQL: `SELECT TOP (n)`, and with rows skipped an `OFFSET …
+   * FETCH` that needs an `ORDER BY` before it). `head` is written after
+   * `SELECT`, or `SELECT DISTINCT`, and `tail` after the last clause, which
+   * is an `ORDER BY` where `ordered`. Where absent, `limit` and `offset`
+   * are written at the end.
+   */
+  window?: ((rows: number, skip: number, ordered: boolean) => RowWindow) | undefined;
   /**
    * Set where the engine's grammar takes the offset clause before the limit
    * clause and nowhere else (Trino's `OFFSET 20 LIMIT 10`).
@@ -929,6 +1024,14 @@ export interface Dialect extends RenderTarget {
   nativeColumns: NativeColumns;
 }
 
+/** The two parts of a select's row limit (`Dialect.window`). */
+export interface RowWindow {
+  /** What follows `SELECT`, or `SELECT DISTINCT`. */
+  head: Sql;
+  /** What follows the select's last clause. */
+  tail: Sql;
+}
+
 /** How the engine identifies and describes an embedded statement's columns. */
 export interface NativeColumns {
   /** How to read a quoted output without another output or a string taking its place. */
@@ -970,6 +1073,12 @@ export interface NativeColumns {
   unnamed?: (name: string) => boolean;
   /** A subquery with any repeated names needs a column list, even if they are unused. */
   uniqueRequired?: boolean;
+  /**
+   * A subquery takes neither a `WITH` of its own nor an order without a
+   * limit: a question's `WITH` is written at the head of the statement and
+   * its order ends in `OFFSET 0 ROWS` (`native/derived.ts`).
+   */
+  plainSubqueries?: true;
   /** Whether a column list can safely rename these outputs by position. */
   canPosition?: (names: string[]) => boolean;
   /** One statement giving the original names in order without reading any rows. */

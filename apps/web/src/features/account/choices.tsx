@@ -13,7 +13,7 @@ import { useQuery } from "@tanstack/react-query";
 import { LogIn } from "lucide-react";
 import { useState } from "react";
 import { apiQuery, authStatusQuery, call, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { lateLine, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   AdvancedOptions,
@@ -349,6 +349,8 @@ export interface SignInAgain {
   asking: { name: string; prompt: string } | null;
   /** Whether they are on the way: to the provider's page, or with what this one sent. */
   busy: boolean;
+  /** What to say once it takes long (`lateLine`). */
+  late: string | null;
   error: unknown;
   go: () => void;
   send: (typed: TypedCredentials) => boolean;
@@ -392,6 +394,7 @@ export function useSignInAgain(back: string, done: () => void): SignInAgain {
           }
         : null,
     busy: start.leaving !== null || submit.busy,
+    late: lateLine(submit),
     error: submit.error,
     go: () => {
       if (!provider) return;
@@ -432,7 +435,7 @@ export function SignInAgainForm({ again }: { again: SignInAgain }) {
       error={again.error}
       onSend={again.send}
       beside={
-        <Button variant="quiet" onClick={again.end}>
+        <Button data-while-held="" variant="quiet" onClick={again.end}>
           {t("Back")}
         </Button>
       }

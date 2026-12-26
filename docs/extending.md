@@ -1460,7 +1460,9 @@ covers. What most often needs care:
   catalogs, so a table's name has three parts (`catalogs`), dollar
   quoting, its own placeholders (whether a `:` after a value reads a part
   of it, `placeholders.paths`, and which `:name` numbers a value in Novi's
-  own statements, `placeholders.numbered`), comments (`--` and whether it
+  own statements, `placeholders.numbered`) and the values its server
+  keeps under a name that looks like one (`placeholders.serverValues`,
+  T-SQL's `@@VERSION`), comments (`--` and whether it
   needs a space after it, `#`, nested `/* */`, and comments the server
   runs, `/*! … */`), how it reads a name without quotes
   (`identifierCase`: as written, in small letters, in capitals, or in any
@@ -1496,6 +1498,30 @@ covers. What most often needs care:
   it, and map the engine's error for a number past its range to
   `numberOverflow`. `packages/sql/test/cost.test.ts` holds the result to
   the cost budget, and `doubles.test.ts` and `numbers.test.ts` to IEEE 754.
+- **Another shape of a select** (`truth`, `window`, `applies`,
+  `orderByInputs: "always"`, `countRows`, `textConstant`,
+  `nativeColumns.plainSubqueries`): most engines need none. T-SQL needs
+  them all, and [the compiler](architecture.md#the-compiler) says what
+  each changes. Mark a writer's own predicates (`condition: true`) if
+  another dialect with `truth` may use it, and wrap a value it reads
+  several times in `once`, which such an engine computes one time and any
+  other reads as written.
+- **An engine whose zones are not the zone database's**: ask it for none.
+  `clockChanges` of core gives a zone's changes from 1800 to 2128, whose
+  last 28 years show every kind of year there is after them, to write into
+  the statement as the dialect can: SQL Server's as a `CASE`, or as tables
+  of bytes bound with the kind `zone`
+  (`dialects/sqlserver-zones.ts`). Give `bucketStart` and `betweenZones`
+  where each can then be one lookup.
+- **A type of wall-clock times coarser than milliseconds**
+  (`storedReading`): give the constant as the type's own first value that
+  is shown as the constant or later, so the column is compared as stored
+  (`datetime`'s three-hundredths of a second, `smalldatetime`'s minutes).
+- **Exact decimals by an engine's rules** (`dialects/exact.ts`): work out
+  the digits its products, sums, and totals are declared with, and refuse
+  what would lose one before it runs (`tooManyDigits`); `exactResults`
+  keeps the digits of what the other functions give. MySQL and MariaDB
+  (`mysql-exact.ts`), Databricks, and SQL Server do so.
 - **Subqueries merged back** (`mergesSubqueries`): set it where the
   planner merges a subquery into the query around it and no `fence` stops
   it, so a statement that would grow past what the planner can hold is
@@ -1694,6 +1720,7 @@ hash join instead of a lookup by an ordinary index.
 | InfluxDB | Int64 and UInt64 separately. Strings and tags by value. Identical time types at nanosecond precision. No floating keys because the total order separates the two signs of zero. |
 | MariaDB | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
 | MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
+| SQL Server | Whole numbers together, `money` with `smallmoney`, `datetime` with `smalldatetime`. Identical decimals, `datetime2`, `datetimeoffset`, and `time`. Text by its characters and its length, since trailing blanks are not compared; under one collation the stored columns are compared too. `uniqueidentifier` by value. No floating keys. |
 | Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
 | Snowflake | Whole numbers, identical decimals, text by its bytes whatever its collation, UUID by value, booleans, dates, and timestamps of the same zone kind. No floating keys. |
 | Databricks | Whole numbers, booleans, dates, identical decimals, timestamps of the same zone kind, and `STRING` of the default collation, which compares by bytes. No text of another collation, `CHAR`, or `VARCHAR`, and no floating keys. |
@@ -1704,7 +1731,7 @@ let ordinary equality serve the index alongside the byte comparison.
 
 Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse, Trino and
 Athena qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL, Redshift, Snowflake, Databricks, Trino and Athena declarations need verification against those servers.
+MySQL, Redshift, Snowflake, Databricks, Trino, Athena and SQL Server declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -1891,6 +1918,32 @@ What MySQL and MariaDB taught, first run against a server:
 | How is a partition key read? | `information_schema.PARTITIONS` gives an expression (``to_days(`at`)``), not columns | The columns it names, in its order; the first that is a time is `mainTime` |
 | Does cancelling reach a statement waiting for a connection? | The pool's wait knows nothing of it | The wait ends with the cancel, a connection that arrives later is given back, and the read says it was cancelled |
 
+What SQL Server taught, from its documentation alone:
+
+| Ask | SQL Server | Novi |
+| --- | --- | --- |
+| Is a predicate a value? | No: `SELECT a = b` names a column, and `WHERE flag` is an error | A `CASE` around a predicate read as a value, `= 1` after a value read as a condition (`truth`) |
+| Can a step group by its columns' places? | No, nor by an expression that reads no column | Groupings are named by a `CROSS APPLY`, and grouped by name (`applies`) |
+| May a subquery sort, or have a `WITH`? | Neither, but for a sort with a limit | A question's `WITH` goes to the head of the statement, and its order ends in `OFFSET 0 ROWS` (`plainSubqueries`) |
+| What does a result past the most digits become? | Rounded: a product that needs more than 38 digits loses places, without an error | Worked out from the operands' digits and refused before it runs |
+| What does a total of whole numbers hold? | What its operand's type does: a sum of `int`s fails past 32 bits, and `COUNT(*)` too | Totals as `bigint` or `decimal(38, 0)`, `COUNT_BIG` |
+| Whose time zones? | Windows', by its own names, with the operating system's rules and little history | None of them: the zone database's changes, written into the statement |
+| How fine is a time? | `datetime` holds three-hundredths of a second; `datetime2` to 100 nanoseconds | Shown to the millisecond; a constant is compared as the type's own value (`storedReading`) |
+| Do trailing blanks count? | Never in a comparison, whatever the collation, and `LEN` leaves them out | `text-equality` declared; lengths compared beside a key; blanks kept when a length is taken |
+| Can any text be given a collation? | Once: a `COLLATE` over an expression that has one is an error, and so are two in one comparison | It is written where text is read or bound, never around what was made from it; the tests' stand-in reads every statement for it (`sqlserver-rules.ts`) |
+| What does a cast to `varchar` keep? | The characters of the collation's code page; the rest become `?` | A value is given the column's collation before it is cast to the column's type |
+| How long may a pattern be? | `LIKE` takes 8,000 bytes | A longer one is refused in words before it is sent |
+| Which offsets does an instant take? | `datetimeoffset` stops at 14:00; Novi's grammar at 14:59 | The offset is read as minutes, and taken from the time |
+| Does a client read every value exactly? | `tedious` reads `decimal` and `money` into doubles, and `varchar` in an `sql_variant` by the wrong collation | The driver reads those types from their bytes itself (`exact-values.ts`) |
+| Is a result what was described? | A view changed in between sends other columns, or the same in another order | The columns that arrive are compared with the description, by name, order, and type, before a row is handed on; a difference ends the run, and so does a type Novi does not know |
+| Which time is a table kept by? | Its partitioning column, or its clustered index: `sys.index_columns` numbers both. A clustered columnstore index keeps rows in no order of its columns | A time that partitions it is `mainTime`, else the first in the clustered index of rows |
+| Can a run be made to read only? | By no session and no transaction | `readOnly: "none"`, a gate that knows T-SQL needs no `;` between statements, a transaction rolled back, and an account that may only read |
+| Which words may follow a `SELECT` without a semicolon? | Any statement's: `SELECT 1 DROP TABLE t` is two | Reserved words that start one that writes are refused wherever they stand unquoted |
+| Can a library open connections of its own? | `tedious` can: a name's lookup, a named instance over UDP, sign-in services | It is given `connector`, which returns Novi's checked socket, the port always, and a user name and password only; a test holds every other way to connect shut and counts none |
+| Does the server send a client elsewhere? | Azure and an availability group's listener do, while signing in, and the client signs in there with the same password | Followed once, to a host under the source's own domain or one its settings name; the next host is checked like the first, and one deadline covers both |
+| Is a lost connection a statement's end? | Not by the server's word | The statement keeps its place as one whose stop was not confirmed |
+| Which of its errors say it is busy? | Azure's for workers and sessions name a limit, as one for memory does | Those are told apart: busy is to be tried again, a statement too large is not |
+
 What InfluxDB taught, beside the others' answers:
 
 | Ask | InfluxDB 3 (DataFusion) | Novi |
@@ -2030,13 +2083,23 @@ An engine that cannot start here runs the compiler's suites on another
 with stand-ins: Redshift's run on PGlite with SQL functions that imitate
 the Redshift functions PostgreSQL lacks, each linked to the documentation
 of the one it imitates, and a rewrite of the syntax PostgreSQL cannot
-parse (`packages/sql/test/redshift-stand-ins.ts`). Trino's and
-Snowflake's run on DuckDB the same way
-(`packages/sql/test/engines/trino-stand-ins.ts`, `snowflake-stand-ins.ts`). Such an
+parse (`packages/sql/test/redshift-stand-ins.ts`). SQL Server's run on PGlite too
+(`packages/sql/test/engines/sqlserver-stand-ins.ts`), and Trino's and
+Snowflake's on DuckDB the same way (`trino-stand-ins.ts`,
+`snowflake-stand-ins.ts`). Such an
 engine's descriptor (`engines/redshift.ts`, `engines/trino.ts`) marks it
 `standIn`, so suites that measure a planner leave it out, and it runs on a
 real server when a URL is given. What only the real engine can show goes in
 the dialect's list of assumptions.
+
+A driver whose server cannot start here is run against one written in the
+tests that speaks its protocol: SQL Server's speaks TDS
+(`packages/connectors/test/support/tds-standin.ts`), down to its packets,
+TLS inside them, redirects, and the attention signal. It is as strict as
+the protocol's specification, refuses what the server refuses, and
+answers statements it knows by their text. It is a second instance in the
+conformance suite's descriptor, beside the live one, so every case of the
+suite says which of the two it ran on.
 
 ### The tests' descriptors
 
@@ -2125,7 +2188,8 @@ certificate for TLS. InfluxDB 3 Core starts from its binary
 found at `NOVI_TEST_INFLUXDB` or `tmp/engines/influxdb3/influxdb3`, with
 an administrator token of its own; Core holds five databases, so the
 compiler's suites share one and each test process prefixes its tables.
-Without one of these, its tests are skipped with a message saying so. MySQL runs on a server named by `NOVI_TEST_MYSQL_URL`.
+Without one of these, its tests are skipped with a message saying so. MySQL runs on a server named by `NOVI_TEST_MYSQL_URL`, and SQL Server on one named by `NOVI_TEST_SQLSERVER_URL`
+([Checking Novi against a server](running.md#sql-server-and-azure-sql-database)).
 Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 ([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
 PGlite with stand-ins; its conformance suite is skipped without one.
@@ -2178,6 +2242,7 @@ export NOVI_TEST_CLICKHOUSE=/path/to/clickhouse    # optional: ClickHouse's suit
 export NOVI_TEST_MARIADB=/path/to/mariadb          # optional: MariaDB's, from an unpacked installation
 export NOVI_TEST_INFLUXDB=/path/to/influxdb3       # optional: InfluxDB's, from its release archive
 export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
+export NOVI_TEST_SQLSERVER_URL=mssql://…           # optional: SQL Server's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
 export NOVI_TEST_SNOWFLAKE_URL=snowflake://…       # optional: Snowflake's, on an account
 export NOVI_TEST_DATABRICKS_URL=https://…          # optional: Databricks', on a warehouse
@@ -2190,7 +2255,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift's functions, Databricks' API, Snowflake's, Trino, Athena), and declares
+(Redshift's functions, Databricks' API, Snowflake's, Trino, Athena, SQL Server), and declares
 `experimental: true` until its suites have run against a server: the form that offers it then says **Experimental** beside
 its name. A synced kind declares the same until it has read its service.
 

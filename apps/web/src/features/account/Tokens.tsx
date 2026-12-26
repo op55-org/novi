@@ -11,7 +11,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Copy, KeyRound } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, apiQuery, call, keptRead } from "../../api/index.ts";
-import { useSayFailed, useSubmit } from "../../app/saving.tsx";
+import { lateLine, useSayFailed, useSubmit } from "../../app/saving.tsx";
 import { useUnread } from "../../app/shell/Page.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -433,6 +433,8 @@ function NewTokenDialog({
         open={open}
         onOpenChange={(next) => (next ? onOpenChange(true) : close())}
         title={t("Sign in with {name}", { name: again.asking.name })}
+        held={again.busy}
+        late={again.late}
       >
         <SignInAgainForm again={again} />
       </Dialog>
@@ -445,7 +447,8 @@ function NewTokenDialog({
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={made ? made.name : t("New token")}
       description={made ? undefined : t("What an agent reads with this token leaves Novi.")}
-      held={make.busy}
+      held={make.busy || again.busy}
+      late={lateLine(make) ?? again.late}
     >
       {made ? (
         <div className="app-dialog-form">

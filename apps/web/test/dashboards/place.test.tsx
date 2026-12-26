@@ -73,7 +73,14 @@ describe("the page's menu", () => {
   });
 
   it("offers someone who may only see it a copy, into their own items", async () => {
-    const actions = { rename: false, edit: false, move: false, trash: false, restore: false };
+    const actions = {
+      rename: false,
+      edit: false,
+      move: false,
+      trash: false,
+      restore: false,
+      delete: false,
+    };
     const { api, user } = shop({ actions }, (fake) => {
       fake.collections.push({
         ...place(MINE, "Mine"),
@@ -97,7 +104,14 @@ describe("the page's menu", () => {
   it("offers nothing of the kind while the dashboard is in the trash", async () => {
     const { user } = shop({
       archived: true,
-      actions: { rename: false, edit: false, move: false, trash: false, restore: true },
+      actions: {
+        rename: false,
+        edit: false,
+        move: false,
+        trash: false,
+        restore: true,
+        delete: false,
+      },
     });
     await user.click(await screen.findByRole("button", { name: "More" }));
     await screen.findByRole("menuitem", { name: "History" });
@@ -245,9 +259,12 @@ describe("Make a copy", () => {
     const { api, user } = shop();
     await choose(user, "Make a copy");
     api.savesGate.close();
-    await user.click((await dialogOf()).getByRole("button", { name: "Make a copy" }));
+    const copying = await dialogOf();
+    await user.click(copying.getByRole("button", { name: "Make a copy" }));
     await waitFor(() => expect(sent(api, "copy")).toHaveLength(1));
+    // What it sent is held in view: only Cancel closes it.
     await user.keyboard("{Escape}");
+    await user.click(copying.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await choose(user, "Move to trash");
     const confirm = within(
@@ -270,9 +287,12 @@ describe("Make a copy", () => {
     const { api, user } = shop();
     await choose(user, "Make a copy");
     api.savesGate.close();
-    await user.click((await dialogOf()).getByRole("button", { name: "Make a copy" }));
+    const copying = await dialogOf();
+    await user.click(copying.getByRole("button", { name: "Make a copy" }));
     await waitFor(() => expect(sent(api, "copy")).toHaveLength(1));
+    // What it sent is held in view: only Cancel closes it.
     await user.keyboard("{Escape}");
+    await user.click(copying.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await choose(user, "Make a copy");
     const again = await dialogOf();
@@ -480,7 +500,14 @@ describe("Move to trash", () => {
 });
 
 describe("in the trash", () => {
-  const actions = { rename: false, edit: false, move: false, trash: false, restore: true };
+  const actions = {
+    rename: false,
+    edit: false,
+    move: false,
+    trash: false,
+    restore: true,
+    delete: false,
+  };
   const restore = () => screen.findByRole("button", { name: "Restore" });
   const LINE = "This dashboard is in the trash.";
 

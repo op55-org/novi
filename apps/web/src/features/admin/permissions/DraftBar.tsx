@@ -90,10 +90,10 @@ export function DraftBar({
       <Dialog
         open={reviewing}
         onOpenChange={(open) => {
-          if (saving) return;
           setReviewing(open);
           if (!open) setError(null);
         }}
+        held={saving}
         title={t("Save {count} changes?", { count: changes.length })}
         size="medium"
       >

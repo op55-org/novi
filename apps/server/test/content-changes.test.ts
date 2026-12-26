@@ -17,6 +17,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { revisions } from "../src/db/schema.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
+import { askPreview, confirmDeletion } from "./support/deletions.ts";
 import { openGatedDatabase } from "./support/gate.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -153,6 +154,7 @@ describe("what is in the trash", () => {
       move: false,
       trash: false,
       restore: false,
+      delete: false,
     });
     const after = await world.analyst.ok(searchRoutes.search, { query: { q: "Weekly numbers" } });
     expect(after.items.map((item) => item.id)).not.toContain(own.id);
@@ -535,8 +537,16 @@ describe("what each person may do", () => {
     move: false,
     trash: false,
     restore: false,
+    delete: false,
   };
-  const all: ContentActions = { rename: true, edit: true, move: true, trash: true, restore: false };
+  const all: ContentActions = {
+    rename: true,
+    edit: true,
+    move: true,
+    trash: true,
+    restore: false,
+    delete: false,
+  };
   const cases: {
     who: "admin" | "analyst" | "seller" | "viewer";
     what: keyof typeof things;
@@ -549,13 +559,21 @@ describe("what each person may do", () => {
     { who: "seller", what: "Sales team", may: { ...no, rename: true, edit: true } },
     { who: "admin", what: "the root", may: { ...no, rename: true, edit: true } },
     { who: "viewer", what: "their own personal collection", may: { ...no, edit: true } },
-    { who: "analyst", what: "a collection in the trash", may: { ...no, restore: true } },
+    {
+      who: "analyst",
+      what: "a collection in the trash",
+      may: { ...no, restore: true, delete: true },
+    },
     { who: "analyst", what: "a collection in one in the trash", may: no },
     { who: "analyst", what: "a question in Shared", may: all },
     { who: "viewer", what: "a question in Shared", may: no },
     { who: "seller", what: "a question in Sales team", may: all },
     { who: "analyst", what: "a dashboard in Shared", may: all },
-    { who: "analyst", what: "a dashboard in the trash", may: { ...no, restore: true } },
+    {
+      who: "analyst",
+      what: "a dashboard in the trash",
+      may: { ...no, restore: true, delete: true },
+    },
   ];
 
   it.each(cases)("$who on $what", async ({ who, what, may }) => {
@@ -592,9 +610,14 @@ describe("what each person may do", () => {
             });
       }
       if (action === "edit") return null;
+      if (action === "delete") {
+        const asked = await askPreview(client, on.kind, on.id);
+        const seal = asked.status === 200 ? (asked.body as { seal: string }).seal : "not shown one";
+        return confirmDeletion(client, on.kind, on.id, { revision, seal });
+      }
       return change(world, client, on.kind, action, on.id, on.parent);
     };
-    for (const action of ["rename", "move", "trash", "restore"] as const) {
+    for (const action of ["rename", "move", "trash", "restore", "delete"] as const) {
       const answer = await attempt(action, await make());
       expect({ action, done: answer?.status === 200 }).toEqual({ action, done: may[action] });
     }
@@ -609,7 +632,7 @@ describe("what each person may do", () => {
     await things["a collection in the trash"]!(world.analyst);
     const trash = await world.analyst.ok(trashRoutes.list, {});
     const binned = trash.items.find((item) => item.name.startsWith("Binned"));
-    expect(binned?.actions).toEqual({ ...no, restore: true });
+    expect(binned?.actions).toEqual({ ...no, restore: true, delete: true });
   });
 });
 

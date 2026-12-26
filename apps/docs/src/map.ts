@@ -177,6 +177,7 @@ export const GROUPS: PageGroup<PageSource | PartsSource>[] = [
       running("run/proxy", "Behind a proxy"),
       running("run/new-versions", "New versions"),
       running("run/backups", "Backups"),
+      running("run/deleting-for-good", "Deleting for good"),
       running("run/locked-out", "Locked out"),
       running("run/not-starting", "When Novi does not start"),
       running("run/aws", "On AWS"),

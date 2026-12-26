@@ -210,8 +210,7 @@ export function lex(
       continue;
     }
     if (char === "[" && syntax.identifiers.includes("[")) {
-      const close = text.indexOf("]", i + 1);
-      const end = close === -1 ? text.length : close + 1;
+      const end = bracketEnd(text, i, syntax.identifierBracketDoubled === true);
       span?.("identifier", i, end);
       keep(i, end);
       operand(end);
@@ -232,6 +231,7 @@ export function lex(
           previous === ":" ||
           (syntax.placeholders.paths === true && previous && ENDS_VALUE.test(previous)))
       ) &&
+      !(char === "@" && previous === "@" && syntax.placeholders.serverValues === true) &&
       !(previous && IDENT_CHAR.test(previous))
         ? matchAt(NAMED, i)
         : null);
@@ -383,6 +383,13 @@ function quotedEnd(text: string, from: number, quote: string, backslash: boolean
     i += 1;
   }
   return text.length;
+}
+
+/** The index after a `[…]` name starting at `from`; `]]` stands for one `]` where `doubled`. */
+function bracketEnd(text: string, from: number, doubled: boolean): number {
+  let close = text.indexOf("]", from + 1);
+  while (doubled && close !== -1 && text[close + 1] === "]") close = text.indexOf("]", close + 2);
+  return close === -1 ? text.length : close + 1;
 }
 
 /** The index after a raw string starting at `from`: nothing escapes in one, so its first quote ends it. */

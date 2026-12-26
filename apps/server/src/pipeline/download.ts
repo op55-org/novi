@@ -169,6 +169,13 @@ export function attachment(name: string, extension: string): string {
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(full)}`;
 }
 
+/**
+ * The longest a file waits, ended or broken, for how it ended to be
+ * recorded, in milliseconds. Past it the file ends all the same, and
+ * whoever asks is told that there is no such download, never that it is whole.
+ */
+export const RECORD_WAIT_MS = 10_000;
+
 /** What a download stops on when its client reads nothing. */
 const stalled = () =>
   new NoviError(
@@ -242,7 +249,8 @@ function fileResponse(
   };
   /**
    * Ends the download once, with `error` unless its client read it whole.
-   * Settles, and never rejects, once the run is recorded or could not be.
+   * Settles, and never rejects, once the run is recorded, could not be, or
+   * was not within `RECORD_WAIT_MS`.
    */
   const end = async (error?: unknown): Promise<void> => {
     if (ended) return;
@@ -251,11 +259,23 @@ function fileResponse(
     clearTimeout(stall);
     clearTimeout(limit);
     release(false);
-    try {
-      await download.finish(rows, error, error === undefined ? cut : null);
-    } catch (failure) {
-      logger.warn("Ending a download failed.", { error: failure });
-    }
+    const recorded = download
+      .finish(rows, error, error === undefined ? cut : null)
+      .catch((failure: unknown) => {
+        logger.warn("Ending a download failed.", { error: failure });
+      });
+    let waiting: NodeJS.Timeout | undefined;
+    const late = new Promise<void>((resolve) => {
+      waiting = setTimeout(() => {
+        logger.warn("A download's end was not recorded in time; its file ends without it.", {
+          runId: download.id,
+        });
+        resolve();
+      }, RECORD_WAIT_MS);
+      waiting.unref?.();
+    });
+    await Promise.race([recorded, late]);
+    clearTimeout(waiting);
   };
   /** Ends the download with `error`, and only then breaks its file, so it is never taken for whole. */
   const breakOff = async (

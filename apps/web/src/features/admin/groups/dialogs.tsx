@@ -162,7 +162,8 @@ export function GroupNameDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (save.isPending ? undefined : onOpenChange(next))}
+      onOpenChange={onOpenChange}
+      held={save.isPending}
       title={group ? t("Rename “{name}”", { name: group.name }) : t("New group")}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
@@ -350,7 +351,8 @@ export function AddPeopleDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (adding ? undefined : onOpenChange(next))}
+      onOpenChange={onOpenChange}
+      held={adding}
       title={t("Add people to {group}", { group: group.name })}
       size="medium"
     >

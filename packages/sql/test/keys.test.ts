@@ -149,13 +149,27 @@ function cases(d: EngineDescriptor) {
       add(fine.type, "datetime", fine.type, [midnight, value]);
     }
   }
-  const values = { date: day, time: "12:00:00", binary: "a", unknown: "1 day", json: "{}" };
+  const values = {
+    date: day,
+    time: "12:00:00",
+    datetime: midnight,
+    binary: "a",
+    unknown: "1 day",
+    json: "{}",
+  };
   for (const base of Object.keys(values) as (keyof typeof values)[]) {
     const type = d.keys.other?.[base];
     if (type)
-      add(type, base, base === "time" || base === "binary" || base === "date" ? base : null, [
-        values[base],
-      ]);
+      add(
+        type,
+        base,
+        base === "datetime"
+          ? type
+          : base === "time" || base === "binary" || base === "date"
+            ? base
+            : null,
+        [values[base]],
+      );
   }
   for (const row of rows)
     if (d.keys.none || d.keys.refused?.includes(row.base) || d.keys.refused?.includes(row.type))

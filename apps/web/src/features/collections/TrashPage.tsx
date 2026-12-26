@@ -1,7 +1,8 @@
-import { type Item, trashRoutes } from "@novi/core";
-import { useQueryClient } from "@tanstack/react-query";
-import { ArchiveRestore } from "lucide-react";
-import { useListParts } from "../../api/index.ts";
+import { type Item, settingsRoutes, type TrashedItem, trashRoutes } from "@novi/core";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArchiveRestore, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { apiQuery, useListParts } from "../../api/index.ts";
 import { useSaveMutation } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
@@ -10,6 +11,7 @@ import {
   Button,
   EmptyState,
   ErrorState,
+  IconButton,
   Loading,
   LoadMore,
   PageHeader,
@@ -17,17 +19,38 @@ import {
   Table,
   useToast,
 } from "../../ui/index.ts";
+import { DeleteDialog } from "./DeleteDialog.tsx";
 import { invalidateContent, restoreItem } from "./dialogs.tsx";
 import { itemIcon, itemKind } from "./items.tsx";
 
-/** What was moved to the trash, and the way back. */
+/**
+ * What was moved to the trash, the way back, and the way out: deleting for
+ * good, offered where the server says the person may. Where an
+ * administrator has the trash empty itself, the page says after how long.
+ */
 export function TrashPage() {
   const trash = useListParts(trashRoutes.list, { query: {} }, (answer) => answer.items, {
     keep: true,
   });
+  const keptDays = useQuery(apiQuery(settingsRoutes.get)).data?.trashKeptDays ?? null;
+  // Held here, not in its row: the row goes when the list is read again.
+  const [picked, setPicked] = useState<TrashedItem | null>(null);
+  // Deleted for good here, while the list that lacks them is on its way.
+  const [gone, setGone] = useState<readonly Item[]>([]);
+  const deleting = picked && (trash.items.find((each) => sameItem(each, picked)) ?? picked);
   return (
     <Page title={t("Trash")} unread={trash.unread}>
-      <PageHeader title={t("Trash")} />
+      <PageHeader
+        title={t("Trash")}
+        description={
+          keptDays === null
+            ? undefined
+            : t(
+                "What is here is deleted for good after {count} days, unless something still needs it.",
+                { count: keptDays },
+              )
+        }
+      />
       {trash.isPending ? (
         <Loading>
           <Skeleton height={160} radius="card" />
@@ -44,7 +67,7 @@ export function TrashPage() {
         <>
           <Table
             caption={t("In the trash")}
-            rows={trash.items}
+            rows={trash.items.filter((item) => !gone.some((each) => sameItem(each, item)))}
             rowKey={(item) => `${item.type}:${item.id}`}
             rowLabel={(item) => item.name}
             columns={[
@@ -53,10 +76,15 @@ export function TrashPage() {
                 header: t("Name"),
                 rowHeader: true,
                 cell: (item) => (
-                  <span className="app-item-link" style={{ fontWeight: 400 }}>
-                    {itemIcon(item.type)}
-                    <span>{item.name}</span>
-                  </span>
+                  <>
+                    <span className="app-item-link app-trash-name">
+                      {itemIcon(item.type)}
+                      <span>{item.name}</span>
+                    </span>
+                    <span className="app-item-description app-trash-when">
+                      {formatRelative(item.archivedAt)}
+                    </span>
+                  </>
                 ),
               },
               {
@@ -67,29 +95,52 @@ export function TrashPage() {
                 cell: (item) => <span className="app-item-meta">{itemKind(item.type)}</span>,
               },
               {
-                key: "updated",
+                key: "moved",
                 header: t("Moved"),
+                hideOnPhone: true,
                 width: "160px",
                 cell: (item) => (
-                  <span className="app-item-meta">{formatRelative(item.updatedAt)}</span>
+                  <span className="app-item-meta">{formatRelative(item.archivedAt)}</span>
                 ),
               },
               {
-                key: "restore",
-                header: t("Restore"),
+                key: "actions",
+                header: t("Actions"),
                 hideHeader: true,
                 width: "1%",
                 align: "end",
-                cell: (item) => <RestoreButton item={item} />,
+                cell: (item) => (
+                  <span className="app-trash-actions">
+                    <RestoreButton item={item} />
+                    {item.actions.delete ? (
+                      <IconButton
+                        size="compact"
+                        icon={<Trash2 />}
+                        label={t("Delete {name} for good", { name: item.name })}
+                        onClick={() => setPicked(item)}
+                      />
+                    ) : null}
+                  </span>
+                ),
               },
             ]}
           />
           <LoadMore boundary={trash.boundary} />
         </>
       )}
+      {deleting ? (
+        <DeleteDialog
+          key={`${deleting.type}:${deleting.id}`}
+          item={deleting}
+          onOpenChange={(open) => (open ? undefined : setPicked(null))}
+          onDeleted={() => setGone((before) => [...before, deleting])}
+        />
+      ) : null}
     </Page>
   );
 }
+
+const sameItem = (a: Item, b: Item) => a.type === b.type && a.id === b.id;
 
 /**
  * Restore, where the server says it may be done now. Something whose

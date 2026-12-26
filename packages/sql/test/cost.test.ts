@@ -4,6 +4,7 @@ import type { ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery } from "@no
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { limited } from "../src/compile/window.ts";
 import {
   ident,
   type ParamKind,
@@ -485,7 +486,15 @@ const BUDGETED: Question[] = [
     source: "kept",
     stage: { fields: [x, i], orderBy: [{ by: x, direction: "asc" }], limit: 100 },
     plain: (engine) =>
-      sql`SELECT ${X}, ${I} FROM ${named(engine, "kept")} ORDER BY ${X} LIMIT ${raw("100")}`,
+      limited(
+        engine.dialect,
+        {
+          columns: sql`${X}, ${I}`,
+          clauses: [sql`FROM ${named(engine, "kept")}`],
+          order: [X],
+        },
+        100,
+      ),
     states: 0,
     tables: (descriptor) => (branches(descriptor) ? 2 : 1),
     narrows: { column: "x", unless: keptUnnarrowed },
@@ -503,7 +512,15 @@ const BUDGETED: Question[] = [
       limit: 100,
     },
     plain: (engine) =>
-      sql`SELECT ${X}, COUNT(*) FROM ${named(engine, "kept")} GROUP BY ${X} ORDER BY ${X} LIMIT ${raw("100")}`,
+      limited(
+        engine.dialect,
+        {
+          columns: sql`${X}, COUNT(*)`,
+          clauses: [sql`FROM ${named(engine, "kept")}`, sql`GROUP BY ${X}`],
+          order: [X],
+        },
+        100,
+      ),
     // Where it stores what is not finite: the key read for each end of the
     // first groups' range, then each branch; the least and the greatest of
     // the first 100 values, found once.

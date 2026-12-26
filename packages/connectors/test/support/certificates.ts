@@ -47,3 +47,17 @@ export function testCertificate(names: readonly string[], subject = "novi-test")
     rmSync(folder, { recursive: true, force: true });
   }
 }
+
+let local: TestCertificate | null | undefined;
+
+/** One certificate for `localhost` for every test of a process; null where the machine has no `openssl`. */
+export function localCertificate(): TestCertificate | null {
+  if (local === undefined) {
+    try {
+      local = testCertificate(["DNS:localhost"]);
+    } catch {
+      local = null;
+    }
+  }
+  return local;
+}

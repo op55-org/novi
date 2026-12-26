@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { downloadOutcome } from "../src/access/downloads.ts";
 import { queryExecutions } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
+import { RECORD_WAIT_MS } from "../src/pipeline/download.ts";
 import type { RunLimits } from "../src/pipeline/limits.ts";
 import { createHttpServer } from "../src/start.ts";
 import { startCluster } from "./support/cluster.ts";
@@ -177,6 +178,8 @@ describe("a download's outcome", () => {
         downloaded("SELECT printf('%0101d', 1) AS a"),
       );
       await downloaded("SELECT 1 AS a");
+      // Extensions hear of a run after its file has ended.
+      await vi.waitFor(() => expect(seen.size).toBe(4), { timeout: 30_000 });
     } finally {
       watching = false;
     }
@@ -450,6 +453,87 @@ it.each(["ends", "breaks"] as const)(
     }
   },
 );
+
+describe("a file's end", () => {
+  const sql = "SELECT id FROM orders ORDER BY id LIMIT 3";
+  const breaking = new NoviError("datasource-unavailable", "The database closed the connection.");
+  const started = () =>
+    rawRequest(world.server, world.clients.analyst, runRoutes.downloadAdHoc, {
+      body: { query: world.native(sql), format: "csv" },
+    });
+
+  it("waits for no extension, whole or broken: a hook held open holds no file", async () => {
+    let release = () => {};
+    let entered = 0;
+    let holding = true;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    world.server.services.pipeline.hooks.add("afterRecord", async () => {
+      if (!holding) return undefined;
+      entered++;
+      await held;
+      return undefined;
+    });
+    const { analyst } = world.clients;
+    const lease = await world.server.services.connections.lease(world.ids.source);
+    const real = lease.connection.run.bind(lease.connection);
+    try {
+      const whole = await started();
+      expect(rowsOf(await whole.text(), "csv")).toHaveLength(3);
+      expect(await outcomeOf(analyst, idOf(whole))).toEqual({ state: "whole", rows: 3 });
+
+      const spy = vi.spyOn(lease.connection, "run").mockImplementationOnce(async (...args) => {
+        const handle = await real(...args);
+        async function* failing(): AsyncGenerator<DriverValue[][], RunEnd> {
+          const next = await handle.batches[Symbol.asyncIterator]().next();
+          if (!next.done) yield next.value;
+          throw breaking;
+        }
+        return { ...handle, batches: failing() };
+      });
+      const broken = await started();
+      await expect(broken.text()).rejects.toMatchObject({ code: "datasource-unavailable" });
+      spy.mockRestore();
+      expect(await outcomeOf(analyst, idOf(broken))).toMatchObject({ state: "failed" });
+      await vi.waitFor(() => expect(entered).toBe(2), { timeout: 30_000 });
+    } finally {
+      holding = false;
+      release();
+      lease.release();
+    }
+  });
+
+  it("waits for its record no longer than its time, and is then taken for nothing it is not", async () => {
+    const on = await startCluster({ servers: 1, statementLimit: 4 });
+    try {
+      const [writer] = on.servers;
+      if (!writer) throw new Error("Missing server");
+      const recording = writer.stage.hold((text) =>
+        text.startsWith('insert into "query_executions"'),
+      );
+      const client = on.client(0, "admin");
+      const response = await rawRequest(writer.novi, client, runRoutes.downloadAdHoc, {
+        body: { query: on.byRegion(), format: "csv" },
+      });
+      const params = { id: idOf(response) };
+      // It ends only as it is read, from here on: the test moves the clock of its wait.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const read = response.text();
+      try {
+        await recording.reached;
+        vi.advanceTimersByTime(RECORD_WAIT_MS);
+        expect(rowsOf(await read, "csv").length).toBeGreaterThan(0);
+        await client.fails(runRoutes.downloadOutcome, { params }, "not-found");
+      } finally {
+        recording.release();
+      }
+    } finally {
+      vi.useRealTimers();
+      await on.stop();
+    }
+  }, 60_000);
+});
 
 describe("who is told how a download ended", () => {
   it("whoever downloaded it, of two at once, and nobody else", async () => {

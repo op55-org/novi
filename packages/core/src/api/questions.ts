@@ -18,9 +18,11 @@ import {
   entityNameSchema,
   idParamsSchema,
   instantSchema,
+  okSchema,
   personSummarySchema,
   restoreVersionSchema,
 } from "./common.ts";
+import { confirmedDeletionSchema, deletionPreviewSchema } from "./deletion.ts";
 
 /**
  * Questions: a saved query, its visualization, and the columns it returns.
@@ -333,5 +335,22 @@ export const questionRoutes = {
     response: changedQuestionSchema,
     summary:
       "Takes a question out of the trash. Refused while its collection or its dashboard is in the trash.",
+  }),
+  deletePreview: defineRoute({
+    method: "GET",
+    path: "/api/v1/questions/:id/delete-preview",
+    params: idParamsSchema,
+    response: deletionPreviewSchema,
+    summary:
+      "What deleting a question in the trash for good would take with it, and what stands in its way. Answered to who may delete it.",
+  }),
+  delete: defineRoute({
+    method: "POST",
+    path: "/api/v1/questions/:id/delete",
+    params: idParamsSchema,
+    body: confirmedDeletionSchema,
+    response: okSchema,
+    summary:
+      "Deletes a question in the trash for good, as `delete-preview` said: all of it or none. Refused with `conflict` when it is not in the trash, when it or what goes with it changed since, and while a question or a public link that stays needs it.",
   }),
 };

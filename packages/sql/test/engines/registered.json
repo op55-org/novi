@@ -306,6 +306,44 @@
     "nativeTimes": [{ "pattern": "^Timestamp\\b", "flags": "", "time": "instant" }]
   },
   {
+    "id": "sqlserver",
+    "dialect": "sqlserver",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": false,
+          "dollarQuotes": false,
+          "identifiers": ["[", "\""],
+          "identifierCase": "insensitive",
+          "identifierBracketDoubled": true,
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": true,
+          "executableComments": false,
+          "placeholders": {
+            "question": false,
+            "dollarNumber": false,
+            "named": ["@"],
+            "serverValues": true
+          }
+        }
+      }
+    ],
+    "nativeTimes": [
+      { "pattern": "^datetimeoffset\\b", "flags": "i", "time": "instant" },
+      {
+        "pattern": "^(?:datetime2|datetime|smalldatetime)\\b",
+        "flags": "i",
+        "time": "source-local"
+      }
+    ]
+  },
+  {
     "id": "snowflake",
     "dialect": "snowflake",
     "synced": false,

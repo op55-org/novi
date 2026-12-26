@@ -11,6 +11,7 @@ import {
   type ParameterValues,
   type Question,
   questionRoutes,
+  type ResultSet,
   routeUrl,
   runRoutes,
   type Visualization as StoredVisualization,
@@ -146,7 +147,7 @@ import {
 import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { PastQuestion } from "./PastQuestion.tsx";
-import { ANSWER, ResultArea } from "./result/ResultArea.tsx";
+import { ResultArea } from "./result/ResultArea.tsx";
 import { answersRequest, type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
 import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
@@ -545,6 +546,11 @@ export function QuestionEditor({
       });
     }
   });
+  // A refused window has the tables read again, and until they are no answer is drawn.
+  const undrawn = structured !== null && !metadata;
+  useEffect(() => {
+    if (undrawn) runner.dropRefused();
+  }, [undrawn, runner]);
   // An answer says what it says for the question it answers and no other: one on screen from
   // before a change lends this one neither its zone nor its columns.
   const answered = answersRequest(snapshot, request) ? snapshot.result : undefined;
@@ -579,18 +585,23 @@ export function QuestionEditor({
   // Every row of what a request runs: the saved question by its route, a draft as a query, with
   // the values of a SQL question's tags, in the order its table on screen reads on in.
   const downloadRequest = useCallback(
-    (ran: RunRequest, format: DownloadFormat, sort?: DownloadSort) => {
+    (
+      ran: RunRequest,
+      format: DownloadFormat,
+      sort: DownloadSort | undefined,
+      answer: ResultSet | null,
+    ) => {
       const values = ran.parameters === undefined ? {} : { parameters: ran.parameters };
       if (ran.kind === "question") {
         downloads.start(
-          ANSWER,
+          answer,
           routeUrl(runRoutes.downloadQuestion.path, { id: ran.questionId }),
           { format, revision: ran.revision, ...values, ...sort },
           name,
         );
       } else {
         downloads.start(
-          ANSWER,
+          answer,
           routeUrl(runRoutes.downloadAdHoc.path),
           { format, query: ran.query, ...values, ...sort },
           name,
@@ -600,8 +611,8 @@ export function QuestionEditor({
     [name, downloads],
   );
   const onDownload = useCallback(
-    (format: DownloadFormat, sort?: DownloadSort) => {
-      if (request) downloadRequest(request, format, sort);
+    (format: DownloadFormat, sort: DownloadSort | undefined, answer: ResultSet | null) => {
+      if (request) downloadRequest(request, format, sort, answer);
     },
     [request, downloadRequest],
   );

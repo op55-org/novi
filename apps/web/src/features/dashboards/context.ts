@@ -61,7 +61,7 @@ export interface DashboardEnvironment {
   actions: CardActions;
   /** The text cards being written, by id: each says so, and one named here opens for it. */
   writing: Set<string>;
-  /** The page's downloads, by the id of the card each was started from. */
+  /** The page's downloads, by the card's answer each was started from. */
   downloads: Downloads;
   /** Whether the person may open one of the dashboard's own questions to change it. */
   mayEdit(question: EditedQuestion): MayEdit;

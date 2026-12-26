@@ -17,7 +17,7 @@ import { hasValue } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { lateLine, useSubmit } from "../../app/saving.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
@@ -243,6 +243,7 @@ function Editor({
         if (!open) close();
       }}
       held={submit.busy}
+      late={lateLine(submit)}
       title={edit ? t("Edit subscription") : t("Subscribe")}
     >
       {read.isError ? (

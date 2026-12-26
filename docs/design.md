@@ -42,8 +42,9 @@ doubt, take something away.
    its data; settings refine it. Advanced options are one click further,
    never in the way.
 5. **Nothing is lost.** Edits can be undone; leaving unsaved work asks
-   first; destructive actions say what they destroy and can be reversed
-   from the trash.
+   first; destructive actions say what they destroy and, for questions,
+   dashboards, and collections, can be reversed from the trash. What
+   cannot be reversed says so ([below](#what-cannot-be-undone)).
 6. **Say what will happen.** Buttons name their effect; errors say what
    went wrong and what to do; a destructive action says what it destroys
    when it is confirmed.
@@ -505,6 +506,8 @@ the label, preserving blanks, with publisher, day and state.
   *entity*, or *resource* in the interface.
 - Buttons say what happens: **Save question**, **Add to dashboard**,
   **Connect**, **Test connection**, **Move to trash**.
+- "For good" is kept for what nothing takes back: **Delete for good**,
+  **Remove for good**. What goes to the trash is moved, never deleted.
 - An action keeps its name through its flow: the button **Save** leads to
   the message "Saved".
 - Errors name the problem and the fix: "Novi could not reach the database
@@ -565,7 +568,7 @@ alone, and its one action.
 | Error | What failed, why, and Retry; technical detail behind "Show details". In a box too small for that (a small card), the title and Retry on one line, why behind "Why?" |
 | No access | What is restricted and who can grant it |
 | Truncated | "Showing the first 2,000 rows" with a way to download all. Rows in no particular order say so under the answer, "2,000 of about 1.2 billion rows, in no particular order", or "The first 2,000 rows the database returned" where the count is not known, and a drawing's notice says the same: "Showing 2,000 rows, in no particular order.", "Showing the first 2,000 rows the database returned." |
-| A file cut short | Under the answer it was downloaded from, once the file has ended, one line until it is dismissed: "“Orders.csv” has 1,000,000 rows; the answer has more. Narrow it with a filter, or ask an administrator to raise the limit." The file's size and a row too large for it have their own way out: "Narrow it with a filter, or choose fewer columns.", "Leave out its largest column." A toast says it where the answer is no longer on the page. |
+| A file cut short | Under the answer it was downloaded from, once the file has ended, one line until it is dismissed: "“Orders.csv” has 1,000,000 rows; the answer has more. Narrow it with a filter, or ask an administrator to raise the limit." The file's size and a row too large for it have their own way out: "Narrow it with a filter, or choose fewer columns.", "Leave out its largest column." It leaves with that answer: once the question has run again, or shows another, a toast says it, with "Its download started at 14:02." |
 | A download that broke | In the same place, one line until it is dismissed. Nothing is saved, and the line says so, then why, by what the server says happened, after how many rows, and what to do: "“Orders.csv” is incomplete and was not saved. Its download reached the time limit after 1,200 rows. Narrow it with a filter, or ask an administrator to raise the limit." That the server could not be reached is said only of a download that never began. |
 | Reading on | A table the row limit cut that reads on from the database ([Large tables](architecture.md#large-tables)) has one line under it in place of Truncated's: how many rows, "300,000 rows" once the last was read or "About 300 thousand rows" by the engine's estimate; "Opened 5:41 PM", or "Data as of 5:41 PM" for a synced source; and Refresh. A reading that ended: "These rows are out of date." and Refresh. A part that failed: "Some rows could not be read." with why, and Retry. A cut table that cannot read on keeps Truncated's words, and its notice adds why. |
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
@@ -656,6 +659,36 @@ Beside a drawing, these and the settings it could not use are one line:
 the first, by what changes the reading most (rows cut short or not
 drawn, then values cut off, then settings not used), and where there are
 more, a count ("4 more") that opens them all.
+
+### What cannot be undone
+
+| Done | Way back |
+| --- | --- |
+| A question, dashboard, or collection moved to the trash | **Undo** on the toast; **Restore** in the trash |
+| A saved change to a question or dashboard | A version in its history |
+| Someone deactivated | **Reactivate** |
+| **Delete for good**, in the trash | None |
+| **Remove for good**, for someone deactivated | None |
+| A group, a data source, a sign-in provider deleted; a public link or a token stopped | None; it is made again |
+
+- Deleting for good takes two steps apart: the trash first, then the
+  trash's own page. No other screen offers it, and no toast offers Undo.
+- Its dialog says "This cannot be undone.", then what goes with the thing,
+  a line for each kind: counted, and named where the person may see it.
+  What they may not see is in the count and never named.
+- Where something still needs the thing, the dialog says what and what to
+  do about it, and its button stays unavailable. Nobody is told to change
+  what they may not see: it is counted, and an administrator can see it.
+- The button names the act. Cancel has the focus first, Escape closes
+  without deleting, and while the deletion is on its way the dialog stays
+  as it was confirmed: nothing in it can be changed.
+- Once done, the row goes with the dialog, before the list is read again,
+  and the keyboard carries on from the page.
+- When what would go changed since it was shown, nothing is deleted, and
+  the dialog shows it again before it can be confirmed. When the page read
+  the thing before it changed, the dialog reads both again before it asks.
+- A setting that will delete things by itself is asked about when it is
+  saved, if it deletes sooner than before.
 
 ## Accessibility
 

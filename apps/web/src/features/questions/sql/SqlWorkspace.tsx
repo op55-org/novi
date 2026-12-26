@@ -7,6 +7,7 @@ import {
   type Parameter,
   type ParameterValue,
   type ParameterValues,
+  type ResultSet,
   type Visualization as StoredVisualization,
   storedName,
   type TemplateTag,
@@ -97,7 +98,12 @@ export interface SqlWorkspaceProps {
     | undefined;
   /** The question's name: the answer's accessible name. */
   label: string;
-  onDownload: (request: RunRequest, format: DownloadFormat, sort?: DownloadSort) => void;
+  onDownload: (
+    request: RunRequest,
+    format: DownloadFormat,
+    sort: DownloadSort | undefined,
+    answer: ResultSet | null,
+  ) => void;
   /** The page's downloads, for what is said of them under the answer. */
   downloads: Downloads;
   /** The report's zone, the one answers are in. */
@@ -494,8 +500,8 @@ export function SqlWorkspace({
         tableFirst
         onDownload={
           current && snapshot.answers
-            ? (format, sort) => {
-                if (snapshot.answers) onDownload(snapshot.answers, format, sort);
+            ? (format, sort, answer) => {
+                if (snapshot.answers) onDownload(snapshot.answers, format, sort, answer);
               }
             : undefined
         }

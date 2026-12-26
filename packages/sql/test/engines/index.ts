@@ -11,6 +11,7 @@ import { POSTGRES } from "./postgres.ts";
 import { REDSHIFT } from "./redshift.ts";
 import { SNOWFLAKE } from "./snowflake.ts";
 import { SQLITE } from "./sqlite.ts";
+import { SQLSERVER } from "./sqlserver.ts";
 import { TRINO } from "./trino.ts";
 
 /**
@@ -27,6 +28,7 @@ export const REGISTERED: readonly EngineDescriptor[] = [
   MARIADB,
   MYSQL,
   INFLUXDB,
+  SQLSERVER,
   SNOWFLAKE,
   DATABRICKS,
   TRINO,

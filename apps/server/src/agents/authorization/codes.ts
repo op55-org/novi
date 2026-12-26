@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { AgentScope } from "@novi/core";
 import { and, eq, exists, gt, isNull, lt, sql } from "drizzle-orm";
 import type { Executor } from "../../db/database.ts";
+import { holdContent } from "../../db/held-content.ts";
 import { DB_NOW, interval } from "../../db/now.ts";
 import { accessTokens, agentCodes, drafts } from "../../db/schema.ts";
 import { transaction } from "../../db/transactions.ts";
@@ -87,8 +88,9 @@ export interface Trade {
 /**
  * Trades a code for its app's token, or answers null: a code that is not
  * known, is another app's, has run out, was used, or is sent with another
- * address or verifier than the one it is bound to, and a person who may no
- * longer act through a token, all alike.
+ * address or verifier than the one it is bound to, a person who may no
+ * longer act through a token, and a limit to a collection deleted since, all
+ * alike.
  *
  * A second use of a code by whoever holds its verifier ends what the first
  * was given. Without the verifier it ends nothing (OAuth 2.1, 7.5.3): a
@@ -112,7 +114,10 @@ export async function tradeCode(
 
   return transaction(services.db, async (tx) => {
     const now = services.clock.now();
-    // The person first, as every change of a person's tokens locks them; then the code.
+    // What the token is to be limited to is there, and stays until it is made (`holdLimit`).
+    const limit = [...new Set(found.collectionIds ?? [])];
+    const there = await holdContent(tx, { collections: limit });
+    // Then the person, as every change of a person's tokens locks them; then the code.
     const room = await roomForToken(tx, found.userId, now);
     const mayAct = await mayActThroughToken(services, tx, found.userId);
     const [taken] = await tx
@@ -134,7 +139,7 @@ export async function tradeCode(
       if (used?.tokenId) await endReused(services, tx, used.tokenId, "code", request);
       return null;
     }
-    if (!room || !mayAct) return null;
+    if (!room || !mayAct || there.size < limit.length) return null;
     const { secrets, columns } = newAppSecrets(taken.refreshes, now);
     const sentTo = new URL(taken.redirectUri).host;
     const row = await insertToken(

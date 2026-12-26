@@ -38,13 +38,24 @@ it, or none.
 | **Deactivate** | Stops them signing in, ends their sessions, and revokes their invitation, reset links, and tokens for agents. Public links they published close, and their subscriptions stop. What they made stays. |
 | **Reactivate** | Lets them sign in again, with the groups they had. Revoked links and tokens stay dead: they make new tokens, and someone who never accepted their invitation needs a new one. Public links they published can open again, and their subscriptions go on. |
 
-There is no way to delete a person: deactivate them. To see someone out
-completely, and not only at your sign-in provider, read
+To see someone out completely, and not only at your sign-in provider, read
 [When someone leaves](../../running.md#when-someone-leaves).
 
 Nobody can deactivate themselves. Novi always keeps one administrator who
 can sign in, so the last one cannot be deactivated or taken out of
 Administrators. One who has not accepted their invitation does not count.
+
+## Remove someone for good
+
+Deactivating someone keeps everything, so do that first. **Remove for good**
+is then in their menu, and cannot be undone.
+
+- Their name, their address, and every way they sign in are erased. What
+  they made in shared collections stays.
+- You choose what becomes of the items of their own: move them to a
+  collection, or delete them too. Novi lists first what goes with them.
+- If a sign-in provider still lets them in, take them out there first, or
+  they come back as someone new.
 
 ## Attributes
 

@@ -272,6 +272,63 @@ describe("settings", () => {
     });
   });
 
+  it("asks before the trash deletes things for good sooner than it does, and saves what was asked about", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const trash = await screen.findByRole("group", { name: "Trash kept (days)" });
+    const all = within(trash).getByRole("checkbox", { name: "Keep everything" });
+    const days = within(trash).getByRole("spinbutton", { name: "Days" }) as HTMLInputElement;
+    // Off until an administrator says otherwise, with a month ready behind it.
+    expect((all as HTMLInputElement).checked).toBe(true);
+    expect(days.disabled).toBe(true);
+    await user.click(all);
+    expect(days.value).toBe("30");
+
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await user.click(save);
+    let asked = await screen.findByRole("alertdialog", {
+      name: "Delete what is in the trash after 30 days?",
+    });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+
+    await user.click(save);
+    asked = await screen.findByRole("alertdialog", {
+      name: "Delete what is in the trash after 30 days?",
+    });
+    await user.click(within(asked).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      trashKeptDays: 30,
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    // Keeping things longer, or for good, deletes nothing that would have stayed.
+    await user.clear(days);
+    await user.type(days, "60");
+    await user.click(save);
+    await waitFor(() =>
+      expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+        revision: 1,
+        trashKeptDays: 60,
+      }),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // Sooner is asked about again.
+    await user.clear(days);
+    await user.type(days, "7");
+    await user.click(save);
+    expect(
+      await screen.findByRole("alertdialog", {
+        name: "Delete what is in the trash after 7 days?",
+      }),
+    ).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(2);
+  });
+
   it("asks for a name, and shows the server's refusal beside what it refuses", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();

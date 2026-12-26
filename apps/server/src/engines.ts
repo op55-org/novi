@@ -16,6 +16,7 @@ import {
   type SyncedKind,
   snowflakeDriver,
   sqliteDriver,
+  sqlserverDriver,
   syncedDriver,
   trinoDriver,
   uploadedFiles,
@@ -37,6 +38,7 @@ import {
   snowflake,
   sqlite,
   sqlLanguage,
+  sqlserver,
   trino,
 } from "@novi/sql";
 
@@ -278,6 +280,7 @@ export function builtinEngines(): EngineDefinition[] {
       dialect: influxdb,
       languages: [sqlLanguage(influxdb), influxql],
     },
+    { driver: sqlserverDriver(), dialect: sqlserver },
     { driver: snowflakeDriver(), dialect: snowflake },
     { driver: trinoDriver(), dialect: trino },
     { driver: athenaDriver(), dialect: athena },

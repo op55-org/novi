@@ -630,7 +630,7 @@ forEachEngine(
           });
           expect({ caseSensitive, rows }).toEqual({ caseSensitive, rows: [[1]] });
         }
-      }, 30_000);
+      });
 
       it("read a CHAR without its padding, so its ends match", async () => {
         const { rows } = await run({

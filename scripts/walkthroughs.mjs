@@ -290,6 +290,14 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     prepare: { script: "dashboard-page-prepare.mjs" },
   },
+  // Prepared for each size: the steps delete what was made for them.
+  ...["desktop", "phone"].map((size) => ({
+    name: size === "desktop" ? "trash" : "trash-phone",
+    script: "trash.steps",
+    sizes: size,
+    viewportOnly: true,
+    prepare: { script: "trash-prepare.mjs" },
+  })),
   // Last: the data sources they add would be listed on the others' screens.
   {
     name: "combined",

@@ -1256,10 +1256,8 @@ describe("a pivot the row limit cut", () => {
     expect(answer.textContent).not.toMatch(/too large/);
   });
 
-  it.each([
-    new NoviError("forbidden", "You do not have access to the data this reads."),
-    new NoviError("conflict", "The data source changed.", { details: { reading: "expired" } }),
-  ])("draws no rows it holds where a first page is refused for $code", async (refused) => {
+  /** A pivot whose first page of rows is refused so each time it is asked for. */
+  function refusing(refused: NoviError) {
     const { api, windows } = flags(18);
     const read = windows.answer.bind(windows);
     vi.spyOn(windows, "answer").mockImplementation((ask, target) => {
@@ -1267,11 +1265,35 @@ describe("a pivot the row limit cut", () => {
       return read(ask, target);
     });
     openQuestion(api, `/question/${ID}`);
+    return api;
+  }
+
+  it("draws no rows it holds where its reading ended before a first page", async () => {
+    refusing(
+      new NoviError("conflict", "The data source changed.", { details: { reading: "expired" } }),
+    );
     expect((await noticeShown()).words).toBe("These rows are out of date.");
     const answer = await answerRegion();
     expect(answer.querySelector(".viz-reading")).not.toBeNull();
     expect(answer.querySelector("[role=row]:not([data-state]) [role=gridcell]")).toBeNull();
     expect(answer.textContent).not.toMatch(/Showing the first/);
+  });
+
+  it("says that a first page is not the person's to see, with no rows, and asks for it once", async () => {
+    const api = refusing(
+      new NoviError("forbidden", "You do not have access to the data this reads."),
+    );
+    // Its tables, read again after the refusal, are theirs still: the page is drawn again.
+    expect(
+      await screen.findByText(/^You do not have access to the data this reads\./),
+    ).toBeDefined();
+    await waitFor(() => expect(document.querySelector(".viz-reading")).toBeNull());
+    await screen.findByRole("button", { name: /^Data: / });
+    const asked = partsAsked(api);
+    expect(asked.filter((part) => part === "pivot")).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(partsAsked(api)).toEqual(asked);
+    expect(document.querySelector("[role=gridcell]")).toBeNull();
   });
 
   it("keeps the first pivot rows and gives the stopping reason once", async () => {

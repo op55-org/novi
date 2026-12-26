@@ -16,14 +16,14 @@ import { transaction } from "../../db/transactions.ts";
 import type { Router } from "../../http/router.ts";
 import {
   heldChoices,
-  lockPerson,
+  holdLimit,
   noRoomForToken,
   roomForToken,
   takeTokenMade,
 } from "../../identity/access-tokens.ts";
 import { connectionOf, endReplaced } from "../../identity/app-tokens.ts";
 import { confirmPerson } from "../../identity/presence.ts";
-import type { UserSubject } from "../../identity/subject.ts";
+import { holdPerson, type UserSubject } from "../../identity/subject.ts";
 import type { Actor, RequestInfo, Services } from "../../services.ts";
 import { authorizationIssuer, signingInPossible } from "../addresses.ts";
 import { describeToken, namesOf } from "../described.ts";
@@ -266,8 +266,9 @@ async function allow(
   try {
     return await transaction(services.db, async (tx) => {
       const now = services.clock.now();
-      // The person first, so of two answers at once the second finds what the first left.
-      await lockPerson(tx, userId);
+      await holdLimit(tx, actor.subject, chosen.collectionIds, "body.allow");
+      // The person before the rest, so of two answers at once the second finds what the first left.
+      await holdPerson(tx, userId);
       const clientId = await keepApp(services, tx, asked.app);
       const held = await connectionOf(tx, userId, clientId, now);
       if (held !== null && held.id !== ticket.connected) throw outOfDate();

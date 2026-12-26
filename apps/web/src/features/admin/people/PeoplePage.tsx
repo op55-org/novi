@@ -155,7 +155,12 @@ export function ListSkeleton({ label }: { label: string }) {
 }
 
 function PeopleTable({ people }: { people: UserDetail[] }) {
-  const actions = usePersonActions({ people });
+  // Removed for good here, while the list that lacks them is on its way.
+  const [gone, setGone] = useState<readonly string[]>([]);
+  const actions = usePersonActions({
+    people,
+    onRemoved: async (person) => setGone((before) => [...before, person.id]),
+  });
   const columns: TableColumn<UserDetail>[] = [
     {
       key: "name",
@@ -212,7 +217,7 @@ function PeopleTable({ people }: { people: UserDetail[] }) {
       <Table
         caption={t("People")}
         columns={columns}
-        rows={people}
+        rows={people.filter((person) => !gone.includes(person.id))}
         rowKey={(person) => person.id}
         rowLabel={(person) => person.name}
         rowActions={actions.entries}
@@ -330,7 +335,9 @@ function InviteDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (inviting ? undefined : onOpenChange(next))}
+      onOpenChange={onOpenChange}
+      // Once they are invited the link is there to copy, while the list is read again.
+      held={inviting && made === null}
       title={
         made?.link
           ? t("Invitation for {name}", { name: made.name })

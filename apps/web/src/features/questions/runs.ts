@@ -112,16 +112,33 @@ export class QuestionRunner {
   #controller: AbortController | null = null;
   #last: { request: RunRequest; fresh: boolean } | null = null;
   onFailure: ((request: RunRequest, error: unknown) => boolean) | undefined;
-  #refused: string | null = null;
+  #refused: { key: string; error: unknown } | null = null;
 
   /** A metadata refresh after a refusal must not start the same refused run again. */
   refused(request: RunRequest): boolean {
-    return this.#refused === requestKey({ ...request, answerKey: 0 });
+    return this.#refused?.key === requestKey({ ...request, answerKey: 0 });
   }
 
   /** An answer's next window is a run with the same inputs. */
   failedRead(request: RunRequest, error: unknown): void {
-    if (this.onFailure?.(request, error)) this.#refused = requestKey({ ...request, answerKey: 0 });
+    if (this.onFailure?.(request, error))
+      this.#refused = { key: requestKey({ ...request, answerKey: 0 }), error };
+  }
+
+  /**
+   * Takes away an answer whose next window was refused, for a page that has
+   * to draw it anew: drawn again, it would ask for the window again, be
+   * refused again, and so on. The page says what a refused run says.
+   */
+  dropRefused(): void {
+    const { answers } = this.#snapshot;
+    if (this.#refused === null || answers === null || !this.refused(answers)) return;
+    this.#set({
+      run: { status: "failed", error: this.#refused.error },
+      result: null,
+      answers: null,
+      finishedAt: null,
+    });
   }
 
   /**

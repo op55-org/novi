@@ -4,6 +4,7 @@ import { deflateRaw, inflateRaw } from "node:zlib";
 import type { CollectedColumn } from "@novi/connectors";
 import { newId, typeFamily } from "@novi/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import { type Database, type Executor, rowsOf } from "../db/database.ts";
 import { dataSources, storedResultChunks, storedResults } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
@@ -43,7 +44,8 @@ import { type ClaimedWrite, ClaimLost } from "./claims.ts";
  * - **Bounded.** Entries expire by their source's cache lifetime (handed
  *   over ones within `HANDOVER_MS`), entries of a source's older
  *   connection or metadata are removed, every entry of a source goes with
- *   the source and when its cache lifetime changes, and past `maxBytes`
+ *   the source and when its cache lifetime changes, an entry kept for a
+ *   saved question goes with the question, and past `maxBytes`
  *   (as stored) the least recently used cached entries are removed; a
  *   handed-over result is exempt from the bound for the minute it is kept
  *   for its waiters. Tidying runs in the background after writes, once
@@ -418,9 +420,9 @@ export class DatabaseResultStore implements ResultStore {
         ? dataSources.cacheTtlSeconds
         : sql`${meta.publicLifetime}::int`;
     const values = sql`${entry.id}::uuid, ${entry.storedKey}, ${meta.kind}, ${meta.datasourceId}::uuid,
-      ${meta.settingsVersion}::int, ${meta.metadataGeneration}::int, ${entry.resultBytes}::bigint,
+      ${meta.questionId ?? null}::uuid, ${meta.settingsVersion}::int, ${meta.metadataGeneration}::int, ${entry.resultBytes}::bigint,
       ${entry.storedBytes}::bigint, ${entry.chunks}::int, ${entry.computedAt.toISOString()}::timestamptz`;
-    const columns = sql`(id, key, kind, datasource_id, settings_version, metadata_generation,
+    const columns = sql`(id, key, kind, datasource_id, question_id, settings_version, metadata_generation,
       result_bytes, stored_bytes, chunks, computed_at, expires_at, used_at)`;
     const left = sql`(extract(epoch from (expires_at - now())) * 1000)::float8 as left_ms`;
     const result =
@@ -438,6 +440,8 @@ export class DatabaseResultStore implements ResultStore {
               and ${dataSources.settingsVersion} = ${meta.settingsVersion}
               and ${dataSources.metadataGeneration} = ${meta.metadataGeneration}
               and ${lifetime} > 0
+              and (${meta.questionId ?? null}::uuid is null or exists (
+                select 1 from questions where id = ${meta.questionId ?? null}::uuid))
             -- A change of the source's lifetime (made holding its row for update) waits for
             -- this write, whose entry it then removes, or this write waits for it, and reads it.
             for key share
@@ -482,6 +486,23 @@ export class DatabaseResultStore implements ResultStore {
   async forget(datasourceId: string): Promise<void> {
     await this.#db.delete(storedResults).where(eq(storedResults.datasourceId, datasourceId));
   }
+
+  async keptFor(questionIds: readonly string[], _now: number, executor: Executor): Promise<number> {
+    const [row] = await executor
+      .select({ kept: sql<number>`count(*)::int` })
+      .from(storedResults)
+      .where(
+        and(
+          inIds(storedResults.questionId, questionIds),
+          eq(storedResults.kind, "cache"),
+          sql`${storedResults.expiresAt} > now()`,
+        ),
+      );
+    return Number(row?.kept ?? 0);
+  }
+
+  /** Nothing to do: an entry's row goes with its question's (`stored_results.question_id`). */
+  forgetQuestions(): void {}
 
   async stop(): Promise<void> {
     this.#stopped = true;
@@ -583,7 +604,7 @@ export class TieredResultStore implements ResultStore {
   ): Promise<StoredEntry | null> {
     const stored = await this.#database.write(key, result, meta, claim);
     if (stored !== null && meta.kind === "cache") {
-      this.#memory.keep(key, result, stored);
+      this.#memory.keep(key, result, { ...stored, questionId: meta.questionId });
     } else if (meta.kind === "cache") {
       this.#memory.delete(key);
     }
@@ -597,6 +618,15 @@ export class TieredResultStore implements ResultStore {
   async forget(datasourceId: string): Promise<void> {
     await this.#memory.forget(datasourceId);
     await this.#database.forget(datasourceId);
+  }
+
+  /** What it holds in memory are copies of what the database keeps. */
+  keptFor(questionIds: readonly string[], now: number, executor: Executor): Promise<number> {
+    return this.#database.keptFor(questionIds, now, executor);
+  }
+
+  forgetQuestions(ids: readonly string[]): void {
+    this.#memory.forgetQuestions(ids);
   }
 
   stop(): Promise<void> {

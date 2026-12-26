@@ -137,7 +137,7 @@ export function question(
     updatedBy: null,
     createdAt: NOW,
     updatedAt: NOW,
-    actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+    actions: { rename: true, edit: true, move: true, trash: true, restore: false, delete: false },
     canEditQuery: true,
     audience: { kind: "everyone" },
   };
@@ -237,7 +237,14 @@ export function ownedQuestion(owned: OwnedQuestion, revision = owned.revision ??
     collectionId: null,
     dashboardId: DASHBOARD_ID,
     revision,
-    actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+    actions: {
+      rename: false,
+      edit: false,
+      move: false,
+      trash: false,
+      restore: false,
+      delete: false,
+    },
     canEditQuery: false,
   };
 }
@@ -291,7 +298,14 @@ const STALE =
   "Someone saved this dashboard since you opened it. Reload it to see their changes, then make yours again.";
 
 /** What someone who may change a dashboard may do while it is in the trash. */
-const IN_TRASH = { rename: false, edit: false, move: false, trash: false, restore: true };
+const IN_TRASH = {
+  rename: false,
+  edit: false,
+  move: false,
+  trash: false,
+  restore: true,
+  delete: false,
+};
 
 /** An error as its request is answered. */
 const answerOf = (error: NoviError): Answer => ({ status: error.status, body: error.toBody() });
@@ -1109,6 +1123,7 @@ export class FakeDashboardApi {
           move: false,
           trash: false,
           restore: false,
+          delete: false,
         },
         audience: node.audience,
       });

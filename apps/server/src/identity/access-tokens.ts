@@ -14,24 +14,27 @@ import {
   PERSONAL_TOKEN_PREFIX,
 } from "@novi/core";
 import { and, eq, exists, getTableColumns, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { accessFor, contentAllows } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
-import type { Executor } from "../db/database.ts";
+import { type Executor, rowsOf } from "../db/database.ts";
+import { holdContent } from "../db/held-content.ts";
 import {
   type AGENT_CLIENT_KINDS,
   accessTokens,
   agentClients,
   agentCodes,
+  collections,
   identities,
   users,
 } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { hashToken } from "../platform/tokens.ts";
-import { type AuditActor, audit } from "../services/audit.ts";
+import { type AuditActor, audit, auditAll } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import type { Invocation } from "./invocation.ts";
 import { confirmPerson } from "./presence.ts";
 import { type Attempt, type RateLimit, takeAttempt } from "./rate-limit.ts";
-import { loadUserSubject, type UserSubject } from "./subject.ts";
+import { holdPerson, loadUserSubject, type UserSubject } from "./subject.ts";
 import { wayInIds } from "./ways-in.ts";
 
 /**
@@ -252,9 +255,9 @@ export async function insertToken(
  * which is not kept. Refused as `heldChoices` refuses, past the most tokens
  * one person may hold, and unless the person shows it is them
  * (`confirmPerson`): a token outlasts the session it is made in, so a
- * session someone took must not be able to make one. Whether the person may
- * use what it is limited to is not decided here: a limit only ever narrows,
- * and each call is decided as the person is then.
+ * session someone took must not be able to make one. What it may reach is
+ * decided at each call, as the person is then: a limit only ever narrows.
+ * The collections it is limited to must be there, though (`holdLimit`).
  */
 export async function createAccessToken(
   services: Pick<Services, "db" | "clock" | "passwords">,
@@ -270,6 +273,8 @@ export async function createAccessToken(
   const made = await takeTokenMade(services, actor.subject.userId);
   const secret = newPersonalToken();
   const row = await transaction(services.db, async (tx) => {
+    await holdLimit(tx, actor.subject, chosen.collectionIds);
+    await holdPerson(tx, actor.subject.userId);
     if (!(await roomForToken(tx, actor.subject.userId, services.clock.now()))) {
       throw noRoomForToken();
     }
@@ -291,6 +296,34 @@ export async function createAccessToken(
     throw error;
   });
   return { row, secret };
+}
+
+/**
+ * Keeps the collections a token is about to be limited to from being
+ * deleted for good until `tx` ends, and refuses when one is not there, or
+ * is one its person may not see, which is answered alike. A deletion locks
+ * the collections it takes before it reads which tokens name them
+ * (`content/deletion.ts`). So either it waits and finds this token, which
+ * the preview confirmed did not hold, or this waits and finds the
+ * collection gone. Whatever writes a limit takes this first, before the
+ * person's own row, in the order a deletion takes them. `at` is where the
+ * choices are in the request, as for `heldChoices`.
+ */
+export async function holdLimit(
+  tx: Executor,
+  subject: UserSubject,
+  collectionIds: readonly string[] | null,
+  at = "body",
+): Promise<void> {
+  if (collectionIds === null) return;
+  const there = await holdContent(tx, { collections: collectionIds });
+  const levels = await accessFor({ db: tx }, subject).collectionLevels([...there]);
+  if (collectionIds.every((id) => contentAllows(levels.get(id) ?? "none", "view"))) return;
+  throw new NoviError(
+    "invalid-request",
+    "A collection chosen for this token was deleted, or you do not have access to it. Choose again.",
+    { details: { issues: [{ path: `${at}.collectionIds`, message: "Not there." }] } },
+  );
 }
 
 /**
@@ -420,12 +453,31 @@ export async function verifyAccessToken(
 }
 
 /**
+ * That a token has no limit to collections, or one of them is there, not
+ * counting those of `without`. A limit to collections narrows what content
+ * a token reaches, and nothing else of it: one limited only to what is
+ * gone would still read data. So it is no token at all. A limit may name
+ * an id no collection has, so what stands is asked of the collections, not
+ * read off the ids. Signing in asks it of the collections as they are, and
+ * a deletion of what will be without those it takes: the same question, so
+ * a deletion counts every token it ends.
+ */
+const limitStands = (without: readonly string[] = []) =>
+  or(
+    isNull(accessTokens.collectionIds),
+    sql`exists (select 1 from ${collections}
+      where ${collections.id} = any(${accessTokens.collectionIds})
+        and not (${collections.id} = any(${sql.param([...without])}::uuid[])))`,
+  );
+
+/**
  * The first half of `verifyAccessToken`, one read: the token a bearer
  * token's text is, when it exists, has been neither revoked nor let
- * expire, and, for an app's, was given for this endpoint to an app that may
- * connect; or null. Whether its person may act through it now is not
- * decided: `actingThrough` decides that. Lets a caller count the request
- * against the token's limits before the rest of the work.
+ * expire, is not limited to collections that are all gone, and, for an
+ * app's, was given for this endpoint to an app that may connect; or null.
+ * Whether its person may act through it now is not decided:
+ * `actingThrough` decides that. Lets a caller count the request against
+ * the token's limits before the rest of the work.
  */
 export async function findLiveToken(
   services: Pick<Services, "db" | "clock">,
@@ -438,7 +490,7 @@ export async function findLiveToken(
     .select({ ...getTableColumns(accessTokens), clientKind: agentClients.kind })
     .from(accessTokens)
     .innerJoin(agentClients, eq(agentClients.id, accessTokens.clientId))
-    .where(eq(accessTokens.tokenHash, hashToken(text)));
+    .where(and(eq(accessTokens.tokenHash, hashToken(text)), limitStands()));
   if (!row || !isLive(row, now)) return null;
   if (row.secretExpiresAt !== null && row.secretExpiresAt <= now) return null;
   return row.clientKind === "personal" || mayUse(row, use) ? row : null;
@@ -536,6 +588,86 @@ export async function revokePersonTokens(
     .where(and(eq(accessTokens.userId, userId), isNull(accessTokens.revokedAt)))
     .returning({ expiresAt: accessTokens.expiresAt });
   return revoked.filter((token) => token.expiresAt > at).length;
+}
+
+/** The tokens limited to collections that go. */
+export interface LimitedTokens {
+  /** Live, and limited to nothing else that is there: these end. */
+  ended: string[];
+  /** Limited to nothing else that is there, and revoked or expired already. */
+  closed: string[];
+  /** With another collection that is there left. */
+  narrowed: string[];
+}
+
+/**
+ * The tokens limited to collections among `ids`, by what becomes of each
+ * without them; with `lock`, no other change to one of them is under way
+ * until the transaction ends.
+ */
+export async function tokensLimitedTo(
+  executor: Executor,
+  ids: readonly string[],
+  now: Date,
+  lock = false,
+): Promise<LimitedTokens> {
+  if (ids.length === 0) return { ended: [], closed: [], narrowed: [] };
+  const rows = rowsOf(
+    await executor.execute(sql`
+      select id::text as id, case
+          when ${limitStands(ids)} then 'narrowed'
+          when revoked_at is null and expires_at > ${now}::timestamptz then 'ended'
+          else 'closed'
+        end as becomes
+      from ${accessTokens} where collection_ids && ${sql.param([...ids])}::uuid[]
+      order by id ${lock ? sql`for update` : sql``}`),
+  );
+  const of = (becomes: keyof LimitedTokens) =>
+    rows.filter((row) => row.becomes === becomes).map((row) => String(row.id));
+  return { ended: of("ended"), closed: of("closed"), narrowed: of("narrowed") };
+}
+
+/**
+ * Takes collections deleted for good out of what these tokens are limited
+ * to: the tokens the deletion's plan found, and no others. A limit never
+ * widens: a token limited to nothing else that is there is revoked, and as
+ * nothing is left of what it was for, deleted with them.
+ */
+export async function takeCollectionsFromTokens(
+  services: Pick<Services, "clock">,
+  tx: Executor,
+  actor: AuditActor,
+  ids: readonly string[],
+  { ended, closed, narrowed }: LimitedTokens,
+): Promise<void> {
+  // A code names what its token would be limited to: untraded, it gives nothing any more.
+  await tx
+    .delete(agentCodes)
+    .where(sql`${agentCodes.collectionIds} && ${sql.param([...ids])}::uuid[]`);
+  if (narrowed.length > 0) {
+    await tx.execute(sql`
+      update access_tokens set collection_ids = array(
+        select c.id from unnest(collection_ids) with ordinality as c(id, at)
+        where not (c.id = any(${sql.param([...ids])}::uuid[])) order by c.at)
+      where id = any(${sql.param([...narrowed])}::uuid[])`);
+  }
+  await tx.delete(accessTokens).where(inIds(accessTokens.id, closed));
+  const revoked = await tx.delete(accessTokens).where(inIds(accessTokens.id, ended)).returning({
+    id: accessTokens.id,
+    owner: accessTokens.userId,
+    name: accessTokens.name,
+  });
+  await auditAll(
+    services,
+    tx,
+    actor,
+    revoked.map((row) => ({
+      action: "token.revoke" as const,
+      entityType: "access-token",
+      entityId: row.id,
+      details: { owner: row.owner, name: row.name },
+    })),
+  );
 }
 
 /**

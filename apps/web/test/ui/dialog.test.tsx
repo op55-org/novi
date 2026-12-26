@@ -57,6 +57,66 @@ describe("a held dialog", () => {
     expect(screen.getByRole("dialog", { name: "Save question" })).toBeDefined();
   });
 
+  it("takes no input in its body, and gives the focus back once it no longer holds", () => {
+    const shown = (held: boolean) => (
+      <TooltipProvider>
+        <Held held={held} closes={[]} />
+      </TooltipProvider>
+    );
+    const { rerender } = render(shown(false));
+    const dialog = screen.getByRole("dialog", { name: "Save question" });
+    const name = screen.getByLabelText("Name");
+    name.focus();
+    rerender(shown(true));
+    expect(name.closest("[inert]")).not.toBeNull();
+    // Still in the dialog, so a key goes nowhere behind it.
+    expect(document.activeElement).toBe(dialog);
+    rerender(shown(false));
+    expect(name.closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(name);
+  });
+
+  it("holds all around a way to stop waiting, which can be pressed still", () => {
+    const stopped: string[] = [];
+    const shown = (held: boolean, line = "Sending") => (
+      <TooltipProvider>
+        <Dialog open onOpenChange={() => undefined} held={held} title="Make a link">
+          <div>
+            <input aria-label="Name" />
+            <p>{line}</p>
+            <div>
+              {held ? (
+                <button type="button" data-while-held="" onClick={() => stopped.push(line)}>
+                  Stop
+                </button>
+              ) : null}
+              <button type="submit">Make</button>
+            </div>
+          </div>
+        </Dialog>
+      </TooltipProvider>
+    );
+    const inert = (element: HTMLElement) => element.closest("[inert]") !== null;
+    const { rerender } = render(shown(false));
+    rerender(shown(true));
+    const stop = screen.getByRole("button", { name: "Stop" });
+    const parts = () => [
+      inert(screen.getByLabelText("Name")),
+      inert(screen.getByRole("button", { name: "Make", hidden: true })),
+      inert(stop),
+    ];
+    expect(parts()).toEqual([true, true, false]);
+    // Drawn again while the person is on it, it keeps the focus.
+    stop.focus();
+    rerender(shown(true, "Still sending"));
+    expect(parts()).toEqual([true, true, false]);
+    expect(document.activeElement).toBe(stop);
+    fireEvent.click(stop);
+    expect(stopped).toEqual(["Still sending"]);
+    rerender(shown(false));
+    expect(document.querySelector(".ui-dialog [inert]")).toBeNull();
+  });
+
   it("closes as any dialog does once it no longer holds", async () => {
     const user = userEvent.setup();
     const closes: boolean[] = [];
@@ -100,6 +160,39 @@ describe("a confirmation whose action is on its way", () => {
     expect(closes).toEqual([]);
     finish();
     await waitFor(() => expect(closes).toEqual([false]));
+  });
+
+  it("takes no change of the choice it was given, until it is refused", async () => {
+    const user = userEvent.setup();
+    let refuse: (error: Error) => void = () => undefined;
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        title="Remove Ana?"
+        description="This cannot be undone."
+        confirmLabel="Remove"
+        tone="danger"
+        onConfirm={() =>
+          new Promise<void>((_, reject) => {
+            refuse = reject;
+          })
+        }
+      >
+        <input type="checkbox" aria-label="Keep what they made" />
+      </ConfirmDialog>,
+    );
+    const choice = screen.getByRole("checkbox", { name: "Keep what they made" });
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expect(choice.closest("[inert]")).toBeNull();
+    await user.click(remove);
+    expect(choice.closest("[inert]")).not.toBeNull();
+    // The button that works keeps the focus and says that it does.
+    expect(remove.closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(remove);
+    refuse(new Error("Someone changed it."));
+    expect((await screen.findByRole("alert")).textContent).toBe("Someone changed it.");
+    expect(choice.closest("[inert]")).toBeNull();
   });
 });
 

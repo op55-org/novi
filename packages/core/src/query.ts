@@ -400,6 +400,11 @@ export const nativeSyntaxSchema = z.strictObject({
   catalogs: z.boolean().optional(),
   /** A backslash escapes the next character inside `"…"` and `` `…` `` names. */
   identifierBackslash: z.boolean().optional(),
+  /**
+   * `]]` inside a `[…]` name stands for one `]` and does not end it, as
+   * T-SQL reads it. Absent where the first `]` ends the name.
+   */
+  identifierBracketDoubled: z.boolean().optional(),
   /** `--` starts a comment only before a space. */
   dashCommentNeedsSpace: z.boolean(),
   /** `#` starts a comment. */
@@ -452,6 +457,12 @@ export const nativeSyntaxSchema = z.strictObject({
     paths: z.boolean().optional(),
     /** `{name:Type}` */
     braces: z.boolean().optional(),
+    /**
+     * `@@name` is a value the server keeps (T-SQL's `@@VERSION`), and no
+     * placeholder. Absent where the engine has none, so `@name` after an
+     * `@` is one like any other.
+     */
+    serverValues: z.boolean().optional(),
   }),
 });
 export type NativeSyntax = z.infer<typeof nativeSyntaxSchema>;

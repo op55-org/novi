@@ -89,6 +89,18 @@ describe("lex", () => {
     expect(lex("SELECT /*! 1 */ 2", POSTGRES).executableComment).toBe(false);
   });
 
+  it("ends a name in brackets at the first ], or past a doubled one where the language says so", () => {
+    const text = "SELECT 1 AS [a]]'] ; DROP TABLE t --'";
+    const doubled = { ...SQLITE, identifierBracketDoubled: true };
+    // SQLite's name ends at the first bracket: what follows is an odd bracket and a string.
+    expect(lex(text, SQLITE).statements).toHaveLength(1);
+    // Read as T-SQL reads it, the second statement is seen.
+    const lexed = lex(text, doubled);
+    expect(lexed.statements).toHaveLength(2);
+    expect(lexed.statements[0]?.tokens.at(-1)).toMatchObject({ kind: "name", text: "[a]]']" });
+    expect(lex("SELECT [a]]", doubled).unterminated).toBe(true);
+  });
+
   it("ends a raw string at its first quote, where a language has them", () => {
     const raw = { ...MYSQL, rawStrings: true };
     const text = "SELECT r'\\'; DROP TABLE t --'";

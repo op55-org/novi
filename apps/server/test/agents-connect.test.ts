@@ -7,6 +7,7 @@ import {
   AUTO_VISUALIZATION,
   agentAdminRoutes,
   authRoutes,
+  collectionRoutes,
   connectRoutes,
   dashboardRoutes,
   datasourceRoutes,
@@ -65,6 +66,7 @@ import {
   ways,
 } from "./support/app-client.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
+import { deleteForGood, trash } from "./support/deletions.ts";
 import { buildSampleWorld, type Person, type SampleWorld } from "./support/sample-world.ts";
 import {
   changePerson,
@@ -1252,6 +1254,68 @@ describe("giving a token up", () => {
     // A personal token is no app's to end.
     expect(await endpointAnswers(server, secret)).toBe(200);
     expect(await refusal(await giveUp({ client_id: clientId }))).toBe("400 invalid_request");
+  });
+});
+
+describe("an app kept to a collection", () => {
+  const collection = async (name: string) =>
+    (
+      await ann.ok(collectionRoutes.create, {
+        body: { name, parentId: (await ann.me()).user.personalCollectionId },
+      })
+    ).id;
+  const deleted = async (id: string) => {
+    await trash(server, ann, "collection", id);
+    return deleteForGood(ann, "collection", id);
+  };
+  const INVALID = "400 invalid_grant";
+
+  it("is allowed none that was deleted, never was, or that its person may not see", async () => {
+    const gone = await collection("Gone");
+    await deleted(gone);
+    const unseen = (await bob.me()).user.personalCollectionId;
+    const stays = await collection("Here");
+    const clientId = await registerApp(server);
+    for (const each of [gone, newId(), unseen]) {
+      const { ticket } = await askedOf(server, ann, requestOf(clientId).query);
+      const body = { ticket, allow: allowing(ann, { collectionIds: [stays, each] }) };
+      const answer = await ann.call(connectRoutes.answer, { body });
+      expect(answer.status).toBe(400);
+      expect(answer.body).toMatchObject({
+        error: {
+          message: expect.stringContaining("was deleted, or you do not have access to it"),
+          details: { issues: [{ path: "body.allow.collectionIds" }] },
+        },
+      });
+    }
+  });
+
+  it("gets nothing for its code once that is deleted, though another is left", async () => {
+    const [going, stays] = [await collection("Going"), await collection("Staying")];
+    const clientId = await registerApp(server);
+    const coded = await codeFor(server, ann, clientId, { collectionIds: [going, stays] });
+    await deleted(going);
+    expect(await refusal(await trade(server, coded))).toBe(INVALID);
+  });
+
+  it("gets nothing for a code whose collection is not there, however it went", async () => {
+    const clientId = await registerApp(server);
+    const stays = await collection("Staying on");
+    const coded = await codeFor(server, ann, clientId, { collectionIds: [stays] });
+    // As a deletion that ended between the code's being read and its token's being made leaves it.
+    await server.services.db
+      .update(agentCodes)
+      .set({ collectionIds: [stays, newId()] })
+      .where(eq(agentCodes.clientId, clientId));
+    expect(await refusal(await trade(server, coded))).toBe(INVALID);
+  });
+
+  it("is disconnected with the last it was kept to, for its refresh token too", async () => {
+    const only = await collection("The only one");
+    const held = await connectApp(server, ann, { choices: { collectionIds: [only] } });
+    expect((await deleted(only)).tokens).toBe(1);
+    expect((await callOf(server, held.access, "find_content", {})).status).toBe(401);
+    expect(await refusal(await refresh(server, held))).toBe(INVALID);
   });
 });
 
