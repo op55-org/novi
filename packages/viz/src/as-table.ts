@@ -2,7 +2,7 @@ import { COLUMN_SETTINGS_KEY, type Json, type ResultSet } from "@novi/core";
 import { isMeasure } from "./columns.ts";
 import type { StoredSettings, VisualizationImplementation } from "./contracts.ts";
 import type { Drawn } from "./draw.ts";
-import { savedName } from "./notices.ts";
+import { savedName } from "./names.ts";
 import { columnPickers, storedColumns } from "./panel.ts";
 
 /** The title and description a person gave a drawing in its settings, trimmed; empty where they gave none. */

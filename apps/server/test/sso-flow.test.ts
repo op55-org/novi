@@ -89,8 +89,8 @@ describe("signing in", () => {
     expect(me.signIn).toEqual({
       canChangePassword: false,
       password: false,
-      providers: [{ id: world.provider.id, name: "Acme" }],
-      sessionProvider: { id: world.provider.id, name: "Acme" },
+      providers: [{ id: world.provider.id, name: "Acme", shape: "redirect" }],
+      sessionProvider: { id: world.provider.id, name: "Acme", shape: "redirect" },
     });
     // The binding cookie is gone once used.
     expect(result.browser.cookies("novi_sign_in_")).toEqual([]);

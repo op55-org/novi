@@ -338,7 +338,11 @@ for (const database of CLUSTER_DATABASES)
       expect(
         (await next.ok(manage.list, { query: {} })).links.find((row) => row.id === link.id)?.state,
       ).toBe("deactivated");
+      // Its publisher's link works again once they are reactivated, as the confirmation says.
       await on.db.update(users).set({ active: true }).where(eq(users.id, maker));
+      expect(
+        (await next.ok(manage.list, { query: {} })).links.find((row) => row.id === link.id)?.state,
+      ).toBe("works");
       await on.db
         .delete(memberships)
         .where(and(eq(memberships.userId, maker), eq(memberships.groupId, ADMIN_GROUP_ID)));

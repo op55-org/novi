@@ -1,5 +1,5 @@
 import type { Json, TimeUnit, ZonedParts } from "@novi/core";
-import { parseTime, startOf, zonedParts } from "@novi/core";
+import { asItLooks, parseTime, startOf, zonedParts } from "@novi/core";
 import { arity } from "./functions/registry.ts";
 import { columnHint, generatedName, missingLabel } from "./names.ts";
 import type { ResolvedCall, ResolvedExpr, ScopeColumn } from "./resolved.ts";
@@ -38,26 +38,28 @@ function ordinal(position: number): string {
   return `${position}${suffix}`;
 }
 
-/** Distinguish matching headings by position in the complete source,
+/** Distinguish headings that look the same by position in the complete source,
  * before a picker filters its choices or a preview sorts its list. */
 export function choiceLabels(
   columns: readonly { name: string; displayName: string }[],
 ): ReadonlyMap<string, string> {
   const labels = new Map<string, string>();
+  const looks = columns.map(({ displayName }) => asItLooks(displayName));
   const taken = new Set<string>();
   const repeats = new Set<string>();
-  for (const { name, displayName } of columns) {
+  for (const [index, { name, displayName }] of columns.entries()) {
+    const look = looks[index] ?? "";
     labels.set(name, displayName);
-    if (taken.has(displayName)) repeats.add(displayName);
-    taken.add(displayName);
+    if (taken.has(look)) repeats.add(look);
+    taken.add(look);
   }
   if (!repeats.size) return labels;
   for (const [index, column] of columns.entries()) {
-    if (!repeats.has(column.displayName)) continue;
+    if (!repeats.has(looks[index] ?? "")) continue;
     const base = `${column.displayName}, ${ordinal(index + 1)}`;
     let label = base;
-    for (let n = 2; taken.has(label); n++) label = `${base} (${n})`;
-    taken.add(label);
+    for (let n = 2; taken.has(asItLooks(label)); n++) label = `${base} (${n})`;
+    taken.add(asItLooks(label));
     labels.set(column.name, label);
   }
   return labels;
@@ -245,6 +247,8 @@ export interface TextOptions {
   quote?: boolean | undefined;
   /** The unit a time constant stands for, when compared with a truncated time. */
   unit?: TimeUnit | undefined;
+  /** Words for a part of the expression, where it has others than its own. */
+  part?: ((expr: ResolvedExpr) => string | undefined) | undefined;
 }
 
 /** What stands for a blank at either end of a value shown, so one typed by accident is seen. */
@@ -281,6 +285,8 @@ const INFIX = new Set(["+", "-", "*", "/", "and", "or", "=", "!=", "<", "<=", ">
 
 /** The words for an expression: "Sum of Total", "Created at: Month", "Total + Tax". */
 export function exprText(expr: ResolvedExpr, options: TextOptions = { quote: true }): string {
+  const other = options.part?.(expr);
+  if (other !== undefined) return other;
   switch (expr.kind) {
     case "column":
       return columnLabel(expr.column);

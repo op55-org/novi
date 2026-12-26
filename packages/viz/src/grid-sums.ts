@@ -22,6 +22,7 @@ import {
   writeDigits,
 } from "./exact.ts";
 import { formatOf } from "./fields.ts";
+import { recordByName } from "./records.ts";
 import { type HercegTable, resultOf } from "./table.ts";
 
 /**
@@ -54,7 +55,7 @@ function cells(drawing: GridDrawing | PivotDrawing, table: HercegTable, row: num
  * changes neither group identity nor any of these totals.
  */
 export class GridSums {
-  readonly ops: Record<string, GroupAggregate> = {};
+  readonly ops = recordByName<GroupAggregate>();
   readonly fields: FieldRule[];
   readonly #values = new Map<string, Map<string, number>>();
   constructor(

@@ -439,7 +439,7 @@ function PromptButton({
           </SentenceEnvironmentProvider>
         )}
       >
-        {prompt.words}
+        {prompt.words === undefined ? undefined : <span>{prompt.words}</span>}
       </PhraseAdd>
       {glued ? null : " "}
     </>

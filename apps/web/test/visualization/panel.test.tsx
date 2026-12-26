@@ -192,25 +192,77 @@ describe("the panel's fields", () => {
     );
     unmount();
 
-    // One measure: the goal is its own, whatever was stored.
+    // One measure: there is no choice to make, and what the goal was set for is said.
     const one = renderWithRegistry(
       <Kept start={{ y: ["sum_total"], goal: 500, goalFor: "count" }} />,
     );
     await screen.findByLabelText("Goal label");
     expect(screen.queryByLabelText(/^Goal for/)).toBeNull();
-    expect(screen.queryByRole("note")).toBeNull();
+    expect((await screen.findByRole("note")).textContent).toContain(
+      "The goal was set for Count; it is drawn for Sum of Total.",
+    );
     one.unmount();
 
     // A measure the chart no longer draws: said, shown as the first, and left stored.
     const gone = { y: ["sum_total", "count"], goal: 500, goalFor: "avg_total" };
     renderWithRegistry(<Kept start={gone} />);
     expect((await screen.findByRole("note")).textContent).toContain(
-      "Goal for: Average of Total can no longer be used there.",
+      "The goal was set for Average of Total; it is drawn for Sum of Total.",
     );
     expect((await screen.findByLabelText("Goal for, changed")).textContent).toContain(
       "Sum of Total",
     );
     expect(stored).toEqual(gone);
+  });
+
+  it("does not say a goal is drawn for another measure where its axis cannot show it", async () => {
+    const settings = { y: ["sum_total"], yScale: "log", goal: -15, goalFor: "count" };
+    renderWithRegistry(
+      <VisualizationSettings
+        result={fixtures.revenueByMonth()}
+        type="line"
+        settings={settings}
+        onChange={() => {}}
+      />,
+    );
+    // The series are the drawing's: once they are listed, so is what drawing decides.
+    await screen.findByRole("list", { name: "Colors and names" });
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("tells measures of one name apart where a goal's is chosen, with the keyboard alone", async () => {
+    let stored: StoredSettings = {};
+    function Kept() {
+      const [settings, setSettings] = useState<StoredSettings>({
+        y: ["sum_total", "count", "avg_total"],
+        columns: { count: { title: "Sales" }, avg_total: { title: "Sales" } },
+        goal: 500,
+      });
+      stored = settings;
+      return (
+        <VisualizationSettings
+          result={fixtures.revenueByMonth()}
+          type="line"
+          settings={settings}
+          onChange={setSettings}
+        />
+      );
+    }
+    renderWithRegistry(<Kept />);
+    const user = userEvent.setup();
+    const whose = await screen.findByLabelText("Goal for");
+    whose.focus();
+    await user.keyboard("{Enter}");
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "Sum of Total",
+      "Sales",
+      "Sales (2)",
+    ]);
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await waitFor(() => expect(stored.goalFor).toBe("avg_total"));
+    const chosen = await screen.findByLabelText("Goal for, changed");
+    expect(chosen.textContent).toContain("Sales (2)");
+    expect(document.activeElement).toBe(chosen);
   });
 
   it("offers no order or way out for the only measure, and both for two", async () => {

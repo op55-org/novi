@@ -313,7 +313,11 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   revision: z.number().int().min(1),
   /** Whether each secret setting of the engine's form has a value. */
   secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
-  /** The zone dates and times without one are read in; null for UTC. */
+  /**
+   * The zone dates and times without one are read in, and questions that
+   * name no zone are counted in. Null reads them as UTC and counts in the
+   * instance's zone, which `UTC` does not.
+   */
   timeZone: z.string().nullable(),
   /** Minutes between syncs. */
   syncIntervalMinutes: z.number().int(),

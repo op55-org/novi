@@ -17,7 +17,7 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
     const values = distinct(stats, column);
     return values >= 3 && values <= 24;
   });
-  if (!spokes) return misfit("Needs a grouping with 3 to 24 values for the spokes.");
+  if (!spokes) return misfit("Needs a grouping of names with 3 to 24 values for the spokes.");
   if (shape.dimensions.length > 2) return fit(0.1);
   return fit(0.25);
 }

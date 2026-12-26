@@ -709,7 +709,7 @@ it("keeps generated keys out of publication review and a missing builder's diagn
     body: { kind: "question", id: all },
   });
   expect(preview.contents.questions.find((q) => q.id === all)?.outputs).toEqual(["amount"]);
-  expect(preview.changes).toContain("Shows All sales · amount");
+  expect(preview.changes).toContainEqual({ text: "Shows All sales", names: ["amount"] });
   expect(JSON.stringify([preview.contents.questions, preview.changes])).not.toContain("__novi_");
   await edit(source, world.native("SELECT 1 AS rid"));
   await refresh(source);

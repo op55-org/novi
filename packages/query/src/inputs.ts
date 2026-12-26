@@ -1,11 +1,13 @@
-import type {
-  FieldOrigin,
-  NativeQuery,
-  NativeSyntax,
-  Parameter,
-  ParameterTarget,
-  Query,
+import {
+  asItLooks,
+  type FieldOrigin,
+  type NativeQuery,
+  type NativeSyntax,
+  type Parameter,
+  type ParameterTarget,
+  type Query,
 } from "@novi/core";
+import { calculation, defined, type Question } from "./calculations.ts";
 import { choiceLabels, exprText, humanize } from "./display.ts";
 import { generatedName } from "./names.ts";
 import { filterOptions } from "./parameters.ts";
@@ -19,8 +21,6 @@ import type {
 } from "./resolved.ts";
 import { lex } from "./template.ts";
 
-type Question = (id: string) => ResolvedQuery | null | undefined;
-
 /** A field qualified even when the query reading it belongs to another source. */
 export type InputField = Required<
   Pick<FieldOrigin, "datasourceId" | "schema" | "table" | "column">
@@ -32,37 +32,6 @@ function collect(unique: Map<string, InputField>, field: InputField, returned: b
   // A branch can return the very field tested in its condition.
   if (unique.get(key)?.role !== "value")
     unique.set(key, returned ? field : { ...field, role: "used" });
-}
-
-/** An expression, with the stage and the query it stands in. */
-interface Place {
-  query: ResolvedQuery;
-  stage: ResolvedStage;
-  expr: ResolvedExpr;
-}
-
-/** Where a column read from a step before or a saved question is defined. */
-function defined({ query, stage, expr }: Place, question?: Question): Place | undefined {
-  if (expr.kind !== "column" || expr.column.read.type === "table") return;
-  const { from, read } = expr.column;
-  const relation =
-    from.kind === "join" ? stage.joins.find((j) => j.alias === from.alias)?.source : stage.input;
-  const source = relation?.type === "question" ? question?.(relation.questionId) : query;
-  const before =
-    relation?.type === "stage" ? source?.stages[relation.index] : source?.stages.at(-1);
-  const output = before?.outputs[read.index];
-  if (!source || !before || !output) return;
-  return { query: source, stage: before, expr: output.expr };
-}
-
-/** What an output calculates, in words, found through the steps and saved questions it comes
- * from. Nothing for a field given as it is, whatever name it is given under. */
-function calculation(place: Place, question?: Question): string | undefined {
-  const { expr } = place;
-  if (expr.kind === "custom") return calculation({ ...place, expr: expr.definition }, question);
-  const at = defined(place, question);
-  if (at) return calculation(at, question);
-  return expr.kind === "column" ? undefined : exprText(expr);
 }
 
 function trace(question?: Question) {
@@ -195,6 +164,10 @@ export function choiceFields(
 
 const segment = (name: string) => (/[."→·]|^\s|\s$/u.test(name) ? JSON.stringify(name) : name);
 
+/** The name of a table's column, with its place there where the name of another looks the same. */
+export const columnWords = (column: string, columns: readonly { name: string }[]): string =>
+  choiceLabels(columns.map(({ name }) => ({ name, displayName: name }))).get(column) ?? column;
+
 /** A readable field path that preserves the boundaries of its names. */
 export function fieldPath({
   schema,
@@ -213,11 +186,12 @@ const landing = (from: From | null, name: string) =>
   ]);
 
 /**
- * Where a filter of `stage` can land, in the words a person reads, each different from every
- * other. A column reads as the join, saved question or lookup it comes through and its heading.
- * Those that would read alike, wherever they come from, are told by the name a person or a
- * database wrote. The name Novi made for a SQL output says nothing: such a column, and whatever
- * still reads alike, is told by its place.
+ * Where a filter of `stage` can land, in the words a person reads, each looking different from
+ * every other (`asItLooks`). A column reads as the join, saved question or lookup it comes
+ * through and its heading. Those that would look alike, wherever they come from, are told by the
+ * name a person or a database wrote. Where those names look alike too, or Novi made them for a
+ * SQL output, they say nothing: such a column, and whatever still looks alike, is told by its
+ * place.
  */
 function destinations(stage: ResolvedStage): ReadonlyMap<string, string> {
   const found: { key: string; name: string; label: string }[] = [];
@@ -245,14 +219,17 @@ function destinations(stage: ResolvedStage): ReadonlyMap<string, string> {
       name,
       label: `${displayName ?? humanize(name)} (${exprText(expr)})`,
     });
-  const seen = new Set<string>();
-  const alike = new Set<string>();
-  for (const { label } of found) (seen.has(label) ? alike : seen).add(label);
+  // The names behind each label, as both look.
+  const named = new Map<string, Set<string>>();
+  for (const { name, label } of found) {
+    const look = asItLooks(label);
+    named.set(look, (named.get(look) ?? new Set()).add(asItLooks(name)));
+  }
   return choiceLabels(
-    found.map(({ key, name, label }) => ({
-      name: key,
-      displayName: alike.has(label) && !generatedName(name) ? `${label} (${segment(name)})` : label,
-    })),
+    found.map(({ key, name, label }) => {
+      const told = (named.get(asItLooks(label))?.size ?? 0) > 1 && !generatedName(name);
+      return { name: key, displayName: told ? `${label} (${segment(name)})` : label };
+    }),
   );
 }
 

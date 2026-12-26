@@ -98,24 +98,6 @@ export function familyOf(type: BaseType): TypeFamily | "any" {
   return type === "unknown" ? "any" : typeFamily(type);
 }
 
-/** What a value of a type is, in words: "a number", "text"; undefined when it is not known. */
-export function kindOf(type: BaseType): string | undefined {
-  switch (familyOf(type)) {
-    case "number":
-      return "a number";
-    case "string":
-      return "text";
-    case "boolean":
-      return "a condition (true or false)";
-    case "temporal":
-      return "a date or time";
-    case "other":
-      return "a value that is not a number, text, or a time";
-    default:
-      return undefined;
-  }
-}
-
 /** Whether expressions can combine these types. Stored columns joined by equality use `keyMatch`. */
 export function compatible(a: BaseType, b: BaseType): boolean {
   const fa = familyOf(a);

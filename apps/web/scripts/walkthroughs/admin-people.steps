@@ -73,7 +73,16 @@
   |click=role=dialog[name="Different access for Finance"] >> role=button[name="Add"]
   |click=role=button[name="Limit the rows of Finance on Orders"]|expect=role=dialog[name="Limit rows"]
   |click=role=dialog >> role=combobox[name="Column"]|click=role=option[name="Channel"]
+# Its values come late, and are none: the keyboard waits for them, then is back on the condition.
+  |eval=(() => { const ask = window.fetch; const asked = new Promise((list) => { window.listValues = list; }); window.fetch = async (...request) => { const answer = await ask(...request); if (!/\/fields\/[^/]+\/values/.test(String(request[0]))) return answer; await asked; return Response.json({ values: [], truncated: false, timedOut: false, someFailed: false }); }; })()
+  |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is one of"]
+  |expect-focus=role=dialog >> css=[aria-busy=true]|eval=window.listValues()
+  |expect=role=dialog >> text=No values to choose from.|expect-focus=role=dialog >> role=combobox[name="Condition"]
   |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is the person's"]
+  |expect-focus=role=dialog >> role=combobox[name="Attribute"]
+# The condition it already has, chosen again, goes on to what takes its value too.
+  |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is the person's"]
+  |expect-focus=role=dialog >> role=combobox[name="Attribute"]
   |fill=role=dialog >> role=combobox[name="Attribute"]::country|shot=policy
   |click=role=dialog >> role=button[name="Limit rows"]|expect=text=only rows where|shot=policy-added
   |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]|expect=role=dialog|shot=review
@@ -90,7 +99,7 @@
   |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
   |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Orders"]
   |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
-  |expect=text=Different access to a table takes away SQL.|shot=sql-taken
+  |expect=text=Different access to a table takes away writing SQL.|shot=sql-taken
   |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
   |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Products"]
   |click=role=combobox[name="What Analysts may do there"]|click=role=option[name="can build questions"]

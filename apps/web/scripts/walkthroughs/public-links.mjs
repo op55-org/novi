@@ -508,12 +508,17 @@ async function walk(viewport) {
   assert.match(visibleContents, /Go · https:\/\/example.com/);
   assert.match(visibleContents, /Orders by month/);
   assert.match(visibleContents, /^Status · Category or text · Is$/m);
-  assert.match(
-    visibleContents,
-    /^Filters Orders · Status, Revenue · Status, Average order · Status, Orders by month · Status, Revenue by channel · Status$/m,
-  );
+  const listed = (part, name) =>
+    part.getByRole("list", { name, exact: true }).getByRole("listitem").allTextContents();
+  assert.deepEqual(await listed(contents, "Filters"), [
+    "Orders · Status",
+    "Revenue · Status",
+    "Average order · Status",
+    "Orders by month · Status",
+    "Revenue by channel · Status",
+  ]);
   assert.match(visibleContents, /^A visitor can clear it, which takes this condition away$/m);
-  assert.match(visibleContents, /Choices from orders\.status/);
+  assert.deepEqual(await listed(contents, "Choices from"), ["orders.status"]);
   assert.match(visibleContents, /select count\(\*\) as order_count from orders/);
   await contents.getByText("order_count", { exact: true }).waitFor();
   await shot(page, "takeover");
@@ -814,10 +819,7 @@ async function walk(viewport) {
   await button(page, "Make a link").click();
   const shelfReview = page.getByRole("dialog", { name: "Make public link" });
   await shelfReview.getByText("What this link shows").click();
-  assert.equal(
-    await shelfReview.getByText(/^Filters/).textContent(),
-    "Filters Stock · Status Card 1",
-  );
+  assert.deepEqual(await listed(shelfReview, "Filters"), ["Stock · Status Card 1"]);
   assert.deepEqual(await shelfReview.locator("details strong").allTextContents(), [
     "Stock Card 1",
     "Stock Card 2",

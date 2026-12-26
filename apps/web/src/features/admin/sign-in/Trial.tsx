@@ -2,8 +2,11 @@ import {
   EVERYONE_GROUP_ID,
   type GroupSummary,
   type Json,
+  MAX_TYPED_NAME,
+  MAX_TYPED_PASSWORD,
   type SignInFailure,
   type SignInProvider,
+  type SignInProviderKind,
   signInProviderRoutes,
   type TrialAnswer,
   type TrialDecision,
@@ -19,6 +22,7 @@ import {
   DialogFooter,
   Field,
   Notice,
+  PasswordField,
   Select,
   Table,
   type TableColumn,
@@ -29,22 +33,32 @@ import { failureWords, problemWords } from "../../auth/failures.ts";
 import type { TrialTools } from "./ProviderForm.tsx";
 
 /**
- * Trying a saved provider: the browser goes to the provider and back, and
- * the page shows who the provider said signed in, every claim it gave, and
- * what Novi would do with them. Nothing is changed and no session starts.
- * What comes back is shown once, to the administrator who tried, and kept
- * nowhere but this page: the provider's answer arrives in the address's
- * fragment, which is taken out of the address before it is sent to be
- * completed. From the claims shown, a claim can be mapped to a group or an
- * attribute, as a change to save.
+ * Trying a saved provider, as its shape has people sign in: the browser
+ * goes to the provider and back; or a name and password are typed here; or
+ * this request itself says who it is from. The page then shows who the
+ * provider said signed in, every claim it gave, and what Novi would do
+ * with them. Nothing is changed and no session starts. What comes back is
+ * shown once, to the administrator who tried, and kept nowhere but this
+ * page: the answer of a provider the browser went to arrives in the
+ * address's fragment, which is taken out of the address before it is sent
+ * to be completed. From the claims shown, a claim can be mapped to a group
+ * or an attribute, as a change to save.
+ *
+ * A trial is of the settings this page shows: it carries their revision,
+ * which the server refuses once they are not the saved ones. When the page
+ * reads newer ones, what an older trial found goes, with one still on its
+ * way and a password typed for it. A password is this form's until it is
+ * sent, and is typed again to be tried again.
  */
 export function Trial({
   provider,
+  kind,
   tools,
   failed,
   groups,
 }: {
   provider: SignInProvider;
+  kind: SignInProviderKind;
   tools: TrialTools;
   /** Why the trial the address names did not get as far as the provider's answer. */
   failed: SignInFailure | undefined;
@@ -53,8 +67,16 @@ export function Trial({
   const router = useRouter();
   const location = useLocation();
   const start = useSubmit();
+  const here = useSubmit();
+  const [typed, setTyped] = useState({ name: "", password: "" });
+  const [tried, setTried] = useState(false);
   const [going, setGoing] = useState(false);
-  const [answer, setAnswer] = useState<TrialAnswer | null>(null);
+  const { revision } = provider;
+  /** What the last trial found, and the revision it was of. */
+  const [found, setFound] = useState<{ revision: number; answer: TrialAnswer } | null>(null);
+  const answer = found?.revision === revision ? found.answer : null;
+  /** The revision the page came with, whose trial the address speaks of. */
+  const [cameWith] = useState(revision);
   const [completing, setCompleting] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const handled = useRef<string | null>(null);
@@ -87,7 +109,7 @@ export function Trial({
     }).then(
       (result) => {
         if (!drawn.current) return;
-        setAnswer(result);
+        setFound({ revision, answer: result });
         setCompleting(false);
       },
       (caught: unknown) => {
@@ -106,13 +128,55 @@ export function Trial({
     return () => window.removeEventListener("pageshow", onShow);
   }, []);
 
-  const tryIt = () => {
+  // Other settings than those tried: what was under way is not of them, and the password was not
+  // typed for where they send it.
+  const endStart = start.end;
+  const endHere = here.end;
+  const shown = useRef(revision);
+  useEffect(() => {
+    if (shown.current === revision) return;
+    shown.current = revision;
+    endStart();
+    endHere();
+    setError(null);
+    setTried(false);
+    setTyped((now) => ({ ...now, password: "" }));
+  }, [revision, endStart, endHere]);
+
+  const { prompt } = kind;
+  /** Takes what is typed; an answer to another name or password goes. */
+  const retype = (change: Partial<typeof typed>) => {
+    here.end();
+    setFound(null);
+    setTyped((now) => ({ ...now, ...change }));
+  };
+  /** Tries one that sends the browser nowhere: what it finds is the answer. */
+  const tryHere = () => {
+    setTried(true);
+    if (here.busy || (prompt && (typed.name.trim() === "" || typed.password === ""))) return;
+    setFound(null);
+    const body = prompt ? { revision, ...typed } : { revision };
+    void here.run(
+      (attempt) =>
+        call(
+          signInProviderRoutes.tryHere,
+          { params: { id: provider.id }, body },
+          { signal: attempt.signal },
+        ),
+      { done: (result) => setFound({ revision, answer: result }) },
+    );
+    setTyped((now) => ({ ...now, password: "" }));
+    setTried(false);
+  };
+
+  /** Tries one that sends the browser to the provider, which comes back with the answer. */
+  const goThere = () => {
     if (going || start.busy) return;
     void start.run(
       (attempt) =>
         call(
           signInProviderRoutes.startTrial,
-          { params: { id: provider.id } },
+          { params: { id: provider.id }, body: { revision } },
           { signal: attempt.signal },
         ),
       {
@@ -123,23 +187,62 @@ export function Trial({
     );
   };
 
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (cannot) return;
+    if (kind.shape === "redirect") goThere();
+    else tryHere();
+  };
+
+  const cannot = tools.dirty || !provider.typeAvailable || completing;
+  const startError = start.error ?? here.error;
   return (
     <section className="signin-trial" aria-label={t("Try it")}>
-      <div className="signin-trial__start">
-        <Button
-          onClick={tryIt}
-          loading={going || start.busy}
-          disabled={tools.dirty || !provider.typeAvailable || completing}
-        >
-          {t("Try it")}
-        </Button>
-        {tools.dirty ? (
-          <span className="signin-trial__why">{t("Save your changes to try them.")}</span>
+      <form className="signin-trial__form" onSubmit={submit} noValidate>
+        {prompt ? (
+          <div className="signin-trial__typed">
+            <Field
+              label={prompt.name}
+              error={
+                tried && typed.name.trim() === ""
+                  ? t("{label} is needed.", { label: prompt.name })
+                  : undefined
+              }
+            >
+              <TextField
+                value={typed.name}
+                onChange={(event) => retype({ name: event.target.value })}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={MAX_TYPED_NAME}
+              />
+            </Field>
+            <Field
+              label={t("Password")}
+              error={tried && typed.password === "" ? t("Enter a password.") : undefined}
+            >
+              <PasswordField
+                value={typed.password}
+                onChange={(event) => retype({ password: event.target.value })}
+                autoComplete="off"
+                maxLength={MAX_TYPED_PASSWORD}
+              />
+            </Field>
+          </div>
         ) : null}
-      </div>
-      {start.error ? (
+        <div className="signin-trial__start">
+          <Button type="submit" loading={going || start.busy || here.busy} disabled={cannot}>
+            {t("Try it")}
+          </Button>
+          {tools.dirty ? (
+            <span className="signin-trial__why">{t("Save your changes to try them.")}</span>
+          ) : null}
+        </div>
+      </form>
+      {startError ? (
         <Notice tone="danger" role="alert" title={t("Novi could not start a trial")}>
-          {start.error instanceof Error ? start.error.message : t("Try again.")}
+          {startError instanceof Error ? startError.message : t("Try again.")}
         </Notice>
       ) : null}
       {completing ? (
@@ -152,7 +255,11 @@ export function Trial({
           {error instanceof Error ? error.message : t("Try again.")}
         </Notice>
       ) : null}
-      {failed !== undefined && answer === null && !completing && fragment === null ? (
+      {failed !== undefined &&
+      revision === cameWith &&
+      answer === null &&
+      !completing &&
+      fragment === null ? (
         <Notice tone="danger" role="alert" title={t("The trial did not sign anyone in")}>
           {failureWords(failed, provider.name)}
         </Notice>
@@ -181,7 +288,7 @@ function TrialResult({
   if (answer.status === "failed") {
     return (
       <Notice tone="danger" role="alert" title={t("The trial did not sign anyone in")}>
-        {failureWords(answer.failure, provider.name)}
+        {answer.said ?? failureWords(answer.failure, provider.name)}
         {answer.problem ? ` ${problemWords(answer.problem)}` : null}
       </Notice>
     );

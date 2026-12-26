@@ -19,30 +19,37 @@
 // It exits with 1 when a walkthrough fails, after running the rest, and
 // prints where the failed one's log is. The servers it starts are stopped
 // when it ends, however it ends.
+//
+// A walkthrough that needs Novi started its own way (other settings, or
+// started again on the data it has) runs servers of its own beside the one
+// it is given, by apps/web/scripts/servers.mjs.
 
 import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  ADMIN,
+  running,
+  SERVER,
+  START_TIMEOUT_MS,
+  setUp,
+  startServer,
+  stopAll,
+} from "../apps/web/scripts/servers.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WEB = join(ROOT, "apps/web");
-const SERVER = join(ROOT, "apps/server");
-
-const ADMIN = { email: "ada@example.com", password: "walkthrough-admin", name: "Ada Admin" };
 
 /** How long one walkthrough or preparation may take, in milliseconds. */
 const STEP_TIMEOUT_MS = 10 * 60 * 1000;
-/** How long the server, or a program a walkthrough serves, may take to start, in milliseconds. */
-const START_TIMEOUT_MS = 60 * 1000;
 
 /**
  * The walkthroughs in the order they run on one installation. `needs` names
  * those whose work one builds on; `prepare` is run first, signed in as the
  * administrator, and the variables it prints are given to the steps;
  * `serve` is a program started before that and kept running until the
- * walkthrough ends (the sign-in walkthrough's test provider), given the
+ * walkthrough ends (the sign-in walkthroughs' test provider and directory), given the
  * server's address, whose printed variables are given to the preparation
  * and the steps once it prints `ready`, or which prints `skip` and why when what it
  * serves is not on this machine (a database server's binary), so the
@@ -230,6 +237,14 @@ const WALKTHROUGHS = [
     serve: { cwd: SERVER, script: "test/support/oidc-serve.ts" },
     prepare: { script: "sign-in-prepare.mjs" },
   },
+  {
+    name: "sign-in-directory",
+    script: "sign-in-directory.steps",
+    sizes: "laptop,phone",
+    viewportOnly: true,
+    serve: { cwd: SERVER, script: "test/support/ldap-serve.ts" },
+  },
+  { name: "sign-in-proxy", script: "sign-in-proxy.mjs" },
   ...["laptop", "phone"].map((size) => ({
     name: size === "laptop" ? "history" : "history-phone",
     script: "history.steps",
@@ -295,6 +310,13 @@ const WALKTHROUGHS = [
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
   },
+  {
+    name: "guide-pictures",
+    script: "guide-pictures.steps",
+    sizes: "guide",
+    viewportOnly: true,
+    prepare: { script: "guide-pictures-prepare.mjs" },
+  },
   // It adds sign-in providers too, which the sign-in walkthrough expects none of.
   ...["desktop", "phone"].map((size) => ({
     name: size === "desktop" ? "leaving" : "leaving-phone",
@@ -358,9 +380,6 @@ function chosen(only) {
   return WALKTHROUGHS.filter((each) => names.has(each.name));
 }
 
-/** Children this process started and has not seen end, to stop when it ends. */
-const running = new Set();
-
 /**
  * Runs a command to its end, writing what it prints to `log` when given
  * one. Resolves with its exit code (1 when it ran past `STEP_TIMEOUT_MS`
@@ -394,110 +413,6 @@ function run(command, args, { cwd, env, log }) {
       else finish();
     });
   });
-}
-
-/** A port nothing listens on at the moment of asking. */
-function freePort() {
-  return new Promise((done, fail) => {
-    const probe = createServer();
-    probe.on("error", fail);
-    probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address();
-      probe.close(() => done(port));
-    });
-  });
-}
-
-/**
- * Starts the server on an empty data directory. Resolves once it listens,
- * with its address, the token of its setup link, and a way to stop it.
- */
-async function startServer(dataDir, log) {
-  const port = Number(process.env.NOVI_WALKTHROUGH_PORT) || (await freePort());
-  const base = `http://localhost:${port}`;
-  const child = spawn(process.execPath, ["src/main.ts"], {
-    cwd: SERVER,
-    env: {
-      ...process.env,
-      NOVI_DATA_DIR: dataDir,
-      NOVI_PORT: String(port),
-      // The street map walkthrough's tile stand-in takes the first free port from 3186 to 3189.
-      NOVI_BASE_MAP_LOOPBACK_HTTP: [3186, 3187, 3188, 3189]
-        .flatMap((tiles) => [`127.0.0.1:${tiles}`, `localhost:${tiles}`])
-        .join(","),
-      NOVI_SITE_URL: base,
-      // The sign-in walkthrough's test provider listens on a loopback address over plain http.
-      NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
-      // So do the synced-source walkthroughs' stand-ins (Azure DevOps, DynamoDB), on ports from 3241 to 3249.
-      NOVI_SYNC_LOOPBACK_HTTP: Array.from(
-        { length: 9 },
-        (_, index) => `127.0.0.1:${3241 + index}`,
-      ).join(","),
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  running.add(child);
-  const file = createWriteStream(log);
-  child.stderr.pipe(file, { end: false });
-  const stopped = new Promise((done) => {
-    child.on("close", () => {
-      running.delete(child);
-      file.end(done);
-    });
-  });
-  const stop = () => {
-    child.kill();
-    return stopped;
-  };
-
-  let token = null;
-  let pending = "";
-  const listening = new Promise((done, fail) => {
-    const late = setTimeout(
-      () => fail(new Error(`The server did not start within a minute. Its log is ${log}.`)),
-      START_TIMEOUT_MS,
-    );
-    child.on("close", () => {
-      clearTimeout(late);
-      fail(new Error(`The server stopped while starting. Its log is ${log}.`));
-    });
-    child.stdout.on("data", (chunk) => {
-      file.write(chunk);
-      pending += chunk;
-      const lines = pending.split("\n");
-      pending = lines.pop() ?? "";
-      for (const line of lines) {
-        const entry = parsed(line);
-        if (typeof entry?.setupUrl === "string") {
-          token = new URL(entry.setupUrl).hash.replace(/^#token=/, "");
-        }
-        if (typeof entry?.msg === "string" && entry.msg.startsWith("Novi is listening")) {
-          clearTimeout(late);
-          done();
-        }
-      }
-    });
-  });
-  try {
-    await listening;
-  } catch (error) {
-    await stop();
-    throw error;
-  }
-  if (token === null) {
-    await stop();
-    throw new Error(`The server logged no setup link. Its log is ${log}.`);
-  }
-  return { base, token, stop };
-}
-
-function parsed(line) {
-  try {
-    const value = JSON.parse(line);
-    return value !== null && typeof value === "object" ? value : null;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -551,14 +466,29 @@ function startServing(serve, base, env, log) {
   });
 }
 
-/** Creates the administrator through the API, where no walkthrough does it through the page. */
-async function setUp(base, token) {
-  const response = await fetch(`${base}/api/v1/setup`, {
+/** Waits until the sample data's tables are read: a preparation saves questions on them at once. */
+async function sampleRead(base) {
+  const { email, password } = ADMIN;
+  const signedIn = await fetch(`${base}/api/v1/auth/sign-in`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: base, "X-Novi-Request": "1" },
-    body: JSON.stringify({ token, ...ADMIN }),
+    body: JSON.stringify({ email, password }),
   });
-  if (!response.ok) throw new Error(`Setting up failed: ${response.status}`);
+  if (!signedIn.ok) throw new Error(`Signing in failed: ${signedIn.status}`);
+  const cookies = signedIn.headers.getSetCookie().map((line) => line.split(";")[0]);
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const read = await fetch(`${base}/api/v1/datasources`, {
+      headers: { Cookie: cookies.join("; ") },
+    });
+    if (!read.ok) throw new Error(`Reading the data sources failed: ${read.status}`);
+    const { datasources } = await read.json();
+    const sample = datasources.find((source) => source.name === "Sample data");
+    if (sample === undefined) throw new Error("The new installation has no Sample data.");
+    if (sample.sync.lastSyncedAt) return;
+    if (Date.now() > deadline) throw new Error("Sample data was not read within a minute.");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 /** The variables a preparation printed as `export NAME=value` lines. */
@@ -590,7 +520,12 @@ async function installation(theme, walkthroughs, options) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const dataDir = join(out, "data");
-  const server = await startServer(dataDir, join(out, "server.log"));
+  const serverLog = join(out, "server.log");
+  const server = await startServer(dataDir, serverLog);
+  if (server.token === null) {
+    await server.stop();
+    throw new Error(`The server logged no setup link. Its log is ${serverLog}.`);
+  }
   const session = {
     NOVI_WALKTHROUGH_THEME: theme,
     NOVI_SCREENSHOT_EMAIL: ADMIN.email,
@@ -598,7 +533,10 @@ async function installation(theme, walkthroughs, options) {
   };
   const outcomes = [];
   try {
-    if (!walkthroughs.some((each) => each.setsUp)) await setUp(server.base, server.token);
+    if (!walkthroughs.some((each) => each.setsUp)) {
+      await setUp(server.base, server.token);
+      await sampleRead(server.base);
+    }
     const failed = new Set();
     for (const each of walkthroughs) {
       const log = join(out, `${each.name}.log`);
@@ -717,6 +655,7 @@ async function installation(theme, walkthroughs, options) {
           { cwd: WEB, env, log },
         );
         outcome(walked.code === 0);
+        if (each.setsUp && walked.code === 0) await sampleRead(server.base);
       } finally {
         await served?.stop();
       }
@@ -764,19 +703,6 @@ async function main() {
   for (const each of failed) console.log(`  ${each.name} (${each.theme}): ${each.log}`);
   process.exitCode = 1;
 }
-
-function stopAll() {
-  for (const child of running) child.kill();
-}
-
-process.on("SIGINT", () => {
-  stopAll();
-  process.exit(130);
-});
-process.on("SIGTERM", () => {
-  stopAll();
-  process.exit(143);
-});
 
 main().catch((error) => {
   stopAll();

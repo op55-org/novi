@@ -1,14 +1,17 @@
 # Extending Novi
 
-How to add to Novi through its public contracts. Each section is one kind
-of addition: the files to write, the contract of each part, and the tests
+How to add to Novi through its public contracts. Each section but the first
+and the last is one kind of addition: the files to write, the contract of each part, and the tests
 that prove it works.
 
+- [Changing a stored document](#changing-a-stored-document)
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
+- [Adding a synced source](#adding-a-synced-source)
 - [Adding a sign-in provider](#adding-a-sign-in-provider)
 - [Adding a channel](#adding-a-channel)
 - [Adding a tool for agents](#adding-a-tool-for-agents)
+- [Checking a web fake against the server](#checking-a-web-fake-against-the-server)
 
 ## Changing a stored document
 
@@ -23,7 +26,9 @@ a saved document and check that an older server refuses to write.
 A chart type is a **visualization**: a definition the picker reads at once,
 and an implementation loaded when the visualization is first used. The web
 app, the settings panel, the states, clicks, and exports know a
-visualization from the registry alone; nothing else names it.
+visualization from the registry alone; nothing else names it. Public pages
+and emailed reports draw the built-in ones only: each makes a registry of
+its own.
 
 ### The files to write
 
@@ -52,7 +57,9 @@ const registry = createVisualizationRegistry([...builtinVisualizations(), dotPlo
 ```
 
 The web app takes its registry from `VisualizationRegistryProvider` at its
-root (`apps/web/src/app/App.tsx`).
+root (`apps/web/src/app/create.tsx`). Beside it `SignedInProvider` says that
+whoever is looking is signed in: under a root that does not say so, a
+drawing that fails says nothing of what it threw.
 
 ### The definition
 
@@ -92,7 +99,7 @@ export const dotPlot: VisualizationDefinition = {
 | `icon` | Shapes on a 24 by 24 grid, stroked as Lucide's icons are: `["path", { d }]`, `["circle", { cx, cy, r }]`, `rect`, `line`, `polyline`, `polygon`, `ellipse`; `fill: "currentColor"` for a solid dot. Any Lucide icon is its `node` without the keys (keep Lucide's license notice: `visualizations/ICONS-LICENSE.txt`). The web app draws only shapes and their geometry. |
 | `group` | A built-in group (`GROUPS.tables`, `numbers`, `timeAndComparison`, `partOfWhole`, `distributionAndRelation`, `flowAndOther`), or one of its own, `{ id, label }`, which the picker shows after the built-in groups. |
 | `skeleton` | The loading skeleton's shape: `"bars"` (the default), `"rows"`, `"number"`, `"round"`, or `"block"`. |
-| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`; `isAdditiveMeasure` and `NEEDS_ADDITIVE` where it adds values up; `axisGrouping` and `covering` for a chart along an axis. It fits only what `build` draws: the [suite](#tests) draws every result each visualization says it fits. |
+| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`; `isAdditiveMeasure` and `NEEDS_ADDITIVE` where it adds values up; `axisGrouping` and `covering` for a chart along an axis. It fits only what `build` draws: the [suite](#tests) draws every result each visualization says it fits. One that throws is offered as not fitting, and where a question chose it, fails as one that throws while it draws. |
 | `load()` | A dynamic `import()` of the implementation, so its code (and Herceg's parts it uses) loads when the visualization is first drawn. |
 | `example()` | A result it draws, a name for it, and settings a person set, loaded only when asked for. The developer gallery and the web app's tests draw every registered visualization on its own example, so adding one changes no shared sample. `shopExample` makes one from the sample shop's results (`@novi/viz/fixtures`). |
 
@@ -203,7 +210,7 @@ const panel: SettingsPanel = {
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
 | `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `minValues` (a grouping of at least that many values), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
-| `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. |
+| `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. `resolve` reads it with `reader.member` (below). |
 | `color` | A hex color, or nothing for the palette's. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
@@ -246,15 +253,60 @@ offers to choose again. Where it was one of a list that keeps the rest
 (`columnList` with a minimum of 0), it is `dropped`. `readCommon` reads the
 title, description, and per-column settings every visualization has.
 
+**A choice among the columns another picker holds** is a `member`
+control and one call in `resolve`. A goal, for one of a chart's measures:
+
+<!-- held by packages/viz/src/settings.ts -->
+```ts
+{
+  kind: "member" as const,
+  key: "goalFor",
+  label: "Goal for",
+  of: measures,
+  visibleWhen: { key: "goal", set: true as const },
+},
+```
+
+<!-- held by packages/viz/src/settings.ts -->
+```ts
+const goalFor = reader.member("goalFor", measures);
+const goalMoved = reader.moved("goalFor", measures, title);
+```
+
+| Argument | Is |
+| --- | --- |
+| `key` | The control's key. |
+| `names` | The columns the picker resolved to, in its order (its `of` in the control is that picker's key). |
+| `title` | What the chart calls a column of the result, so a notice and the chart use one name. |
+
+`member` returns the stored column while the picker holds it, else the
+first, or null where the picker holds none. What is stored stays stored,
+so the choice holds again once the picker holds its column. `moved`
+returns the names of both where another column is read in the stored one's
+place, else null. Say it from `build`, where the drawing does read the
+other: a chart's `settingIssues` are said beside the drawing, in its
+description, and in the settings panel ("The goal was set for {column}; it
+is drawn for {instead}."), and a goal that is not drawn has none. Name
+measures to people with `measureNames`, which tells those of one name
+apart in the chart's order; `moved` numbers what the picker holds first,
+as the chart does, and then the result's others.
+
 **`build(input)`** returns a drawing from the result, its Herceg table
 (`input.table`, made once per run), the field rules (`input.fields`, for
 formats), the statistics, the resolved settings, and the context (size,
 locale, `mode` interactive or static, `theme`, `translate`). It throws a
 `NoviError` `"unsupported"` only where this result cannot be drawn this
-way; the app shows that as the visualization not fitting. Every Herceg
+way; the app shows that as the visualization not fitting, with its message
+for people signed in. A visitor of a published page reads only that it
+does not fit: nothing a definition throws is shown to one, nor the reason
+`suitability` gives. Every Herceg
 mark of a chart has an `id`: one drawn of the result's rows is in `marks`
 with its table; any other (a goal line, values written on marks, a
 donut's total) is named in `annotations`, since it stands for no row.
+One that says something of the whole chart (a goal) also gives its words
+in `lines`, and is left out of both where the chart cannot show it: the
+description, the keyboard's reading, a picture, and a report say what
+`lines` holds and nothing else.
 
 **`variations(columns, stats)`** (optional) lists settings worth drawing
 a result with besides the panel's choices and toggles, which the
@@ -299,6 +351,10 @@ the input:
   between two periods, a value against a goal.
 - No mark covers another: rows that would share a place are refused
   with the reason `covering` gives, or stacked where they add up.
+- A column, a series, or an axis can have any name, one every object
+  answers to (`constructor`, `__proto__`) included. Make a record of what
+  each is given with `recordByName()`, and read one from elsewhere with
+  `ownValue(record, name)`.
 - Words the drawing writes itself go through `wordsOf(input.context)`,
   keyed by their English text; one that counts takes `count` and needs
   its English plural forms in the app's catalog (`VIZ_MESSAGES` are the
@@ -366,6 +422,7 @@ const rankedRenderer: ElementRenderer<RankedSettings> = {
 | `mount(element, input)` | Draw into `element`: empty, positioned, the size of the drawing. Return the view. |
 | `view.update(input)` | Draw again: the settings, result, size, or colors changed. The page keeps the view while the renderer object is the same, so return the same renderer from every `build`. |
 | `view.destroy()` | Take out what was drawn, with listeners and timers. |
+| What either throws | Takes the drawing's place, with its message for people signed in and none of it for a visitor of a published page. |
 | `toSVG(input)` | Optional: a standalone SVG document for pictures and exports, with text written through `escapeText` and nothing that runs or loads (a picture holding a script, an event attribute, HTML, or a link elsewhere is refused). Without it, `drawsAsPicture` is false: the page offers no picture of it, and exports say it is drawn in a page only. |
 | `input` | `result`, the resolved `settings`, `width` and `height`, `colors` (text, muted, faint, line, background, accent, the series palette, and the font: the page's variables, which follow light and dark mode), `timeZone`, `locale`, and `onClick` where the page takes clicks. |
 
@@ -619,7 +676,7 @@ For all that, a definition declares:
 
 | Declare | So the suite can |
 | --- | --- |
-| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations` | Read what each mark draws, and of which rows; any other mark fails |
+| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations`, and the words of those across the chart in `lines` | Read what each mark draws, and of which rows; any other mark fails, and any words on the chart that are not a value, a name, or a line's |
 | Rows left out, in `issues` (`IssueList`) | Count them, and find them in the description, the export, and the picture |
 | `truncated` from the result | See a result cut short said |
 | Column pickers in `panel`, with what each `owns` | Move each, save each chosen column with a title and each series with a name, then take the column away |
@@ -1097,7 +1154,7 @@ where a wrong value does harm; settings most people never change are
 
 A connection form can offer names as soon as the person has filled in
 enough to ask the service. The same control works on a synced kind or a
-redirect sign-in provider.
+sign-in provider.
 
 <!-- held by apps/server/test/form-choices.test.ts -->
 ```ts
@@ -1306,7 +1363,7 @@ covers. What most often needs care:
   it from each data source's languages in `GET /api/v1/datasources`
   (`SourceLanguage.syntax`). No reader names an engine.
 - **Errors** (`mapError`): codes for timeouts, cancellation, missing
-  objects, and refused access. The server does not call it yet: what
+  objects, and refused access. The server does not call it: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
 - **No infinity inside a statement** (`finite`, `overflow`, `divide`):
@@ -1403,7 +1460,7 @@ on every engine, or its default is never wrong, only slower:
 | `bindList` | Each choice bound as its own value | Never wrong: more parameters |
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
-| `keyAbsent` | The first groups by a time read every row | Never wrong: slower on a large table. Where given, it must be true exactly where the time reads as missing and false elsewhere: `postgres.test.ts` shows how to hold it to every limit. An engine that keeps the rows of a common table expression read twice needs `nativeColumns.again` beside it |
+| `keyAbsent` | The first groups by a time, and the first rows of a step after such a summary, read every row | Never wrong: slower on a large table. Where given, it must be true exactly where the time reads as missing and false elsewhere: `postgres.test.ts` shows how to hold it to every limit. An engine that keeps the rows of a common table expression read twice needs `nativeColumns.again` beside it |
 | A driver's `readingRevision` | 1 | Never wrong until a release changes what a value reads as, which must raise it |
 
 ### Stored column comparisons
@@ -1625,7 +1682,7 @@ Things to settle for a language, as InfluxQL did:
 | What only reads | Statements the driver lets through (`SELECT`, `SHOW`), with the server the second lock |
 | Built on | Never: only SQL is embedded in SQL |
 
-**What the contract cannot say yet (planned).** Two kinds of language
+**What the contract cannot say.** Two kinds of language
 need the contract extended, not only a new page:
 
 - A language whose request has parts outside its text, as PromQL's range
@@ -1906,7 +1963,10 @@ there, as the charts' example is:
   (`packages/connectors/src/index.ts`), one of its dialect
   (`packages/sql/src/dialects/index.ts`), one entry in `builtinEngines()`,
   one line registering each of its two test descriptors, and the fixtures
-  `pnpm fixtures` writes. Nothing else names it.
+  `pnpm fixtures` writes.
+- An engine tested on a server of its own: the script that starts it, named
+  in the `vitest.config.ts` of `packages/connectors`, `packages/sql`, and
+  `apps/server`, and its walkthrough's entry in `scripts/walkthroughs.mjs`.
 - The sample data source is a SQLite file, and its module names SQLite
   (`apps/server/src/datasources/sample.ts`): the sample is that module's
   own, not something an engine provides.
@@ -2154,52 +2214,97 @@ against the real service.
 
 ## Adding a sign-in provider
 
-A kind of sign-in provider that sends the browser away and back (SAML,
-another protocol) is a **redirect provider**: a settings form and four
-operations. The routes, the transactions, who gets in, groups and
-attributes, trials, requiring single sign-on, and every screen are shared
-and know a kind from the registry alone; nothing outside the kind's own
-folder names it. Read [Sign-in](architecture.md#sign-in) first.
+A kind of sign-in provider is a settings form, the rules of its settings,
+and what its shape asks for:
+
+| Shape | For | Its own operations |
+| --- | --- | --- |
+| `RedirectProvider` | One that sends the browser away and back (OpenID Connect, SAML) | `begin`, `complete` |
+| `CredentialsProvider` | A name and a password typed on Novi's page and checked elsewhere (LDAP) | `authenticate` |
+| `PerRequestProvider` | One that every request says by itself who it is from (a trusted proxy's header) | `read` |
+
+The routes, the transactions, the limits, sessions, who gets in, groups
+and attributes, trials, requiring single sign-on, and every screen are
+shared and know a kind from the registry alone; nothing outside the kind's
+own folder names it. Read [Sign-in](architecture.md#sign-in) first.
 
 ### The files to write
 
 | File | Holds |
 | --- | --- |
-| `apps/server/src/identity/<kind>/provider.ts` | The `RedirectProvider`: `type`, `displayName`, `form`, and its four operations. |
+| `apps/server/src/identity/<kind>/provider.ts` | The provider, of one of the three shapes. |
 | `apps/server/src/identity/<kind>/...` | Whatever the protocol needs: parsing, signatures, classifying failures. |
 | `apps/server/test/<kind>-*.test.ts` | Its tests, against a provider of its own in `test/support/` (see [Tests](#tests-1)). |
 | `apps/server/src/identity/builtin.ts` | One entry in `builtinSignInProviders()`. |
 
 Then `pnpm fixtures` writes its form into the web app's test fixture
 (`apps/web/test/admin/sign-in-kinds.json`), and the admin screens offer it.
+The sign-in page draws a redirect or a per-request kind as "Continue with",
+and a credentials one as a name and a password.
 
 ### The contract
 
-`RedirectProvider` (`identity/providers.ts`):
+Every kind (`ProviderKind` in `identity/providers.ts`):
 
 | Member | Does |
 | --- | --- |
-| `type` | The kind's id, stored on each provider an administrator adds; also the first callback address's name (`/auth/<type>/callback`). Lowercase letters, digits, and `-`. |
+| `shape` | `redirect`, `credentials`, or `per-request`. |
+| `type` | The kind's id, stored on each provider an administrator adds; also the first one's name in addresses (`/auth/<type>/callback`). Lowercase letters, digits, and `-`. |
 | `displayName` | The kind's name on the admin screens. |
 | `form` | A `FormSpec` (`core`'s `form.ts`), drawn by the admin screen as a data source's form is. Secrets are `secret` controls: sealed, never sent back, kept when left out. Rarely changed settings are `advanced`. |
 | `identifies` | The keys of `form` whose values say whose subjects the provider's identities are (OpenID Connect: `issuer` and `clientId`; SAML would name its entity ID). While anyone has an identity at a provider, a change to any of them is refused: another issuer's subject of the same text is another person. |
-| `normalize(services, value, secrets)` | The value as it is kept, checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter. |
-| `check(services, settings)` | Reads what the provider publishes about itself; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys. |
+| `resetOn` | Optional: the keys of `form` that decide where its secrets are sent, and how safely. A change to any of them asks for the stored secrets again. |
+| `cannotUse(services, settings)` | Optional: why this server cannot use a provider with these settings, in words that say what to do. Asked as one is turned on, at every sign-in and every request a per-request kind reads, and by every count of who can sign in, so it reads the settings and the configuration and nothing slower. |
+| `normalize(services, value, secrets)` | The value as it is kept, checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter. It deletes from `secrets` one its settings have no use for. |
+| `check(services, settings, secrets)` | Asks the provider about itself, with the secrets typed or stored; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys. |
+
+A `RedirectProvider`:
+
+| Member | Does |
+| --- | --- |
 | `begin(services, provider, attempt)` | Where to send the browser, given the attempt's `state`, `nonce`, PKCE `verifier`, and `redirectUri`. The server keeps all of them in the attempt's transaction. |
 | `complete(services, provider, attempt)` | Checks what came back to the callback (`attempt.callbackUrl`) against the attempt, and returns an `ExternalIdentity`: the subject, the address and whether the provider says it is verified, a name, and every claim. Throws `SignInError` with a failure kind and, for trials, a problem. |
 
+A `CredentialsProvider`:
+
+| Member | Does |
+| --- | --- |
+| `nameLabel` | What the sign-in page calls the name people type. |
+| `refusalTakesMs` | Refusals are answered after a whole number of these, so that one with less to do is not answered sooner. Longer than a refusal usually takes. |
+| `authenticate(services, provider, { name, password }, guess)` | Whose they are, as an `ExternalIdentity`. Before it sends a password on, it asks `guess.at(person, most)`, with the provider's own id for the person: null when it may not, or the guess, now counted, on which it calls `answered("right" \| "wrong" \| "not-judged")` before it asks the provider anything else. `wrong` is for an answer that says so of the password; a refusal for anything else (a locked account, a rule, a failure) is `not-judged` and counts nothing. Nobody, more than one, a password not to be tried, and a wrong one all throw `refused`, having asked the provider for as much. |
+
+An empty password, and one that could be taken for empty, never reaches
+`authenticate` (`core`'s `canSendPassword`); the limits by name and address
+are counted before it. A kind with an account of its own at the provider
+holds that account's password to the same function, as it is saved
+(`normalize`) and before it connects.
+
+A `PerRequestProvider`:
+
+| Member | Does |
+| --- | --- |
+| `read(settings, arrival)` | Who the request says it is from; null when it says nothing the kind may believe; throws `SignInError` when it says it in a way that cannot be believed. Runs at every request of a session begun through it, so it reads the request and nothing else. `arrival.fromSignInProxy` says whether the connection came from an address in `NOVI_SIGN_IN_PROXIES`, and `arrival.header(name)` gives a header once for each time it was sent. |
+
 What every kind must hold to:
 
-- **Every request through `createOutbound`** (`identity/outbound.ts`), so
-  it meets the operator's host rules, goes to the address they checked,
-  has a time and a size limit, and follows no redirect.
-- **Nothing the provider sent leaves `complete`** except the identity:
-  not in an error's message, a log line, or storage. Failures are
-  `SignInError`s named by `SIGN_IN_FAILURES` and `TRIAL_PROBLEMS`; add to
-  those lists (in `core`) only for a failure no existing name covers.
+- **Every connection to a checked address**: a request through
+  `createOutbound` (`identity/outbound.ts`), another protocol's client on
+  a socket from `outboundSocket` (`packages/connectors`). Both meet the
+  operator's host rules and go to the address they checked. Every exchange
+  has a time and a size limit, and no redirect or referral is followed. A
+  client library must be unable to open a connection of its own.
+- **Nothing the provider sent leaves it** except the identity: not in an
+  error's message, a log line, or storage. Failures are `SignInError`s
+  named by `SIGN_IN_FAILURES` and `TRIAL_PROBLEMS`; add to those lists (in
+  `core`) only for a failure no existing name covers. What was wrong in
+  words of the kind's own goes in the error's `said`, which an
+  administrator's trial shows and the sign-in page never does.
+- **What a person types is a value, never part of a query's text** or of
+  a name; a password is held for the request alone.
 - **The subject is stable and the provider's own**: the same person
-  always has the same one, and it is never an address. Whatever settings
-  it depends on are in `identifies`.
+  always has the same one, and no one else is ever given it. It is an id,
+  not a user name or an address, wherever the provider has one (a header
+  often has not). Whatever settings it depends on are in `identifies`.
 - **An address is what the provider says, and whether it is verified is
   what it says too**: `email` held to `core`'s `emailSchema` (null when it
   refuses it), `emailVerified` true or false only when the provider says
@@ -2210,25 +2315,23 @@ What every kind must hold to:
 - **A provider whose answer is not proved is refused**: signatures checked
   against keys the provider publishes, the answer bound to the attempt
   (its state or relay state, its nonce or request id), its audience this
-  client, its time window held.
+  client, its time window held. What a request says of itself is believed
+  by where it came from alone.
 - **Settings are checked where they are entered** (`normalize`) and again
-  where they are used; an address is `https` unless it is a loopback
+  where they are used; a web address is `https` unless it is a loopback
   address the operator allows over `http`.
-
-A kind that signs in from a form (LDAP) is a `CredentialsProvider`, and
-one that reads each request (a trusted proxy header) a
-`PerRequestProvider`; their routes are planned.
 
 ### Tests
 
 - A provider of the protocol's own in `test/support/`, as strict as a real
   one, that can be made to misbehave in each way the kind must refuse (see
-  `test/support/oidc-provider.ts`).
+  `test/support/oidc-provider.ts` and `test/support/ldap-directory.ts`).
 - The shared suites run a kind through the routes: `sso-flow.test.ts`
   (each attack and failure refused, with the right words, leaving nothing
   behind), `sso-admission.test.ts` (who gets in), and `sso-admin.test.ts`
   (checks, trials, requiring, access, and what reaches logs). Copy what
-  they do for the new kind with its own provider.
+  they do for the new kind with its own provider. For the other shapes,
+  start from `ldap-security.test.ts` and `proxy-sign-in.test.ts`.
 - Nothing it is sent appears in logs, audit events, or answers: the leak
   test in `sso-admin.test.ts` shows how to look.
 
@@ -2243,10 +2346,10 @@ one that reads each request (a trusted proxy header) a
 ## Adding a channel
 
 Write a module under `apps/server/src/channels/` implementing `Channel`
-from `registry.ts`. Add one entry to `builtinChannels`. A build or test can
-also pass a registry to `createApp`. Use a stable id and a name people
-will recognize. Shared forms, settings, subscriptions and workers read
-the registry.
+from `registry.ts`. Add one entry to `builtinChannels`. A test can also pass
+a registry to `createApp`; a build of its own cannot, since `startNovi`
+takes engines alone. Use a stable id and a name people will recognize.
+Shared forms, settings, subscriptions and workers read the registry.
 
 - Declare a core `FormSpec`. Use secret controls for credentials. Include
   every field capable of changing the destination or account in
@@ -2313,8 +2416,9 @@ names it. Read [Agents](architecture.md#agents) first.
 | `apps/server/src/agents/builtin.ts` | One entry in `builtinTools()`. |
 | `apps/server/test/agents-*.test.ts` | Its rows in the access table, and its own tests. |
 
-A build of its own registers on the registry it passes to `createApp`
-(`tools`) instead; `agents-tools.test.ts` does so with `who_am_i`:
+A test registers on the registry it passes to `createApp` (`tools`)
+instead, as `agents-tools.test.ts` does with `who_am_i`. A build of its own
+cannot, since `startNovi` takes engines alone.
 
 ```ts
 const whoAmI = defineTool({

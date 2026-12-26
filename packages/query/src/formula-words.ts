@@ -2,15 +2,17 @@ import type { Diagnostic } from "./diagnostics.ts";
 import type { FunctionDef, FunctionRegistry, ParamType } from "./functions/registry.ts";
 import { arity, paramAt } from "./functions/registry.ts";
 import type { ResolvedExpr } from "./resolved.ts";
-import { familyOf, kindOf } from "./types.ts";
+import { kindOf } from "./type-words.ts";
+import { familyOf } from "./types.ts";
 
 /**
  * The query library's diagnostics of a formula, said to the person writing
  * it: what is wrong, by what they wrote, and what to write instead. The
  * resolver names parts as the question's sentence does ("Subtract needs a
- * number."); a formula's reader says it in the formula's own terms ("- needs
- * a number on each side, and "x" is text: write a number, such as 10, or a
- * column of numbers."). The page shows these as they are.
+ * number, and Status is text."); a formula's reader says it in the formula's
+ * own terms ("- needs a number on each side, and "x" is text: write a
+ * number, such as 10, or a column of numbers."). The page shows these as
+ * they are.
  */
 
 /**

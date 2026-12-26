@@ -69,6 +69,7 @@ export function toRelationInfo(
       .sort((a, b) => a.position - b.position)
       .map((field) => ({
         name: field.name,
+        ...(field.storedAs === undefined ? {} : { storedAs: field.storedAs }),
         displayName: field.displayName,
         baseType: field.baseType,
         databaseType: field.databaseType,

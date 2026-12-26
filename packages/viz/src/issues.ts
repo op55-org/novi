@@ -3,6 +3,7 @@ import type { FieldRule } from "herceg/fields";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { BuildInput, DrawingIssue, DrawingIssueReason } from "./contracts.ts";
 import { labelOf } from "./fields.ts";
+import { recordByName } from "./records.ts";
 import type { HercegTable } from "./table.ts";
 import { type Translate, wordsOf } from "./words.ts";
 
@@ -75,6 +76,7 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   unnamed:
     "{count} series are drawn with no legend, for want of room to name them; point at one to see its name.",
   unbalanced: "{step} is drawn at its own amount, {amount}; the steps before it add up to {total}.",
+  "goal-outside": "{goal} ({value}) is outside what the chart shows.",
 };
 
 /** A dial's ends are its own, not an axis': what its rows past them are said in. */
@@ -83,9 +85,10 @@ export const PAST_DIAL = "{count} rows go past the ends set for the dial and are
 /**
  * Reasons whose rows are drawn, only not as they are: cut off at a set
  * end, gathered with others into one part, of series a legend does
- * not name, a balance the steps before it do not add up to, or of a
+ * not name, a balance the steps before it do not add up to, of a
  * column whose values the data source rounded or that arrived missing
- * for being infinite, not a number, or not readable as the column's type.
+ * for being infinite, not a number, or not readable as the column's type,
+ * or without a goal their axis cannot show.
  */
 export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
   "cut-off",
@@ -98,6 +101,7 @@ export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
   "not-finite",
   "size-key",
   "unbalanced",
+  "goal-outside",
 ]);
 
 /** What else an issue's words say, besides its rows and column. */
@@ -108,7 +112,7 @@ export interface IssueDetail {
   ends?: "axis" | "dial";
   /** What is counted, where it is not rows: a pie's slices gathered (`gathered`), series unnamed (`unnamed`). */
   count?: number;
-  /** Values the words name, written as their columns write them: a balance and the sum before it (`unbalanced`). */
+  /** Values the words name, written as their columns write them: a balance and the sum before it (`unbalanced`), a goal (`goal-outside`). */
   words?: Readonly<Record<string, string>>;
 }
 
@@ -281,7 +285,7 @@ export function columnsOf(
   rows: readonly number[],
   fields: readonly string[],
 ): Record<string, ColumnInput> {
-  const columns: Record<string, ColumnInput> = {};
+  const columns = recordByName<ColumnInput>();
   for (const name of new Set(fields)) {
     const kind = source.kind(name);
     if (kind === "category") {

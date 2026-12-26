@@ -49,7 +49,7 @@
   shot=source-07-opened
 
 # A sign-in provider, told the same way.
-/admin/sign-in/new
+/admin/sign-in/new?type=oidc
   fill=role=textbox[name=/^Name/]::Acme ${NOVI_WALKTHROUGH_SIZE}
   fill=role=textbox[name=/^Issuer/]::http://127.0.0.1:9
   fill=role=textbox[name=/^Client ID/]::novi
@@ -71,7 +71,7 @@
 
 # One that is refused: another administrator takes the address this form
 # offers while it is filled in. Why is said where the person went.
-/admin/sign-in/new
+/admin/sign-in/new?type=oidc
   fill=role=textbox[name=/^Name/]::Second ${NOVI_WALKTHROUGH_SIZE}
   fill=role=textbox[name=/^Issuer/]::http://127.0.0.1:9
   fill=role=textbox[name=/^Client ID/]::novi

@@ -291,6 +291,7 @@ function applyColumns(
       foreignKey: reference !== undefined,
     });
     const found = {
+      ...(prior && prior.name !== column.name ? { storedAs: column.name } : {}),
       ...(column.exactGrouping ? { exactGrouping: column.exactGrouping } : {}),
       description: column.description,
       temporalStorage: column.temporalStorage,
@@ -342,6 +343,7 @@ function applyColumns(
     ]);
     if (
       prior.found.exactGrouping !== found.exactGrouping ||
+      prior.found.storedAs !== found.storedAs ||
       differs.some(([key]) => shape.has(key))
     )
       changed = true;

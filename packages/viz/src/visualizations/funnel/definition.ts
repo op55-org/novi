@@ -8,6 +8,7 @@ import {
 import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import {
+  atMostCounted,
   fit,
   misfit,
   NEEDS_NUMBER,
@@ -30,7 +31,8 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const steps = shape.names[0];
   if (!steps) return misfit("Needs a grouping of steps, such as the stages of a checkout.");
   if (shape.dimensions.length > 1) return misfit("Needs one grouping: a step per value.");
-  if (!isAdditive(measure) && !onePerPlace(stats, steps)) return misfit(ONE_ROW_PER_STEP);
+  if (!isAdditive(measure) && !onePerPlace(stats, steps))
+    return misfit(stats.uniqueGroups ? atMostCounted("steps") : ONE_ROW_PER_STEP);
   if (!zeroOrMore(stats, measure)) return misfit("Needs numbers that are zero or more.");
   return fit(shape.rows <= 8 ? 0.35 : 0.1);
 }

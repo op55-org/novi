@@ -210,7 +210,7 @@ describe("what the publication comparison covers", () => {
       publicationSchema.parse(after);
       expect(after.contentHash, label).not.toBe(before.contentHash);
       expect(
-        changes.some((word) => !word.endsWith("Changed the query")) ||
+        changes.some((word) => typeof word !== "string" || !word.endsWith("Changed the query")) ||
           queries.some((q) => (q.before !== null || key === "id") && q.before !== q.after),
         label,
       ).toBe(true);
@@ -262,6 +262,29 @@ describe("what the publication comparison covers", () => {
     expect(review.contents.questions.find((q) => q.native)).toMatchObject({
       text: expect.stringContaining(sql.text),
       outputs: ["region", "n"],
+    });
+  });
+
+  it("gives each column that is added, removed or repeated as an entry of its own", () => {
+    const [question] = before.questions;
+    if (!question) throw new Error("Missing question");
+    const changed = (outputs: string[]) => {
+      const after = structuredClone(before);
+      if (after.version === 2) after.outputs[question.id] = outputs;
+      return reviewQueries(before, read(after)).changes;
+    };
+    // One column's name can read as the two that go.
+    expect(changed(["region, n"])).toEqual([
+      { text: "Shows a column added to Orders", names: ["region, n"] },
+      { text: "Stops showing columns of Orders", names: ["region", "n"] },
+    ]);
+    expect(changed(["n", "region", "region, n", "region, n"])).toEqual([
+      { text: "“Orders” cannot answer because its SQL repeats", names: ["region, n"] },
+      { text: "Shows a column added to Orders", names: ["region, n"] },
+    ]);
+    expect(reviewQueries(undefined, before).changes).toContainEqual({
+      text: "Shows Orders",
+      names: ["region", "n"],
     });
   });
 
@@ -319,9 +342,15 @@ describe("what tells a card of a review apart", () => {
   const printed = (cards: Card[]) =>
     named(cards).map((name, i) =>
       ["", ...(cards[i]?.lands ?? [])].map((land) =>
-        JSON.stringify([[name?.text, land].filter(Boolean).join(" · "), name?.place]),
+        JSON.stringify([seen([name?.text, land].filter(Boolean).join(" · ")), name?.place]),
       ),
     );
+  /** Words as a reader sees them: a joiner is not there, and a non-breaking blank is a blank. */
+  const seen = (words: string) =>
+    words
+      .replace(/\u200c|\u200d|\ufe0f|\u00ad/g, "")
+      .replace(/\u00a0/g, " ")
+      .trim();
 
   // Each title spells what the review would print, or once printed, for another card.
   it.each([
@@ -337,6 +366,12 @@ describe("what tells a card of a review apart", () => {
     "Card 1",
     "1",
     "Stock\u00a0(card 1)",
+    "Stock\u200d",
+    "\u200cStock",
+    "Stock\ufe0f",
+    "Sto\u00adck",
+    "Stock\u200d · origin",
+    "Stock\u00a0· origin",
   ])("never lets the title %j print as another card", (title) => {
     const lands = ["origin", "Step 1 · origin", "· origin", "Card 1"];
     for (const cards of [
@@ -381,6 +416,11 @@ describe("what tells a card of a review apart", () => {
     expect(named([{ title: "Stock A" }, { title: "Stock\u00a0A" }])).toEqual([
       { text: "Stock A", place: 1 },
       { text: "Stock\u00a0A", place: 2 },
+    ]);
+    expect(named([{ title: "Stock" }, { title: "Stock\u200d" }, { title: "Sales" }])).toEqual([
+      { text: "Stock", place: 1 },
+      { text: "Stock\u200d", place: 2 },
+      { text: "Sales" },
     ]);
     // A card without a title has nothing else to be known by.
     expect(named([{ title: "" }, { title: "Sales" }])).toEqual([

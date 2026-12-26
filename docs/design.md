@@ -369,17 +369,17 @@ A question is shown, and edited, as a sentence of parts:
   page: who can open it, in one sentence, which also says who of them can
   see its data where some cannot ("Everyone can open this question, but
   only Analysts and Sales can see its data"); its link to copy; and, where
-  only its owner can open it, a move to a collection others can open,
-  chosen there. The questions on it that its new readers could not open
-  are listed and move with it, in the same act: the person's own checked,
-  someone else's unchecked, saying when that person would no longer be
-  able to open it. What the server would refuse is said under the place
-  chosen, and Move waits. While a shared dashboard holds questions its
-  readers cannot open, its editors see it said once, above the cards,
-  with Share. Where the person may add to no shared collection, Share
-  says to ask an administrator. Move, for one thing, says the same of the
-  place chosen: who could see its data there, whose items it would leave,
-  and a refusal.
+  only its owner and administrators can open it, a move to a collection
+  others can open, chosen there. The questions on it that its new readers
+  could not open are listed and move with it, in the same act: the
+  person's own checked, someone else's unchecked, saying when that person
+  would no longer be able to open it. What the server would refuse is
+  said under the place chosen, and Move waits. While a shared dashboard
+  holds questions its readers cannot open, its editors see it said once,
+  above the cards, with Share. Where the person may add to no shared
+  collection, Share says to ask an administrator. Move, for one thing,
+  says the same of the place chosen: who could see its data there, whose
+  items it would leave, and a refusal.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or split by another field.
@@ -401,8 +401,10 @@ chooses light or dark. On a phone the filters open in a sheet, with cards
 in reading order. The grid is as wide as the page and never wider, here
 and wherever else it is put, whatever its cards hold. There is no
 navigation, sign-in prompt, branding, card menu, download, picture command
-or drill. A card that cannot answer says so in one line and offers Retry. A chart failure keeps technical details off the public page. A changed page reloads once and offers
-Reload if it cannot catch up. A closed link replaces everything with
+or drill. A card that cannot answer says so in one line and offers Retry.
+A chart that cannot be drawn says so and what to try, whatever made it
+fail, and nothing of what was thrown. A changed page reloads once and
+offers Reload if it cannot catch up. A closed link replaces everything with
 “This link does not work. Ask whoever sent it for a new one.”
 
 In Share, distinguish access in Novi from an address anyone can use.
@@ -425,7 +427,7 @@ the label, preserving blanks, with publisher, day and state.
 - Empty screens invite, in one line with one action: "No dashboards yet."
   and **New dashboard**.
 - **Who can open it** is said wherever a collection is offered or shown,
-  in a word or two: "Only you", "Everyone", or the groups' names. A
+  in a word or two: "You and admins", "Everyone", or the groups' names. A
   picker says it of what is chosen and beside each choice; the sidebar
   beside each collection at the top (the root first, by its name, open to
   what it holds) and where it differs from the collection above; a
@@ -451,9 +453,9 @@ A cluttered screen is a failed one. Before adding words, remove some.
 | Once | A thing is said once per screen. Nothing on screen repeats what a title, a label, or a button already says. |
 | Advanced is closed | Options most people never change are behind one disclosure, closed, with a plain name: one per form, at its end ("Advanced options"). |
 
-Explanations, background, and how-to belong in the documentation site
-(planned, separate from the app); until it is written,
-[guide-notes.md](guide-notes.md) collects them by screen. Planned with the site: the app
+Explanations, background, and how-to belong in the documentation site,
+separate from the app, which is made from [the guide](guide/README.md) and
+the documents beside it. Planned: the app
 links to it from one Help entry, and from a "Learn more" link only where a
 decision has consequences a person cannot undo or see: who can read what,
 credentials, deleting.
@@ -491,6 +493,16 @@ When a list fails, Retry returns focus to the search. A changed form says
 to reopen it, and a request limit says how long to wait. Names can still
 be typed in each case.
 
+A number field takes a plain number: digits, a point, a sign, an
+exponent, and no more digits than can be kept. Any other entry changes
+nothing, `600K`, `$600,000`, and `1 000` included: the page keeps the value
+from before the edit, not the part of the entry that is a number. The
+entry stays in the field to be mended, also once the field is left, and a
+few words under it say what to type: "Type the number with digits only,
+like 1000." A form around it is not sent until it is mended or dropped.
+Escape drops the edit and leaves open what the field is in; the next
+closes it.
+
 A refusal withdraws the table’s fields and any list offering it, including
 recent choices, until the server answers again. A result kept on screen
 from before the refusal is out of date and cannot be used.
@@ -526,6 +538,11 @@ more, a count ("4 more") that opens them all.
   patterns; popovers and dialogs return focus to what opened them. When
   that is gone (its row was removed), focus goes to the dialog still open
   over the page, or else to the page's main area.
+- A choice in a list that decides which control takes a value (a filter's
+  condition), what is already chosen included, puts the keyboard in that
+  control: the value is typed at once, and Enter adds it. Where the choice
+  needs no value, or none come to choose from, focus returns to the list's
+  button.
 - A select, and a combobox whose list is searched, are told alike, as the
   practices' select-only combobox: named by their label, their value the
   chosen option's label (the placeholder while nothing is chosen),

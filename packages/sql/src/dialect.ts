@@ -619,7 +619,8 @@ export interface Dialect extends RenderTarget {
    * missing, a null included, and false (never missing) elsewhere, written
    * as ranges of the bare column for that index to serve. The engine must
    * sort by the alias of a grouping. Undefined elsewhere
-   * (`QueryCompiler.firstGroups`).
+   * (`QueryCompiler.firstGroups`, and `eitherWay` for a summary a later
+   * step limits).
    */
   keyAbsent?: (value: Sql, column: JoinColumn, settings: TimeSettings) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */

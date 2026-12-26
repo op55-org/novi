@@ -275,7 +275,7 @@ it("keeps adding up numbers over blank cells, and says what the field holds once
   expect(await runError(world.clients.viewer, runRoutes.question, ask(total))).toMatchObject({
     code: "invalid-query",
     message:
-      "Price is text. Sum needs a number: choose another field, or correct Price and sync again.",
+      "Sum needs a number, and Price is text. Choose another field, or correct Price and sync again.",
   });
   shop.exec("UPDATE things SET price = NULL WHERE id = 'f00d-2'");
   await sync();
@@ -359,7 +359,7 @@ it("says of a filter and a row policy that a field's type changed, not that the 
   shop.exec("INSERT INTO offers VALUES ('desk', 'TBC')");
   await sync();
   const words =
-    "Price is text, and what it is used with here is a number. Use text there, choose another field, or correct Price and sync again.";
+    "Is needs values of one type: Price is text, and the value given is a number. Use text there, choose another field, or correct Price and sync again.";
   expect(await runError(world.clients.viewer, runRoutes.question, ask(sevens))).toMatchObject({
     code: "invalid-query",
     message: words,

@@ -2,6 +2,7 @@
   {
     "type": "oidc",
     "displayName": "OpenID Connect",
+    "shape": "redirect",
     "form": {
       "sections": [
         {
@@ -20,6 +21,227 @@
               "key": "scopes",
               "label": "Scopes",
               "default": "openid email profile",
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "type": "ldap",
+    "displayName": "LDAP",
+    "shape": "credentials",
+    "prompt": { "name": "User name" },
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "kind": "text",
+              "key": "host",
+              "label": "Server",
+              "placeholder": "ldap.example.com",
+              "required": true
+            },
+            {
+              "kind": "choice",
+              "key": "security",
+              "label": "Connection security",
+              "default": "tls",
+              "options": [
+                { "value": "tls", "label": "TLS from the start" },
+                { "value": "starttls", "label": "Require STARTTLS" },
+                {
+                  "value": "plain",
+                  "label": "Not encrypted",
+                  "help": "Anyone on the network between Novi and the directory can read everyone's password."
+                }
+              ]
+            },
+            {
+              "kind": "number",
+              "key": "port",
+              "label": "Port",
+              "integer": true,
+              "min": 1,
+              "max": 65535,
+              "placeholder": "636 with TLS from the start, 389 otherwise",
+              "advanced": true
+            },
+            {
+              "kind": "text",
+              "key": "caCertificate",
+              "label": "CA certificate (PEM)",
+              "multiline": true,
+              "help": "For a directory whose certificate your own authority signed.",
+              "visibleWhen": { "key": "security", "in": ["tls", "starttls"] },
+              "advanced": true
+            },
+            {
+              "kind": "choice",
+              "key": "bindAs",
+              "label": "Find people as",
+              "default": "account",
+              "options": [
+                { "value": "account", "label": "An account in the directory" },
+                { "value": "anonymous", "label": "No one (anonymous)" }
+              ]
+            },
+            {
+              "kind": "text",
+              "key": "bindDn",
+              "label": "Account",
+              "placeholder": "cn=novi,ou=services,dc=example,dc=com",
+              "required": true,
+              "visibleWhen": { "key": "bindAs", "in": ["account"] }
+            },
+            {
+              "kind": "secret",
+              "key": "bindPassword",
+              "label": "Account password",
+              "required": true,
+              "visibleWhen": { "key": "bindAs", "in": ["account"] }
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "kind": "text",
+              "key": "base",
+              "label": "Search base",
+              "placeholder": "ou=people,dc=example,dc=com",
+              "required": true
+            },
+            {
+              "kind": "text",
+              "key": "loginAttributes",
+              "label": "People sign in with",
+              "default": "uid",
+              "help": "Attributes, separated by commas. In Active Directory: sAMAccountName, userPrincipalName."
+            },
+            {
+              "kind": "choice",
+              "key": "idAttribute",
+              "label": "Identified by",
+              "default": "entryUUID",
+              "options": [
+                { "value": "entryUUID", "label": "entryUUID (OpenLDAP and most others)" },
+                { "value": "objectGUID", "label": "objectGUID (Active Directory)" },
+                { "value": "ipaUniqueID", "label": "ipaUniqueID (FreeIPA)" },
+                { "value": "nsUniqueId", "label": "nsUniqueId (389 Directory Server)" }
+              ]
+            },
+            {
+              "kind": "text",
+              "key": "personFilter",
+              "label": "Only entries matching",
+              "placeholder": "(objectClass=person)",
+              "advanced": true
+            },
+            {
+              "kind": "text",
+              "key": "nameAttribute",
+              "label": "Name attribute",
+              "default": "cn",
+              "advanced": true
+            },
+            {
+              "kind": "text",
+              "key": "emailAttribute",
+              "label": "Email attribute",
+              "default": "mail",
+              "advanced": true
+            },
+            {
+              "kind": "number",
+              "key": "wrongPasswords",
+              "label": "Wrong passwords in a row",
+              "help": "Novi then sends none of theirs on for 30 minutes. Keep it below what locks an account in the directory.",
+              "integer": true,
+              "min": 1,
+              "max": 100,
+              "default": 4,
+              "advanced": true
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "kind": "choice",
+              "key": "groups",
+              "label": "Read groups from",
+              "default": "attribute",
+              "options": [
+                { "value": "attribute", "label": "The person's entry" },
+                { "value": "search", "label": "Groups that list the person" },
+                { "value": "none", "label": "Nowhere" }
+              ]
+            },
+            {
+              "kind": "text",
+              "key": "groupAttribute",
+              "label": "Group attribute",
+              "default": "memberOf",
+              "visibleWhen": { "key": "groups", "in": ["attribute"] }
+            },
+            {
+              "kind": "text",
+              "key": "groupBase",
+              "label": "Group search base",
+              "placeholder": "ou=groups,dc=example,dc=com",
+              "required": true,
+              "visibleWhen": { "key": "groups", "in": ["search"] }
+            },
+            {
+              "kind": "text",
+              "key": "memberAttribute",
+              "label": "Member attribute",
+              "default": "member",
+              "visibleWhen": { "key": "groups", "in": ["search"] }
+            },
+            {
+              "kind": "toggle",
+              "key": "nested",
+              "label": "Include the groups those groups are in",
+              "default": false,
+              "visibleWhen": { "key": "groups", "in": ["attribute", "search"] }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "type": "proxy",
+    "displayName": "Proxy header",
+    "shape": "per-request",
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "kind": "text",
+              "key": "userHeader",
+              "label": "Header with the person's name or address",
+              "help": "Novi believes it from the addresses in NOVI_SIGN_IN_PROXIES alone. The proxy must remove it from every request it receives, or anyone can sign in as anyone.",
+              "required": true
+            },
+            { "kind": "text", "key": "emailHeader", "label": "Header with their email" },
+            { "kind": "text", "key": "nameHeader", "label": "Header with their full name" },
+            { "kind": "text", "key": "groupsHeader", "label": "Header with their groups" },
+            {
+              "kind": "choice",
+              "key": "groupsSeparator",
+              "label": "Groups are separated by",
+              "default": "comma",
+              "options": [
+                { "value": "comma", "label": "Commas" },
+                { "value": "semicolon", "label": "Semicolons" },
+                { "value": "bar", "label": "Vertical bars" }
+              ],
               "advanced": true
             }
           ]

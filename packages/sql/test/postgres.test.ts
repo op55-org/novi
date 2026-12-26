@@ -1,4 +1,4 @@
-import type { RelationInfo, Stage } from "@novi/core";
+import type { Expr, RelationInfo, Stage } from "@novi/core";
 import { call, col, custom, lit, metadataFrom } from "@novi/core";
 import { outputColumns, resolve } from "@novi/query";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -215,7 +215,7 @@ forEachEngine(
         displayName: name,
         columns: [info("id", "integer", "integer"), info("k", "integer", "integer"), ...columns],
       });
-      const metadata = metadataFrom([...Object.keys(tables), "beside", "many"].map(table));
+      const metadata = metadataFrom([...Object.keys(tables), "beside", "tied", "many"].map(table));
       const kept = [
         ["id", "integer"],
         ["k", "integer"],
@@ -228,14 +228,15 @@ forEachEngine(
           ...options,
         });
       const sources = ["a table", "a saved question", "a question in SQL"] as const;
-      /** The first step of a question of `name` itself, or of a question that gives its rows. */
+      /** Steps over `name` itself, or over a question that gives its rows. */
       const askOver = (
         source: (typeof sources)[number],
         name: string,
-        stage: Stage,
+        steps: Stage | Stage[],
         options: { maxRows?: number; offset?: number },
       ) => {
-        if (source === "a table") return ask(name, [stage], options);
+        const stages = [steps].flat();
+        if (source === "a table") return ask(name, stages, options);
         const fields = kept.map(([column]) => col(column));
         const rows = resolve(tableQuery("postgres", name, { fields }), metadata);
         const reported = [info("id", "integer", "int4"), info("k", "integer", "int4"), ...columns];
@@ -250,7 +251,7 @@ forEachEngine(
         const saved = source === "a saved question";
         const text = `SELECT ${kept.map(([column]) => column).join(", ")} FROM ${schema}.${name}`;
         const query = {
-          ...tableQuery("postgres", name, stage),
+          ...tableQuery("postgres", name, ...stages),
           source: { type: "question" as const, questionId: "rows" },
         };
         const asked = resolve(
@@ -503,6 +504,139 @@ forEachEngine(
         expect(narrowed.request.text.match(/\."many" AS t0/g)).toHaveLength(1);
       });
 
+      /** Later steps over `step`, saved as a question of its own. */
+      const askSaved = (
+        name: string,
+        step: Stage,
+        later: Stage,
+        options: { maxRows?: number; offset?: number },
+      ) => {
+        const saved = resolve(tableQuery("postgres", name, step), metadata);
+        const query = {
+          ...tableQuery("postgres", name, later),
+          source: { type: "question" as const, questionId: "summary" },
+        };
+        const columns = outputColumns(saved);
+        return compile(
+          resolve(query, metadataFrom([], { summary: { name: "Summary", columns } })),
+          postgres,
+          {
+            ...zones,
+            weekStart: 1,
+            questions: { summary: { type: "structured", resolved: saved } },
+            ...options,
+          },
+        );
+      };
+      const n = { name: "n", expr: call("count", []) };
+      const counted = (keys: string[], orderBy?: Stage["orderBy"]): Stage => ({
+        ...keyed(keys, orderBy),
+        aggregations: [n],
+      });
+      const more = (than: number) => call(">", [col("n"), lit(than)]);
+      const again = (name: string, expr: Expr = col(name)): Stage => ({
+        breakouts: [{ name, expr }],
+        aggregations: [
+          { name: "groups", expr: call("count", []) },
+          { name: "m", expr: call("max", [col("n")]) },
+        ],
+      });
+      const month = call("time-bucket", [col(AT)], { unit: "month" });
+
+      it("answers the first rows of a step after a summary, over a table and over a question", async () => {
+        for (const engine of engines) {
+          for (const [form, steps] of [
+            ["more than one", [counted([AT, "k"]), { filters: [more(1)] }]],
+            ["one", [counted(["k", AT]), { filters: [call("<", [col("n"), lit(2)])] }]],
+            ["from the last", [counted([AT, "k"], [first(AT, "desc")]), { filters: [more(1)] }]],
+            ["those missing", [counted(["k", AT]), { filters: [call("is-null", [col(AT)])] }]],
+            ["the time left out", [counted(["k", AT]), { fields: [col("k"), col("n")] }]],
+            ["by the time again", [counted([AT, "k"]), again(AT)]],
+            ["by the time again, some", [counted([AT, "k"]), { ...again(AT), filters: [more(1)] }]],
+            ["by the other key", [counted(["k", AT]), again("k")]],
+            ["by its month", [counted([AT, "k"]), again("month", month)]],
+            ["by one of two", [counted([AT, UNTIL]), again(AT)]],
+            // The first is blank in its second time alone, so it stays before the other.
+            [
+              "by two times",
+              [
+                {
+                  ...counted([AT, UNTIL]),
+                  filters: [call("in", [col("id"), lit(7), lit(14)])],
+                },
+                { filters: [more(0)] },
+              ],
+            ],
+            ["twice more", [counted([AT, "k"]), { filters: [more(0)] }, again(AT)]],
+          ] as [string, Stage[]][]) {
+            for (const source of sources) {
+              const read = async (options: { maxRows?: number; offset?: number }) => {
+                const { request, decoding } = askOver(source, "beside", steps, options);
+                return { text: request.text, rows: await run(engine, request, decoding, zones) };
+              };
+              const { rows: whole } = await read({});
+              expect(whole.length, form).toBeGreaterThan(0);
+              for (let limit = 1; limit <= whole.length + 1; limit++) {
+                for (const offset of [0, 2]) {
+                  const { text, rows } = await read({ maxRows: limit, offset });
+                  const label = `${engine.name}, ${source}, ${form}, ${limit} after ${offset}`;
+                  expect.soft(text, label).toContain(" AS whole FROM ");
+                  expect.soft(rows, label).toEqual(whole.slice(offset, offset + limit));
+                }
+              }
+            }
+          }
+          // Both kinds of blank and a missing time are one group of three.
+          const { request, decoding } = ask("blank", [counted([AT]), { filters: [more(2)] }], {
+            maxRows: 1,
+          });
+          expect(await run(engine, request, decoding, zones)).toEqual([[null, 3]]);
+        }
+      }, 60_000);
+
+      it("takes no part of a group for the whole where rows tie", async () => {
+        for (const engine of engines) {
+          // Forty times of one key, and one row of each kind that shows blank.
+          const tied = nativeTable(engine, "tied");
+          await engine.raw(
+            `CREATE TABLE ${tied} AS SELECT n AS id, 1 AS k, ${types
+              .map(
+                ([type]) =>
+                  `CAST(CASE n WHEN 7 THEN 'infinity' WHEN 21 THEN '-infinity' WHEN 33 THEN NULL ELSE CAST(TIMESTAMP '2024-01-01' + n * INTERVAL '1 day' AS text) END AS ${type}) AS a_${type}`,
+              )
+              .join(", ")} FROM generate_series(1, 40) AS n`,
+            [],
+          );
+          for (const later of [{ orderBy: [{ by: col("k"), direction: "asc" }] }, {}] as Stage[]) {
+            const sizes = new Set<number>();
+            for (let limit = 1; limit <= 39; limit++) {
+              const { request, decoding } = askSaved("tied", counted(["k", AT]), later, {
+                maxRows: limit,
+              });
+              const rows = await run(engine, request, decoding, zones);
+              expect(rows).toHaveLength(Math.min(limit, 38));
+              for (const [, at, size] of rows) if (at === null) sizes.add(Number(size));
+            }
+            expect([...sizes], engine.name).toEqual([3]);
+          }
+        }
+      });
+
+      it("reads once where an aggregate has a part in the order or in a later group", () => {
+        const text = (...steps: Stage[]) => ask("many", steps, { maxRows: 5 }).request.text;
+        const many = [{ by: { type: "output" as const, name: "n" }, direction: "desc" as const }];
+        for (const steps of [
+          [counted([AT], many), { filters: [more(1)] }],
+          [counted([AT]), { orderBy: [{ by: col("n"), direction: "desc" }] }],
+          [counted([AT]), again("n")],
+          [counted([AT]), { aggregations: [n] }],
+          [counted(["k"]), { filters: [more(1)] }],
+        ] as Stage[][]) {
+          expect(text(...steps).match(/\."many" AS t0/g), JSON.stringify(steps)).toHaveLength(1);
+          expect(text(...steps)).not.toContain(" AS whole FROM ");
+        }
+      });
+
       it("stops reading at its limit, by an index of its keys", async () => {
         interface Node {
           "Node Type": string;
@@ -515,7 +649,7 @@ forEachEngine(
           ...(node["Relation Name"] === "many" && node["Actual Loops"] > 0 ? [node] : []),
           ...(node.Plans ?? []).flatMap(scans),
         ];
-        const forms: [string, Stage, (typeof sources)[number][]][] = [
+        const forms: [string, Stage | Stage[], (typeof sources)[number][]][] = [
           ...types.map(([type]): (typeof forms)[number] => [type, by(`a_${type}`), ["a table"]]),
           ["one key", by(AT), ["a saved question", "a question in SQL"]],
           ["a second key", keyed([AT, "k"], undefined), [...sources]],
@@ -525,6 +659,18 @@ forEachEngine(
           // A blank among the first of two such times: the rows are read again, by their indexes.
           ["a second time", keyed([AT, UNTIL], undefined), ["a table", "a saved question"]],
           ["arithmetic", keyed([AT, "k"], undefined, "ratio"), [...sources]],
+          ["then filtered", [counted([AT]), { filters: [more(0)] }], [...sources]],
+          [
+            "then filtered, a second key",
+            [counted(["k", AT]), { filters: [more(0)] }],
+            [...sources],
+          ],
+          ["then grouped again", [counted([AT, "k"]), again(AT)], [...sources]],
+          [
+            "then filtered, arithmetic",
+            [keyed([AT, "k"], undefined, "ratio"), { filters: [call(">", [col("r"), lit(0)])] }],
+            [...sources],
+          ],
         ];
         for (const engine of engines) {
           for (const [form, stage, over] of forms) {
@@ -695,6 +841,52 @@ forEachDialect(
           'WHERE ((t0."created_at" >= CAST($1 AS timestamptz)) AND (t0."created_at" < CAST($2 AS timestamptz)))',
           "GROUP BY 1",
           order,
+        ]);
+      });
+
+      it("writes a summary a later step limits twice, the second to run only where the first is not told right", () => {
+        const at = 't0."created_at"';
+        const end = "(CAST($1 AS timestamp) AT TIME ZONE 'UTC')";
+        const blank = `(${at} IS NULL OR ${at} = '-infinity' OR ${at} >= ${end})`;
+        const { text } = compile(
+          resolve(
+            tableQuery(
+              "postgres",
+              "orders",
+              {
+                breakouts: [{ name: "at", expr: col("created_at") }],
+                aggregations: [{ name: "n", expr: call("count", []) }],
+              },
+              { filters: [call(">", [col("n"), lit(1)])], limit: 5 },
+            ),
+            metadata,
+          ),
+          postgres,
+          { reportTimeZone: "UTC", weekStart: 1 },
+        ).request;
+        expect(text.split("\n")).toEqual([
+          "SELECT g8.c0 AS c0, g8.c1 AS c1",
+          "FROM (WITH g5 AS (SELECT t1.c0 AS c0, t1.c1 AS c1, t1.m0 AS m0, t1.c0 AS o0, t1.c0 AS o1",
+          `FROM (SELECT ${at} AS c0, COUNT(*) AS c1, CASE WHEN (${at} IS NOT NULL AND ${blank}) THEN 2 WHEN ${at} IS NULL THEN 1 END AS m0`,
+          'FROM "public"."orders" AS t0',
+          "GROUP BY 1) AS t1",
+          "WHERE ((t1.c1 > CAST($2 AS bigint)) OR t1.m0 = 2)",
+          "ORDER BY t1.c0 ASC NULLS LAST, t1.c0 ASC NULLS LAST",
+          "LIMIT 6),",
+          "g6 AS (SELECT COALESCE(MAX(m0), 0) < 2 OR COUNT(*) - COUNT(m0) >= 5 AS whole FROM g5)",
+          "SELECT c0, c1, o0, o1 FROM g5 WHERE (SELECT whole FROM g6) AND COALESCE(m0, 0) < 2",
+          "UNION ALL",
+          "SELECT c0, c1, o0, o1 FROM (SELECT t4.c0 AS c0, t4.c1 AS c1, t4.c0 AS o0, t4.c0 AS o1",
+          `FROM (SELECT CASE WHEN (ISFINITE(g3.k0) AND g3.k0 < ${end}) THEN g3.k0 END AS c0, SUM(g3.k1) AS c1`,
+          'FROM (SELECT t2."created_at" AS k0, COUNT(*) AS k1',
+          'FROM "public"."orders" AS t2',
+          "GROUP BY 1) AS g3",
+          "GROUP BY 1) AS t4",
+          "WHERE (t4.c1 > CAST($2 AS bigint))",
+          "ORDER BY t4.c0 ASC NULLS LAST, t4.c0 ASC NULLS LAST",
+          "LIMIT 5) AS g7 WHERE NOT (SELECT whole FROM g6)) AS g8",
+          "ORDER BY g8.o0 ASC NULLS LAST, g8.o1 ASC NULLS LAST",
+          "LIMIT 5",
         ]);
       });
 

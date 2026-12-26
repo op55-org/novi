@@ -14,11 +14,10 @@ import {
 } from "@novi/core";
 import { controlParameter, hasValue, markBlanks, parameterValuesFor } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
-import { tRich } from "../../i18n/rich.tsx";
 import {
   Badge,
   Button,
@@ -231,11 +230,10 @@ function Review({
         ? t("Publish changes")
         : t("Make it mine");
   const [round, setRound] = useState(0);
-  const [review, setReview] = useState<{
-    values?: PublicPreview["reviewValues"];
-    inputs?: ReviewInputs;
-    attempt: number;
-  }>({ attempt: 0 });
+  // What the person has typed for the review. It outlives every reading of the preview, so the
+  // fields come back as they were left after a failure and after a change found on confirming.
+  const [values, setValues] = useState<ReviewValues>({});
+  const [review, setReview] = useState<{ values?: ReviewValues; attempt: number }>({ attempt: 0 });
   const result = useQuery({
     queryKey: [
       "review-public-link",
@@ -253,24 +251,35 @@ function Review({
           round === 0 ? action.link : (await refresh()).find((l) => l.id === action.link.id);
         return row && row.state !== "stopped" ? { link: row, name: row.name, preview: null } : null;
       }
-      const preview = await call(
-        routes.preview,
-        { body: { ...target, linkId: link?.id, reviewValues: review.values } },
-        { signal },
-      );
+      const read = (reviewValues?: ReviewValues) =>
+        call(routes.preview, { body: { ...target, linkId: link?.id, reviewValues } }, { signal });
+      const preview = await read(review.values).catch((error: unknown) => {
+        // The variables changed after they were asked for: without values, the server says which
+        // it needs now. Sending the same ones again would be refused each time.
+        if (!review.values || !isNoviError(error) || error.code !== "conflict") throw error;
+        return read();
+      });
       if (link && preview.link?.id !== link.id) return null;
       return { link: preview.link, name: preview.name, preview };
     },
     gcTime: 0,
+    // Only the person asks for a review. A query without an answer is always stale, so returning
+    // to the window or the network would ask again under what is being typed, and run the SQL.
     staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
   const reading = result.data;
   const prompts = isNoviError(result.error)
     ? publicReviewInputsSchema.safeParse(result.error.details?.reviewInputs).data
     : undefined;
-  const inputs = prompts ?? review.inputs;
-  const choosing = !!inputs && result.isError && !result.isFetching;
+  // What the server last asked for, kept while it is asked again, until a review needs no values.
+  const asked = useRef<ReviewInputs>(undefined);
+  if (prompts) asked.current = prompts;
+  else if (reading && !reading.preview?.reviewValues) asked.current = undefined;
+  const inputs = asked.current;
+  const choosing = !!inputs && reading === undefined;
   const unavailable =
     reading === null || (isNoviError(result.error) && result.error.code === "not-found");
   const send = () => {
@@ -324,7 +333,9 @@ function Review({
         try {
           return { address: await confirm(signal) };
         } catch (error) {
-          if (isNoviError(error) && error.code === "conflict") return { conflict: true };
+          // Values the SQL needs only now are a change too: the review asks for them.
+          if (isNoviError(error) && (error.code === "conflict" || error.details?.reviewInputs))
+            return { conflict: true };
           throw error;
         }
       },
@@ -414,8 +425,12 @@ function Review({
               {!prompts ? <DialogError error={result.error} /> : null}
               <ReviewFields
                 inputs={inputs}
-                initial={review.values}
-                run={(values) => setReview({ inputs, values, attempt: review.attempt + 1 })}
+                values={values}
+                change={setValues}
+                checking={result.isFetching}
+                run={() =>
+                  setReview({ values: valuesFor(inputs, values), attempt: review.attempt + 1 })
+                }
               />
             </>
           ) : result.isError ? (
@@ -432,8 +447,8 @@ function Review({
                   <Identity link={reading.link} target={target} name={reading.name} />
                 </div>
               ) : null}
-              {review.inputs && reading.preview?.reviewValues ? (
-                <ReviewFields inputs={review.inputs} initial={reading.preview.reviewValues} />
+              {inputs && reading.preview?.reviewValues ? (
+                <ReviewedValues inputs={inputs} values={reading.preview.reviewValues} />
               ) : null}
               {reading.preview ? <Summary preview={reading.preview} /> : null}
               {stop ? (
@@ -451,7 +466,7 @@ function Review({
               <SkeletonText lines={3} />
             </Loading>
           )}
-          {action.kind === "make" && !choosing ? (
+          {action.kind === "make" ? (
             <>
               <Field label={t("Label")}>
                 <TextField
@@ -525,6 +540,8 @@ function Review({
 }
 
 type ReviewInputs = ReturnType<typeof publicReviewInputsSchema.parse>;
+/** Values by question, then by variable. */
+type ReviewValues = Record<string, ParameterValues>;
 
 function reviewText(value: string | number | boolean) {
   return typeof value === "string" ? markBlanks(value) : String(value);
@@ -561,54 +578,76 @@ function ReviewValue({
   );
 }
 
+/** The typed values of the variables asked for: the server refuses one it did not ask for. */
+function valuesFor(inputs: ReviewInputs, values: ReviewValues): ReviewValues {
+  return Object.fromEntries(
+    inputs.map(({ id, parameters }) => {
+      const typed = Object.entries(values[id] ?? {});
+      return [
+        id,
+        Object.fromEntries(typed.filter(([key]) => parameters.some((p) => p.id === key))),
+      ];
+    }),
+  );
+}
+
+/** The values the review on screen was made with. */
+function ReviewedValues({ inputs, values }: { inputs: ReviewInputs; values: ReviewValues }) {
+  const timeZone = useReportZone(undefined);
+  return (
+    <>
+      <p>{t("Values used for this review")}</p>
+      {inputs.map(({ id, name, parameters }) => (
+        <div key={id} className="sharing__summary">
+          {parameters.map((p) => (
+            <div key={p.id} className="sharing__label">
+              <ReviewValue
+                parameter={p}
+                value={values[id]?.[p.id] ?? null}
+                label={`${name} · ${p.name}`}
+                timeZone={timeZone}
+              />
+            </div>
+          ))}
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** The variables the SQL needs before it can be reviewed. While `checking`, they take no change. */
 function ReviewFields({
   inputs,
-  initial,
+  values,
+  change,
+  checking,
   run,
 }: {
   inputs: ReviewInputs;
-  initial: PublicPreview["reviewValues"];
-  run?: (values: Record<string, ParameterValues>) => void;
+  values: ReviewValues;
+  change: (values: ReviewValues) => void;
+  checking: boolean;
+  run: () => void;
 }) {
   const timeZone = useReportZone(undefined);
-  const [values, setValues] = useState(initial ?? {});
   const missing = inputs.some(({ id, parameters }) =>
     parameters.some((p) => needsValue(p, values[id] ?? {})),
   );
   return (
     <>
-      <p>
-        {run
-          ? t("Choose values to review the SQL. Visitors can choose their own values.")
-          : t("Values used for this review")}
-      </p>
+      <p>{t("Choose values to review the SQL. Visitors can choose their own values.")}</p>
       {inputs.map(({ id, name, parameters }) => {
         const chosen = values[id] ?? {};
-        const change = (next: ParameterValues) => setValues({ ...values, [id]: next });
-        if (!run)
-          return (
-            <div key={id} className="sharing__summary">
-              {parameters.map((p) => (
-                <div key={p.id} className="sharing__label">
-                  <ReviewValue
-                    parameter={p}
-                    value={chosen[p.id] ?? null}
-                    label={`${name} · ${p.name}`}
-                    timeZone={timeZone}
-                  />
-                </div>
-              ))}
-            </div>
-          );
+        const set = (next: ParameterValues) => change({ ...values, [id]: next });
         const typed = parameters.filter((p) => p.type === "text" && !p.multiple);
         return (
-          <div key={id} className="sharing__summary">
+          <fieldset key={id} className="sharing__summary" disabled={checking}>
             <strong>{name}</strong>
             {typed.map((p) => (
               <Field label={p.name} key={p.id}>
                 <TextField
                   value={String(chosen[p.id] ?? "")}
-                  onChange={(e) => change({ ...chosen, [p.id]: e.currentTarget.value })}
+                  onChange={(e) => set({ ...chosen, [p.id]: e.currentTarget.value })}
                 />
               </Field>
             ))}
@@ -619,19 +658,17 @@ function ReviewFields({
               editing={false}
               sourceFor={() => null}
               timeZone={timeZone}
-              onChange={(p, v) => change({ ...chosen, [p.id]: v ?? null })}
+              onChange={(p, v) => set({ ...chosen, [p.id]: v ?? null })}
               onReset={() =>
-                change(Object.fromEntries(typed.map((p) => [p.id, chosen[p.id] ?? null])))
+                set(Object.fromEntries(typed.map((p) => [p.id, chosen[p.id] ?? null])))
               }
             />
-          </div>
+          </fieldset>
         );
       })}
-      {run ? (
-        <Button disabled={missing} variant="primary" onClick={() => run(values)}>
-          {t("Review SQL")}
-        </Button>
-      ) : null}
+      <Button disabled={missing} loading={checking} variant="primary" onClick={run}>
+        {t("Review SQL")}
+      </Button>
     </>
   );
 }
@@ -653,13 +690,31 @@ function CardName({ card: { text, place } }: { card: ReviewedCard }) {
   );
 }
 
-function CardNames({ cards }: { cards: ReviewedCard[] }) {
-  return cards.map((card, i) => (
-    <Fragment key={i}>
-      {i ? ", " : null}
-      <CardName card={card} />
-    </Fragment>
-  ));
+/** Names of a review, each an item of its own: any mark set between two could be part of one. */
+function Names({ title, names }: { title: string; names: ReviewedCard[] }) {
+  return (
+    <>
+      <p>{title}</p>
+      <ul aria-label={title}>
+        {names.map((name, i) => (
+          <li key={i}>
+            <CardName card={name} />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** The columns a question returns, which can be many, set side by side where there is room. */
+function Columns({ title, names }: { title: string; names: string[] }) {
+  return (
+    <ul className="sharing__columns" aria-label={title}>
+      {names.map((name, i) => (
+        <li key={i}>{name}</li>
+      ))}
+    </ul>
+  );
 }
 
 function Controls({ controls }: { controls: PublicPreview["contents"]["controls"] }) {
@@ -696,22 +751,22 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
         ) : (
           <p>{t("No default")}</p>
         )}
-        <p>
-          {cards.length
-            ? tRich("Filters {cards}", { cards: <CardNames cards={cards} /> })
-            : t("Filters no cards")}
-        </p>
-        {parameter.required || !cards.length ? null : (
-          <p>
-            {needing.length === 0
-              ? t("A visitor can clear it, which takes this condition away")
-              : needing.length === cards.length
-                ? t("A visitor can clear it, but the cards it filters then have no answer")
-                : tRich(
-                    "A visitor can clear it, which takes this condition away, but there is then no answer from {cards}",
-                    { cards: <CardNames cards={needing} /> },
-                  )}
-          </p>
+        {cards.length ? (
+          <Names title={t("Filters")} names={cards} />
+        ) : (
+          <p>{t("Filters no cards")}</p>
+        )}
+        {parameter.required || !cards.length ? null : needing.length === 0 ? (
+          <p>{t("A visitor can clear it, which takes this condition away")}</p>
+        ) : needing.length === cards.length ? (
+          <p>{t("A visitor can clear it, but the cards it filters then have no answer")}</p>
+        ) : (
+          <Names
+            title={t(
+              "A visitor can clear it, which takes this condition away, but there is then no answer from",
+            )}
+            names={needing}
+          />
         )}
         {values?.source === "list" ? (
           <>
@@ -725,12 +780,10 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
               ))}
             </ul>
           </>
+        ) : values?.source === "targets" && fields.length ? (
+          <Names title={t("Choices from")} names={fields} />
         ) : (
-          <p>
-            {values?.source === "targets" && fields.length
-              ? tRich("Choices from {fields}", { fields: <CardNames cards={fields} /> })
-              : t("No list of choices")}
-          </p>
+          <p>{t("No list of choices")}</p>
         )}
       </div>
     );
@@ -753,9 +806,16 @@ function Summary({ preview }: { preview: PublicPreview }) {
       ) : null}
       {preview.changes.length ? (
         <ul>
-          {preview.changes.map((word, i) => (
-            <li key={`${i}-${word}`}>{word}</li>
-          ))}
+          {preview.changes.map((change, i) =>
+            typeof change === "string" ? (
+              <li key={i}>{change}</li>
+            ) : (
+              <li key={i}>
+                {change.text}
+                <Columns title={change.text} names={change.names} />
+              </li>
+            ),
+          )}
         </ul>
       ) : null}
       {preview.queries
@@ -766,7 +826,7 @@ function Summary({ preview }: { preview: PublicPreview }) {
       <details className="history-difference">
         <summary>{t("What this link shows")}</summary>
         {preview.tables.length ? (
-          <p>{t("Reads {tables}", { tables: preview.tables.join(", ") })}</p>
+          <Names title={t("Reads")} names={preview.tables.map((text) => ({ text }))} />
         ) : null}
         <Controls controls={preview.contents.controls} />
         {preview.contents.cards
@@ -787,7 +847,12 @@ function Summary({ preview }: { preview: PublicPreview }) {
                   </strong>
                 </div>
               ))}
-              <p className="sharing__label">{query.outputs.join(", ")}</p>
+              {query.outputs.length ? (
+                <Columns
+                  title={t("Columns of {name}", { name: query.name })}
+                  names={query.outputs}
+                />
+              ) : null}
               <div className={query.native ? "history-sql" : undefined}>{query.text}</div>
             </div>
           );

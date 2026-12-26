@@ -461,6 +461,9 @@ export const describeTableOutput = z.strictObject({
         fields: z.array(
           z.strictObject({
             name: holds("name", z.string()),
+            storedAs: holds("name", z.string())
+              .optional()
+              .describe("What SQL calls it, where that is not `name`."),
             displayName: holds("name", z.string()),
             description: holds("content", z.string().nullable()),
             databaseType: holds("structure", z.string()),

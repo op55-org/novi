@@ -60,10 +60,12 @@ exploration are outside its scope. One installation serves one organization.
 | Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
 | Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
 | SQL editor | CodeMirror 6 (`@codemirror/*`), loaded on demand | Light, accessible, works under the content security policy, and completes from the catalog a part at a time. See [The SQL editor](#the-sql-editor). |
-| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
+| Sign-in | Sessions in the application database; OpenID Connect through `openid-client`, directories (LDAP) through `ldapts` | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
-npm (`pnpm vendor:herceg` rebuilds them from a checkout).
+npm (`pnpm vendor:herceg` rebuilds them from a checkout, and refuses to
+where a package compiles against declarations other than those packed with
+it).
 
 ## Repository layout
 
@@ -334,12 +336,18 @@ until an administrator reviews and publishes each one again.
   and each card with the column, step, join path, saved output or SQL
   variable it filters. Tell columns that would read alike there, in the
   table, a join or a lookup, by the name a person or the database wrote,
-  or by place where Novi made the name. Where a card's words, its title
+  or by place where Novi made the name or the names look alike too. Names
+  are compared as they look (`asItLooks` in core): what is not drawn, such
+  as a joiner, is left out and every blank is a space. They are shown as
+  they are written. Where a card's words, its title
   and what the filter lands on, could be another card's, send its place on
   the dashboard, tab by tab, as a piece of its own (`cardNames`). The page
   marks it beside the words and never writes it into them, so no title can
   pass for it. The same mark follows the card to its query, to the choices
-  it supplies and to the list of cards left out.
+  it supplies and to the list of cards left out. Send each name of a review
+  (a filter's cards, the fields of a list, tables, output columns) as an
+  entry of its own, and show it as an item of a list: a name can hold any
+  mark that could be put between two.
   Under a control that is not required, say that a visitor can clear it,
   and what that does: it takes this condition away, and no other. A card
   whose SQL cannot do without the value has no answer then
@@ -370,6 +378,8 @@ until an administrator reviews and publishes each one again.
   of a multiple selection, and bind them into the seal. Check the exact
   keys by question and require each value. An empty list cannot satisfy a
   required input. Review values are neither saved nor used as visitor defaults.
+  The dialog keeps what was typed while the preview is asked again, and only
+  the person's own act asks: not a return to the window or the network.
   Rebuild and authorize the graph in another snapshot. Match the exact SQL
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation
@@ -1739,7 +1749,18 @@ where no index leads with the column.
 | A table, its joins, or a saved question of them | Both readings, as above |
 | A SQL question | The first reading, its text written `NOT MATERIALIZED`, since PostgreSQL else keeps the rows of what is read twice. Where a blank time was reached too soon, every row is read: the text may take other rows each time (`LIMIT` without `ORDER BY`), and an answer is of one reading |
 | A step or question a limit has narrowed | Nothing: its rows are grouped once |
-| A step that groups with no limit of its own, such as one a later step filters by its count | Nothing: every row is read, since a blank group is whole only then |
+| A step that groups with no limit of its own, which later steps filter, or group again by its groupings | A reading of the whole question with its times grouped as stored, as below |
+| The same where a later step joins, or an aggregate has a part in the order or in a later grouping | Nothing: every row is read, since a blank group is whole only then |
+
+A question whose summary has no limit and whose last step has one is
+written twice in one statement (`QueryCompiler.eitherWay`): with its times
+grouped as stored in every step, and as elsewhere. In the first, each group
+of a blank time is marked, a later filter lets a marked row through, and a
+later grouping keeps the mark. Where no marked row is among the first ones,
+they are the answer, and the second reading does not run; else the second
+is the answer, which may read every row. Where no index serves the first
+reading, it reads every row too, so a blank time among the first rows costs
+two readings of the table.
 
 A later join on something grouped reads the column it came from, such as
 the UUID behind its text. That column goes through both groupings beside
@@ -2223,7 +2244,9 @@ An operator may list the hosts and networks sources may use
 source's service's) go through one module, `packages/connectors/src/outbound.ts`,
 which states each caller's rules in one table: what it reaches by default,
 what the operator adds, where plain `http` may go, and whether answers are
-decompressed and waits honoured. Each reaches this machine only by
+decompressed and waits honoured. A client of another protocol (an email
+relay's, a directory's) is given a socket the same module opened to the
+address it checked (`outboundSocket`). Each reaches this machine only by
 `localhost` or a loopback address as written, never by a name that
 resolves to one ([running.md](running.md#who-may-reach-what)).
 
@@ -2773,8 +2796,13 @@ rows keeps the schema.
   change (`qty → QTY`) and the store renames the column where it stands. Its
   field stays the same (`uploadedFields`), so builder questions, filters,
   row policies, saved settings and links go on under the name they use and
-  show the new letters. SQL sees the new letters, and an output it takes
-  its name from may no longer match an approved one.
+  show the new letters. The field keeps the copy's spelling beside that name
+  (`storedAs`), and every statement Novi writes uses it (`storedName`), as do
+  the SQL editor's suggestions. People's own SQL sees the new letters, and an
+  output it takes its name from may no longer match an approved one. DuckDB
+  finds a column under any case of A to Z, but `coût` finds no `COÛT`
+  (`nameInCopySql`): the preview counts links whose SQL spells such a name
+  among those that mention a removed one.
 - Novi resolves the saved question graph against each in a private scope
   of the query pipeline. A use that resolves now and fails on the proposed
   schema is named. This includes collisions with added columns, joined
@@ -2822,7 +2850,16 @@ rows keeps the schema.
   server says of each mapping whether it is a calculation, which, and
   whether a value of the field can be read from it. Two of one name are
   told apart by their address and by what they calculate, so the page
-  leaves none out by its name.
+  leaves none out by its name. Two outputs calculate the same only where
+  their definitions do, through custom columns, earlier steps and saved
+  questions (`query/src/calculations.ts`). The rows a total is over are
+  part of it: the tables, joins, filters, groups and limits it comes from,
+  and the clock its question sets for days and weeks.
+  Two of one wording say more, only as far as it takes to differ: what a
+  name in them stands for ("Sum of Adjusted (units + 1)"), then the rows
+  ("Sum of units from Boxes where city is York"), then how each filter,
+  group and join is defined. A long one is cut so that the part where it
+  differs still shows, and what no words tell apart is numbered.
   Other senders see counts and the file's own column names.
   Tell them once, with the audience, who can identify the links.
   Put losses before possible SQL readers. Page long lists of names
@@ -4602,7 +4639,10 @@ to 2.1 s after a place). So:
 - A time or a date in a place is held as the engine wrote it, to its own
   precision, not as shown (to the millisecond), a date before the year 1
   included: each dialect's files write it as text and read it back
-  (`TimeDialect.exactTime`). A number is bound as the engine holds it: an
+  (`TimeDialect.exactTime`). One that is there and shows blank (an
+  infinity, a year past the calendar) keeps the place the order gives it:
+  only where the engine holds none is it missing there (`PLACE_MISSING`),
+  or it would be read again after every place. A number is bound as the engine holds it: an
   exact decimal as its digits, and a decimal column the engine holds as
   doubles (SQLite's `DECIMAL`, `Dialect.doubleDecimals`) as the double the
   answer carried, so a value a window showed always binds as a place and
@@ -5255,7 +5295,7 @@ says how.
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
 | `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
-| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation. |
+| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal). |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
@@ -5380,21 +5420,45 @@ says how.
   the left (`withAxes`). Measures split by a grouping share one axis.
 - **A measure's own axis** (`seriesSettings[measure].axis` set to `own`)
   stands outside the shared right axis. Each stands alone, in measure
-  order. `valueAxes` groups the marks and their labels. A goal is one
-  measure's (`goalFor`; the first where none is stored) and reads on
-  that measure's axis, whichever it is, written as that axis writes its
-  values. A stored measure the chart no longer draws stays stored and is
-  said (`unfit`), and the goal is the first measure's until the person
-  chooses. Where measures always share one axis (bars, areas, a chart
-  split by a grouping) there is no measure to choose and the goal is
-  that axis'. Each linear scale runs through zero on a chart with
-  several axes. Only the left can be logarithmic or have set ends
-  (`yMin`, `yMax`), and only its values count towards rows cut off.
+  order. `valueAxes` groups the marks and their labels. An axis is named
+  by its measure, and measures of one name are numbered in the chart's
+  order ("Sales", "Sales (2)", `measureNames`), as they are wherever a
+  goal's measure is chosen or named. Each linear scale runs through zero
+  on a chart with several axes. Only the left can be logarithmic or have
+  set ends (`yMin`, `yMax`), and only its values count towards rows cut
+  off.
   An axis holding one measure takes its title and format. With named axes
   it takes its color too. Small cards leave off titles. Each axis too
   wide to fit is named in the notices. The measure stays in the plot,
   tooltips, keyboard readings and exports. `test/axes.test.ts` checks
   the choices and reads the scales and marks from the drawing.
+- **A goal is one measure's** (`goalFor`; the first where none is
+  stored) and reads on that measure's axis, whichever it is. Where
+  measures always share one axis (bars, areas, a chart split by a
+  grouping) there is no measure to choose, and the goal is that axis'.
+  One set for a measure the chart does not draw stays stored: it is
+  drawn for the first, a notice names both (one the chart draws by the
+  name the chart gives it), and it is drawn for its own again once the
+  chart draws that. Every chart with a goal draws it with
+  `goalOf` (`charts/goal.ts`), which decides the rest and gives all that
+  is said of it with the line, so nothing speaks of one that is not drawn:
+  - *Whether it is drawn.* The axis must be able to show it: a
+    logarithmic one has no zero or below, the ends a person set hold
+    still, and a stack to 100% shows shares of its places. An end left
+    open grows to hold the goal. One the axis cannot show is not drawn or
+    described as drawn, and one notice says so with its value: "Goal
+    (1,500,000) is outside what the chart shows."
+  - *What is said of it*, once, in the drawing's `lines`: its name, whose
+    it is where the chart draws several measures, and its value in that
+    measure's format, a share on a stack to 100% ("Goal for Conversion:
+    15.0%"). The line's label says it all where there is room, and the
+    goal's name alone where there is not. Where values are written on the
+    marks it leaves out the value ("Goal for Conversion"), and there is no
+    label where only Novi's own line, which keeps off no other text, can
+    say the goal: on a stack to 100%, beside another format, or without
+    room for the measure. The chart's description, the keyboard's reading
+    of a place (`i`), a picture's description, and a report's text say it
+    whole, once.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts
@@ -5492,7 +5556,10 @@ says how.
   writes a value the same way on an axis, in a tooltip, in a legend, and in
   a table cell. A date or timestamp column with a value before year 1 in
   the report zone shows the era by default. A time grouping keeps its
-  unit's format, and an explicit field format takes precedence.
+  unit's format, and an explicit field format takes precedence. A column of
+  whole numbers is written with no places after the point by default; where
+  the result holds a fraction in it, as a decimal column is. A key's default
+  stays.
 - **Novi shortens only large numbers, and never so a number says
   something else** (`single.ts`). A tile writes a value of a thousand or
   more short where the card is narrow ("12.3M"); a smaller one in full, to
@@ -5510,7 +5577,8 @@ says how.
   or the whole ("0.03%", "99.996%"), then as a bound ("<0.001%",
   ">99.999%"); a hair past the goal reads 100%. A stack to 100% leaves
   its bars' shares, labels and tooltips alike, to Herceg, which writes
-  them by that rule. The suite's reading of a
+  them by that rule, and a goal on one is written by it too, one past
+  the whole always as past it (">100%"). The suite's reading of a
   written number allows a format's rounding, never to zero or across it
   (`says`), and reads a bound as the share it bounds (`shareBound`).
 - **A number is a number however it travels** (`exact.ts`). What a column
@@ -6095,6 +6163,10 @@ too, for scheduled reports, and titles a chart's items the same way.
     with a link to the permissions on collections. It asks again when the
     chosen groups change, and says nothing until the answer for the groups
     chosen now has come.
+  - A password a person types leaves its field as it is sent, on every page
+    that takes one (signing in, setup, an invitation, a reset, a change,
+    making a token, a provider's trial), and no cache of the app holds it.
+    Refused, it is typed again; the rest of the form stays.
   - A sign-in starts its session, and writes a rehash, only if the password
     it checked is still the person's and they are still active, read under
     a lock on their row; a password change is written only over the one it
@@ -6139,29 +6211,57 @@ too, for scheduled reports, and titles a chart's items the same way.
     Lowering the lifetime shortens sessions already open. So a person the
     provider removes, or gives less, keeps what Novi gave them at most
     that long: their next sign-in asks the provider again.
+  - A session begun through a provider that reads each request ends too at
+    the first request that does not name its person
+    ([below](#a-proxy-that-has-signed-people-in)).
 - **Providers** come in three shapes behind one registry
-  (`identity/providers.ts`): redirect (OpenID Connect; later SAML),
-  credentials (passwords; later LDAP), and per-request (later: API keys, a
-  trusted proxy header). A redirect kind declares its settings form, which
-  the admin screen draws as it draws a database engine's, and four
-  operations: `normalize` (check settings, keep secrets apart), `check`
-  (read what the provider publishes), `begin` (where to send the browser),
-  and `complete` (who came back). Everything else below is the same for
-  every kind; only `identity/oidc/` names OpenID Connect.
+  (`identity/providers.ts`), beside Novi's own passwords:
+
+  | Shape | Signs in by | Kinds | Shared code |
+  | --- | --- | --- | --- |
+  | `redirect` | Sending the browser to the provider and back | OpenID Connect; later SAML | `redirect.ts` |
+  | `credentials` | A name and a password typed on Novi's page, checked elsewhere | [LDAP](#signing-in-with-a-directory) | `credentials.ts` |
+  | `per-request` | Reading each request, which says by itself who it is from | [Proxy header](#a-proxy-that-has-signed-people-in) | `arrival.ts` |
+
+  Every kind declares its settings form, which the admin screen draws as
+  it draws a database engine's, `normalize` (check settings, keep secrets
+  apart), and `check` (ask the provider about itself); and then what its
+  shape needs: `begin` and `complete` (where to send the browser, and who
+  came back), `authenticate` (whose a name and a password are), or `read`
+  (who a request is from). What follows once a provider said who someone
+  is, [who gets in](#who-gets-in), the account, the session, and the words
+  of a refusal, is one piece of code for all (`through.ts`). No kind is
+  named outside its own folder (`identity/oidc/`, `identity/ldap/`,
+  `identity/proxy/`) and its one entry in `identity/builtin.ts`.
 
 ### Signing in through a provider
 
 An administrator adds a provider (`/admin/sign-in`): a name, the kind's
 settings (for OpenID Connect: the issuer, the client ID, the client
-secret, and the scopes, `openid email profile` by default), and the
-callback address to register there, `<site>/auth/<slug>/callback`, which
-is shown first. Secrets are sealed with the installation's key, never sent
-back, and kept when a change leaves them out. A provider starts turned
-off; turning it on and off is apart from saving its settings.
+secret, and the scopes, `openid email profile` by default), and, for one
+that sends people away, the callback address to register there,
+`<site>/auth/<slug>/callback`, which is shown first. Secrets are sealed
+with the installation's key, never sent back, and kept when a change
+leaves them out; a change to a setting that decides where a secret goes
+(the kind's `resetOn`: OpenID Connect's issuer, a directory's server and
+how it is reached) asks for the stored secret again, saving and checking
+alike, so no one can have it sent somewhere it was not entered for. A
+provider starts turned off; turning it on and off is apart from saving its
+settings, and refused with what to do where this server cannot use it
+(`cannotUse`).
 
-A sign-in is the authorization code flow with PKCE (`S256`), state, and
-nonce; the client is confidential (`client_secret_basic`, or
-`client_secret_post` when that is all the provider takes) or public.
+**A provider is a way in** while it is on and this server can use it.
+`identity/ways-in.ts` alone decides that, for every sign-in and for every
+count of who can sign in: the administrators a change would leave, the
+people requiring single sign-on would lock out, the last provider while it
+is required, and whether someone's tokens still act for them. One that is
+on where the operator has since taken away what it depends on signs no one
+in, so no one is counted as coming in by it.
+
+An OpenID Connect sign-in is the authorization code flow with PKCE
+(`S256`), state, and nonce; the client is confidential
+(`client_secret_basic`, or `client_secret_post` when that is all the
+provider takes) or public.
 
 1. **Start.** The sign-in page posts to
    `/api/v1/auth/providers/:id/start` with the path the person was going
@@ -6219,6 +6319,137 @@ depend on) do not change while anyone has an identity there: the same
 subject at another issuer is another person. Another issuer is another
 provider.
 
+### Signing in with a directory
+
+LDAP (`identity/ldap/`) signs people in on Novi's own page with the name
+and password they have in a directory, through `ldapts`. The sign-in page
+posts them to `/api/v1/auth/providers/:id/sign-in`. One connection serves
+one sign-in, in this order:
+
+1. **A password that is empty, or could be taken for empty, is refused**
+   before anything is counted or asked. A directory answers a bind with a
+   name and no password as success, for anyone (RFC 4513, 5.1.2). That is
+   a password of no characters; one of blanks is an ordinary password by
+   the document, but no one's, and one made only of characters that show
+   nothing may be prepared into an empty one (RFC 4013), so both are
+   refused too, as is one holding a NUL, where a directory might stop
+   reading. Novi's own account is held to the same, as it is saved and
+   before anything is connected to: finding people as no one is a choice
+   on the form, never what an empty password comes to.
+2. **The attempt is counted** ([Limits](#limits)).
+3. **Novi finds the person** as an account of its own, or as no one where
+   the administrator chose so: a search under the search base for the
+   entries whose sign-in attributes equal the name, of which there must be
+   one. The name is the value of an equality filter and is never written
+   into a filter's text, and no distinguished name is ever made of it, so
+   no character typed means anything there. A name that is not text a name
+   can be (a NUL, a line's end, half a character) is searched for as a
+   name nobody has.
+4. **Novi binds as that entry** with the password. The directory says
+   whether it is right; Novi keeps it for the request alone, in no log,
+   error, or row. The bind asks for the directory's password policy too,
+   where it has one that answers (draft-behera-ldap-password-policy, as
+   OpenLDAP and 389 Directory Server have): a password it says must be
+   changed, or has expired, signs no one in, though the directory took it,
+   and the person is told to change it there. Active Directory has no such
+   answer: it refuses such a bind as it does a wrong password. One result
+   alone says that a password is wrong (49, `invalidCredentials`), and not
+   where the directory marks the account as locked beside it: any other
+   refusal is of something else, and is [no guess](#limits).
+5. **Groups** are read as Novi's own account again: from an attribute of
+   the person's entry (`memberOf`), or by searching for the groups that
+   list the person, and, where asked for, the groups those are in, each
+   once. More than 1,000 refuses the sign-in, since leaving some out would
+   change what someone may see without a word.
+
+No such person, more than one, someone whose guesses are used up, someone
+the directory refuses whatever their password, and a wrong password have
+one answer. Each asks the directory the same, one
+search and one bind (to a random name nobody has, where there is no one to
+try the password on), and is answered after a whole number of seconds, so
+neither the words, nor what the directory is asked, nor, as nearly as can
+be arranged, the time says which it was. A directory that takes more than
+a second to refuse one of them and not another can still be told apart by
+someone who asks often enough; the limits bound how often. An
+administrator's trial says which it was.
+
+- **Who a person is** is an id the directory gives once and never to
+  another entry (`entryUUID`, `objectGUID`, and two others on offer), not
+  a user name, which may be changed or given to someone else later. It is
+  the kind's `identifies`; the directory's address is not, since a copy of
+  a directory, or one that moved, holds the same ids.
+- **The connection** goes through the outbound module
+  (`outboundSocket`), to the address the operator's host rules checked;
+  the library is handed that open socket and can open none. It is
+  encrypted before anything is sent on it, from the start or by StartTLS,
+  its certificate checked for the host as entered against the system's
+  authorities or the one the administrator gave. An unencrypted one is the
+  administrator's choice, whose line on the form says that it lets the
+  network read everyone's password. No referral is followed. All of a
+  sign-in has ten seconds, and the directory may send 4 MiB in it. One
+  that is down, slow, or broken fails for itself alone.
+- **Claims** are `dn`, `groups` (each a distinguished name), the
+  attributes Novi reads, and any attribute a rule or a mapping names. A
+  directory does not say whether an address is verified, so it counts as
+  verified only where the rules vouch for its domain.
+
+### A proxy that has signed people in
+
+**Proxy header** (`identity/proxy/`) signs in whoever a proxy in front of
+Novi names in a header the administrator chose. A header is text anyone
+can send, so it is believed on one condition: the connection itself came
+from an address the operator listed for this, in `NOVI_SIGN_IN_PROXIES`.
+From anywhere else, the request is read as naming no one.
+
+- **A list of its own.** `NOVI_TRUSTED_PROXIES` counts for nothing here.
+  It says whose `X-Forwarded-For` is believed, so it holds load balancers,
+  or the network they are in, and a load balancer passes on every header a
+  visitor sends. An administrator who adds this provider is often not who
+  wrote that list; whose word signs people in is for the operator to say,
+  by itself.
+- **A narrow one.** A network wider than a /24 (a /64 of IPv6) stops the
+  server at start: that is one network of machines at most, and any larger
+  one holds others than the proxies.
+- **Without it**, the provider cannot be turned on, and one already on
+  signs no one in and is no one's way in, wherever those are counted. An
+  operator who empties the list can so leave no administrator who can sign
+  in, which no rule in Novi can refuse: the recovery command is the way
+  back.
+
+Whether the proxy removes the same headers from what it is sent, Novi
+cannot see; the form says that it must, and there is no header by default,
+not even one proxies commonly send. A header is read by its exact name, in
+any letter case: one spelled with an underscore for a dash is another.
+[Running Novi](running.md#behind-a-proxy-that-signs-people-in) says what
+must be true of the network.
+
+- **One name.** The header must be sent once and hold one name or address,
+  in UTF-8, without blanks, commas, or characters that show nothing. Two
+  headers, or a list, is what a proxy that adds its own beside a visitor's
+  makes; they are read from the request as it arrived (Node's
+  `rawHeaders`), since Node drops or joins them. Anything else signs no
+  one in. An empty header names no one.
+- **The session is Novi's own.** It begins in one place, a `POST` to
+  `/api/v1/auth/providers/:id/continue`. A page first asks who is signed
+  in (`GET /api/v1/auth/status`); the answer marks the provider that names
+  the request's person (`arriving`) and makes nothing: no account, no
+  session, no entry in Activity. The app then sends the `POST` at once,
+  with nothing to press.
+- **Requests that change things**, that `POST` among them, keep their own
+  protections (the site's `Origin` and the custom header): the proxy adds
+  its header to requests a page elsewhere has the browser send, too, so
+  such a page signs no one in.
+- **Every request of the session** is held to the header still naming the
+  same person: one that names someone else, or no one, or did not come
+  through the proxy, ends the session and is answered as without one. So a
+  session's cookie taken from a browser opens nothing by itself.
+- **Signing out** lasts in that browser until the person goes on by a
+  button on the sign-in page: a cookie remembers it, since the next
+  request names them again. A page that goes on by itself says so
+  (`asked: false`), and is refused where that cookie is.
+- **Tokens** are asked for as ever: the header stands in for none, and
+  `/mcp` does not read it.
+
 ### Who gets in
 
 An identity is (provider, subject). Someone with an identity signs in to
@@ -6271,14 +6502,26 @@ that account.
 ### Trying a provider
 
 **Try it** on a saved provider, on or off, runs a sign-in that starts no
-session and changes nothing. The callback sends the administrator back to
+session and changes nothing: with the name and password typed on the
+provider's page, or on the administrator's own request
+(`/api/v1/sign-in-providers/:id/trial/here`, counted against the limits a
+sign-in is), or by going to the provider and back. That callback sends the administrator back to
 the provider's page with the provider's answer in the address's fragment
 (`#trial=`), which the page takes out of the address and posts to
 `/api/v1/sign-in-providers/:id/trial/complete`; the server completes it
 once, for the administrator who began it, and answers with who the
 provider said signed in, every claim, and what Novi would do with them.
-It is shown once and stored nowhere. From the claims shown, a value can be
-mapped to a group or a claim to an attribute, as a change to save.
+It is shown once and stored nowhere. Where a kind can say what was wrong
+in words of its own (`SignInError`'s `said`), the trial shows them, and
+the sign-in page never does. From the claims shown, a value can be mapped
+to a group or a claim to an attribute, as a change to save.
+
+A trial carries the revision the page shows, and is refused with a
+conflict, before anything is sent anywhere, once that is not the saved
+one: a password goes only where the administrator saw it would. When the
+page reads a newer revision, it drops what a trial found and one still on
+its way. **Check** of a saved provider's form is held to the same: its
+answer is shown beside the revision it was over, and beside no other.
 
 ### Requiring single sign-on
 
@@ -6287,13 +6530,13 @@ links, and reset links for everyone; the server's recovery command still
 makes a link that works ([Running Novi](running.md#locked-out)). Sessions
 already open, a password's included, go on until they end.
 
-- Only an administrator whose session began through a provider that is on
-  may turn it on, so they know it works; at least one provider must be on.
+- Only an administrator whose session began through a provider that is a
+  way in may turn it on, so they know it works.
 - Before it is turned on, the screen says who could not sign in: active
-  people without an identity at a provider that is on, whose address's
-  domain no such provider joins.
-- While it is on, the last provider that is on can be neither turned off
-  nor deleted.
+  people without an identity at a provider that is a way in, whose
+  address's domain no such provider joins.
+- While it is on, the last provider that is a way in can be neither turned
+  off nor deleted.
 
 ### Taking a way in away
 
@@ -6354,10 +6597,36 @@ block one subscriber is given.
 | Password sign-in, one account from one address | 10 failures | Before the password is hashed; a success gives its attempt back. |
 | Password sign-in, one account from anywhere | 100 failures | As above. Its tripping is audited (`user.sign-in-limited`, with the address) once per window. |
 | Password sign-in, one address | 50 failures | As above. |
+| A name and password a provider checks | As the three above | By the name as typed (letter case, blanks, and characters that show nothing make no other name) at that provider; the count for an address is the same one, so a provider adds no guesses. Not counted when the provider did not answer. |
+| Wrong passwords for one person at a provider that checks them | As many in a row as its settings say (4 by default), then none for 30 minutes after the last | Before each is sent on, by the provider's own id for the person, so the ways of typing one name share it, and settled as soon as the provider answers it, as below. Audited as above. |
 | Checking a person's own password, one account (changing it; making a token) | 10 wrong passwords | Before the check; a right one gives it back. |
 | Sign-ins through a provider begun, one address | 200 that did not end in a sign-in | At the start; given back when the callback signs someone in. |
 | Callbacks from a provider, one address | 50 that did not sign anyone in | Only once the binding cookie matched a live attempt: a page elsewhere can make its visitors' browsers send callbacks, and none of them is counted. |
 | Setup, one address | 20 | Before the link is checked. |
+
+A directory counts wrong passwords itself, and locks the account past its
+own limit, everywhere the account is used. Kept below that limit, the
+count for one person means that nobody can have Novi's sign-in page lock
+someone out of the directory, as long as the directory forgets wrong
+passwords within the 30 minutes too: at most, someone who keeps guessing
+keeps them out of Novi's page. While it is used up, the right password is
+answered as a wrong one is, and not sent on.
+
+Each guess at a provider that checks passwords is counted by itself
+(`identity/guesses.ts`), since what counts depends on how it was answered:
+
+| The guess | Counts |
+| --- | --- |
+| On its way, or never answered (the connection broke, the server died) | Yes: the directory may have counted it |
+| Answered as wrong | Yes, from when it was answered |
+| Answered as right | No, whatever fails after it (the groups cannot be read, the rules let no one in); nor do the wrong ones answered before it was sent, which the directory forgets with it. Those still on their way, and those answered since, go on counting. |
+| Answered without judging the password (the account is locked, a rule or a failure refuses it, the directory is busy, takes none on this connection, or names another server) | No, and the wrong ones answered before it still do. Someone unlocked in the directory signs in at once. |
+
+A directory that answers for a locked account exactly as for a wrong
+password (Active Directory does) leaves nothing to tell them apart by, so
+that counts as wrong. The limits by name and address count every refusal
+alike, judged or not: were a locked person's not counted there, asking on
+without ever being told to wait would say who is locked.
 
 Ten guesses from another address never keep an account's owner out. The
 account's own ceiling bounds guessing spread over many addresses: 100 in
@@ -6522,13 +6791,15 @@ and by the admin screens to explain):
   narrowed there. An installation set up before keeps the grants it has:
   no migration widens anyone's access.
 - **Who can open a collection** is part of every collection the API
-  returns (`audience`): its owner alone for a personal collection,
+  returns (`audience`): its owner for a personal collection,
   everyone when Everyone may see it, or the groups that may (the first
   three by name, and how many more), each decided by `core`'s
   `groupsThatCanSee`: every group's grants are read once for a request and
   indexed by collection (`ContentGrantIndex`), and each collection's path
-  is walked once, reading only the grants on it. Screens say it wherever a
-  collection is offered or shown.
+  is walked once, reading only the grants on it. Administrators can open
+  every collection, so `audience` leaves them out; screens say it wherever
+  a collection is offered or shown, and name administrators where nobody
+  but them and an owner can open it.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
 
@@ -6888,9 +7159,9 @@ checker decides as for the person, then narrows:
   results may hold: it is how the organization is arranged, not content
   or data, and no tool acts on it.
 - A limit to data sources hides every other source; a limit to
-  collections hides every other collection and what it holds. The
-  person's own collection is not implied: a token limited to Finance does
-  not write to it.
+  collections hides every collection but those and the ones inside them,
+  with what it holds. The person's own collection is not implied: a token
+  limited to Finance does not write to it.
 - Where an agent may write is part of the narrowing, so every change
   decides it as it decides a person's level: inside the change's own
   transaction, under the collection tree's lock. A folder of the person's
@@ -7196,9 +7467,9 @@ logged by its kind alone.
 | Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
-| Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page sends them through their provider and back. |
+| Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page has them sign in through their provider again (there and back, or in the dialog). |
 | Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
-| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
+| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is a way in; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security
 
@@ -7213,8 +7484,15 @@ logged by its kind alone.
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
 | Taking over an account through SSO | Identities keyed by provider and subject, and the provider's issuer and client fixed while it has any; no joining by address unless an administrator turns it on for named domains, and only by a verified address compared without Unicode case folding; an unverified address matched to no account; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser by a `__Host-` cookie, marked used before the provider is contacted; ID tokens checked for signature against published key pairs, issuer, audience, expiry, and nonce. |
 | Staying in after being put out | Sessions begun through a provider end when it is turned off or deleted, when the person is disconnected from it, and at its own lifetime; deactivating someone ends their sessions and links. |
-| Locking an installation out | Turning off, deleting, unmapping, and disconnecting refused when no administrator who can sign in would be left; the recovery command makes one when none can. |
-| Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects followed; `https` only, but loopback where the operator allows plain `http`. |
+| Locking an installation out | Turning off, deleting, unmapping, and disconnecting refused when no administrator who can sign in would be left. An operator's settings are not Novi's to refuse. The recovery command makes one when none can. |
+| Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects or referrals followed; `https` only, but loopback where the operator allows plain `http`. |
+| Typed text that means something to a directory | A name is only ever the value of an equality filter; no filter's text and no distinguished name is made of it. |
+| A directory that takes an empty password | An empty password, and one a directory could take for empty, refused before anything is asked; an entry without a name signs no one in. |
+| Learning who has an account in a directory | One answer for nobody, two people, and a wrong password, from the same questions asked, at whole seconds. |
+| Guessing at a directory, or locking people out of it, through Novi | The limits passwords have, and a few wrong passwords in a row for one person, by the directory's own id for them ([Limits](#limits)). |
+| Passwords on their way to a directory | TLS from the start or StartTLS, checked before anything is sent; unencrypted only by an administrator's choice. |
+| Sending a stored provider secret somewhere else | A changed issuer, or a changed directory server, port, security, or certificate, asks for the secret again before it is used. |
+| Someone writing a trusted proxy's header themselves | Believed from the addresses in `NOVI_SIGN_IN_PROXIES` alone, a short list apart from the load balancers', sent once, holding one name; read again at every request of the session; never in place of a token. |
 | Provider text in pages and logs | What a provider or a callback sends is never shown, logged, or stored; failures are said in Novi's own words. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
@@ -7481,13 +7759,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   discards them.
 - **Share**, on a saved question's page and in a dashboard's header,
   says who can open it from the `audience` the server sends with it, and
-  copies its link. It never changes a grant: where only its owner can open
-  it, it moves it to a collection the person may add to and others can
-  open, through the routes Move uses; a dashboard's questions its new
-  readers could not open (each card's question carries its own
-  `audience`) move first, the dashboard last, so its readers never meet a
-  card left behind. The tree's answer says whether the person may add to
-  any shared collection (`canAddShared`), so Share can say whom to ask.
+  copies its link. It never changes a grant: where only its owner and
+  administrators can open it, it moves it to a collection the person may
+  add to and others can open, through the routes Move uses; a dashboard's
+  questions its new readers could not open (each card's question carries
+  its own `audience`) move first, the dashboard last, so its readers never
+  meet a card left behind. The tree's answer says whether the person may
+  add to any shared collection (`canAddShared`), so Share can say whom to
+  ask.
   **Add to dashboard** on a saved question opens a dashboard the person
   may edit, or a new one, in its editor with the question on a new card.
 - The browse, question, and dashboard pages, with the query library and
@@ -7619,6 +7898,18 @@ Every response carries one (`apps/server/src/http/security.ts`).
   Pages give it a run, the stored type, and sparse settings; everything
   else comes from the registry the app provides at its root. Herceg and
   each visualization's code load when a result is first drawn.
+  Whatever fails (the run, choosing what draws it, loading the code,
+  making the drawing, painting it) is shown by one component, `Failure`:
+  what a definition throws as it is asked whether it fits, and what a
+  drawing throws or reports, is held by the boundary around each
+  (`DrawBoundary`), so the cards beside it stand. It says
+  what an error holds only under a root that says whoever is looking is
+  signed in (`SignedInProvider`, beside the registry): the app's does, and
+  a published page's, or one that says nothing, reads what failed and what
+  to do. The same holds where a visualization does not fit or was saved
+  with a column that is gone: why is a definition's words, or a column's
+  name, and is said to whoever is signed in. Nor is an error written to a visitor's console, where React puts
+  what a boundary caught (`publicRoot`).
 - Results are kept out of React state: Herceg tables are cached by run id,
   a dashboard's cards each read their own run from the page's runner, and
   cards are memoized so layout changes do not redraw charts. While a card
@@ -7651,7 +7942,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   that prepares the server where one is needed, and a program one needs
   running beside it (the sign-in walkthrough's provider, an InfluxDB),
   started first, whose printed variables the preparation and the steps
-  read, and stopped when it ends. `pnpm walkthroughs` builds the app, starts the
+  read, and stopped when it ends; one that needs the server started another
+  way starts its own (`startServer`). `pnpm walkthroughs` builds the app, starts the
   server on an empty data directory, and runs them all with `--strict` on
   that one new installation, in the order that lets each build on the
   last.
@@ -7704,7 +7996,9 @@ those.
   default) while its name stays in the text. Their controls are the
   dashboard filter bar's, above the answer. A value is sent exactly: a
   tag left alone takes its default on the server, and one cleared is sent
-  as cleared. A run refused for a tag's value opens its control.
+  as cleared. A run refused for a tag's value opens its control, once
+  nothing lies over the page: it takes focus, so it never opens over a
+  dialog or the search while something is typed there.
 - **The draft** takes the text when typing rests (300 ms; the first
   change after a rest at once, so the page shows it has changes before
   anything is clicked), when it runs, and when focus leaves the editor;
@@ -7757,7 +8051,8 @@ startup.
   one stops the server with a message naming it. Settings an admin may
   change at run time are in the application database. `NOVI_SITE_URL` is
   the one source of the public origin: for cookies, redirects, and the
-  cross-site check.
+  cross-site check. [Environment variables](guide/reference/settings.md)
+  lists every one, from the code.
 
 | Variable | Default | Holds |
 | --- | --- | --- |
@@ -7768,6 +8063,7 @@ startup.
 | `NOVI_SECRET_KEY` | | 32 bytes in base64 (`openssl rand -base64 32`); several, comma-separated, newest first, to replace a key. Required with `NOVI_DATABASE_URL`. |
 | `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |
 | `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
+| `NOVI_SIGN_IN_PROXIES` | | Comma-separated addresses, or networks no wider than a /24 (a /64 for IPv6), of proxies whose header may [sign people in](#a-proxy-that-has-signed-people-in) where an administrator set that up. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies and uploaded files. Several servers must share it. |
@@ -7897,7 +8193,15 @@ packages named in configuration is on the [roadmap](roadmap.md).
   provider of Novi's own (`test/support/oidc-provider.ts`), as strict as a
   real one and able to misbehave in each way Novi must refuse; the
   sign-in walkthrough runs the same provider (`oidc-serve.ts`) for a
-  browser.
+  browser. Signing in with a directory runs against one of Novi's own too
+  (`ldap-directory.ts`), which reads and writes the protocol's messages
+  itself, counts wrong passwords and locks entries, and can answer an
+  empty password as success, stall, break off, or refer elsewhere; the
+  `sign-in-directory` walkthrough runs it over TLS (`ldap-serve.ts`). A
+  proxy's header is tested in process, and over real connections where it
+  is sent twice; the `sign-in-proxy` walkthrough gives a browser a proxy
+  of its own, and starts the server again with no proxy listed, with every
+  address, with this one's, and with another's.
   Several servers on one database are tested on PGlite, with statements
   held between a server's steps, and on a PostgreSQL server, each with
   pools of their own; `pnpm several-servers` runs real server processes on

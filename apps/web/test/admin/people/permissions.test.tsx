@@ -1,9 +1,9 @@
-import { EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
+import { attr, call, col, EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pickCollection } from "../../pick.ts";
-import { openApp, refuse } from "../harness.tsx";
+import { ok, openApp, refuse } from "../harness.tsx";
 import { collection, FakePeopleNovi } from "./fake.ts";
 import { choose, grantsSent, warehouse } from "./helpers.ts";
 
@@ -59,7 +59,10 @@ describe("data permissions", () => {
     const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
     const level = within(list).getByRole("combobox", { name: "What Support may do on Warehouse" });
     expect(level.textContent).toBe("can build questions");
-    expect(within(list).getByText("Different access to a table takes away SQL.")).toBeTruthy();
+    // Saved questions written in SQL are still Support's to see: only writing it is lost.
+    expect(
+      within(list).getByText("Different access to a table takes away writing SQL."),
+    ).toBeTruthy();
     // What was chosen is still what the list marks, and can be changed.
     await user.click(level);
     expect(
@@ -69,14 +72,22 @@ describe("data permissions", () => {
     ).toBe("true");
     await user.keyboard("{Escape}");
 
+    // A table closed to Support takes away those questions too.
+    await choose(user, "What Support may do on Orders", "cannot see anything");
+    expect(
+      within(list).getByText(
+        "Different access to a table takes away writing SQL and seeing questions written in it.",
+      ),
+    ).toBeTruthy();
+
     // Without the exception, the sentence says SQL again.
     await user.click(
       within(list).getByRole("button", { name: "Remove Support's different access to Orders" }),
     );
     expect(level.textContent).toBe("can build questions and write SQL");
-    expect(within(list).queryByText(/takes away SQL/)).toBeNull();
+    expect(within(list).queryByText(/takes away/)).toBeNull();
 
-    // A row policy takes it away too.
+    // A row policy takes away both.
     await user.click(
       within(list).getByRole("button", {
         name: "Different access to a table or schema for Support",
@@ -95,9 +106,105 @@ describe("data permissions", () => {
     await user.click(await screen.findByRole("option", { name: "Country" }));
     await user.type(within(editor).getByRole("combobox", { name: "Attribute" }), "country");
     await user.click(within(editor).getByRole("button", { name: "Limit rows" }));
-    expect(await within(list).findByText("A row policy takes away SQL.")).toBeTruthy();
+    expect(
+      await within(list).findByText(
+        "A row policy takes away writing SQL and seeing questions written in it.",
+      ),
+    ).toBeTruthy();
     expect(level.textContent).toBe("can build questions");
     expect(customers).toBeTruthy();
+  });
+
+  it.each([
+    { how: "a table is closed to it", differs: { level: "none" as const } },
+    {
+      how: "its rows of a table are limited",
+      differs: {
+        level: "query" as const,
+        rowPolicy: call("=", [col("country"), attr("country")]),
+      },
+    },
+  ])(
+    "says a group that writes no SQL stops seeing questions in it once $how",
+    async ({ differs }) => {
+      const user = userEvent.setup();
+      const { api, support, source, customers } = warehouse();
+      const held = api.dataGrants.get(source.id);
+      if (!held) throw new Error("No grants");
+      held.grants = [
+        {
+          groupId: support.id,
+          datasourceId: source.id,
+          scope: { kind: "source" },
+          level: "query",
+        },
+        {
+          groupId: support.id,
+          datasourceId: source.id,
+          scope: { kind: "table", tableId: customers },
+          ...differs,
+        },
+      ];
+      openApp("/admin/permissions", api);
+      const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
+      expect(
+        within(list).getByRole("combobox", { name: "What Support may do on Warehouse" })
+          .textContent,
+      ).toBe("can build questions");
+      // In the words of One person.
+      expect(
+        within(list).getByText("Cannot see questions written in SQL on Warehouse."),
+      ).toBeTruthy();
+      await user.click(
+        within(list).getByRole("button", {
+          name: "Remove Support's different access to Customers",
+        }),
+      );
+      expect(within(list).queryByText(/written in SQL/)).toBeNull();
+    },
+  );
+
+  it("says a group keeps the SQL Everyone gives, and its own setting as it is", async () => {
+    const user = userEvent.setup();
+    const { api, support, source, customers } = warehouse();
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    const whole = {
+      datasourceId: source.id,
+      scope: { kind: "source" as const },
+      level: "query" as const,
+      native: true,
+    };
+    held.grants = [
+      { ...whole, groupId: EVERYONE_GROUP_ID },
+      { ...whole, groupId: support.id },
+      {
+        groupId: support.id,
+        datasourceId: source.id,
+        scope: { kind: "table", tableId: customers },
+        level: "none",
+      },
+    ];
+    openApp("/admin/permissions", api);
+    const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
+    const level = within(list).getByRole("combobox", { name: "What Support may do on Warehouse" });
+    expect(level.textContent).toBe("can build questions");
+    expect(
+      within(list).getByText(
+        "Can still write SQL: Everyone can build questions and write SQL on Warehouse, and everyone in Support is in Everyone.",
+      ),
+    ).toBeTruthy();
+    expect(within(list).queryByText(/takes away/)).toBeNull();
+
+    // Taken from Everyone, it is taken from Support, whose own setting stays.
+    await choose(user, "What Everyone may do on Warehouse", "cannot see anything");
+    expect(
+      within(list).getByText(
+        "Different access to a table takes away writing SQL and seeing questions written in it.",
+      ),
+    ).toBeTruthy();
+    expect(within(list).queryByText(/Can still/)).toBeNull();
+    expect(level.textContent).toBe("can build questions");
   });
 
   it("shows a grant that gives what the wider one gives, marked, and removes it when asked", async () => {
@@ -279,8 +386,17 @@ describe("data permissions", () => {
     expect(within(editor).getByRole("combobox", { name: "Condition" }).textContent).toBe(
       "is the person's",
     );
-    await user.type(within(editor).getByRole("combobox", { name: "Attribute" }), "country");
-    await user.click(within(editor).getByRole("button", { name: "Limit rows" }));
+    // Each choice hands the keyboard to what takes its value: typed, and added by Enter.
+    const attribute = within(editor).getByRole("combobox", { name: "Attribute" });
+    await waitFor(() => expect(document.activeElement).toBe(attribute));
+    // The choice it already has hands it on as another does.
+    await choose(user, "Condition", "is the person's");
+    await waitFor(() => expect(document.activeElement).toBe(attribute));
+    await choose(user, "Condition", "is not the person's");
+    await waitFor(() => expect(document.activeElement).toBe(attribute));
+    await choose(user, "Condition", "is the person's");
+    await waitFor(() => expect(document.activeElement).toBe(attribute));
+    await user.keyboard("country{Enter}");
 
     const phrase = await screen.findByRole("button", {
       name: "Rows of Support on Customers: Country is the person's country",
@@ -318,6 +434,47 @@ describe("data permissions", () => {
         ],
       },
     });
+  });
+
+  it("gives the keyboard back to a policy's condition when its column has no values to choose from", async () => {
+    const user = userEvent.setup();
+    const { api, source } = warehouse();
+    const country = api.tables
+      .get(source.id)
+      ?.flatMap((each) => each.fields)
+      .find((each) => each.name === "country");
+    if (!country) throw new Error("No country");
+    country.fingerprint = {
+      distinctCount: 0,
+      nullShare: 1,
+      min: null,
+      max: null,
+      sampledAt: "2026-12-04T08:00:00.000Z",
+    };
+    const listed = /^\/api\/v1\/fields\/[^/]+\/values$/;
+    api.interrupts.push({
+      method: "GET",
+      path: listed,
+      answer: () => ok({ values: [], truncated: false, timedOut: false, someFailed: false }),
+    });
+    const values = api.hold("GET", listed);
+    openApp("/admin/permissions", api);
+    await user.click(
+      await screen.findByRole("button", { name: "Limit the rows of Support on Customers" }),
+    );
+    const editor = await screen.findByRole("dialog", { name: "Limit rows" });
+    await choose(user, "Column", "Country");
+    await choose(user, "Condition", "is one of");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(editor).getByRole("status", { busy: true })),
+    );
+    values.end();
+    await within(editor).findByText("No values to choose from.");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(editor).getByRole("combobox", { name: "Condition" }),
+      ),
+    );
   });
 
   it("keeps a policy's other options when its value is edited", async () => {

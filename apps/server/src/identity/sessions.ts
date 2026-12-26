@@ -1,9 +1,9 @@
-import { newId } from "@novi/core";
+import { type FormValue, newId } from "@novi/core";
 import { and, desc, eq, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { DB_NOW, interval } from "../db/now.ts";
-import { sessions, users } from "../db/schema.ts";
+import { identities, sessions, signInProviders, users } from "../db/schema.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import type { RequestInfo, Services } from "../services.ts";
@@ -31,6 +31,15 @@ export interface SessionInfo {
   id: string;
   userId: string;
   expiresAt: Date;
+}
+
+/**
+ * A live session, with the provider it began through and the subject its
+ * person has there: what a provider that reads each request is held to.
+ * Null for a password or a one-time link.
+ */
+export interface LiveSession extends SessionInfo {
+  through: { type: string; settings: FormValue; subject: string | null } | null;
 }
 
 /**
@@ -133,7 +142,7 @@ export async function sessionBeganWithin(
 export async function resolveSession(
   services: Pick<Services, "config" | "db">,
   token: string,
-): Promise<SessionInfo | null> {
+): Promise<LiveSession | null> {
   if (token.length < 16 || token.length > 128) return null;
   const [row] = await services.db
     .select({
@@ -143,9 +152,17 @@ export async function resolveSession(
       active: users.active,
       ended: sql<boolean>`(${sessions.expiresAt} <= ${DB_NOW} or ${sessions.lastSeenAt} <= ${DB_NOW} - ${interval(services.config.sessions.idleMs)})`,
       stale: sql<boolean>`${sessions.lastSeenAt} <= ${DB_NOW} - ${interval(TOUCH_INTERVAL_MS)}`,
+      type: signInProviders.type,
+      settings: signInProviders.settings,
+      subject: identities.subject,
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
+    .leftJoin(signInProviders, sql`${signInProviders.id}::text = ${sessions.method}`)
+    .leftJoin(
+      identities,
+      and(eq(identities.providerId, signInProviders.id), eq(identities.userId, sessions.userId)),
+    )
     .where(eq(sessions.tokenHash, hashToken(token)));
   if (!row) return null;
   if (!row.active || row.ended) {
@@ -155,7 +172,15 @@ export async function resolveSession(
   if (row.stale) {
     await services.db.update(sessions).set({ lastSeenAt: DB_NOW }).where(eq(sessions.id, row.id));
   }
-  return { id: row.id, userId: row.userId, expiresAt: row.expiresAt };
+  return {
+    id: row.id,
+    userId: row.userId,
+    expiresAt: row.expiresAt,
+    through:
+      row.type === null
+        ? null
+        : { type: row.type, settings: row.settings ?? {}, subject: row.subject },
+  };
 }
 
 /** Ends one session. */

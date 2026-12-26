@@ -10,6 +10,7 @@ import {
   PLACE_BYTES_COMPARE,
   PLACE_BYTES_TEXT,
   PLACE_COMPARE,
+  PLACE_MISSING,
   PLACE_TEXT,
   type Place,
   placeAfter,
@@ -510,6 +511,7 @@ describe("places", () => {
       exact: true,
     };
     const compare = (operator: string) => call(PLACE_COMPARE, [col("at"), lit(text)], { operator });
+    const unheld = call(PLACE_MISSING, [col("at")]);
     expect(
       placeCondition(
         [
@@ -518,9 +520,18 @@ describe("places", () => {
         ],
         place,
       ),
-    ).toEqual(
-      OR(OR(compare("<"), missing("at")), AND(compare("="), call(">=", [col("id"), lit(3)]))),
-    );
+    ).toEqual(OR(OR(compare("<"), unheld), AND(compare("="), call(">=", [col("id"), lit(3)]))));
+    // Missing as the order sorts it: a time that is there and shows blank has a place of its own.
+    const past = { ...place, values: [null, 3] };
+    expect(
+      placeCondition(
+        [
+          { column: "at", direction: "asc" },
+          { column: "id", direction: "asc", present: true },
+        ],
+        past,
+      ),
+    ).toEqual(AND(unheld, call(">=", [col("id"), lit(3)])));
   });
 
   it("are reached by a condition in the order's directions, missing values last", () => {
