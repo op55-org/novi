@@ -26,7 +26,7 @@ import {
 } from "@novi/core";
 import { sqlite } from "@novi/sql";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runError, runEvents, runResult } from "./support/sample-world.ts";
+import { runError, runEvents } from "./support/sample-world.ts";
 import {
   changePerson,
   createTestServer,
@@ -254,25 +254,27 @@ const nativeCount = (): Query => ({
   tags: [],
 });
 
+/** A run's rows, or the code it was refused with. */
+function answered(events: Awaited<ReturnType<typeof runEvents>>): unknown {
+  const error = events.find((event) => event.type === "error");
+  if (error?.type === "error") return error.error.code;
+  const result = events.find((event) => event.type === "result");
+  if (result?.type !== "result") throw new Error("The run gave no result.");
+  return resultRows(result.result);
+}
+
 /** What the server does when the person runs a query: its rows, or the code it is refused with. */
 async function runs(person: string, query: Query): Promise<unknown> {
   const client = people[person]?.client;
   if (!client) throw new Error(`No ${person}.`);
-  const events = await runEvents(client, runRoutes.adHoc, { body: { query } });
-  const error = events.find((event) => event.type === "error");
-  if (error?.type === "error") return error.error.code;
-  return resultRows(await runResult(client, runRoutes.adHoc, { body: { query } }));
+  return answered(await runEvents(client, runRoutes.adHoc, { body: { query } }));
 }
 
 /** The same, of a question an administrator saved, run as saved. */
 async function runsSaved(person: string, id: string): Promise<unknown> {
   const client = people[person]?.client;
   if (!client) throw new Error(`No ${person}.`);
-  const input = { params: { id }, body: {} };
-  const events = await runEvents(client, runRoutes.question, input);
-  const error = events.find((event) => event.type === "error");
-  if (error?.type === "error") return error.error.code;
-  return resultRows(await runResult(client, runRoutes.question, input));
+  return answered(await runEvents(client, runRoutes.question, { params: { id }, body: {} }));
 }
 
 /** Customers counted by country straight from the file, for the countries given (all when absent). */
