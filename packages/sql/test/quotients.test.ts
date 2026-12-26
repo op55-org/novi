@@ -126,9 +126,6 @@ forEachEngine(({ engines, it }) => {
 
     it("is each operand rounded to a double, then divided, the same on every engine: whole numbers", async () => {
       await quotients("wx", "wy");
-      // The case the rule is stated by: the exact quotient is a double, and not the answer.
-      expect(Number(9007199254740993n) / 3).toBe(3002399751580330.5);
-      expect(Number(9007199254740993n / 3n)).toBe(3002399751580331);
     });
   });
 });

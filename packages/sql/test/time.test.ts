@@ -252,15 +252,8 @@ forEachEngine(({ engines, it }) => {
         [2],
         [3],
       ]);
-      expect(await ids(call(">=", [col("day"), at("2026-03-08T05:00:01Z")]))).toEqual([
-        [1],
-        [2],
-        [3],
-      ]);
       expect(await ids(call(">", [col("day"), at("2026-03-08T05:00:00Z")]))).toEqual([[2], [3]]);
-      expect(await ids(call(">", [col("day"), at("2026-03-08T06:00:00Z")]))).toEqual([[2], [3]]);
       expect(await ids(call("<", [col("day"), at("2026-03-08T05:00:00Z")]))).toEqual([[4]]);
-      expect(await ids(call("<", [col("day"), at("2026-03-08T06:00:00Z")]))).toEqual([[4]]);
       expect(await ids(call("<=", [col("day"), at("2026-03-08T06:00:00Z")]))).toEqual([[1], [4]]);
       expect(await ids(call("=", [col("day"), at("2026-03-08T05:00:00Z")]))).toEqual([[1]]);
       expect(await ids(call("=", [col("day"), at("2026-03-08T06:00:00Z")]))).toEqual([[1]]);

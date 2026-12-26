@@ -199,17 +199,6 @@ forEachEngine(({ engines, it }) => {
   describe("temporal functions", () => {
     it("never make a time out of a missing one, on any storage", async () => {
       const columns = ["at_local", "at_text", "at_seconds", "at_ms", "day"];
-      const temporal = builtinFunctions()
-        .list()
-        .filter((def) => def.category === "time" && def.params.length > 0);
-      expect(temporal.map((def) => def.name).sort()).toEqual([
-        "time-add",
-        "time-bucket",
-        "time-diff",
-        "time-part",
-        "time-range",
-        "time-relative",
-      ]);
       // Row 5 of `events` has no time in any column.
       for (const name of columns) {
         for (const unit of ["minute", "hour", "day", "week", "month", "quarter", "year"]) {

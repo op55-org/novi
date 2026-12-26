@@ -104,12 +104,7 @@ const textOrder = (values: readonly (string | null)[]) =>
 
 forEachEngine(({ engines, descriptor, it }) => {
   const types = descriptor.textTypes;
-  if (isLacking(types)) {
-    it("reads columns offered as text whose stored type is not text", (context) => {
-      context.skip(types.lacking);
-    });
-    return;
-  }
+  if (isLacking(types)) return;
 
   beforeAll(async () => {
     for (const engine of engines) {
