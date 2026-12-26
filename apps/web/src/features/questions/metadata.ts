@@ -191,7 +191,7 @@ export function questionMetadata(
 }
 
 /** How often the list is read again while a source's tables are being read, in milliseconds. */
-const READING_POLL_MS = 3000;
+export const READING_POLL_MS = 3000;
 
 /** Whether a source's tables are being read now: its sync is waiting or running. */
 const beingRead = (source: DatasourceSummary) =>
