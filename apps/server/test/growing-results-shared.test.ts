@@ -1,11 +1,11 @@
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
 import { CLUSTER_DATABASE, type Cluster, startCluster } from "./support/cluster.ts";
 import { answerLarge, run, whole } from "./support/cluster-runs.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
-import { sleep, waitFor } from "./support/waiting.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * A result that waits to grow while several servers' runs wait on its
@@ -20,6 +20,7 @@ const BUSY = /The server is busy holding other large results/;
 
 let cluster: Cluster | null = null;
 afterEach(async () => {
+  vi.restoreAllMocks();
   await cluster?.stop();
   cluster = null;
 });
@@ -167,9 +168,32 @@ describe("a shared execution whose result waits to grow", () => {
 });
 
 describe("a claimed statement whose runner waits for its result's room", () => {
-  // A statement's time is one second here, and the runner waits longer than that for room
-  // (within its waits' thirty seconds): time that went on for the runs waiting on the other
-  // server would end them before the room is given back.
+  /** A run's time, far more than a busy machine takes to come to its wait. */
+  const LIMIT = 60_000;
+
+  /**
+   * The timers that would end a run for its time, as they are armed and cleared: the ones set
+   * for its limit or a little less, which nothing else here is.
+   */
+  function limitsArmed(): ReadonlySet<unknown> {
+    const armed = new Set<unknown>();
+    const [set, clear] = [globalThis.setTimeout, globalThis.clearTimeout];
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      done: (...given: unknown[]) => void,
+      ms?: number,
+      ...given: unknown[]
+    ) => {
+      const timer = set(done, ms, ...given);
+      if (ms !== undefined && ms > LIMIT / 2 && ms <= LIMIT) armed.add(timer);
+      return timer;
+    }) as typeof setTimeout);
+    vi.spyOn(globalThis, "clearTimeout").mockImplementation((timer) => {
+      armed.delete(timer);
+      clear(timer);
+    });
+    return armed;
+  }
+
   for (const wait of ["its first room", "its whole limit"] as const) {
     it(`stops the time of runs waiting on another server while it waits for ${wait}`, async () => {
       cluster = await startCluster({
@@ -178,8 +202,8 @@ describe("a claimed statement whose runner waits for its result's room", () => {
         statementLimit: 8,
         delayMs: 5,
         runLimits: {
-          timeoutMs: 1_000,
-          queueWaitMs: 30_000,
+          timeoutMs: LIMIT,
+          queueWaitMs: 10 * LIMIT,
           maxResultBytes: 8 * MB,
           heldResultBytes: 16 * MB,
         },
@@ -202,6 +226,7 @@ describe("a claimed statement whose runner waits for its result's room", () => {
           (row) => row.status,
         );
       const query = on.native("select 'held' as n");
+      const armed = limitsArmed();
       const local = run(on, 0, "analyst", query);
       await waitFor(
         async () => here.memory.waiting === 1 && (await statuses()).join() === "waiting",
@@ -214,8 +239,14 @@ describe("a claimed statement whose runner waits for its result's room", () => {
         );
         return Number(row?.n ?? 0) === 1;
       });
-      // Longer than a statement's time: only a stopped clock outlasts it.
-      await sleep(1_400);
+      // Neither run's time goes on, on either server.
+      await waitFor(() => armed.size === 0, "the runs' time to stop");
+      // Twice a run's whole time passes, by the clock deadlines are read on: each is given it back.
+      const real = Date.now.bind(Date);
+      vi.spyOn(Date, "now").mockImplementation(() => real() + 2 * LIMIT);
+      // A server whose clock went on that far runs nothing until its next heartbeat.
+      const members = [first, second].map(({ novi }) => novi.services.membership);
+      await waitFor(() => members.every((member) => member?.current === true));
       expect(await statuses()).toEqual(["waiting"]);
       expect(here.memory.waiting).toBe(1);
       others.release();

@@ -427,6 +427,13 @@ describe("the AWS template", () => {
     ["the servers mount", servers, "ClientMount", true, "allowed"],
     ["the servers write", servers, "ClientWrite", true, "allowed"],
     ["the servers mount without TLS", servers, "ClientMount", false, "refused"],
+    [
+      "the servers, given a policy, mount without TLS",
+      { ...servers, allowedItself: true },
+      "ClientMount",
+      false,
+      "refused",
+    ],
     ["the servers act as root", servers, "ClientRootAccess", true, "refused"],
     ["the migration mounts", migration, "ClientMount", true, "refused"],
     [

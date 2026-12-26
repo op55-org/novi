@@ -123,6 +123,20 @@ interface Seen {
   failures: string[];
 }
 
+const nothingSeen = (): Seen => ({
+  steps: 0,
+  checks: 0,
+  mostHeld: 0,
+  waitedForMemory: 0,
+  waitingForConnection: 0,
+  gaveBack: 0,
+  secondAttempts: 0,
+  cancelled: 0,
+  answered: 0,
+  dropped: 0,
+  failures: [],
+});
+
 async function trial(setup: Trial, seen: Seen): Promise<void> {
   const random = mulberry32(setup.seed);
   const upTo = (most: number) => Math.floor(random() * (most + 1));
@@ -385,19 +399,6 @@ async function trial(setup: Trial, seen: Seen): Promise<void> {
 }
 
 describe("the server's result memory, its rooms, and a source's connections together", () => {
-  const seen: Seen = {
-    steps: 0,
-    checks: 0,
-    mostHeld: 0,
-    waitedForMemory: 0,
-    waitingForConnection: 0,
-    gaveBack: 0,
-    secondAttempts: 0,
-    cancelled: 0,
-    answered: 0,
-    dropped: 0,
-    failures: [],
-  };
   // Few connections and many, a small memory and a larger one: each is a different shortage.
   const shapes = [
     { limit: 256, connections: 1 },
@@ -408,28 +409,47 @@ describe("the server's result memory, its rooms, and a source's connections toge
     { limit: 512, connections: 64 },
   ];
 
-  it.each(shapes.map((shape, at) => ({ ...shape, at })))(
-    "hold their rules at every step of every seeded trial, and no trial stands still: $limit bytes, $connections connections",
-    async ({ at, ...shape }) => {
+  /** The trials of each shape, made once by whichever test asks first. */
+  const made = new Map<number, Promise<Seen>>();
+  const trialsOf = (at: number): Promise<Seen> => {
+    const known = made.get(at);
+    if (known) return known;
+    const shape = shapes[at];
+    if (!shape) throw new Error("No such shape.");
+    const all = (async () => {
+      const seen = nothingSeen();
       for (let round = 0; round < 4; round++) {
         const seed = round * shapes.length + at + 1;
         await trial({ seed, ...shape, runs: 20 + ((seed * 7) % 41) }, seen);
       }
-      expect(seen.failures).toEqual([]);
+      return seen;
+    })();
+    made.set(at, all);
+    return all;
+  };
+
+  it.each(shapes.map((shape, at) => ({ ...shape, at })))(
+    "hold their rules at every step of every seeded trial, and no trial stands still: $limit bytes, $connections connections",
+    async ({ at }) => {
+      expect((await trialsOf(at)).failures).toEqual([]);
     },
   );
 
-  it("met in those trials what the rules are for", () => {
+  it("met in those trials what the rules are for", async () => {
+    const each: Seen[] = [];
+    for (const at of shapes.keys()) each.push(await trialsOf(at));
+    const sum = (what: Exclude<keyof Seen, "failures">) =>
+      each.reduce((total, seen) => total + seen[what], 0);
     // Each of these is a count of times, not a time.
     expect({
-      reachedTheLimit: seen.mostHeld > 500,
-      waitedForMemory: seen.waitedForMemory > 100,
-      waitedForConnection: seen.waitingForConnection > 1_000,
-      gaveBack: seen.gaveBack > 100,
-      ranAgain: seen.secondAttempts > 10,
-      cancelled: seen.cancelled > 30,
-      dropped: seen.dropped > 10,
-      answered: seen.answered > 500,
+      reachedTheLimit: each.some((seen) => seen.mostHeld > 500),
+      waitedForMemory: sum("waitedForMemory") > 100,
+      waitedForConnection: sum("waitingForConnection") > 1_000,
+      gaveBack: sum("gaveBack") > 100,
+      ranAgain: sum("secondAttempts") > 10,
+      cancelled: sum("cancelled") > 30,
+      dropped: sum("dropped") > 10,
+      answered: sum("answered") > 500,
     }).toEqual({
       reachedTheLimit: true,
       waitedForMemory: true,

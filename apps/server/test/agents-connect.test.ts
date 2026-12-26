@@ -1285,6 +1285,18 @@ describe("an app kept to a collection", () => {
     expect(await refusal(await trade(server, coded))).toBe(INVALID);
   });
 
+  it("gets nothing for a code whose collection is not there, however it went", async () => {
+    const clientId = await registerApp(server);
+    const stays = await collection("Staying on");
+    const coded = await codeFor(server, ann, clientId, { collectionIds: [stays] });
+    // As a deletion that ended between the code's being read and its token's being made leaves it.
+    await server.services.db
+      .update(agentCodes)
+      .set({ collectionIds: [stays, newId()] })
+      .where(eq(agentCodes.clientId, clientId));
+    expect(await refusal(await trade(server, coded))).toBe(INVALID);
+  });
+
   it("is disconnected with the last it was kept to, for its refresh token too", async () => {
     const only = await collection("The only one");
     const held = await connectApp(server, ann, { choices: { collectionIds: [only] } });

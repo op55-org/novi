@@ -24,7 +24,7 @@ import { freshDatabase } from "./support/postgres.ts";
 /**
  * A backup with PostgreSQL restores: `backup.test.ts`, where the
  * application database is a server's. Each test goes on from the one
- * before it.
+ * before it, so none is run without those before.
  */
 
 const canDump = POSTGRES_URL !== null && POSTGRES_PROGRAMS !== null;
