@@ -33,6 +33,8 @@ afterEach(() => {
 
 const ID = "0193b000-0000-7000-8000-00000000d00a";
 const WRITTEN = "0193b000-0000-7000-8000-00000000d002";
+/** Where the page reads a question that data is chosen from. */
+const READ = /\/questions\/read$/;
 
 /** Opens a saved question that asks `query`. */
 async function open(make: (query: StructuredQuery, context: EditContext) => StructuredQuery) {
@@ -173,14 +175,14 @@ describe.each(PLACES)("data chosen %s", (_place, openPlace, made) => {
       ),
     ).toBeTruthy();
     expect(within(popover).getByRole("link", { name: "Open “Refunds by hand”" })).toBeTruthy();
-    expect(api.callsTo("GET", new RegExp(`/questions/${WRITTEN}$`))).toHaveLength(0);
+    expect(api.callsTo("POST", READ)).toHaveLength(0);
     await user.click(within(popover).getByRole("button", { name: "Back" }));
     expect(await within(popover).findByRole("option", { name: "Big customers" })).toBeTruthy();
   });
 
   it("that could not be read says so, and may be chosen again", async () => {
     const { api, user } = await onOrders();
-    const restore = api.wire.failWhile("GET", new RegExp(`/questions/${BIG}$`), () =>
+    const restore = api.wire.failWhile("POST", READ, () =>
       refuse(503, "unavailable", "Novi is restarting."),
     );
     const popover = await openPlace(user);
@@ -197,19 +199,18 @@ describe.each(PLACES)("data chosen %s", (_place, openPlace, made) => {
 
   it("that is gone says what the server says", async () => {
     const { api, user } = await onOrders();
-    api.wire.failWhile("GET", new RegExp(`/questions/${BIG}$`), () =>
-      refuse(404, "not-found", "There is no such question."),
-    );
     const popover = await openPlace(user);
-    await user.click(await within(popover).findByRole("option", { name: "Big customers" }));
+    const option = await within(popover).findByRole("option", { name: "Big customers" });
+    api.questions.delete(BIG);
+    await user.click(option);
     expect((await within(popover).findByRole("alert")).textContent).toBe(
-      "There is no such question.",
+      "There is no such question, or you do not have access to it.",
     );
   });
 
   it("is dropped when its place is closed before it is read", async () => {
     const { api, user } = await onOrders();
-    const held = api.wire.hold("GET", new RegExp(`/questions/${BIG}$`));
+    const held = api.wire.hold("POST", READ);
     const popover = await openPlace(user);
     await user.click(await within(popover).findByRole("option", { name: "Big customers" }));
     await waitFor(() => expect(held.count()).toBe(1));

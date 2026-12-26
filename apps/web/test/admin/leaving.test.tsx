@@ -37,7 +37,7 @@ const FORMS = [
   },
   {
     form: "a new sign-in provider",
-    start: () => ({ api: new FakeSignInNovi(), path: "/admin/sign-in/new" }),
+    start: () => ({ api: new FakeSignInNovi(), path: "/admin/sign-in/new?type=oidc" }),
     field: /^Name/,
     lost: "What you typed in this form will be lost.",
   },

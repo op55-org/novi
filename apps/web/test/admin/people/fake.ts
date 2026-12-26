@@ -4,7 +4,6 @@ import {
   type AgentSettings,
   type AttributeValue,
   activityRoutes,
-  agentAdminRoutes,
   type CollectionNode,
   type ContentGrant,
   checkGrantTables,
@@ -989,28 +988,6 @@ export class FakePeopleNovi {
         revision: this.agents.revision + 1,
         settings: body.settings as AgentSettings,
       };
-      return ok(this.agents);
-    }
-    if (route === "GET /api/v1/agents/tokens") return ok({ tokens: [], nextCursor: null });
-    if (route === "GET /api/v1/agents/settings") return ok(this.agents);
-    if (route === "PUT /api/v1/agents/settings") {
-      const parsed = agentAdminRoutes.updateSettings.body?.safeParse(body);
-      if (!parsed?.success) {
-        return refuse(400, "invalid-request", "The request is not valid.", {
-          issues: parsed?.error.issues.map((issue) => ({
-            path: ["body", ...issue.path].join("."),
-            message: issue.message,
-          })),
-        });
-      }
-      if (parsed.data.revision !== this.agents.revision) {
-        return refuse(
-          409,
-          "conflict",
-          "Someone changed the settings while you were editing. Reload them and make your changes again.",
-        );
-      }
-      this.changeAgents(parsed.data.settings);
       return ok(this.agents);
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
