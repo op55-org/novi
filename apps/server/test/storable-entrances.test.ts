@@ -297,6 +297,9 @@ describe("what a sign-in provider answers", () => {
       expect(response.status, slug).toBe(303);
       const to = new URL(response.headers.get("location") ?? "", ORIGIN);
       expect(to.searchParams.get("failed"), slug).toBe("unavailable");
+      // Nor what Novi publishes of itself there.
+      const metadata = await world.server.app.request(`/auth/${slug}/metadata`);
+      expect(metadata.status, slug).toBe(404);
     }
     expect(failuresOf(world.server)).toEqual([]);
     expect(JSON.stringify(world.server.logs.lines)).not.toContain("\\u0000");
@@ -315,7 +318,8 @@ describe("who a provider that sends the browser nowhere says someone is", () => 
     const kind = {
       form: { sections: [] },
       identifies: [],
-      normalize: async () => ({}),
+      verifiesAddresses: false,
+      normalize: async () => ({ settings: {} }),
       check: async () => ({ ok: true as const }),
     };
     const signIn = createSignInRegistry();

@@ -312,6 +312,16 @@ describe("over plain http on this machine, settings that would take people to an
         }),
       ).toEqual({ ok: false, problem: expect.stringMatching(why) });
 
+      // The same host over https is another site too.
+      const overHttps = {
+        ...world.provider.settings,
+        signOnUrl: world.idp.signOnUrl.replace("http:", "https:"),
+      };
+      const other = await world.admin.ok(signInProviderRoutes.check, {
+        body: { type: "saml", settings: overHttps },
+      });
+      expect(other.ok).toBe(false);
+
       const { revision } = await read();
       expect(await save(world.admin, revision)).toMatchObject({
         status: 409,
