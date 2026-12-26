@@ -92,6 +92,9 @@ function wantedValue(control: FormControl, all: FormControl[]): Json | undefined
   return dependent?.visibleWhen?.in[0];
 }
 
+/** A text no other control of the form is given, short: the whole form is drawn for each key. */
+const unlike = (control: FormControl, all: FormControl[]) => `v${all.indexOf(control)}`;
+
 /**
  * Fills one control as a person would and returns the value the form
  * should send for it.
@@ -104,7 +107,7 @@ async function fill(
   switch (control.kind) {
     case "listed": {
       await user.click(screen.getByRole("combobox", { name: labelled(control.label) }));
-      const name = `value-${control.key}`;
+      const name = unlike(control, all);
       await user.type(
         screen.getByRole("combobox", { name: "Search or type a name" }),
         `${name}{Enter}`,
@@ -119,7 +122,8 @@ async function fill(
     case "text":
     case "secret": {
       const box = screen.getByLabelText(labelled(control.label));
-      const text = control.multiline ? `line one ${control.key}\nline two` : `value-${control.key}`;
+      const own = unlike(control, all);
+      const text = control.multiline ? `${own}\n${own}` : own;
       await user.clear(box);
       await user.type(box, text);
       return text;
@@ -192,7 +196,7 @@ describe.each(connectable.map((each) => [each.displayName, each] as const))(
       }
 
       // What the form says is read before anything is put in it.
-      await user.type(name, "Test source");
+      await user.type(name, "New");
       const all = engine.form.sections.flatMap((section) => section.controls);
       const expected: Record<string, Json> = {};
       /** What a control holds now: what was filled in, or its default. */
