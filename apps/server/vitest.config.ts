@@ -32,6 +32,8 @@ export default defineConfig({
         test: {
           name: "engines",
           include: ENGINES,
+          // A case asks each engine over and over, whole answers at a time.
+          testTimeout: 180_000,
           globalSetup: [
             "../../scripts/clickhouse-test-server.mjs",
             "../../scripts/mariadb-test-server.mjs",

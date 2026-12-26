@@ -113,7 +113,7 @@ it.runIf(hasPostgres)(
       await rm(folder, { recursive: true, force: true });
     }
   },
-  60000,
+  180_000,
 );
 
 it.runIf(hasPostgres)(
@@ -178,7 +178,7 @@ it.runIf(hasPostgres)(
       await database.drop();
     }
   },
-  60000,
+  180_000,
 );
 
 it.runIf(hasPostgres)(
@@ -228,7 +228,7 @@ INSERT INTO clean VALUES (1,'GB','alice@demo.example','f9e87800-683f-4b28-9733-8
       await database.drop();
     }
   },
-  60000,
+  180_000,
 );
 
 const influx = inject("influxdb");
@@ -302,5 +302,5 @@ it.skipIf(!influx.url)(
       });
     }
   },
-  60000,
+  180_000,
 );

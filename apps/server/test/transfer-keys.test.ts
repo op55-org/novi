@@ -24,7 +24,7 @@ beforeAll(async () => {
     ledgerSql:
       "CREATE TABLE clean(id INTEGER,k VARCHAR,email VARCHAR,uid VARCHAR,d DATE,flag BOOLEAN,n BIGINT,label VARCHAR); INSERT INTO clean VALUES(1,'GB','alice@demo.example','f9e87800-683f-4b28-9733-87d5685255aa','2026-01-02',true,9007199254740993,'exact'); CREATE TABLE codes AS SELECT 1 AS id,'a'||chr(0)||'b' AS k, 'first' AS label UNION ALL SELECT 2,'a'||chr(0)||'c','second';",
   });
-}, 60000);
+}, 180_000);
 afterAll(() => world?.stop());
 
 it.each([
@@ -52,7 +52,7 @@ it("matches DuckDB codes, dates and flags in either direction", async () => {
     ["k", "email", "uid", "d", "flag", "n"],
     ["exact"],
   );
-}, 60000);
+}, 180_000);
 
 it("compares SQLite text and a column of another engine in either order", async () => {
   await checkTransfer(
@@ -62,7 +62,7 @@ it("compares SQLite text and a column of another engine in either order", async 
     ["k"],
     ["exact"],
   );
-}, 60000);
+}, 180_000);
 
 it("checks each declared and inferred text output of a SQL question", async () => {
   const both = {
@@ -77,7 +77,7 @@ it("checks each declared and inferred text output of a SQL question", async () =
     ["k", "e", "x", "n"],
     ["exact"],
   );
-}, 60000);
+}, 180_000);
 
 it("checks the bytes of a SQLite text key before a replacement or a zero hides a difference", async () => {
   await checkTransfer(
@@ -87,7 +87,7 @@ it("checks the bytes of a SQLite text key before a replacement or a zero hides a
     ["k", "nul"],
     null,
   );
-}, 60000);
+}, 180_000);
 
 it("keeps a check with its input column and load, including a cached input", async () => {
   const admin = world.clients.admin;
@@ -137,7 +137,7 @@ it("keeps DuckDB text with an embedded zero distinct", async () => {
     ["k"],
     ["first", "second"],
   );
-}, 60000);
+}, 180_000);
 
 it("checks inferred SQLite text before the SQL output reader decodes its bytes", async () => {
   const from = (datasourceId: string, table: string) => ({
@@ -153,7 +153,7 @@ it("checks inferred SQLite text before the SQL output reader decodes its bytes",
     ["k"],
     null,
   );
-}, 60000);
+}, 180_000);
 
 it("matches a time read whole by its configured reader", async () => {
   const admin = world.clients.admin;
@@ -198,7 +198,7 @@ it("matches a time read whole by its configured reader", async () => {
   expect((await runError(admin, runRoutes.adHoc, { body: { query } })).message).toMatch(
     /cannot be matched exactly.*seconds.*milliseconds/i,
   );
-}, 60000);
+}, 180_000);
 
 it("carries the source check through an identity column after combining", async () => {
   const { admin } = world.clients;

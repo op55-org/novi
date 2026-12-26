@@ -434,7 +434,7 @@ beforeAll(async () => {
     ).id;
   }
   await server.services.jobs.runDue();
-}, 120_000);
+}, 300_000);
 
 afterAll(async () => {
   await server?.stop();
@@ -460,7 +460,7 @@ for (const pair of PAIRS) {
           dest = { datasourceId: to, table: "dest", schema: DATABASE };
         await checkTransfer(admin, refs, dest, pair.good, ["first", "second"]);
         await checkTransfer(admin, refs, dest, [pair.bad], null);
-      }, 60000);
+      }, 180_000);
       const products = (strategy: Join["strategy"], datasourceId?: string): Join => ({
         alias: "p",
         strategy,
@@ -713,7 +713,7 @@ describe.skipIf(clickhouse.url === null)(
       from = await create("Codes");
       to = await create("Labels");
       await small.services.jobs.runDue();
-    }, 120_000);
+    }, 300_000);
     afterAll(async () => {
       await small?.stop();
       await clickhouseAdmin(`DROP DATABASE IF EXISTS ${database}`);

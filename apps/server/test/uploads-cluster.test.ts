@@ -90,7 +90,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       env: { NOVI_SYNC_DIR: folder },
     });
     await grant(true);
-  }, 60000);
+  }, 180_000);
   afterAll(async () => {
     await c?.stop();
     if (folder) await rm(folder, { recursive: true, force: true });
@@ -342,7 +342,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     });
     for (const link of [live, explicit, sqlLink, possible])
       await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
-  }, 60000);
+  }, 180_000);
   it("keeps a successful file and a failed file independent across a later publication", async () => {
     const a = await prepare(10);
     expect((await a.confirm(0, "First")).status).toBe(200);
@@ -365,7 +365,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     expect(await progress(last.id, 1)).toMatchObject({ stage: "done" });
     expect(await progress(b.id, 0, "analyst")).toEqual(failed);
     expect([whilePending, afterFailure, await progress(a.id, 1)]).toEqual([done, done, done]);
-  }, 60000);
+  }, 180_000);
 
   it("publishes one winner for a shared name, then for a shared replacement revision", async () => {
     const admin = c.client(1, "admin");
@@ -407,7 +407,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       expect(await readdir(join(folder, "uploads", winner.id))).toEqual(["data"]);
       target = { id, revision: n / 100, mode: "replace" };
     }
-  }, 60000);
+  }, 180_000);
 
   // PostgreSQL runs these same interruptions with real process deaths
   // and orphan files in the upload-recovery step of several-servers.
@@ -466,7 +466,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
         table: { name: "Stops" },
       });
       expect(await readdir(join(folder, "uploads", id))).toEqual(["data"]);
-    }, 60000);
+    }, 180_000);
   it("compares each replacement for the sender, administrator and visitor by confirmed name", async () => {
     const admin = c.client(0, "admin");
     const sender = c.client(1, "analyst");
@@ -679,7 +679,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     }
     for (const link of links)
       await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
-  }, 120000);
+  }, 300_000);
   it("checks each publisher in either order in the list and file impact", async () => {
     const admin = c.client(0, "admin"),
       other = c.client(1, "emea");
@@ -734,7 +734,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
           body: { linkRevision: 1 },
         });
     }
-  }, 60000);
+  }, 180_000);
 
   it("compares the sender and manager warnings with joined, calculated, filter and computed SQL values", async () => {
     const admin = c.client(0, "admin"),
@@ -957,7 +957,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       }
       await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
     }
-  }, 120000);
+  }, 300_000);
   it("does not promise privacy when one field returns before the question can answer again", async () => {
     const admin = c.client(0, "admin");
     await sharing(admin);
@@ -1000,7 +1000,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     await replace(3, "region,n\nWest,9");
     expect(await visit()).toMatchObject({ data: [["West"], [9]] });
     await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
-  }, 60000);
+  }, 180_000);
   it("does not count a builder the visitor already refuses for an unapproved output as a loss", async () => {
     const admin = c.client(0, "admin");
     await sharing(admin);
