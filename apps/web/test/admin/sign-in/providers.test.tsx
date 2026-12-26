@@ -116,7 +116,7 @@ describe("a kind that sends the browser nowhere", () => {
   it("is chosen among the kinds, and has no address to register", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();
-    const app = openApp("/admin/sign-in/new?type=oidc", api);
+    const app = openApp("/admin/sign-in/new", api);
     await user.click(await screen.findByRole("link", { name: "LDAP" }));
     await user.type(await screen.findByRole("textbox", { name: /^Name/ }), "Acme");
     expect(screen.queryByRole("textbox", { name: "Callback address" })).toBeNull();
