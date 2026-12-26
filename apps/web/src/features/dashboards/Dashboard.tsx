@@ -1475,15 +1475,20 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     // Until the reading comes, the menu a click opens waits for it.
     if (!entry) return true;
     const query = entry.question.query;
+    const answered = answerOf(state);
+    const columns = answered?.columns ?? [];
     if (
       canExplore(entry) &&
       query.type === "structured" &&
-      canDrill(query, { clicked: values, metadata: entry.metadata.provider })
+      canDrill(query, {
+        clicked: values,
+        metadata: entry.metadata.provider,
+        options: { timeZone: answered?.timeZone, answer: columns },
+      })
     )
       return true;
     const wiring = wiringOf(cardId);
     if (wiring.length === 0) return false;
-    const columns = answerOf(state)?.columns ?? [];
     return (
       clickFilters(
         values,
@@ -1491,6 +1496,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         wiredOf(wiring, entry),
         () => "",
         () => "",
+        answered?.timeZone ?? timeZone,
       ).length > 0
     );
   };
@@ -1517,6 +1523,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       (value) => (typeof value === "boolean" ? (value ? t("Yes") : t("No")) : String(value)),
       // A range is written in the zone of the answer it was brushed on.
       (from, to) => rangeWords(from, to, answered?.timeZone ?? timeZone),
+      answered?.timeZone ?? timeZone,
     );
     let found: Drill[] = [];
     if (canExplore(entry)) {
@@ -1531,6 +1538,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       if (applied.query.type === "structured" && applied.diagnostics.length === 0) {
         found = drills(applied.query, event.values, entry.metadata.provider, {
           timeZone: answered?.timeZone,
+          answer: answered?.columns,
         });
       }
     }

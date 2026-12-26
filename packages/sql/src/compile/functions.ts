@@ -1,7 +1,7 @@
 import { type BaseType, type Binning, binEdges, HUGE_BINS } from "@novi/core";
+import { type Comparison, FLIPPED } from "@novi/query";
 import type {
   CallContext,
-  Comparison,
   Compiled,
   Dialect,
   FunctionWriter,
@@ -154,14 +154,6 @@ function storedEquality(value: Compiled, other: Compiled): Sql | undefined {
   }
   return other.literal !== undefined ? text.equals?.(other.sql) : undefined;
 }
-
-const FLIPPED: Record<Comparison, Comparison> = {
-  "=": "=",
-  "<": ">",
-  "<=": ">=",
-  ">": "<",
-  ">=": "<=",
-};
 
 function comparison(operator: Comparison): FunctionWriter {
   return (context) => compareValues(context, operator);

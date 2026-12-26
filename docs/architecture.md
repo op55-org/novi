@@ -190,9 +190,11 @@ The application database holds:
   again with the locked row: when they differ, the change is refused (a
   conflict if the revision moved), and the result columns written are
   always those of the query written: the server's, as `describe()` gives
-  them or a run of a SQL question stores them; a request carries none. A
-  change to a question answers with
-  the question only to someone who may see it; someone who may change it
+  them or a run of a SQL question stores them; a request carries none, and
+  they hold nothing chosen for whoever saved it
+  ([Automatic units and bins](#structured-queries)). A change to a question
+  answers with the question only to someone who may see it; someone who may
+  change it
   but not read its data gets its outline (where it is, its revision, what
   they may do), and no comparison of a query or a size tells them
   anything of it.
@@ -364,6 +366,14 @@ until an administrator reviews and publishes each one again.
   identify calculated lists by their expression. Name a field as a source
   of choices only if the expression can return its values. Qualify matching
   paths with the data source and, if needed, the card.
+  A number of bins, in a filter or a formula too, has to have a width
+  as the page opens and whichever filters a visitor clears: judged as the
+  page resolves it, with no column's range (`ReviewedScope`), the required
+  filters at their defaults, and every other cleared. Where one has none,
+  the question is refused, or its card left out, in words that say what to
+  do: give the bins a width, filter them to a range, or make the filter
+  that holds them required (`repairs`). A visitor who then gives a required
+  range by one end alone is asked for both.
   The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.
@@ -423,7 +433,11 @@ until an administrator reviews and publishes each one again.
   A filter that is not required can still be cleared.
   Saved queries resolve only inside the copy. Project live metadata onto
   approved fields before expanding builders, joins, filter choices and
-  inputs from other sources. Direct SQL runs intact and returns its
+  inputs from other sources. A field's profile is left behind: it is made
+  from every row, and a unit or a width chosen from it would tell of rows
+  the page does not show. So a grouping by time takes the unit that fits
+  the period the page shows, or a month, and bins divide a range it always
+  shows or have a width of their own. Direct SQL runs intact and returns its
   current kinds. Before caching or sending a result, keep only approved
   outputs by exact reported name. Refuse an ambiguous match or no
   matching names. On ClickHouse, adding or losing a qualified sibling
@@ -631,6 +645,88 @@ double, which is the nearest double only while its digits fit one:
 ClickHouse divides the digits, as a double, by a power of ten. Bins of
 doubles wider than 2^960, or starting more than 2^1000 from zero or 2^1000
 widths from it, are refused: their edges could pass a double's range.
+
+**Automatic units and bins.** A grouping by time may leave its unit to
+Novi (`"unit": "auto"`), and bins may be given as a number of them
+(`"count": 10`), which is about how many there are: their width is a round
+number, and the largest value may start one more. What a run takes is
+decided from the question and what is already known of the column
+(`automatic.ts` in `@novi/query`): no statement is run to find out.
+
+| The column | A time's unit | The range the bins divide |
+| --- | --- | --- |
+| Held to a period or a range by the question's filters | The finest giving at most 100 points over it (`CHART_POINTS`) | That range, within the column's own where that is known |
+| Held at one end, its own range known | The same, from that end to the column's | From that end to the column's |
+| Held at one end, its own range not known | A month (`DEFAULT_TIME_UNIT`) | From that end to a sample's, with the warning `bins-may-not-fit` |
+| Not held, its own range known | The finest giving at most 100 points over that range | That range |
+| Not held, its own range not known | A month | A sample's, with the warning; refused where there is no profile |
+
+- **What holds a column** (`held.ts`) is every condition its rows meet: the
+  step's own filters, a dashboard's among them, those of the steps and the
+  saved questions it reads, and for a time those a later step puts on the
+  grouping. Each is read by the rules the compiler writes it by
+  (`conditions.ts`), so filters that keep the same rows take the same
+  unit. Filters joined by "or" hold it from the first of them to the last,
+  relative periods too: the previous 7 days or the previous 30 are the 30.
+  One of them that no value meets (a period that ends where it starts)
+  counts for nothing. A condition that is not a comparison with constants
+  or a relative period holds nothing.
+- **What is kept of the filters is small whatever they join**: two ends,
+  and one relative period of each unit, since two of one unit that both
+  hold are the units they share (`together`). So a filter that would
+  multiply out to millions of combinations is read in one pass.
+- **Bins follow the filters only where nothing reads them**: a grouping of
+  the last step, in a question no other question reads (`asSource`). A
+  number of bins anywhere else (in a condition, in a formula, in a step
+  another step follows, in a question another is built on or joins) divides
+  the column's own range alone. So "the bin at 50", a filter on a bin's
+  count, and all that is built on a saved question select the same rows
+  whatever the question is filtered to.
+- **A relative period counts by its length**, the most buckets it can
+  hold wherever it lies ("the previous month" is 31 days), not by when it
+  is. So the same period takes the same unit at any time, and the runs of
+  it share a statement and its answer.
+- **A column's own range is known** only from a profile that read the whole
+  table ([Sync](#sync)). Someone whose rows are limited is given no
+  profile, nor is a [public page](#public-links): there the unit is the
+  default, and bins need a width, or a range where they follow the filters.
+- **What is stored of a question says what it asks**, and nothing chosen:
+  its columns are kept as "Created at: Automatic", with no unit, and
+  "Total: about 10 bins", with no width (`unchosenColumns`). What is chosen
+  follows what a reader may know of the data, so every place that gives a
+  saved question's columns (the question, a version of it, a dashboard's
+  card, an agent's tools) works them out for its reader as that reader's
+  own run does (`columnsFor`), and no run stores what it chose.
+- A run holds all of this. A page may not: it reads the questions and the
+  tables under the one shown, but not a table the person may not see, nor
+  the unit an automatic grouping of a saved question takes in this one,
+  through whichever steps its column comes. There the unit is a guess
+  (`isCertain`), and the page says none until the answer does. The unit an
+  answer took is said of the grouping it was asked, and of no other the
+  person is about to choose.
+- Points are counted on the report's clock and week, as buckets are (R3),
+  through a change of the clock too: an hour it reads again after another
+  is counted with it (`holdsAtMost`). A relative period does not say which
+  night it is, so it counts as the longest its zone gives it
+  (`mostBuckets`): an hour in New York holds up to 120 minutes, the night
+  clocks go back, so "this hour" there is one hour on any day.
+- A date is never cut finer than a day, nor a column already in months
+  finer than months. A period too long for a hundred years' points is by
+  year.
+- `auto` is a unit of a step's grouping and nowhere else: a filter or a
+  column computed from a bucket names its unit, and any other unit is
+  refused, never guessed. A release that does not know `auto` refuses the
+  question at that option. A question saved with a unit keeps it.
+- The unit is written into the question as the run is prepared
+  (`withUnitsTaken`), so the compiler, the answer's columns ("Created at:
+  Week", with their `unit`), and all that reads them (axes, clicks,
+  cross-filters, downloads, reports, public pages) hold a unit like any
+  other. A click filters the bucket or the bin of the answer it was made
+  on, whatever the question would take since. A click that filters a
+  summary adds a step that reads the bins, so the question it leads to
+  names their width as it was drawn (`withStepAfter`). A saved question
+  read as data takes its units from its own filters: those of what reads
+  it do not cut it again.
 
 A histogram of numbers the query did not bin is binned by Herceg. A click
 on one of its bins is a range from the bin's start to its end, its end
@@ -1451,11 +1547,13 @@ every edit on generated queries broken in each of these ways.
 | `describe(query, metadata)` | The columns the query returns (see [Results](#results)). |
 | `scope(query, stage, point, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. Each carries the field its values come from, custom columns that are a field unchanged, truncated, or binned included. Nothing for a stage or index out of range. With `buildableOnly`, the columns of tables the metadata says the person may not build on (`buildable: false`) are left out. |
 | `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. Each operator says which editor its values need: none, one value, two, a list, a date, a range of dates, or a period relative to now. |
-| `measuresFor(type)`, `groupingsFor(column)` | The summaries the builder offers ("Count of rows", then sum, average, minimum, maximum, distinct values, then the rest that take one column), and the ways to group by a column: a unit of time (the one that gives a chart-sized number of points over the field's range preferred), bins, or its values. |
+| `measuresFor(type)`, `groupingsFor(column)` | The summaries the builder offers ("Count of rows", then sum, average, minimum, maximum, distinct values, then the rest that take one column), and the ways to group by a column: a unit of time (preferring to leave it to Novi), bins, or its values. |
+| `fittingUnit(held, known, calendar)`, `heldPeriod(place, of, output, metadata, calendar)`, `unitNow(query, at, expr, metadata)` | The unit an automatic grouping takes, what the filters hold its column to, and the unit a grouping would take in a question as it stands, or nothing where not all that decides it is at hand ([Automatic units and bins](#structured-queries)). `resolve` applies them: the server's run and the web app's sentence get one answer. |
+| `withUnitsTaken(resolved)`, `leavesChoices(query)`, `asksForBins(query)`, `choicesTaken(resolved)` | The question with the units its automatic groupings take written in, which is what a run compiles; whether a query leaves a unit or the width of its bins to Novi, so that its columns are worked out for each reader; whether it asks for a number of bins anywhere, a filter included; and every unit, width and origin chosen in it. |
 | `buildFilter(column, operator, input)`, `readFilter(query, ref, metadata)` | The filter "this column, this operator, these values" for every operator offered, and the column, operator, and values a filter was built from (or "custom" when it has no such shape); building what was read gives the same expression. A date and time compared with a date is compared by its day in the report time zone. |
 | `editFilter(original, column, operator, input)` | `buildFilter` for a filter being changed: it starts from the filter it replaces, keeping each option the new operator takes that the input does not set (a "contains" that matches case still does). The builder changes filters only through it. |
 | `exprText(expr)`, `filterText(expr)` | The words for a resolved expression and for a filter. A time is written to its finest part (`finestTimeParts`): its seconds where it has any, its milliseconds where it has any, so 18:00 stays "18:00" and times a second or a millisecond apart read apart. The drill menu, the sentence, and a dashboard filter's words all write times so. |
-| `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. Given the report's zone (`timeZone`), a range of times whose ends start days there reads as those days, or the whole months or years they make ("is in January 2026", "is from March 5, 2026 through March 11, 2026"; `timeRangeText`); any other range reads as its times. |
+| `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. Given the report's zone (`timeZone`), a range of times whose ends start days there reads as those days, or the whole months or years they make ("is in January 2026", "is from March 5, 2026 through March 11, 2026"; `timeRangeText`); any other range reads as its times. A grouping by time that leaves its unit to Novi reads "Created at: Automatic", and given the columns of an answer to the question (`answer`), "Created at: Automatic (Week)", by its own name where it has one ("When: Automatic (Week)"); its words in a question's name (`name`) are "Created at", since the name stays when the period changes. |
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `keyMatch(field, key, types)` | The exact comparison for two stored columns, or nothing. The engine supplies its [comparison groups](extending.md#stored-column-comparisons). Without an engine only whole numbers with whole numbers, text with text, dates with dates and booleans with booleans qualify. |
@@ -1466,7 +1564,7 @@ every edit on generated queries broken in each of these ways.
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
 | `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a target, it checks the actions `drills` offers for the clicked values with the current metadata. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
-| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to every grouping the click names, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. Given the clicked answer's columns (`answer`), a click on an automatic grouping or a number of bins stands for the bucket or the bin that answer drew, and its filter names that unit or width. A zoom into a bucket of an automatic grouping leaves the unit to Novi again, and is offered where the bucket alone takes a finer one. A click on a custom column that is a field filters the field. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to every grouping the click names, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
 
 When an edit would add a table the person cannot build on, the editor
 refuses it before suggesting or checking keys. This includes a lookup
@@ -1480,9 +1578,12 @@ judged. So data is refused where a lookup that stays would read a table
 the person cannot build on, and one that goes refuses nothing.
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
-or a warning (it runs, and the answer may surprise). One warning exists,
-`join-repeats-rows`: an explicit join that may match several rows of what
-its stage reads, when that changes a summary of the stage. "Sum of Price
+or a warning (it runs, and the answer may surprise). `bins-may-not-fit`,
+at a grouping, says that a number of bins may come out as many more, since
+only a sample of the column is known
+([Automatic units and bins](#structured-queries)). `join-repeats-rows` is
+about an explicit join that may match several rows of what its stage
+reads, when that changes a summary of the stage. "Sum of Price
 from Products joined with Orders" adds each price once per matching
 order. It is given once, at the join, and names the summaries it changes:
 "Orders can match a row of Products several times, so Sum of Price and
@@ -2334,8 +2435,8 @@ After a source is added, and on a schedule, Novi:
      ends; one that stopped and will not go on says why and what to do.
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
-   search, suggests bin widths, and marks low-cardinality text as a
-   category. Profiling is a `profile` job queued after each sync, unless
+   search, fits [bins and units of time](#structured-queries) nothing
+   else fits, and marks low-cardinality text as a category. Profiling is a `profile` job queued after each sync, unless
    the source turns it off (`profiling`, on by default; engines that bill
    by data read default it to off). Its samples are runs through the
    [pipeline](#running-a-query) as the system, as maintenance: one
@@ -2362,8 +2463,8 @@ After a source is added, and on a schedule, Novi:
      nothing learnt from all its rows: no row estimate of the table and no
      profile of its fields (decided by the access module, `seesAllRows`,
      for a table's metadata, the app's routes and the agents' tools alike,
-     and for an answer that is the table whole; automatic bins for
-     them are made without a profile: they give a bin width). A foreign
+     and for an answer that is the table whole; units of time and bins
+     are fitted for them without a profile). A foreign
      key to a table the person may not see is left out, by the metadata
      API and in what the query library resolves their queries against, so
      no problem a query reports tells such a key from a column that is
@@ -2987,8 +3088,10 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
    of the questions it is built on), and the whole source when a native
    query is read anywhere ([Access](#access)). A path that cannot decide
    refuses. Administrators pass here and go through every other phase.
-4. **Prepare**: resolve relative dates against the run's clock, build each
-   table's row policy, cap the rows.
+4. **Prepare**: give each automatic grouping by time the unit it takes
+   ([Automatic units and bins](#structured-queries)), resolve relative
+   dates against the run's clock, build each table's row policy, cap the
+   rows.
 5. **Compile** with the source's dialect. The compiler asks for each
    table's policy where the table is read, and refuses a table that was
    not authorized.
@@ -4306,7 +4409,7 @@ bounded.
 | Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: some distinct values (`SELECT DISTINCT`) with a limit and no sorting, under its own short time limit. PostgreSQL hashes every row's value before it gives the first, so there a list reads the whole table, within that time limit (80 ms for three million rows). An administrator can point a field's list at another table's column or a fixed list. | Exists, with the filter controls; a field's list from another table's column or a fixed list is planned |
 | Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. A bucket a clock change sends readings back across the edge of is compared as computed, with a range of the stored column that surely holds it beside it. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. A double read with its infinities as missing is compared as stored with the infinity beside it as a second bound ([Stored values read as missing](#structured-queries)). | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
-| A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
+| A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. It is what a new grouping by time starts with, and nothing is asked of the database to decide it ([Automatic units and bins](#structured-queries)). | Exists |
 | Big tables open small | A table whose row estimate reaches a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence ([Opening a large table](#opening-a-large-table)). | Exists |
 | Answers are bounded | Row, byte, and time limits on every run, with the engine's own limits set too where it has them; batches and single values bounded by bytes before they are held; a limit on what the whole process holds in results at once; results written in pieces with back-pressure; downloads streamed from the driver without being held. | Exists |
 | A statement runs once | Identical statements share one execution: within a dashboard, across requests, and across servers, claimed in the application database with a lease. Each person waiting can leave on their own, and the statement is cancelled when nobody is waiting on any server. Results are cached, for sources that allow it, in the application database for every server (sealed, bounded, least recently used evicted), with small ones also in each server's memory; an entry about to expire while in demand is recomputed once. Refresh replaces it for everyone. | Exists ([Several servers](#several-servers)) |
@@ -4375,7 +4478,8 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
   limit cut reads on a window at a time, each window a run
   ([Large tables](#large-tables)). A pivot groups in the database too,
   bounding the number of columns across. Downloads list the answer's
-  rows. Bucketing a long series to its chart is planned.
+  rows. A long series is bucketed to its chart by an automatic unit of
+  time ([Automatic units and bins](#structured-queries)).
   A binary encoding of result columns comes with the first of these that
   needs it.
 - More people are served by more servers on one application database;
@@ -4874,7 +4978,12 @@ A live database is read over the minutes a person scrolls, so the line
 says when the table was opened, never one instant for every row. A
 reading also expires when the row policies its first window applied
 change (a grant's policy, a person's attribute), so no table shows rows
-read under two. A reading fixes the instant its relative periods are
+read under two, and when what its question stands on does (`basisDigest`):
+what a question it is built on asks, however far down, or a unit of time
+or a width or origin of bins chosen in any of them (a new profile fits
+others), so no table goes on in other groups or other rows. A name or a
+chart changed there ends nothing. A reading fixes the instant
+its relative periods are
 computed from, so "the previous 30 days" does not move between windows,
 and lasts at most a day whatever its source keeps
 (`READING_MAX_AGE_MS`), so a page left open does not hold them in the
@@ -5099,8 +5208,8 @@ server to the rows they select.
   opened only once the window is authorized, before anything else about
   the window is decided. A token that does not open
   is refused as expired, and nothing says why. It holds a digest of the
-  row policies its first window applied, with the person's attributes,
-  and for SQL a digest of the columns.
+  row policies its first window applied, with the person's attributes, one
+  of what its question stands on, and for SQL one of the columns.
 - A place is sealed for its reading and its list. It holds values as the
   answer shows them, which the person read; nobody reads it, and it works
   nowhere else.
@@ -6089,8 +6198,10 @@ too, for scheduled reports, and titles a chart's items the same way.
   refreshes never stack. Parameter values live in the URL, so a filtered
   view is a link and the back button undoes a filter.
 - **Cross-filtering** sets parameters: clicking a bar sets the filter wired
-  to its column, and brushing a time axis sets the date range. Cards then
-  run again on the server. **Drill-through** opens a new question from a
+  to its column, and brushing a time axis sets the date range. A bucket or
+  a brush that no one range of times says (an hour that comes again after
+  another, R3) sets none: the test is the one the drill to its rows makes
+  (`rangeIsBuckets`). Cards then run again on the server. **Drill-through** opens a new question from a
   click and needs `query` on the data.
 - **Editing** works on the same page, on one draft of the dashboard, with
   undo, saved or discarded as a whole. Cards are moved and resized by

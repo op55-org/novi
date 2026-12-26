@@ -41,8 +41,9 @@ import { readEachRow } from "../db/each-row.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { columnsFor } from "../pipeline/choices.ts";
 import { lostNames } from "../pipeline/lost-names.ts";
-import { availableColumns, columnsForSave, settingTexts } from "../pipeline/native-names.ts";
+import { columnsForSave, settingTexts } from "../pipeline/native-names.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -156,7 +157,7 @@ export async function countDependents(
 
 /** A question as the API returns it, with what the subject may do. */
 export async function describeQuestion(
-  services: Pick<Services, "db">,
+  services: Services,
   checker: AccessChecker,
   row: QuestionRow,
 ): Promise<Question> {
@@ -172,7 +173,7 @@ export async function describeQuestion(
  * open where they are is read once for all.
  */
 async function describeQuestions(
-  services: Pick<Services, "db">,
+  services: Services,
   checker: AccessChecker,
   rows: readonly QuestionRow[],
   owners: ReadonlyMap<string, OwnerDashboard>,
@@ -198,7 +199,7 @@ async function describeQuestions(
       datasourceId: row.query.datasourceId,
       query: row.query,
       visualization: row.visualization,
-      resultColumns: availableColumns(row),
+      resultColumns: await columnsFor(services, checker, row),
       revision: row.revision,
       archived: isTrashed(facts.trash),
       createdBy: row.createdBy ? (names.get(row.createdBy) ?? null) : null,
@@ -225,7 +226,7 @@ async function describeQuestions(
  * collection, and seeing its query needs its data too.
  */
 export async function answerChange(
-  services: Pick<Services, "db">,
+  services: Services,
   checker: AccessChecker,
   row: QuestionRow,
 ): Promise<ChangedQuestion> {

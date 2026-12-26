@@ -870,6 +870,11 @@ function Summary({ preview }: { preview: PublicPreview }) {
           </ul>
         </div>
       ) : null}
+      {preview.repairs?.map((words) => (
+        <p key={words} className="sharing__change">
+          {words}
+        </p>
+      ))}
       <p>
         {t(
           "Anyone with the link can see the data you see here, including other values they can choose in the filters.",

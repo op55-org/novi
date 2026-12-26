@@ -55,6 +55,9 @@ dashboard can clear them.
 
 ## Good to know
 
+- **Automatic times follow the dates.** A chart grouped by an
+  [automatic unit](../questions/build-a-question.md#automatic-units-of-time)
+  shows weeks or months for a wide range and days or hours for a narrow one.
 - **SQL needs a variable.** A question in SQL takes a filter through one
   of its [variables](../sql/variables.md) of the same kind.
 - **A question built on another keeps what is underneath.** It is filtered

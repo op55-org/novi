@@ -25,6 +25,7 @@ import {
   targetKey,
   type Visualization,
 } from "@novi/core";
+import { outputColumns } from "@novi/query";
 import { type AnyColumn, and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
 import {
   actionsOf,
@@ -52,8 +53,9 @@ import type { StoredColumns } from "../db/result-columns.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { columnsFor } from "../pipeline/choices.ts";
 import { lostNames } from "../pipeline/lost-names.ts";
-import { availableColumns, columnsForSave, settingTexts } from "../pipeline/native-names.ts";
+import { columnsForSave, settingTexts } from "../pipeline/native-names.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -233,6 +235,17 @@ export async function cardQuestions(
   return { visible, unavailable, trashed };
 }
 
+/** The columns of each question shown, by its id, as the subject is told them. */
+async function columnsShown(
+  services: Services,
+  checker: AccessChecker,
+  { visible }: CardQuestions,
+): Promise<Map<string, QueryColumn[]>> {
+  const columns = new Map<string, QueryColumn[]>();
+  for (const [id, { row }] of visible) columns.set(id, await columnsFor(services, checker, row));
+  return columns;
+}
+
 /** A question that belongs to a dashboard, in the shape the dashboard's document reads and saves. */
 export function ownedDocument(row: QuestionRow): OwnedQuestion {
   return {
@@ -255,6 +268,8 @@ function describeCard(
   shown: CardQuestions & {
     /** Who can open each question shown, by its id. */
     audiences: Map<string, CollectionAudience>;
+    /** The columns of each, by its id (`columnsShown`). */
+    columns: Map<string, QueryColumn[]>;
   },
   editing: "as-granted" | "read-only",
 ): Card {
@@ -297,7 +312,7 @@ function describeCard(
       queryType: row.queryType,
       datasourceId: row.query.datasourceId,
       visualization: row.visualization,
-      resultColumns: availableColumns(row),
+      resultColumns: shown.columns.get(row.id) ?? [],
       ownedByDashboard: owned,
       canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
@@ -342,15 +357,16 @@ export async function draftCards(
   const nobody: CollectionAudience = { kind: "groups", groups: [], more: 0 };
   const audienceOf = (place: string | null) =>
     (place === null ? undefined : byPlace.get(place)) ?? nobody;
-  const columns = new Map<string, QueryColumn[]>();
+  const columns = await columnsShown(services, checker, shown);
   for (const question of owned) {
-    const described = await authorizeQueryChange(services, checker, question.query).catch(
+    const resolved = await authorizeQueryChange(services, checker, question.query).then(
+      ({ graph }) => graph.root.resolved,
       (error: unknown) => {
-        if (error instanceof NoviError) return { resultColumns: null };
+        if (error instanceof NoviError) return null;
         throw error;
       },
     );
-    columns.set(question.id, described.resultColumns ?? []);
+    columns.set(question.id, resolved ? outputColumns(resolved) : []);
   }
   return cards.map((card): Card => {
     if (card.kind !== "question") return card;
@@ -403,7 +419,7 @@ export async function draftCards(
         queryType: row.queryType,
         datasourceId: row.query.datasourceId,
         visualization: row.visualization,
-        resultColumns: availableColumns(row),
+        resultColumns: columns.get(row.id) ?? [],
         ownedByDashboard: dashboardId !== null && row.dashboardId === dashboardId,
         canEdit,
         revision: row.revision,
@@ -417,7 +433,7 @@ export async function draftCards(
 
 /** The dashboard document as the subject may see it. */
 export async function describeDashboard(
-  services: Pick<Services, "db">,
+  services: Services,
   checker: AccessChecker,
   row: DashboardRow,
 ): Promise<Dashboard> {
@@ -456,6 +472,7 @@ export async function describeDashboard(
       return [each.row.id, (place === null ? undefined : byPlace.get(place)) ?? nobody] as const;
     }),
   );
+  const columns = await columnsShown(services, checker, shown);
   return {
     id: row.id,
     name: row.name,
@@ -468,7 +485,7 @@ export async function describeDashboard(
       describeCard(
         card,
         row.id,
-        { ...shown, audiences },
+        { ...shown, audiences, columns },
         isTrashed(facts.trash) ? "read-only" : "as-granted",
       ),
     ),

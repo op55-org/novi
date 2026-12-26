@@ -61,6 +61,12 @@ import {
 import type { QuestionMetadata } from "../metadata.ts";
 import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
 
+/** What the library needs of the answer clicked: the zone its times were cut in, and its columns. */
+const drillOptions = (result: ResultSet | null) => ({
+  timeZone: result?.timeZone,
+  answer: result?.columns,
+});
+
 export interface ResultAreaProps {
   snapshot: RunSnapshot;
   runner: QuestionRunner;
@@ -171,14 +177,14 @@ export function ResultArea({
   const current = answersRequest(snapshot, request);
   if (menu && !current) setMenu(null);
   const answered = snapshot.answers?.query;
-  const latestAnswer = useRef({ query: answered, timeZone: result?.timeZone });
-  latestAnswer.current = { query: answered, timeZone: result?.timeZone };
+  const latestAnswer = useRef({ query: answered, result });
+  latestAnswer.current = { query: answered, result };
   const onClick = useCallback((event: VisualizationClickEvent) => {
     const { metadata: known, onDrill: drill } = latest.current;
-    const { query: asked, timeZone: zone } = latestAnswer.current;
+    const { query: asked, result: given } = latestAnswer.current;
     if (!drill || !known || asked?.type !== "structured") return;
-    // A bucket is filtered as the zone the answer was cut in reads it.
-    const found = drills(asked, event.values, known.provider, { timeZone: zone });
+    // A bucket is filtered as the zone the answer was cut in reads it, by the unit it was cut in.
+    const found = drills(asked, event.values, known.provider, drillOptions(given));
     const returnTo = menuReturn(event.cause);
     const opened: MenuState = { drills: found, anchor: event.anchor, returnTo };
     setMenu(opened);
@@ -190,11 +196,15 @@ export function ResultArea({
   // A target the question offers no drill for takes no click (`canDrill`, asked of a kind of target).
   const takesClick = useCallback((values: readonly ClickedValue[]) => {
     const { metadata: known } = latest.current;
-    const { query: asked } = latestAnswer.current;
+    const { query: asked, result: given } = latestAnswer.current;
     return (
       asked !== undefined &&
       known !== undefined &&
-      canDrill(asked, { clicked: values, metadata: known.provider })
+      canDrill(asked, {
+        clicked: values,
+        metadata: known.provider,
+        options: drillOptions(given),
+      })
     );
   }, []);
   const onRetry = useCallback(() => runner.retry(), [runner]);

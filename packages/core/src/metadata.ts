@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./ids.ts";
+import type { Query } from "./query.ts";
 import type { QueryColumn } from "./result.ts";
 import { baseTypeSchema, fieldDisplaySchema, semanticTypeSchema } from "./types.ts";
 
@@ -389,6 +390,20 @@ export interface QuestionInfo {
    * wherever it is read, and a question that reads it is combined too.
    */
   combined?: boolean | undefined;
+  /**
+   * What it asks, where the caller holds it: its filters hold its columns to
+   * a period, which an automatic grouping of one in a question built on it
+   * fits its unit to. Nothing else reads it here. Absent where the caller
+   * does not hold it, and what it holds its columns to is not known.
+   */
+  query?: Query | undefined;
+  /**
+   * Whether `columns` were worked out for the question by itself, when it
+   * was read, and not in the question that reads it: a grouping it leaves
+   * to Novi may take another unit there, on another calendar or by a
+   * profile made since.
+   */
+  remembered?: boolean | undefined;
 }
 
 /** What the query library knows of another data source: its name, and its tables. */

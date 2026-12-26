@@ -3,6 +3,7 @@ export * from "./agent-tools.ts";
 export * from "./agents.ts";
 export * from "./api/index.ts";
 export * from "./bins.ts";
+export * from "./bucket-counts.ts";
 export * from "./column-labels.ts";
 export * from "./combined.ts";
 export * from "./dashboard-document.ts";

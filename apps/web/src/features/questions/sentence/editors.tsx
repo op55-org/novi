@@ -5,6 +5,7 @@ import {
   addOrderBy,
   type Diagnostic,
   groupingsFor,
+  isAutomatic,
   type MeasureChoice,
   measureExpr,
   measuresFor,
@@ -18,6 +19,9 @@ import {
   setLimit,
   setSource,
   underlyingColumn,
+  unitNow,
+  unitsTaken,
+  unitWord,
 } from "@novi/query";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -283,20 +287,31 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
   const choicesFor = (entry: ScopeEntry) => {
     const ref = asExpr(entry.ref);
     if (!ref) return [];
-    const field = entry.field ? env.metadata.field(entry.field) : undefined;
     return groupingsFor(
-      {
-        ref,
-        baseType: entry.baseType,
-        semanticType: entry.semanticType,
-        fingerprint: field?.fingerprint,
-      },
+      { ref, baseType: entry.baseType, semanticType: entry.semanticType },
       { supports: env.metadata.supports },
     );
   };
   const [column, setColumn] = useState<ScopeEntry | null>(() =>
     currentColumn && choicesFor(currentColumn).length > 1 ? currentColumn : null,
   );
+
+  /**
+   * The unit leaving it to Novi comes to: the one the answer on screen
+   * took, for the very grouping it was asked, else the one a run would
+   * take, where the page holds all that decides it, else none. Shown beside
+   * the choice, not in the words a search reads: typing "Month" finds the
+   * month.
+   */
+  const automaticUnitOf = (expr: Expr) => {
+    if (!isAutomatic(expr)) return undefined;
+    const { provider } = env.metadata;
+    const answered =
+      at && current && sameExpr(current.expr, expr)
+        ? unitsTaken(resolve(env.query, provider, env.context), env.answer)(at)
+        : undefined;
+    return answered ?? unitNow(env.query, { stage, index: at?.index }, expr, provider, env.context);
+  };
 
   const commit = (expr: Expr) => {
     env.apply((query) =>
@@ -314,7 +329,7 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
       end: (entry) => {
         const options = choicesFor(entry);
         if (options.length < 2) return undefined;
-        // A time says the unit it will take; a number only that more choices follow.
+        // A time says how its unit is chosen; a number only that more choices follow.
         const preferred = options.find((option) => option.preferred);
         return (
           <>
@@ -342,12 +357,16 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
 
   const options = choicesFor(column);
   const preferred = options.findIndex((option) => option.preferred);
-  const choices: Choice[] = options.map((option, index) => ({
-    id: String(index),
-    label: option.label,
-    description: option.preferred ? t("Suggested") : undefined,
-    selected: current !== undefined && sameExpr(current.expr, option.expr),
-  }));
+  const choices: Choice[] = options.map((option, index) => {
+    const unit = automaticUnitOf(option.expr);
+    return {
+      id: String(index),
+      label: option.label,
+      description: option.preferred ? t("Suggested") : undefined,
+      selected: current !== undefined && sameExpr(current.expr, option.expr),
+      end: unit && unitWord(unit),
+    };
+  });
   return (
     <>
       <StepHeader title={column.label} onBack={() => setColumn(null)} />

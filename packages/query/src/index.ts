@@ -1,7 +1,9 @@
+export * from "./automatic.ts";
 export * from "./building.ts";
 export { type Calculation, calculationWords } from "./calculations.ts";
 export * from "./choices.ts";
 export * from "./columns.ts";
+export * from "./conditions.ts";
 export * from "./describe.ts";
 export * from "./diagnostics.ts";
 export * from "./display.ts";
@@ -20,7 +22,9 @@ export {
   relativeOptionsSchema,
   relativeText,
   UNIT_WORDS,
+  unitWord,
 } from "./functions/time.ts";
+export * from "./held.ts";
 export * from "./history.ts";
 export * from "./inputs.ts";
 export * from "./joins.ts";

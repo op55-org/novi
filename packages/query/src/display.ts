@@ -1,5 +1,5 @@
 import type { Json, TimeUnit, ZonedParts } from "@novi/core";
-import { asItLooks, parseTime, startOf, zonedParts } from "@novi/core";
+import { AUTOMATIC_UNIT, asItLooks, parseTime, startOf, zonedParts } from "@novi/core";
 import { arity } from "./functions/registry.ts";
 import { columnHint, generatedName, missingLabel } from "./names.ts";
 import type { ResolvedCall, ResolvedExpr, ScopeColumn } from "./resolved.ts";
@@ -247,6 +247,12 @@ export interface TextOptions {
   quote?: boolean | undefined;
   /** The unit a time constant stands for, when compared with a truncated time. */
   unit?: TimeUnit | undefined;
+  /**
+   * An automatic grouping by the unit it takes ("Created at: Month"), as a
+   * result's column is named, not as it was asked ("Created at:
+   * Automatic"), unless that unit is a guess.
+   */
+  taken?: boolean | undefined;
   /** Words for a part of the expression, where it has others than its own. */
   part?: ((expr: ResolvedExpr) => string | undefined) | undefined;
 }
@@ -315,7 +321,9 @@ function callText(call: ResolvedCall, options: TextOptions): string {
   // A call missing arguments it needs reads with blanks where they go.
   const { min } = arity(call.fn);
   while (args.length < min) args.push(PLACEHOLDER);
-  if (call.fn.format) return call.fn.format(args, call.options);
+  const asked = call.automatic && !(options.taken && call.automatic.certain);
+  const given = asked ? { ...call.options, unit: AUTOMATIC_UNIT } : call.options;
+  if (call.fn.format) return call.fn.format(args, given);
   return `${call.fn.displayName}(${args.join(", ")})`;
 }
 
@@ -326,7 +334,7 @@ function invalidText(expr: { type: string; name?: string; fn?: string }): string
   return "?";
 }
 
-/** The unit option of a `time-bucket` call, if `expr` is one. */
+/** The unit a `time-bucket` call truncates to, if `expr` is one: for an automatic grouping, the one it takes. */
 export function bucketUnit(expr: ResolvedExpr): TimeUnit | undefined {
   if (expr.kind !== "call" || expr.fn.name !== "time-bucket") return undefined;
   return expr.options.unit as TimeUnit | undefined;

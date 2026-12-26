@@ -13,6 +13,7 @@ import type {
   TransferCheck,
 } from "@novi/core";
 import type {
+  Comparison,
   ExpansionBuilder,
   FunctionRegistry,
   JoinColumn,
@@ -311,8 +312,7 @@ export type DialectExpansion = (
 /** Where a needle must be found in text. */
 export type TextMatch = "contains" | "starts" | "ends";
 
-/** Comparison operators, as the compiler writes them. "Is not" is the negation of `=`. */
-export type Comparison = "=" | "<" | "<=" | ">" | ">=";
+export type { Comparison };
 
 /** Conversions and comparisons of times, shared by every dialect. */
 export interface TimeOps {

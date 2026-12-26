@@ -53,6 +53,7 @@ import {
 } from "@novi/core";
 import {
   blankColumn,
+  choicesTaken,
   generatedName,
   isViewRefusal,
   type Listing,
@@ -71,6 +72,8 @@ import {
   type WindowQuery,
   windowQuery,
   windowResolveOptions,
+  withChoices,
+  withUnitsTaken,
 } from "@novi/query";
 import {
   type ChangedKind,
@@ -117,6 +120,7 @@ import {
   type StoredEntry,
 } from "./cache.ts";
 import { checkedDownload } from "./checked-download.ts";
+import { unchosenColumns } from "./choices.ts";
 import { type Claim, ClaimLost } from "./claims.ts";
 import {
   type CombinedRun,
@@ -187,9 +191,15 @@ import {
   writtenStatement,
 } from "./readings.ts";
 import { type Attempt, readied, withRoom } from "./room.ts";
-import type { QueryScope } from "./scope.ts";
+import { calendarOf, type QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
-import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
+import {
+  asSource,
+  graphColumns,
+  graphErrors,
+  resolveSources,
+  type SourceGraph,
+} from "./sources.ts";
 import type { Turn } from "./turns.ts";
 import { inOwnWords } from "./words.ts";
 
@@ -202,7 +212,7 @@ import { inOwnWords } from "./words.ts";
  * | load | Loads the saved question (checking `view` on its collection) or takes the client's query; finds the data source, its driver and dialect, a native query's language, and the time zones; binds parameter values |
  * | resolve | Expands the questions it is built on and resolves every structured query in it (`sources.ts`) |
  * | authorize | Decides access to every table and question it reads (`authorize.ts`) |
- * | prepare | Applies row policies with the person's attributes, turns relative dates into ranges with one "now", caps the rows |
+ * | prepare | Applies row policies with the person's attributes, gives each automatic grouping the unit of time that fits the period it shows, turns relative dates into ranges with one "now", caps the rows |
  * | plan | For a question that reads several data sources: splits it into inputs, each of one source, and the rest that combines them (`combine.ts`) |
  * | compile | Writes the statement with the source's dialect, or a native query's text in its language; row policies go where each table is read |
  * | cache | Looks the statement up where results are kept, if the source allows caching |
@@ -1105,13 +1115,8 @@ async function load(context: RunContext): Promise<void> {
   context.dialect = dialect;
   context.language = language ?? null;
 
-  const settings = await scope.settings();
-  const options = query.type === "structured" ? query.options : undefined;
-  context.zones = {
-    report: options?.timeZone ?? source.timeZone ?? settings.reportTimeZone,
-    source: source.timeZone ?? "UTC",
-    weekStart: (options?.weekStart ?? settings.weekStart) as WeekStart,
-  };
+  const { timeZone, weekStart } = calendarOf(query, source.timeZone, await scope.settings());
+  context.zones = { report: timeZone, source: source.timeZone ?? "UTC", weekStart };
   context.bound = bindValues(query, spec.wiring, spec.values ?? {});
 }
 
@@ -1190,9 +1195,10 @@ async function authorized(
  * authorized (a person refused is refused as the whole run refuses them,
  * whatever token they send) and before anything else is said of the
  * window: a reading that no longer stands for what it reads (its source's
- * settings or metadata changed, the person's row policies changed, or it
- * is older than it may be) ends here, so the page says its rows are out of
- * date, not why the question, its order, or its place would not run now.
+ * settings or metadata changed, the person's row policies changed, a
+ * question it is built on or what Novi chose in it changed, or it is older
+ * than it may be) ends here, so the page says its rows are out of date,
+ * not why the question, its order, or its place would not run now.
  * A question over several data sources has no reading to go on from: its
  * window is refused in its own words (`severalSources`), whatever token it
  * names.
@@ -1206,6 +1212,7 @@ function openWindowReading(context: RunContext, access: GraphAccess): void {
   const source = need(context.datasource, "load");
   if (readingExpired(reading, source, services.clock.now().getTime())) throw expired();
   if (reading.policies !== policiesDigest(tablePolicies(context, access))) throw expired();
+  if (reading.basis !== basisDigest(context)) throw expired();
   context.reading = reading;
 }
 
@@ -1227,6 +1234,26 @@ function tablePolicies(context: RunContext, access: GraphAccess): Map<string, Ex
 /** What a reading holds of the row policies it was read under: another digest is another answer. */
 const policiesDigest = (policies: ReadonlyMap<string, Expr | undefined>): string =>
   digestOf(Object.fromEntries([...policies].map(([key, policy]) => [key, policy ?? null])));
+
+/**
+ * What a reading holds of all its question stands on besides its own text,
+ * which the reading's target is: each question it is built on, however far
+ * down, as that asks and by the columns read of one written in SQL; what
+ * Novi chose in each and in its own; and the calendar its days are of.
+ */
+function basisDigest(context: RunContext): string {
+  const { root, questions } = need(context.graph, "resolve");
+  const chosen = (resolved: ResolvedQuery | null) => resolved && choicesTaken(resolved);
+  return digestOf(
+    need(context.zones, "load"),
+    chosen(root.resolved),
+    [...questions].map(([id, { row, resolved, columns }]) => [
+      id,
+      row.query,
+      resolved === null ? columns : chosen(resolved),
+    ]),
+  );
+}
 
 /**
  * The refusal for a graph with errors: the dashboard filter wired to what
@@ -1312,12 +1339,15 @@ async function prepare(context: RunContext): Promise<void> {
   const now = runNow(context);
   const policies = tablePolicies(context, access);
 
+  // What is compiled, and described with the answer, names each unit of time. The units come from
+  // the question with its relative periods still relative: how long one is, which does not change
+  // as the clock moves, and so neither does its unit.
   // One "now" for the whole request; the function truncates it to each unit.
-  const relative = (query: StructuredQuery) =>
-    resolveRelativeTimes(query, now, zones.report, zones.weekStart);
+  const prepared = (resolved: ResolvedQuery) =>
+    resolveRelativeTimes(withUnitsTaken(resolved), now, zones.report, zones.weekStart);
   const nested = new Map<string, StructuredQuery>();
   for (const [id, node] of graph.questions) {
-    if (node.row.query.type === "structured") nested.set(id, relative(node.row.query));
+    if (node.resolved !== null) nested.set(id, prepared(node.resolved));
   }
 
   const limits = env.services.pipeline.limits;
@@ -1342,7 +1372,7 @@ async function prepare(context: RunContext): Promise<void> {
   if (window !== undefined)
     maxRows = window.window.part === "totals" ? 1 : Math.min(limits.maxRows, window.window.limit);
 
-  let root: Query = bound.query.type === "structured" ? relative(bound.query) : bound.query;
+  let root: Query = graph.root.resolved === null ? bound.query : prepared(graph.root.resolved);
   // Over one data source a listing runs as it is; over several it is planned (`planCombined`).
   if (spec.listing && root.type === "structured" && !graph.combined) {
     root = listingQuery(root, spec.listing);
@@ -1411,10 +1441,9 @@ async function compileStatement(context: RunContext): Promise<void> {
   }
 
   const dialect = need(context.dialect, "load");
-  const columns = new Map<string, QuestionColumns>();
+  const columns = graphColumns(graph);
   const nested: Record<string, NestedQuestion> = {};
   for (const [id, node] of graph.questions) {
-    columns.set(id, { name: node.row.name, columns: node.columns });
     const query = prepared.questions.get(id);
     if (node.row.query.type === "native") {
       // Only SQL is embedded in SQL: a question in another of the engine's languages is not built on.
@@ -1429,7 +1458,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     } else if (query) {
       nested[id] = {
         type: "structured",
-        resolved: await graph.metadata.resolve(query, columns, "all", options),
+        resolved: await graph.metadata.resolve(query, columns, "all", asSource(options)),
       };
     }
   }
@@ -1628,6 +1657,7 @@ function compileWindow(
         ? null
         : wholeTableEstimate(resolvedRoot, (table) => tableAccessOf(context, table)),
     columns: resolvedRoot === null ? digestOf(columns) : null,
+    basis: basisDigest(context),
     policies: policiesDigest(prepared.policies),
   };
   const reading = context.reading;
@@ -3358,17 +3388,30 @@ function recordedView(context: RunContext): RecordedView {
  * whole answer of the question itself counts, with no values for a native
  * question's tags. Any other good run shows people columns of the builder's
  * questions it reads: names those have not given before are kept beside the
- * ones they hold (`columnsSeen`), so a later loss of one is known.
+ * ones they hold (`columnsSeen`), so a later loss of one is known. What Novi
+ * chose for this reader, or for a dashboard's filters, is kept of none of
+ * them (`unchosenColumns`).
  */
 async function rememberColumns(context: RunContext): Promise<void> {
   const { graph, question, result, spec } = context;
   if (context.error) return;
+  const { services, scope } = context.env;
+  /** Columns the run read of a question, with nothing in them chosen for this reader. */
+  const unchosen = async (row: QuestionRow, columns: QueryColumn[]) => {
+    const kept = graph && (await unchosenColumns(services, scope, graph, row.query, row.id));
+    return kept ? withChoices(columns, kept) : columns;
+  };
+  const keepSeen = async (row: QuestionRow, columns: QueryColumn[]) => {
+    // Most runs show no name that is new: only one that does asks what is chosen in it.
+    if (columnsSeen(row, columns) === row.resultColumns) return;
+    await keepColumns(context, row, columnsSeen(row, await unchosen(row, columns)));
+  };
   for (const { row, resolved, columns } of graph?.questions.values() ?? [])
-    if (resolved) await keepColumns(context, row, columnsSeen(row, columns));
+    if (resolved) await keepSeen(row, columns);
   if (!question) return;
   if (!result || spec.window !== undefined) {
     const root = graph?.root.resolved;
-    if (root) await keepColumns(context, question, columnsSeen(question, outputColumns(root)));
+    if (root) await keepSeen(question, outputColumns(root));
     return;
   }
   if (hasTagValues(context)) return;
@@ -3382,7 +3425,7 @@ async function rememberColumns(context: RunContext): Promise<void> {
           need(context.reservations ?? null, "normalize"),
           Array.isArray(question.resultColumns) ? "known" : "saved",
         )
-      : columnsAfterEdit(question, described, "run");
+      : columnsAfterEdit(question, await unchosen(question, described), "run");
   await keepColumns(context, question, columns);
 }
 

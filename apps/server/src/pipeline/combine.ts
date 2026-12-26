@@ -42,6 +42,7 @@ import {
   rowsOf,
   tooManyInputs,
   transferChecks,
+  withBinsTaken,
 } from "@novi/query";
 import { compile, type Dialect, type InputColumn, type NestedQuestion } from "@novi/sql";
 import { eq } from "drizzle-orm";
@@ -73,7 +74,7 @@ import {
   waitingForTurn,
 } from "./run.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "./shares.ts";
-import { graphColumns } from "./sources.ts";
+import { asSource, graphColumns } from "./sources.ts";
 import type { Turn } from "./turns.ts";
 
 /**
@@ -190,11 +191,15 @@ export function dialectOf(context: RunContext, datasourceId: string): Dialect | 
 
 /**
  * The resolve options for a query of a data source with `dialect`: the
- * functions it runs, and those the engine that combines runs, where one is
- * registered.
+ * functions it runs, those the engine that combines runs, where one is
+ * registered, and the report's zone and week start.
  */
 export function optionsFor(context: RunContext, dialect: Dialect | undefined): ResolveOptions {
-  return sourceOptions(context.env.services, dialect);
+  return {
+    ...sourceOptions(context.env.services, dialect),
+    timeZone: context.zones?.report,
+    weekStart: context.zones?.weekStart,
+  };
 }
 
 /** Functions available at a source and when combining several sources. */
@@ -260,20 +265,29 @@ export async function planCombined(context: RunContext): Promise<void> {
   const others = (id: string) => graph.sources.get(id);
   const columns = graphColumns(graph);
 
+  /**
+   * A question as it is planned: a number of bins by the width they come
+   * to, since the rest may cut them over rows whose range it does not know.
+   */
+  const cutByWidth = async (
+    resolved: ResolvedQuery,
+    again: (query: StructuredQuery) => Promise<ResolvedQuery>,
+  ) => {
+    const cut = withBinsTaken(resolved);
+    return cut === resolved.query ? resolved : again(cut);
+  };
+
   const questions = new Map<string, PlanQuestion>();
   for (const [id, node] of graph.questions) {
     const query = prepared.questions.get(id);
     const own = graph.sources.get(node.row.query.datasourceId);
-    const resolved =
-      query === undefined || own === undefined
-        ? null
-        : await own.metadata.resolve(
-            query,
-            columns,
-            "all",
-            optionsFor(context, dialectOf(context, own.id)),
-            others,
-          );
+    let resolved: ResolvedQuery | null = null;
+    if (query !== undefined && own !== undefined) {
+      const options = asSource(optionsFor(context, dialectOf(context, own.id)));
+      const again = (as: StructuredQuery) =>
+        own.metadata.resolve(as, columns, "all", options, others);
+      resolved = await cutByWidth(await again(query), again);
+    }
     questions.set(id, { datasourceId: node.row.query.datasourceId, name: node.row.name, resolved });
   }
   const scope = context.spec.origin === "saved" ? "all" : "visible";
@@ -285,10 +299,11 @@ export async function planCombined(context: RunContext): Promise<void> {
       optionsFor(context, context.dialect ?? undefined),
       others,
     );
-  const whole = await resolveRoot(prepared.root);
+  const asked = await resolveRoot(prepared.root);
+  const whole = await cutByWidth(asked, resolveRoot);
   // A filter's choices: the answer is the listing's; its inputs are the query's own.
   const listing = context.spec.listing;
-  const root = listing ? await resolveRoot(listingQuery(prepared.root, listing)) : whole;
+  const root = listing ? await resolveRoot(listingQuery(prepared.root, listing)) : asked;
   const listed = root.stages.at(-1)?.breakouts[0]?.expr;
   const planned = plan(
     { datasourceId: graph.datasourceId, root: whole, questions },
@@ -460,7 +475,7 @@ async function nestedOf(
     if (query === undefined) continue;
     nested[id] = {
       type: "structured",
-      resolved: await source.metadata.resolve(query, columns, "all", options),
+      resolved: await source.metadata.resolve(query, columns, "all", asSource(options)),
     };
   }
   return nested;

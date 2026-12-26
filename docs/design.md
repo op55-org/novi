@@ -263,11 +263,20 @@ A question is shown, and edited, as a sentence of parts:
 - Connecting words (`from`, `by`, `where`, `and`) are plain text, written
   by the app.
 - The sentence is the question's default name, so a chart always says
-  what it measures.
+  what it measures. A unit of time left to Novi is not in the name, which
+  stays when the period changes: "Count from Orders by Created at".
 - A large table opens with a recent period in the sentence
   ([Opening a large table](architecture.md#opening-a-large-table)): a
   phrase like any other, changed and removed as one. No notice explains
   it; an answer it leaves without rows says so.
+- **A grouping by time** starts as "Created at: Automatic": Novi takes the
+  unit that fits the period shown. Once the question is answered the
+  phrase says which, "Created at: Automatic (Week)"; while a change is
+  being answered it says "Automatic" alone. Its editor offers Automatic
+  first, with the unit it would take now at the end of its row (nothing
+  where the page cannot know it before the answer), then every unit it can
+  take, by name: from a minute for a time, a day for a date. One a person
+  names stays whatever period is shown.
 - The result is drawn under the sentence and updates as the sentence
   changes. A visualization is suggested from the result; a picker beside
   it offers the others, best fit first.
@@ -287,8 +296,12 @@ A question is shown, and edited, as a sentence of parts:
   row of Orders" (the default), "Only rows that match in both", and
   "Every row of both" where the engine can. It reads "with Products",
   "with matching Products", "with all Products". Where a row can match
-  several and that changes a summary, the join carries the query
-  library's one warning, naming those summaries; no summary carries one.
+  several and that changes a summary, the join carries a warning naming
+  those summaries; no summary carries one.
+- **A number of bins** is about how many there are, and says so: "About 10
+  bins", "Total: about 10 bins". Where only some of the column's values
+  have been seen, the grouping carries a warning that there may be many
+  more, and what to do: filter it to a range.
 - **A column of your own** is a name and a formula; it reads ", adding
   Net". A formula names columns in brackets and calls functions by name:
   `[Total] - coalesce([Discount], 0)`, `sum([Net]) / count()`. Typing

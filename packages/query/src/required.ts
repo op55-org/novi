@@ -183,7 +183,9 @@ function viaPaths(stage: Stage): string[][] {
   });
   return paths;
 }
-function visitStage(stage: Stage, each: (node: Expr) => void) {
+
+/** Calls `each` with every expression a step holds, and every one within them. */
+export function visitStage(stage: Stage, each: (node: Expr) => void): void {
   const visit = (expr: Expr) => walkExpr(expr, each);
   for (const join of stage.joins ?? []) visit(join.on);
   for (const part of [

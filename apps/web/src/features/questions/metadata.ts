@@ -366,14 +366,16 @@ export function withReadQuestions(queryClient: QueryClient, context: EditContext
   };
 }
 
-/** What the query library knows of a saved question the page has read: its data source too. */
+/** What the query library knows of a saved question the page has read: its data source and what it asks too. */
 export function questionInfo(
-  question: Pick<Question, "name" | "resultColumns" | "datasourceId">,
+  question: Pick<Question, "name" | "resultColumns" | "datasourceId" | "query">,
 ): QuestionInfo {
   return {
     name: question.name,
     columns: question.resultColumns,
     datasourceId: question.datasourceId,
+    query: question.query,
+    remembered: true,
   };
 }
 

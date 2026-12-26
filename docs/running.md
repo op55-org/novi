@@ -1056,7 +1056,7 @@ documentation, and tested against a stand-in for its API. A SQL warehouse
 | Setting | Default | Means |
 | --- | --- | --- |
 | Workspace | | The workspace's address, as its browser shows it: `dbc-a1b2c3d4-e5f6.cloud.databricks.com`, `adb-1234567890123456.7.azuredatabricks.net`. `https://` and what follows the host may stay. |
-| SQL warehouse ID | | The last part of the HTTP path on the warehouse's **Connection details** (`/sql/1.0/warehouses/abcdef0123456789`), or the whole path. |
+| SQL warehouse ID | | The last part of the HTTP path on the warehouse's "Connection details" (`/sql/1.0/warehouses/abcdef0123456789`), or the whole path. |
 | Sign in with | A service principal | Or an access token: a personal access token of an account of its own. |
 | Client ID, Client secret | | The service principal's, with the first choice. Novi exchanges them for a token of an hour, kept in memory only, and renews it. A secret of fewer than 4 characters is refused, as is such a token: Novi could not keep it out of what Databricks says of a failure. |
 | Access token | | With the second. |
@@ -1072,17 +1072,17 @@ from writing. Novi refuses text that is not a query, and the account's
 grants are what holds: those given to it, and those it has as a member of
 a group. As a workspace administrator:
 
-1. Under **Settings → Identity and access → Service principals → Manage**,
-   add a service principal, with the entitlement **Databricks SQL access**
+1. Under "Settings → Identity and access → Service principals → Manage",
+   add a service principal, with the entitlement "Databricks SQL access"
    and no other.
-2. On its **Secrets** tab, generate a secret with a lifetime (below). Under
-   **Scopes**, choose `sql` with **Full access**, and `query-history` with
-   **Read**, by which Novi stops a statement whose ID was lost on its way
+2. On its "Secrets" tab, generate a secret with a lifetime (below). Under
+   "Scopes", choose `sql` with "Full access", and `query-history` with
+   "Read", by which Novi stops a statement whose ID was lost on its way
    (below). "Restricted query" lets a token start a statement; Databricks'
    list of what it covers does not have the requests that read its state
    and its result.
-3. On the warehouse's **Permissions**, give the service principal **Can
-   use**.
+3. On the warehouse's "Permissions", give the service principal "Can
+   use".
 4. In the SQL editor, grant it what people may read, by its application ID
    (the client ID), in backticks:
 
@@ -1112,7 +1112,7 @@ SHOW GROUPS WITH USER `fab9e00e-ca35-11ec-9d64-0242ac120002`;
 ```
 
 Databricks describes that for users. Hold the list against each group's
-members in the workspace's settings, whose **Parent group** tab says which
+members in the workspace's settings, whose "Parent group" tab says which
 groups it is in itself, and add `account users` and `users` where it does
 not have them.
 
@@ -1208,10 +1208,10 @@ principal read-only:
 
 | What | Where it is seen |
 | --- | --- |
-| A role as administrator of the account, or of the workspace (the group `admins`); the metastore's administrator is its owner, in the second list | **User management** in the account console. A service principal's own page does not show the roles its groups give it |
-| Who owns a function or a model | **Catalog Explorer**, or `DESCRIBE FUNCTION EXTENDED main.sales.margin` for one |
-| What a function it may run does | Its definition, in **Catalog Explorer** |
-| Rights granted on one secret, service credential, model, feature, flow, service, share, or clean room itself, not on the schema or catalog it is in | **Permissions** on each, in **Catalog Explorer** |
+| A role as administrator of the account, or of the workspace (the group `admins`); the metastore's administrator is its owner, in the second list | "User management" in the account console. A service principal's own page does not show the roles its groups give it |
+| Who owns a function or a model | "Catalog Explorer", or `DESCRIBE FUNCTION EXTENDED main.sales.margin` for one |
+| What a function it may run does | Its definition, in "Catalog Explorer" |
+| Rights granted on one secret, service credential, model, feature, flow, service, share, or clean room itself, not on the schema or catalog it is in | "Permissions" on each, in "Catalog Explorer" |
 | What is outside Unity Catalog: tables of `hive_metastore`, files and jobs of the workspace | The workspace's own permissions |
 
 **The secret's lifetime.** A year is the most from March 15, 2027, and two
@@ -1244,7 +1244,7 @@ two hosts, over HTTPS on port 443:
 - A link is a credential: Novi sends it to its host alone, without the
   workspace's token, and keeps it out of logs and errors.
 
-Choose **The workspace** where the storage cannot be reached, or where
+Choose "The workspace" where the storage cannot be reached, or where
 Databricks turned links off for it. A result is then cut at 24 MB as
 Databricks counts it, and says that it was.
 
@@ -1269,11 +1269,11 @@ the columns and keys of 500 tables at a time: about 420 statements for
 
 **What it costs.** A warehouse bills for the time it runs, whatever a
 statement reads: a question, a sync, and a connection test each start a
-stopped one, and it then runs until it has been idle for its **Auto
-stop** (10 minutes on serverless, 45 on the others, unless changed). To
+stopped one, and it then runs until it has been idle for its "Auto
+stop" (10 minutes on serverless, 45 on the others, unless changed). To
 bound it:
 
-- Lower **Auto stop**, and have Novi's syncs, profiling, and
+- Lower "Auto stop", and have Novi's syncs, profiling, and
   subscriptions run near each other rather than spread over the day.
 - Give Novi a warehouse of its own, small, with one cluster at most.
   Databricks advises a cluster for each ten queries at once, so Novi runs
@@ -1307,13 +1307,13 @@ point, and limits what stands before it:
 A question that meets a larger value fails, and says that a number is past
 the largest; no value is ever rounded or left out. A product is refused
 where it would leave a column fewer than 8 digits before the point: use
-**Round** on the column with the most digits after the point, in a custom
+"Round" on the column with the most digits after the point, in a custom
 column, and multiply that. Columns whose digits do not fit one decimal
 together cannot be compared or chosen between either. Declare columns with
-the digits they need (`DECIMAL(18, 2)`), or use **As a number** to compute
+the digits they need (`DECIMAL(18, 2)`), or use "As a number" to compute
 approximately.
 
-**Text** compares by its bytes. A column of another collation (`STRING
+"Text" compares by its bytes. A column of another collation (`STRING
 COLLATE UTF8_LCASE`) is read the same way, so `a` and `A` differ there
 too in Novi's questions.
 
@@ -1333,21 +1333,21 @@ a statement, so the warehouse's is what ends one Novi could not stop: a
 Novi server that dies, or loses its network, cannot cancel what it
 started. Unless it is set, it is two days, and the warehouse bills for
 all of them. It is `STATEMENT_TIMEOUT`, in seconds: for every warehouse
-under **Compute → SQL warehouses → Manage → SQL Configuration Parameters**
+under "Compute → SQL warehouses → Manage → SQL Configuration Parameters"
 in the workspace's admin settings, or for one through the SQL warehouses
 API.
 
-**Finding Novi's statements.** Each begins with a comment, as **Query
-history** and `system.query.history` show it:
+**Finding Novi's statements.** Each begins with a comment, as "Query
+history" and `system.query.history` show it:
 
 | Statement | Begins with |
 | --- | --- |
 | A question's | `/* novi-run-<run id> <16 letters and digits> */`, the run being the one Novi's log names |
 | A sync's, or a connection test's | `/* novi <16 letters and digits> */` |
 
-To stop what a server left running, open **Query history**, filter by the
-warehouse, the service principal, and the status **Running** or
-**Queued**, and cancel those that begin so. Another Novi server on the
+To stop what a server left running, open "Query history", filter by the
+warehouse, the service principal, and the status "Running" or
+"Queued", and cancel those that begin so. Another Novi server on the
 same data source labels its statements the same way.
 
 Cancelling a question sends Databricks a cancel request, then asks for the
@@ -1355,7 +1355,7 @@ statement's state until it has ended ([Stopping queries](#stopping-queries)).
 Where the answer to the request that started a statement was lost, or was
 no refusal Databricks documents (a plain 403, say, or any 503), Novi looks
 for the statement in the query history by its comment. That takes one more
-scope, `query-history` with **Read** access; without it the statement runs
+scope, `query-history` with "Read" access; without it the statement runs
 on, its question keeps its place until its own time limit has passed, and
 the log says so.
 
@@ -3134,7 +3134,7 @@ is stopped and the data is removed; the folder keeps the table
 | `--no-build` | Uses `apps/web/dist` as it is |
 | `--hold` | Fills the installation, says whom to sign in as, and serves it until Ctrl-C, for looking around |
 
-**What it holds**
+What the installation holds:
 
 | Thing | Size | Made |
 | --- | --- | --- |

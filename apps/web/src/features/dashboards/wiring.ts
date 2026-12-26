@@ -12,6 +12,7 @@ import type {
 import {
   filterTargets,
   outsideList,
+  rangeIsBuckets,
   sameColumnAcross,
   sameExpr,
   sameField,
@@ -320,9 +321,10 @@ export interface ClickFilter {
 /**
  * The filters a click sets: for each value clicked, the filters wired on
  * this card to a column of the same field, whose type takes the value. A
- * time bucket or a brushed range sets a date range filter; a value sets a
- * text, number, or yes-or-no filter. A filter with a fixed list is set only
- * to what its list holds.
+ * time bucket or a brushed range sets a date range filter, where a range of
+ * times can say its rows (`rangeIsBuckets`); a value sets a text, number, or
+ * yes-or-no filter. A filter with a fixed list is set only to what its list
+ * holds. `timeZone` is the one the answer's times were cut in.
  */
 export function clickFilters(
   clicked: readonly ClickedValue[],
@@ -330,6 +332,7 @@ export function clickFilters(
   wired: readonly { parameter: Parameter; field: FieldOrigin | undefined }[],
   format: (value: string | number | boolean, column: ResultColumn) => string,
   formatRange: (from: string, to: string) => string,
+  timeZone: string,
 ): ClickFilter[] {
   const found: ClickFilter[] = [];
   for (const entry of clicked) {
@@ -343,6 +346,8 @@ export function clickFilters(
         const from = instant(entry.from);
         const to = instant(entry.to);
         if (from === null || to === null) continue;
+        const { unit } = column;
+        if (unit && !rangeIsBuckets(Date.parse(from), Date.parse(to), unit, timeZone)) continue;
         const range: ParameterValue = { type: "absolute", from, to };
         if (outsideList(parameter, range)) continue;
         found.push({

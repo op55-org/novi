@@ -52,6 +52,7 @@ export function toolColumn(column: QueryColumn): ToolColumn {
     displayName: column.displayName,
     baseType: column.baseType,
     semanticType: column.semanticType ?? null,
+    ...(column.unit ? { unit: column.unit } : {}),
   };
 }
 
