@@ -11,7 +11,15 @@ import { PASSWORD } from "../people.ts";
 import { DATASOURCE } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DASHBOARD_ID, dashboard, id, questionCard, textCard } from "./fixtures.ts";
-import { FakeDashboardApi, Gate, openDashboard, QUESTIONS, question, shownOf } from "./harness.tsx";
+import {
+  FakeDashboardApi,
+  Gate,
+  openDashboard,
+  QUESTIONS,
+  question,
+  questionReads,
+  shownOf,
+} from "./harness.tsx";
 
 /**
  * What a person confirmed for a dashboard is part of its draft at once: a
@@ -114,10 +122,12 @@ async function replaceOrders({ user }: Edit, name: string) {
   await user.click(await picker.findByRole("option", { name: new RegExp(name) }));
 }
 
+/** The requests that read a question, alone or with others. */
 const readsOf = (api: FakeDashboardApi, made: { id: string }) =>
-  api.callsTo("GET", new RegExp(`/questions/${made.id}$`));
+  questionReads(api).filter((ids) => ids.includes(made.id));
 
 const UNAVAILABLE = refuse(503, "unavailable", "Novi's server is restarting. Try again.");
+const NO_ACCESS = refuse(403, "forbidden", "You do not have access to its data.");
 
 for (const fresh of [true, false])
   describe(fresh ? "a new dashboard" : "a saved dashboard", () => {
@@ -192,7 +202,8 @@ for (const fresh of [true, false])
       for (const each of made) api.questions.set(each.id, each);
       const [, refunds] = made;
       if (!refunds) throw new Error("Three questions were made.");
-      api.inputs.set(refunds.id, { gate: new Gate(), failure: UNAVAILABLE });
+      // Read together, one refused is the only one that fails.
+      api.inputs.set(refunds.id, { gate: new Gate(), failure: NO_ACCESS });
       await addSaved(state, "Revenue", "Refunds", "Margin");
       await screen.findByRole("region", { name: "Margin" });
       expect(screen.getByRole("region", { name: "Revenue" })).toBeDefined();
