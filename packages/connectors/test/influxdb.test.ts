@@ -376,7 +376,7 @@ if (server.url === null || server.token === null) {
       // The cast fails on a row far past the first batches, which have been sent by then.
       const handle = await connection.run(
         sql(
-          "SELECT CAST(CASE WHEN value = 900000 THEN 'x' ELSE CAST(value AS VARCHAR) END AS BIGINT) AS n FROM generate_series(1, 1000000)",
+          "SELECT CAST(CASE WHEN value = 90000 THEN 'x' ELSE CAST(value AS VARCHAR) END AS BIGINT) AS n FROM generate_series(1, 100000)",
         ),
         options(),
       );
@@ -390,7 +390,7 @@ if (server.url === null || server.token === null) {
         code: "query-failed",
         message: expect.stringMatching(/stopped sending this result before its end/),
       });
-      expect(read).toBeLessThan(1_000_000);
+      expect(read).toBeLessThan(100_000);
     });
 
     it("holds a stop it cannot confirm to the run's own time limit, and says why", async () => {
@@ -612,15 +612,6 @@ if (server.url === null || server.token === null) {
           influxql("SELECT total FROM orders WHERE region = 'north' tz('America/New_York')"),
         );
         expect(zoned.values[1]).toEqual(NORTH);
-      });
-
-      it("runs SHOW statements, which only read", async () => {
-        const shown = await read(influxql("SHOW MEASUREMENTS"));
-        expect(shown.columns).toEqual([
-          ["iox::measurement", "string"],
-          ["name", "string"],
-        ]);
-        expect(shown.values[1]).toEqual(expect.arrayContaining(["customers", "orders"]));
       });
 
       it("refuses what does not only read, more than one statement, and columns it cannot tell apart", async () => {

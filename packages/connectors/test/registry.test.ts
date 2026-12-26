@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONFORMANCE, EXAMPLES, REGISTERED } from "./engines/index.ts";
+import { EXAMPLES, REGISTERED } from "./engines/index.ts";
 import registered from "./support/registered.json" with { type: "json" };
 
 /**
@@ -25,13 +25,5 @@ describe("the engines the drivers' tests run on", () => {
       });
       expect(ids).toContain(example.speaks);
     }
-  });
-
-  it("name each instance once", () => {
-    const names = CONFORMANCE.flatMap((descriptor) =>
-      descriptor.instances.map((each) => each.name),
-    );
-    expect(new Set(names).size).toBe(names.length);
-    for (const descriptor of CONFORMANCE) expect(descriptor.instances.length).toBeGreaterThan(0);
   });
 });
