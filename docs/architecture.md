@@ -7766,10 +7766,13 @@ Every response carries one (`apps/server/src/http/security.ts`).
   until the person confirms discarding it and the restore succeeds.
 - Features are folders (`features/questions`, `features/dashboards`, ...)
   over a design system (`ui/`); see [Design](design.md).
-- Menus, popovers, dialogs, tooltips, and lists attach to the page's body,
-  or to the element a page names with `FloatingContainer`: a dashboard in
-  full screen names itself, since the browser shows nothing outside it.
-  Toasts move into whatever is full screen.
+- Menus, popovers, dialogs, drawers, tooltips, and lists attach to the
+  page's body, to whatever is full screen, since the browser shows nothing
+  outside it, or to the element a page names with `FloatingContainer`.
+  Each asks one function (`useFloatingContainer`), so nothing opened over
+  a page has to know of full screen. A dialog, drawer or popover stays
+  where it opened as full screen ends, keeping the focus and what was
+  typed. Toasts move into whatever is full screen.
 - Everything a page holds belongs to one session (`app/session.ts`): the
   cache of server answers, requests on their way, toasts and their
   actions, and the router's state. When the session ends or changes, in

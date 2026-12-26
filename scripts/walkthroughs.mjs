@@ -73,6 +73,13 @@ const WALKTHROUGHS = [
     needs: ["dashboard"],
   },
   {
+    name: "dashboard-full-screen",
+    script: "dashboard-full-screen.steps",
+    sizes: "desktop,phone,small",
+    viewportOnly: true,
+    needs: ["dashboard"],
+  },
+  {
     name: "dashboard-phone",
     script: "dashboard-phone.steps",
     sizes: "phone,small",
