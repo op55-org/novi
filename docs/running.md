@@ -947,10 +947,10 @@ protocol with another SQL, and testing the connection refuses them.
 | Hosts this server may send the connection on to (advanced) | None | One a line, without a port, written as in [`NOVI_ALLOWED_HOSTS`](#what-data-sources-may-reach). Only for a server that answers a sign-in with a host of another domain than its own (below). |
 | Connections at most (advanced) | 5 | How many statements each Novi server runs on it at once. |
 
-- **A named instance** (`sql.example.com\SALES`) listens on a port of its
+- A named instance (`sql.example.com\SALES`) listens on a port of its
   own, which SQL Server's configuration manager shows. Enter that port.
   Novi does not ask the server's browser service for it.
-- **TLS** is version 1.2. A server set to accept strict encryption only
+- TLS is version 1.2. A server set to accept strict encryption only
   (TDS 8.0, "Force Strict Encryption") refuses Novi.
 
 **An account that can only read.** For the tables of the schema `sales`,
@@ -1098,7 +1098,7 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
   a time in a zone other than UTC, which could make a statement larger
   than the server can plan.
 
-**A hand-written question** is one `SELECT`, which may start with `WITH`.
+A hand-written question is one `SELECT`, which may start with `WITH`.
 Refused: any word that starts a statement which writes or changes the
 session, `SELECT … INTO`, and the hints that lock rows against others
 (`UPDLOCK`, `XLOCK`, `TABLOCKX`). Also what reads through text of its own,
@@ -3907,14 +3907,14 @@ cannot be deactivated, the last administrator.
 
 Novi does not reach everything that may hold a person's name:
 
-- **Backups** taken before hold everything. Let them expire by your own
+- Backups taken before hold everything. Let them expire by your own
   rule, and after restoring one, remove the person again.
-- **The server's logs** can hold people's ids and network addresses. They
+- The server's logs can hold people's ids and network addresses. They
   are kept wherever you send them.
-- **What people typed**: a question named after someone, a description, a
+- What people typed: a question named after someone, a description, a
   text card. Search for the name and change it.
-- **Row policies and data sources** may hold their address as data.
-- **Mail already sent**, and what the mail relay kept of it.
+- Row policies and data sources may hold their address as data.
+- Mail already sent, and what the mail relay kept of it.
 
 ## Behind a proxy
 

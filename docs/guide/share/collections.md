@@ -45,13 +45,13 @@ run.
 In **Trash**, the bin at the end of a row deletes something for good. This
 cannot be undone.
 
-- **First, Novi lists what goes with it**: what is inside it, cards on other
+- First, Novi lists what goes with it: what is inside it, cards on other
   dashboards, subscriptions, public links, drafts, and its history. If any
   of that changes while you read, nothing is deleted, and you look again.
 - **What something else needs cannot be deleted.** A question that another
   is built on, or that a public link to something else shows, waits until
   that is changed. The dialog names what you may see of it.
-- **Agents cannot do this**, whatever you let them do.
+- Agents cannot do this, whatever you let them do.
 
 An administrator can have the trash let go of things after a number of
 [days](../admin/settings.md). It is checked every hour. What something else

@@ -80,5 +80,6 @@ export const AREAS: Readonly<Record<string, readonly string[]>> = {
     "collections",
     "admin/datasources",
   ],
+  "running.md#deleting-for-good": ["admin/settings", "admin/people"],
   "running.md#on-aws": ["uploads", "questions"],
 };
