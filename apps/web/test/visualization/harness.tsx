@@ -58,6 +58,49 @@ export function useBoxes(width = 640, height = 400): void {
 }
 
 /**
+ * Gives a canvas a context, and paths, that take every call and draw
+ * nothing while a test runs: happy-dom has none, and a chart without one
+ * says that it could not draw.
+ */
+export function useCanvases(): void {
+  const pixels = (width: number, height: number) => ({
+    width,
+    height,
+    data: new Uint8ClampedArray(4 * width * height),
+  });
+  const taking = (answers: object): object =>
+    new Proxy(
+      { ...answers },
+      {
+        get: (held, name) => (Reflect.has(held, name) ? Reflect.get(held, name) : () => undefined),
+      },
+    );
+  beforeEach(() => {
+    const context = taking({
+      measureText: (text: string) => ({ width: 7 * text.length }),
+      createImageData: pixels,
+      getImageData: (_x: number, _y: number, width: number, height: number) =>
+        pixels(width, height),
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => context as RenderingContext,
+    );
+    vi.stubGlobal(
+      "Path2D",
+      class {
+        constructor() {
+          // biome-ignore lint/correctness/noConstructorReturn: a path that takes every call.
+          return taking({});
+        }
+      },
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+}
+
+/**
  * Collects what is written to the console while a test runs, so a test can
  * say none was; the messages are kept, not printed.
  */

@@ -6635,8 +6635,8 @@ thing.
   would cover a thing or another name. The tooltip names every one.
 - Things stand by their links, around a circle, or in layers from start to
   end. It zooms where it is drawn at 360 by 220 pixels or more: a mouse
-  drags it, a finger drawn over it scrolls the page, and the buttons in its
-  corner move and zoom it.
+  drags it, one finger drawn over it scrolls the page, and two fingers or
+  the buttons in its corner move and zoom it.
 - It is offered under a Sankey, which reads better where nothing flows
   back, and never drawn automatically.
 
@@ -6715,8 +6715,9 @@ It never carries a service address or credit.
   Herceg fits the box or the whole world above a strip for the credit.
   It draws the world once and limits panning and zooming out to its
   edges. Without tiles, a world view uses Equal Earth.
-- A finger drawn over a map scrolls the page, and the toolbar's buttons
-  move and zoom the map (`MOVABLE_VIEW`); a mouse drags it. A chart that
+- One finger drawn over a map scrolls the page, and two fingers or the
+  toolbar's buttons move and zoom the map (`MOVABLE_VIEW`); a mouse drags
+  it. A chart that
   zooms, pans, or moves its nodes takes the same interaction. A test draws
   every built-in chart with each setting its panel offers, and fails where
   the interaction in force in the chart, or in one of its panels, takes a

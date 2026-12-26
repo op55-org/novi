@@ -25,13 +25,13 @@ async function networkTouch() {
   return () => figure.style.touchAction;
 }
 
-/** A page scrolls past a network, in a card and opened large. */
+/** One finger scrolls the page past a network, in a card and opened large; only two are the chart's. */
 describe("a finger's drag over a network", () => {
   describe("in a card", () => {
     useBoxes(640, 320);
     it("is the page's", async () => {
       const touch = await networkTouch();
-      await waitFor(() => expect(touch()).toBe(""));
+      await waitFor(() => expect(touch()).toBe("pan-x pan-y"));
     });
   });
 
@@ -39,7 +39,7 @@ describe("a finger's drag over a network", () => {
     useBoxes(960, 640);
     it("is the page's", async () => {
       const touch = await networkTouch();
-      await waitFor(() => expect(touch()).toBe(""));
+      await waitFor(() => expect(touch()).toBe("pan-x pan-y"));
     });
   });
 });

@@ -679,22 +679,26 @@ function barFaults(
   naming: Naming,
 ): string[] {
   const faults: string[] = [];
-  const boxes = read.boxes.filter((box) => box.x1 - box.x0 > 0.05 && box.y1 - box.y0 > 0.05);
+  const level = marks.some(({ spec }) => spec.orient === "y");
+  // A bar's share of the axis, however thin (Herceg writes it to a
+  // thousandth of a pixel), and its length, written to a tenth.
+  const extent = (box: Rect) => {
+    const [width, height] = [box.x1 - box.x0, box.y1 - box.y0];
+    return level ? { across: height, length: width } : { across: width, length: height };
+  };
+  const boxes = read.boxes.filter((box) => extent(box).across > 0 && extent(box).length > 0.05);
   // A bar the plot shows nothing of, past an end set for the axis, is drawn
   // as a line of no length past the plot's edge, in its band (Herceg's
   // guide, "Marks": a value axis is clamped 1,024 pixels past the plot): it
   // is read for its band alone.
-  const hidden = read.boxes.filter((box) => {
-    const [across, along] = marks.some(({ spec }) => spec.orient === "y")
-      ? [box.y1 - box.y0, box.x1 - box.x0]
-      : [box.x1 - box.x0, box.y1 - box.y0];
-    return across > 0.05 && along <= 0.05 && beyond(box, box.plot) > 0;
-  });
+  const hidden = read.boxes.filter(
+    (box) => extent(box).across > 0 && extent(box).length <= 0.05 && beyond(box, box.plot) > 0,
+  );
   // No bar covers another, but along a number or time axis a stack stands
   // in a group at least LEAST_BAR pixels across, so stacks of positions
   // closer than that overlap their neighbours, and only those.
   const stacked = marks.some(({ spec }) => spec.type === "bar" && stacks(spec));
-  const along = marks.some(({ spec }) => spec.orient === "y") ? "y" : "x";
+  const along = level ? "y" : "x";
   const numbered = marks.flatMap(({ spec, table }) => {
     const position = fieldOf(spec, along);
     return spec.type === "bar" && position !== undefined && !categorical(table, position)
@@ -774,10 +778,9 @@ function barFaults(
     faults.push(`${past.length} bars pass the plot's edge, and no issue says so`);
   }
   // The bars of each side of the value axis, told apart by their colors where both are drawn.
-  const horizontal = marks.some(({ spec }) => spec.orient === "y");
   const sides = new Map<AxisSide, DataMark[]>();
   for (const mark of marks) {
-    const side = horizontal ? "x" : valueSide(mark.spec.axis, options);
+    const side = level ? "x" : valueSide(mark.spec.axis, options);
     sides.set(side, [...(sides.get(side) ?? []), mark]);
   }
   const slots = marks.reduce((sum, mark) => sum + slotsOf(mark), 0);

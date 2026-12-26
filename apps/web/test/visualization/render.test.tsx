@@ -7,10 +7,17 @@ import {
   type VisualizationRendered,
   type VisualizationRun,
 } from "../../src/features/visualization/index.ts";
-import { registry, renderWithRegistry, useBoxes, useConsoleRecorder } from "./harness.tsx";
+import {
+  registry,
+  renderWithRegistry,
+  useBoxes,
+  useCanvases,
+  useConsoleRecorder,
+} from "./harness.tsx";
 
 describe("every visualization", () => {
   useBoxes();
+  useCanvases();
   const console = useConsoleRecorder();
   const definitions = registry.list().map((definition) => [definition.id, definition] as const);
 

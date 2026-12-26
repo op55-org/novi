@@ -16,16 +16,10 @@ import { SIZE } from "./read.ts";
  */
 export const UNLISTED: Readonly<Record<string, readonly string[]>> = {
   // Bars too many for the width, drawn in columns of pixels.
-  bar: ["bar: crowded-bars"],
-  row: ["bar: crowded-bars"],
-  candlestick: ["candlestick: unsupported-mark"],
-  change: ["segment: unsupported-mark"],
+  bar: ["bar: crowded"],
+  row: ["bar: crowded"],
   gauge: ["gauge: unsupported-mark"],
   radar: ["radar: unsupported-mark"],
-  timeline: ["custom: unsupported-mark"],
-  // Its branches, which are no items: nothing reads or clicks them.
-  tree: ["segment: unsupported-mark"],
-  violin: ["violin: unsupported-mark"],
 };
 
 describe("Herceg's list of the items a chart drew", () => {
