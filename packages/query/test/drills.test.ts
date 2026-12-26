@@ -1,10 +1,12 @@
 import {
+  type ClickedValue,
   call,
   col,
   type Expr,
   lit,
   metadataFrom,
   type Query,
+  type Stage,
   type StructuredQuery,
   type TimeUnit,
 } from "@novi/core";
@@ -326,6 +328,50 @@ describe("drills", () => {
     }
   });
 
+  it("filter a range of several buckets by them all where it is not a range of instants every engine reads", () => {
+    const hour = call("time-bucket", [col("created_at")], { unit: "hour" });
+    const hours = ordersQuery({
+      breakouts: [{ name: "hour", expr: hour }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const behind = (from: string, to: string, timeZone: string) =>
+      drills(hours, [{ column: "hour", from: Date.parse(from), to: Date.parse(to) }], metadata, {
+        timeZone,
+      }).find((drill) => drill.kind === "underlying")?.query;
+    const between = (from: string, to: string) => [
+      call("and", [
+        call(">=", [hour, lit(from, "datetime")]),
+        call("<", [hour, lit(to, "datetime")]),
+      ]),
+    ];
+    // A day of hours that starts before every engine reads Berlin's clock.
+    const [start, end] = ["1969-12-31T23:00:00.000Z", "1970-01-01T23:00:00.000Z"];
+    const early = behind(start, end, "Europe/Berlin");
+    expect(early?.stages[0]?.filters).toEqual(between(start, end));
+    valid(early);
+    // St. John's clocks went back from 00:01 to 23:01 on November 7, 2010: the day before
+    // ends across the change, where the readings of its last hour come twice.
+    const [sixth, seventh] = ["2010-11-06T02:30:00.000Z", "2010-11-07T02:30:00.000Z"];
+    const back = behind(sixth, seventh, "America/St_Johns");
+    expect(back?.stages[0]?.filters).toEqual(between(sixth, seventh));
+    // What it zooms into is named as several.
+    expect(
+      drills(hours, [{ column: "hour", from: Date.parse(start), to: Date.parse(end) }], metadata, {
+        timeZone: "Europe/Berlin",
+      }).find((drill) => drill.kind === "zoom")?.label,
+    ).toBe("See these hours by minute");
+    // A day of hours away from both is the instants of the day.
+    expect(
+      behind("2026-03-07T23:00:00Z", "2026-03-08T23:00:00Z", "Europe/Berlin")?.stages[0]?.filters,
+    ).toEqual([
+      call("time-range", [
+        col("created_at"),
+        lit("2026-03-07T23:00:00.000Z", "datetime"),
+        lit("2026-03-08T23:00:00.000Z", "datetime"),
+      ]),
+    ]);
+  });
+
   it("narrow the question's own range to a clicked bucket written as a range, and keep it beside one written as the bucket", () => {
     const winter = call("time-range", [
       col("created_at"),
@@ -520,6 +566,206 @@ describe("drills", () => {
       },
     ]);
     valid(bin?.query);
+  });
+
+  describe("on a number of several groups", () => {
+    const HOUR = 3_600_000;
+    const NINE = Date.parse("2026-03-08T09:00:00Z");
+    const hours = (more: Partial<Stage> = {}, ...later: Stage[]) =>
+      ordersQuery(
+        {
+          breakouts: [
+            { name: "hour", expr: call("time-bucket", [col("created_at")], { unit: "hour" }) },
+          ],
+          aggregations: [{ name: "sum", expr: call("sum", [col("total")]) }],
+          ...more,
+        },
+        ...later,
+      );
+    const hour = (at: number) => [{ column: "hour", from: at, to: at + HOUR }];
+    const day = {
+      column: "hour",
+      from: Date.parse("2026-03-08T00:00:00Z"),
+      to: Date.parse("2026-03-09T00:00:00Z"),
+    };
+    const kinds = (query: StructuredQuery, clicked: readonly ClickedValue[]) =>
+      drills(query, clicked, metadata).map((drill) => drill.kind);
+    const rowsOf = (query: StructuredQuery, clicked: readonly ClickedValue[]) => {
+      const found = drills(query, clicked, metadata).find((drill) => drill.kind === "underlying");
+      if (found?.query) valid(found.query);
+      return found?.query?.stages[0]?.filters?.map((filter) => {
+        const [last] = resolve({ ...query, stages: [{ filters: [filter] }] }, metadata).stages;
+        const [only] = last?.filters ?? [];
+        return only && filterText(only);
+      });
+    };
+    const top = {
+      orderBy: [{ by: { type: "output" as const, name: "sum" }, direction: "desc" as const }],
+      limit: 3,
+    };
+
+    it("show all the rows the click names where the question shows every group", () => {
+      const of = [hour(NINE), hour(NINE + HOUR)];
+      expect(rowsOf(hours(), [day, { column: "sum", of, whole: true }])).toEqual([
+        "Created at is on March 8, 2026",
+      ]);
+      // Of a cut result, or where a chart leaves some out: the groups alone.
+      expect(rowsOf(hours(), [day, { column: "sum", of }])).toEqual([
+        "Created at is from March 8, 2026 at 09:00 up to March 8, 2026 at 11:00",
+      ]);
+    });
+
+    it("show the rows of its groups alone where a limit or a later filter kept them", () => {
+      const of = [hour(NINE + 5 * HOUR), hour(NINE), hour(NINE + HOUR)];
+      const number = { column: "sum", of, whole: true as const };
+      const spans =
+        "Created at is from March 8, 2026 at 09:00 up to March 8, 2026 at 11:00 or Created at is from March 8, 2026 at 14:00 up to March 8, 2026 at 15:00";
+      for (const query of [
+        hours(top),
+        hours({}, { limit: 3 }),
+        hours({}, { filters: [call(">", [col("sum"), lit(5)])] }),
+      ]) {
+        expect(rowsOf(query, [day, number])).toEqual([spans]);
+        // Finer or split, they are the same rows'.
+        expect(kinds(query, [day, number])).toEqual(["underlying", "zoom", "breakout"]);
+        // One hour of the day, which the day does not say.
+        const one = { column: "sum", value: 7, of: [hour(NINE)], whole: true as const };
+        expect(rowsOf(query, [day, one])).toEqual([
+          "Created at is from March 8, 2026 at 09:00 up to March 8, 2026 at 10:00",
+        ]);
+      }
+    });
+
+    it("name what their groups share once, and what sets them apart as a list", () => {
+      const query = ordersQuery({
+        breakouts: [
+          { name: "status", expr: col("status") },
+          { name: "category", expr: col("category", { via: ["product_id"] }) },
+        ],
+        aggregations: [{ name: "sum", expr: call("sum", [col("total")]) }],
+        ...top,
+      });
+      const group = (status: string | null, category: string | null) => [
+        { column: "status", value: status },
+        { column: "category", value: category },
+      ];
+      const paid = { column: "status", value: "paid" };
+      const of = [group("paid", "Toys"), group("paid", null), group("paid", "Garden")];
+      expect(rowsOf(query, [paid, { column: "sum", of, whole: true }])).toEqual([
+        "Status is paid",
+        "Product → Category is Toys or Garden or Product → Category is missing",
+      ]);
+      // Apart in both: each by itself, so no pair is taken that is not theirs.
+      const both = [group("paid", "Toys"), group("open", "Garden")];
+      expect(rowsOf(query, [{ column: "sum", of: both }])).toEqual([
+        "(Status is paid and Product → Category is Toys) or (Status is open and Product → Category is Garden)",
+      ]);
+    });
+
+    it("offer no rows where the click does not say which groups they are", () => {
+      const names = (query: StructuredQuery, clicked: ClickedValue[]) =>
+        kinds(query, clicked).filter((kind) => kind !== "filter");
+      // Groups not said, said in part, or too many to name.
+      expect(names(hours(top), [day, { column: "sum", of: [], whole: true }])).toEqual([]);
+      expect(names(hours(), [day, { column: "sum", of: [] }])).toEqual([]);
+      expect(names(hours(top), [day, { column: "sum", of: [[]] }])).toEqual([]);
+      const many = Array.from({ length: 101 }, (_, index) => hour(NINE + 2 * index * HOUR));
+      expect(names(hours(top), [{ column: "sum", of: many }])).toEqual([]);
+      // A number with a grouping of its own that nothing names.
+      expect(
+        names(summary, [
+          { column: "category", value: "Toys" },
+          { column: "sum_total", value: 7 },
+        ]),
+      ).toEqual([]);
+      // A day named for the number of one of its hours.
+      expect(names(hours(), [day, { column: "sum", value: 7 }])).toEqual([]);
+      // Rows of no groups, of which others hold the same values.
+      const rows = ordersQuery();
+      const range = { column: "created_at", from: day.from, to: day.to };
+      expect(kinds(rows, [range, { column: "total", of: [], whole: true }])).toEqual([
+        "underlying",
+      ]);
+      expect(kinds(rows, [range, { column: "total", of: [] }])).toEqual([]);
+    });
+
+    it("show rows of no groups by the numbers they hold, where the click lists them", () => {
+      const paid = { column: "status", value: "paid" };
+      const number = (...values: (number | string)[]) => ({
+        column: "total",
+        of: values.map((value) => [{ column: "total", value }]),
+      });
+      const behind = (query: StructuredQuery, clicked: readonly ClickedValue[]) => {
+        const found = drills(query, clicked, metadata).find((drill) => drill.kind === "underlying");
+        if (found?.query) valid(found.query);
+        return found?.query?.stages;
+      };
+      const among = [
+        call("=", [col("status"), lit("paid")]),
+        call("in", [col("total"), lit(4), lit(7)]),
+      ];
+      // A filter by the value alone would show others.
+      expect(behind(ordersQuery(), [paid, number(4, 7)])).toEqual([{ filters: among }]);
+      // After a limit that chose the rows.
+      const first = ordersQuery({ orderBy: [{ by: col("id"), direction: "asc" }], limit: 10 });
+      expect(behind(first, [paid, number(4, 7)])).toEqual([...first.stages, { filters: among }]);
+      // One number, held by two rows; and a number of no value beside it.
+      expect(behind(first, [number(4)])?.at(-1)).toEqual({
+        filters: [call("=", [col("total"), lit(4)])],
+      });
+      // More of them than a question names.
+      const many = Array.from({ length: 101 }, (_, index) => index);
+      expect(behind(first, [paid, number(...many)])).toBeUndefined();
+    });
+
+    it("keep to the rows the number counts by its own condition, wherever it is worked out", () => {
+      const paid = call("=", [col("status"), lit("paid")]);
+      const open = call("=", [col("status"), lit("open")]);
+      const sumIf = (when: Expr) => call("sum-if", [col("total"), when]);
+      const conditional = (expr: Expr, ...later: Stage[]) =>
+        hours({ aggregations: [{ name: "sum", expr }] }, ...later);
+      const all = { column: "sum", of: [hour(NINE)], whole: true as const };
+      expect(rowsOf(conditional(sumIf(paid)), [day, all])?.at(-1)).toBe("Status is paid");
+      // Of two sums, the rows of either; of one that counts every row, every row.
+      expect(rowsOf(conditional(call("-", [sumIf(paid), sumIf(open)])), [day, all])?.at(-1)).toBe(
+        "Status is paid or Status is open",
+      );
+      expect(
+        rowsOf(conditional(call("/", [sumIf(paid), call("count", [])])), [day, all]),
+      ).toHaveLength(1);
+      // Worked out in a later stage from the conditional sum.
+      const later = conditional(sumIf(paid), {
+        custom: [{ name: "twice", expr: call("*", [col("sum"), lit(2)]) }],
+      });
+      expect(rowsOf(later, [day, { ...all, column: "twice" }])?.at(-1)).toBe("Status is paid");
+    });
+  });
+
+  it("show the rows of a range given in digits, of whole numbers and of decimals", () => {
+    const rows = ordersQuery();
+    const range = (column: string, from: number | string, to: number | string) => {
+      const [found] = drills(rows, [{ column, from, to }], metadata);
+      expect(found?.label).toBe("See these Orders");
+      valid(found?.query);
+      return found?.query?.stages[0]?.filters;
+    };
+    const exact = (text: string) => lit(text, "number");
+    expect(range("id", "9007199254740993", "9007199254740995")).toEqual([
+      call("and", [
+        call(">=", [col("id"), exact("9007199254740993")]),
+        call("<", [col("id"), exact("9007199254740995")]),
+      ]),
+    ]);
+    expect(range("total", "0.12345678901234567891", "0.12345678901234567893")).toEqual([
+      call("and", [
+        call(">=", [col("total"), exact("0.12345678901234567891")]),
+        call("<", [col("total"), exact("0.12345678901234567893")]),
+      ]),
+    ]);
+    // Digits a double holds are the number they are.
+    expect(range("id", "1", 2)).toEqual([
+      call("and", [call(">=", [col("id"), lit(1)]), call("<", [col("id"), lit(2)])]),
+    ]);
   });
 
   it("offer what still applies on a partly broken question", () => {

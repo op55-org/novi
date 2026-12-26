@@ -1,0 +1,1685 @@
+{
+  "visualization": "timeline",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "timeline", "settings": {}, "version": 2 },
+      "account": {
+        "type": "timeline",
+        "drawing": {
+          "issues": [
+            {
+              "column": "ends_on",
+              "message": "1 row has no Ends on and is drawn as still open.",
+              "reason": "open",
+              "rows": 1,
+              "source": "{count} rows have no {column} and are drawn as still open."
+            }
+          ],
+          "kind": "chart",
+          "marks": {
+            "bars": {
+              "dimensions": ["team", "state", "name", "starts_on", "ends_on"],
+              "measures": [],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "ends_on": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000,
+                      1769731200000,
+                      1772150400000,
+                      1770940800000,
+                      1774569600000,
+                      1772755200000,
+                      1773360000000,
+                      1776384000000,
+                      null,
+                      1775174400000,
+                      1773964800000,
+                      1777248000000
+                    ]
+                  },
+                  "name": {
+                    "kind": "category",
+                    "values": [
+                      "Interviews",
+                      "Wireframes",
+                      "Visual design",
+                      "Product data",
+                      "Search index",
+                      "Catalog",
+                      "Basket",
+                      "Checkout",
+                      "Accounts",
+                      "Payments",
+                      "Shipping rates",
+                      "Launch"
+                    ]
+                  },
+                  "starts_on": {
+                    "kind": "time",
+                    "values": [
+                      1767571200000, 1768348800000, 1769990400000, 1768176000000, 1771200000000,
+                      1769990400000, 1771804800000, 1773014400000, 1773619200000, 1770595200000,
+                      1772409600000, 1777248000000
+                    ]
+                  },
+                  "state": {
+                    "kind": "category",
+                    "values": [
+                      "Done",
+                      "Done",
+                      "Done",
+                      "Done",
+                      "Late",
+                      "Done",
+                      "Done",
+                      "Under way",
+                      "Under way",
+                      "Late",
+                      "Done",
+                      "Planned"
+                    ]
+                  },
+                  "team": {
+                    "kind": "category",
+                    "values": [
+                      "Design",
+                      "Design",
+                      "Design",
+                      "Data",
+                      "Data",
+                      "Web",
+                      "Web",
+                      "Web",
+                      "Web",
+                      "Operations",
+                      "Operations",
+                      "Operations"
+                    ]
+                  },
+                  "last": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                      1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                      1773964800000, 1777248000000
+                    ]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "0:0",
+                      "0:1",
+                      "0:0",
+                      "1:0",
+                      "1:0",
+                      "2:0",
+                      "2:1",
+                      "2:0",
+                      "2:1",
+                      "3:0",
+                      "3:1",
+                      "3:0"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "description": "1 row has no Ends on and is drawn as still open.",
+            "fields": [
+              { "label": "Name", "match": "name" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "name" },
+              { "label": "Team", "match": "team" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "team" },
+              { "label": "State", "match": "state" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "state" },
+              { "format": { "time": "%b %-d, %Y" }, "label": "Starts on", "match": "starts_on" },
+              { "format": { "time": "%b %-d, %Y" }, "label": "Ends on", "match": "ends_on" },
+              {
+                "label": "Team",
+                "mappings": [
+                  { "text": "Design", "value": "0:0" },
+                  { "text": "", "value": "0:1" },
+                  { "text": "Data", "value": "1:0" },
+                  { "text": "Web", "value": "2:0" },
+                  { "text": "", "value": "2:1" },
+                  { "text": "Operations", "value": "3:0" },
+                  { "text": "", "value": "3:1" }
+                ],
+                "match": "line"
+              },
+              { "label": "Ends on", "match": "last" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "bars",
+                  "series": "state",
+                  "tooltip": {
+                    "content": [{ "field": "name" }],
+                    "fields": ["starts_on", "ends_on", "team", "state"]
+                  },
+                  "type": "custom",
+                  "x": ["starts_on", "last"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "ends_on": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000,
+                        1769731200000,
+                        1772150400000,
+                        1770940800000,
+                        1774569600000,
+                        1772755200000,
+                        1773360000000,
+                        1776384000000,
+                        null,
+                        1775174400000,
+                        1773964800000,
+                        1777248000000
+                      ]
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": [
+                        "Interviews",
+                        "Wireframes",
+                        "Visual design",
+                        "Product data",
+                        "Search index",
+                        "Catalog",
+                        "Basket",
+                        "Checkout",
+                        "Accounts",
+                        "Payments",
+                        "Shipping rates",
+                        "Launch"
+                      ]
+                    },
+                    "starts_on": {
+                      "kind": "time",
+                      "values": [
+                        1767571200000, 1768348800000, 1769990400000, 1768176000000, 1771200000000,
+                        1769990400000, 1771804800000, 1773014400000, 1773619200000, 1770595200000,
+                        1772409600000, 1777248000000
+                      ]
+                    },
+                    "state": {
+                      "kind": "category",
+                      "values": [
+                        "Done",
+                        "Done",
+                        "Done",
+                        "Done",
+                        "Late",
+                        "Done",
+                        "Done",
+                        "Under way",
+                        "Under way",
+                        "Late",
+                        "Done",
+                        "Planned"
+                      ]
+                    },
+                    "team": {
+                      "kind": "category",
+                      "values": [
+                        "Design",
+                        "Design",
+                        "Design",
+                        "Data",
+                        "Data",
+                        "Web",
+                        "Web",
+                        "Web",
+                        "Web",
+                        "Operations",
+                        "Operations",
+                        "Operations"
+                      ]
+                    },
+                    "last": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                        1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                        1773964800000, 1777248000000
+                      ]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "0:0",
+                        "0:1",
+                        "0:0",
+                        "1:0",
+                        "1:0",
+                        "2:0",
+                        "2:1",
+                        "2:0",
+                        "2:1",
+                        "3:0",
+                        "3:1",
+                        "3:0"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Done", "Late", "Under way", "Planned"],
+                "map": {
+                  "Done": "#ec6a2c",
+                  "Late": "#109e7f",
+                  "Planned": "#1f8fc8",
+                  "Under way": "#c18300"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "domain": [1767571200000, 1777334400000],
+              "grid": true,
+              "ticks": { "finest": "day" }
+            },
+            "y": { "domain": ["0:0", "0:1", "1:0", "2:0", "2:1", "3:0", "3:1"] }
+          },
+          "series": [
+            { "color": "#ec6a2c", "key": "Done", "label": "Done" },
+            { "color": "#109e7f", "key": "Late", "label": "Late" },
+            { "color": "#c18300", "key": "Under way", "label": "Under way" },
+            { "color": "#1f8fc8", "key": "Planned", "label": "Planned" }
+          ],
+          "truncated": false
+        },
+        "notices": ["1 row has no Ends on and is drawn as still open."],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"top\"",
+      "stored": { "type": "timeline", "settings": { "legend": "top" }, "version": 2 },
+      "account": {
+        "type": "timeline",
+        "drawing": {
+          "issues": [
+            {
+              "column": "ends_on",
+              "message": "1 row has no Ends on and is drawn as still open.",
+              "reason": "open",
+              "rows": 1,
+              "source": "{count} rows have no {column} and are drawn as still open."
+            }
+          ],
+          "kind": "chart",
+          "marks": {
+            "bars": {
+              "dimensions": ["team", "state", "name", "starts_on", "ends_on"],
+              "measures": [],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "ends_on": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000,
+                      1769731200000,
+                      1772150400000,
+                      1770940800000,
+                      1774569600000,
+                      1772755200000,
+                      1773360000000,
+                      1776384000000,
+                      null,
+                      1775174400000,
+                      1773964800000,
+                      1777248000000
+                    ]
+                  },
+                  "name": {
+                    "kind": "category",
+                    "values": [
+                      "Interviews",
+                      "Wireframes",
+                      "Visual design",
+                      "Product data",
+                      "Search index",
+                      "Catalog",
+                      "Basket",
+                      "Checkout",
+                      "Accounts",
+                      "Payments",
+                      "Shipping rates",
+                      "Launch"
+                    ]
+                  },
+                  "starts_on": {
+                    "kind": "time",
+                    "values": [
+                      1767571200000, 1768348800000, 1769990400000, 1768176000000, 1771200000000,
+                      1769990400000, 1771804800000, 1773014400000, 1773619200000, 1770595200000,
+                      1772409600000, 1777248000000
+                    ]
+                  },
+                  "state": {
+                    "kind": "category",
+                    "values": [
+                      "Done",
+                      "Done",
+                      "Done",
+                      "Done",
+                      "Late",
+                      "Done",
+                      "Done",
+                      "Under way",
+                      "Under way",
+                      "Late",
+                      "Done",
+                      "Planned"
+                    ]
+                  },
+                  "team": {
+                    "kind": "category",
+                    "values": [
+                      "Design",
+                      "Design",
+                      "Design",
+                      "Data",
+                      "Data",
+                      "Web",
+                      "Web",
+                      "Web",
+                      "Web",
+                      "Operations",
+                      "Operations",
+                      "Operations"
+                    ]
+                  },
+                  "last": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                      1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                      1773964800000, 1777248000000
+                    ]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "0:0",
+                      "0:1",
+                      "0:0",
+                      "1:0",
+                      "1:0",
+                      "2:0",
+                      "2:1",
+                      "2:0",
+                      "2:1",
+                      "3:0",
+                      "3:1",
+                      "3:0"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "description": "1 row has no Ends on and is drawn as still open.",
+            "fields": [
+              { "label": "Name", "match": "name" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "name" },
+              { "label": "Team", "match": "team" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "team" },
+              { "label": "State", "match": "state" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "state" },
+              { "format": { "time": "%b %-d, %Y" }, "label": "Starts on", "match": "starts_on" },
+              { "format": { "time": "%b %-d, %Y" }, "label": "Ends on", "match": "ends_on" },
+              {
+                "label": "Team",
+                "mappings": [
+                  { "text": "Design", "value": "0:0" },
+                  { "text": "", "value": "0:1" },
+                  { "text": "Data", "value": "1:0" },
+                  { "text": "Web", "value": "2:0" },
+                  { "text": "", "value": "2:1" },
+                  { "text": "Operations", "value": "3:0" },
+                  { "text": "", "value": "3:1" }
+                ],
+                "match": "line"
+              },
+              { "label": "Ends on", "match": "last" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "bars",
+                  "series": "state",
+                  "tooltip": {
+                    "content": [{ "field": "name" }],
+                    "fields": ["starts_on", "ends_on", "team", "state"]
+                  },
+                  "type": "custom",
+                  "x": ["starts_on", "last"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "ends_on": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000,
+                        1769731200000,
+                        1772150400000,
+                        1770940800000,
+                        1774569600000,
+                        1772755200000,
+                        1773360000000,
+                        1776384000000,
+                        null,
+                        1775174400000,
+                        1773964800000,
+                        1777248000000
+                      ]
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": [
+                        "Interviews",
+                        "Wireframes",
+                        "Visual design",
+                        "Product data",
+                        "Search index",
+                        "Catalog",
+                        "Basket",
+                        "Checkout",
+                        "Accounts",
+                        "Payments",
+                        "Shipping rates",
+                        "Launch"
+                      ]
+                    },
+                    "starts_on": {
+                      "kind": "time",
+                      "values": [
+                        1767571200000, 1768348800000, 1769990400000, 1768176000000, 1771200000000,
+                        1769990400000, 1771804800000, 1773014400000, 1773619200000, 1770595200000,
+                        1772409600000, 1777248000000
+                      ]
+                    },
+                    "state": {
+                      "kind": "category",
+                      "values": [
+                        "Done",
+                        "Done",
+                        "Done",
+                        "Done",
+                        "Late",
+                        "Done",
+                        "Done",
+                        "Under way",
+                        "Under way",
+                        "Late",
+                        "Done",
+                        "Planned"
+                      ]
+                    },
+                    "team": {
+                      "kind": "category",
+                      "values": [
+                        "Design",
+                        "Design",
+                        "Design",
+                        "Data",
+                        "Data",
+                        "Web",
+                        "Web",
+                        "Web",
+                        "Web",
+                        "Operations",
+                        "Operations",
+                        "Operations"
+                      ]
+                    },
+                    "last": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                        1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                        1773964800000, 1777248000000
+                      ]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "0:0",
+                        "0:1",
+                        "0:0",
+                        "1:0",
+                        "1:0",
+                        "2:0",
+                        "2:1",
+                        "2:0",
+                        "2:1",
+                        "3:0",
+                        "3:1",
+                        "3:0"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Done", "Late", "Under way", "Planned"],
+                "map": {
+                  "Done": "#ec6a2c",
+                  "Late": "#109e7f",
+                  "Planned": "#1f8fc8",
+                  "Under way": "#c18300"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "domain": [1767571200000, 1777334400000],
+              "grid": true,
+              "ticks": { "finest": "day" }
+            },
+            "y": { "domain": ["0:0", "0:1", "1:0", "2:0", "2:1", "3:0", "3:1"] }
+          },
+          "series": [
+            { "color": "#ec6a2c", "key": "Done", "label": "Done" },
+            { "color": "#109e7f", "key": "Late", "label": "Late" },
+            { "color": "#c18300", "key": "Under way", "label": "Under way" },
+            { "color": "#1f8fc8", "key": "Planned", "label": "Planned" }
+          ],
+          "truncated": false
+        },
+        "notices": ["1 row has no Ends on and is drawn as still open."],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"bottom\"",
+      "stored": { "type": "timeline", "settings": { "legend": "bottom" }, "version": 2 },
+      "account": {
+        "type": "timeline",
+        "drawing": {
+          "issues": [
+            {
+              "column": "ends_on",
+              "message": "1 row has no Ends on and is drawn as still open.",
+              "reason": "open",
+              "rows": 1,
+              "source": "{count} rows have no {column} and are drawn as still open."
+            }
+          ],
+          "kind": "chart",
+          "marks": {
+            "bars": {
+              "dimensions": ["team", "state", "name", "starts_on", "ends_on"],
+              "measures": [],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "ends_on": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000,
+                      1769731200000,
+                      1772150400000,
+                      1770940800000,
+                      1774569600000,
+                      1772755200000,
+                      1773360000000,
+                      1776384000000,
+                      null,
+                      1775174400000,
+                      1773964800000,
+                      1777248000000
+                    ]
+                  },
+                  "name": {
+                    "kind": "category",
+                    "values": [
+                      "Interviews",
+                      "Wireframes",
+                      "Visual design",
+                      "Product data",
+                      "Search index",
+                      "Catalog",
+                      "Basket",
+                      "Checkout",
+                      "Accounts",
+                      "Payments",
+                      "Shipping rates",
+                      "Launch"
+                    ]
+                  },
+                  "starts_on": {
+                    "kind": "time",
+                    "values": [
+                      1767571200000, 1768348800000, 1769990400000, 1768176000000, 1771200000000,
+                      1769990400000, 1771804800000, 1773014400000, 1773619200000, 1770595200000,
+                      1772409600000, 1777248000000
+                    ]
+                  },
+                  "state": {
+                    "kind": "category",
+                    "values": [
+                      "Done",
+                      "Done",
+                      "Done",
+                      "Done",
+                      "Late",
+                      "Done",
+                      "Done",
+                      "Under way",
+                      "Under way",
+                      "Late",
+                      "Done",
+                      "Planned"
+                    ]
+                  },
+                  "team": {
+                    "kind": "category",
+                    "values": [
+                      "Design",
+                      "Design",
+                      "Design",
+                      "Data",
+                      "Data",
+                      "Web",
+                      "Web",
+                      "Web",
+                      "Web",
+                      "Operations",
+                      "Operations",
+                      "Operations"
+                    ]
+                  },
+                  "last": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                      1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                      1773964800000, 1777248000000
+                    ]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "0:0",
+                      "0:1",
+                      "0:0",
+                      "1:0",
+                      "1:0",
+                      "2:0",
+                      "2:1",
+                      "2:0",
+                      "2:1",
+                      "3:0",
+                      "3:1",
+                      "3:0"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "description": "1 row has no Ends on and is drawn as still open.",
+            "fields": [
+              { "label": "Name", "match": "name" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "name" },
+              { "label": "Team", "match": "team" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "team" },
+              { "label": "State", "match": "state" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "state" },
+              { "format": { "time": "%b %-d, %Y" }, "label": "Starts on", "match": "starts_on" },
+              { "format": { "time": "%b %-d, %Y" }, "label": "Ends on", "match": "ends_on" },
+              {
+                "label": "Team",
+                "mappings": [
+                  { "text": "Design", "value": "0:0" },
+                  { "text": "", "value": "0:1" },
+                  { "text": "Data", "value": "1:0" },
+                  { "text": "Web", "value": "2:0" },
+                  { "text": "", "value": "2:1" },
+                  { "text": "Operations", "value": "3:0" },
+                  { "text": "", "value": "3:1" }
+                ],
+                "match": "line"
+              },
+              { "label": "Ends on", "match": "last" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "bottom" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "bars",
+                  "series": "state",
+                  "tooltip": {
+                    "content": [{ "field": "name" }],
+                    "fields": ["starts_on", "ends_on", "team", "state"]
+                  },
+                  "type": "custom",
+                  "x": ["starts_on", "last"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "ends_on": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000,
+                        1769731200000,
+                        1772150400000,
+                        1770940800000,
+                        1774569600000,
+                        1772755200000,
+                        1773360000000,
+                        1776384000000,
+                        null,
+                        1775174400000,
+                        1773964800000,
+                        1777248000000
+                      ]
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": [
+                        "Interviews",
+                        "Wireframes",
+                        "Visual design",
+                        "Product data",
+                        "Search index",
+                        "Catalog",
+                        "Basket",
+                        "Checkout",
+                        "Accounts",
+                        "Payments",
+                        "Shipping rates",
+                        "Launch"
+                      ]
+                    },
+                    "starts_on": {
+                      "kind": "time",
+                      "values": [
+                        1767571200000, 1768348800000, 1769990400000, 1768176000000, 1771200000000,
+                        1769990400000, 1771804800000, 1773014400000, 1773619200000, 1770595200000,
+                        1772409600000, 1777248000000
+                      ]
+                    },
+                    "state": {
+                      "kind": "category",
+                      "values": [
+                        "Done",
+                        "Done",
+                        "Done",
+                        "Done",
+                        "Late",
+                        "Done",
+                        "Done",
+                        "Under way",
+                        "Under way",
+                        "Late",
+                        "Done",
+                        "Planned"
+                      ]
+                    },
+                    "team": {
+                      "kind": "category",
+                      "values": [
+                        "Design",
+                        "Design",
+                        "Design",
+                        "Data",
+                        "Data",
+                        "Web",
+                        "Web",
+                        "Web",
+                        "Web",
+                        "Operations",
+                        "Operations",
+                        "Operations"
+                      ]
+                    },
+                    "last": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                        1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                        1773964800000, 1777248000000
+                      ]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "0:0",
+                        "0:1",
+                        "0:0",
+                        "1:0",
+                        "1:0",
+                        "2:0",
+                        "2:1",
+                        "2:0",
+                        "2:1",
+                        "3:0",
+                        "3:1",
+                        "3:0"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Done", "Late", "Under way", "Planned"],
+                "map": {
+                  "Done": "#ec6a2c",
+                  "Late": "#109e7f",
+                  "Planned": "#1f8fc8",
+                  "Under way": "#c18300"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "domain": [1767571200000, 1777334400000],
+              "grid": true,
+              "ticks": { "finest": "day" }
+            },
+            "y": { "domain": ["0:0", "0:1", "1:0", "2:0", "2:1", "3:0", "3:1"] }
+          },
+          "series": [
+            { "color": "#ec6a2c", "key": "Done", "label": "Done" },
+            { "color": "#109e7f", "key": "Late", "label": "Late" },
+            { "color": "#c18300", "key": "Under way", "label": "Under way" },
+            { "color": "#1f8fc8", "key": "Planned", "label": "Planned" }
+          ],
+          "truncated": false
+        },
+        "notices": ["1 row has no Ends on and is drawn as still open."],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"right\"",
+      "stored": { "type": "timeline", "settings": { "legend": "right" }, "version": 2 },
+      "account": {
+        "type": "timeline",
+        "drawing": {
+          "issues": [
+            {
+              "column": "ends_on",
+              "message": "1 row has no Ends on and is drawn as still open.",
+              "reason": "open",
+              "rows": 1,
+              "source": "{count} rows have no {column} and are drawn as still open."
+            }
+          ],
+          "kind": "chart",
+          "marks": {
+            "bars": {
+              "dimensions": ["team", "state", "name", "starts_on", "ends_on"],
+              "measures": [],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "ends_on": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000,
+                      1769731200000,
+                      1772150400000,
+                      1770940800000,
+                      1774569600000,
+                      1772755200000,
+                      1773360000000,
+                      1776384000000,
+                      null,
+                      1775174400000,
+                      1773964800000,
+                      1777248000000
+                    ]
+                  },
+                  "name": {
+                    "kind": "category",
+                    "values": [
+                      "Interviews",
+                      "Wireframes",
+                      "Visual design",
+                      "Product data",
+                      "Search index",
+                      "Catalog",
+                      "Basket",
+                      "Checkout",
+                      "Accounts",
+                      "Payments",
+                      "Shipping rates",
+                      "Launch"
+                    ]
+                  },
+                  "starts_on": {
+                    "kind": "time",
+                    "values": [
+                      1767571200000, 1768348800000, 1769990400000, 1768176000000, 1771200000000,
+                      1769990400000, 1771804800000, 1773014400000, 1773619200000, 1770595200000,
+                      1772409600000, 1777248000000
+                    ]
+                  },
+                  "state": {
+                    "kind": "category",
+                    "values": [
+                      "Done",
+                      "Done",
+                      "Done",
+                      "Done",
+                      "Late",
+                      "Done",
+                      "Done",
+                      "Under way",
+                      "Under way",
+                      "Late",
+                      "Done",
+                      "Planned"
+                    ]
+                  },
+                  "team": {
+                    "kind": "category",
+                    "values": [
+                      "Design",
+                      "Design",
+                      "Design",
+                      "Data",
+                      "Data",
+                      "Web",
+                      "Web",
+                      "Web",
+                      "Web",
+                      "Operations",
+                      "Operations",
+                      "Operations"
+                    ]
+                  },
+                  "last": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                      1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                      1773964800000, 1777248000000
+                    ]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "0:0",
+                      "0:1",
+                      "0:0",
+                      "1:0",
+                      "1:0",
+                      "2:0",
+                      "2:1",
+                      "2:0",
+                      "2:1",
+                      "3:0",
+                      "3:1",
+                      "3:0"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "description": "1 row has no Ends on and is drawn as still open.",
+            "fields": [
+              { "label": "Name", "match": "name" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "name" },
+              { "label": "Team", "match": "team" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "team" },
+              { "label": "State", "match": "state" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "state" },
+              { "format": { "time": "%b %-d, %Y" }, "label": "Starts on", "match": "starts_on" },
+              { "format": { "time": "%b %-d, %Y" }, "label": "Ends on", "match": "ends_on" },
+              {
+                "label": "Team",
+                "mappings": [
+                  { "text": "Design", "value": "0:0" },
+                  { "text": "", "value": "0:1" },
+                  { "text": "Data", "value": "1:0" },
+                  { "text": "Web", "value": "2:0" },
+                  { "text": "", "value": "2:1" },
+                  { "text": "Operations", "value": "3:0" },
+                  { "text": "", "value": "3:1" }
+                ],
+                "match": "line"
+              },
+              { "label": "Ends on", "match": "last" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "right" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "bars",
+                  "series": "state",
+                  "tooltip": {
+                    "content": [{ "field": "name" }],
+                    "fields": ["starts_on", "ends_on", "team", "state"]
+                  },
+                  "type": "custom",
+                  "x": ["starts_on", "last"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "ends_on": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000,
+                        1769731200000,
+                        1772150400000,
+                        1770940800000,
+                        1774569600000,
+                        1772755200000,
+                        1773360000000,
+                        1776384000000,
+                        null,
+                        1775174400000,
+                        1773964800000,
+                        1777248000000
+                      ]
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": [
+                        "Interviews",
+                        "Wireframes",
+                        "Visual design",
+                        "Product data",
+                        "Search index",
+                        "Catalog",
+                        "Basket",
+                        "Checkout",
+                        "Accounts",
+                        "Payments",
+                        "Shipping rates",
+                        "Launch"
+                      ]
+                    },
+                    "starts_on": {
+                      "kind": "time",
+                      "values": [
+                        1767571200000, 1768348800000, 1769990400000, 1768176000000, 1771200000000,
+                        1769990400000, 1771804800000, 1773014400000, 1773619200000, 1770595200000,
+                        1772409600000, 1777248000000
+                      ]
+                    },
+                    "state": {
+                      "kind": "category",
+                      "values": [
+                        "Done",
+                        "Done",
+                        "Done",
+                        "Done",
+                        "Late",
+                        "Done",
+                        "Done",
+                        "Under way",
+                        "Under way",
+                        "Late",
+                        "Done",
+                        "Planned"
+                      ]
+                    },
+                    "team": {
+                      "kind": "category",
+                      "values": [
+                        "Design",
+                        "Design",
+                        "Design",
+                        "Data",
+                        "Data",
+                        "Web",
+                        "Web",
+                        "Web",
+                        "Web",
+                        "Operations",
+                        "Operations",
+                        "Operations"
+                      ]
+                    },
+                    "last": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                        1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                        1773964800000, 1777248000000
+                      ]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "0:0",
+                        "0:1",
+                        "0:0",
+                        "1:0",
+                        "1:0",
+                        "2:0",
+                        "2:1",
+                        "2:0",
+                        "2:1",
+                        "3:0",
+                        "3:1",
+                        "3:0"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Done", "Late", "Under way", "Planned"],
+                "map": {
+                  "Done": "#ec6a2c",
+                  "Late": "#109e7f",
+                  "Planned": "#1f8fc8",
+                  "Under way": "#c18300"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "domain": [1767571200000, 1777334400000],
+              "grid": true,
+              "ticks": { "finest": "day" }
+            },
+            "y": { "domain": ["0:0", "0:1", "1:0", "2:0", "2:1", "3:0", "3:1"] }
+          },
+          "series": [
+            { "color": "#ec6a2c", "key": "Done", "label": "Done" },
+            { "color": "#109e7f", "key": "Late", "label": "Late" },
+            { "color": "#c18300", "key": "Under way", "label": "Under way" },
+            { "color": "#1f8fc8", "key": "Planned", "label": "Planned" }
+          ],
+          "truncated": false
+        },
+        "notices": ["1 row has no Ends on and is drawn as still open."],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"none\"",
+      "stored": { "type": "timeline", "settings": { "legend": "none" }, "version": 2 },
+      "account": {
+        "type": "timeline",
+        "drawing": {
+          "issues": [
+            {
+              "column": "ends_on",
+              "message": "1 row has no Ends on and is drawn as still open.",
+              "reason": "open",
+              "rows": 1,
+              "source": "{count} rows have no {column} and are drawn as still open."
+            }
+          ],
+          "kind": "chart",
+          "marks": {
+            "bars": {
+              "dimensions": ["team", "state", "name", "starts_on", "ends_on"],
+              "measures": [],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "ends_on": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000,
+                      1769731200000,
+                      1772150400000,
+                      1770940800000,
+                      1774569600000,
+                      1772755200000,
+                      1773360000000,
+                      1776384000000,
+                      null,
+                      1775174400000,
+                      1773964800000,
+                      1777248000000
+                    ]
+                  },
+                  "name": {
+                    "kind": "category",
+                    "values": [
+                      "Interviews",
+                      "Wireframes",
+                      "Visual design",
+                      "Product data",
+                      "Search index",
+                      "Catalog",
+                      "Basket",
+                      "Checkout",
+                      "Accounts",
+                      "Payments",
+                      "Shipping rates",
+                      "Launch"
+                    ]
+                  },
+                  "starts_on": {
+                    "kind": "time",
+                    "values": [
+                      1767571200000, 1768348800000, 1769990400000, 1768176000000, 1771200000000,
+                      1769990400000, 1771804800000, 1773014400000, 1773619200000, 1770595200000,
+                      1772409600000, 1777248000000
+                    ]
+                  },
+                  "state": {
+                    "kind": "category",
+                    "values": [
+                      "Done",
+                      "Done",
+                      "Done",
+                      "Done",
+                      "Late",
+                      "Done",
+                      "Done",
+                      "Under way",
+                      "Under way",
+                      "Late",
+                      "Done",
+                      "Planned"
+                    ]
+                  },
+                  "team": {
+                    "kind": "category",
+                    "values": [
+                      "Design",
+                      "Design",
+                      "Design",
+                      "Data",
+                      "Data",
+                      "Web",
+                      "Web",
+                      "Web",
+                      "Web",
+                      "Operations",
+                      "Operations",
+                      "Operations"
+                    ]
+                  },
+                  "last": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                      1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                      1773964800000, 1777248000000
+                    ]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "0:0",
+                      "0:1",
+                      "0:0",
+                      "1:0",
+                      "1:0",
+                      "2:0",
+                      "2:1",
+                      "2:0",
+                      "2:1",
+                      "3:0",
+                      "3:1",
+                      "3:0"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "description": "1 row has no Ends on and is drawn as still open.",
+            "fields": [
+              { "label": "Name", "match": "name" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "name" },
+              { "label": "Team", "match": "team" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "team" },
+              { "label": "State", "match": "state" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "state" },
+              { "format": { "time": "%b %-d, %Y" }, "label": "Starts on", "match": "starts_on" },
+              { "format": { "time": "%b %-d, %Y" }, "label": "Ends on", "match": "ends_on" },
+              {
+                "label": "Team",
+                "mappings": [
+                  { "text": "Design", "value": "0:0" },
+                  { "text": "", "value": "0:1" },
+                  { "text": "Data", "value": "1:0" },
+                  { "text": "Web", "value": "2:0" },
+                  { "text": "", "value": "2:1" },
+                  { "text": "Operations", "value": "3:0" },
+                  { "text": "", "value": "3:1" }
+                ],
+                "match": "line"
+              },
+              { "label": "Ends on", "match": "last" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "bars",
+                  "series": "state",
+                  "tooltip": {
+                    "content": [{ "field": "name" }],
+                    "fields": ["starts_on", "ends_on", "team", "state"]
+                  },
+                  "type": "custom",
+                  "x": ["starts_on", "last"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "ends_on": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000,
+                        1769731200000,
+                        1772150400000,
+                        1770940800000,
+                        1774569600000,
+                        1772755200000,
+                        1773360000000,
+                        1776384000000,
+                        null,
+                        1775174400000,
+                        1773964800000,
+                        1777248000000
+                      ]
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": [
+                        "Interviews",
+                        "Wireframes",
+                        "Visual design",
+                        "Product data",
+                        "Search index",
+                        "Catalog",
+                        "Basket",
+                        "Checkout",
+                        "Accounts",
+                        "Payments",
+                        "Shipping rates",
+                        "Launch"
+                      ]
+                    },
+                    "starts_on": {
+                      "kind": "time",
+                      "values": [
+                        1767571200000, 1768348800000, 1769990400000, 1768176000000, 1771200000000,
+                        1769990400000, 1771804800000, 1773014400000, 1773619200000, 1770595200000,
+                        1772409600000, 1777248000000
+                      ]
+                    },
+                    "state": {
+                      "kind": "category",
+                      "values": [
+                        "Done",
+                        "Done",
+                        "Done",
+                        "Done",
+                        "Late",
+                        "Done",
+                        "Done",
+                        "Under way",
+                        "Under way",
+                        "Late",
+                        "Done",
+                        "Planned"
+                      ]
+                    },
+                    "team": {
+                      "kind": "category",
+                      "values": [
+                        "Design",
+                        "Design",
+                        "Design",
+                        "Data",
+                        "Data",
+                        "Web",
+                        "Web",
+                        "Web",
+                        "Web",
+                        "Operations",
+                        "Operations",
+                        "Operations"
+                      ]
+                    },
+                    "last": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                        1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                        1773964800000, 1777248000000
+                      ]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "0:0",
+                        "0:1",
+                        "0:0",
+                        "1:0",
+                        "1:0",
+                        "2:0",
+                        "2:1",
+                        "2:0",
+                        "2:1",
+                        "3:0",
+                        "3:1",
+                        "3:0"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Done", "Late", "Under way", "Planned"],
+                "map": {
+                  "Done": "#ec6a2c",
+                  "Late": "#109e7f",
+                  "Planned": "#1f8fc8",
+                  "Under way": "#c18300"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "domain": [1767571200000, 1777334400000],
+              "grid": true,
+              "ticks": { "finest": "day" }
+            },
+            "y": { "domain": ["0:0", "0:1", "1:0", "2:0", "2:1", "3:0", "3:1"] }
+          },
+          "series": [
+            { "color": "#ec6a2c", "key": "Done", "label": "Done" },
+            { "color": "#109e7f", "key": "Late", "label": "Late" },
+            { "color": "#c18300", "key": "Under way", "label": "Under way" },
+            { "color": "#1f8fc8", "key": "Planned", "label": "Planned" }
+          ],
+          "truncated": false
+        },
+        "notices": ["1 row has no Ends on and is drawn as still open."],
+        "setAside": []
+      }
+    }
+  ]
+}

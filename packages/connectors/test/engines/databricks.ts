@@ -80,6 +80,8 @@ async function fill({ quoted: schema, run }: TestSchema): Promise<void> {
   const statements = [
     `CREATE TABLE ${schema}.customers (id INT NOT NULL, name STRING NOT NULL COMMENT 'Full name', CONSTRAINT customers_key PRIMARY KEY (id)) COMMENT 'People who buy'`,
     `CREATE TABLE ${schema}.orders (id INT NOT NULL, customer_id INT, total DECIMAL(12, 2), created_at TIMESTAMP_NTZ, CONSTRAINT orders_key PRIMARY KEY (id), CONSTRAINT orders_buyer FOREIGN KEY (customer_id) REFERENCES ${schema}.customers (id))`,
+    `CREATE TABLE ${schema}.branches (region INT NOT NULL, number INT NOT NULL, CONSTRAINT branches_key PRIMARY KEY (region, number))`,
+    `CREATE TABLE ${schema}.visits (id INT NOT NULL, region INT, branch INT, CONSTRAINT visits_key PRIMARY KEY (id), CONSTRAINT visits_branch FOREIGN KEY (region, branch) REFERENCES ${schema}.branches (region, number))`,
     `CREATE VIEW ${schema}.big_orders AS SELECT * FROM ${schema}.orders WHERE total > 100`,
     `CREATE TABLE ${schema}.types_demo (id INT, small_int INT, big_int BIGINT, ratio DOUBLE, amount DECIMAL(12, 2), wide DECIMAL(38, 6), flag BOOLEAN, day DATE, local_ts TIMESTAMP_NTZ, instant TIMESTAMP, doc VARIANT, bytes BINARY, label STRING)`,
     `INSERT INTO ${schema}.customers VALUES (1, 'Ann Okafor'), (2, 'Bo Lindqvist'), (3, "O'Brien; DROP TABLE customers")`,
@@ -96,7 +98,14 @@ function listing(schema: string): (tables: readonly IntrospectedTable[]) => void
     const own = new Map(
       tables.filter((table) => table.schema === schema).map((table) => [table.name, table]),
     );
-    expect([...own.keys()]).toEqual(["big_orders", "customers", "orders", "types_demo"]);
+    expect([...own.keys()]).toEqual([
+      "big_orders",
+      "branches",
+      "customers",
+      "orders",
+      "types_demo",
+      "visits",
+    ]);
     const customers = own.get("customers");
     expect(customers).toMatchObject({
       kind: "table",

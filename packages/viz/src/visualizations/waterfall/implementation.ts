@@ -11,6 +11,7 @@ import {
   waterfall,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
+import { amountWriter, nearPlaces, ownWriter } from "../../charts/amounts.ts";
 import {
   axisTitle,
   baseOptions,
@@ -25,9 +26,9 @@ import {
 import { chosenColor } from "../../colors.ts";
 import { isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
-import { amountsOf, carriedAsDigits, sumDigits, writeDigits } from "../../exact.ts";
-import { formatOf, labelOf, valueWriter } from "../../fields.ts";
-import { IssueList, unmet } from "../../issues.ts";
+import { amountsOf, compareDigits, sumDigits } from "../../exact.ts";
+import { labelOf } from "../../fields.ts";
+import { IssueList, tableOf, unmet } from "../../issues.ts";
 import type { PanelControl } from "../../panel.ts";
 import {
   type CommonSettings,
@@ -41,7 +42,8 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { NEEDS_ADDITIVE } from "../../suitability.ts";
-import { EMPTY, type HercegTable } from "../../table.ts";
+import { EMPTY } from "../../table.ts";
+import { chromeColors, paletteColor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
 import { ONE_ROW_A_STEP } from "./definition.ts";
 
@@ -133,10 +135,11 @@ const panelControls: { data: PanelControl[]; display: PanelControl[]; colors: Pa
     { kind: "toggle", key: "connectors", label: "Lines between steps" },
     legendControl(),
   ],
+  // Herceg draws a step nobody gave a color in its theme's rise, fall, and muted color.
   colors: [
-    { kind: "color", key: "increase", label: "Increase" },
-    { kind: "color", key: "decrease", label: "Decrease" },
-    { kind: "color", key: "total", label: "Total" },
+    { kind: "color", key: "increase", label: "Increase", automatic: paletteColor(2, "auto") },
+    { kind: "color", key: "decrease", label: "Decrease", automatic: paletteColor(4, "auto") },
+    { kind: "color", key: "total", label: "Total", automatic: chromeColors("auto").muted },
   ],
 };
 
@@ -287,7 +290,6 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       ...(added ? { [ADDED_TOTAL]: say("Total") } : {}),
     });
 
-    // The value axis spans every balance the steps carry.
     const digits = amountsOf(result, y.name);
     const balances = runningTotals(
       kept.map((row) => ({
@@ -295,36 +297,31 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         role: roleOf(row),
       })),
     );
-    // Amounts and balances are written as the column writes its values,
-    // as its tooltips write them: a number carried as digits as its digits.
-    const write = valueWriter(named.fields, y, context);
-    const balanceFormat = formatOf(named.fields, y.name);
-    const balanceText = (value: string) =>
-      carriedAsDigits(y)
-        ? writeDigits(value, balanceFormat, context.locale)
-        : write.amount(Number(value));
     // Each step's body: its role, its amount, and the balance before and after it.
     const bodies = kept.map((row, at) => ({
       role: roleOf(row),
       amount: amounts[row] ?? 0,
-      before: roleOf(row) === "relative" ? Number(balances[at - 1] ?? 0) : 0,
+      before: roleOf(row) === "relative" ? (balances[at - 1] ?? "0") : "0",
       after: balances[at] ?? "0",
     }));
-    if (added) bodies.push({ role: "total", amount: 0, before: 0, after: balances.at(-1) ?? "0" });
-    // A step's amount, a rise with a plus sign, as its label writes it.
-    const stepText = (amount: number) =>
-      amount > 0 ? `+${write.text(amount)}` : write.text(amount);
+    if (added)
+      bodies.push({ role: "total", amount: 0, before: "0", after: balances.at(-1) ?? "0" });
+    // Amounts and balances are written as the column writes its values, by
+    // their digits; a step's amount, a rise with a plus sign.
+    const write = amountWriter(named.fields, y, context);
+    const writeOwn = ownWriter(input, named.fields, y);
+    const stepText = (amount: number) => (amount > 0 ? `+${writeOwn(amount)}` : writeOwn(amount));
     // The tooltip, and a picture's titles, read each step in these words
     // (Herceg's own write the amount and the total from the double in a
     // format of their own): a step's amount and the total after it; a
     // balance or a total, the total.
     const read = bodies.map(({ role, amount, after }) =>
       role === "relative"
-        ? say("{step} · total {total}", { step: stepText(amount), total: balanceText(after) })
-        : say("total {total}", { total: balanceText(after) }),
+        ? say("{step} · total {total}", { step: stepText(amount), total: write(after) })
+        : say("total {total}", { total: write(after) }),
     );
     columns[STEP_TEXT] = category(read);
-    const rows: HercegTable = table(columns, { origin: source });
+    const rows = tableOf(columns, source, kept);
     // A closing balance the steps before it do not add up to is drawn as
     // given, and both are said; one that no step comes before is only a balance.
     const carried = balances.at(-2) ?? "0";
@@ -333,11 +330,12 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       issues.add("unbalanced", x.name, 1, {
         words: {
           step: valueNames(fields, x.name)(dictionary[codes[closing] ?? -1] ?? ""),
-          amount: write.text(closed),
-          total: balanceText(carried),
+          amount: writeOwn(closed),
+          total: write(carried),
         },
       });
     }
+    // The value axis spans every balance the steps carry.
     const extent = [
       Math.min(0, ...balances.map(Number)),
       Math.max(0, ...balances.map(Number)),
@@ -356,17 +354,15 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       // A step writes its amount, rises with a plus sign, the balance after
       // it, or both; a balance or a total writes its balance once.
       const texts = bodies.map(({ role, amount, after }) => {
-        if (role !== "relative" || settings.labels === "total") return balanceText(after);
+        if (role !== "relative" || settings.labels === "total") return write(after);
         const step = stepText(amount);
-        return settings.labels === "both" ? `${step} · ${balanceText(after)}` : step;
+        return settings.labels === "both" ? `${step} · ${write(after)}` : step;
       });
       written.push(
         text(
           table({
             [x.name]: encodedCategory(stepCodes, steps),
-            [VALUE_AT]: Float64Array.from(bodies, ({ before, after }) =>
-              Math.max(before, Number(after)),
-            ),
+            [VALUE_AT]: Float64Array.from(bodies, (body) => Number(topOf(body))),
             [VALUE_TEXT]: category(texts),
           }),
           {
@@ -380,6 +376,27 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         ),
       );
     }
+    // The description reads the balance it opens at, the one it closes at,
+    // and where each value written stands, off the places drawn.
+    const nameOf = valueNames(fields, x.name);
+    const carriedAt = carriedPlaces(values, roles);
+    const near = nearPlaces(
+      input,
+      y,
+      named.fields,
+      bodies
+        .map((body, at) => ({
+          places: [
+            ...(at === 0 || at === bodies.length - 1
+              ? [{ value: carriedAt[at] ?? 0, amount: body.after }]
+              : []),
+            ...(written.length > 0 ? [{ value: Number(topOf(body)), amount: topOf(body) }] : []),
+          ],
+          words: () => `${nameOf(steps[stepCodes[at] ?? -1] ?? "")} ${write(body.after)}`,
+        }))
+        // The balance it closes at is said first.
+        .reverse(),
+    );
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
@@ -403,6 +420,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         show: settings.showYAxis,
         ...axisTitle(settings.yTitle, context),
         ...(format ? { format } : {}),
+        ...(near ? { tooltipFormat: near.tooltipFormat } : {}),
         ...wholeTicks([y]),
       },
       // Every step is named, its name turned where the names would meet; of more steps than
@@ -451,6 +469,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         },
       },
       ...(written.length > 0 ? { annotations: ["values"] } : {}),
+      ...(near ? { said: near.said } : {}),
       truncated: result.truncated,
       issues: issues.issues,
     };
@@ -470,7 +489,22 @@ const STEP_TEXT = "step text";
 const VALUE_AT = "value at";
 const VALUE_TEXT = "value text";
 
-/** The balance after each step, as Herceg carries it: from zero, reset by an absolute step. */
+/** Where a step's body reaches: the higher of the balances before and after it. */
+const topOf = ({ before, after }: { before: string; after: string }): string =>
+  compareDigits(before, after) > 0 ? before : after;
+
+/** The balance each step ends at as Herceg draws it, adding doubles one by one. */
+function carriedPlaces(values: Float64Array, roles: Int32Array): number[] {
+  let total = 0;
+  return Array.from(values, (value, at) => {
+    const role = ROLES[roles[at] ?? -1];
+    if (role === "absolute") total = value;
+    else if (role === "relative") total += value;
+    return total;
+  });
+}
+
+/** The balance after each step, from zero, reset by an absolute step: by its digits. */
 function runningTotals(
   steps: readonly { amount: string; role: (typeof ROLES)[number] }[],
 ): string[] {

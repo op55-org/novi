@@ -209,6 +209,7 @@
   grid-template-columns: repeat(var(--dash-columns), minmax(0, 1fr));
   grid-auto-rows: var(--dash-row);
   gap: var(--dash-gap);
+  min-width: 0;
 }
 
 /* Placed by its box, which the page sets as --dash-x, --dash-y (from 1), --dash-w, and --dash-h. */

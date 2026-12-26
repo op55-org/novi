@@ -162,6 +162,7 @@ async function open(): Promise<Engine> {
   });
   return {
     ...engine,
+    renamesRepeated: "DuckDB, standing in, names the second x of a subquery x_1",
     create(table, columns, rows) {
       catalog.set(table, columns);
       return engine.create(table, columns, rows);

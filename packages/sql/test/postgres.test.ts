@@ -215,7 +215,9 @@ forEachEngine(
         displayName: name,
         columns: [info("id", "integer", "integer"), info("k", "integer", "integer"), ...columns],
       });
-      const metadata = metadataFrom([...Object.keys(tables), "beside", "tied", "many"].map(table));
+      const metadata = metadataFrom(
+        [...Object.keys(tables), "beside", "tied", "many", "edge", "later"].map(table),
+      );
       const kept = [
         ["id", "integer"],
         ["k", "integer"],
@@ -541,8 +543,14 @@ forEachEngine(
           { name: "m", expr: call("max", [col("n")]) },
         ],
       });
-      const month = call("time-bucket", [col(AT)], { unit: "month" });
-
+      const part = (column: string, name: string) =>
+        call("time-part", [col(column)], { part: name });
+      /** A step that passes on one value computed from the groups. */
+      const computed = (expr: Expr, more: Partial<Stage> = {}): Stage => ({
+        custom: [{ name: "x", expr }],
+        fields: [col(AT), { type: "custom", name: "x" }],
+        ...more,
+      });
       it("answers the first rows of a step after a summary, over a table and over a question", async () => {
         for (const engine of engines) {
           for (const [form, steps] of [
@@ -554,7 +562,6 @@ forEachEngine(
             ["by the time again", [counted([AT, "k"]), again(AT)]],
             ["by the time again, some", [counted([AT, "k"]), { ...again(AT), filters: [more(1)] }]],
             ["by the other key", [counted(["k", AT]), again("k")]],
-            ["by its month", [counted([AT, "k"]), again("month", month)]],
             ["by one of two", [counted([AT, UNTIL]), again(AT)]],
             // The first is blank in its second time alone, so it stays before the other.
             [
@@ -591,6 +598,119 @@ forEachEngine(
             maxRows: 1,
           });
           expect(await run(engine, request, decoding, zones)).toEqual([[null, 3]]);
+        }
+      }, 60_000);
+
+      it("answers as elsewhere where a later step computes with a time, or for a row its filter drops", async () => {
+        const [once, twice, late] = [{ filters: [more(1)] }, [day(1), day(1)], "290000-12-01"];
+        const year = Date.parse(day(1));
+        for (const [form, times, steps, answer] of [
+          // No year is in an infinite time, and its group is one the filter drops.
+          [
+            "the year of those counted twice",
+            [...twice, "infinity"],
+            [
+              counted([AT]),
+              { ...counted([]), breakouts: [{ name: "y", expr: part(AT, "year") }], ...once },
+            ],
+            [[2024, 1]],
+          ],
+          [
+            "the year of another time of theirs",
+            [...twice, "infinity"],
+            [
+              {
+                ...counted([AT]),
+                aggregations: [n, { name: "last", expr: call("max", [col(UNTIL)]) }],
+              },
+              computed(part("last", "year"), once),
+            ],
+            [[year, 2024]],
+          ],
+          [
+            "a step after the filter",
+            [...twice, "infinity"],
+            [
+              {
+                ...counted([AT]),
+                aggregations: [n, { name: "last", expr: call("max", [col(UNTIL)]) }],
+              },
+              once,
+              computed(part("last", "year")),
+            ],
+            [[year, 2024]],
+          ],
+          // The product is past the widest whole number for the row the filter drops.
+          [
+            "a product of those counted twice",
+            [...twice, "infinity"],
+            [
+              {
+                ...counted([AT]),
+                aggregations: [n, { name: "m", expr: call("max", [col("id")]) }],
+              },
+              computed(call("*", [call("*", [col("m"), col("m")]), col("m")]), once),
+            ],
+            [[year, 8]],
+          ],
+          // The month of a time that shows blank is missing, which is made the first of them.
+          [
+            "a month in place of a missing one",
+            [day(1), "2024-02-01", late],
+            [
+              counted([AT]),
+              {
+                ...counted([]),
+                breakouts: [
+                  { name: "m", expr: call("coalesce", [part(AT, "month-of-year"), lit(0)]) },
+                ],
+              },
+            ],
+            [
+              [0, 1],
+              [1, 1],
+              [2, 1],
+            ],
+          ],
+          [
+            "sorted by a time in place of a missing one",
+            [day(2), late],
+            [
+              counted([AT]),
+              {
+                orderBy: [
+                  { by: call("coalesce", [col(AT), lit(day(1), "datetime")]), direction: "asc" },
+                ],
+              },
+            ],
+            [
+              [null, 1],
+              [Date.parse(day(2)), 1],
+            ],
+          ],
+        ] as [string, string[], Stage[], unknown[][]][]) {
+          for (const engine of engines) {
+            await engine.raw(`DROP TABLE IF EXISTS ${nativeTable(engine, "later")}`, []);
+            await engine.create(
+              "later",
+              kept,
+              times.map((at, index) => [
+                at === day(1) ? index + 1 : 2_000_000_000,
+                1,
+                ...types.map(() => at),
+              ]),
+            );
+            for (const source of sources) {
+              for (const maxRows of [undefined, 1, 2, 2000]) {
+                const label = `${engine.name}, ${form}, over ${source}, ${maxRows ?? "every row"}`;
+                const { request, decoding } = askOver(source, "later", steps, { maxRows });
+                expect.soft(request.text, label).not.toContain(" AS whole FROM ");
+                expect
+                  .soft(await run(engine, request, decoding, zones), label)
+                  .toEqual(answer.slice(0, maxRows));
+              }
+            }
+          }
         }
       }, 60_000);
 
@@ -638,6 +758,25 @@ forEachEngine(
       });
 
       it("stops reading at its limit, by an index of its keys", async () => {
+        for (const engine of engines) {
+          // Two rows of each time, and one that shows blank just after the first two groups.
+          const edge = nativeTable(engine, "edge");
+          await engine.raw(
+            `CREATE TABLE ${edge} AS SELECT n AS id, n AS k, ${types
+              .map(
+                ([type]) =>
+                  `CAST(TIMESTAMP '2024-01-01' + n * INTERVAL '1 day' AS ${type}) AS a_${type}`,
+              )
+              .join(", ")} FROM generate_series(1, 2048) AS n, generate_series(1, 2)`,
+            [],
+          );
+          await engine.raw(
+            `INSERT INTO ${edge} VALUES (0, 3, '-infinity', '-infinity', '-infinity')`,
+            [],
+          );
+          await engine.raw(`CREATE INDEX ON ${edge} (k, a_timestamptz)`, []);
+          await engine.raw(`ANALYZE ${edge}`, []);
+        }
         interface Node {
           "Node Type": string;
           "Relation Name"?: string;
@@ -646,10 +785,10 @@ forEachEngine(
           Plans?: Node[];
         }
         const scans = (node: Node): Node[] => [
-          ...(node["Relation Name"] === "many" && node["Actual Loops"] > 0 ? [node] : []),
+          ...(node["Relation Name"] !== undefined && node["Actual Loops"] > 0 ? [node] : []),
           ...(node.Plans ?? []).flatMap(scans),
         ];
-        const forms: [string, Stage | Stage[], (typeof sources)[number][]][] = [
+        const forms: [string, Stage | Stage[], (typeof sources)[number][], string?][] = [
           ...types.map(([type]): (typeof forms)[number] => [type, by(`a_${type}`), ["a table"]]),
           ["one key", by(AT), ["a saved question", "a question in SQL"]],
           ["a second key", keyed([AT, "k"], undefined), [...sources]],
@@ -671,12 +810,24 @@ forEachEngine(
             [keyed([AT, "k"], undefined, "ratio"), { filters: [call(">", [col("r"), lit(0)])] }],
             [...sources],
           ],
+          [
+            "then computed with a count",
+            [counted([AT]), computed(call("*", [col("n"), lit(2)]))],
+            [...sources],
+          ],
+          ["a blank one past the limit", counted(["k", AT]), [...sources], "edge"],
+          [
+            "a blank one past the limit, then filtered",
+            [counted(["k", AT]), { filters: [more(1)] }],
+            [...sources],
+            "edge",
+          ],
         ];
         for (const engine of engines) {
-          for (const [form, stage, over] of forms) {
+          for (const [form, stage, over, name = "many"] of forms) {
             for (const source of over) {
               const label = `${engine.name}, ${form}, over ${source}`;
-              const { text, params } = askOver(source, "many", stage, { maxRows: 2 }).request;
+              const { text, params } = askOver(source, name, stage, { maxRows: 2 }).request;
               const [answer] = await engine.raw(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, params);
               const plan = answer?.[0];
               const [explained] = (typeof plan === "string" ? JSON.parse(plan) : plan) as [
@@ -810,7 +961,7 @@ forEachDialect(
           "GROUP BY 1",
           "ORDER BY k0 ASC NULLS LAST",
           "LIMIT 6) AS g1),",
-          "g3 AS (SELECT COUNT(s0) = COUNT(k0) OR COUNT(*) <= 5 OR COUNT(k0) >= 5 AS whole FROM g2),",
+          "g3 AS (SELECT COUNT(s0) = COUNT(k0) OR COUNT(*) < 6 OR COUNT(k0) >= 5 AS whole FROM g2),",
           'g4 AS (SELECT t0."created_at" AS k0, COUNT(*) AS k1',
           from,
           `WHERE NOT ${blank} AND NOT (SELECT whole FROM g3)`,

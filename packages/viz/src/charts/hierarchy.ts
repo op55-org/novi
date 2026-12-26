@@ -9,7 +9,6 @@ import type {
   SeriesInfo,
   StoredSettings,
 } from "../contracts.ts";
-import { carriedAsDigits } from "../exact.ts";
 import { IssueList } from "../issues.ts";
 import type { SettingsPanel } from "../panel.ts";
 import { recordByName } from "../records.ts";
@@ -27,7 +26,7 @@ import type { ResultStats } from "../stats.ts";
 import { ONE_ROW_PER_STEP } from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
-import { layoutAmounts, summedRows } from "./amounts.ts";
+import { layoutAmounts, partsOf, summedRows, sumsNeedDigits } from "./amounts.ts";
 import {
   baseOptions,
   categoryValues,
@@ -217,6 +216,17 @@ export function buildHierarchy(
     color: scale.map[key] ?? "",
   }));
 
+  const parts = names.length === 1 ? partsOf(input, rows, names, measure.name) : [];
+  const reduced =
+    names.length === 1 &&
+    sumsNeedDigits(input, rows, measure, fields, parts, { whole: kind !== "funnel" })
+      ? summedRows(input, rows, names, measure, fields, {
+          parts,
+          shares: kind !== "funnel" ? "whole" : settings.sort === "value" ? "largest" : "first",
+        })
+      : undefined;
+  const data = reduced?.table ?? rows;
+  // A tree says the whole of its parts; a funnel adds none of its steps up.
   const approximate = layoutAmounts(
     input,
     issues,
@@ -224,14 +234,8 @@ export function buildHierarchy(
     measure,
     fields,
     names.map((_, i) => names.slice(0, i + 1)),
+    kind === "funnel" ? undefined : data.numbers(measure.name),
   );
-  const reduced =
-    carriedAsDigits(measure) && names.length === 1
-      ? summedRows(input, rows, names, measure, fields, {
-          shares: kind !== "funnel" ? "whole" : settings.sort === "value" ? "largest" : "first",
-        })
-      : undefined;
-  const data = reduced?.table ?? rows;
   const tooltip = reduced ? { tooltip: reduced.tooltip } : {};
   let mark: ChartMark;
   if (kind === "funnel") {

@@ -7,7 +7,14 @@ import {
   valueAxisFormat,
   wholeTicks,
 } from "../../charts/common.ts";
-import { family, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
+import {
+  isSpreadGroup,
+  isSpreadValue,
+  quartileRules,
+  spreadGroup,
+  spreadValue,
+} from "../../charts/spread.ts";
+import { isNumber } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, rowsMeeting } from "../../issues.ts";
 import {
@@ -18,7 +25,6 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
-import { statsOf } from "../../stats.ts";
 import { paletteColor } from "../../theme.ts";
 
 export interface BoxPlotSettings extends CommonSettings {
@@ -31,9 +37,6 @@ export interface BoxPlotSettings extends CommonSettings {
   xTitle: string;
   yTitle: string;
 }
-
-const groupable = (column: VizColumn) =>
-  (family(column) === "string" || family(column) === "boolean") && column.semanticType !== "key";
 
 export const implementation: VisualizationImplementation<BoxPlotSettings> = {
   panel: {
@@ -77,30 +80,11 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
   resolve(columns, stats, stored) {
     const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
-    // A box for each category: a grouping of a few values, categories first, then the one with most values.
-    const x = reader.column("x", groupable, () => {
-      const candidates = columns
-        .filter(groupable)
-        .map((column) => ({ column, values: statsOf(stats, column.name).distinct }))
-        .filter(({ values }) => values >= 2 && values <= 20)
-        .sort(
-          (a, b) =>
-            Number(b.column.semanticType === "category") -
-              Number(a.column.semanticType === "category") || b.values - a.values,
-        );
-      return candidates[0]?.column.name ?? columns.find(groupable)?.name ?? null;
-    });
-    // The values that spread most: the measure with the most distinct values.
-    const y = reader.column(
-      "y",
-      (column) => isNumber(column) && column.semanticType !== "key",
-      () => {
-        const spread = columns
-          .filter((column) => isMeasure(column))
-          .sort((a, b) => statsOf(stats, b.name).distinct - statsOf(stats, a.name).distinct);
-        return (spread[0] ?? columns.find(isNumber))?.name ?? null;
-      },
-    );
+    // A box for each category, of the values that spread most.
+    const x = reader.column("x", isSpreadGroup, () => spreadGroup(columns, stats));
+    // Of a result with no measure, the first number, a key too: a drawing
+    // stored with no choice of values stays as it is.
+    const y = reader.column("y", isSpreadValue, () => spreadValue(columns, stats, isNumber));
     return {
       settings: {
         ...common,
@@ -125,7 +109,10 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
     rowsMeeting(input.table, [{ column: y.name, need: "value" }], issues);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: input.fields,
+      fields: [
+        ...input.fields,
+        ...quartileRules(input, { group: x, value: y }, input.table, issues),
+      ],
       marks: [
         // One box a category, in the accent: the axis names each box, and
         // series would put the boxes side by side, each a slice of its band.

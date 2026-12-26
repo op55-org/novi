@@ -278,7 +278,7 @@ grown to, not what it might grow to.
 | Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below) | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half, except that a person's only result may grow to its own limit: set below twice `NOVI_QUERY_MAX_RESULT_MB`, one large result can hold more than half, and all of it when set no higher than that limit. |
 | Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
 | For each answer or file being written: what waits for its client to read, 256 kB and a piece of 64 kB, and the response's piece the socket has not taken yet | Fixed |
-| For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); not counted with the results above | 4 MB and a row, or twice that; a data source's `statementLimit` bounds how many are open |
+| For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); from Snowflake, the rows of the partition being read; not counted with the results above | 4 MB and a row, or twice that; 128 MB from Snowflake, past which the download is refused; a data source's `statementLimit` bounds how many are open |
 | Cached results in its own memory | `NOVI_QUERY_CACHE_MB` (128 MB) |
 
 Give Node's heap at least three times `NOVI_QUERY_HELD_RESULTS_MB`, plus
@@ -330,7 +330,7 @@ What each engine's driver holds uncounted, for each statement running:
 | PostgreSQL, Redshift | Waits at the server: the driver reads a row's header and stops reading until it has room | A socket's read, 64 kB |
 | MySQL, MariaDB | Waits at the server, the same way, by its packet's header | A socket's read, 64 kB; a row whose size once parsed passes its packet's (text with many characters to escape) is given room at once or dropped |
 | SQLite, DuckDB, synced sources, the combining step | Stays in the engine's own process while its room is asked for | The message a batch arrives in, while it is read: a batch (4 MB), or one row larger than that, held about twice more beside its rows for that moment (a row of 32 MB took 100 MB of the server's resident memory as it arrived, measured on macOS). What the engine itself holds is in [its own process](#engine-hosts) |
-| ClickHouse, InfluxDB 3, Databricks, Trino, Amazon Athena | Waits at the server (Databricks' at its storage): the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
+| ClickHouse, InfluxDB 3, Databricks, Snowflake, Trino, Amazon Athena | Waits at the server (Databricks' at its storage): the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
 
 Of a message that is not a row (an error, a notice), every engine's
 driver keeps the first 16 kB, however long the engine made it.
@@ -615,6 +615,7 @@ database says the statement has ended.
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
 | Databricks | The API's cancel request, then the statement's state until it has ended, on two connections kept for stopping, besides "Connections at most". One whose ID never reached Novi is looked for in the query history, where the credentials may read it. The API takes no time limit with a statement: one whose stop is not confirmed keeps its place until the question's own time limit has passed. |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
+| Snowflake | Its SQL API is asked to cancel the statement, on connections kept for stopping, besides "Connections at most". The stop is confirmed once the API says that this statement was cancelled or has ended. A statement it accepted and does not find may start yet: it is asked again until the statement's time limit. A statement whose request was lost or refused on the way is not sent again once it was stopped, since that could start it: its place is held until its time limit. An answer of a proxy's, a code in it or not, confirms nothing. |
 | Trino | `DELETE` of the statement's next page, then its pages until one says it ended, on two connections kept for stopping, besides "Connections at most". That Trino no longer knows the page (404, 410) does not say so: the question then keeps its place until the statement's own time limit has passed. |
 | Amazon Athena | `StopQueryExecution`, then how the query is doing until Athena says it ended, on connections kept for starting and stopping. Where it does not say so, the question keeps its place until its own time limit has passed. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
@@ -660,6 +661,7 @@ used for matching.
 | SQLite | A BINARY index, for example `CREATE INDEX accounts_code ON accounts(code COLLATE BINARY)`. |
 | ClickHouse, InfluxDB, Trino, and Amazon Athena | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
 | Redshift | Text links are unavailable. Use an exact whole-number key. |
+| Snowflake | Standard tables have no indexes. Cluster a large table by the key, or limit the input. |
 | Databricks | It keeps no index: a lookup reads the files whose ranges may hold the key. Cluster the target table by it. |
 
 ### SQLite
@@ -1114,6 +1116,234 @@ a cluster shows:
 - a median refused beside an approximate distinct count, as beside an
   exact one;
 - external tables of the current database only.
+
+### Snowflake
+
+Written from Snowflake's documentation: this connection has not yet run
+against an account. Novi speaks Snowflake's SQL API over HTTPS and signs
+in as a user with a key pair; passwords and OAuth are not supported.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Account identifier | | The organization's and the account's names, joined by a hyphen: `myorg-myaccount`. In Snowsight, it is under the account's details. An account locator with its region works too (`xy12345.us-east-2.aws`). |
+| User | | The user's login name. |
+| Private key (PEM) | | The whole file that holds the key (`rsa_key.p8` below), its `BEGIN` and `END` lines included. An RSA key of 2048 bits or more. |
+| Private key passphrase | | Only for an encrypted key. |
+| Warehouse | | The warehouse questions run on. |
+| Database | | The database whose tables a data source lists, and where a statement looks for a name that says none. It is not a limit: a question written in SQL may name any other database the role may read ([below](#what-the-role-may-read)). |
+| Role | The user's default role | The role statements run with. It does not keep two data sources apart: give each a user of its own ([below](#one-user-for-each-reach)). |
+| Host, for a private connection (advanced) | The account's own | Where Novi connects instead of the account's own host; the account identifier still says whose account it is. Leave it empty unless the account is reached through AWS PrivateLink, Azure Private Link, or Google Cloud Private Service Connect, or is in China: then the host alone, such as `myorg-myaccount.privatelink.snowflakecomputing.com`. Only names under `snowflakecomputing.com` and `snowflakecomputing.cn` are taken, since each request there carries a token that signs in as the user. |
+| CA certificate (PEM) (advanced) | | Only behind a proxy that presents its own certificate. Connections are always encrypted and verified. |
+| Connections at most (advanced) | 8 | How many statements each Novi server runs on Snowflake at once. How many a warehouse runs at once depends on their size: its `MAX_CONCURRENCY_LEVEL`, 8 unless set, is what it aims at, small statements count for less, and large ones let fewer run beside them. The rest wait in its queue, within the question's time limit. |
+
+Write the names of the warehouse, the database, and the role as Snowflake
+shows them. A name made without quotes is kept in capitals: `NOVI_WH`,
+not `novi_wh`. The form lists the warehouses and databases the user may
+use, once the key is in.
+
+**A user that can only read.** The SQL API has no read-only mode. Novi
+runs one statement at a time and refuses those that do not start by
+reading, but a `SELECT` can call a function or a procedure that writes:
+what the role may do is the lock. Give Novi a key pair, a user, and a
+role of its own. As someone who may make warehouses, roles, and users
+(`ACCOUNTADMIN` may):
+
+```sh
+openssl genrsa 2048 | openssl pkcs8 -topk8 -v2 aes-256-cbc -inform PEM -out rsa_key.p8
+openssl rsa -in rsa_key.p8 -pubout -out rsa_key.pub
+```
+
+```sql
+CREATE WAREHOUSE NOVI_WH
+  WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 60 AUTO_RESUME = TRUE INITIALLY_SUSPENDED = TRUE;
+CREATE ROLE NOVI_READER;
+GRANT USAGE ON WAREHOUSE NOVI_WH TO ROLE NOVI_READER;
+GRANT USAGE ON DATABASE SHOP TO ROLE NOVI_READER;
+GRANT USAGE ON ALL SCHEMAS IN DATABASE SHOP TO ROLE NOVI_READER;
+GRANT SELECT ON ALL TABLES IN DATABASE SHOP TO ROLE NOVI_READER;
+GRANT SELECT ON ALL VIEWS IN DATABASE SHOP TO ROLE NOVI_READER;
+-- Those made later:
+GRANT USAGE ON FUTURE SCHEMAS IN DATABASE SHOP TO ROLE NOVI_READER;
+GRANT SELECT ON FUTURE TABLES IN DATABASE SHOP TO ROLE NOVI_READER;
+GRANT SELECT ON FUTURE VIEWS IN DATABASE SHOP TO ROLE NOVI_READER;
+
+CREATE USER NOVI TYPE = SERVICE DEFAULT_ROLE = NOVI_READER DEFAULT_SECONDARY_ROLES = ();
+GRANT ROLE NOVI_READER TO USER NOVI;
+-- The lines of rsa_key.pub between BEGIN and END, joined:
+ALTER USER NOVI ADD KEY PAIR NOVI_KEY PUBLIC_KEY = 'MIIBIjANBgkqh...';
+```
+
+- <a id="what-the-role-may-read"></a>**The role may read more than what
+  these statements grant**, in this database and in others: every role has
+  what is granted to `PUBLIC` and to the roles granted to it. Look before
+  you connect, and take back what questions should not reach:
+
+  ```sql
+  SHOW GRANTS TO ROLE PUBLIC;
+  SHOW GRANTS TO ROLE NOVI_READER;   -- the roles granted to it too, one by one
+  ```
+
+- `DEFAULT_SECONDARY_ROLES = ()` keeps the user to the one role: with
+  `ALL`, Snowflake's default, a statement may also use what the user's
+  other roles may, and what is granted to the user directly.
+- <a id="one-user-for-each-reach"></a>**A data source that may read other
+  things than another gets a Snowflake user of its own**, not only a role
+  of its own. The role bounds what a statement reads from tables. It does
+  not bound what the user's earlier statements gave: Snowflake keeps each
+  result for 24 hours and hands it to the user who ran the statement,
+  whatever role they have by then
+  ([`RESULT_SCAN`](https://docs.snowflake.com/en/sql-reference/functions/result_scan)),
+  and its query history shows a user the text of all of their own
+  statements. So with one user for two data sources, someone who may write
+  SQL on one can read what the other was asked. Novi refuses a statement
+  that names `RESULT_SCAN`, which does not stop a view or a function that
+  calls it.
+- Give the role no `MONITOR` or `OPERATE` on a warehouse: with either, the
+  query history shows it every user's statements there.
+- External tables, materialized views, and dynamic tables are granted by
+  statements of their own (`GRANT SELECT ON ALL DYNAMIC TABLES IN
+  DATABASE …`).
+- The private key is kept as a secret and never leaves Novi's server:
+  each request carries a token signed with it, made anew every half
+  minute. Snowflake refuses a token more than a minute from its own time,
+  so keep the server's clock right.
+- Give the key a passphrase nothing in Snowflake is named by. An answer
+  that calls a table, a column, or the version by it, by the key, or by a
+  token is refused, and the sync or question with it. A value in a row is
+  data, and is shown.
+- To change the key, add the new one to the user, paste it into the form,
+  then remove the old one.
+- The user must not have `QUOTED_IDENTIFIERS_IGNORE_CASE` on: `"id"` and
+  `"ID"` would be one column. Novi asks Snowflake which role, warehouse,
+  and database a statement runs with, and how it reads quoted names,
+  before it uses a connection and every ten minutes after, and runs
+  nothing where the answer is not what the settings say.
+
+**Reaching Snowflake.** Novi's server connects to
+`<account identifier>.snowflakecomputing.com` on port 443, with
+underscores written as hyphens, and to no other host: rows come from the
+same one. Add it to `NOVI_ALLOWED_HOSTS` where the operator limits hosts
+([What data sources may reach](#what-data-sources-may-reach)), and Novi's
+address to the user's network policy where Snowflake limits those. No
+redirect is followed.
+
+**What it costs.** Snowflake bills a warehouse for the time it runs, by
+the second and for at least a minute each time it starts, whatever a
+statement reads.
+
+| What | Costs |
+| --- | --- |
+| A question, a dashboard, a refresh | The warehouse starts where it was suspended, and runs until it has been idle for `AUTO_SUSPEND` seconds. |
+| A sync of the data model | The same: Snowflake answers its `INFORMATION_SCHEMA` only with a warehouse running. Two statements for each hundred tables and one for the schemas. |
+| Profiling | Reads every table it may. Turn it off for the data source to avoid it. |
+| A table's keys, the names a form offers | No warehouse: they are `SHOW` commands, which run without one. |
+| Testing the connection, the check of its session | A `SELECT` that reads no table. Snowflake does not say that it never starts the warehouse. |
+
+Bound it with a small warehouse of Novi's own, a short `AUTO_SUSPEND`, and
+a resource monitor that stops it:
+
+```sql
+CREATE RESOURCE MONITOR NOVI_MONITOR WITH CREDIT_QUOTA = 50 FREQUENCY = MONTHLY
+  START_TIMESTAMP = IMMEDIATELY TRIGGERS ON 100 PERCENT DO SUSPEND;
+ALTER WAREHOUSE NOVI_WH SET RESOURCE_MONITOR = NOVI_MONITOR;
+```
+
+Questions then fail saying the warehouse has used its credits. One that is
+suspended starts for a question only with `AUTO_RESUME = TRUE`; without it
+questions fail saying that it is suspended.
+
+Snowflake may answer a statement from a result it kept, without a
+warehouse: where the text is the same to the letter, nothing it reads has
+changed, and more besides. It does not promise to, even then
+([Using persisted query results](https://docs.snowflake.com/en/user-guide/querying-persisted-results)),
+so count on the warehouse for every question Novi has no result of its own
+for.
+
+**Times.** `TIMESTAMP_LTZ` and `TIMESTAMP_TZ` columns hold instants; the
+offset a `TIMESTAMP_TZ` keeps is not shown. `TIMESTAMP_NTZ` columns, what
+`TIMESTAMP` means unless `TIMESTAMP_TYPE_MAPPING` says otherwise, hold
+wall-clock times, read in the data source's zone; where they hold UTC, as
+in many warehouses, set the data source's zone to UTC.
+
+**Text.** Text compares and sorts by its bytes, with case, on every
+column: `Acme` and `ACME` are two values to a filter and to a row policy,
+also in a column whose collation takes them for one. Snowflake's catalog
+does not say which columns have a collation, so each is read without. In
+a column that has one, a filter skips less of the table, or none of it.
+
+**Values.** A `VARIANT`, `OBJECT`, `ARRAY`, `GEOGRAPHY`, or `GEOMETRY` is
+shown as its JSON. A missing value inside an array is written
+`undefined`, as Snowflake writes it. A `BINARY` value is shown as its
+length.
+
+**Keys.** Snowflake enforces the primary and foreign keys of hybrid
+tables only. Those of other tables are shown as declared. A foreign key
+of several columns is not offered as a link: matched by one of its
+columns, a row would meet every row that differs in the others. A schema
+with 10,000 columns or more in its keys is listed without them, since
+Snowflake shows no more and does not say which it left out.
+
+**A sync uses no answer it knows to be partial.** One that holds only part
+of what was asked, or whose pages do not follow one another, ends the sync
+as failed. What it had listed by then is kept all the same: a table that
+is gone from a schema it had finished is gone from Novi, and in the other
+schemas no table is taken to be gone. A limit on the rows of a result
+(`ROWS_PER_RESULTSET`) that the account or the user has does not hold for
+Novi's statements: each is sent with its own. A single table whose columns
+Snowflake gives without a name or a type, twice, or not at all is listed
+as not read: what Novi knew of it stays, and the sync goes on.
+
+**Finding Novi's statements.** Each runs with its query tag set to
+`novi-run-<run id>`: `QUERY_TAG` in the query history. Novi's own
+statements have the tag `novi`. The values of a question are bound, not
+written into its text; people who may see the query history may see them
+too, unless the account sets `ALLOW_BIND_VALUES_ACCESS` to `FALSE`.
+
+**Limits and stopping.** Each statement is sent with a time limit of its
+own, a little above the question's. A stopped question's statement is
+cancelled at Snowflake ([Stopping queries](#stopping-queries)). A server
+of Novi's that dies cannot cancel what it had running: those statements
+run on, and the warehouse with them, until that limit; their query tag
+finds them in the query history, where an administrator may end them.
+Rows past the question's limit are not made. Snowflake sends a result in
+partitions, and says after the rows of each whose they are: Novi reads a
+partition to its end before it shows a row of it, holding at most what
+the question may, and asks for none after the one a result is cut in.
+The time a statement waits for a suspended warehouse to start, or in its
+queue, counts against the question's limit.
+
+**Checking Novi against an account.** With a user whose role may create
+schemas in the database (not `NOVI_READER`), and its key in a file without
+a passphrase:
+
+```sh
+export NOVI_TEST_SNOWFLAKE_URL='snowflake://NOVI_TEST@myorg-myaccount/NOVI_TEST?warehouse=NOVI_WH&role=NOVI_TESTER&key=/path/to/rsa_key.p8'
+pnpm --filter @novi/sql test          # the compiler's suites on the account
+pnpm --filter @novi/connectors test   # the driver's conformance suite
+```
+
+Each run makes schemas of its own (`"novi_test_<process id>_<random>"`,
+`"novi_conformance_<process id>_<random>"`) and drops those at the end; it
+replaces and drops no schema that was there. A run that is killed leaves
+its schemas behind. The suites run some thousands of statements: expect the
+warehouse to run for as long as they do.
+
+Only a run on an account shows:
+
+- whether the API writes times in the form each statement asks for: Novi
+  reads no other, and refuses a result that has one;
+- whether the check of a session needs no warehouse;
+- how many digits of a double the API sends;
+- whether arithmetic on doubles past their range gives an infinity or
+  fails;
+- wall-clock times at clock changes, against Node's zone data;
+- whether `//` begins a comment, which Novi refuses;
+- whether filters on `TIMESTAMP_TZ` columns skip micro-partitions;
+- the columns of `SHOW IMPORTED KEYS`, which have no page of their own:
+  without the ones Novi reads, no foreign keys are listed;
+- the codes of a warehouse that is suspended or cannot start, and of a role
+  that may not read a table, which Novi also tells by their words;
+- how soon a cancelled statement ends.
 
 ### Databricks
 
@@ -1778,7 +2008,7 @@ published model of the API, and not yet run against Athena.
 | Default database | | Where a table is that a hand-written question names without its database. |
 | Where results are written | As the workgroup says | An address in Amazon S3 (`s3://my-bucket/novi/`), for a workgroup that names none. A workgroup that enforces its own settings uses its own. |
 | A query reads at most (GB) | No limit | Novi stops a query once Athena says it scanned more, in gigabytes (10⁹ bytes); below. |
-| Queries at once (advanced) | 10 | How many queries each of Novi's servers has at Athena at once. A new data source runs 10 in all: an account may run 20 at once in most regions, shared by all its users. |
+| Connections at most (advanced) | 10 | How many queries each of Novi's servers has at Athena at once. A new data source runs 10 in all: an account may run 20 at once in most regions, shared by all its users. |
 | Endpoint (advanced) | The region's | An address of Athena's API other than `https://athena.<region>.amazonaws.com`: a VPC endpoint's or a FIPS one. It must be `https`. |
 
 Signing in with a role (this server's, or one assumed) and with IAM

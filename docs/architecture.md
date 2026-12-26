@@ -658,7 +658,7 @@ written with no order, and which rows come is the engine's choice:
 | SQLite, PostgreSQL | The primary key, where it is one column (SQLite's rowid, or the key's index read in order, which stops at the limit) |
 | MariaDB, MySQL | The primary key, where it is one column (InnoDB keeps rows in its order) |
 | ClickHouse | The table's sort key (`ORDER BY`), read in order |
-| DuckDB, Redshift, Databricks, InfluxDB, Trino, Amazon Athena | None: every order is a sort of every row read |
+| DuckDB, Redshift, Databricks, Snowflake, InfluxDB, Trino, Amazon Athena | None: every order is a sort of every row read |
 
 Groupings alone with no sort under a limit, as a value list asks, are
 written `SELECT DISTINCT`, which MariaDB, MySQL, DuckDB, and
@@ -836,14 +836,14 @@ range of its type (1e100 to two places is 1e100; a double from 1e19 is
 already whole, and its digits are rounded as a whole decimal). A number
 constant past 64 bits (1e100) is a double. `approx-distinct`
 is offered only where the engine has an approximate distinct count
-(DuckDB, ClickHouse, Redshift); it is not additive.
+(DuckDB, ClickHouse, Redshift, Snowflake); it is not additive.
 
 **Numbers past what an engine holds.** A double past a double's range is
 never infinite or not a number in an answer, and never so to a later step:
 it is missing, or the question fails with the message for a number too
 large. Which, depends on where it is computed:
 
-| Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse, Databricks) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB) |
+| Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse, Databricks, and Snowflake as far as its documentation says) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB) |
 | --- | --- | --- |
 | For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB |
 | For each row: `to-number`, `power`, `exp`, `log`, `sqrt` | Missing past the range, zero below it | The same, never failing |
@@ -1094,6 +1094,7 @@ the widest type the dialect computes it in holds:
 | ClickHouse | `Int64` to `Int256` and `Decimal64` to `Decimal256`, chosen by the operands' digits | Refused before it runs, past 76 digits |
 | Databricks | `DECIMAL(38, 0)`, since its whole numbers wrap where `ANSI_MODE` is off, which a statement cannot ask | Fails with `NUMBER_OVERFLOW` past 38 digits, whichever way `ANSI_MODE` is set |
 | InfluxDB | `DECIMAL(38, 0)`, and sums `DECIMAL(76, 0)`, since DataFusion's whole numbers and sums wrap | Fails with `NUMBER_OVERFLOW` past 38 digits |
+| Snowflake | `NUMBER(38, 0)`, its widest | Fails with `NUMBER_OVERFLOW` past 38 digits; `DECFLOAT` columns are not added or multiplied |
 | MySQL, MariaDB | As their row in [Data sources](#data-sources) says | |
 
 **Limits (R7).**
@@ -1361,19 +1362,25 @@ version keeps the chart as it was.
 
 The version 3 `result_columns` document keeps one generation number
 for all keys issued in this question's namespace. A run issuing keys
-advances it once. An answer with a value for a variable is not kept, so
-it takes no generation of its own: one SQL's answers share the
-generation its kept layout took, or the next where that layout took
-none, and the ordered names tell their keys apart. An edit gives that
-generation up where the SQL had variables, so SQL that comes back names
+advances it once, but for SQL with variables, whose answers can differ
+by a value: they share one generation, and the ordered names tell
+their keys apart. It is the one a layout of that SQL took, or the next
+where none has. An answer with a value is not kept and advances
+nothing. Where what the SQL reads has changed and the question takes
+other columns, it stays in the generation, so a column chosen from any
+answer since the change keeps its key, whichever run saw the change
+first. Only the layout before is given up: one digest reserves its
+generation and its names, and should an answer have them again, the
+next generation names it. Going on to another generation drops those
+digests. An edit gives the generation up, so SQL that comes back names
 every answer anew. Ordinary names and keys outside that namespace cost
 one SHA-256 digest each for the life of the question and a second
-digest for a restorable table field. The bound is 4,096 names
-(up to 512 KiB of hex plus JSON punctuation). On overflow the
-question records the layout and the reservation of every ordinary
-name in a single write. SQL can still issue fresh keys. To use
-the builder then, save a new question. Comparing a layout takes work
-linear in the columns and the reserved digests, using a map for lookups.
+digest for a restorable table field. The bound is 4,096 names (up to
+512 KiB of hex plus JSON punctuation). On overflow the question
+records the layout and the reservation of every ordinary name in a
+single write. SQL can still issue fresh keys. To use the builder then,
+save a new question. Comparing a layout takes work linear in the
+columns and the reserved digests, using a map for lookups.
 
 A saved layout that contains a reserved key is withheld as a whole,
 since removing one column could shift another column's position.
@@ -1633,7 +1640,7 @@ every edit on generated queries broken in each of these ways.
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
 | `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a target, it checks the actions `drills` offers for the clicked values with the current metadata. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
-| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. Given the clicked answer's columns (`answer`), a click on an automatic grouping or a number of bins stands for the bucket or the bin that answer drew, and its filter names that unit or width. A zoom into a bucket of an automatic grouping leaves the unit to Novi again, and is offered where the bucket alone takes a finer one. A click on a custom column that is a field filters the field. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to every grouping the click names, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. Given the clicked answer's columns (`answer`), a click on an automatic grouping or a number of bins stands for the bucket or the bin that answer drew, and its filter names that unit or width. A zoom into a bucket of an automatic grouping leaves the unit to Novi again, and is offered where the bucket alone takes a finer one. A click on a custom column that is a field filters the field. A click on a number opens the rows that number counts, and no others: its groups', under the condition of its own ("sum where"), read from the question however many stages later the number stands. Its groups are those the click's values name; or, for a number of several groups or of part of what those values name, those it lists (`ClickedValue.of`), named one by one, up to 100 of them, periods that follow each other as one; or every group holding those values (`whole`), where the question shows every group it makes (no limit, no later filter or join). Where a click does not say which rows its number counts, no drill is offered for them. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to the groups clicked, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone; several such buckets, brushed or drawn as one day, from the first to the last), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), any value of rows a limit chose, or a part whose chart leaves out other rows holding the same values (a slice draws no amount below zero): the click then lists the numbers of its own rows (`of`), and the drill keeps to those numbers too. It is offered only where none of the rows left out holds one of them and the database returned every row; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
 
 When an edit would add a table the person cannot build on, the editor
 refuses it before suggesting or checking keys. This includes a lookup
@@ -1822,6 +1829,7 @@ Engine requirements the dialects rely on:
 | MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` tells the products apart by what each answers, not by its version string: probes only one answers (MySQL's `ICU_VERSION()`, `REGEXP_LIKE` with `c`, and `CONVERT_TZ` past 2038, which needs 8.0.28 on 64 bits; MariaDB's dynamic columns and `utf8mb4_nopad_bin`), with the version as a second opinion where it names MariaDB. It refuses the other product's server (naming the engine to choose), a server neither vouches for (saying the version it reported), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name, plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. That is a difference from the other engines, accepted: MySQL's case follows Unicode 9.0 (`utf8mb4_0900_bin`), so a letter given a case later keeps its own (`upper('ა')` is `ა`, where the others give `Ა`); MariaDB's follows Unicode 5.2 (`utf8mb4_unicode_520_ci`), so `contains('Ɦ', 'ɦ')` ignoring case is false there and true elsewhere. `packages/sql/test/engines/mysql-family.ts` lists every such letter of the shared tables (each product's `differences.caseDiffers`), which `text.test.ts` reads. A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as a `DECIMAL` of their own digits up to the product's scale (30, 38) and refused past it. Both servers multiply decimals in nine words of nine digits counted from each operand's declared digits, and where a product needs more words, or more than 65 digits or the product's places, they drop digits without an error (`12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)` is wrong in its whole part). A sum or a difference is computed in words too (the larger whole part's, one for a carry, and the places'), and drops places past nine without an error: `0.9999999999` plus 65 nines loses its last place. A result past 65 digits is given whole, but a select that passes it on keeps the type's largest value instead, without an error (the largest `DECIMAL(65, 30)` doubled in a subquery comes back unchanged). So the dialect works out the digits each product, sum, difference, and total of decimals needs from its operands' declared precision and scale (`dialects/mysql-exact.ts`: a product's whole digits in words and each operand's places in words, a sum's larger whole part, a carry, and its places, at most nine words, 65 digits, and the product's places; a total with 15 more whole digits, for up to 10^15 rows) and refuses before it runs one it cannot compute exactly, naming the columns whose declared digits add up past it (Numbers past what an engine holds): a `DECIMAL(38, 10)` squared, and a `DECIMAL(65, 30)` doubled or totalled, are refused whatever their values. The servers count the digits of the type they declare for a value, which for a computed one (a total, a rounded or floored value, a choice between values) may be more than it can hold, so such a value is cast to the digits the dialect worked out for it before it is multiplied or added. On MariaDB the rule was held against the server for every pair of 116 types (`decimals.test.ts` keeps a generated sample): it never allowed a near number; of the products it refuses, 1,284 of 7,535 were exact for the values tried, and of the sums 2,322 of 3,420. A hand-written question's decimal column has the digits the protocol reports for it; one whose digits are not reported is not computed with; whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step), and so is its bucket. A filter on a bucket or a day that reaches outside the span every server converts (`ZONED_EVERYWHERE`, 1970 to 2038-01-19) keeps the server's range as bounds on the stored column (`TimeDialect.zoneRange`), and a click on such a bucket filters the bucket, so both select exactly the rows whose bucket is shown. A bucket that holds the first instant the servers convert but starts before it (Berlin's 1 January 1970 begins an hour earlier) keeps the first moment core works out for it, so it is shown, moved, compared, filtered on, and clicked as on the other engines. A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change; where the two offsets agree (away from a change) the reading is read with that one and the checks of which reading each candidate shows are skipped; a day before or after past an end of the range is probed at that end, so a reading is missing only where its own instant is outside the range. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTimes`); a `TIMESTAMP` or `DATETIME` of four to six digits of a second is compared with a shown time by its millisecond (`TimeDialect.finerThanMilliseconds`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
 | ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; the choices of a list (`in`, `not-in`) are one `Array` value (`x IN {p1:Array(Int64)}`), so a list of any length is one of the 1,000, and one longer than 128 KiB of text is refused in the person's words; numbers compared with a column of a known number type are written in the column's own type (`Array(UInt64)`, `Array(Decimal(19, 4))`; `Float64` for doubles), so the index serves them and a large identifier is compared exactly, and a choice that is no value of the type (a fraction against whole numbers, a number past the type's range, more places than its scale) is left out, since it matches nothing and ClickHouse would read it as another value (300 as an `Int8` is 44; 1.00005 as a `Decimal(19, 4)` is 1.0000); days and times are lists of `Date32` and `DateTime64(3, 'UTC')` against the stored column, which ClickHouse converts to the column's type exactly or leaves out; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
+| Snowflake | Its SQL API, and a user with a key pair; before a connection is used, and every ten minutes after, the driver asks what a statement's session is: any role, warehouse, or database but the ones the settings name is refused, and so is a user with `QUOTED_IDENTIFIERS_IGNORE_CASE` on, for whom `"c0"` and `"C0"` are one name. Every statement is sent with the session zone UTC (`session.settings`), the one parameter its meaning depends on; the others an administrator may set, and the API gives no way to override (`WEEK_START`, `TIMESTAMP_TYPE_MAPPING`, the formats of dates and times), are not relied on: weeks are counted from ISO days, types are named in full, and every format is written out. The times of a result are asked for in one form, which the API lets a statement set, and read in no other (`TIME_FORMATS`). A placeholder is `?`, cast to its type in the statement. An instant is a `TIMESTAMP_LTZ`; a `TIMESTAMP_NTZ` column is compared with readings, as stored; a `TIMESTAMP_TZ` is read as the instant it holds. `CONVERT_TIMEZONE` is used from UTC only, as on Redshift, since what it gives of a reading a clock change skips or repeats is not documented. Text compares, groups, and sorts by its UTF-8 bytes. A column's collation may set aside case, accents, or blanks, and `INFORMATION_SCHEMA` does not say which columns have one, so every text column is read without (`COLLATE(column, '')`): filters, row policies, keys, field filters, and a native question's columns alike. Case is mapped, and folded, by Unicode tables written into the statement (`TRANSLATE`). A product of decimals with more than 12 places between them, which Snowflake rounds, is computed as a `DECFLOAT` and refused past 37 places. A sum, a difference, a product, or a total of a `DECFLOAT` column is refused, since Snowflake rounds it past 38 digits without an error; “As a number” computes it in doubles. A division casts both its sides to doubles, constants included: of two `NUMBER`s Snowflake keeps six places more than the dividend has, up to 12. `AVG` is of doubles, medians and percentiles are `PERCENTILE_CONT` of doubles, and variance and standard deviation are not offered (Snowflake promises no stable computation). A double's text and its rounding work on its 15 significant digits. The dialect runs on DuckDB with stand-ins for Snowflake's functions (`packages/sql/test/engines/snowflake-stand-ins.ts`) and has not run against an account. |
 | Databricks | A SQL warehouse of any kind, over Unity Catalog, whose schemas are named by their catalog and themselves (`main.sales`, `NativeSyntax.catalogs`), through the Statement Execution API; written from Databricks' reference, and not run against a warehouse. The API takes no settings with a statement, and an administrator may have changed the two that would change its meaning (`TIMEZONE`, and `ANSI_MODE`, off in older accounts), so the SQL depends on neither: a `TIMESTAMP` (an instant) is compared and counted in microseconds since 1970 (`UNIX_MICROS`, `TIMESTAMP_MICROS`) and never converted, truncated, or taken apart, since those read the session's zone; every wall-clock time is a `TIMESTAMP_NTZ`, on which nothing reads one; text is cast with `TRY_CAST`; and a division by zero is made missing first. Times are handed over as text of UTC's clock, since how the API writes a `TIMESTAMP` is not documented. Values are typed named parameters (`:p1`, each with its type beside it), a decimal bound as text and cast where it stands to the digits it has; a fraction of a percentile is a literal, checked, since `PERCENTILE_CONT` takes no other. A decimal holds 38 digits, and the common type of two that need more drops places and rounds, without an error; what a sum or a product then keeps is not documented; whole numbers wrap where `ANSI_MODE` is off. So whole numbers are computed as decimals, and the operands of a sum, a difference, or a product of decimals with places whose type would pass 38 digits give up digits before the point until it does not, and never one after it (`dialects/databricks-exact.ts`). A sum's keep one digit less than the largest sum has; a product's share what its places leave, and it is refused before it runs, naming the column with the most places, where a factor would keep fewer than 8 (and fewer than its type has): `DECIMAL(38, 18)` times `DECIMAL(10, 2)` is computed, and times itself refused. A choice of decimals no one decimal holds is refused. A value that needs a digit given up, and a result that may pass 38 digits though its type has no places to lose (whole numbers, a total), fail with `NUMBER_OVERFLOW` whichever way the mode is set: what is then missing, the statement raises the error for (`RAISE_ERROR`). A stored number is compared as it is, never cast to a type it may not fit, with the digits a constant was written with: a constant with more places than the column is brought to the column's own (`> 10.5` on whole numbers is `> 10`), one past all the column holds is true of every value or of none, and numbers no decimal holds together in any other shape (two columns, a column among the numbers a constant is looked for in, constants alone) are refused, saying what to write instead. A decimal is put in bins of a whole width from its whole part. A conversion from a zone is not documented at a clock change, so a wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked). A `FLOAT` is read as the double that is exactly its value; not a number, which sorts above every number, and the infinities are missing where they are used. Text compares by its bytes; a column of another collation is read under `UTF8_BINARY`, and compared for one value as stored beside. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`); matching is `CONTAINS`, `STARTSWITH`, and `ENDSWITH`, which take no pattern. Medians and percentiles are `PERCENTILE_CONT` of doubles, an approximate distinct count `APPROX_COUNT_DISTINCT`. Variance and standard deviation are not offered (the reference promises no stable computation). Both quotes make strings, a backslash escaping in each but the raw ones (`r'…'`, `NativeSyntax.rawStrings`). Nothing but the account's grants keeps a statement from writing (`capabilities.readOnly` is `none`): the driver lets through statements that only read, a `WITH` judged by what follows its named queries. |
 | InfluxDB | InfluxDB 3 Core or Enterprise, whose SQL is Apache DataFusion's, over the HTTP query API; `test()` checks the product and version (`/ping`) and that the token reads the database. Values are `$n` parameters in the request's JSON body, each cast to its type in the statement. Rows arrive as JSON lines named by column, so a statement is first described (`DESCRIBE`) for its columns' types, and one with two columns of a name is refused. A table's `time` holds nanoseconds, from 1677-09-21 to 2262-04-11, and DataFusion's arithmetic on nanoseconds wraps past them without an error (`date_trunc`, `date_bin`, `AT TIME ZONE`, and a cast from milliseconds all go through them), so every time Novi computes is a `Timestamp(ms)`, which holds every instant stored and every bucket, move, and constant around them. `time` is read cut to its millisecond by dividing its nanoseconds toward the past, and compared as stored with a constant written in its own nanoseconds (`TimeDialect.storedInstant`), a constant past what it holds deciding the comparison outright; equality with a shown time is the range to the next millisecond (`TimeDialect.finerThanMilliseconds`), so a click on a shown time selects every row it stands for ([InfluxDB](running.md#influxdb)). A timestamp without a zone is an instant on UTC. A reading on a zone's clock is `to_local_time` of a millisecond timestamp marked with the zone; buckets are built from a time's parts and its date (`make_date`, `floor` of its seconds since 1970); a bound time is read from its text, years 1 to 9999 (one outside is refused), and so is text marked as a time, at the instant it names for every text of the grammar, an offset carrying it past year 1 or 9999 included. A zone's name is written into the statement as a literal, since no conversion takes one as a parameter (`AT TIME ZONE`, `from_unixtime`, and the type `arrow_cast` takes are literals; `tz()` is InfluxQL's): the name from Node's own list that the zone resolves to, never the text supplied, checked again against a grammar with no quote ([Security](#security)). InfluxDB's zone data (chrono-tz) holds each zone's rules through 2099 and reads a zone that changes its clocks as on standard time from 2100 on, where Node's reads its rules on (every one of Node's 418 zones agrees with Node from 1678 through 2099 but `America/Tijuana`'s history in 1965, a difference of zone data versions), so from 2100-01-01 a time is read on no zone's clock but UTC's: there its reading is missing, and so is its bucket and a move of it, as on MariaDB past its range (`TimeDialect.zoneRange`, `exact`, since every server has the same data); a filter on a bucket or a day that reaches past it keeps the range as bounds on `time`, and one wholly past it is false. InfluxDB refuses a statement whose conditions on `time` leave no time (from one day to an earlier one) rather than answer it with no rows, and Novi says so in the person's words. A wall-clock reading is read as an instant with conversions from UTC only (the offset a day before and a day after), since DataFusion's conversion from a zone fails on a reading a clock change skips or shows twice; an interval is read from text, since DataFusion multiplies none by a number. Whole-number arithmetic, rounding, and bins are computed as `DECIMAL(38, 0)` and sums of exact numbers as `DECIMAL(76, s)`, since DataFusion's whole numbers and sums wrap without an error. DataFusion compares, groups, and sorts doubles by IEEE 754's total order (`-0` below `0`, not a number equal to itself and above infinity): a double is made finite with zero's sign dropped where it is used (`finite`), a stored double is compared with a constant by its value and never compared as a key or with a list as stored, and a double beside a decimal in a comparison, `COALESCE`, or `CASE` is compared as a double (DataFusion makes both decimals there, and fails on a large double). Case is mapped one character to one around `UPPER` and `LOWER`, which apply Unicode's full mappings: `İ` and `Σ` are replaced by code point before `LOWER`, and the letters whose full uppercase is several are set aside before `UPPER` with `TRANSLATE`, which replaces grapheme clusters, so each is first fenced off as a cluster of its own, and the noncharacter its stand-ins begin with is escaped where the text holds it, so no stored text stands for anything. Matching that ignores case is one `regexp_like` of the needle's text, escaped in the statement and bound: Rust's `regex` matches without case by simple case folding one character at a time, as the shared tables do for every character with a case but the 56 whose case arrived in Unicode 17. Matching with case is `strpos`, `starts_with`, and `ends_with`, which take no pattern. A double is rounded through its shortest text, taken apart where DataFusion writes it with an exponent. Medians and percentiles are `median` and `percentile_cont` of doubles; an approximate distinct count is `approx_distinct`. Variance and standard deviation are not offered: DataFusion's `var_samp` loses digits far from zero (1e14 + 1, 2, and 4 give 2.3398 for 2.3333). `ORDER BY` keys that are not outputs are computed in a select of their own (`orderByInputs`), since DataFusion finds an output's name ambiguous beside an input column of that name. A statement is parsed at most 50 levels deep, so the time writers name a time once where they can and nest as little as they can. The query API plans reads only. InfluxDB has no time limit for a statement and cannot confirm a stop, so a stopped statement's place is held until the run's own time limit has passed (`capabilities.cancellation` is `disconnect`). Hand-written questions may also be InfluxQL (`influxql`, sent to `/api/v3/query_influxql`): `SELECT` and `SHOW` only, values as `$n` parameters (text, numbers, true or false, and times as ISO text; whole numbers from -2^63 to 2^64 - 1, the range its endpoint takes, those past 2^53 sent as JSON numbers, which InfluxDB reads as 64-bit integers, signed or not), and its columns' types from the plan's schema (`EXPLAIN VERBOSE`), since InfluxQL has no `DESCRIBE`; a column name that makes that list readable two ways is refused. A `SHOW` statement's columns are its answer's, which the driver holds for each class InfluxDB 3 answers (`SHOW MEASUREMENTS`, `FIELD KEYS`, `TAG KEYS`, `TAG VALUES`, and `RETENTION POLICIES`, whose plan names columns its answer does not have); `SHOW DATABASES` is refused, since it lists the server's other databases, and every other `SHOW` of InfluxQL's reference is refused before it is sent, naming the five. Regular expressions (`/…/`) are text no tag is found in. |
 | Trino | Trino 418 or later (the first with `EXECUTE IMMEDIATE`), over its HTTP client protocol; `test()` checks the version (`/v1/info`), that the account may set the limits every statement carries, and that the catalog answers. One family module writes this dialect and the SQL of services built on Trino (`dialects/trino-family.ts`); each product's own file says what differs. A statement's `?`s are bound in order, each inside a cast to its type; Trino has no typed parameters, so the driver gives the values as constants beside the statement (`EXECUTE IMMEDIATE … USING`), written by one function (`trino-family/constants.ts`): text between single quotes with each quote doubled, the one escape such a string has, whole numbers as digits, doubles with an exponent. Sessions run in UTC (`X-Trino-Time-Zone`), which the driver sends itself. Times are held to the picosecond and a cast to fewer digits rounds, so a time is cut with `DATE_TRUNC('millisecond', …)` before every conversion. A wall-clock reading is read as an instant with conversions from UTC only (the offset a day before and a day after, checked), since Trino does not document what `with_timezone` gives for a reading a clock change skips or shows twice; an instant is sent as its reading on UTC. Whole-number arithmetic is computed in `bigint`, where Trino would compute two `tinyint`s in a `tinyint` and fail; a `real` is read as the double that is exactly its value; a stored double that is not finite is missing. `TRIM` takes away every kind of white space in Trino, so Novi's is a regular expression of spaces, whose ends are written `\A` and `\z`, since `$` also matches before a final line's end. A double as text is written plainly between 0.0001 and 10^15, where Trino writes an exponent (`1.5E0`). Text is compared by code point, an interval's as it is cast to `varchar`. A count since 1970 is added as hours and the milliseconds left, since `date_add` takes no more than 32 bits of a count before version 480. A statement longer than 1,000,000 characters as it is sent, with its values, is refused before it is sent. Median and percentiles are not offered: Trino only approximates them. Nor are variance and standard deviation: Trino's `var_samp` loses digits far from zero (1e14 + 1, 2, and 4 give 2.3398 for 2.3333). `OFFSET` comes before `LIMIT` (`Dialect.offsetFirst`), and a column Trino names itself (`_col0`) is read by its place (`NativeColumns.unnamed`). The dialect is tested on DuckDB with stand-ins for Trino's functions (`packages/sql/test/engines/trino-stand-ins.ts`) and has not run on a Trino server. |
@@ -1837,12 +1845,14 @@ and leave letters given a case after Unicode 9.0 (MySQL) and 5.2
 with `lowerUTF8` and with a table of Unicode's simple uppercase mappings
 that the dialect writes into the statement, built from the Unicode tables
 of the Node that runs Novi. Redshift maps case, and folds it, with
-such tables for both directions.
+such tables for both directions, and so does Snowflake.
 
 ## Time
 
 - Every run has one **report time zone**: the query's, else the data
-  source's, else the instance's (UTC by default), and one **week start**.
+  source's, else the instance's (UTC by default), and one **week start**:
+  the query's, else the instance's (Monday by default). A result says both
+  (`ResultSet.timeZone`, `weekStart`).
 - Truncation ("by month") and relative periods ("previous 30 days") are
   computed on that zone's calendar. The server turns relative periods into
   half-open ranges of instants before compiling, truncating "now" to the
@@ -1902,9 +1912,14 @@ and the blank is in one group with the rows that hold nothing.
 | `is-null`, `not-null`, `coalesce`, a missing value in a list, `count`, `count-distinct`, `approx-distinct` | The value is read as missing where the test fails |
 | A choice between values (`case`) | Each result is read as missing where its own test fails, so what is chosen needs none |
 | A group by the column | Grouped as stored, which an index or a sort key serves, then each group tested once and the blank ones merged; for each row where an aggregate beside it does not merge (an average, a distinct count) |
-| The first groups by the column, alone or beside others, sorted by the groupings in any order, with a limit | Grouped as stored, sorted and limited to one group more, which an index serves without reading on, then each group tested once. The rows are read again only where a blank time was reached too soon |
+| The first groups by the column, alone or beside others, sorted by the groupings in any order, with a limit | Grouped as stored, sorted and limited, which an index serves without reading on, then each group tested once. The rows are read again only where a blank time is among the groups asked for |
 | A group by a bucket of it | For each row |
 | The same column in a step a filter on it already narrows | Not again |
+
+Snowflake recommends years up to 9999 and does not say how far past them
+a column reaches, nor that it takes a bound there. So its dialect tests
+counts and text, and takes every stored date and timestamp for one that
+shows.
 
 Only PostgreSQL reads the first groups that way (`Dialect.keyAbsent`,
 `QueryCompiler.firstGroups`), whose B-tree gives a time in order. Missing
@@ -1912,7 +1927,8 @@ values sort last, so a blank time only ever moves a group later: groups
 reached with no blank time among them are the first ones, each whole. So
 are all of them where the limit is not reached, those that are one once
 read merged, and as many as asked for that read in the one time that
-sorts first, where `-infinity` comes before them.
+sorts first, where `-infinity` comes before them: one group more is
+taken there.
 
 Elsewhere what was reached is left and the rows are read again, in two
 parts: the first groups of those whose every such time reads, which an
@@ -1925,7 +1941,8 @@ where no index leads with the column.
 | A table, its joins, or a saved question of them | Both readings, as above |
 | A SQL question | The first reading, its text written `NOT MATERIALIZED`, since PostgreSQL else keeps the rows of what is read twice. Where a blank time was reached too soon, every row is read: the text may take other rows each time (`LIMIT` without `ORDER BY`), and an answer is of one reading |
 | A step or question a limit has narrowed | Nothing: its rows are grouped once |
-| A step that groups with no limit of its own, which later steps filter, or group again by its groupings | A reading of the whole question with its times grouped as stored, as below |
+| A step that groups with no limit of its own, which later steps filter, or group again by its groupings, taking its times as they are | A reading of the whole question with its times grouped as stored, as below |
+| The same where a later step computes with a time, or computes anything beside or after a filter | Nothing: every row is read |
 | The same where a later step joins, or an aggregate has a part in the order or in a later grouping | Nothing: every row is read, since a blank group is whole only then |
 
 A question whose summary has no limit and whose last step has one is
@@ -1937,6 +1954,15 @@ they are the answer, and the second reading does not run; else the second
 is the answer, which may read every row. Where no index serves the first
 reading, it reads every row too, so a blank time among the first rows costs
 two readings of the table.
+
+A later step may use such a time only as a grouping, a sort key, a column
+it passes on, or what a filter compares with constants (`takesAsIs`). What
+is computed from a blank time is not what is computed from a missing one:
+`coalesce` puts it elsewhere in the order, and an infinite time has no year,
+which is an error in PostgreSQL. A row that only its mark took through a
+filter can fail any other computation too (a product past the widest whole
+number), so beside or after a filter a step computes nothing but counts,
+least and greatest values.
 
 A later join on something grouped reads the column it came from, such as
 the UUID behind its text. That column goes through both groupings beside
@@ -1984,13 +2010,13 @@ to comparisons of the column as it is stored with bound constants, with no
 function or cast around the column, for every way of storing time whose
 stored order is time order:
 
-| Storage | PostgreSQL | DuckDB | MySQL, MariaDB | SQLite | ClickHouse | Redshift | Databricks | Trino, Amazon Athena |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| instant | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column | range on the column |
-| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column | range on the column |
-| date | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
-| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
-| ISO text | converted | converted | converted | converted | converted | converted | converted | converted |
+| Storage | PostgreSQL | DuckDB | MySQL, MariaDB | SQLite | ClickHouse | Redshift | Databricks | Trino, Amazon Athena | Snowflake |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| instant | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column | range on the column | range on the column |
+| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column | range on the column | range on the column |
+| date | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| ISO text | converted | converted | converted | converted | converted | converted | converted | converted | converted |
 
 "Converted" storage kinds are text that may not sort as its time does
 (offsets and forms may be mixed), so no range on the raw text is correct:
@@ -2107,7 +2133,8 @@ written in, registered with the server as one entry
   warning that a join repeats rows relies on it). A key a table declares
   without the engine enforcing it is `declaredPrimaryKey`, shown as
   declared only (Redshift's and Databricks' primary keys, and their foreign
-  keys, which are reported as not enforced). A sort key that is not unique (ClickHouse's
+  keys, which are reported as not enforced; Snowflake's, except in
+  hybrid tables, which enforce theirs). A sort key that is not unique (ClickHouse's
   primary key, Redshift's sort key) is a sort key, not a primary key. Sync stores each table's partition and
   sort columns.
 - A driver names each table's **main time column** (`mainTime`): the date
@@ -2124,6 +2151,7 @@ written in, registered with the server as one entry
   | `postgres` | The partition key's first time, of a partitioned table; no key written as an expression. |
   | `mysql`, `mariadb` | The first time among the columns the partition expression names (``to_days(`at`)``: `at`), and not a column named like a word of the expression (`year`). |
   | `databricks` | The partition key's first time. |
+  | `snowflake` | The clustering key's first time, as far as the key names columns: from its first expression on, nothing is taken for a key. |
   | `trino`, `athena` | The first time a Hive table is partitioned by; none of an Iceberg or Delta table, whose partitions their catalogs do not tell so. |
   | `sqlite`, `duckdb`, synced sources | None: they keep a table by no time. |
 
@@ -2169,7 +2197,13 @@ written in, registered with the server as one entry
   under the same keys inside of a list is not taken for them. Databricks' documents come
   one part of a result after another. A page of Trino's or Athena's that describes the
   result's columns otherwise than the first did, in any part, is refused, and so are rows
-  of Trino's that come before their page has described them. SQLite and DuckDB read in their
+  of Trino's that come before their page has described them. Snowflake's driver keeps to one
+  JSON answer in a reader of its own, each held to the statement it names,
+  its code, and the rows it announced (`drivers/snowflake/result.ts`).
+  Snowflake writes those after the rows, so its driver holds a partition's
+  rows, counted in the room, until the partition was read to its end,
+  whatever cut them short, and only then gives on the first
+  (`drivers/snowflake/rows.ts`). SQLite and DuckDB read in their
   [engine hosts](#engine-hosts), outside the server's memory: with each
   batch it asks for, the server says what room the run has left, the host
   hands over the rows that fit and keeps the rest, and the server counts
@@ -2212,6 +2246,13 @@ written in, registered with the server as one entry
   query history, where the credentials may read it. Every request that starts, stops, or
   refuses is bounded to the last byte of its answer, and closed as the
   bound of the stop passes.
+  Snowflake is asked to cancel
+  the statement by its handle, and, where it does not say that it did, how
+  the statement stands: it refuses to cancel one that has ended. Only an
+  answer of its API, whole, that names this statement as cancelled, failed,
+  or done confirms the stop; "not found", "still running", or an answer of
+  a proxy's does not. That a request may be sent again is another question:
+  a statement not yet accepted is, and never once it was stopped.
   A stop not confirmed within 5 seconds (10 for Trino and Athena), or whose connection was cut,
   keeps the places until the engine's own time limit for the statement
   has passed; where the engine has none (InfluxDB, Athena), or takes none with a
@@ -2257,7 +2298,8 @@ says how to add one.
 | | InfluxDB 1 and 2 with InfluxQL; InfluxDB Cloud (Arrow Flight) | Planned |
 | `trino` | Trino 418 and later, one catalog a data source, over its HTTP client protocol | Written, not yet run against a Trino server |
 | `athena` | Amazon Athena with engine version 3, one data catalog a data source (AWS Glue's, with its Iceberg tables, a bucket of S3 Tables, or one registered in Athena), over its API with an access key | Written, not yet run against Athena |
-| `bigquery`, `snowflake`, `mssql` | | [Roadmap](roadmap.md) |
+| `snowflake` | Snowflake, over its SQL API with key-pair sign-in | Written, not yet run against the service |
+| `bigquery`, `mssql` | | [Roadmap](roadmap.md) |
 
 #### Engine hosts
 
@@ -2424,7 +2466,11 @@ account may do; InfluxDB's query API, which plans reads only); and only one stat
 engine's prepared statement protocol or its single-statement requests. A
 driver's `capabilities` say which of these it enforces. The admin
 screen warns where only the credentials keep a run from writing; showing
-the rest there is planned.
+the rest there is planned. Snowflake's SQL API has no read-only mode:
+the role it signs in with is the only lock behind the check of each
+statement, and it does not cover what the user's earlier statements gave,
+so data sources that may read different things sign in as different users
+([Snowflake](running.md#snowflake)).
 
 **Files.** SQLite and DuckDB sources may only open files in the `files`
 folder of the data directory and under directories the operator lists
@@ -3505,7 +3551,7 @@ each person's runs are.
   protocol lets a driver see a row's size before taking it in, and leave
   it at the engine meanwhile (PostgreSQL's and Redshift's through their
   gate, MySQL's and MariaDB's through theirs, SQLite's and DuckDB's in
-  their engine hosts, ClickHouse's, InfluxDB's, Databricks', Trino's, and Athena's HTTP streams), the
+  their engine hosts, ClickHouse's, InfluxDB's, Databricks', Snowflake's, Trino's, and Athena's HTTP streams), the
   driver asks for its room and waits,
   its statement's rows unread at the engine (backpressure), then takes
   that row in: room is granted as far as the result's limit, and what a
@@ -4249,7 +4295,7 @@ match ignoring case) where either declares `case`:
 | Databricks | `text-order`, `text-equality` | A hand-written question's column may have a collation its result does not name |
 | MySQL, MariaDB | `case` | Unicode 9.0 and 5.2 case tables |
 | InfluxDB | `case` | The 56 letters whose case arrived in Unicode 17 |
-| SQLite, DuckDB, ClickHouse, Trino, Amazon Athena | None | |
+| SQLite, DuckDB, ClickHouse, Snowflake, Trino, Amazon Athena | None | |
 
 So a filter of equal text, the most common, moves on every engine but
 Redshift and Databricks. The tests of `plan.test.ts` hold every join kind with a filter
@@ -4940,11 +4986,13 @@ digits, the reading ends once and the next has them from the start.
 
 The page keeps the pivot's sort with its axes and measures as it keeps
 a table's view. A heading sorts the groups in the database. A row label
-or a cell in a total column stands for the key down. A shared cell stands
-for both keys. A cell of one record stands for its measure with its
-groupings in a summary. An absent cell or totals row offers no drill.
-What a cell shows is read from its column (`column.pivot`: the key across
-and the measure), never from the column's id.
+stands for the key down. A cell in a total column is a number of every
+record of that key, and a shared cell of every record of both keys: a
+click opens the rows the number counts (Clicks, under [Visualizations](#visualizations)). A cell of one
+record stands for its measure with its groupings in a summary. An absent
+cell or totals row offers no drill. What a cell shows is read from its
+column (`column.pivot`: the key across and the measure), never from the
+column's id.
 The grid can copy a loaded cell. Novi offers no separate pivot export.
 Downloading still gives the question's rows in the question's order.
 
@@ -5002,7 +5050,7 @@ always one that was asked for (`readingOrder`):
   dialect writes no comparison by bytes, so there a table without a key
   and with text does not read on. So a join and a question in SQL read on
   everywhere else.
-- Where a place stops at the first time (Redshift, Databricks, and InfluxDB, below),
+- Where a place stops at the first time (Redshift, Databricks, Snowflake, and InfluxDB, below),
   it counts the rows that share the keys before it, so text among them is
   followed by its bytes too, and on Redshift such an order is refused.
 - Doubles a person cannot tell apart are equal to the database too: zero
@@ -5095,7 +5143,7 @@ to 2.1 s after a place). So:
   time many rows share (a load that stamped every row with one `now()`, a
   time column holding days) to the keys after it, and counts only rows
   alike in every key: rows of an answer with no key that are equal in
-  every column. Redshift's, Databricks', and InfluxDB's files give no time
+  every column. Redshift's, Databricks', Snowflake's, and InfluxDB's files give no time
   back so (the first two are not run against a server here, the third's is
   not written):
   there a place stops at the first time and counts the rows that share it.
@@ -5387,12 +5435,13 @@ drawn from the answer: the query library's drills of its value (in a
 summary, with its row's groupings), from the row as its window gave it (a
 number carried as digits as its digits), and only where the question
 offers a drill for it (`canDrill`). A group's row offers the drill its
-groupings' values give. A click is read while it is heard
+groupings' values give, and one of its totals the rows that total counts.
+A click is read while it is heard
 (`remoteCellClick` of `packages/viz`), so a window or an answer that
 arrives before its menu opens changes nothing of what the menu is about.
 `apps/server/test/window-clicks.test.ts` follows clicks on a row read far
-on, on a summary's row, and on a group's row through the drill and the
-server to the rows they select.
+on, on a summary's row, and on a group's row and its totals through the
+drill and the server to the rows they select.
 
 **Load**
 
@@ -5746,7 +5795,7 @@ says how.
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
 | `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
-| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal). |
+| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal) and the amounts Herceg's own sentences are only near (`said`). |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
@@ -5869,6 +5918,12 @@ says how.
   side by side, along names, times, and numbers alike. Bars and areas start at zero,
   which a logarithmic axis does not have: an axis with either on it stays
   linear, and the settings say so.
+- **Horizontal bars** of 13 pixels or more are each named beside the plot.
+  A name longer than three tenths of the drawing's width is shortened.
+  Closer than 21 pixels, Herceg names every bar only on an axis that does
+  not shorten: where most names are too long, every other bar is named,
+  shortened, and where fewer are, every bar is, those few past the
+  drawing's edge (`namedByField` in `charts/room.ts`).
 - **Measures of sizes far apart can have separate axes.** A combo or line
   chart ranks unsplit measures by their largest absolute value. A jump of
   tenfold or more between neighbours starts a group. With two groups the
@@ -5987,8 +6042,7 @@ says how.
   tick. Every tick stands at a bucket's start, going no finer than the
   unit (`ticks: { finest }`, a person's format too), weeks too: the
   chart's weeks start on the weekday its first bucket starts on, in
-  the result's zone (Herceg's `weekStart`, `weekStartOf`), since the
-  result does not say the day the data source or the run sets.
+  the result's zone (Herceg's `weekStart`, `weekStartOf`).
   `test/time-axis.test.ts` holds weeks from three days, at two widths,
   across a clock change, and quarters.
 - **A value written on a mark reads as its tooltip writes it.** Values
@@ -6064,17 +6118,33 @@ says how.
   visualization. For a bounded
   table or pivot, each group, cell and total of a measure carried as
   digits has its own sum and display mapping (`grid-sums.ts`).
+  A sum of doubles is held the same way where it needs it: one whose
+  nearest double reads as another number (2^53 − 1 and 2, or 0.1 and 0.2
+  in a format of many decimals) is written from its digits
+  (`charts/amounts.ts`, `grid-sums.ts`).
+  Two numbers on one axis, a before and an after, are placed together, so
+  equal ones stand at one place and a larger one further on. An arrow
+  whose number changed is drawn past its end where its head would not be
+  seen (`seenEnds`), so every change shows its direction at any size; its
+  tooltip reads the numbers, and only one that stayed is a dot.
   A waterfall carries exact balances. Category order, stacked extents and
   the choice of slices to gather use the amounts. A normalized stack
   shows the raw value and flags its native share as approximate when
   the value travels as digits. A slice, single-level
   tree, stage, spoke or heatmap cell can carry its exact sum as a field
-  of one row, with the positions of the rows it stands for. A layout's
-  native labels and description read doubles, as do tooltips for trees
-  of several levels and flows, whose nodes can span several rows.
-  A notice names the approximation and gives up to six amounts from
-  the original values. A default native amount bears “≈” where the
-  layout rounds. The reading tests reckon sums from the input rows in
+  of one row, with the positions of the rows it stands for.
+  Every amount a chart says is written by one function (`amountWriter`):
+  titles, labels, the description, the keyboard's words, notices and
+  pictures say one sum one way. Where Herceg writes an amount itself it
+  has only the double: a layout's native labels and description, tooltips
+  for trees of several levels and flows, whose nodes can span several
+  rows, a histogram's bins, a waterfall's opening and closing and the ends
+  of arrows in its description, and the place the keyboard says an arrow
+  starts at. There the amount bears “≈” in the default format, and the
+  original values stand beside it, up to six, those that read otherwise
+  first, the whole among them where the chart says one: in a notice, or in
+  the description alone (`ChartDrawing.said`) where nothing drawn is
+  approximate. The reading tests reckon sums from the input rows in
   whole units of their finest decimal place (`test/numbers.ts`).
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
@@ -6082,8 +6152,12 @@ says how.
   them into actions. A mark's click names every grouping that makes its
   row its own, including groupings absent from the drawing. A filtered
   table remembers each row's original position. An item combining rows
-  names their shared groupings, so a spoke that keeps one month selects
-  that month and a spoke summing months selects the group. The server's
+  names their shared groupings and, with its number, the groups that
+  number counts (`of`), up to 2,000 of them, and whether they are every
+  one the result holds of those shared (`whole`): a day of hours a limit
+  chose is of those hours, an arrow between two years of those two. A
+  number whose rows a drawing does not say names no group, and opens
+  nothing. The server's
   suite follows each item through `clickedValues`, the
   library's drills, the compiler, and SQLite, to the rows it selects, and
   holds them to the rows the item stands for (`chart-clicks.test.ts`),
@@ -6124,14 +6198,19 @@ worse than no chart.
 
 | Case | Rule |
 | --- | --- |
-| A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value (and on a tie with a named group when it does). A real "(empty)" stays a group of its own, and so does any text, whatever it holds: a chart's table holds a text as its key (`chartKey`), which no key of Novi's own (the empty group's, a pie's "Other", a flow's empty end) can be, and writes and clicks it as the text. No value, the empty group's key's own characters, a text beginning with them, "(empty)", and "null" are five groups of one chart, each drawn, named, colored, and clicked as itself. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. |
+| A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value (and on a tie with a named group when it does). A real "(empty)" stays a group of its own, and so does any text, whatever it holds: a chart's table holds a text as its key (`chartKey`), which no key of Novi's own (the empty group's, a pie's "Other", a flow's empty end) can be, and writes and clicks it as the text. No value, the empty group's key's own characters, a text beginning with them, "(empty)", and "null" are five groups of one chart, each drawn, named, colored, and clicked as itself. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. A network alone draws no empty group: a link to nothing is no link, and one "(empty)" node would tie together things that have nothing in common. |
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
-| A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
-| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
+| A number that cannot be drawn: infinite; too large for a double, or for an axis to reach; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
+| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell, a calendar's day, a map's country); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values". A local pivot also counts them ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
+| A row of one of the two values an arrow goes between, with no row of the other for its name | Not drawn, and counted ("2 rows have no other Year to compare with and are not shown"). |
+| A country the map does not know | Not drawn, and counted ("2 rows have a Country that is not on the map and are not shown"). |
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
+| A row from a start to an end with no end | Drawn as still open: on to the axis' end, with an arrowhead, and counted ("3 rows have no Closed at and are drawn as still open"). |
+| A row that ends before it starts | Not drawn, and counted ("1 row ends before it starts and is not shown"). |
+| Rows a drawing has no room for at its size (a calendar's earliest weeks or months, a timeline's lines past those that fit, the names of a before and after past those that can be written, the dots of small countries crowded out by others) | Not drawn, and counted ("26 earlier days are not shown, for want of room", "34 rows are not shown, for want of room"). Another size of the same drawing counts its own: a picture, an expanded card. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -6141,14 +6220,18 @@ How each visualization draws a missing measure:
 | Line, area, combo's lines | A gap; along time, "Missing periods" says what periods with no row are |
 | Bar, row, combo's bars | No bar; its band stays |
 | Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so. Bars and areas stack signed, values above zero up from it and below zero down |
-| Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
+| Pie, funnel, treemap, sunburst, tree | No part, left out of the total (a donut's middle), counted; negative amounts too |
 | Sankey | No flow, counted |
+| Network | No link, counted. A row that names one thing and nothing at the other end draws the thing alone, and is said |
 | Scatter, map | No point (a missing size too), counted |
-| Heatmap | An empty cell |
+| Heatmap, calendar | An empty cell |
+| Map of countries | The country in the color of those with no row; its tooltip says "–" |
 | Radar | No vertex: the outline breaks |
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
-| Box plot | Not in its box's spread, counted |
+| Box plot, violin | Not in its group's spread, counted |
+| Density | A row with neither number, or without the measure cells add up, is in no cell, counted; an amount below zero too |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
+| Timeline | It draws no measure; a row with no start is counted, one with no end is still open |
 | Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing balance needs no amount: it draws the total so far |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
@@ -6188,10 +6271,10 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | --- | --- |
 | Tables | Table (Herceg grid), pivot table (one grouping down by one across, with totals when every measure adds up) |
 | Numbers | Number, trend, gauge, progress |
-| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall |
+| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall, calendar, timeline, before and after |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
-| Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
-| Flow and other | Sankey, radar, candlestick, map of points |
+| Distribution and relation | Scatter and bubble, histogram, box plot, heatmap, violin, density |
+| Flow and other | Sankey, network, tree, radar, candlestick, map of points, map of countries |
 
 **A waterfall** carries a running total along the steps of one grouping
 in the result's order (a time or a number named as its column writes
@@ -6211,12 +6294,197 @@ them: its amount and the total
 after it ("+480 · total 480"), a balance or a total the total alone. A
 click on a step stands for its row.
 
-**A heatmap's colors** run evenly from its lowest value to its highest,
-or, where a person chooses "Color scale: Logarithmic", by the values'
-logarithms (Herceg's `colorType: "log"`), for counts or amounts spanning
-several orders. It is never chosen automatically, and it is refused and
-said where any value is zero or below. A map of points is colored by a
-grouping only, so it has no ramp to make logarithmic.
+**A calendar** draws a number for each day as a cell of its color
+(Herceg's calendar heatmap):
+
+| Part | Is |
+| --- | --- |
+| The day | A date, a time grouped by the day, the hour, or the minute, or a single time: each row stands on its day in the result's zone, and the tooltip names the day. A month or a week is no day and is not offered. Rows of one day are summed where the measure adds up; otherwise the last is shown and the others counted. |
+| Layout | A column for each week, its days downwards, with a line between months; or a row for each month with a column for each date. A year or less is laid out in weeks, more in months, unless a person chooses. |
+| Weeks | Start on the day the result says its run cut weeks from (`weekStart`): the query's own, else the installation's. A result kept from before runs said so has weeks from Monday. |
+| Room | A week's column is at least 3 pixels wide, a month's row 5 high, and at most 4,096 places are drawn. The weeks or months past that are the earliest ones, left out and counted as days. |
+| A click | Stands for the whole day, from midnight to midnight in the report's zone, whether the result holds dates, days, or hours, so it sets a dashboard's date range. |
+
+It is offered for a number and such a time, best for two weeks of days
+or more, and is never chosen of itself: a line draws the same days as a
+trend.
+
+**A timeline** draws a bar from a start to an end for each row, in the
+lane of its group: projects of a team, incidents of a service, shifts of
+a person. It draws the bars itself (Herceg's `custom`) and hands Herceg
+the times the result holds, so the text alternative says those, never how
+far a bar is drawn to be seen or to point on.
+
+| Part | Is |
+| --- | --- |
+| Starts, ends | Two times of the result. Unless chosen, the two whose names say so ("Opened at", "Closed at"), else the earlier and the later by their values. An end that is a date or a period holds until that is over: a bar that ends on the 9th covers the 9th. |
+| Lanes | A grouping other than a time, its groups in the result's order. A lane takes as many lines as its overlapping bars need (each bar on the first line free when it starts), with a line between lanes where one takes several. Its name is written beside it where it is clear of the last one written, shortened past three tenths of the drawing's width. |
+| Color by, names on bars | Further groupings, both optional. A name is written on a bar it fits, in the ink that reads on its color; the tooltip names every bar, with its times as the result holds them. |
+| Room | A line is at least 7 pixels high, a bar 3 wide, so a moment is seen. Every lane has one line before any has a second; the bars past the lines that fit are left out and counted. |
+| A click | Stands for its row, by its groupings and its times; for the first and last time of a group, by the group and its start. |
+
+It is offered where a result has two times and a grouping, best where
+their names say start and end, and is never chosen of itself: two times
+of a row need not be the ends of anything.
+
+**Before and after** draws an arrow from one number to another for each
+name (Herceg's `segment`): last year to this, plan to actual. Bars side by
+side show the two numbers; an arrow shows which way each went, and how
+far.
+
+| Part | Is |
+| --- | --- |
+| Names | A grouping, a line for each value, in the result's order or by the change, the largest rise or fall first. A name longer than three tenths of the drawing's width is shortened. |
+| Before, after: two numbers | In a result of one grouping. Unless chosen, the two whose names say so ("Last year", "This year"; "Plan", "Actual"), else the first two of one kind, else the first two: of those that some row holds both of, where any do. |
+| Before, after: one number | In a result of two groupings, one of just two values ("revenue by category and year"): the number at each. The earlier time or the lesser value is before, unless the values' words say otherwise; a person may swap them. With one value the chart says which is left, with more than two that it needs two. The axis' title and the swap a person sets belong to the columns compared and are stored with them, so a filter that takes a side away never turns them to another comparison. |
+| Left out | A row with no number, or with no value of the two, and a name's row with no other to compare with: each counted. |
+| Colors | A rise and a fall take the colors of a waterfall's, which a person may set. A number that stayed is a gray dot, and no other is: a change too small to see is drawn as long as its arrowhead. An arrow points the way its color says, so there is no legend. |
+| The change | Is worked out from the digits of both numbers, orders the names, and is written in the tooltip as the number after is, a rise with a plus sign. |
+| The axis | Runs over the numbers, its ends rounded to ticks. It need not start at zero: an arrow's length is a difference, not an amount. Its title names both ends, in the arrows' direction ("Revenue: 2025 to 2026"), on a phone too, in words an emailed picture's fonts can write. |
+| Room | A line is at least 13 pixels high, so every arrow is named. The names past those that fit are left out and counted, the last of the order chosen. |
+| A click | Stands for its name and the number after; of an arrow between two rows, for both, by their name. |
+
+It is offered where a result has a grouping with a row for each value and
+two numbers that some row holds both of (`ResultStats.together`), or a
+number and a second grouping of two values that some name has a number at
+both of (`ResultStats.pairs`); best where the numbers' names say before
+and after, or the two values are periods.
+It is never chosen of itself: two numbers of a row need not measure the
+same thing, and two values need not be a before and an after.
+
+**A violin** shows the shape of a number's values for each value of a
+grouping, from rows: wide where many rows lie, over a smooth estimate of
+their density (Herceg's, by R's `nrd0` rule). It ends at the group's
+least and greatest value, so it never shows amounts no row has. It is
+offered wherever a box plot is, ranked under it, and lower still where no
+grouping gives its values twenty rows each on average; it is never chosen
+of itself. Settings: the median and quartiles drawn inside, and whether
+each is as wide as the others or by its number of rows. The 20 groups
+with the most rows are drawn, at every size, in the result's order, and a
+notice counts the rows of the others. Its quartiles and median, and a box
+plot's, are worked out from the rows' digits, and written half way
+between two whole numbers as that ("4.5"). A click stands for the group.
+
+**A density** shows how many rows lie where two numbers meet, or what a
+measure of them adds up to, as cells colored by their amount.
+
+| It is given | It draws |
+| --- | --- |
+| Two numbers the question grouped into bins, and a measure that adds up | The question's own bins. Drawn automatically where they are the only groupings: the database has counted the rows, so this is the way to draw a table of any size. Bins that reach over more than 200 across or 120 up are too small to see: the table is drawn automatically, and a density chosen by hand gathers them several to a cell. |
+| Rows with two numbers | Cells cut here, 1, 2, or 5 times a power of ten wide, on multiples of their width: from 8 across to 40, by twice the cube root of the rows, or about as many as a person asks, and three fifths as many up. Whole numbers get no cell narrower than one. Offered above a scatter for more than 2,000 rows, where points hide one another, and never drawn automatically. |
+
+- An axis takes a number of each row or one in bins: never a key, which
+  names rows, nor a number a summary has for each of its groups.
+- Which cell a row is in, what a cell adds up to, and what a click on it
+  says are worked out from the numbers' digits; doubles place the cells
+  and nothing else. A number too large to place is left out and counted.
+- The cells are the same at every size drawn, so a card, a page, and a
+  picture agree, and a click's filter holds exactly the cell's rows: both
+  its ranges, the last closed where the greatest value lies on its end,
+  and the range of the measure where rows without an amount lie between
+  the same edges. A cell of a summary's rows says their groups, whether
+  other groupings lie in one bin or several bins in one cell, so it opens
+  what its number counts; of several bins with no measure, nothing.
+- "Hexagons" are drawn of rows alone (Herceg's `hexbin`), each handed its
+  exact amount. No condition on two numbers says which rows one holds, so
+  a click on one names nothing, and the panel says so.
+- Where the result was cut short, the panel says to count rows by bins of
+  both numbers in the question.
+- "Contours" are of the cells' amounts, each spread by a normal curve a
+  cell wide and folded back at the first and last cells, at round levels.
+  The cells stay under them in the faintest color, so a row too far from
+  the others for a contour is still seen, and it is the cells the pointer
+  reads and clicks. One bar keys the levels.
+- Colors run from nothing to the largest amount, or by logarithms from the
+  least, as a heatmap's do. The key stands above the cells, or beside them
+  in a low card; the smallest cards have none, and the tooltip says each
+  amount.
+
+**A network** draws the names of two groupings as things and each pair in
+a row as a link between them (Herceg's `graph`), as wide as a measure
+adds up to, or as the pair has rows. A name in both groupings is one
+thing.
+
+- With arrows, a link each way between two things is two, bowed apart.
+  Without, it is one, of the rows both ways.
+- A link from a thing to itself is not drawn, and is counted; the thing is
+  drawn. A row that names one thing alone draws it with no link.
+- The 100 widest links are drawn, or as many of the widest as join 80
+  things, at every size; things with no link take what room is left.
+  Notices count the rows of the others. For a larger network, filter the
+  question, or group its things into fewer.
+- A click on a link stands for its rows. A thing's size is what its links
+  drawn add up to, whichever end it is at, and a click on it opens those
+  rows and no others: it says their groups. Where links count rows, no
+  number of the result's says any, so a click names the end the thing is at
+  in all of them, or both ends where they are one link's; and where neither
+  is exactly them (links from it and to it, or one of its own that is not
+  drawn), nothing.
+- Herceg names at most fifty things, the largest where they are sized, and
+  fewer in larger networks (forty of eighty), and leaves out a name that
+  would cover a thing or another name. The tooltip names every one.
+- Things stand by their links, around a circle, or in layers from start to
+  end. It zooms where it is drawn at 360 by 220 pixels or more: a mouse
+  drags it, a finger drawn over it scrolls the page, and the buttons in its
+  corner move and zoom it.
+- It is offered under a Sankey, which reads better where nothing flows
+  back, and never drawn automatically.
+
+**A tree** draws two to four groupings of names as branches, outermost at
+the left: a point for each group of each level, as large as a measure of
+its rows adds up to or as it has rows, joined to the group around it, and
+one point of all ("Total") where the outermost level has several. Novi
+lays it out (`tree/branches.ts`), a row for each innermost group and
+every other amid its own, and draws it with Herceg's points, segments, and
+text, since Herceg's networks add up a group's links both ways and name
+fifty things at most.
+
+- Groups are in the result's order or the largest first, and take the
+  colors of the outermost grouping, as a treemap's do.
+- It draws the largest groups, of whichever level, that take 40 rows, at
+  every size: outermost ones first for half the rows, since one left out is
+  found in no other group. The groups around the others still add up all
+  their rows, and a notice says how many rows are drawn there alone.
+- Names stand beside their points in room kept at both sides, cut short
+  where it is too narrow, and left out where two would meet or under four
+  letters would be left; the tooltip writes each whole, with the names that
+  lead to it. In a small card the outermost groups' names come first, and
+  the point of all has none.
+- Its description, for someone who cannot see it, says the ten largest
+  outermost groups with their amounts, before Herceg's words on points and
+  segments.
+- A click on a group stands for the values that lead to it and for the
+  rows its amount adds up; on the point of all, for every one of those.
+- It is offered under a treemap for groupings one inside the other, and
+  never drawn automatically.
+
+**The colors of a heatmap, a calendar, and a map of countries** run
+evenly from the lowest value to the highest, or, where a person chooses
+"Color scale: Logarithmic", by the values' logarithms (Herceg's `colorType: "log"`),
+for counts or amounts spanning several orders. That is never chosen
+automatically, and it is refused and said where any value is zero or
+below. A map of points is colored by a grouping only, so it has no ramp
+to make logarithmic. On a card or a phone too narrow for the key in one
+line, its two ends are written under the ramp, and the measure's name
+over it where the drawing is high enough (`rampKey`). A card too narrow
+for both ends, or too low to leave 30 pixels under the key, has none, and
+says so ("Color shows Revenue. There is no room for its key.").
+
+**A map of countries** colors each country by a number (Herceg's
+`geoshape` over the outlines the map of points stands on):
+
+| Part | Is |
+| --- | --- |
+| Country | A grouping of texts, by default a column of countries: one whose semantic type is `country`, or, with none, whose name says so. Each text names a country by its ISO 3166-1 code of two or three letters or an English name, whatever its case, accents, or order of words ("KOR", "Korea, Rep.", "South Korea"): `maps/countries.ts`, one line a country, written for Novi from ISO 3166-1 and the names statistics offices use. A text that names several ("Korea") names none. Seven codes of places without residents, or nearly, are not known: AQ, BV, GS, HM, IO, PN, UM. |
+| Borders | Those in fact, as Natural Earth draws them at 1:110m (public domain): who holds a place, not who claims it. Northern Cyprus and Somaliland have outlines of their own there. |
+| Rows of one country | However each writes it, summed where the number adds up; otherwise the last is shown and the others counted. A click on a country its rows write two ways gives both, so it opens the rows of either. |
+| View | The continent or part of one the countries' main land lies in, on a conic equal-area projection; the world, on Equal Earth, where they lie farther apart. Areas are true in both. |
+| Small countries | One with no outline (Singapore, Malta), or whose outline would take less than 3 pixels at the drawing's size, is a dot where it stands, over its neighbors. A dot that would hide another, or an outline hardly larger than itself, stands beside it, a dot's width off at most; one with no such place is counted. |
+
+It is offered where a result has such a column and a number, and is never
+chosen of itself: bars compare the same numbers more exactly. It draws
+no parts of a country (states, provinces): their outlines are not in the
+package.
 
 **Street maps under points.** The page supplies its
 [configured service](#content-security-policy) through `VizContext`.
@@ -8912,8 +9180,9 @@ packages named in configuration is on the [roadmap](roadmap.md).
   from their own programs (PostgreSQL, ClickHouse, MariaDB, InfluxDB),
   Redshift on PGlite with
   stand-ins for the Redshift functions PostgreSQL lacks, or on a cluster
-  (`NOVI_TEST_REDSHIFT_URL`), and Trino on DuckDB with stand-ins for
-  Trino's, or on a server (`NOVI_TEST_TRINO_URL`). Athena's statements are
+  (`NOVI_TEST_REDSHIFT_URL`), and Trino and Snowflake on DuckDB with stand-ins for
+  their functions, or on a server (`NOVI_TEST_TRINO_URL`) and an account
+  (`NOVI_TEST_SNOWFLAKE_URL`). Athena's statements are
   held to be Trino's (`athena.test.ts`) and are not run again. Databricks'
   SQL runs only on a warehouse (`NOVI_TEST_DATABRICKS_URL`), and is
   asserted as text without one, its sums and products worked out besides
@@ -8981,6 +9250,9 @@ packages named in configuration is on the [roadmap](roadmap.md).
   ([Adding a data source engine](extending.md#the-suites-and-how-to-run-them));
   without one, its tests are skipped with a message saying so. Redshift's
   conformance suite needs a cluster ([Connecting Redshift](running.md#amazon-redshift)).
+  Snowflake's runs on a stand-in for its SQL API, which checks each
+  request and runs no SQL, and on an account where one is given
+  ([Connecting Snowflake](running.md#snowflake)).
   Trino's runs on a stand-in for its coordinator, written from the
   protocol's documentation, whose statements run on DuckDB; a server
   named by `NOVI_TEST_TRINO_URL` runs tests of their own

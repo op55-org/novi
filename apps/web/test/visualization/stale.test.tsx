@@ -157,6 +157,79 @@ describe("a title written for a column", () => {
     expect(after).toEqual({ yTitle: "Revenue", y: ["sum_total", "count", "avg_total"] });
   });
 
+  describe("of a comparison", () => {
+    useBoxes();
+    const sales = (years: readonly number[]) =>
+      fixtures.makeResult(
+        [
+          { name: "team", displayName: "Team", baseType: "string", kind: "breakout" },
+          { name: "year", displayName: "Year", baseType: "string", kind: "breakout" },
+          { name: "amount", displayName: "Amount", baseType: "integer", kind: "aggregation" },
+        ],
+        years.flatMap((year) => [
+          ["A", String(year), year === 2025 ? 10 : 20],
+          ["B", String(year), year === 2025 ? 30 : 5],
+        ]),
+      );
+    /** Settings after a person set one part after another in the panel. */
+    const set = async (...parts: [string, string | boolean][]) => {
+      const result = sales([2025, 2026]);
+      let stored: StoredSettings = {};
+      for (const [key, value] of parts) {
+        const after = { ...stored, [key]: value };
+        const resolved = await resolvedOf("change", result, stored);
+        stored = keepOwnedWithColumns(await panelOf("change"), stored, after, [key], resolved);
+      }
+      return stored;
+    };
+
+    it("keeps every column it goes between, and a swap the grouping it turns", async () => {
+      expect(await set(["swap", true])).toEqual({ swap: true, split: "year" });
+      expect(await set(["swap", true], ["xTitle", "Sales 2026 to 2025"])).toEqual({
+        swap: true,
+        split: "year",
+        value: "amount",
+        xTitle: "Sales 2026 to 2025",
+      });
+      const twoNumbers = fixtures.makeResult(
+        [
+          { name: "team", displayName: "Team", baseType: "string", kind: "breakout" },
+          { name: "before", displayName: "Before", baseType: "integer", kind: "aggregation" },
+          { name: "after", displayName: "After", baseType: "integer", kind: "aggregation" },
+        ],
+        [["A", 1, 2]],
+      );
+      const titled = keepOwnedWithColumns(
+        await panelOf("change"),
+        {},
+        { xTitle: "Then and now" },
+        ["xTitle"],
+        await resolvedOf("change", twoNumbers, {}),
+      );
+      expect(titled).toEqual({ xTitle: "Then and now", from: "before", to: "after" });
+    });
+
+    it("goes with either, and says what is missing where a side is gone", async () => {
+      const stored = await set(["swap", true], ["xTitle", "Sales 2026 to 2025"]);
+      const { container, unmount } = shown(sales([2025, 2026]), "change", stored);
+      await waitFor(() => expect(container.textContent).toContain("Sales 2026 to 2025"));
+      unmount();
+      // Filtered to one of its two years, it is no comparison of the teams.
+      const filtered = shown(sales([2026]), "change", stored);
+      await screen.findByText(/^Year is only “2026” in the results/);
+      expect(filtered.container.querySelector("[role=figure]")).toBeNull();
+      expect(filtered.container.textContent).not.toContain("Sales 2026 to 2025");
+      const moved = keepOwnedWithColumns(
+        await panelOf("change"),
+        stored,
+        { ...stored, split: "team" },
+        ["split"],
+        await resolvedOf("change", sales([2025, 2026]), stored),
+      );
+      expect(moved).toEqual({ split: "team", value: "amount" });
+    });
+  });
+
   it("keeps a number's column for its label", async () => {
     const result = fixtures.totalRevenue();
     const after = keepOwnedWithColumns(

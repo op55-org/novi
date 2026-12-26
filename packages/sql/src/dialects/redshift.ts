@@ -5,14 +5,13 @@ import {
   powerWriter,
   quantileOf,
   roundDigits,
-  roundLarge,
   STANDARD_FUNCTIONS,
   substringBounds,
   widenedArithmetic,
   without,
 } from "../compile/functions.ts";
 import type { Compiled, Dialect, FunctionWriter, StoredText, TextMatch } from "../dialect.ts";
-import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
+import { join, numberOutOfRange, raw, type Sql, sql, word } from "../sql.ts";
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
   calendarPresent,
@@ -37,6 +36,8 @@ import {
   sqlstateError,
 } from "./common.ts";
 import { averageBySum, groupArithmetic } from "./doubles.ts";
+import { fifteenDigitText, roundFifteenDigits } from "./shown-doubles.ts";
+import { readingToUtc, shownReading, zoneReading } from "./utc-conversions.ts";
 
 const INFINITY = raw("CAST('Infinity' AS DOUBLE PRECISION)");
 const NEGATIVE_INFINITY = raw("CAST('-Infinity' AS DOUBLE PRECISION)");
@@ -62,9 +63,9 @@ const NEGATIVE_INFINITY = raw("CAST('-Infinity' AS DOUBLE PRECISION)");
  *
  * Wall-clock times are read as instants with `CONVERT_TIMEZONE` from UTC
  * only, the direction that has one answer at a clock change (see
- * `fromLocal`). Functions that run only on the leader node (`SUBSTR`, `LOG`,
- * `NOW`, `GENERATE_SERIES`) fail on a statement that reads a table, and are
- * not used.
+ * `utc-conversions.ts`). Functions that run only on the leader node
+ * (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) fail on a statement that reads
+ * a table, and are not used.
  */
 
 /**
@@ -97,54 +98,6 @@ const SETTINGS = {
 function literal(text: string): Sql {
   if (text.includes("\\")) throw new Error("A Redshift constant must not hold a backslash.");
   return quoted(text);
-}
-
-const zone = (name: string): Sql => param(name, "zone");
-
-/** An instant (a `TIMESTAMP` UTC reading or a `TIMESTAMPTZ`) as the reading of `zone`'s clock. */
-const reading = (instant: Sql, at: Sql): Sql => sql`CONVERT_TIMEZONE('UTC', ${at}, ${instant})`;
-
-/**
- * A wall-clock time in `name` as an instant, by the rule of
- * `TimeDialect.fromLocal`. Redshift does not document what `AT TIME ZONE`
- * or `CONVERT_TIMEZONE` from a zone give for a reading a clock change skips
- * or shows twice, so the instant is found with conversions from UTC alone:
- * the reading read with the offset a day before (`first`) and a day after
- * (`second`). Away from a change they agree. When clocks go back, `first`
- * is the first of two instants while it still shows the reading; when they
- * go forward, a skipped reading shows on neither, and `first` is the
- * reading with the offset before the change.
- */
-function fromLocal(local: Sql, name: string): Sql {
-  if (name === "UTC") return local;
-  const { first, second } = readWithOffsets(local, name);
-  const at = zone(name);
-  return sql`(CASE WHEN ${reading(first, at)} <> ${local} AND ${reading(second, at)} = ${local} THEN ${second} ELSE ${first} END)`;
-}
-
-/** `local` read with the offset a day before (`first`) and a day after (`second`), as `fromLocal` says. */
-function readWithOffsets(local: Sql, name: string): { first: Sql; second: Sql } {
-  const at = zone(name);
-  const offset = (instant: Sql) => sql`DATEDIFF('second', ${instant}, ${reading(instant, at)})`;
-  const back = (seconds: Sql) => sql`DATEADD('second', CAST(- ${seconds} AS INTEGER), ${local})`;
-  return {
-    first: back(offset(sql`DATEADD('day', -1, ${local})`)),
-    second: back(offset(sql`DATEADD('day', 1, ${local})`)),
-  };
-}
-
-/**
- * `TimeDialect.shownLocal`, with conversions from UTC alone, as
- * `fromLocal`. A reading `second` shows is one the zone shows (its second
- * instant when it shows it twice). Any other is one it skips, or one in
- * the day before a change, where `second` has the offset after the change;
- * `first` has the offset before, so it shows the reading in the second
- * case and the reading past the change in the first.
- */
-function shownLocal(local: Sql, name: string): Sql {
-  const { first, second } = readWithOffsets(local, name);
-  const at = zone(name);
-  return sql`(CASE WHEN ${reading(second, at)} = ${local} THEN ${local} ELSE ${reading(first, at)} END)`;
 }
 
 const EPOCH = raw("TIMESTAMP '1970-01-01 00:00:00'");
@@ -208,8 +161,7 @@ function asText(value: Compiled): Sql {
   }
   if (value.type === "float") {
     // As Redshift shows a double, its 15 significant digits, not the 17 it is sent with.
-    const shown = sql`RTRIM(RTRIM(CAST(${fifteenDigits(value.sql)} AS VARCHAR(64)), '0'), '.')`;
-    return sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN ${shown} ELSE CAST(${value.sql} AS VARCHAR(65535)) END)`;
+    return fifteenDigitText(value.sql, "VARCHAR(65535)");
   }
   return sql`CAST(${value.sql} AS VARCHAR(65535))`;
 }
@@ -265,23 +217,6 @@ function percentile(fraction: number): FunctionWriter {
 const wide = (value: Compiled): Sql =>
   value.type === "integer" ? sql`CAST(${value.sql} AS BIGINT)` : value.sql;
 
-/**
- * A double from 0.0001 up to 10^15 as a decimal of its 15 significant
- * digits, as Redshift shows it: rounded to as many places as leave 15
- * digits, by its magnitude, whatever `extra_float_digits` says.
- */
-function fifteenDigits(value: Sql): Sql {
-  const exact = sql`CAST(${value} AS DECIMAL(38, 18))`;
-  const branches: Sql[] = [];
-  for (let power = 14; power >= -4; power--) {
-    const places = 14 - power;
-    branches.push(
-      sql`WHEN ABS(${value}) >= ${raw(`1e${power}`)} THEN ROUND(${exact}, ${raw(String(places))})`,
-    );
-  }
-  return sql`(CASE ${join(branches, " ")} END)`;
-}
-
 const functions: Record<string, FunctionWriter> = {
   // Redshift's VAR_SAMP and STDDEV_SAMP make no promise of a numerically
   // stable computation, and a stable one cannot be written in one aggregate
@@ -329,13 +264,7 @@ const functions: Record<string, FunctionWriter> = {
     const type = context.call.type;
     let rounded: Sql;
     if (value.type === "float") {
-      const written = fifteenDigits(value.sql);
-      const large = roundLarge(
-        value.sql,
-        roundDigits(context),
-        sql`ROUND(${value.sql}, ${digits})`,
-      );
-      rounded = sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN CAST(ROUND(${written}, ${digits}) AS DOUBLE PRECISION) WHEN ABS(${value.sql}) >= 1e19 THEN ${large} ELSE ROUND(${value.sql}, ${digits}) END)`;
+      rounded = roundFifteenDigits(value.sql, roundDigits(context));
     } else if (value.type === "integer") {
       rounded = sql`ROUND(CAST(${value.sql} AS DECIMAL(19, 0)), ${digits})`;
     } else {
@@ -505,7 +434,7 @@ export const redshift: Dialect = {
           }
           const written = sql`REGEXP_REPLACE(${column}, '(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$', '')`;
           const instant = sql`DATEADD('minute', CAST(- ${isoOffsetMinutes(column)} AS INTEGER), ${isoReading(written)})`;
-          const reading = fromLocal(isoReading(column), context.sourceZone);
+          const reading = readingToUtc(isoReading(column), context.sourceZone);
           return {
             sql: sql`(CASE WHEN ${zoned} THEN ${instant} WHEN ${local} THEN ${reading} END)`,
             time: "instant",
@@ -535,9 +464,9 @@ export const redshift: Dialect = {
     instantAs: (type) =>
       /^timestamp(?:\(\d+\))?(?: without time zone)?$/i.test(type) ? "local" : "instant",
     toLocal: (instant, name) =>
-      name === "UTC" ? sql`CAST(${instant} AS TIMESTAMP)` : reading(instant, zone(name)),
-    fromLocal,
-    shownLocal,
+      name === "UTC" ? sql`CAST(${instant} AS TIMESTAMP)` : zoneReading(instant, name),
+    fromLocal: readingToUtc,
+    shownLocal: shownReading,
     dateToLocal: (date) => sql`CAST(${date} AS TIMESTAMP)`,
     localToDate: (local) => sql`CAST(${local} AS DATE)`,
     truncate(local, unit, weekStart) {

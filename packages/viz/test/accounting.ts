@@ -4,6 +4,7 @@ import { columnNamed, type Drawing, type HercegTable } from "../src/index.ts";
 import { DRAWN_OTHERWISE } from "../src/issues.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { addsUp } from "./adds.ts";
+import { dayOf } from "./days.ts";
 import { handed } from "./handed.ts";
 
 /**
@@ -47,14 +48,47 @@ export const fieldOf = (spec: Spec, key: string): string | undefined => {
   return undefined;
 };
 
-/** The fields a spec's channel reads: one, or a list. */
+/**
+ * The fields a spec's channel is of: those it is drawn at, but for a
+ * segment along x the two ends its tooltip names first, which an arrow too
+ * short to be seen is drawn past (`segmentFaults` holds how far).
+ */
 export const fieldsOf = (spec: Spec, key: string): string[] => {
+  const drawn = placesOf(spec, key);
+  if (spec.type !== "segment" || key !== "x" || drawn.length !== 2) return drawn;
+  const tooltip = spec.tooltip as { fields?: readonly unknown[] } | undefined;
+  const said = (tooltip?.fields ?? []).slice(0, 2);
+  return said.length === 2 && said.every((field) => typeof field === "string") ? said : drawn;
+};
+
+/** The fields a spec's channel is drawn at: one, or a list. */
+export const placesOf = (spec: Spec, key: string): string[] => {
   const value = spec[key];
   if (Array.isArray(value))
     return value.filter((entry): entry is string => typeof entry === "string");
   const one = fieldOf(spec, key);
   return one === undefined ? [] : [one];
 };
+
+/** The field hexagons add up of their rows (`aggregate`), where they do not count them. */
+export const aggregatedField = (spec: Spec): string | undefined => {
+  const { aggregate } = spec;
+  return aggregate !== null && typeof aggregate === "object"
+    ? fieldOf(aggregate as Spec, "field")
+    : undefined;
+};
+
+/**
+ * Whether a mark is one of level spans: each row goes from one field along
+ * x to another, on a line of y. Herceg's segments are one kind; the other a
+ * chart draws itself (Herceg's `custom`), where a bar is drawn longer than
+ * it is, to be seen, and its fields are still the times its rows hold.
+ */
+export const isSpans = (spec: Spec): boolean => spec.type === "segment" || isOwnSpans(spec);
+
+/** Whether a mark's level spans are drawn by its chart itself. */
+export const isOwnSpans = (spec: Spec): boolean =>
+  spec.type === "custom" && fieldsOf(spec, "x").length === 2 && fieldOf(spec, "y") !== undefined;
 
 /**
  * Whether a part is too small for any screen: a billionth or less of its
@@ -71,7 +105,9 @@ export function unseen(size: number, largest: number): boolean {
 function fieldsRead(spec: Spec): Set<string> {
   const keys = [
     "x",
+    "x1",
     "y",
+    "y1",
     "series",
     "category",
     "value",
@@ -87,6 +123,7 @@ function fieldsRead(spec: Spec): Set<string> {
     "close",
     "color",
     "weight",
+    "date",
   ];
   const read = new Set(keys.flatMap((key) => fieldsOf(spec, key)));
   const encode = spec.encode;
@@ -94,6 +131,8 @@ function fieldsRead(spec: Spec): Set<string> {
     const color = fieldOf(encode as Spec, "color");
     if (color !== undefined) read.add(color);
   }
+  const added = aggregatedField(spec);
+  if (added !== undefined) read.add(added);
   return read;
 }
 
@@ -117,10 +156,19 @@ function amount(table: HercegTable, field: string, row: number, positive = false
 
 /** Rows a later row replaces at the same place (radar spokes, heatmap cells keep the last). */
 function replaced(table: HercegTable, fields: readonly string[], shown: boolean[]): void {
-  const last = new Map<string, number>();
+  replacedAt(table, (row) => JSON.stringify(fields.map((field) => table.value(field, row))), shown);
+}
+
+/** Rows a later row replaces, by the key of each one's place. */
+function replacedAt(
+  table: HercegTable,
+  placeOf: (row: number) => string | number,
+  shown: boolean[],
+): void {
+  const last = new Map<string | number, number>();
   for (let row = 0; row < table.length; row++) {
     if (!shown[row]) continue;
-    const key = JSON.stringify(fields.map((field) => table.value(field, row)));
+    const key = placeOf(row);
     const before = last.get(key);
     if (before !== undefined) shown[before] = false;
     last.set(key, row);
@@ -128,7 +176,7 @@ function replaced(table: HercegTable, fields: readonly string[], shown: boolean[
 }
 
 /** Flows Herceg leaves out of a Sankey diagram: those that would close a cycle, in row order. */
-function cycles(table: HercegTable, source: string, target: string, shown: boolean[]): void {
+function cycles(endsOf: (row: number) => readonly [string, string], shown: boolean[]): void {
   const next = new Map<string, Set<string>>();
   const reaches = (from: string, to: string): boolean => {
     const queue = [from];
@@ -144,10 +192,9 @@ function cycles(table: HercegTable, source: string, target: string, shown: boole
     }
     return false;
   };
-  for (let row = 0; row < table.length; row++) {
+  for (let row = 0; row < shown.length; row++) {
     if (!shown[row]) continue;
-    const a = String(table.value(source, row));
-    const b = String(table.value(target, row));
+    const [a, b] = endsOf(row);
     if (a === b || reaches(b, a)) {
       shown[row] = false;
       continue;
@@ -156,6 +203,32 @@ function cycles(table: HercegTable, source: string, target: string, shown: boole
     ends.add(b);
     next.set(a, ends);
   }
+}
+
+/**
+ * A result as a mark adds its rows up: of a Sankey, without the flows that
+ * would close a cycle, which its nodes' totals leave out as its bands do;
+ * of any other mark, all of it.
+ */
+export function flowing(spec: Spec, result: ResultSet): ResultSet {
+  if (spec.type !== "sankey") return result;
+  const dataOf = (key: string) =>
+    result.data[result.columns.findIndex(({ name }) => name === fieldOf(spec, key))];
+  const [source, target, value] = [dataOf("source"), dataOf("target"), dataOf("value")];
+  if (source === undefined || target === undefined || value === undefined) return result;
+  const shown = Array.from(
+    { length: result.rowCount },
+    (_, row) => Number(valueAt(value, row)) > 0,
+  );
+  // An empty start and an empty end are two nodes.
+  const end = (data: ColumnData, row: number) => JSON.stringify(valueAt(data, row));
+  cycles((row) => [end(source, row), end(target, row).replace(/^null$/, "none")], shown);
+  const rows = [...shown.keys()].filter((row) => shown[row]);
+  return {
+    ...result,
+    data: result.data.map((data) => rows.map((row) => valueAt(data, row)) as ColumnData),
+    rowCount: rows.length,
+  };
 }
 
 /**
@@ -213,6 +286,17 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (series !== undefined) each((row) => placed(table, series, row));
       break;
     }
+    case "geoshape": {
+      // A region needs its shape; one with no value is drawn as the ground is.
+      const shape = fieldOf(spec, "geometry");
+      const color = fieldOf(spec, "color");
+      if (shape !== undefined) {
+        const { codes } = table.geometries(shape);
+        each((row) => (codes[row] ?? -1) >= 0);
+      }
+      if (color !== undefined) each((row) => gapOrFinite(table, color, row));
+      break;
+    }
     case "geopoint": {
       for (const key of ["latitude", "longitude"]) {
         const field = fieldOf(spec, key);
@@ -248,7 +332,19 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (source === undefined || target === undefined) break;
       each((row) => placed(table, source, row) && placed(table, target, row));
       if (value !== undefined) each((row) => amount(table, value, row, true));
-      cycles(table, source, target, shown);
+      cycles((row) => [String(table.value(source, row)), String(table.value(target, row))], shown);
+      break;
+    }
+    case "graph": {
+      const source = fieldOf(spec, "source");
+      const target = fieldOf(spec, "target");
+      const value = fieldOf(spec, "value");
+      if (source === undefined || target === undefined) break;
+      // A row joins the things it names; one that names a single thing
+      // draws it alone. Herceg draws no link from a thing to itself.
+      each((row) => placed(table, source, row) || placed(table, target, row));
+      each((row) => String(table.value(source, row)) !== String(table.value(target, row)));
+      if (value !== undefined) each((row) => amount(table, value, row, true));
       break;
     }
     case "histogram": {
@@ -258,7 +354,18 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (weight !== undefined) each((row) => amount(table, weight, row));
       break;
     }
-    case "boxplot": {
+    case "hexbin": {
+      const x = fieldOf(spec, "x");
+      const y = fieldOf(spec, "y");
+      // A hexagon counts its rows, or adds up a field of them.
+      const added = aggregatedField(spec);
+      if (x !== undefined) each((row) => placed(table, x, row));
+      if (y !== undefined) each((row) => placed(table, y, row));
+      if (added !== undefined) each((row) => placed(table, added, row));
+      break;
+    }
+    case "boxplot":
+    case "violin": {
       const x = fieldOf(spec, "x");
       const y = fieldOf(spec, "y");
       if (x !== undefined) each((row) => placed(table, x, row));
@@ -269,6 +376,24 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       const x = fieldOf(spec, "x");
       const y = fieldOf(spec, "y");
       const color = fieldOf(spec, "color");
+      // Cells between edges, each a row of the table: placed by all four, with an amount.
+      const edges = ["x1", "x2", "y1", "y2"].flatMap((key) => fieldsOf(spec, key));
+      if (edges.length === 4 && color !== undefined) {
+        each((row) => [...edges, color].every((field) => placed(table, field, row)));
+        break;
+      }
+      const date = fieldOf(spec, "date");
+      if (date !== undefined) {
+        // A calendar: a cell for each day of the chart's zone.
+        each((row) => placed(table, date, row));
+        if (color !== undefined) each((row) => gapOrFinite(table, color, row));
+        if (spec.reduce === undefined || spec.reduce === "last") {
+          const times = table.numbers(date);
+          const zone = options.timeZone ?? "UTC";
+          replacedAt(table, (row) => dayOf(times[row] ?? Number.NaN, zone), shown);
+        }
+        break;
+      }
       if (x === undefined || y === undefined) break;
       each((row) => placed(table, x, row) && placed(table, y, row));
       if (color !== undefined) each((row) => gapOrFinite(table, color, row));
@@ -289,6 +414,18 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (spec.reduce === undefined || spec.reduce === "last") {
         replaced(table, series === undefined ? [category] : [category, series], shown);
       }
+      break;
+    }
+    case "custom":
+    case "segment": {
+      if (!isSpans(spec))
+        throw new Error("The suite reads no mark a chart draws itself but spans.");
+      // A span needs both its ends along each axis, and its series.
+      for (const field of [...fieldsOf(spec, "x"), ...fieldsOf(spec, "y")]) {
+        each((row) => placed(table, field, row));
+      }
+      const series = fieldOf(spec, "series");
+      if (series !== undefined) each((row) => placed(table, series, row));
       break;
     }
     case "candlestick": {
@@ -440,11 +577,16 @@ export function account(drawing: Drawing, result: ResultSet): Account {
           continue;
         }
         // Rows the chart filled in are no rows of the result: never shown.
-        const drawn = shownRows(spec, table, drawing.options).reduce(
-          (count, shownRow, row) =>
-            count + (shownRow && !info.filled?.[row] ? (info.members?.[row]?.length ?? 1) : 0),
-          0,
-        );
+        // A row of a mark of several rows apiece is each of them, counted
+        // once however many of its marks hold it (a tree's nested groups).
+        const held = new Set<number>();
+        const alone = shownRows(spec, table, drawing.options).reduce((count, shownRow, row) => {
+          if (!shownRow || info.filled?.[row]) return count;
+          const members = info.members?.[row];
+          for (const member of members ?? []) held.add(member);
+          return members === undefined ? count + 1 : count;
+        }, 0);
+        const drawn = alone + held.size;
         shown.push({ mark: id, rows: drawn, left: own });
       }
       return { rows, shown };

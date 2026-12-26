@@ -351,7 +351,8 @@ export function pivotBlock(
  * A click on a cell of a pivot read from the database, as a `RowClick`.
  * What the cell shows is what its column says of itself (`pivot`), never a
  * column's id, place or heading. A cell of one record drills by its
- * measure, one of several records by its groupings alone.
+ * measure; one of several records and a total by their groupings, as
+ * numbers of every record holding them.
  */
 export function remotePivotClick(
   model: ReadingPivotModel,
@@ -363,6 +364,7 @@ export function remotePivotClick(
   const shows = model.columns.find(({ id }) => id === at.column)?.pivot;
   if (row.kind !== "row" || !shows) return undefined;
   const values: Record<string, Key> = { [drawing.rows]: rawKey(row.key[0] ?? null) };
+  if (shows.part === "total") return { kind: "row", values, column: shows.aggregate, every: true };
   if (shows.part !== "cell") return { kind: "row", values };
   const { aggregate: measure, across } = shows;
   const cell = model.cellAt(at.rowIndex, at.column);
@@ -370,10 +372,10 @@ export function remotePivotClick(
   // No record has the combination, or the grid holds the row no more.
   if (cell.value === undefined || single === undefined) return undefined;
   const keys = { ...values, [drawing.pivot]: rawKey(across.value) };
-  if (!single) return { kind: "row", values: keys };
+  if (!single) return { kind: "row", values: keys, column: measure, every: true };
   const value =
     typeof cell.value === "number" ? clickedNumber(cell.value, cell.digits) : rawKey(cell.value);
-  return { kind: "row", values: { ...keys, [measure]: value }, column: measure };
+  return { kind: "row", values: { ...keys, [measure]: value }, column: measure, every: true };
 }
 
 /** Which cells of a block stand for one record, for as long as the grid holds the block. */

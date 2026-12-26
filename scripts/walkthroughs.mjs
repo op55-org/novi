@@ -56,6 +56,7 @@ const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
   { name: "question", script: "question.txt", sizes: "desktop", viewportOnly: true },
   { name: "builder", script: "builder.steps", sizes: "desktop", viewportOnly: true },
+  { name: "builder-narrow", script: "builder-narrow.steps", sizes: "narrow", viewportOnly: true },
   { name: "builder-phone", script: "builder-phone.steps", sizes: "phone", viewportOnly: true },
   { name: "builder-keys", script: "builder-keys.steps", sizes: "zoomed", viewportOnly: true },
   {
@@ -342,10 +343,16 @@ const WALKTHROUGHS = [
   },
   { name: "changed-person", script: "changed-person.mjs" },
   { name: "public-links", script: "public-links.mjs" },
+  { name: "distribution-relations", script: "distribution-relations.mjs" },
   {
     name: "subscriptions",
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
+  },
+  {
+    name: "time-and-place-charts",
+    script: "time-and-place-charts.mjs",
+    prepare: { script: "time-and-place-charts-prepare.mjs", dataDir: true },
   },
   {
     name: "guide-pictures",
