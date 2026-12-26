@@ -232,5 +232,3 @@ describe("everyone's tokens, for administrators", () => {
     await client.close().catch(() => undefined);
   });
 });
-
-describe("an agent", () => {});
