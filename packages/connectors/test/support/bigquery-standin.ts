@@ -464,7 +464,7 @@ export class BigqueryStandIn {
     if (token === undefined || token.until < Date.now()) {
       throw new Refusal(
         401,
-        "authError",
+        "unauthenticated",
         "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.",
       );
     }

@@ -376,11 +376,11 @@ export class Rest {
       throw new SentElsewhere(asked.host);
     }
     const head = await readMessage(whileItComes(response));
-    const refused = readRefusal(head.text());
+    const refused = readRefusal(status, head.text());
     const after = retryAfterSeconds(response.headers["retry-after"], Date.now());
     const message = redact(refused.message, [asked.secret], head.bytes > MESSAGE_BYTES);
     throw new ServiceError(status, refused.reason, message, {
-      own: refused.own,
+      beforeStart: refused.beforeStart,
       bytes: head.bytes,
       retryAfterMs: after === null ? undefined : after * 1000,
     });
@@ -439,15 +439,12 @@ export const isRefusal = (error: ServiceError): boolean =>
 
 /**
  * Whether a request that failed surely started nothing at BigQuery: it was
- * never sent, or BigQuery itself says that it refused it. One whose answer
- * was lost, that somebody else answered, or that failed within BigQuery may
- * have, and so has one refused for a job's own failure (`jobInternalError`),
- * which the reference gives one that was made.
+ * never sent, or BigQuery refused it for a reason it documents as one from
+ * before a start (`ServiceError.beforeStart`). After any other answer, or
+ * none, it may have.
  */
 export function startedNothing(error: unknown): boolean {
-  if (error instanceof ServiceError) {
-    return error.own && isRefusal(error) && !error.reason.startsWith("job");
-  }
+  if (error instanceof ServiceError) return error.beforeStart;
   if (error instanceof Unreached) return !error.sent;
   return error instanceof NoviError || error instanceof NeverSent;
 }

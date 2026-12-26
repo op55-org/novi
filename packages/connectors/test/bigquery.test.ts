@@ -5,7 +5,12 @@ import { type NoviError, type ParamKind, valueAt } from "@novi/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readServiceAccount, Tokens } from "../src/drivers/bigquery/auth.ts";
 import { Catalog } from "../src/drivers/bigquery/catalog.ts";
-import { placeIn, readableBytes, ServiceError } from "../src/drivers/bigquery/failures.ts";
+import {
+  placeIn,
+  readableBytes,
+  readRefusal,
+  ServiceError,
+} from "../src/drivers/bigquery/failures.ts";
 import { UnreadableAnswer } from "../src/drivers/bigquery/json.ts";
 import { Rest, startedNothing } from "../src/drivers/bigquery/rest.ts";
 import { PageReader } from "../src/drivers/bigquery/rows.ts";
@@ -1776,10 +1781,13 @@ describe("stopping a statement", () => {
 
   it("is confirmed only once a job that came to be late, after it was asked for, has ended", async () => {
     const refusal = JSON.stringify(refusalBody(503, "backendError", "Not just now."));
+    const unknown = JSON.stringify(refusalBody(403, "somethingNew", "No."));
     const late: [string, Instead, number][] = [
       ["its answer lost", { close: true, accepts: 1500 }, 1],
       ["refused within", { status: 503, body: refusal, accepts: 1500 }, 1],
       ["answered by another", { status: 403, body: "<html>No.</html>", accepts: 1500 }, 1],
+      ["refused for nothing", { status: 403, body: '{"error":{}}', accepts: 1500 }, 1],
+      ["refused for no reason there is", { status: 403, body: unknown, accepts: 1500 }, 1],
       ["answered with nothing", { body: "{}", accepts: 1500 }, 1],
       ["sent elsewhere", { status: 307, headers: { location: "/" }, accepts: 1500 }, 1],
       // Each time it is asked for, until the run gives up: nothing says that it will not come.
@@ -1827,7 +1835,7 @@ describe("stopping a statement", () => {
   it("is not asked for where BigQuery refused the statement each time", async () => {
     const connection = await connect({ location: "US" });
     for (const [status, reason, times] of [
-      [429, "rateLimitExceeded", 4],
+      [403, "rateLimitExceeded", 4],
       [403, "quotaExceeded", 1],
       [400, "invalidQuery", 1],
     ] as const) {
@@ -1845,20 +1853,52 @@ describe("stopping a statement", () => {
     }
   }, 20_000);
 
-  it("is asked for unless BigQuery itself refused the statement", () => {
-    const refused = (status: number, reason: string, own = true) =>
-      startedNothing(new ServiceError(status, reason, "No.", { own }));
-    expect(refused(400, "invalidQuery")).toBe(true);
-    expect(refused(403, "rateLimitExceeded")).toBe(true);
-    expect(refused(404, "notFound")).toBe(true);
-    expect(refused(429, "")).toBe(true);
-    expect(refused(408, "")).toBe(false);
-    expect(refused(499, "stopped")).toBe(false);
-    expect(refused(500, "internalError")).toBe(false);
-    expect(refused(503, "backendError")).toBe(false);
-    // A job's own failure is of one that was made, and a page of anybody else's says nothing.
-    expect(refused(400, "jobInternalError")).toBe(false);
-    expect(refused(400, "invalidQuery", false)).toBe(false);
+  it("is asked for unless BigQuery refused the statement for a reason from before a start", () => {
+    const whole = (status: number, reason: string, more: JsonObject = {}) => ({
+      status,
+      text: JSON.stringify({
+        error: { ...(refusalBody(status, reason, "No.").error as JsonObject), ...more },
+      }),
+    });
+    const nothing = ({ status, text }: { status: number; text: string }) => {
+      const { reason, message, beforeStart } = readRefusal(status, text);
+      return startedNothing(new ServiceError(status, reason, message, { beforeStart }));
+    };
+    for (const [status, reason] of [
+      [400, "invalidQuery"],
+      [400, "required"],
+      [401, "unauthenticated"],
+      [403, "accessDenied"],
+      [403, "rateLimitExceeded"],
+      [404, "notFound"],
+    ] as const) {
+      expect({ reason, nothing: nothing(whole(status, reason)) }).toEqual({
+        reason,
+        nothing: true,
+      });
+    }
+    const uncertain = {
+      "of a job that was made": whole(400, "jobInternalError"),
+      "of a job that ran": whole(400, "resourcesExceeded"),
+      "of a job that ended": whole(499, "stopped"),
+      "a failure within": whole(500, "internalError"),
+      "one of a failure's status": whole(503, "accessDenied"),
+      "a reason of another status": whole(403, "invalidQuery"),
+      "a status with no reasons": whole(429, "rateLimitExceeded"),
+      "a reason there is none of": whole(403, "somethingNew"),
+      "another status within": whole(403, "accessDenied", { code: 404 }),
+      "no status within": whole(403, "accessDenied", { code: undefined }),
+      "no reasons": whole(403, "accessDenied", { errors: [] }),
+      "one reason of two": whole(403, "accessDenied", {
+        errors: [{ reason: "accessDenied" }, { reason: "backendError" }],
+      }),
+      "nothing in it": { status: 403, text: '{"error":{}}' },
+      "cut short": { status: 403, text: whole(403, "accessDenied").text.slice(0, -1) },
+      "a page": { status: 403, text: "<html>No.</html>" },
+    };
+    for (const [name, answer] of Object.entries(uncertain)) {
+      expect({ name, nothing: nothing(answer) }).toEqual({ name, nothing: false });
+    }
     expect(startedNothing(new UnreadableAnswer("The answer is not JSON."))).toBe(false);
   });
 
@@ -3041,7 +3081,7 @@ describe("listing tables", () => {
     for (const [status, reason, times] of [
       [500, "internalError", 4],
       [403, "quotaExceeded", 1],
-      [401, "authError", 2],
+      [401, "unauthenticated", 2],
     ] as const) {
       const refused = { status, body: JSON.stringify(refusalBody(status, reason, "No.")) };
       service.next(isTable, refused, times);

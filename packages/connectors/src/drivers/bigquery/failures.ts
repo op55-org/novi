@@ -63,6 +63,31 @@ const REASONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The reasons a request is refused for before anything runs, under the
+ * status the reference gives each: what is asked for is missing or not
+ * allowed, or the statement is not one BigQuery runs. `invalidQuery` is
+ * given for what fails while it runs too, but those causes are of statements
+ * that write (conflicts between them), and a job that was started tells its
+ * failure in its own resource (`status.errorResult`) and not in the answer
+ * to `jobs.insert`.
+ */
+const BEFORE_START: Readonly<Record<number, ReadonlySet<string>>> = {
+  400: new Set(["bytesBilledLimitExceeded", "invalid", "invalidQuery", "required"]),
+  401: new Set(["unauthenticated"]),
+  403: new Set([
+    "accessDenied",
+    "apiLimitExceeded",
+    "billingNotEnabled",
+    "blocked",
+    "policyViolation",
+    "quotaExceeded",
+    "rateLimitExceeded",
+    "termsOfServiceNotAccepted",
+  ]),
+  404: new Set(["notFound"]),
+};
+
+/**
  * A request BigQuery refused, or a job it says failed. Its message is the
  * service's own text, for `details.databaseMessage` and nowhere else; its
  * reason is one the reference lists, so it may be shown and logged.
@@ -72,8 +97,8 @@ export class ServiceError extends Error {
   readonly status: number;
   /** The reason BigQuery names (`accessDenied`); empty for none, and for one the reference does not list. */
   readonly reason: string;
-  /** Whether it is in the form BigQuery refuses in: a page of anybody's between says nothing of what it did. */
-  readonly own: boolean;
+  /** Whether it says that the request started nothing (`BEFORE_START`). */
+  readonly beforeStart: boolean;
   /** Bytes of the whole answer, where the message is only its head. */
   readonly bytes: number | undefined;
   /** How long BigQuery asks to be left alone, in milliseconds, where it says. */
@@ -82,11 +107,11 @@ export class ServiceError extends Error {
     status: number,
     reason: string,
     message: string,
-    more: { own: boolean; bytes?: number | undefined; retryAfterMs?: number | undefined },
+    more: { beforeStart: boolean; bytes?: number | undefined; retryAfterMs?: number | undefined },
   ) {
     super(message);
     this.status = status;
-    this.own = more.own;
+    this.beforeStart = more.beforeStart;
     this.reason = REASONS.has(reason) ? reason : "";
     this.bytes = more.bytes;
     this.retryAfterMs = more.retryAfterMs;
@@ -103,29 +128,36 @@ const plainly = (text: string): string =>
     .replaceAll("\\/", "/");
 
 /**
- * A refusal's body: `{"error": {"message", "errors": [{"reason"}]}}`, which
- * is BigQuery's `own`. Of one cut short, the message as far as it goes; of
- * one that is not JSON, its text.
+ * A refusal's body: `{"error": {"code", "message", "errors": [{"reason"}]}}`.
+ * Of one cut short, the message as far as it goes; of one that is not JSON,
+ * its text. Only a whole one, of the status it came with and of reasons that
+ * are each of `BEFORE_START`, says that nothing was started.
  */
-export function readRefusal(text: string): { reason: string; message: string; own: boolean } {
-  // Its head says whose it is, of one cut short too.
-  const own = /^\s*\{\s*"error"\s*:\s*\{/.test(text);
+export function readRefusal(
+  status: number,
+  text: string,
+): { reason: string; message: string; beforeStart: boolean } {
   try {
     const error = objectOf(objectOf(JSON.parse(text)).error);
-    const reason = textOf(objectOf(listOf(error.errors)[0]).reason) ?? "";
+    const reasons = listOf(error.errors).map((each) => textOf(objectOf(each).reason) ?? "");
     const message = textOf(error.message);
-    if (message !== undefined) return { reason, message, own };
+    const beforeStart =
+      error.code === status &&
+      reasons.length > 0 &&
+      reasons.every((reason) => BEFORE_START[status]?.has(reason) === true);
+    if (message !== undefined) return { reason: reasons[0] ?? "", message, beforeStart };
   } catch {
     // Not JSON, or not all of it.
   }
   const reason = /"reason":\s*"(\w+)"/.exec(text)?.[1] ?? "";
   const begun = /"message":\s*("(?:[^"\\]|\\.)*)/.exec(text)?.[1];
   try {
-    if (begun !== undefined) return { reason, message: String(JSON.parse(`${begun}"`)), own };
+    if (begun !== undefined)
+      return { reason, message: String(JSON.parse(`${begun}"`)), beforeStart: false };
   } catch {
     // Cut within a character written by its number.
   }
-  return { reason, message: plainly(text), own };
+  return { reason, message: plainly(text), beforeStart: false };
 }
 
 /** Whether BigQuery was asked for too much at once, or was not ready, so that the same request may go better later. */
