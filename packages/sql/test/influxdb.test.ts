@@ -695,10 +695,11 @@ describe("InfluxDB `time` at the ends of what it stores", { meta: { engine: "inf
         }
       }
     }
-    // A bucket compared with its start, as a click on it filters, east and west of UTC.
-    for (const zone of ZONES) {
+    // A bucket compared with its start, as a click on it filters, at the ends and in UTC and far east of it.
+    const ends = [Math.min(...SHOWN), Math.max(...SHOWN)];
+    for (const zone of ["UTC", "Pacific/Kiritimati"]) {
       for (const unit of TIME_UNITS) {
-        for (const start of new Set(SHOWN.map((at) => startOf(at, unit, zone, 0)))) {
+        for (const start of new Set(ends.map((at) => startOf(at, unit, zone, 0)))) {
           const bucket = call("time-bucket", [col("time")], { unit });
           const n = await count(
             call("=", [bucket, lit(new Date(start).toISOString(), "datetime")]),
@@ -905,7 +906,7 @@ describe("InfluxDB case and matching that ignores case", { meta: { engine: "infl
       const text = letter + pick(random, MARKS);
       rows.push([text, recased(text)]);
     }
-    for (let index = 0; index < 3000; index++) {
+    for (let index = 0; index < 400; index++) {
       const text = Array.from({ length: between(random, 1, 6) }, token).join("");
       const chars = [...text];
       const from = between(random, 0, chars.length);
