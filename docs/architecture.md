@@ -5109,9 +5109,10 @@ view; the database does the work.
   expired one does: its menus close, its rows take no clicks, the line
   under it says why in the server's words, and Refresh reads the question
   again, which then shows the page's own state. A question's own page
-  shows that state at once where the refusal is one its run would meet
-  (access or the right to write SQL taken away, a table gone): the rows
-  go, and nothing is asked for again. Retry is offered only where asking
+  and a dashboard's card show that state at once where the refusal is one
+  their run would meet (access or the right to write SQL taken away, a
+  table gone): the rows go, and nothing is run again until it is asked
+  for. Retry is offered only where asking
   again may mend it: the database, the network, or the
   server failed, timed out, or was busy. A request the server cannot
   answer, however often asked, is said with no button.

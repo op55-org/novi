@@ -351,6 +351,30 @@ export class DashboardRunner {
   }
 
   /**
+   * The next window of the answer a card shows was refused, as a run of the
+   * card would be: the card says what it says of a refused run, and the
+   * rows read before go. Nothing for a card that shows no answer, or one
+   * to something the page asks no more.
+   */
+  failedRead(id: string, error: unknown): void {
+    const entry = this.#entries.get(id);
+    const run = entry?.state.run;
+    if (!entry || !run || run.status === "failed" || run.result === undefined) return;
+    if (entry.state.answered !== entry.key) return;
+    const running = entry.runningKey !== null;
+    // Let go, a run under way leaves no answer to go back to: the card is asked for again.
+    if (running) entry.doneKey = null;
+    this.#set(entry, {
+      // A run under way says for itself what it comes to.
+      run: running ? { status: "running" } : { status: "failed", error },
+      finishedAt: null,
+      failedWithStream: false,
+      outOfDate: false,
+    });
+    this.#refused(id, error);
+  }
+
+  /**
    * Runs the cards on `target` from now on (another collection was chosen
    * for a dashboard to be made): an answer had from the one before is no
    * answer of this one, so each card is asked for again.
@@ -410,6 +434,13 @@ export class DashboardRunner {
 
   #fullKey(entry: Entry): string {
     return `${entry.key}\u0000${this.#generation}`;
+  }
+
+  /** Says a card may be gone from the person's sight, if that is what `error` refuses. */
+  #refused(id: string, error: unknown): void {
+    if (!isNoviError(error) || (error.code !== "forbidden" && error.code !== "not-found")) return;
+    // A wire the person may not make is refused naming its filter: the card is there.
+    if (error.details?.parameterId === undefined) this.#onGone?.(id);
   }
 
   #set(entry: Entry, next: Partial<CardRunState>): void {
@@ -601,14 +632,7 @@ export class DashboardRunner {
             if (key === undefined) failAll(error);
             else if (id) {
               settle(id, { run: { status: "failed", error }, outOfDate: false });
-              // A wire the person may not make is refused naming its filter: the card is there.
-              if (
-                isNoviError(error) &&
-                (error.code === "forbidden" || error.code === "not-found") &&
-                error.details?.parameterId === undefined
-              ) {
-                this.#onGone?.(id);
-              }
+              this.#refused(id, error);
             }
             break;
           }

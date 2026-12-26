@@ -487,7 +487,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
 
   // -- Running --
   // An answer for another revision of a card's question than it shows: the question is read again.
-  const failedRun = useRef<(cardId: string, error: unknown) => void>(() => undefined);
+  const failedRun = useRef<(cardId: string, error: unknown) => boolean>(() => false);
   const otherRevision = useRef<(cardId: string) => void>(() => undefined);
   const [runner] = useState(
     () =>
@@ -634,13 +634,13 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
 
   failedRun.current = (id, error) => {
     const card = draft.cards.find((each) => each.id === id);
-    if (card?.kind !== "question") return;
+    if (card?.kind !== "question") return false;
     const question =
       localQuestions.get(card.questionId) ??
       queryClient.getQueryData(
         apiQuery(questionRoutes.get, { params: { id: card.questionId } }).queryKey,
       );
-    failedTableRun(queryClient, question?.query, error);
+    return failedTableRun(queryClient, question?.query, error);
   };
 
   // -- Editing --
@@ -1678,15 +1678,16 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   /**
    * How a card's table reads on: windows of the card as the dashboard saved
    * it, under the filters' values its answer ran with, at the revisions the
-   * page read, so the server refuses them once either has changed. None
-   * while editing, where cards run as the draft holds them.
+   * page read, so the server refuses them once either has changed. A window
+   * refused as the card's run would be takes the card's answer with it.
+   * None while editing, where cards run as the draft holds them.
    */
   const onReads = (cardId: string): TableReads | undefined => {
     if (editing) return undefined;
     const saved = savedCards.get(cardId);
     const question = saved?.kind === "question" && saved.question.available ? saved.question : null;
     if (!question) return undefined;
-    const made = tableReads(
+    const made: TableReads = tableReads(
       {
         kind: "card",
         dashboardId: dashboard.id,
@@ -1697,7 +1698,13 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
       },
       () => refreshTable.current(cardId),
       viewOf(cardId),
-      (error) => failedRun.current(cardId, error),
+      (error) => {
+        const refused = failedRun.current(cardId, error);
+        // Another reading since is of another answer, which its own windows speak for.
+        if (refused && cardReads.current.get(cardId)?.key === made.key) {
+          runner.failedRead(cardId, error);
+        }
+      },
       saved?.kind === "question" ? cardQuestions.answerKeys.get(saved.questionId) : undefined,
     );
     const known = cardReads.current.get(cardId);

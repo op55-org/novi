@@ -567,26 +567,44 @@ describe("a dashboard card's table the row limit cut", () => {
     expect(new Set(statusesShown(cardGrid(region)))).toEqual(new Set(["Shipped"]));
   });
 
-  it("refuses a window as the card's run refuses it, ending its reading and saying why under it", async () => {
+  it("takes the rows it read away once a window is refused as the card's run would be, in the card and opened large", async () => {
+    const user = userEvent.setup();
     const { api } = shop();
     openDashboard(api);
     const region = await card();
     await waitFor(() => expect(region.textContent).toContain("1Paid"));
+    const large = await expandCard(user);
+    await waitFor(() => expect(large.textContent).toContain("1Paid"));
+    const runs = api.runs.length;
     // The person may no longer read the question's data: its run would be refused, and so is
-    // the next window. The reading ends: its rows are out of date, with Refresh and no Retry,
-    // and the line under the card says why in the server's words.
-    const refusal = "You do not have access to this question's data.";
-    api.answer = () => ({ code: "forbidden", message: refusal });
+    // the next window. Nothing asks again until the person does.
+    api.answer = () => ({ code: "forbidden", message: "You do not have access to this data." });
+    scrollPast(cardGrid(large), 2_500);
+    for (const place of [region, large]) {
+      await waitFor(() =>
+        expect(place.textContent).toContain(
+          "You don't have access to the data this question reads",
+        ),
+      );
+      expect(place.querySelector("[role=grid]")).toBeNull();
+    }
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(api.runs).toHaveLength(runs);
+  });
+
+  it("keeps its rows where a window failed for something else, and offers it again", async () => {
+    const { api } = shop();
+    openDashboard(api);
+    const region = await card();
+    await waitFor(() => expect(region.textContent).toContain("1Paid"));
+    api.answer = () => ({ code: "query-timeout", message: "The database took too long." });
     scrollPast(cardGrid(region), 2_500);
     await waitFor(() =>
-      expect(region.querySelector(".hg-status-text")?.textContent).toBe(
-        "These rows are out of date.",
+      expect(region.querySelector(".hg-status-text")?.textContent).toContain(
+        "Some rows could not be read.",
       ),
     );
-    expect(region.querySelector(".hg-status button")?.textContent).toBe("Refresh");
-    expect(region.querySelector(".viz__footer")?.textContent).toBe(refusal);
-    const unread = [...region.querySelectorAll("[role=row][data-state]")];
-    expect(unread.length).toBeGreaterThan(0);
+    expect(cardGrid(region)).not.toBeNull();
   });
 
   it("stays the rows it holds while the dashboard is edited", async () => {

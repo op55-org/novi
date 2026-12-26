@@ -38,7 +38,7 @@ interface Stream {
 }
 
 /** A runner over streams the test answers, one record per stream asked for. */
-function runner(nearBatch = 2) {
+function runner(nearBatch = 2, onGone?: (id: string) => void) {
   const streams: Stream[] = [];
   const stream = (url: string, body: unknown, options: RunStreamOptions) =>
     new Promise<void>((resolve, reject) => {
@@ -54,7 +54,12 @@ function runner(nearBatch = 2) {
         aborted: () => options.signal?.aborted === true,
       });
     });
-  return { runs: new DashboardRunner(DASHBOARD_ID, { stream, nearBatch }), streams };
+  const runs = new DashboardRunner(DASHBOARD_ID, {
+    stream,
+    nearBatch,
+    ...(onGone === undefined ? {} : { onGone }),
+  });
+  return { runs, streams };
 }
 
 const settle = () => new Promise((done) => setTimeout(done, 0));
@@ -94,6 +99,50 @@ function answerAll(stream: Stream | undefined, value = 1) {
 }
 
 describe("running a dashboard's cards", () => {
+  it("lets go of a card's answer once its next window is refused, and asks for nothing again until told to", async () => {
+    const gone: string[] = [];
+    const { runs, streams } = runner(2, (id) => gone.push(id));
+    const refusal = new NoviError("forbidden", "No.");
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    // Nothing is shown yet: there is nothing to take away.
+    runs.failedRead("a", refusal);
+    expect(runs.snapshot("a").run).toEqual({ status: "running" });
+    answerAll(streams[0]);
+    await settle();
+    runs.failedRead("a", refusal);
+    expect(runs.snapshot("a").run).toEqual({ status: "failed", error: refusal });
+    expect(runs.snapshot("b").run?.status).toBe("done");
+    expect(gone).toEqual(["a"]);
+    await settle();
+    expect(streams).toHaveLength(1);
+    runs.retry("a");
+    await settle();
+    expect(streams[1]?.body.cardIds).toEqual(["a"]);
+
+    // A refusal that comes while the card is run again leaves what to show to that run, which
+    // is asked for once more where it is let go.
+    answerAll(streams[1]);
+    await settle();
+    runs.refreshCard("a");
+    await settle();
+    runs.failedRead("a", refusal);
+    expect(runs.snapshot("a").run).toEqual({ status: "running" });
+    runs.dispose();
+    runs.plan([card("a")], {});
+    await settle();
+    expect(streams).toHaveLength(4);
+    answerAll(streams[3], 2);
+    expect(runs.snapshot("a").run?.status).toBe("done");
+
+    // An answer the page asks no more is not the refused one's to take away.
+    runs.plan([{ ...card("a"), key: "another" }], {});
+    runs.failedRead("a", refusal);
+    expect(runs.snapshot("a").run?.status).toBe("done");
+  });
+
   it("asks for the cards in view first in one stream, then those near in batches, never those far", async () => {
     const { runs, streams } = runner(2);
     runs.plan([card("a"), card("b"), card("c"), card("d"), card("e"), card("f")], {});
