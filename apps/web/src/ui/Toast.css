@@ -22,7 +22,6 @@
 }
 
 .ui-toast {
-  pointer-events: auto;
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);

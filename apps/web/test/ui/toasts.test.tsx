@@ -1,4 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { Button, createToaster, ToastProvider } from "../../src/ui/index.ts";
 
@@ -164,4 +165,19 @@ describe("toasts over a page", () => {
       (window as Happy).happyDOM?.setViewport({ width: 1024, height: 768 });
     }
   });
+});
+
+it("take a press as soon as they are drawn, though Radix has yet to count them", async () => {
+  const toaster = createToaster();
+  const pressed: string[] = [];
+  render(<ToastProvider toaster={toaster}>{null}</ToastProvider>);
+  const action = { label: "Open", onAction: () => pressed.push("Open") };
+  act(() => toaster.show({ title: "Saved", action }, 0));
+  const button = screen.getByRole("button", { name: "Open" });
+  // The region as it is until then, which on a busy machine is a while.
+  const counting = button.closest<HTMLElement>("[role=region]");
+  if (!counting) throw new Error("The toast stands in no region.");
+  counting.style.pointerEvents = "none";
+  await userEvent.setup().click(button);
+  expect(pressed).toEqual(["Open"]);
 });

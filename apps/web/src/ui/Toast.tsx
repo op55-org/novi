@@ -294,6 +294,9 @@ export function ToastProvider({ toaster, children }: { toaster?: Toaster; childr
             <Primitive.Root
               key={item.id}
               className="ui-toast"
+              // Only a toast takes clicks, not the space around it, and from the moment it is
+              // drawn: Radix lets its region take none until it has counted the toast in it.
+              style={{ pointerEvents: "auto" }}
               data-tone={tone}
               open={item.open}
               onOpenChange={(open) => (open ? undefined : store.close(item.id))}
