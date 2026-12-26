@@ -17,7 +17,7 @@ import { accessFor, contentAllows } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { holdContent } from "../db/held-content.ts";
-import { accessTokens, collections, identities, signInProviders, users } from "../db/schema.ts";
+import { accessTokens, collections, identities, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { hashToken } from "../platform/tokens.ts";
 import { type AuditActor, audit, auditAll } from "../services/audit.ts";
@@ -26,6 +26,7 @@ import type { Invocation } from "./invocation.ts";
 import { confirmPerson } from "./presence.ts";
 import { type Attempt, type RateLimit, takeAttempt } from "./rate-limit.ts";
 import { holdPerson, loadUserSubject, type UserSubject } from "./subject.ts";
+import { wayInIds } from "./ways-in.ts";
 
 /**
  * Personal access tokens: what an agent comes with. A person makes one for
@@ -318,7 +319,7 @@ export interface VerifiedToken {
  * `mayActThroughToken`) all answer null alike.
  */
 export async function verifyAccessToken(
-  services: Pick<Services, "db" | "clock">,
+  services: Pick<Services, "db" | "clock" | "signIn" | "config">,
   text: string,
 ): Promise<VerifiedToken | null> {
   const row = await findLiveToken(services, text);
@@ -346,9 +347,10 @@ const limitStands = (without: readonly string[] = []) =>
 /**
  * The first half of `verifyAccessToken`, one read: the token a bearer
  * token's text is, when it exists, has been neither revoked nor let
- * expire, and is not limited to collections that are all gone, or null. Whether its person may act through it now is not
- * decided: `actingThrough` decides that. Lets a caller count the request
- * against the token's limits before the rest of the work.
+ * expire, and is not limited to collections that are all gone, or null.
+ * Whether its person may act through it now is not decided:
+ * `actingThrough` decides that. Lets a caller count the request against
+ * the token's limits before the rest of the work.
  */
 export async function findLiveToken(
   services: Pick<Services, "db" | "clock">,
@@ -370,10 +372,10 @@ export async function findLiveToken(
  * (`mayActThroughToken`).
  */
 export async function actingThrough(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "signIn" | "config">,
   row: TokenRow,
 ): Promise<VerifiedToken | null> {
-  if (!(await mayActThroughToken(services.db, row.userId))) return null;
+  if (!(await mayActThroughToken(services, row.userId))) return null;
   const person = await loadUserSubject(services.db, row.userId, null);
   if (!person) return null;
   return { row, subject: { ...person, invocation: invocationOf(row) } };
@@ -382,13 +384,17 @@ export async function actingThrough(
 /**
  * Whether a person's tokens may act for them now. A token is the person's
  * standing permission, so it acts only while they could sign in at all:
- * active, with a password or an identity at a provider that is on. Whether
- * single sign-on is required is not asked: requiring it does not by itself
- * stop tokens. And once an administrator ended their sessions, it acts
- * again only after they signed in since.
+ * active, with a password or an identity at a provider people can sign in
+ * through (`ways-in.ts`). Whether single sign-on is required is not asked:
+ * requiring it does not by itself stop tokens. And once an administrator
+ * ended their sessions, it acts again only after they signed in since.
  */
-async function mayActThroughToken(executor: Executor, userId: string): Promise<boolean> {
-  const [found] = await executor
+async function mayActThroughToken(
+  services: Pick<Services, "db" | "signIn" | "config">,
+  userId: string,
+): Promise<boolean> {
+  const ways = await wayInIds(services, services.db);
+  const [found] = await services.db
     .select({ id: users.id })
     .from(users)
     .where(
@@ -398,11 +404,10 @@ async function mayActThroughToken(executor: Executor, userId: string): Promise<b
         or(
           isNotNull(users.passwordHash),
           exists(
-            executor
+            services.db
               .select({ one: sql`1` })
               .from(identities)
-              .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
-              .where(and(eq(identities.userId, users.id), eq(signInProviders.enabled, true))),
+              .where(and(eq(identities.userId, users.id), inIds(identities.providerId, ways))),
           ),
         ),
         or(isNull(users.sessionsEndedAt), gt(users.lastSignInAt, users.sessionsEndedAt)),

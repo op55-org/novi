@@ -1,5 +1,6 @@
 import { NoviError, type ResultSet } from "@novi/core";
 import { estimateText, type MeasureText, renderToSVG } from "herceg";
+import { ownWords } from "./as-table.ts";
 import type {
   Drawing,
   Notice,
@@ -12,7 +13,7 @@ import type {
   VizContext,
 } from "./contracts.ts";
 import { chartToSVG, type Drawn, drawingToSVG, drawWith } from "./draw.ts";
-import { noticeTexts } from "./notices.ts";
+import { linesText, noticeTexts } from "./notices.ts";
 import { omissionNotices } from "./omissions.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { pictureColors, STATIC_FONT } from "./theme.ts";
@@ -84,7 +85,7 @@ export interface PictureOptions {
 export interface Picture {
   /** A standalone SVG document. */
   svg: string;
-  /** The SVG's accessible description as text, including tile values and notices. */
+  /** The SVG's accessible description as text, including tile values, a chart's goal, and notices. */
   description: string;
   /** Its size in CSS pixels. */
   width: number;
@@ -162,10 +163,11 @@ export function drawPicture(
     );
   }
   const inner = width - 2 * PAD;
-  const named = settingText(first.settings, "title") || options.title.trim();
+  const own = ownWords(first.settings);
+  const named = own.title || options.title.trim();
   const title = wrap(named, inner, TITLE.size, TITLE.weight, measure, TITLE.lines);
   const about = wrap(
-    settingText(first.settings, "description"),
+    own.description,
     inner,
     DESCRIPTION.size,
     DESCRIPTION.weight,
@@ -222,8 +224,13 @@ export function drawPicture(
     y += 4;
   }
 
-  const described = drawn.drawing.kind === "tile" ? spoken(drawn.drawing, say) : "";
-  const description = [described, ...noticeTexts(notices), when].filter(Boolean).join(" ");
+  const described =
+    drawn.drawing.kind === "tile"
+      ? [spoken(drawn.drawing, say)]
+      : drawn.drawing.kind === "chart"
+        ? linesText(drawn.drawing.lines ?? [])
+        : [];
+  const description = [...described, ...noticeTexts(notices), when].filter(Boolean).join(" ");
   const svg = xmlText(
     [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}"`,
@@ -271,13 +278,6 @@ function dataTime(
     when = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(instant);
   }
   return say("Data as of {when}", { when });
-}
-
-/** A text setting of resolved settings, trimmed; empty where there is none. */
-function settingText(settings: unknown, key: string): string {
-  if (settings === null || typeof settings !== "object" || !(key in settings)) return "";
-  const value = (settings as Record<string, unknown>)[key];
-  return typeof value === "string" ? value.trim() : "";
 }
 
 type Colors = ReturnType<typeof pictureColors>;

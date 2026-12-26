@@ -1,6 +1,8 @@
+import { settingsRoutes } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiQuery } from "../../../src/api/index.ts";
 import { openApp, refuse } from "../harness.tsx";
 import { FakePeopleNovi } from "./fake.ts";
 
@@ -49,6 +51,141 @@ describe("settings", () => {
     const label = await screen.findByText("Values combined from several data sources");
     expect(label.nextElementSibling?.textContent).toBe("100,000");
     expect(screen.queryByRole("spinbutton", { name: /combined/i })).toBeNull();
+  });
+
+  it("says how many rows make a table large, and the period one opens on", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const rows = await screen.findByRole("group", { name: "Rows of a large table" });
+    const count = within(rows).getByRole("spinbutton", { name: "Rows" }) as HTMLInputElement;
+    expect(count.value).toBe("10000000");
+    const period = screen.getByRole("group", { name: "A large table opens on the previous" });
+    const amount = within(period).getByRole("spinbutton", { name: "How many" });
+    expect((amount as HTMLInputElement).value).toBe("30");
+    const unit = within(period).getByRole("combobox", { name: "Unit" });
+    expect(unit.textContent).toContain("days");
+
+    // Neither is sent while it is empty.
+    await user.clear(count);
+    await user.clear(amount);
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await user.click(save);
+    expect(within(rows).getByText("A number of rows is needed.")).toBeTruthy();
+    expect(within(period).getByText("A number is needed.")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+
+    await user.type(count, "250000");
+    await user.type(amount, "3");
+    await user.click(unit);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "days",
+      "weeks",
+      "months",
+      "quarters",
+      "years",
+    ]);
+    await user.click(screen.getByRole("option", { name: "months" }));
+    await user.click(save);
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      largeTableRows: 250_000,
+      largeTablePeriod: { amount: 3, unit: "month" },
+    });
+  });
+
+  it.each([
+    ["1.5", "Type a whole number, like 1000."],
+    ["25k", "Type the number with digits only, like 1000."],
+    ["1 2", "Type the number with digits only, like 1000."],
+  ])("does not save %s rows as part of them", async (typed, why) => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const count = await screen.findByRole("spinbutton", { name: "Rows" });
+    await user.clear(count);
+    await user.type(count, `${typed}{Enter}`);
+    const rows = screen.getByRole("group", { name: "Rows of a large table" });
+    expect(within(rows).getByRole("alert").textContent).toBe(why);
+    // Another change does not carry it along.
+    await user.type(screen.getByRole("textbox", { name: "Site name" }), "!");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(document.activeElement).toBe(count);
+    expect((count as HTMLInputElement).value).toBe(typed);
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+    await user.clear(count);
+    await user.type(count, "25000{Enter}");
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      siteName: "Novi!",
+      largeTableRows: 25_000,
+    });
+  });
+
+  it("leaves the other pages the settings everyone reads, without the rows of a large table", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const { queryClient } = openApp("/admin/settings", api);
+    await user.type(await screen.findByRole("textbox", { name: "Site name" }), "!");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    const shared = queryClient.getQueryData(apiQuery(settingsRoutes.get).queryKey);
+    expect(shared).toMatchObject({ siteName: "Novi!", revision: 1 });
+    expect(shared).not.toHaveProperty("largeTableRows");
+    // Only this page asks for them all.
+    expect(api.callsTo("GET", /settings\/all$/).length).toBeGreaterThan(0);
+  });
+
+  it("says the whole of the period, and holds each unit to its own limit", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const period = await screen.findByRole("group", {
+      name: "A large table opens on the previous",
+    });
+    expect(within(period).getByText("and today")).toBeTruthy();
+    const amount = within(period).getByRole("spinbutton", { name: "How many" });
+    await user.clear(amount);
+    await user.type(amount, "3.5{Enter}");
+    expect(within(period).getByRole("alert").textContent).toBe("Type a whole number, like 1000.");
+    await user.clear(amount);
+    await user.type(amount, "101");
+    await user.click(within(period).getByRole("combobox", { name: "Unit" }));
+    await user.click(screen.getByRole("option", { name: "years" }));
+    expect(within(period).getByText("and this year")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(within(period).getByText("At most 100 years.")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+    await user.clear(amount);
+    await user.type(amount, "100{Enter}");
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      largeTablePeriod: { amount: 100, unit: "year" },
+    });
+  });
+
+  it("counts no table as large, and then has no period to say", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const none = await screen.findByRole("checkbox", { name: "No table is large" });
+    await user.clear(screen.getByRole("spinbutton", { name: "How many" }));
+    await user.click(none);
+    expect(screen.queryByRole("group", { name: "A large table opens on the previous" })).toBeNull();
+    // The period left empty is not shown, and does not stand in the way.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      largeTableRows: null,
+    });
+    await user.click(none);
+    expect((screen.getByRole("spinbutton", { name: "Rows" }) as HTMLInputElement).value).toBe(
+      "10000000",
+    );
   });
 
   it("keeps runs and the audit trail for the days given, or everything", async () => {
@@ -195,6 +332,34 @@ describe("settings", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("A name can be at most 255 characters.")).toBeTruthy();
     expect(name.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("keeps the time zone chosen when its save fails, says so, and saves it again", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const zone = await screen.findByRole("combobox", { name: "Time zone" });
+    await user.click(zone);
+    await user.type(await screen.findByRole("combobox", { name: "Search time zones" }), "tokyo");
+    await user.click(await screen.findByRole("option", { name: "Asia/Tokyo" }));
+    const message = "Something went wrong on the server. The error was logged with request id 7.";
+    api.interrupts.push({
+      method: "PATCH",
+      path: /settings/,
+      answer: () => refuse(500, "internal", message),
+    });
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await user.click(save);
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    expect(screen.getByRole("combobox", { name: "Time zone" }).textContent).toContain("Asia/Tokyo");
+
+    await user.click(save);
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(screen.queryByText(message)).toBeNull();
+    expect(api.callsTo("PATCH", /settings/).map((call) => call.body)).toEqual([
+      { revision: 0, reportTimeZone: "Asia/Tokyo" },
+      { revision: 0, reportTimeZone: "Asia/Tokyo" },
+    ]);
   });
 
   it("says who can help to someone who may not change settings", async () => {

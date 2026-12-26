@@ -168,11 +168,29 @@ export async function planSignIn(
   });
   const verifiedEmail = verifiedEmailOf(rules, identity);
 
+  /** The account this very identity signs in to. */
+  const itsAccount = async () => {
+    const [row] = await executor
+      .select({ userId: identities.userId })
+      .from(identities)
+      .where(and(eq(identities.providerId, provider.id), eq(identities.subject, identity.subject)));
+    return row;
+  };
+
   let account: PlannedAccount;
-  const [known] = await executor
-    .select({ userId: identities.userId })
-    .from(identities)
-    .where(and(eq(identities.providerId, provider.id), eq(identities.subject, identity.subject)));
+  let known = await itsAccount();
+  let owner: Account | null = null;
+  if (!known && verifiedEmail !== null) {
+    // Only a verified address finds an account: the account whose address it is, verified too.
+    const [byEmail] = await executor
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.email, verifiedEmail), eq(users.emailVerified, true)));
+    owner = byEmail ? await accountById(executor, byEmail.id, options.lock) : null;
+    // Another first sign-in of this identity, at the same time, may have made or joined that
+    // account since the first read: then it is known, and none of the rules for an address apply.
+    if (owner) known = await itsAccount();
+  }
   if (known) {
     const user = await accountById(executor, known.userId, options.lock);
     if (!user) return refused("expired");
@@ -181,18 +199,10 @@ export async function planSignIn(
     account = { kind: "existing", user: ref(user) };
   } else {
     const email = identity.email;
-    // Only a verified address finds an account: the account whose address it is, verified too.
-    const [byEmail] =
-      verifiedEmail === null
-        ? []
-        : await executor
-            .select({ id: users.id })
-            .from(users)
-            .where(and(eq(users.email, verifiedEmail), eq(users.emailVerified, true)));
-    const owner = byEmail ? await accountById(executor, byEmail.id, options.lock) : null;
     const named = email !== null && rules.domains.includes(domainOf(email));
     if (owner) {
-      const byAddress = (failure: SignInFailure) => refused(failure, owner, true);
+      const found = owner;
+      const byAddress = (failure: SignInFailure) => refused(failure, found, true);
       if (!rules.existingAccounts) return byAddress("account-exists");
       if (!named) return byAddress("domain-not-named");
       const [other] = await executor
@@ -249,6 +259,7 @@ export async function planSignIn(
  * without one. Takes the administrators' lock, as every such change does.
  */
 async function keepsAdministrator(
+  services: Services,
   executor: Executor,
   providerId: string,
   userId: string,
@@ -262,14 +273,14 @@ async function keepsAdministrator(
   const fromProvider = held.some((row) => row.origin === providerId);
   const otherwise = held.some((row) => row.origin !== providerId);
   if (!fromProvider || otherwise) return false;
-  return wouldStrandAdministrators(executor, {
+  return wouldStrandAdministrators(services, executor, {
     provider: { providerId, userId, signIn: false, memberships: true },
   });
 }
 
 /** What a trial shows of a plan. */
 export async function describePlan(
-  executor: Executor,
+  services: Services,
   provider: ProviderRules,
   plan: Plan,
 ): Promise<TrialDecision> {
@@ -278,8 +289,9 @@ export async function describePlan(
   const kept =
     account.kind === "created"
       ? false
-      : await executor.transaction(async (tx) =>
+      : await services.db.transaction(async (tx) =>
           keepsAdministrator(
+            services,
             tx,
             provider.id,
             account.user.id,
@@ -403,7 +415,7 @@ export async function applyPlan(
   let remove = [...held].filter((id) => !wanted.has(id));
   if (
     remove.includes(ADMIN_GROUP_ID) &&
-    (await keepsAdministrator(tx, provider.id, userId, wanted))
+    (await keepsAdministrator(services, tx, provider.id, userId, wanted))
   ) {
     remove = remove.filter((id) => id !== ADMIN_GROUP_ID);
     services.logger.warn(

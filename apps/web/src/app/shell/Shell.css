@@ -233,9 +233,11 @@
 
 /* -- Collections tree -------------------------------------------------------- */
 
+/* No wider than the sidebar, whatever a row says: a long name is cut, not scrolled to. */
 .app-tree,
 .app-tree ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 

@@ -154,7 +154,7 @@ const TABLES: Readonly<Record<string, Declared>> = {
   query_executions: hiding(
     { query_hash: "a statement, without its values" },
     {
-      ...nothing("context query_hash error_code reading_id publication_id"),
+      ...nothing("context query_hash error_code cut reading_id publication_id"),
       ...nothing("agent_token_id agent_client agent_tool"),
       public_link_id: OF_CONTENT,
     },
@@ -223,7 +223,8 @@ const TABLES: Readonly<Record<string, Declared>> = {
     nothing("file folder scope marks working superseded last_run stop_job_id claim"),
   ),
   tables: readable({
-    ...nothing("schema name display_name description partition_key sort_key edited found"),
+    ...nothing("schema name display_name description partition_key sort_key main_time"),
+    ...nothing("edited found"),
     uploaded_by: OF_A_PERSON,
   }),
   upload_grants: readable(),

@@ -21,8 +21,10 @@ const READING: Readonly<Record<string, string>> = {
   "features/collections/CollectionPicker.tsx: tops.isFetching": "reads the collections again",
   "features/collections/PublicLinks.tsx: list.isFetching": "reads the links again",
   "features/collections/PublicLinks.tsx: result.isFetching": "reads what would be public again",
-  "features/account/Tokens.tsx: start.going === provider.id":
-    "leaves for a provider with nothing typed here; whoever stops the browser must get out",
+  "features/collections/PublicLinks.tsx: checking":
+    "reads what would be public with the values chosen, which take no change meanwhile",
+  "features/account/Tokens.tsx: start.leaving !== null || again.busy":
+    "leaves for a provider, and whoever stops the browser must get out; asking one holds",
 };
 
 interface Node {

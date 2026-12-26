@@ -1,6 +1,8 @@
 import type { Engine } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { useRef } from "react";
+import { ofSameThing } from "../../../app/shell/keyboard.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
@@ -108,15 +110,28 @@ function EnginePicker({ engines }: { engines: Engine[] }) {
 }
 
 function NewDatasourceForm({ engine }: { engine: Engine }) {
+  const router = useRouter();
   const navigate = useNavigate();
   const toast = useToast();
+  const made = useRef(false);
   return (
     <DatasourceForm
       key={engine.id}
       engine={engine}
-      onSaved={(detail) => {
-        toast({ tone: "success", title: t("Connected “{name}”", { name: detail.name }) });
-        void navigate({ to: "/admin/datasources/$id", params: { id: detail.id } });
+      onSaved={(detail, left) => {
+        toast({
+          tone: "success",
+          title: made.current ? t("Saved") : t("Connected “{name}”", { name: detail.name }),
+        });
+        made.current = true;
+        // What was changed while it was being connected is saved here first.
+        if (!left) {
+          void navigate({
+            to: "/admin/datasources/$id",
+            params: { id: detail.id },
+            ...ofSameThing(router),
+          });
+        }
       }}
       cancel={
         <ButtonLink to="/admin/datasources/new" search={{}} variant="quiet">

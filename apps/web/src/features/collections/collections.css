@@ -194,7 +194,10 @@
   background: var(--stone-2);
 }
 
-/* Who can open what is in a collection, beside its name: quiet, never in the way of the name. */
+/*
+ * Who can open what is in a collection, beside its name: quiet, never in the way of the name.
+ * Cut where it is long, and whole on hover and to a screen reader.
+ */
 .app-audience {
   flex: none;
   max-width: 50%;
@@ -206,6 +209,12 @@
   font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The sidebar is narrow, and a row's own gap parts the two: "You and admins" shows whole. */
+.app-nav__item > .app-audience {
+  max-width: 55%;
+  padding-left: 0;
 }
 
 .app-picker__value {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorCodeSchema } from "../errors.ts";
 import { idSchema } from "../ids.ts";
 import {
   parameterSchema,
@@ -107,6 +108,45 @@ export const downloadFormatSchema = z.enum(["csv", "jsonl"]);
 export type DownloadFormat = z.infer<typeof downloadFormatSchema>;
 
 /**
+ * The header of every file a download route answers with: the download's
+ * id, which `runRoutes.downloadOutcome` takes once the file has ended.
+ */
+export const DOWNLOAD_ID_HEADER = "X-Novi-Download";
+
+/**
+ * The limit that ended a download's file before its answer's last row:
+ *
+ * - `rows`: the most rows a download writes;
+ * - `bytes`: the most it reads of its answer;
+ * - `value`: the most one row may hold, which the next row is past.
+ */
+export const downloadCutSchema = z.enum(["rows", "bytes", "value"]);
+export type DownloadCut = z.infer<typeof downloadCutSchema>;
+
+/**
+ * How a download ended, and how many rows its file holds: every row of its
+ * answer (`whole`); the first of them, in a file that is valid and ends at
+ * a limit (`cut`); or as many as were written before it stopped, in a file
+ * whose stream broke (`failed`), of which its reader may have fewer. A file
+ * cannot say it is cut, or why it broke, and its headers are sent before
+ * the server knows.
+ */
+export const downloadOutcomeSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("whole"), rows: z.number().int().min(0) }),
+  z.strictObject({
+    state: z.literal("cut"),
+    rows: z.number().int().min(0),
+    cut: downloadCutSchema,
+  }),
+  z.strictObject({
+    state: z.literal("failed"),
+    rows: z.number().int().min(0),
+    code: errorCodeSchema,
+  }),
+]);
+export type DownloadOutcome = z.infer<typeof downloadOutcomeSchema>;
+
+/**
  * A question card of a dashboard's draft, as a run of the draft takes it:
  * the card's question by id, run as saved, or, for a question of the
  * dashboard's own that the draft made or changed, its query as the draft
@@ -157,6 +197,15 @@ const downloadOrderShape = {
   columns: z.string().min(1).max(SEALED_COLUMNS_LENGTH).optional(),
 };
 
+const dashboardRunShape = {
+  /** The question cards to run, such as those in view: the draft's, when it carries one. */
+  cardIds: z.array(idSchema).min(1).max(500),
+  /** The filters' values, by parameter id. */
+  parameters: parameterValuesSchema.optional(),
+  /** Skip the cache and replace its entries (Refresh, auto-refresh). Access is decided as always. */
+  fresh: z.boolean().optional(),
+};
+
 export const runRoutes = {
   question: defineRoute({
     method: "POST",
@@ -178,12 +227,7 @@ export const runRoutes = {
     path: "/api/v1/dashboards/:id/run",
     params: idParamsSchema,
     body: z.strictObject({
-      /** The question cards to run, such as those in view: the draft's, when it carries one. */
-      cardIds: z.array(idSchema).min(1).max(500),
-      /** The filters' values, by parameter id. */
-      parameters: parameterValuesSchema.optional(),
-      /** Skip the cache and replace its entries (Refresh, auto-refresh). Access is decided as always. */
-      fresh: z.boolean().optional(),
+      ...dashboardRunShape,
       /**
        * The editor's draft: its filters, and its cards as it holds them,
        * run in place of the saved ones. Needs what saving the dashboard
@@ -197,11 +241,28 @@ export const runRoutes = {
     summary:
       "Runs dashboard cards with the dashboard's filters, or the cards of a `draft` with its filters. Needs `view` on the dashboard (`edit`, with a draft); a card whose question the person may not see fails alone with `forbidden`.",
   }),
+  newDashboard: defineRoute({
+    method: "POST",
+    path: "/api/v1/collections/:id/dashboard-run",
+    params: idParamsSchema,
+    body: z.strictObject({ ...dashboardRunShape, draft: dashboardDraftRunSchema }),
+    response: runEventSchema,
+    stream: "ndjson",
+    summary:
+      "Runs the draft of a new dashboard. Needs edit access to the collection. Every wire is judged as a new one.",
+  }),
   adHoc: defineRoute({
     method: "POST",
     path: "/api/v1/queries/run",
     body: z.strictObject({
       query: querySchema,
+      /**
+       * The saved question this query is a draft of. The answer to SQL then
+       * names its columns as the question will once it is saved with this
+       * query, so a chart keeps the columns chosen from the draft. One that
+       * is gone or not the person's to see changes nothing.
+       */
+      draftOf: idSchema.optional(),
       /** Values for a native query's tags, by tag name. A structured query takes none. */
       parameters: parameterValuesSchema.optional(),
       /** Skip the cache and replace its entry. Access is decided as always. */
@@ -276,7 +337,7 @@ export const runRoutes = {
     response: z.string(),
     stream: "file",
     summary:
-      "Every row of a saved question as a file, up to the download limits, read from the data source as it is written. Needs what running it as saved needs; refused with `conflict` when the question is no longer at `revision`.",
+      "Every row of a saved question as a file, up to the download limits (`downloadOutcome` says afterwards whether one cut it), read from the data source as it is written. Needs what running it as saved needs; refused with `conflict` when the question is no longer at `revision`.",
   }),
   downloadCard: defineRoute({
     method: "POST",
@@ -295,7 +356,7 @@ export const runRoutes = {
     response: z.string(),
     stream: "file",
     summary:
-      "Every row of a dashboard card, with the dashboard's filters, as a file. Needs what running the card needs; refused with `conflict` when the dashboard is no longer at `revision` or the card's question at `questionRevision`.",
+      "Every row of a dashboard card, with the dashboard's filters, as a file, up to the download limits. Needs what running the card needs; refused with `conflict` when the dashboard is no longer at `revision` or the card's question at `questionRevision`.",
   }),
   downloadAdHoc: defineRoute({
     method: "POST",
@@ -310,7 +371,15 @@ export const runRoutes = {
     response: z.string(),
     stream: "file",
     summary:
-      "Every row of a query the client composed, as a file. Needs what running it needs: `query` on every table it reads, and `native` for SQL.",
+      "Every row of a query the client composed, as a file, up to the download limits. Needs what running it needs: `query` on every table it reads, and `native` for SQL.",
+  }),
+  downloadOutcome: defineRoute({
+    method: "GET",
+    path: "/api/v1/downloads/:id",
+    params: idParamsSchema,
+    response: downloadOutcomeSchema,
+    summary:
+      "How a download ended: whether its file holds every row, and if not, how many, and what cut it or why it broke. `id` is the file's `X-Novi-Download` header. It answers once the file has ended or broken, and only to the person who downloaded it; anything else is `not-found`.",
   }),
   sql: defineRoute({
     method: "POST",

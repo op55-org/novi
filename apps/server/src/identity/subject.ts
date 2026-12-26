@@ -6,7 +6,7 @@ import {
   type ParameterValues,
   type UserAttributes,
 } from "@novi/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { ReportAccess } from "../access/report.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -120,7 +120,10 @@ export async function loadUserSubject(
   return (await loadUserSubjects(db, [userId], sessionId)).get(userId) ?? null;
 }
 
-/** Active people and all their memberships at the current reading. */
+/**
+ * Active people and all their memberships at the current reading, in one
+ * statement: every request that names its person makes it.
+ */
 export async function loadUserSubjects(
   db: Executor,
   ids: string[],
@@ -134,24 +137,17 @@ export async function loadUserSubjects(
       attributes: users.attributes,
       active: users.active,
       personalCollectionId: collections.id,
+      // Read as another list of ids is, whatever the driver gives for one.
+      groupIds: sql<string[]>`array(
+        select ${memberships.groupId} from ${memberships} where ${memberships.userId} = ${users.id}
+      )`.mapWith(collections.path),
     })
     .from(users)
     .innerJoin(collections, eq(collections.ownerId, users.id))
     .where(and(inIds(users.id, ids), eq(users.active, true)));
-  const rows = await db
-    .select({ userId: memberships.userId, groupId: memberships.groupId })
-    .from(memberships)
-    .where(inIds(memberships.userId, ids));
-  const groups = new Map<string, Set<string>>();
-  for (const { userId, groupId } of rows) {
-    const set = groups.get(userId) ?? new Set<string>();
-    set.add(groupId);
-    groups.set(userId, set);
-  }
   const subjects = new Map<string, UserSubject>();
   for (const user of people) {
-    const groupIds = groups.get(user.id) ?? new Set<string>();
-    groupIds.add(EVERYONE_GROUP_ID);
+    const groupIds = new Set([...user.groupIds, EVERYONE_GROUP_ID]);
     subjects.set(user.id, {
       type: "user",
       userId: user.id,

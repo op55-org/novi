@@ -1,4 +1,5 @@
 import { pairKey } from "./pairs.ts";
+import { ownValue, recordByName } from "./records.ts";
 import { EMPTY } from "./table.ts";
 import {
   type Appearance,
@@ -81,9 +82,9 @@ export function seriesColors(
   overrides?: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {
   const slots = seriesSlots(values);
-  const colors: Record<string, string> = {};
+  const colors = recordByName<string>();
   const color = (value: string, own: string) => {
-    const chosen = overrides?.[value];
+    const chosen = ownValue(overrides, value);
     colors[value] = chosen === undefined ? own : chosenColor(chosen, appearance);
   };
   for (const [value, slot] of slots) color(value, paletteColor(slot, appearance));
@@ -111,9 +112,9 @@ export function pairColors(
   const named = values.filter((value) => value !== EMPTY);
   const slots = seriesSlots(named);
   const taken = new Set(slots.values());
-  const colors: Record<string, string> = {};
+  const colors = recordByName<string>();
   const put = (key: string, own: string) => {
-    const chosen = overrides?.[key];
+    const chosen = ownValue(overrides, key);
     colors[key] = chosen === undefined ? own : chosenColor(chosen, appearance);
   };
   if (first !== undefined) {

@@ -1,7 +1,9 @@
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { changedRows } from "../conflict.ts";
+import { toastSaying } from "../toast.ts";
 import { engine } from "./engines.ts";
 import { FakeNovi, ok, openApp, refuse, savedSource } from "./harness.tsx";
 
@@ -12,6 +14,7 @@ import { FakeNovi, ok, openApp, refuse, savedSource } from "./harness.tsx";
  */
 
 afterEach(() => {
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
 });
 
@@ -27,6 +30,25 @@ function warehouse(api: FakeNovi) {
   api.seed(source);
   return source;
 }
+
+describe("a port that is not one", () => {
+  it("is neither tested nor saved as the part of it that is a number", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = warehouse(api);
+    openApp(`/admin/datasources/${source.id}`, api);
+    const port = await screen.findByRole("spinbutton", { name: /Port/ });
+    await user.clear(port);
+    await user.type(port, "54x");
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(screen.getByText("Type the number with digits only, like 1000.")).toBeTruthy();
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "!");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(document.activeElement).toBe(port);
+    expect(api.callsTo("POST", /test/)).toHaveLength(0);
+    expect(patches(api)).toHaveLength(0);
+  });
+});
 
 describe("a change someone else saved first", () => {
   it("keeps my draft on the revision it started from, and meets the server's conflict", async () => {
@@ -142,9 +164,13 @@ describe("a change someone else saved first", () => {
 });
 
 describe("connecting", () => {
-  it("creates nothing when the person leaves while the test is on its way", async () => {
+  it.each([
+    ["once the page they chose is shown", "shown"],
+    ["before the page they chose is shown", "asked for"],
+  ])("creates nothing when the person left and its test passes %s", async (_when, by) => {
     const user = userEvent.setup();
     const api = new FakeNovi();
+    api.test = () => ok({ version: "SQLite 3.50" });
     const held = api.wire.hold("POST", /^\/api\/v1\/datasources\/test$/);
     const app = openApp("/admin/datasources/new?engine=sqlite", api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
@@ -155,12 +181,19 @@ describe("connecting", () => {
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(tests(api)).toHaveLength(1));
 
-    // Leave for the list of sources, and say yes to leaving.
+    // Leave for the groups, and say yes to leaving.
     act(() => {
-      void app.router.navigate({ to: "/admin/datasources" });
+      void app.router.navigate({ to: "/admin/groups" });
     });
-    await user.click(await screen.findByRole("button", { name: "Leave" }));
-    await screen.findByRole("heading", { name: "Data sources", level: 1 });
+    const leave = await screen.findByRole("button", { name: "Leave" });
+    if (by === "asked for") {
+      const stop = app.router.history.subscribe(() => {
+        stop();
+        held.end();
+      });
+    }
+    await user.click(leave);
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
 
     held.end();
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
@@ -197,6 +230,215 @@ describe("connecting", () => {
       tests(api).map((call) => (call.body?.settings as { path?: string } | undefined)?.path),
     ).toEqual(["/data/a.db", "/data/b.db"]);
     expect(created(api)[0]?.body?.settings).toMatchObject({ path: "/data/b.db" });
+  });
+});
+
+describe("a save on its way", () => {
+  const names = () => screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+
+  /** The form of a new SQLite source named Shop, whose connecting waits for its answer. */
+  async function connecting(user = userEvent.setup(), api = new FakeNovi()) {
+    const held = api.wire.hold("POST", /^\/api\/v1\/datasources$/);
+    const app = openApp("/admin/datasources/new?engine=sqlite", api);
+    await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
+    await user.type(
+      screen.getByRole("textbox", { name: /File on the server that runs Novi/ }),
+      "/data/shop.db",
+    );
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    return { user, api, app, held };
+  }
+
+  it.each([
+    ["once the page they chose is shown", "shown"],
+    ["before the page they chose is shown", "asked for"],
+  ])("is asked about before the page is left, and what it made is said, %s", async (_when, by) => {
+    const { user, api, app, held } = await connecting();
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    expect(leave.textContent).toContain("The save you sent may still finish.");
+    if (by === "asked for") {
+      const stop = app.router.history.subscribe(() => {
+        stop();
+        held.end();
+      });
+    }
+    await user.click(within(leave).getByRole("button", { name: "Leave" }));
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
+    held.end();
+    expect(await screen.findByText(toastSaying("Connected “Shop”"))).toBeTruthy();
+    expect(created(api)).toHaveLength(1);
+    expect(app.router.state.location.pathname).toBe("/admin/groups");
+  });
+
+  it.each([
+    {
+      how: "refused",
+      answer: refuse(409, "conflict", "A data source has this name already."),
+      says: "A data source has this name already.",
+    },
+    {
+      how: "an answer that refuses nothing",
+      answer: refuse(503, "unavailable", "Try again in a moment."),
+      says: "Try again in a moment. It may have been saved all the same.",
+    },
+  ])("that failed is said where the person went: $how", async ({ answer, says }) => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    api.wire.interrupt("POST", /^\/api\/v1\/datasources$/, () => answer);
+    const { app, held } = await connecting(user, api);
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    await user.click(within(leave).getByRole("button", { name: "Leave" }));
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
+    held.end();
+    expect(await screen.findByText(toastSaying("Novi could not connect “Shop”"))).toBeTruthy();
+    expect(screen.getByText(says)).toBeTruthy();
+    // What was typed went with the page: there is nothing to go back to.
+    expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+    expect(app.router.state.location.pathname).toBe("/admin/groups");
+  });
+
+  it("goes to the source it made, when nothing was changed since", async () => {
+    const { api, app, held } = await connecting();
+    held.end();
+    await waitFor(() =>
+      expect(app.router.state.location.pathname).toMatch(/^\/admin\/datasources\/0/),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(created(api)).toHaveLength(1);
+  });
+
+  it("keeps what was changed since in the form, to be saved to the source it made", async () => {
+    const { user, api, app, held } = await connecting();
+    // Who may use it is asked once, as it is made: it is not changed on the way.
+    for (const each of screen.getAllByRole("radio")) expect(each).toHaveProperty("disabled", true);
+    await user.type(names(), " floor");
+    held.end();
+    expect(await screen.findByText(toastSaying("Connected “Shop”"))).toBeTruthy();
+    expect(app.router.state.location.pathname).toBe("/admin/datasources/new");
+    expect(names().value).toBe("Shop floor");
+
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    await user.click(within(leave).getByRole("button", { name: "Cancel" }));
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(app.router.state.location.pathname).toMatch(/^\/admin\/datasources\/0/),
+    );
+    expect(created(api)).toHaveLength(1);
+    expect(patches(api).map((call) => call.body)).toMatchObject([{ name: "Shop floor" }]);
+    expect([...api.sources.values()].map((source) => source.name)).toEqual(["Shop floor"]);
+  });
+
+  it("leaves someone typing where they type as a source is made, and as it gets its page", async () => {
+    const { user, app, held } = await connecting();
+    const first = names();
+    await user.click(first);
+    await user.keyboard(" flo");
+    held.end();
+    expect(await screen.findByText(toastSaying("Connected “Shop”"))).toBeTruthy();
+    await user.keyboard("or");
+    expect(document.activeElement).toBe(first);
+    expect(first.value).toBe("Shop floor");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(first.isConnected).toBe(false));
+    expect(app.router.state.location.pathname).toMatch(/^\/admin\/datasources\/0/);
+    expect(app.router.history.length).toBe(1);
+    expect(document.activeElement).toBe(names());
+    await user.keyboard(" 2");
+    expect(names().value).toBe("Shop floor 2");
+  });
+
+  it("of a source there is says what is true as its answer comes", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = warehouse(api);
+    const app = openApp(`/admin/datasources/${source.id}`, api);
+    await user.type(await screen.findByRole("textbox", { name: "Name" }), " A");
+    const held = api.wire.hold("PATCH", /^\/api\/v1\/datasources\//);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    await user.type(names(), "B");
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    held.end();
+    // Saved, but for what was typed since.
+    const leave = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    await user.click(within(leave).getByRole("button", { name: "Cancel" }));
+    expect(names().value).toBe(`${source.name} AB`);
+    expect(api.sources.get(source.id)?.name).toBe(`${source.name} A`);
+  });
+});
+
+describe("another data source shown in place of one", () => {
+  it("drops a sync asked for offline, and never syncs the next one for it", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const [first, second] = ["Shop", "Items"].map((name) => {
+      const source = savedSource(engine("sqlite"), {
+        name,
+        settings: { path: `/data/${name.toLowerCase()}.db` },
+      });
+      api.seed(source);
+      return source;
+    });
+    if (!first || !second) throw new Error("No data sources.");
+    const syncs = () => api.callsTo("POST", /\/datasources\/[^/]+\/sync$/).map((call) => call.path);
+    const app = openApp(`/admin/datasources/${second.id}`, api);
+    const open = (id: string) =>
+      act(() => app.router.navigate({ to: "/admin/datasources/$id", params: { id } }));
+    // Read before, so going back to it shows it at once.
+    await screen.findByDisplayValue("Items");
+    await open(first.id);
+    await screen.findByDisplayValue("Shop");
+
+    act(() => onlineManager.setOnline(false));
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() =>
+      expect(
+        app.queryClient
+          .getMutationCache()
+          .getAll()
+          .some((each) => each.state.isPaused),
+      ).toBe(true),
+    );
+    await open(second.id);
+    await screen.findByDisplayValue("Items");
+    // It waits for no sync of its own.
+    expect(screen.getByRole("button", { name: "Sync now" }).getAttribute("aria-busy")).not.toBe(
+      "true",
+    );
+    await act(async () => onlineManager.setOnline(true));
+    await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+    expect(syncs()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(syncs()).toEqual([`/api/v1/datasources/${second.id}/sync`]));
+  });
+
+  it("a dialog open for one data source does not stay to ask about the next", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const first = savedSource(engine("sqlite"), { name: "Shop", settings: { path: "/a.db" } });
+    const second = savedSource(engine("sqlite"), { name: "Items", settings: { path: "/b.db" } });
+    api.seed(first);
+    api.seed(second);
+    const app = openApp(`/admin/datasources/${second.id}`, api);
+    const open = (id: string) =>
+      act(() => app.router.navigate({ to: "/admin/datasources/$id", params: { id } }));
+    await screen.findByDisplayValue("Items");
+    await open(first.id);
+    await screen.findByDisplayValue("Shop");
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove data source" }));
+    await screen.findByRole("dialog", { name: "Remove “Shop”?" });
+    // Back, with the dialog open: it asked about Shop, and does not come to ask about Items.
+    await open(second.id);
+    await screen.findByDisplayValue("Items");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

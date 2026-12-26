@@ -152,6 +152,22 @@ const confirmation = z.strictObject({
   revision,
   seal: z.string().length(64),
 });
+/**
+ * Words that name a card of a dashboard under review: its title, and after it what a filter lands
+ * on. `place` is where the card stands on the dashboard, counted from 1, and comes only where the
+ * words alone could be another card's. It stays apart from the words wherever it is shown, so no
+ * title can be written to pass for it.
+ */
+const reviewedCard = z.strictObject({ text: z.string(), place: z.int().positive().optional() });
+/**
+ * What changed, in words, with the output columns the words are about. Every name of a review is
+ * an entry of its own, here as in `contents` and `tables`, and is shown as one: a name can hold
+ * any mark that could be put between two.
+ */
+const reviewedChange = z.union([
+  z.string(),
+  z.strictObject({ text: z.string(), names: z.array(z.string()) }),
+]);
 const preview = confirmation.extend({
   name: z.string(),
   cards: z.int().nonnegative(),
@@ -159,11 +175,20 @@ const preview = confirmation.extend({
     controls: z.array(
       z.strictObject({
         parameter: parameterSchema,
-        cards: z.array(z.string()),
-        fields: z.array(z.string()),
+        cards: z.array(
+          reviewedCard.extend({
+            /**
+             * Set where a visitor who clears the filter leaves the card without an answer: its
+             * SQL cannot do without the value. Elsewhere clearing takes the condition away.
+             */
+            needsValue: z.literal(true).optional(),
+          }),
+        ),
+        /** What its choices come from, with the card where only that tells two apart. */
+        fields: z.array(reviewedCard),
       }),
     ),
-    cards: z.array(z.strictObject({ title: z.string(), questionId: idSchema.optional() })),
+    cards: z.array(reviewedCard.extend({ questionId: idSchema.optional() })),
     questions: z.array(
       z.strictObject({
         id: idSchema,
@@ -175,8 +200,10 @@ const preview = confirmation.extend({
     ),
   }),
   tables: z.array(z.string()),
-  omitted: z.array(z.string()),
-  changes: z.array(z.string()),
+  omitted: z.array(reviewedCard),
+  /** What to do so that a card left out can be shared, in words, where that is known. */
+  repairs: z.array(z.string()).optional(),
+  changes: z.array(reviewedChange),
   link: publicLinkSchema
     .pick({
       id: true,

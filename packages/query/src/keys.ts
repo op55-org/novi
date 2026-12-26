@@ -1,4 +1,10 @@
-import type { ColumnInfo, KeyTypes, MetadataProvider, TemporalStorage } from "@novi/core";
+import type {
+  ColumnInfo,
+  KeyTypes,
+  MetadataProvider,
+  QueryColumn,
+  TemporalStorage,
+} from "@novi/core";
 import { type KeyColumn, keyClassification, keyMatch } from "@novi/core";
 import type { ScopeColumn } from "./resolved.ts";
 import type { ScopeEntry } from "./scope.ts";
@@ -29,10 +35,36 @@ export function keyField(column: ScopeColumn, metadata: MetadataProvider): Colum
   return source;
 }
 
+function readsInstant(field: ColumnInfo, baseType: ColumnInfo["baseType"]) {
+  const storage = field.temporalStorage;
+  return storage &&
+    (baseType === "datetime" || storage === "epoch-ms" || storage === "epoch-seconds")
+    ? storage
+    : undefined;
+}
+
+/** Loading a configured time compares instants only where that reading
+ * preserves the stored key. Other fields keep their physical type. */
+export function fieldTransfer(
+  field: ColumnInfo,
+  baseType: ColumnInfo["baseType"],
+  rule: ReturnType<typeof keyClassification>,
+) {
+  const storage = readsInstant(field, baseType);
+  if (storage) return rule?.timeChecks?.[storage];
+  return field.baseType === baseType && rule?.keepsKeyOnTransfer;
+}
+
 /** A join needs only the comparison type and a name for a diagnostic. */
 export type JoinColumn = KeyColumn & {
   displayName: string;
+  /** Undefined for a query output without a stored field, null for a field using its default. */
   temporalStorage?: TemporalStorage | null;
+  /** A known source reader can rule out a match before materialization. */
+  transferable?: boolean;
+  /** The stored representation behind a loaded time. */
+  keyReading?: string | undefined;
+  keyForm?: QueryColumn["keyForm"];
 };
 
 /** Identity projections keep their field. Native outputs and materialized
@@ -47,18 +79,49 @@ export function joinColumn(
   const output = column.read.type === "position" ? column.read.description : undefined;
   if (output?.calculated || output?.kind === "aggregation" || output?.unit || output?.binning)
     return "calculation";
-  // The first pass over a combined question checks the kinds guaranteed
-  // by transfer. The rest resolves again over the actual loaded columns.
-  if (combined) return { baseType, displayName, databaseType: null };
   const field = keyField(column, metadata);
+  // The first pass knows the local source's readers. Other inputs
+  // supply their own proof when the plan resolves over loaded columns.
+  if (combined) {
+    const key: JoinColumn = { baseType, displayName, databaseType: null, transferable: true };
+    if (column.field?.datasourceId === undefined && field && metadata.keyTypes) {
+      const rule = fieldTransfer(field, baseType, keyClassification(field, metadata.keyTypes));
+      key.transferable = !!rule;
+      const storage = readsInstant(field, baseType);
+      if (storage && typeof rule === "string") {
+        key.keyReading = rule;
+        key.keyForm = { storage };
+      }
+    }
+    return key;
+  }
   if (field) return field;
   const databaseType = output?.databaseType ?? null;
   if (
     output?.kind === "breakout" &&
-    keyClassification({ baseType, databaseType }, metadata.keyTypes)?.losesKeyOnGrouping
+    keyClassification(
+      { baseType, databaseType, exactGrouping: output.exactGrouping },
+      metadata.keyTypes,
+    )?.losesKeyOnGrouping
   )
     return { baseType, displayName, databaseType: null };
-  return { baseType, databaseType, displayName };
+  // A calendar field configured as an epoch arrives in the input
+  // table as an instant. Compare it in that physical type.
+  return {
+    baseType: output?.keyReading ? "datetime" : baseType,
+    databaseType,
+    displayName,
+    keyReading: output?.keyReading,
+    keyForm: output?.keyForm,
+  };
+}
+
+/** Whether the values of the two sides are known to be written apart. No
+ * spelling is that of a type with one alone, such as a day. A side that
+ * holds no value is not written at all, so it cannot differ. */
+function writtenApart(left: JoinColumn["keyForm"], right: JoinColumn["keyForm"]) {
+  if (left?.empty || right?.empty) return false;
+  return (left?.spelling ?? "") !== (right?.spelling ?? "");
 }
 
 /** Scope and resolution distinguish an author's calculation from an
@@ -70,5 +133,45 @@ export function joinFits(
 ) {
   if (left.stored === "calculation" || right.stored === "calculation")
     return compatible(left.baseType, right.baseType);
+  if (left.stored?.transferable === false || right.stored?.transferable === false) return false;
+  if (left.stored?.keyForm?.lost || right.stored?.keyForm?.lost) return false;
+  if (writtenApart(left.stored?.keyForm, right.stored?.keyForm)) return false;
+  if (
+    left.stored?.keyReading !== right.stored?.keyReading &&
+    !(
+      left.stored?.transferable &&
+      right.stored?.transferable &&
+      (!left.stored.keyReading || !right.stored.keyReading)
+    )
+  )
+    return false;
+  if (
+    !types &&
+    left.stored?.transferable &&
+    right.stored?.transferable &&
+    left.baseType === "datetime" &&
+    right.baseType === "datetime"
+  )
+    return true;
   return !!(left.stored && right.stored && keyMatch(left.stored, right.stored, types));
+}
+
+/** Explain only what the source or the actual load established about a failed pair. */
+export function joinRefusal(left: JoinColumn, right: JoinColumn, a: string, b: string) {
+  const message = `${a} and ${b} cannot be matched exactly.`;
+  if (left.keyForm?.lost || right.keyForm?.lost) {
+    const side = left.keyForm?.lost ? `left column ${a}` : `right column ${b}`;
+    return `${message} Some stored values in the ${side} could not be loaded in one exact format. Check the values and their format at the source.`;
+  }
+  const unit = (form: JoinColumn["keyForm"]) =>
+    form?.storage === "epoch-ms"
+      ? "milliseconds"
+      : form?.storage === "epoch-seconds"
+        ? "seconds"
+        : "date and time text";
+  if (left.keyReading !== right.keyReading && left.keyForm?.storage && right.keyForm?.storage)
+    return `${message} The left column stores ${unit(left.keyForm)} and the right stores ${unit(right.keyForm)}. Choose columns with the same time format.`;
+  if (writtenApart(left.keyForm, right.keyForm))
+    return `${message} The stored time formats differ. Use the same spelling on both sides.`;
+  return `${message} Convert one side in a custom column before joining.`;
 }

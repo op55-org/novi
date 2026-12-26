@@ -24,7 +24,7 @@ layers finished one at a time.
 
 | Area | Planned |
 | --- | --- |
-| Engines | BigQuery, Snowflake, Athena, Trino, Databricks, SQL Server; structured queries on InfluxDB 1 and 2; Prometheus and Elasticsearch as native-only sources. |
+| Engines | Databricks tried against a real warehouse, with suggestions of its catalogs; BigQuery, Snowflake, Athena, Trino, SQL Server; structured queries on InfluxDB 1 and 2; Prometheus and Elasticsearch as native-only sources. |
 | Synced sources | Azure DevOps Boards and Amazon DynamoDB tried against the real services; DynamoDB exports to S3 for tables too large to scan at each sync; Jira; workbook sheets. See [Synced sources](architecture.md#synced-sources). |
 | Large data | Summary tables that answer covered questions without reading the table, first those a warehouse already keeps; scheduled refresh of dashboards; the bytes a run read and a limit on them, where an engine bills by data read. |
 | Agents | Novi as its own authorization server for MCP clients (discovery, authorization code with PKCE, registered clients); an assistant in the app whose model each person connects (signing in with ChatGPT, or a key an administrator sets), with what results may hold chosen per model provider. The tools, drafts, personal tokens, and the endpoint exist. See [Agents](architecture.md#agents). |
@@ -32,7 +32,7 @@ layers finished one at a time.
 | Large tables | Groups by a time's bucket or a number's bin, including a pivot's keys, several keys down a pivot and measures computed again from their input rows ([Large tables](architecture.md#large-tables)). Also drills on rows read on; reading on in a combined question's table, a public link, and a signed embed; filtering in a table's headers. |
 | Sharing | Signed embedding in other sites, PDF and PNG export of dashboards. |
 | Subscriptions and alerts | Reports to Slack; alerts when a question's result crosses a threshold. |
-| Identity | SAML, LDAP, proxy-header sign-in, SCIM provisioning, API keys. |
+| Identity | SAML, SCIM provisioning, API keys. |
 | Content | Verified content; search across the text of SQL questions (names and descriptions are searched today). |
 | Operations | Usage analytics dashboards; dashboards and questions as files for version control. |
 | Extensions | Loading third-party drivers and visualizations from packages named in configuration. |

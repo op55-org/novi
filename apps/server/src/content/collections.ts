@@ -22,6 +22,7 @@ import {
 } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows, unseen } from "../access/checker.ts";
 import { collectionAllows } from "../access/statements.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
 import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
@@ -227,11 +228,18 @@ export async function treeNodes(
  * groups have a grant on, so as many as there are grants), and their own
  * personal collection. Other people's personal collections are never read.
  */
-export async function collectionTops(
+export const collectionTops = (
   services: Pick<Services, "db">,
   checker: AccessChecker,
-  subject: UserSubject,
+): Promise<{ collections: CollectionTreeNode[]; canAddShared: boolean }> =>
+  onSteadyAccess(checker, () => collectionTopsOnce(services, checker));
+
+async function collectionTopsOnce(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
 ): Promise<{ collections: CollectionTreeNode[]; canAddShared: boolean }> {
+  const { subject } = checker;
+  if (subject.type !== "user") return { collections: [], canAddShared: false };
   const granted = checker.isAdmin
     ? []
     : rowsOf(
@@ -284,7 +292,15 @@ export async function collectionTops(
  * The collections in one that the subject may see, not in the trash, by
  * name, a part at a time; nothing for one in the trash.
  */
-export async function collectionChildren(
+export const collectionChildren = (
+  services: Pick<Services, "db" | "secrets" | "logger">,
+  checker: AccessChecker,
+  id: string,
+  page: { cursor?: string | undefined; limit?: number | undefined },
+): Promise<Part<CollectionTreeNode>> =>
+  onSteadyAccess(checker, () => collectionChildrenOnce(services, checker, id, page));
+
+async function collectionChildrenOnce(
   services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   id: string,
@@ -333,16 +349,27 @@ export async function collectionChildren(
  * changed; rising unless `direction` is `desc`. Ties go by id, so the order
  * is total and a part never repeats or skips what another gave.
  */
-export async function collectionItems(
+export const collectionItems = (
   services: Services,
   checker: AccessChecker,
   id: string,
-  page: {
-    cursor?: string | undefined;
-    limit?: number | undefined;
-    sort?: CollectionSort | undefined;
-    direction?: CollectionSortDirection | undefined;
-  },
+  page: ItemsPage,
+): Promise<Part<Item>> =>
+  onSteadyAccess(checker, () => collectionItemsOnce(services, checker, id, page));
+
+/** Which part of a collection's items, in which order. */
+interface ItemsPage {
+  cursor?: string | undefined;
+  limit?: number | undefined;
+  sort?: CollectionSort | undefined;
+  direction?: CollectionSortDirection | undefined;
+}
+
+async function collectionItemsOnce(
+  services: Services,
+  checker: AccessChecker,
+  id: string,
+  page: ItemsPage,
 ): Promise<Part<Item>> {
   await require(checker, id, "view");
   const sort = page.sort ?? "name";

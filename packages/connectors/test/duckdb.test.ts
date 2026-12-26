@@ -2,7 +2,7 @@ import { channel } from "node:diagnostics_channel";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DuckDBPreparedStatement, DuckDBResult, DuckDBVarCharVector } from "@duckdb/node-api";
+import { DuckDBBlobVector, DuckDBPreparedStatement, DuckDBResult } from "@duckdb/node-api";
 import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { FILE_OPEN_WORDS } from "../src/drivers/duckdb/driver.ts";
@@ -68,9 +68,41 @@ describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
     },
   );
 
+  it("reads the bytes DuckDB stores for inline and out-of-line VARCHAR codes", async () => {
+    const connection = openDuckdb({ dataFiles: csv }, context, FILE_OPEN_WORDS);
+    try {
+      const handle = await connection.run(
+        {
+          kind: "sql",
+          text: `SELECT hex(code), code FROM (VALUES ('GB'),(chr(65279)||'GB'),
+             (repeat(chr(65279),2)||'GB'),(chr(65279)||repeat('A',30)),('G'||chr(0)||'B')) AS codes(code)`,
+          params: [],
+          kinds: [],
+        },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
+      );
+      const stored = [];
+      for await (const batch of handle.batches) {
+        for (const [hex, code] of batch) {
+          stored.push(hex);
+          expect.soft(Buffer.from(String(code)).toString("hex").toUpperCase()).toBe(hex);
+        }
+      }
+      expect(stored).toEqual([
+        "4742",
+        "EFBBBF4742",
+        "EFBBBFEFBBBF4742",
+        `EFBBBF${"41".repeat(30)}`,
+        "470042",
+      ]);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("measures text where DuckDB keeps it, and never makes a string of one too large", async () => {
     const connection = openDuckdb({ dataFiles: csv }, context, FILE_OPEN_WORDS);
-    const made = vi.spyOn(DuckDBVarCharVector.prototype, "getItem");
+    const made = vi.spyOn(DuckDBBlobVector.prototype, "getItemBytes");
     try {
       const handle = await connection.run(
         {
@@ -89,8 +121,7 @@ describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
       const rows: unknown[][] = [];
       for await (const batch of handle.batches) rows.push(...batch);
       expect(rows).toEqual([["small", { oversize: 16777219 }, null]]);
-      const longest = Math.max(...made.mock.results.map((result) => String(result.value).length));
-      expect(longest).toBeLessThan(1024);
+      expect(made.mock.results.map((result) => result.value?.byteLength)).toEqual([5]);
     } finally {
       made.mockRestore();
       await connection.close();
@@ -102,7 +133,7 @@ describe("DuckDB's reading of a row of large values", { timeout: 30_000 }, () =>
   /** Runs `text` with a budget of `maxBytes`; the rows, and the length of each string DuckDB was asked to make. */
   async function read(text: string, maxBytes: number) {
     const connection = openDuckdb({ dataFiles: csv }, context, FILE_OPEN_WORDS);
-    const made = vi.spyOn(DuckDBVarCharVector.prototype, "getItem");
+    const made = vi.spyOn(DuckDBBlobVector.prototype, "getItemBytes");
     try {
       const handle = await connection.run(
         { kind: "sql", text, params: [], kinds: [] },
@@ -110,7 +141,7 @@ describe("DuckDB's reading of a row of large values", { timeout: 30_000 }, () =>
       );
       const rows: unknown[][] = [];
       for await (const batch of handle.batches) rows.push(...batch);
-      const lengths = made.mock.results.map((result) => String(result.value ?? "").length);
+      const lengths = made.mock.results.map((result) => result.value?.byteLength ?? 0);
       return { rows, lengths };
     } finally {
       made.mockRestore();
@@ -187,6 +218,8 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
     expect(names).toEqual(
       expect.arrayContaining(["sales", "events", "people", "customers", "orders"]),
     );
+    // DuckDB keeps no table by a time: an administrator names its main one.
+    expect(tables.every((table) => table.mainTime === null)).toBe(true);
     const sales = tables.find((table) => table.name === "sales");
     expect(sales?.columns.map((column) => [column.name, column.baseType])).toEqual([
       ["region", "string"],

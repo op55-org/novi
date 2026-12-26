@@ -91,6 +91,39 @@ describe("the sentences", () => {
     expect(said("user.reset-password", 0)).toBe("Ana Novak set a new password with a reset link");
   });
 
+  it("says what became of a report as it was recorded, never a count nobody made", () => {
+    const entity = { id: "x", name: "Sales" };
+    const said = (details: ActivityEvent["details"]) =>
+      sentenceOf(event("subscription.send", 0, { entity, details }));
+    const grown = "Not sent. This report has more than 100 recipients. Choose a smaller group.";
+    expect(said({ result: grown, recipients: null, delivered: 0, tooMany: true })).toBe(
+      `Ana Novak · Sales · ${grown}`,
+    );
+    const skipped = "Skipped because the previous sending was still running.";
+    expect(said({ result: skipped, recipients: 0, delivered: 0 })).toBe(
+      `Ana Novak · Sales · ${skipped}`,
+    );
+    expect(said({ result: "1 of 2 sent. 1 stopped receiving.", recipients: 2, delivered: 1 })).toBe(
+      "Ana Novak · Sales · 1 of 2 sent. 1 stopped receiving.",
+    );
+    // Everyone got it, which is recorded in one word beside the counts.
+    expect(said({ result: "Sent", recipients: 3, delivered: 3 })).toBe(
+      "Ana Novak · Sales · 3 of 3 sent.",
+    );
+    expect(said({ result: "Sent" })).toBe("Ana Novak · Sales · Sent");
+    // A note recorded after the word keeps its place after the counts.
+    const note = "A question could not run. Open it in Novi and check its data source.";
+    expect(said({ result: `Sent ${note}`, recipients: 3, delivered: 3 })).toBe(
+      `Ana Novak · Sales · 3 of 3 sent. ${note}`,
+    );
+    expect(said({ result: `3 of 3 sent. ${note}`, recipients: 3, delivered: 3 })).toBe(
+      `Ana Novak · Sales · 3 of 3 sent. ${note}`,
+    );
+    const uncounted: ActivityEvent["details"][] = [{}, { recipients: 3 }, { delivered: 3 }];
+    for (const counts of uncounted)
+      expect(said({ ...counts, result: `Sent ${note}` })).toBe(`Ana Novak · Sales · Sent ${note}`);
+  });
+
   it("says what a change of the settings changed, from what to what, and a secret one only as changed", () => {
     const actor = { id: ME_ID, name: "Ana Novak" };
     const said = (changed: Json) =>
@@ -107,6 +140,18 @@ describe("the sentences", () => {
       ]),
     ).toBe(
       "Ana Novak changed the settings (Site name: “Novi” to “Acme�”; Time zone: UTC to America/New York; Weeks start on: Monday to Sunday; Runs kept: 1 day to everything)",
+    );
+    expect(
+      said([
+        { setting: "largeTableRows", from: 10_000_000, to: null },
+        {
+          setting: "largeTablePeriod",
+          from: { amount: 30, unit: "day" },
+          to: { amount: 1, unit: "quarter" },
+        },
+      ]),
+    ).toBe(
+      "Ana Novak changed the settings (Rows of a large table: 10,000,000 to no table is large; A large table opens on: the previous 30 days and today to the previous quarter and this quarter)",
     );
     const map = {
       version: 1,

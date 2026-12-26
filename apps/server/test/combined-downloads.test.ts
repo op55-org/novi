@@ -1,8 +1,16 @@
+import { setTimeout as tick } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { call, col, type Join, runRoutes, type StructuredQuery } from "@novi/core";
-import { desc, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  call,
+  col,
+  DOWNLOAD_ID_HEADER,
+  type Join,
+  runRoutes,
+  type StructuredQuery,
+} from "@novi/core";
+import { eq } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryExecutions } from "../src/db/schema.ts";
 import { PIECE_BYTES } from "../src/pipeline/stream.ts";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
@@ -44,6 +52,14 @@ const download = (world: CombinedWorld, query: StructuredQuery) =>
   rawRequest(world.server, world.clients.builder, runRoutes.downloadAdHoc, {
     body: { query, format: "csv" },
   });
+
+/** Waits, in rounds the test's own clock does not hold, until `ready`. */
+async function inTurns(ready: () => boolean): Promise<void> {
+  for (let round = 0; !ready(); round++) {
+    if (round === 3_000) throw new Error("It never came.");
+    await tick(5);
+  }
+}
 
 /** Customers of Shop copy with their numbers of Shop: the small input first, one row a number. */
 const numbersOfCustomers = (world: CombinedWorld): StructuredQuery => ({
@@ -225,51 +241,60 @@ describe("one person's statements, on the default limits", () => {
 
 describe("a download's time limit", () => {
   let world: CombinedWorld;
-  const LIMIT_MS = 1_000;
+  /** Shorter than a client may read nothing (`stallMs`), so what breaks a file here is its time. */
+  const LIMIT_MS = 20_000;
   beforeAll(async () => {
     world = await buildCombinedWorld({
       numbers: 5_000,
       runLimits: { downloadTimeoutMs: LIMIT_MS },
     });
+    expect(world.server.services.pipeline.limits.stallMs).toBeGreaterThan(LIMIT_MS);
   }, 120_000);
   afterAll(() => world?.stop());
+  // The clock stands still but where a test moves it, so what the run and its file take
+  // of the machine takes nothing from their time.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
-  /** Reads the file's first piece, waits past its time limit, and reads on: how that ends. */
-  async function readLate(response: Response) {
+  /** Reads the file's first piece, moves the clock by `ms`, and reads on: its text, or how it broke. */
+  async function readAfter(response: Response, ms: number) {
     const reader = (response.body as ReadableStream<Uint8Array>).getReader();
-    await reader.read();
-    await new Promise((resolve) => setTimeout(resolve, LIMIT_MS + 500));
+    const pieces: Uint8Array[] = [];
+    const first = await reader.read();
+    if (first.value) pieces.push(first.value);
+    vi.advanceTimersByTime(ms);
     for (;;) {
       try {
-        if ((await reader.read()).done) return "read whole";
+        const { value, done } = await reader.read();
+        if (done) return { text: Buffer.concat(pieces).toString("utf8"), broke: null };
+        pieces.push(value);
       } catch (error) {
-        return (error as { code?: string }).code ?? String(error);
+        return { text: null, broke: (error as { code?: string }).code ?? String(error) };
       }
     }
   }
 
-  /** The recorded error of the latest download, once it is recorded. */
-  async function recorded(): Promise<string | null> {
-    for (let round = 0; round < 400; round++) {
-      const [last] = await world.server.services.db
-        .select({ error: queryExecutions.errorCode })
-        .from(queryExecutions)
-        .where(eq(queryExecutions.context, "download"))
-        .orderBy(desc(queryExecutions.startedAt))
-        .limit(1);
-      if (last?.error) return last.error;
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    return null;
+  /** The error a download was recorded with, as it stands once its file has ended or broken. */
+  async function recorded(response: Response): Promise<string | null | undefined> {
+    const [run] = await world.server.services.db
+      .select({ error: queryExecutions.errorCode })
+      .from(queryExecutions)
+      .where(eq(queryExecutions.id, response.headers.get(DOWNLOAD_ID_HEADER) ?? ""));
+    return run?.error;
   }
 
   it("breaks a combined download's file not read whole by then, and gives back what it held", async () => {
+    const builder = (await world.clients.builder.me()).user.id;
     const response = await download(world, withNames(world));
     expect(response.status).toBe(200);
-    expect(await readLate(response)).toBe("query-timeout");
-    const builder = (await world.clients.builder.me()).user.id;
+    expect(await readAfter(response, LIMIT_MS)).toEqual({ text: null, broke: "query-timeout" });
+    expect(await recorded(response)).toBe("query-timeout");
+    vi.useRealTimers();
     expect(await nothingHeld(world.server, [builder])).toEqual(NOTHING);
-    expect(await recorded()).toBe("query-timeout");
   });
 
   it("breaks a file of one source whose statement has ended, its rows waiting to be read", async () => {
@@ -278,17 +303,24 @@ describe("a download's time limit", () => {
       ...world.table("shop", "numbers"),
       stages: [{ fields: [col("label")], limit: 2_000 }],
     };
+    const builder = (await world.clients.builder.me()).user.id;
     const response = await download(world, query);
     expect(response.status).toBe(200);
-    expect(await readLate(response)).toBe("query-timeout");
-    const builder = (await world.clients.builder.me()).user.id;
+    await inTurns(() => world.server.services.pipeline.gate.running(`user:${builder}`) === 0);
+    expect(await readAfter(response, LIMIT_MS)).toEqual({ text: null, broke: "query-timeout" });
+    vi.useRealTimers();
     expect(await nothingHeld(world.server, [builder])).toMatchObject({ memory: 0, places: 0 });
   });
 
-  it("writes a file read in time whole", async () => {
+  it("writes whole a file whose last byte is read in time, however late that is", async () => {
     const response = await download(world, withNames(world));
-    const lines = (await response.text()).replace(/^﻿/, "").split("\r\n").slice(0, -1);
-    expect(lines).toHaveLength(5_001);
+    expect(response.status).toBe(200);
+    const { text, broke } = await readAfter(response, LIMIT_MS - 1);
+    // Its time passes once it has ended, and breaks nothing.
+    vi.advanceTimersByTime(1);
+    expect(broke).toBeNull();
+    expect(text?.split("\r\n").slice(0, -1)).toHaveLength(5_001);
+    expect(await recorded(response)).toBeNull();
   });
 });
 

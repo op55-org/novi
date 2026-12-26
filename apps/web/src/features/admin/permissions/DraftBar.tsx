@@ -1,9 +1,9 @@
 import { isNoviError } from "@novi/core";
 import { useBlocker } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-import { ConflictDialog, isAbort, useOneAtATime } from "../../../app/saving.tsx";
+import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
-import { Button, ConfirmDialog, Dialog, DialogError, DialogFooter } from "../../../ui/index.ts";
+import { Button, Dialog, DialogError, DialogFooter, useToast } from "../../../ui/index.ts";
 import { ReviewContext } from "./effects.tsx";
 
 export interface DraftBarProps {
@@ -20,7 +20,7 @@ export interface DraftBarProps {
   onTakeTheirs: () => Promise<void>;
   /** Reads what someone else saved and puts the changes on top of it. */
   onKeepMine: () => Promise<void>;
-  /** What the changes are to, for leaving without saving: "the permissions on Sales". */
+  /** What the changes are to, for someone leaving: "the permissions on Sales". */
   subject: string;
 }
 
@@ -28,7 +28,7 @@ export interface DraftBarProps {
  * The changes held on a permissions screen: how many there are, Discard,
  * and Save, which lists them before they are saved. A save someone else got
  * ahead of offers to keep these changes on top of theirs, or to drop them.
- * Leaving with changes asks first.
+ * Leaving with changes asks first, during a save too.
  */
 export function DraftBar({
   changes,
@@ -38,8 +38,9 @@ export function DraftBar({
   onKeepMine,
   subject,
 }: DraftBarProps) {
+  const toast = useToast();
+  const { run, saving, leave } = useFormSave();
   const [reviewing, setReviewing] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [conflict, setConflict] = useState(false);
   const dirty = changes.length > 0;
@@ -48,31 +49,28 @@ export function DraftBar({
     shouldBlockFn: ({ current, next }) =>
       current.pathname !== next.pathname ||
       JSON.stringify(current.search) !== JSON.stringify(next.search),
-    disabled: !dirty || saving,
+    disabled: !dirty,
     enableBeforeUnload: dirty,
     withResolver: true,
   });
 
-  const once = useOneAtATime<"save">();
-  const save = () =>
-    once.run("save", async () => {
-      setSaving(true);
-      setError(null);
-      try {
-        await onSave();
-        setReviewing(false);
-      } catch (caught) {
-        if (isAbort(caught)) return;
+  const save = () => {
+    setError(null);
+    return run(onSave, {
+      take: () => setReviewing(false),
+      saved: () => toast({ tone: "success", title: t("Saved") }),
+      failed: (caught) => {
         if (isNoviError(caught) && caught.code === "conflict") {
           setReviewing(false);
           setConflict(true);
-        } else {
-          setError(caught);
-        }
-      } finally {
-        setSaving(false);
-      }
+        } else setError(caught);
+      },
+      left: {
+        saved: () => t("Saved {subject}", { subject }),
+        failed: t("Novi could not save {subject}", { subject }),
+      },
     });
+  };
 
   return (
     <>
@@ -123,18 +121,12 @@ export function DraftBar({
         onTakeTheirs={onTakeTheirs}
         onKeepMine={onKeepMine}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to {subject} will be lost.", { subject })}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saving}
+        unsaved={dirty}
+        lost={t("Your changes to {subject} will be lost.", { subject })}
+        onLeave={leave}
       />
     </>
   );

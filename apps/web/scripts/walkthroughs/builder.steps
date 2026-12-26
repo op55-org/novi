@@ -93,13 +93,13 @@
   click=role=option[name=/^Created at/]
   click=role=option[name=/^Month/]
   expect=css=.viz-chart
-  # A filter on the result: months whose figure passes 140.
+  # A filter on the result: months whose figure passes 140, typed as soon as the condition is chosen.
   click=role=button[name="Add to the question"]
   click=role=option[name="Filter on the result"]
   click=role=option[name=/^Sum of Net/]
   click=role=combobox >> text=is between
   click=role=option[name="is more than"]
-  fill=role=dialog >> role=textbox::140
+  type=140
   press=Enter
   expect=text=keeping months where
   expect=css=.viz-chart
@@ -122,6 +122,29 @@
   expect=css=.viz-chart, .viz-grid
   wait=600
   shot=11-on-saved
+
+# A filter on the previous months, its number emptied: nothing is applied
+# until there is one, and Escape gives back what was there.
+/question/new
+  fill=role=combobox[name="Search tables and saved questions"]::ord
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Filter"]
+  click=role=option[name=/^Created at/]
+  fill=role=spinbutton[name="How many"]::
+  press=Enter
+  expect=role=dialog >> text=A number is needed.
+  expect-value=role=spinbutton[name="How many"]::
+  expect-none=role=button[name=/^Filter: /]
+  shot=14-number-needed
+  press=Escape
+  expect-none=text=A number is needed.
+  expect-value=role=spinbutton[name="How many"]::3
+  fill=role=spinbutton[name="How many"]::6
+  press=Enter
+  expect=role=button[name="Filter: Created at is in the previous 6 months"]
+  expect=css=.viz-grid
 
 # The columns to show: chosen and ordered.
 /question/new

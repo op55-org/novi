@@ -11,7 +11,7 @@ import {
   type Json,
   NoviError,
   type SettingChange,
-  type SettingsRead,
+  type SettingsAdministered,
   tileAddressIssues,
   timeZoneSchema,
   trashKeptDaysSchema,
@@ -37,6 +37,8 @@ const KEYS: Record<keyof InstanceSettings, string> = {
   runsKeptDays: "runs-kept-days",
   auditKeptDays: "audit-kept-days",
   trashKeptDays: "trash-kept-days",
+  largeTableRows: "large-table-rows",
+  largeTablePeriod: "large-table-period",
 };
 
 /** Bumped each time the content grants are replaced (see the permissions screens). */
@@ -108,9 +110,10 @@ export async function holdTrashKeptDays(tx: Executor): Promise<number | null> {
  * The settings with the revision they are at, read as of one moment (a
  * read-only transaction at repeatable read), so an update naming that
  * revision cannot undo a change its reader never saw; with `limits`, the
- * server's, as it holds work to them.
+ * server's, as it holds work to them. Every one of them, which only an
+ * administrator is given (`settingsForEveryone` for anyone else).
  */
-export function readSettings(db: Database, limits: InstanceLimits): Promise<SettingsRead> {
+export function readSettings(db: Database, limits: InstanceLimits): Promise<SettingsAdministered> {
   return db.transaction(
     async (tx) => ({
       ...(await readInstanceSettings(tx)),

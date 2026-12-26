@@ -2,8 +2,9 @@
 # a dashboard card's, and the card's expanded view's, as SVG and as PNG,
 # each file checked (an SVG is one document that runs and loads nothing
 # and says the chart's name and its notice; a PNG is an image with a
-# size); the drawing kept in its box while the settings panel opens beside
-# it, and nothing closed in the panel taking room. Prepare first with
+# size); a file of rows that a limit cut, said whole under the answer; the
+# drawing kept in its box while the settings panel opens beside it, and
+# nothing closed in the panel taking room. Prepare first with
 # pictures-prepare.mjs, which prints the variables these steps read:
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only \
@@ -21,6 +22,15 @@
   download-has=Title could not be used as saved
   click=role=button[name="Download"]
   download=role=menuitem[name="PNG"]
+  # A file that a limit cut: what is said of it shows under the answer to its last word.
+  eval=(() => { const real = window.fetch; window.fetch = (input, init) => String(input).includes("/api/v1/downloads/") ? Promise.resolve(new Response(JSON.stringify({ state: "cut", rows: 5, cut: "rows" }), { headers: { "Content-Type": "application/json" } })) : real(input, init); })()
+  click=role=button[name="Download"]
+  download=role=menuitem[name="CSV"]
+  expect=css=.run-downloads >> text=ask an administrator to raise the limit.
+  eval=(() => { const said = document.querySelector(".run-downloads"); if (said.scrollHeight > said.clientHeight) throw new Error(`What is said of a cut file shows ${said.clientHeight} of its ${said.scrollHeight} pixels.`); })()
+  shot=cut-download
+  click=css=.run-downloads >> role=button[name="Dismiss"]
+  expect-none=css=.run-downloads > p
   # The drawing never shows outside its box: at the moment the panel opens, before
   # the chart is drawn again at its new width, what lies over the panel is the panel.
   eval=(async () => { const button = [...document.querySelectorAll("button")].find((each) => each.textContent.trim() === "Settings"); if (!button) throw new Error("No Settings button."); button.click(); await Promise.resolve(); await Promise.resolve(); const panel = document.querySelector(".question-result__panel--settings"); if (!panel) throw new Error("The settings panel did not open."); const box = panel.getBoundingClientRect(); for (const y of [0.25, 0.5, 0.75]) { const hit = document.elementFromPoint(box.left + 12, box.top + box.height * y); if (hit && !panel.contains(hit)) throw new Error(`The drawing shows over the settings panel: ${hit.tagName} ${hit.getAttribute("class") ?? ""}`); } })()

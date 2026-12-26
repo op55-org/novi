@@ -38,7 +38,7 @@ export function apiQuery<R extends RouteContract>(contract: R, ...args: CallArgs
 export const RUN_KEY = "run";
 
 /** Whether an error is the server's refusal, which asking again will not change. */
-function isRefusal(error: unknown): boolean {
+export function isRefusal(error: unknown): boolean {
   return isNoviError(error) && error.status >= 400 && error.status < 500;
 }
 

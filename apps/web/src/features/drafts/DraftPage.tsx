@@ -16,9 +16,11 @@ import {
   PageHeader,
   SkeletonText,
 } from "../../ui/index.ts";
-import { draftOf } from "../dashboards/document.ts";
+import "../dashboards/dashboard.css";
+import { DashboardView } from "../dashboards/Dashboard.tsx";
+import { draftOf, type DashboardDraft as Edit } from "../dashboards/document.ts";
 import { NewDashboardDialog } from "../dashboards/NewDashboardDialog.tsx";
-import { stashEdit } from "../dashboards/stash.ts";
+import { peekStashedEdit, stashEdit } from "../dashboards/stash.ts";
 import { draftAddress } from "../questions/draft.ts";
 
 const route = getRouteApi("/app/drafts/$id");
@@ -26,15 +28,28 @@ const route = getRouteApi("/app/drafts/$id");
 /**
  * `/drafts/:id`, where an agent's draft opens: the page the person knows
  * takes it as unsaved changes. A question's opens on the question page; a
- * dashboard's in its editor, a new dashboard's once the person has made
- * it. Nothing is saved until they save it, and saving it finishes the
- * draft (the save names it). A draft that is not theirs, has expired, was
- * saved already, or went with something deleted for good does not open: the
- * server answers all of them alike.
+ * dashboard's in its editor, a new one at the draft's address. Saving
+ * names the draft and finishes it. A draft that is not theirs, has
+ * expired, was saved already, or went with something deleted for good does
+ * not open: the server answers all of them alike.
  */
 export function DraftPage() {
   const { id } = route.useParams();
-  const draft = useQuery({ ...apiQuery(draftRoutes.get, { params: { id } }), staleTime: Infinity });
+  return <OpenDraft key={id} id={id} />;
+}
+
+function OpenDraft({ id }: { id: string }) {
+  const keep = useKeptWork();
+  const [kept] = useState(() => peekStashedEdit(keep, id));
+  const creatingIn = kept?.draft.creatingIn;
+  const draft = useQuery({
+    ...apiQuery(draftRoutes.get, { params: { id } }),
+    staleTime: Infinity,
+    gcTime: 0,
+    enabled: !creatingIn,
+  });
+  // Coming back from the question builder must also work if the agent finished the draft meanwhile.
+  if (kept && creatingIn) return <NewEditor id={id} edit={{ ...kept.draft, creatingIn }} />;
   if (draft.isPending) {
     return (
       <Page title={t("Draft")}>
@@ -216,51 +231,65 @@ function OpenDashboardChange({
   );
 }
 
-/**
- * A draft of a new dashboard: the person makes it, named and placed as
- * the draft says unless they choose otherwise, and its editor opens with
- * the draft's cards as unsaved changes.
- */
+/** Choosing a name and collection for the editor writes nothing to either. */
 function OpenNewDashboard({ draft }: { draft: DashboardDraft }) {
   const me = useMe();
-  const navigate = useNavigate();
-  const keep = useKeptWork();
   const [open, setOpen] = useState(true);
-  const [unkept, setUnkept] = useState(false);
+  const [choice, start] = useState<{
+    name: string;
+    description: string | null;
+    collectionId: string;
+  }>();
+  if (choice)
+    return (
+      <NewEditor
+        id={draft.id}
+        edit={{
+          ...draftOf(draft),
+          name: choice.name,
+          description: choice.description,
+          creatingIn: choice.collectionId,
+        }}
+      />
+    );
   return (
     <Page title={draft.name}>
       <PageHeader title={draft.name} description={draft.description} />
-      {unkept ? (
-        <EmptyState
-          title={t("Novi could not keep this draft in this tab")}
-          description={t("Allow this site to store data, then open the link again.")}
-          headingLevel={2}
-        />
-      ) : (
-        <div>
-          <Button variant="primary" onClick={() => setOpen(true)}>
-            {t("Create dashboard")}
-          </Button>
-        </div>
-      )}
+      <div>
+        <Button variant="primary" onClick={() => setOpen(true)}>
+          {t("Open editor")}
+        </Button>
+      </div>
       <NewDashboardDialog
         open={open}
         onOpenChange={setOpen}
         collectionId={draft.collectionId ?? me.user.personalCollectionId}
         initial={{ name: draft.name, description: draft.description }}
-        onCreated={(dashboard) => {
-          if (!keepForEditor(keep, dashboard, draft)) {
-            setUnkept(true);
-            return;
-          }
-          void navigate({
-            to: "/dashboard/$id",
-            params: { id: dashboard.id },
-            search: {},
-            replace: true,
-          });
-        }}
+        onStart={start}
       />
     </Page>
+  );
+}
+
+/** No saved cards, wires, questions or audience exist until the first save. */
+function NewEditor({ id, edit }: { id: string; edit: Edit & { creatingIn: string } }) {
+  return (
+    <DashboardView
+      creating={edit}
+      dashboard={{
+        id,
+        collectionId: edit.creatingIn,
+        name: edit.name,
+        description: edit.description,
+        revision: 0,
+        parameters: [],
+        tabs: [],
+        cards: [],
+        questions: [],
+        archived: false,
+        actions: { edit: true, move: false },
+        audience: { kind: "groups", groups: [], more: 0 },
+      }}
+    />
   );
 }

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { authStatusQuery } from "../../api/index.ts";
 import { Breadcrumbs } from "../../ui/index.ts";
@@ -33,6 +33,13 @@ export function Page({ title, crumbs, width = "measure", children }: PageProps) 
   useDocumentTitle(title);
   const shell = useMaybeShell();
   const target = shell?.crumbsTarget ?? null;
+  // As React puts one page in place of another, this one hears that it goes before anything of
+  // it is taken away, and the other that it came once all of it is there. No key falls between.
+  const keyboard = shell?.keyboard;
+  useLayoutEffect(() => {
+    keyboard?.arrive();
+    return () => keyboard?.leave();
+  }, [keyboard]);
   const trail = crumbs !== undefined && crumbs.length > 1 ? crumbs : null;
   return (
     <>

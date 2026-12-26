@@ -1,10 +1,59 @@
-import { NoviError, type RelationInfo, type TimeUnit } from "@novi/core";
-import { lex } from "@novi/query";
+import { NoviError, type RelationInfo, readableCalendar, type TimeUnit } from "@novi/core";
+import { type JoinColumn, lex } from "@novi/query";
 import { likePattern } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, StoredRead, TextMatch } from "../dialect.ts";
-import { raw, render, type Sql, sql, word } from "../sql.ts";
+import type {
+  ClockPart,
+  Compiled,
+  Dialect,
+  StoredRead,
+  TextMatch,
+  TimeSettings,
+} from "../dialect.ts";
+import { param, raw, render, type Sql, sql, word } from "../sql.ts";
 
 /** Pieces several dialects share. */
+
+/** Calendars starting inside the result clock but extending beyond its last day.
+ * Casting a far-off DATE to timestamp could overflow. Keep each bound in
+ * the column's type and include the whole of the last visible millisecond,
+ * by ending before the next one (every zone's last is a whole second).
+ * The bound is a constant the planner folds. Text cast to a time, or an
+ * interval added to one, would be worked out again for each row. */
+export const calendarPresent: NonNullable<Dialect["keyPresent"]> = (value, field, settings) => {
+  const end = calendarEnd(field, settings);
+  return end && sql`${value} ${raw(end.included ? "<=" : "<")} ${end.bound}`;
+};
+
+/** The times past the calendar `calendarPresent` keeps to. */
+export const calendarPast = (
+  value: Sql,
+  field: JoinColumn,
+  settings: TimeSettings,
+): Sql | undefined => {
+  const end = calendarEnd(field, settings);
+  return end && sql`${value} ${raw(end.included ? ">" : ">=")} ${end.bound}`;
+};
+
+/** The last time of the result's calendar in a column's own type, or the first past it. */
+function calendarEnd(
+  field: JoinColumn,
+  settings: TimeSettings,
+): { bound: Sql; included: boolean } | undefined {
+  const base = field.baseType,
+    storage = field.temporalStorage;
+  if (base !== "date" && base !== "datetime") return;
+  if (storage === "epoch-ms" || storage === "epoch-seconds" || storage === "iso-text") return;
+  const local =
+    storage === "local" ||
+    (!storage && !/timestamptz|with time zone/i.test(field.databaseType ?? ""));
+  const clock = base === "date" ? settings.reportTimeZone : local ? settings.sourceTimeZone : "UTC";
+  const [, end] = readableCalendar(clock);
+  const last = new Date(end).toISOString().slice(1);
+  if (base === "date")
+    return { bound: param(last.slice(0, last.indexOf("T")), "date"), included: true };
+  const after = param(last.replace(".000Z", ".001"), "local");
+  return { bound: local ? after : sql`(${after} AT TIME ZONE 'UTC')`, included: false };
+}
 
 /**
  * An identifier quoted with `quote`, doubling it inside. Names are written

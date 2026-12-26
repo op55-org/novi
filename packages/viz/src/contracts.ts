@@ -158,7 +158,7 @@ export interface SettingIssue {
    * the results” is shown."
    */
   message: string;
-  /** Values of the message's placeholders, other than `{column}`. */
+  /** Values of the message's placeholders; `{column}` is `column`'s name where it is not among them. */
   values?: MessageValues | undefined;
   /**
    * Where `unfit` because a picker apart from this one holds the column
@@ -217,6 +217,7 @@ export interface BuildInput<S> {
  * | `cut-off` | Are drawn past an end a person set for the value axis, and cut off there. |
  * | `shared` | Share a pivot's cell with another row, where their measure does not add up: the cell says it holds several values, and theirs are not shown. |
  * | `gathered` | Are drawn as one part with others: a pie's smaller slices, as "Other". |
+ * | `goal-outside` | Are drawn without the goal set for them, which their axis cannot show. |
  */
 export type DrawingIssueReason =
   | "missing"
@@ -238,7 +239,8 @@ export type DrawingIssueReason =
   | "not-finite"
   | "size-key"
   | "unnamed"
-  | "unbalanced";
+  | "unbalanced"
+  | "goal-outside";
 
 /**
  * Rows of the result a drawing does not show as they are, and why: the
@@ -340,6 +342,18 @@ export interface ChartDrawing {
    */
   annotations?: readonly string[] | undefined;
   /**
+   * The lines among them that say something of the whole chart (a goal),
+   * in words: for its description, the keyboard's reading, a picture, and a
+   * report, which say what is drawn and nothing else.
+   */
+  lines?: readonly DrawnLine[] | undefined;
+  /**
+   * What became of settings that only drawing decides (a goal's measure
+   * the chart does not draw), in English as `resolve` gives its issues:
+   * the page, the panel, and exports say them as they say those.
+   */
+  settingIssues?: readonly SettingIssue[] | undefined;
+  /**
    * The time column along the x axis, where brushing across the plot
    * selects a range of it (read with a `BrushClick`); absent where a brush
    * would mean nothing.
@@ -348,6 +362,16 @@ export interface ChartDrawing {
   truncated: boolean;
   /** Rows not drawn as they are, and why. */
   issues?: DrawingIssue[] | undefined;
+}
+
+/** A line drawn across a chart, and what is said of it. */
+export interface DrawnLine {
+  /** Its mark's `id`, one of the drawing's `annotations`. */
+  id: string;
+  /** What is written on it, empty for nothing. */
+  label: string;
+  /** What it is, whole: "Goal for Conversion: 15.0%". Its mark says as much, once, in the chart's description. */
+  words: string;
 }
 
 /** A table of the result's rows: what the web app makes a Herceg grid model of (see `gridModelOptions`). */
@@ -388,6 +412,8 @@ export interface GridDrawing {
   truncated: boolean;
   /** Rows not drawn as they are, and why. */
   issues?: DrawingIssue[] | undefined;
+  /** Why the rows are shown as a table instead of the drawing chosen, and what to do: said first. */
+  instead?: Pick<Notice, "text" | "source"> | undefined;
 }
 
 /** How a drawing reads past the row limit, and what changes where it does. */
@@ -421,6 +447,12 @@ export interface PivotDrawing {
   apart?: { column: string; several: string }[] | undefined;
   /** A totals row and column; only for measures that add up. */
   totals: boolean;
+  /**
+   * The rows of the answer as a table, where they make more columns than
+   * the grid takes (`pivotTooWide`): what is drawn of them. The pivot
+   * itself is drawn only while it reads on, which bounds its headings.
+   */
+  held?: GridDrawing | undefined;
   fields: FieldRule[];
   timeZone: string;
   locale: string;

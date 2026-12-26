@@ -257,7 +257,7 @@ function reachOf(
 }
 
 /** One PGlite in the process, which every server reaches through a handle of its own. */
-async function pgliteDatabase(
+export async function pgliteDatabase(
   signals: "bus" | "none",
   transactions: "serial" | "interleaved",
 ): Promise<ClusterDatabase> {

@@ -362,6 +362,12 @@ describe("people", () => {
     await user.click(await screen.findByRole("button", { name: "Actions for Mia Horvat" }));
     await user.click(await screen.findByRole("menuitem", { name: "Deactivate" }));
     const confirm = await screen.findByRole("alertdialog", { name: "Deactivate Mia Horvat?" });
+    // What stops until they are reactivated, and what reactivating does not bring back.
+    expect(
+      within(confirm).getByText(
+        /public links and subscriptions stop until they are reactivated, and their tokens for agents and any unused invitation or password link end for good\.$/,
+      ),
+    ).toBeTruthy();
     await user.click(within(confirm).getByRole("button", { name: "Deactivate" }));
     await waitFor(() => expect(within(rowOf("Mia Horvat")).getByText("Deactivated")).toBeTruthy());
     expect(api.callsTo("PATCH", new RegExp(mia.id)).at(-1)?.body).toEqual({

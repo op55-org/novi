@@ -7,7 +7,8 @@ import { DATABASE_LIMITS } from "./limits.ts";
 /**
  * Changes run in transactions that take their locks in one order
  * (`docs/architecture.md`, "Domain model"): for content, the collection
- * tree's lock, then the content grants' revision, then a dashboard's row,
+ * tree's lock, then the draft if named, then the content grants' revision,
+ * then a dashboard's row,
  * then its questions' rows, then collections' own rows; for a data
  * source's metadata, the source's row, then its tables, then their fields;
  * for people, the person, then their memberships, then the last

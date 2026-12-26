@@ -60,6 +60,16 @@ export function cached(tab: Tab): string {
   );
 }
 
+/** Everything this tab's requests keep of what was sent and read, as text: no password is in it. */
+export function remembered(tab: Tab): string {
+  const sent = tab.app
+    .queryClient()
+    .getMutationCache()
+    .getAll()
+    .map((mutation) => mutation.state);
+  return JSON.stringify(sent) + cached(tab);
+}
+
 /** What this tab keeps in session storage under the app's prefix. */
 export function keptInTab(): string[] {
   const keys: string[] = [];

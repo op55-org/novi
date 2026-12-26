@@ -13,6 +13,7 @@ import {
 } from "react";
 import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
+import { useEscape } from "./escape.ts";
 import { useFloatingContainer } from "./floating.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { useReturnFocus } from "./returnFocus.ts";
@@ -145,16 +146,18 @@ export function Dialog({
   const kept = held && !overdue;
   const body = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(open);
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
+  const change = (next: boolean) => {
+    if (next || !kept) onOpenChange(next);
+  };
+  const content = useEscape(() => change(false));
   return (
-    <Primitive.Root
-      open={open}
-      onOpenChange={(next) => (next || !kept ? onOpenChange(next) : null)}
-    >
+    <Primitive.Root open={open} onOpenChange={change}>
       {trigger ? <Primitive.Trigger asChild>{trigger}</Primitive.Trigger> : null}
       <Primitive.Portal container={container}>
         <Primitive.Overlay className="ui-dialog__overlay" />
         <Primitive.Content
+          ref={content}
           className="ui-dialog"
           data-size={size}
           onCloseAutoFocus={returnFocus}
@@ -268,9 +271,11 @@ export function ConfirmDialog({
   const returnFocus = useReturnFocus(open);
 
   const change = (next: boolean) => {
+    if (!next && busy) return;
     if (!next) setError(null);
     onOpenChange(next);
   };
+  const content = useEscape(() => change(false));
 
   const confirm = async () => {
     setBusy(true);
@@ -285,12 +290,13 @@ export function ConfirmDialog({
     }
   };
 
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
   return (
-    <AlertDialog.Root open={open} onOpenChange={(next) => (next || !busy ? change(next) : null)}>
+    <AlertDialog.Root open={open} onOpenChange={change}>
       <AlertDialog.Portal container={container}>
         <AlertDialog.Overlay className="ui-dialog__overlay" />
         <AlertDialog.Content
+          ref={content}
           className="ui-dialog"
           onCloseAutoFocus={returnFocus}
           {...heldContent(busy)}

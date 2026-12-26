@@ -2,12 +2,17 @@ import { z } from "zod";
 
 /**
  * Ids of everything the application database holds: UUIDs, version 7 when
- * Novi makes them. One is read in any letters and comes out as the database
- * writes it, in small ones: where an id is a text (in a document, in what
- * was done, as a key), the same id is then the same text.
+ * Novi makes them. An id once checked is in lower case, as the database
+ * gives it, so whatever is kept by id is found by any spelling of it.
  */
 export const idSchema = z.uuid().toLowerCase();
 export type Id = string;
+
+/** An id as `idSchema` spells it, for a key made of one not checked yet; any other text as it is. */
+export function spelledId(text: string): string {
+  const read = idSchema.safeParse(text);
+  return read.success ? read.data : text;
+}
 
 /**
  * A new UUIDv7: 48 bits of the time in milliseconds, then random bits, so ids

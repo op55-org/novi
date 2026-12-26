@@ -1,7 +1,6 @@
 import {
   ADMIN_GROUP_ID,
   EVERYONE_GROUP_ID,
-  isNoviError,
   type Me,
   NoviError,
   nameSortKey,
@@ -37,7 +36,6 @@ import { confirmDeliveryAddress } from "./delivery.ts";
 import { consumeLink, findPersonLink, isLiveLink, issueLink, revokePersonLinks } from "./links.ts";
 import { passwordProvider } from "./providers.ts";
 import {
-  type Attempt,
   addressKey,
   firstInWindow,
   PASSWORD_CHECK_PER_ACCOUNT,
@@ -47,6 +45,7 @@ import {
   SIGN_IN_PER_ACCOUNT_ADDRESS,
   SIGN_IN_PER_ADDRESS,
   takeAttempt,
+  takeAttempts,
 } from "./rate-limit.ts";
 import { createSession, endUserSessions, type SessionInfo } from "./sessions.ts";
 import type { UserSubject } from "./subject.ts";
@@ -227,58 +226,28 @@ export async function completeSetup(
 }
 
 /**
- * Counts an attempt against each of `limits` in turn, or, when one refuses
- * it, gives back what the others counted and refuses: a refused attempt is
- * counted nowhere. `onRefused` hears which limit it was.
+ * Records, once per window, that a limit on one account refused a sign-in:
+ * a warning in the log and, when the account is known, an audit event
+ * naming it and the address the refused attempt came from.
  */
-async function takeAttempts(
+export async function noteSignInsPaused(
   services: Services,
-  limits: readonly [RateLimit, string][],
-  onRefused: (limit: RateLimit) => Promise<void>,
-): Promise<Attempt[]> {
-  const taken: Attempt[] = [];
-  for (const [limit, subject] of limits) {
-    try {
-      taken.push(await takeAttempt(services, limit, subject));
-    } catch (error) {
-      for (const attempt of taken) await attempt.giveBack();
-      if (isNoviError(error) && error.code === "rate-limited") await onRefused(limit);
-      throw error;
-    }
-  }
-  return taken;
-}
-
-/**
- * Records, once per window, that an account's own limit refused a
- * sign-in: an audit event naming the account and the address the refused
- * attempt came from, and a warning in the log.
- */
-async function noteAccountLimited(
-  services: Services,
-  account: string,
+  paused: {
+    limit: Pick<RateLimit, "name" | "windowMs">;
+    account: string;
+    userId: () => Promise<string | null>;
+  },
   request: RequestInfo,
 ): Promise<void> {
-  if (
-    !(await firstInWindow(
-      services,
-      "sign-in-account-limited",
-      account,
-      SIGN_IN_PER_ACCOUNT.windowMs,
-    ))
-  ) {
-    return;
-  }
-  const [user] = await services.db
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.email, account), eq(users.emailVerified, true)));
+  const { limit, account } = paused;
+  if (!(await firstInWindow(services, `${limit.name}-limited`, account, limit.windowMs))) return;
+  const userId = await paused.userId();
   services.logger.warn("Password sign-ins to an account are paused after too many failures.", {
     requestId: request.requestId,
-    userId: user?.id ?? null,
+    userId,
     ip: request.ipAddress,
   });
-  if (!user) return;
+  if (userId === null) return;
   await audit(
     services,
     services.db,
@@ -286,13 +255,19 @@ async function noteAccountLimited(
     {
       action: "user.sign-in-limited",
       entityType: "user",
-      entityId: user.id,
-      details: {
-        address: request.ipAddress ?? null,
-        minutes: SIGN_IN_PER_ACCOUNT.windowMs / 60_000,
-      },
+      entityId: userId,
+      details: { address: request.ipAddress ?? null, minutes: limit.windowMs / 60_000 },
     },
   );
+}
+
+/** The account an address belongs to: verified, as only one account's is. */
+async function accountOf(services: Services, email: string): Promise<string | null> {
+  const [user] = await services.db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.email, email), eq(users.emailVerified, true)));
+  return user?.id ?? null;
 }
 
 /**
@@ -306,7 +281,7 @@ export async function signInWithPassword(
   input: { email: string; password: string },
   request: RequestInfo,
 ): Promise<SignedIn> {
-  const provider = services.signIn.credentials(passwordProvider.id);
+  const provider = services.signIn.password();
   if (!provider) {
     throw new NoviError("unsupported", "Signing in with a password is turned off here.");
   }
@@ -323,7 +298,12 @@ export async function signInWithPassword(
       [SIGN_IN_PER_ADDRESS, address],
     ],
     async (limit) => {
-      if (limit === SIGN_IN_PER_ACCOUNT) await noteAccountLimited(services, account, request);
+      if (limit !== SIGN_IN_PER_ACCOUNT) return;
+      await noteSignInsPaused(
+        services,
+        { limit, account, userId: () => accountOf(services, account) },
+        request,
+      );
     },
   );
   const result = await provider.authenticate(services, {
@@ -543,7 +523,7 @@ export async function recoveryLink(
       .limit(1);
     const madeAdministrator =
       already === undefined &&
-      (await administratorsWhoCanSignIn(tx, null)).length === 0 &&
+      (await administratorsWhoCanSignIn(services, tx, null)).length === 0 &&
       (
         await tx
           .insert(memberships)
@@ -587,7 +567,7 @@ export async function recoveryLink(
 
 /** What `GET /api/v1/me` answers. */
 export async function describeMe(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "signIn">,
   subject: UserSubject,
   sessionExpiresAt: Date,
 ): Promise<Me> {
@@ -598,12 +578,14 @@ export async function describeMe(
     })
     .from(users)
     .where(eq(users.id, subject.userId));
-  const providers = await services.db
-    .select({ id: signInProviders.id, name: signInProviders.name })
-    .from(identities)
-    .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
-    .where(eq(identities.userId, subject.userId))
-    .orderBy(signInProviders.name);
+  const providers = (
+    await services.db
+      .select({ id: signInProviders.id, name: signInProviders.name, type: signInProviders.type })
+      .from(identities)
+      .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
+      .where(eq(identities.userId, subject.userId))
+      .orderBy(signInProviders.name)
+  ).map(({ id, name, type }) => ({ id, name, shape: services.signIn.kind(type)?.shape ?? null }));
   const [session] =
     subject.sessionId === null
       ? []

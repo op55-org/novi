@@ -2,7 +2,7 @@ import type { ColumnInfo, Expr, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { beforeAll, describe, expect, it } from "vitest";
-import { compile, duckdb, tryCompile } from "../src/index.ts";
+import { compile, duckdb, renderNative, tryCompile } from "../src/index.ts";
 import { DUCKDB } from "./engines/duckdb.ts";
 import { forEachDialect, forEachEngine, run } from "./engines.ts";
 import { DATASOURCE, relations, schemaOf } from "./fixtures.ts";
@@ -230,6 +230,128 @@ forEachEngine(
     describe("nested arrays", () => {
       it("answer as the engine answers the text as written, never read as an optional clause", async () => {
         for (const engine of engines) await expectNested(engine, ["literal", "brackets", "one"]);
+      });
+    });
+
+    describe("a column the database spells in other letters than its field", () => {
+      const field = (name: string, more: Partial<ColumnInfo> = {}): ColumnInfo => ({
+        name,
+        displayName: name,
+        baseType: "integer",
+        databaseType: "INTEGER",
+        semanticType: null,
+        temporalStorage: null,
+        primaryKey: false,
+        foreignKey: null,
+        visibility: "visible",
+        display: null,
+        fingerprint: null,
+        ...more,
+      });
+      const table = (name: string, columns: ColumnInfo[]) => ({
+        schema: "main",
+        name,
+        displayName: name,
+        columns,
+      });
+      // DuckDB finds QTY by `qty`, and no COÛT by `coût`.
+      const spelled = metadataFrom([
+        table("prices", [
+          field("coût", { storedAs: "COÛT" }),
+          field("qty", { storedAs: "QTY" }),
+          field("clé", {
+            storedAs: "CLÉ",
+            foreignKey: { schema: "main", table: "regions", column: "numéro" },
+          }),
+        ]),
+        table("regions", [
+          field("numéro", { storedAs: "NUMÉRO", primaryKey: true }),
+          field("été", { storedAs: "ÉTÉ" }),
+        ]),
+      ]);
+      beforeAll(async () => {
+        for (const engine of engines)
+          for (const text of [
+            'CREATE TABLE main.prices AS SELECT * FROM (VALUES (7, 1, 10), (9, 2, 20)) AS v("COÛT", "QTY", "CLÉ")',
+            'CREATE TABLE main.regions AS SELECT * FROM (VALUES (10, 3), (20, 4)) AS v("NUMÉRO", "ÉTÉ")',
+          ])
+            await engine.raw(text, []);
+      });
+
+      it("is read by the database's spelling in the table, a join, a lookup and a row policy", async () => {
+        const query: StructuredQuery = {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: "main", table: "prices" },
+          stages: [
+            {
+              joins: [
+                {
+                  alias: "place",
+                  source: { type: "table", schema: "main", table: "regions" },
+                  strategy: "left",
+                  on: call("=", [col("clé"), col("numéro", { join: "place" })]),
+                },
+              ],
+              fields: [
+                col("coût"),
+                col("qty"),
+                col("été", { join: "place" }),
+                col("été", { via: ["clé"] }),
+              ],
+              filters: [call(">", [col("qty"), lit(1)])],
+              orderBy: [{ by: col("coût"), direction: "asc" }],
+            },
+          ],
+        };
+        const resolved = resolve(query, spelled);
+        expect(resolved.diagnostics).toEqual([]);
+        for (const engine of engines) {
+          const statement = compile(resolved, engine.dialect, {
+            reportTimeZone: "UTC",
+            weekStart: 1,
+            rowPolicy: ({ table }) =>
+              table === "prices" ? call(">", [col("coût"), lit(0)]) : undefined,
+          });
+          const rows = await run(engine, statement.request, statement.decoding, {
+            reportTimeZone: "UTC",
+            sourceTimeZone: "UTC",
+          });
+          expect(rows).toEqual([[9, 2, 4, 4]]);
+        }
+      });
+
+      it("is read by the database's spelling in a SQL question's field filter", async () => {
+        const prices = spelled.table({ schema: "main", table: "prices" });
+        const rendered = renderNative(
+          {
+            type: "native",
+            version: 1,
+            language: "sql",
+            datasourceId: DATASOURCE,
+            text: 'select "QTY" from main.prices where {{cost}}',
+            tags: [
+              {
+                name: "cost",
+                displayName: "Cost",
+                kind: "field-filter",
+                type: "number",
+                field: { schema: "main", table: "prices", column: "coût" },
+              },
+            ],
+          },
+          { cost: 9 },
+          duckdb,
+          {
+            reportTimeZone: "UTC",
+            weekStart: 1,
+            now: 0,
+            field: ({ column }) => prices?.columns.find((each) => each.name === column),
+          },
+        );
+        for (const engine of engines)
+          expect(await engine.raw(rendered.text, rendered.params)).toEqual([[2]]);
       });
     });
   },

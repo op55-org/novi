@@ -206,6 +206,103 @@ describe("a dialog that is saving", () => {
   });
 });
 
+describe("a dialog the person walked away from", () => {
+  it("does not act on what it asked for, and says in a line what was made", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const made = api.wire.hold("POST", /^\/api\/v1\/collections$/);
+
+    let dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
+    await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
+    await waitFor(() => expect(made.count()).toBe(1));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Second");
+    made.release();
+    await settle();
+
+    // The dialog is as the person left it, and the page has not moved.
+    expect(screen.getByRole("dialog", { name: "New collection" })).toBeTruthy();
+    expect(screen.getByDisplayValue("Second")).toBeTruthy();
+    expect(tab.path()).toBe(`/collection/${sales}`);
+    // The server made "First": a line says so, with a way to it.
+    expect(await screen.findByText("Created “First”")).toBeTruthy();
+    // (Behind the open dialog until it closes.)
+    expect(screen.getByRole("button", { name: "Open", hidden: true })).toBeTruthy();
+
+    // The second goes through as asked.
+    await user.click(screen.getByRole("button", { name: "Create collection" }));
+    made.end();
+    await tab.page().findByRole("heading", { name: "Second" });
+  });
+
+  it.each([
+    [
+      "a refusal",
+      () => refuse(409, "conflict", "That collection is in the trash."),
+      "That collection is in the trash.",
+    ],
+    [
+      "a server that broke, which may have made it",
+      () => refuse(500, "internal", "Something went wrong in Novi."),
+      "Something went wrong in Novi. It may have been saved all the same.",
+    ],
+  ])("says once why what it asked for was not made, after %s", async (_, answer, why) => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const made = api.wire.hold("POST", /^\/api\/v1\/collections$/);
+    api.wire.interrupt("POST", /^\/api\/v1\/collections$/, answer);
+
+    const dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
+    await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
+    await waitFor(() => expect(made.count()).toBe(1));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    made.end();
+
+    expect(await screen.findByText("Novi could not create “First”")).toBeTruthy();
+    expect(screen.getByText(why)).toBeTruthy();
+    await settle();
+    expect(document.querySelectorAll(".ui-toast")).toHaveLength(1);
+    // The form is not opened again, and the page has not moved.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(tab.path()).toBe(`/collection/${sales}`);
+  });
+
+  it("does not act either when it was closed while what it changed was read again", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+
+    let dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
+    // The server makes "First" at once; the reads that follow its answer are slow.
+    const reads = api.wire.hold("GET", /^\/api\/v1\/collections/);
+    await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
+    await waitFor(() => expect(reads.count()).toBeGreaterThan(0));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Second");
+    reads.end();
+    await settle();
+
+    // The dialog is as the person left it, and the page has not moved to "First".
+    expect(screen.getByRole("dialog", { name: "New collection" })).toBeTruthy();
+    expect(screen.getByDisplayValue("Second")).toBeTruthy();
+    expect(tab.path()).toBe(`/collection/${sales}`);
+    expect(await screen.findByText("Created “First”")).toBeTruthy();
+  });
+});
+
 describe("a dialog whose screen the person left", () => {
   it("does not act on what it asked for, and says in a line what was saved", async () => {
     const user = userEvent.setup();
@@ -456,7 +553,7 @@ describe("a background read", () => {
     await user.type(name, "Ana B");
     ana.name = "Ana";
     await act(() => tab.app.queryClient().invalidateQueries());
-    await waitFor(() => expect(api.callsTo("GET", /^\/api\/v1\/me$/).length).toBeGreaterThan(2));
+    await waitFor(() => expect(api.callsTo("GET", /^\/api\/v1\/me$/).length).toBeGreaterThan(1));
     await settle();
     expect(name.value).toBe("Ana B");
   });
@@ -757,22 +854,44 @@ describe("who can open a collection", () => {
         .getAttribute("aria-expanded"),
     ).toBe("true");
     expect(described("Team")).toBeNull();
-    expect(document.getElementById(described("Board") ?? "")?.textContent).toBe("Ana and Bo");
-    expect(document.getElementById(described("My items") ?? "")?.textContent).toBe("Only you");
+    // The words are cut where they are long: whole to a screen reader, and on hover.
+    const who = document.getElementById(described("Board") ?? "");
+    expect(who?.textContent).toBe("Ana and Bo");
+    expect(who?.title).toBe("Ana and Bo");
+    expect(document.getElementById(described("My items") ?? "")?.textContent).toBe(
+      "You and admins",
+    );
 
     // The new collection dialog's picker says it of what is chosen and of each choice.
     const dialog = await newCollection(user, tab);
     const picker = within(dialog).getByRole("button", { name: /Where it goes/ });
     expect(picker.textContent).toContain("Ana and Bo");
+    expect(within(picker).getByTitle("Ana and Bo")).toBeTruthy();
     await user.click(picker);
     const tree = await screen.findByRole("dialog", { name: "Collections" });
     const mine = within(tree).getByRole("button", { name: "My items" });
     expect(mine.getAttribute("aria-describedby")).not.toBeNull();
     expect(document.getElementById(mine.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
-      "Only you",
+      "You and admins",
     );
     await user.click(mine);
-    expect(picker.textContent).toContain("Only you");
+    expect(picker.textContent).toContain("You and admins");
+  });
+
+  it.each([
+    { reader: "its owner", isAdmin: false, says: "Only you and administrators can open it" },
+    {
+      reader: "an administrator",
+      isAdmin: true,
+      says: "Only its owner and administrators can open it",
+    },
+  ])("names administrators on a person's own items, to $reader", async ({ isAdmin, says }) => {
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const ada = api.addPerson("Ada", { isAdmin: true });
+    api.signedIn = isAdmin ? ada.id : ana.id;
+    const tab = openTab(api, `/collection/${ana.personalCollectionId}`);
+    expect(await tab.page().findByText(says)).toBeTruthy();
   });
 
   it("is found by the server's search, a part at a time, with where each is", async () => {

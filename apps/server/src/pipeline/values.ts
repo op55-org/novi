@@ -27,6 +27,7 @@ import {
   listsTargets,
   type ParameterWiring,
   parameterFilter,
+  parameterValue,
 } from "@novi/query";
 import { and, eq, isNull } from "drizzle-orm";
 import { dataAllows } from "../access/checker.ts";
@@ -471,7 +472,7 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
         parameterFilter(
           other.parameter,
           other.target.column,
-          applied[other.parameter.id] ?? other.parameter.default,
+          parameterValue(other.parameter, applied),
         ) === null,
     );
   const source = query.source;
@@ -615,9 +616,17 @@ async function planValues(
       ));
   const plans = new Map<string, ListPlan>();
   const refused: unknown[] = [];
+  const wiresOf = (card: (typeof cards)[number]) =>
+    card.wiring.filter((wire) => wire.parameterId === parameterId);
+  // A visitor's filter reads the questions of its publication, not these.
+  if (!env.scope.checker.link) {
+    await env.scope.loadQuestions(
+      cards.flatMap((card) => (card.questionId && wiresOf(card).length > 0 ? card.questionId : [])),
+    );
+  }
   for (const card of cards) {
     if (card.questionId === null) continue;
-    const wires = card.wiring.filter((wire) => wire.parameterId === parameterId);
+    const wires = wiresOf(card);
     if (wires.length === 0) continue;
     const question = await env.scope.question(card.questionId);
     // A card the person may not see adds nothing and says nothing.

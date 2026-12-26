@@ -16,9 +16,9 @@ import {
   type Visualization as StoredVisualization,
   type StructuredQuery,
   tagParameter,
+  type WeekStart,
 } from "@novi/core";
 import {
-  type EditResult,
   hasErrors,
   requiredMetadata,
   resolve,
@@ -27,8 +27,8 @@ import {
   templateFromStatement,
   templateTags,
 } from "@novi/query";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Code,
@@ -58,10 +58,13 @@ import {
   type Conflict,
   type ConflictChange,
   ConflictDialog,
+  LeaveDialog,
   useInTurn,
   useLeaveSignal,
+  useSaveMutation,
 } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
+import { ofSameThing } from "../../app/shell/keyboard.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
@@ -69,7 +72,6 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
-  errorMessage,
   IconButton,
   isMac,
   Link,
@@ -85,10 +87,15 @@ import { CollectionCrumbLink, collectionName, collectionParam } from "../collect
 import { ShareDialog } from "../collections/ShareDialog.tsx";
 import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { PAGE_KEYS } from "../dashboards/filters.ts";
-import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
-import { useReportZone } from "../filters/index.ts";
+import {
+  keepStashedEditForSignIn,
+  keptUnmade,
+  returnQuestion,
+  stashedEditKey,
+} from "../dashboards/stash.ts";
+import { useReportZone, useWeekStart } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
-import { type DownloadSort, downloadRun } from "../runs/index.ts";
+import { type DownloadSort, useDownloads } from "../runs/index.ts";
 import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
 import { preloadDrawing } from "../visualization/index.ts";
 import { takeChangedQuestion } from "./changes.ts";
@@ -103,6 +110,7 @@ import {
   useSaveChanges,
 } from "./dialogs.tsx";
 import {
+  type DraftRead,
   draftAddress,
   draftOf,
   keepAsking,
@@ -115,7 +123,6 @@ import {
   keptRenameKey,
   keptSavedVersion,
   type QuestionDraft,
-  readDraftAddress,
   type SavedVersion,
   sameContent,
   sameDraft,
@@ -124,12 +131,18 @@ import {
   savedVersionKey,
   versionDraft,
 } from "./draft.ts";
-import { carry, type EditNotice, editorReducer, initialEditor } from "./history.ts";
+import {
+  carry,
+  type EditNotice,
+  editorReducer,
+  initialEditor,
+  type QuestionEdit,
+} from "./history.ts";
 import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { PastQuestion } from "./PastQuestion.tsx";
-import { ResultArea } from "./result/ResultArea.tsx";
-import { type RunRequest, useQuestionRun } from "./runs.ts";
+import { ANSWER, ResultArea } from "./result/ResultArea.tsx";
+import { answersRequest, type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
 import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
 import { useSqlSources } from "./sql/source.ts";
@@ -154,6 +167,17 @@ export interface QuestionEditorProps {
   forDashboard?: string | undefined;
   /** The question of the dashboard's own being changed, as the dashboard's draft has it. */
   owned?: OwnedQuestion | undefined;
+  /**
+   * What names the address the page is at (`usePlace`): its `q`, and for a
+   * new question on a table its entry of the history too. Undefined at an
+   * address that names no draft.
+   */
+  place: string | undefined;
+  /**
+   * What a place names, as the page that holds the editor reads it: a new
+   * question on a table reads as the question it opened as.
+   */
+  readAddress: (place: string) => DraftRead;
 }
 
 /**
@@ -188,14 +212,19 @@ const isTyping = (target: EventTarget | null) =>
  * reload, back, and forward bring it back; leaving a saved question with
  * unsaved changes asks first. What the person may do comes from the API.
  */
-export function QuestionEditor({ initial, question, forDashboard, owned }: QuestionEditorProps) {
+export function QuestionEditor({
+  initial,
+  question,
+  forDashboard,
+  owned,
+  place,
+  readAddress,
+}: QuestionEditorProps) {
+  const router = useRouter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const search = useSearch({ strict: false }) as {
-    q?: string | undefined;
-    "~values"?: ParameterValues;
-  };
+  const search = useSearch({ strict: false }) as { "~values"?: ParameterValues };
   const keep = useKeptWork();
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditor);
   const present = state.present;
@@ -305,18 +334,17 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
 
   // -- The address follows the draft, and the draft follows the address (back, forward) --
   // A draft and its revision travel together: each entry of the history names both.
-  const seen = useRef(search.q);
+  const seen = useRef(place);
   const replaceNext = useRef(false);
   useEffect(() => {
-    const q = search.q;
     let holds: boolean;
-    if (!changed && question !== null) holds = q === undefined;
-    else if (q === undefined) holds = false;
+    if (!changed && question !== null) holds = place === undefined;
+    else if (place === undefined) holds = false;
     else {
-      const read = readDraftAddress(keep, q);
+      const read = readAddress(place);
       holds = read.kind === "draft" && sameDraft(read.draft, present);
     }
-    if (holds || q !== seen.current) return;
+    if (holds || place !== seen.current) return;
     const next = question !== null && !changed ? undefined : draftAddress(keep, present);
     seen.current = next;
     void navigate({
@@ -327,10 +355,12 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     replaceNext.current = false;
   }, [present, changed]);
   useEffect(() => {
-    if (search.q === seen.current) return;
-    seen.current = search.q;
-    if (search.q === undefined && latest === null) return;
-    const read = search.q === undefined ? undefined : readDraftAddress(keep, search.q);
+    if (place === seen.current) return;
+    const read = place === undefined ? undefined : readAddress(place);
+    // A table still opening: the page shows that, and gives its question to an editor of its own.
+    if (read?.kind === "start") return;
+    seen.current = place;
+    if (place === undefined && latest === null) return;
     const next = read === undefined ? latest : read.kind === "draft" ? read.draft : null;
     if (next === null) {
       // An address naming nothing this page may open never takes the draft away: it is made to
@@ -345,13 +375,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       return;
     }
     if (next && !sameDraft(next, present)) dispatch({ type: "replace", draft: next });
-  }, [search.q]);
+  }, [place]);
 
   // -- Leaving a saved question with unsaved changes asks first --
   // Work this browser keeps in memory alone (its storage refused it) is lost by a reload or by
   // closing the tab: the page asks before either, and says so where the save buttons are.
   const unkept = useUnkeptWork([
-    keptKeyOf(keep, search.q),
+    keptKeyOf(keep, place),
     forDashboard ? stashedEditKey(forDashboard) : null,
   ]);
   const blocker = useBlocker({
@@ -368,13 +398,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     return (
       forIt ||
       changed ||
-      (question === null && keptKeyOf(keep, search.q) !== null) ||
+      (question === null && keptKeyOf(keep, place) !== null) ||
       (question !== null && keptRename(keep, question.id) !== undefined)
     );
   });
 
   // -- Editing --
-  const onEdit = useCallback((edit: (query: StructuredQuery) => EditResult) => {
+  const onEdit = useCallback((edit: QuestionEdit) => {
     replaceNext.current = false;
     dispatch({ type: "edit", edit });
   }, []);
@@ -482,6 +512,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     snapshot.result?.timeZone,
     query?.type === "structured" ? query.options?.timeZone : undefined,
   );
+  const weekStart = useWeekStart(
+    query?.type === "structured" ? (query.options?.weekStart as WeekStart | undefined) : undefined,
+  );
+  // An answer to another question says nothing of this one's.
+  const answer = answersRequest(snapshot, request) ? snapshot.result?.columns : undefined;
 
   // -- Names and saving --
   const parts = useMemo(
@@ -498,32 +533,29 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       : t("New query")
     : t("New question");
   const name = question?.name ?? (suggestedName || newName);
+  const downloads = useDownloads();
   // Every row of what a request runs: the saved question by its route, a draft as a query, with
   // the values of a SQL question's tags, in the order its table on screen reads on in.
   const downloadRequest = useCallback(
     (ran: RunRequest, format: DownloadFormat, sort?: DownloadSort) => {
       const values = ran.parameters === undefined ? {} : { parameters: ran.parameters };
-      const download =
-        ran.kind === "question"
-          ? downloadRun(
-              routeUrl(runRoutes.downloadQuestion.path, { id: ran.questionId }),
-              { format, revision: ran.revision, ...values, ...sort },
-              name,
-            )
-          : downloadRun(
-              routeUrl(runRoutes.downloadAdHoc.path),
-              { format, query: ran.query, ...values, ...sort },
-              name,
-            );
-      download.catch((error: unknown) =>
-        toast({
-          title: t("Novi could not download this question"),
-          description: errorMessage(error),
-          tone: "error",
-        }),
-      );
+      if (ran.kind === "question") {
+        downloads.start(
+          ANSWER,
+          routeUrl(runRoutes.downloadQuestion.path, { id: ran.questionId }),
+          { format, revision: ran.revision, ...values, ...sort },
+          name,
+        );
+      } else {
+        downloads.start(
+          ANSWER,
+          routeUrl(runRoutes.downloadAdHoc.path),
+          { format, query: ran.query, ...values, ...sort },
+          name,
+        );
+      }
     },
-    [name, toast],
+    [name, downloads],
   );
   const onDownload = useCallback(
     (format: DownloadFormat, sort?: DownloadSort) => {
@@ -715,9 +747,20 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       });
     }
   };
-  const saveChanges = useSaveChanges(question, sendChange, () =>
-    toast({ title: t("Saved"), tone: "success" }),
-  );
+  const saveChanges = useSaveChanges(question, sendChange, {
+    onSaved: () => toast({ title: t("Saved"), tone: "success" }),
+    onRefused: (error, sent) => {
+      if (isNoviError(error) && error.code === "conflict") {
+        void askAboutSave(sent, error);
+        return;
+      }
+      toast({
+        title: t("Novi could not save your changes"),
+        description: saveFailure(error),
+        tone: "error",
+      });
+    },
+  });
   // A save that waited for the person's choice when the page was loaded again is asked again,
   // while the draft is still the one on the revision it was sent from and someone else's is newer.
   useEffect(() => {
@@ -786,7 +829,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       },
     );
   };
-  const trash = useMutation({
+  const trash = useSaveMutation({
+    target: question?.id ?? null,
     mutationFn: (from: number) => {
       if (!question) throw new Error("There is no saved question.");
       const id = question.id;
@@ -927,6 +971,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     }
   }
 
+  const dashboardPath = (id: string) => (keptUnmade(keep, id) ? "/drafts/$id" : "/dashboard/$id");
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
   const actions = (
     <>
@@ -936,7 +981,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           icon={<ArrowLeft />}
           variant="quiet"
           onClick={() =>
-            void navigate({ to: "/dashboard/$id", params: { id: forDashboard }, search: {} })
+            void navigate({
+              to: dashboardPath(forDashboard),
+              params: { id: forDashboard },
+              search: {},
+            })
           }
         />
       ) : null}
@@ -1001,22 +1050,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               disabled={broken}
               loading={saveChanges.isPending}
               onClick={() =>
-                saveChanges.mutate(
-                  { draft: present, revision: present.revision ?? question.revision },
-                  {
-                    onError: (error, sent) => {
-                      if (isNoviError(error) && error.code === "conflict") {
-                        void askAboutSave(sent.draft, error);
-                        return;
-                      }
-                      toast({
-                        title: t("Novi could not save your changes"),
-                        description: saveFailure(error),
-                        tone: "error",
-                      });
-                    },
-                  },
-                )
+                saveChanges.mutate({
+                  draft: present,
+                  revision: present.revision ?? question.revision,
+                })
               }
             >
               {t("Save changes")}
@@ -1048,7 +1085,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     <QuestionSentence
       query={structured}
       metadata={metadata}
+      asOpened={present.asOpened}
       timeZone={timeZone}
+      weekStart={weekStart}
+      answer={answer}
       problemId={broken ? problemId : undefined}
       onEdit={mayBuild ? onEdit : undefined}
       className="question-page__sentence"
@@ -1100,12 +1140,14 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         snapshot={snapshot}
         answerKey={answerKey}
         savedRequest={request}
+        draftOf={question?.id ?? owned?.id}
         values={values}
         onValues={setValues}
         visualization={present.visualization}
         onVisualizationChange={canChangeChart ? onVisualizationChange : undefined}
         label={name}
         onDownload={downloadRequest}
+        downloads={downloads}
         timeZone={timeZone}
       />
     ) : native && sql.loaded ? (
@@ -1183,6 +1225,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             onEdit={canQuery ? onEdit : undefined}
             onDrill={canQuery ? onDrill : undefined}
             onDownload={request && !stageNotice ? onDownload : undefined}
+            downloads={downloads}
             notice={stageNotice}
           />
         ) : null}
@@ -1206,7 +1249,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           dirty={changed}
           close={() => setDialog(null)}
           preview={(version, check) =>
-            version.kind === "question" ? <PastQuestion version={version} check={check} /> : null
+            version.kind === "question" ? (
+              <PastQuestion id={question.id} version={version} check={check} />
+            ) : null
           }
           save={async (body, signal) => {
             // Wait for any rename already sent, but never advance the revision confirmed in History.
@@ -1240,6 +1285,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           }
           collectionId={question?.collectionId ?? present.proposed?.collectionId ?? null}
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
+          copyOf={
+            dialog === "save-as" && question
+              ? { id: question.id, revision: present.revision ?? question.revision }
+              : undefined
+          }
           onSaved={(created, sent) => {
             toast({ title: t("Saved"), tone: "success" });
             // The answer acts on what was sent: what changed since, by any path, stays a change of
@@ -1255,7 +1305,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                     ? draftAddress(keep, kept)
                     : undefined,
               },
-              replace: question === null,
+              ...(question === null ? ofSameThing(router) : {}),
               ignoreBlocker: true,
             });
           }}
@@ -1289,9 +1339,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             }
             setDialog(null);
             void navigate({
-              to: "/dashboard/$id",
+              to: dashboardPath(forDashboard),
               params: { id: forDashboard },
-              search: { [PAGE_KEYS.add]: id },
+              search: { [PAGE_KEYS.built]: id },
               ignoreBlocker: true,
             });
           }}
@@ -1421,20 +1471,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       {conflict?.at === "page" ? (
         <ConflictDialog key={conflict.id} open {...choiceOf(conflict)} />
       ) : null}
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to “{name}” will be lost.", {
-          name: question?.name ?? name,
-        })}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saveChanges.isSent}
+        unsaved={changed}
+        lost={t("Your changes to “{name}” will be lost.", { name: question?.name ?? name })}
       />
     </Page>
   );

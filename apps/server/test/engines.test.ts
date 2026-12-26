@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   type Connection,
@@ -159,6 +160,7 @@ function toyDriver(id: string, options: ToyOptions): Driver {
             foreignKeys: [],
             partitionKey: [],
             sortKey: ["sold_at", "id"],
+            mainTime: "sold_at",
           };
           yield [table];
         },
@@ -298,11 +300,12 @@ describe("an engine registered from outside", () => {
     // What its dialect needs of every session reached its driver.
     expect(sessions.at(-1)).toEqual(toyDialect.session?.functions);
 
-    // Synced, with its sort key, and its declared key shown as declared only.
+    // Synced, with its sort key, its main time, and its declared key shown as declared only.
     const tables = await tablesWithFields(admin, source.id);
     const sales = tables.find((table) => table.name === "sales");
     expect(sales?.sortKey).toEqual(["sold_at", "id"]);
     expect(sales?.partitionKey).toEqual([]);
+    expect(sales?.mainTime).toBe("sold_at");
     const id = sales?.fields.find((field) => field.name === "id");
     expect(id).toMatchObject({ primaryKey: false, declaredPrimaryKey: true, semanticType: "key" });
 
@@ -872,11 +875,12 @@ describe("an engine's languages", () => {
     expect(valueAt(counted.data[0] ?? [], 0)).toBe(4);
   });
 
-  it("keeps a statement's results apart from the same text in another language", () => {
+  it("keeps results apart across languages and from answers made before value checks", () => {
     const parts = {
       datasourceId: "source",
       settingsVersion: 1,
       metadataGeneration: 1,
+      reading: 1,
       text: "SELECT 1",
       params: [],
       kinds: [],
@@ -889,5 +893,9 @@ describe("an engine's languages", () => {
       decodings: null,
     };
     expect(cacheKey({ ...parts, kind: "sql" })).not.toBe(cacheKey({ ...parts, kind: "toyql" }));
+    const sql = { ...parts, kind: "sql" };
+    expect(cacheKey(sql)).not.toBe(cacheKey({ ...sql, reading: 2 }));
+    const prior = createHash("sha256").update(JSON.stringify(sql)).digest("hex");
+    expect(cacheKey(sql)).not.toBe(prior);
   });
 });

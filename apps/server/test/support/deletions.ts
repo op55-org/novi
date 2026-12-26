@@ -211,6 +211,7 @@ export async function subscribe(
       schedule: { frequency: "hourly", minute: 5 },
     },
     zone: "UTC",
+    settledAt: input.now,
     nextAt: new Date(input.now.getTime() + 60 * 60_000),
     jobId,
   });

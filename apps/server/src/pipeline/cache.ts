@@ -22,7 +22,8 @@ import type { ClaimedWrite } from "./claims.ts";
  * - the policies as applied, again, so the key says what it covers even
  *   for a statement that would read them some other way;
  * - the report and source time zones and the week start;
- * - how the rows are read: the row and byte limits and each column's decoding.
+ * - how the rows are read: the row and byte limits, each column's decoding,
+ *   and the revision of the driver's own reading (`Driver.readingRevision`).
  *
  * Two people whose effective statements are the same share an entry; two
  * whose attributes differ never do. Authorization always happens before a
@@ -41,6 +42,8 @@ export interface CacheKeyParts {
   datasourceId: string;
   settingsVersion: number;
   metadataGeneration: number;
+  /** How the source's driver reads values (`Driver.readingRevision`). */
+  reading: number;
   /** The language the statement is in (`RunRequest.kind`). */
   kind: string;
   text: string;
@@ -75,12 +78,18 @@ export interface CacheKeyParts {
   purpose?: "combining" | undefined;
 }
 
+// Change when the same statement and inputs would be collected, kept or
+// validated differently for every engine. What one engine's driver reads
+// differently is its own `readingRevision`. A stale answer can survive an
+// upgrade in the shared store.
+const RESULT_SEMANTICS = "3";
+
 /** The key for these parts: a digest, so entries hold no statement text or values as keys. */
 export function cacheKey(parts: CacheKeyParts): string {
   const json = JSON.stringify(parts, (_key, value: unknown) =>
     typeof value === "bigint" ? `${value}n` : value,
   );
-  return createHash("sha256").update(json).digest("hex");
+  return createHash("sha256").update(RESULT_SEMANTICS).update(json).digest("hex");
 }
 
 /** A result as cached: the collected rows, how long the data source took, and when. */

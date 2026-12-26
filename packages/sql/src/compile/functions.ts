@@ -1,7 +1,7 @@
 import { type BaseType, type Binning, binEdges, HUGE_BINS } from "@novi/core";
+import { type Comparison, FLIPPED } from "@novi/query";
 import type {
   CallContext,
-  Comparison,
   Compiled,
   Dialect,
   FunctionWriter,
@@ -12,6 +12,7 @@ import type {
 import { exactDivide } from "../dialects/doubles.ts";
 import { join, numberParam, param, raw, type Sql, soleParam, sql, wholeParam } from "../sql.ts";
 import { bounded } from "./expr.ts";
+import { readable } from "./presence.ts";
 import { compareBinned, TIME_WRITERS } from "./time.ts";
 
 /**
@@ -56,7 +57,7 @@ function compareValues(context: CallContext, operator: Comparison): Compiled {
   const right = asDouble(second, first);
   if (operator === "=" && (isNull(left) || isNull(right))) {
     if (isNull(left) && isNull(right)) return definite(raw("(1 = 1)"));
-    return definite(sql`(${(isNull(left) ? right : left).sql} IS NULL)`);
+    return definite(sql`(${readable(isNull(left) ? right : left).sql} IS NULL)`);
   }
   if (left.time !== undefined && right.time !== undefined) {
     return bool(context.time.compare(operator, left, right));
@@ -154,14 +155,6 @@ function storedEquality(value: Compiled, other: Compiled): Sql | undefined {
   return other.literal !== undefined ? text.equals?.(other.sql) : undefined;
 }
 
-const FLIPPED: Record<Comparison, Comparison> = {
-  "=": "=",
-  "<": ">",
-  "<=": ">=",
-  ">": "<",
-  ">=": "<=",
-};
-
 function comparison(operator: Comparison): FunctionWriter {
   return (context) => compareValues(context, operator);
 }
@@ -171,7 +164,7 @@ const notEqual: FunctionWriter = (context) => {
   const [left, right] = context.args as [Compiled, Compiled];
   if (isNull(left) || isNull(right)) {
     if (isNull(left) && isNull(right)) return definite(raw("(1 = 0)"));
-    return definite(sql`(${(isNull(left) ? right : left).sql} IS NOT NULL)`);
+    return definite(sql`(${readable(isNull(left) ? right : left).sql} IS NOT NULL)`);
   }
   return definite(negation(compareValues(context, "=").sql, context.dialect));
 };
@@ -290,7 +283,7 @@ const inList: FunctionWriter = (context) => {
       }
     }
   }
-  if (missing) parts.push(sql`${subject.sql} IS NULL`);
+  if (missing) parts.push(sql`${readable(subject).sql} IS NULL`);
   if (parts.length === 0) return definite(raw("(1 = 0)"));
   return bool(parts.length === 1 ? sql`(${parts[0] as Sql})` : sql`(${join(parts, " OR ")})`);
 };
@@ -533,7 +526,7 @@ export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): S
     dialect.quotient === undefined
       ? dialect.divide({ sql: difference, type: "unknown" }, { sql: width, type: "unknown" })
       : sql`(CASE WHEN ABS(${difference}) >= ${param(binning.width * 2 ** -1000, "number")} THEN ${dialect.quotient(difference, width)} WHEN ${difference} < 0 THEN -0.5 WHEN ${difference} >= 0 THEN 0 END)`;
-  const guess = sql`FLOOR(${quotient})`;
+  const guess = dialect.floor?.(quotient) ?? sql`FLOOR(${quotient})`;
   const reached = (index: Sql) => sql`(CASE WHEN ${edge(index)} <= ${number} THEN 1 ELSE 0 END)`;
   const start = edge(sql`(${guess} - 1 + ${reached(guess)} + ${reached(sql`(${guess} + 1)`)})`);
   // A number this far from zero is its own bin's start (`HUGE_BINS`), and

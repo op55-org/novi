@@ -10,13 +10,15 @@ import type {
   TextDeparture,
 } from "@novi/core";
 import { mapExpr } from "@novi/core";
-import type {
-  ResolvedExpr,
-  ResolvedJoin,
-  ResolvedQuery,
-  ResolvedRelation,
-  ResolvedStage,
-  ScopeColumn,
+import { joinedName } from "./names.ts";
+import {
+  type ResolvedExpr,
+  type ResolvedJoin,
+  type ResolvedQuery,
+  type ResolvedRelation,
+  type ResolvedStage,
+  type ScopeColumn,
+  walkResolved,
 } from "./resolved.ts";
 
 /**
@@ -115,6 +117,8 @@ export interface PlannedInput {
   position: string | null;
   /** How the rest uses each column of the input's answer, by name. */
   uses: ReadonlyMap<string, ColumnUse>;
+  /** Unchanged columns compared as stored keys after the transfer. */
+  keys: ReadonlySet<string>;
 }
 
 export type QueryPlan =
@@ -250,6 +254,7 @@ interface InputDraft {
   name: string;
   position: string | null;
   uses: Map<string, ColumnUse>;
+  keys: Set<string>;
 }
 
 const RANK: Readonly<Record<ColumnUse, number>> = { passed: 0, floored: 1, exact: 2 };
@@ -339,7 +344,7 @@ class Planner {
     // The listed column, which the last step's inputs hand over even where the question does not read it.
     const listed: ScopeColumn[] = [];
     if (listing !== undefined) {
-      walk(listing.resolved, (node) => {
+      walkResolved(listing.resolved, (node) => {
         if (node.kind === "column") listed.push(node.column);
       });
     }
@@ -505,7 +510,7 @@ class Planner {
   }
 
   /** Adds an input, or finds the same one added before. */
-  add(draft: Omit<InputDraft, "id" | "uses">): InputDraft {
+  add(draft: Omit<InputDraft, "id" | "uses" | "keys">): InputDraft {
     const key = JSON.stringify([draft.datasourceId, draft.query, draft.position]);
     const found = this.#byKey.get(key);
     if (found !== undefined) return found;
@@ -513,6 +518,7 @@ class Planner {
       ...draft,
       id: `${INPUT_PREFIX}${this.inputs.length + 1}`,
       uses: new Map(),
+      keys: new Set(),
     };
     this.inputs.push(input);
     this.#byKey.set(key, input);
@@ -528,7 +534,7 @@ class Planner {
     const supports = this.options.supports?.(datasourceId);
     const departs = new Set([...this.options.departures(datasourceId), ...this.options.combining]);
     let movable = true;
-    walk(filter, (expr) => {
+    walkResolved(filter, (expr) => {
       if (expr.kind !== "call") return;
       if (supports !== undefined && !supports.has(expr.fn.name)) movable = false;
       for (const departure of dependsOn(expr)) if (departs.has(departure)) movable = false;
@@ -711,10 +717,9 @@ class Planner {
     const first = reads.first;
     if (first === undefined) return node;
     if (node.join !== undefined && first.aliases.has(node.join)) {
-      return { type: "column", name: `${node.join}__${node.name}` };
+      return { type: "column", name: joinedName(node.join, node.name) };
     }
-    if (node.via !== undefined)
-      return { type: "column", name: [...node.via, node.name].join("__") };
+    if (node.via !== undefined) return { type: "column", name: joinedName(...node.via, node.name) };
     return node;
   }
 
@@ -750,10 +755,11 @@ class Planner {
       }
       return [];
     };
-    const mark = (traces: readonly Traced[], use: ColumnUse) => {
+    const mark = (traces: readonly Traced[], use: ColumnUse, key = false) => {
       for (const trace of traces) {
         const input = this.inputs.find((each) => each.id === trace.input);
         if (input === undefined) continue;
+        if (key) input.keys.add(trace.column);
         const known = input.uses.get(trace.column) ?? "passed";
         if (RANK[use] >= RANK[known]) input.uses.set(trace.column, use);
       }
@@ -772,7 +778,7 @@ class Planner {
               ? "floored"
               : "exact";
           for (const arg of expr.args) {
-            if (arg.kind === "column") mark(traceOf(arg.column), columnUse);
+            if (arg.kind === "column") mark(traceOf(arg.column), columnUse, !!expr.keyPair);
             else visit(arg);
           }
           return;
@@ -805,7 +811,10 @@ class Planner {
 
     // What each output is: a column passed on, or the least or greatest of one.
     const outputs = stage.outputs.map((output): readonly Traced[] => {
-      const expr = output.expr;
+      // An identity custom column can name another identity. It still
+      // compares the original input and needs that column's proof.
+      let expr = output.expr;
+      while (expr.kind === "custom") expr = expr.definition;
       if (expr.kind === "column") return traceOf(expr.column);
       if (
         expr.kind === "call" &&
@@ -841,7 +850,7 @@ function columnsRead(
   const found = new Map<string, ScopeColumn>();
   for (const column of listed) found.set(column.outputName, column);
   const add = (expr: ResolvedExpr) =>
-    walk(expr, (node) => {
+    walkResolved(expr, (node) => {
       if (node.kind === "column") found.set(node.column.outputName, node.column);
     });
   stage.joins.forEach((join, j) => {
@@ -877,19 +886,13 @@ function firstVisible(stage: ResolvedStage | undefined): ColumnExpr[] {
 function filterColumns(filter: ResolvedExpr): ScopeColumn[] | undefined {
   const columns: ScopeColumn[] = [];
   let movable = true;
-  walk(filter, (node) => {
+  walkResolved(filter, (node) => {
     if (node.kind === "column") columns.push(node.column);
     if (node.kind === "custom" || node.kind === "attribute" || node.kind === "invalid") {
       movable = false;
     }
   });
   return movable ? columns : undefined;
-}
-
-/** Each resolved expression of `expr`, outermost first; custom columns are not opened. */
-function walk(expr: ResolvedExpr, visit: (expr: ResolvedExpr) => void): void {
-  visit(expr);
-  if (expr.kind === "call") for (const arg of expr.args) walk(arg, visit);
 }
 
 /** What a call's answer on text depends on beyond the shared rules. */

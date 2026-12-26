@@ -1,8 +1,9 @@
 import { type Item, settingsRoutes, type TrashedItem, trashRoutes } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { apiQuery, useListParts } from "../../api/index.ts";
+import { useSaveMutation } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -146,7 +147,8 @@ const sameItem = (a: Item, b: Item) => a.type === b.type && a.id === b.id;
 function RestoreButton({ item }: { item: Item }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const restore = useMutation({
+  const restore = useSaveMutation({
+    target: item.id,
     mutationFn: () => restoreItem(item),
     onSuccess: async () => {
       await invalidateContent(queryClient);

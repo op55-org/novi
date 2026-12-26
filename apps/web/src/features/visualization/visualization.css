@@ -71,6 +71,7 @@
   list-style: none;
   color: var(--ink);
   font: var(--text-small);
+  overflow-wrap: anywhere;
 }
 
 .viz__notices > li {
@@ -195,6 +196,16 @@
   .viz-state .ui-state__description {
     display: none;
   }
+}
+
+/* A part of a drawing that failed, beside the parts that did not. */
+.viz-state__line {
+  overflow: hidden;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--text-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* Skeletons: the final shape, still. */
@@ -355,5 +366,18 @@
   .viz-tile__sparkline,
   .viz-tile__previous {
     display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .viz {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+
+  .viz__footer > button,
+  .viz__notices button {
+    min-width: 44px;
+    min-height: 44px;
   }
 }

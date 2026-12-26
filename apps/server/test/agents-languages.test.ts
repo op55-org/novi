@@ -10,12 +10,16 @@ import {
 import {
   AUTO_VISUALIZATION,
   call,
+  col,
   dashboardRoutes,
   datasourceRoutes,
   draftRoutes,
+  EVERYONE_GROUP_ID,
+  lit,
   metadataRoutes,
   NoviError,
   newId,
+  permissionRoutes,
   questionRoutes,
   ROOT_COLLECTION_ID,
   SQLITE_FUNCTIONS,
@@ -48,6 +52,9 @@ const toyLanguage: NativeLanguage = {
 
 /** SQLite's SQL under the toy's own id. */
 const toyDialect: Dialect = { ...sqlite, id: "toy-two", displayName: "Toy SQL" };
+
+/** How many visits the toys estimate; nothing asks for one, so they hold none. */
+const VISITS = 20_123_456;
 
 /**
  * A toy driver over sales held in SQLite in memory. It runs any request of
@@ -117,6 +124,43 @@ function toyDriver(
               foreignKeys: [],
               partitionKey: [],
               sortKey: [],
+              mainTime: null,
+            },
+            {
+              schema: null,
+              name: "visits",
+              kind: "table" as const,
+              description: null,
+              // Large, by the setting a new installation has, and kept by a time.
+              rowEstimate: VISITS,
+              columns: [
+                {
+                  name: "placed",
+                  databaseType: "DATE",
+                  baseType: "date" as const,
+                  temporalStorage: "date" as const,
+                  nullable: true,
+                  primaryKey: false,
+                  declaredPrimaryKey: false,
+                  position: 0,
+                  description: null,
+                },
+                {
+                  name: "region",
+                  databaseType: "TEXT",
+                  baseType: "string" as const,
+                  temporalStorage: null,
+                  nullable: true,
+                  primaryKey: false,
+                  declaredPrimaryKey: false,
+                  position: 1,
+                  description: null,
+                },
+              ],
+              foreignKeys: [],
+              partitionKey: ["placed"],
+              sortKey: [],
+              mainTime: "placed",
             },
           ];
         },
@@ -155,6 +199,9 @@ function toyDriver(
     },
   };
 }
+
+/** What every answer about a table says of its size. */
+type Told = { large: boolean; mainTime: string | null; rowEstimate: number | null };
 
 let server: TestServer;
 let admin: TestClient;
@@ -280,6 +327,72 @@ describe("what the tools say of a data source", () => {
       sql: true,
       functions: [],
     });
+  });
+});
+
+describe("whether a table is large", () => {
+  it("is told where a question can be built on it, and not where its engine takes none", async () => {
+    // Someone whose rows a policy limits, who is not told how many there are.
+    const limited = await server.addUser(admin, {
+      email: "north@example.com",
+      name: "Nora North",
+      groupIds: [],
+    });
+    for (const id of [twoId, ownId]) {
+      const visits = (await listedTables(admin, id)).find((table) => table.name === "visits");
+      if (visits === undefined) throw new Error("Sync found no visits table.");
+      const params = { id };
+      const { revision, grants } = await admin.ok(permissionRoutes.data, { params });
+      await admin.ok(permissionRoutes.replaceData, {
+        params,
+        body: {
+          revision,
+          grants: [
+            ...grants,
+            {
+              groupId: EVERYONE_GROUP_ID,
+              datasourceId: id,
+              scope: { kind: "table", tableId: visits.id },
+              level: "query",
+              rowPolicy: call("=", [col("region"), lit("North")]),
+            },
+          ],
+        },
+      });
+      const secret = (await makeToken(limited, ["content:read"])).secret;
+      const theirs = await connect(server, secret);
+      try {
+        const page = await limited.ok(metadataRoutes.table, { params: { id: visits.id } });
+        const named = await limited.ok(metadataRoutes.tableFields, {
+          params,
+          body: { tableIds: [visits.id] },
+        });
+        const described = structured(
+          await theirs.callTool({ name: "describe_table", arguments: { tableId: visits.id } }),
+        ) as { data: { table: Told } };
+        const listed = structured(
+          await theirs.callTool({
+            name: "list_tables",
+            arguments: { dataSourceId: id, words: "visits" },
+          }),
+        ) as { data: { tables: Told[] } };
+        const answers = [page, ...named.tables, described.data.table, ...listed.data.tables];
+        const told = { large: id === twoId, mainTime: "placed", rowEstimate: null };
+        expect(
+          answers.map(({ large, mainTime, rowEstimate }) => ({ large, mainTime, rowEstimate })),
+        ).toEqual([told, told, told, told]);
+      } finally {
+        await theirs.close();
+      }
+      // Nor an administrator, who reads the estimate beside it.
+      const whole = await admin.ok(metadataRoutes.table, { params: { id: visits.id } });
+      expect(whole).toMatchObject({ large: id === twoId, rowEstimate: VISITS });
+      const changed = await admin.ok(metadataRoutes.updateTable, {
+        params: { id: visits.id },
+        body: { expected: whole, description: "Visits to the shop." },
+      });
+      expect(changed.large).toBe(id === twoId);
+    }
   });
 });
 

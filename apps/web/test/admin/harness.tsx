@@ -13,15 +13,19 @@ import {
   type Me,
   offeredFormList,
   sameFieldState,
+  sameTableState,
   secretKeys,
+  settingsForEveryone,
   TABLE_EDITS,
   type TableMetadata,
+  tableStateSchema,
 } from "@novi/core";
-import { keyMatch } from "@novi/query";
+import { holdsTimes, keyMatch } from "@novi/query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
+import { LIMITS } from "../files.ts";
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { type Answer, type Call, ok, refuse, Wire } from "../wire.ts";
 import { ENGINES } from "./engines.ts";
@@ -113,7 +117,9 @@ export function table(
     rowEstimate: null,
     partitionKey: [],
     sortKey: [],
+    mainTime: null,
     fields: fields.map((each, position) => ({ ...each, position })),
+    large: false,
     accessKey: "all",
     access: { level: "query", rowsLimited: false },
     edited: [],
@@ -241,12 +247,14 @@ export class FakeNovi {
     }
     if (route === "GET /api/v1/me") return ok(me(this.isAdmin));
     if (route === "GET /api/v1/settings") {
-      return ok({
-        ...DEFAULT_INSTANCE_SETTINGS,
-        reportTimeZone: this.reportTimeZone,
-        revision: 0,
-        limits: { downloadRows: 1_000_000, combineValues: 100_000 },
-      });
+      return ok(
+        settingsForEveryone({
+          ...DEFAULT_INSTANCE_SETTINGS,
+          reportTimeZone: this.reportTimeZone,
+          revision: 0,
+          limits: LIMITS,
+        }),
+      );
     }
     const adminOnly = () => refuse(403, "forbidden", "Only administrators can do this.");
     if (route === "GET /api/v1/engines")
@@ -618,10 +626,44 @@ export class FakeNovi {
     );
   }
 
+  /** Another administrator's save of a table, as the server would take it. */
+  changeTableElsewhere(id: string, body: Record<string, unknown>): Answer {
+    return this.updateTable(id, {
+      ...body,
+      expected: tableStateSchema.parse(this.findTable(id)),
+    });
+  }
+
   private updateTable(id: string, body: Record<string, unknown>): Answer {
     const current = this.findTable(id);
     const found = this.found.get(id) as TableMetadata | undefined;
     if (!current || !found) return refuse(404, "not-found", "There is no such table.");
+    const expected = tableStateSchema.safeParse(body.expected);
+    if (!expected.success) return refuse(400, "invalid-request", "Include the table you read.");
+    if (!sameTableState(tableStateSchema.parse(current), expected.data))
+      return refuse(
+        409,
+        "conflict",
+        "This table changed. Check the saved values before saving again.",
+        { current: tableStateSchema.parse(current) },
+      );
+    if (typeof body.mainTime === "string") {
+      const time = current.fields.find((each) => each.name === body.mainTime && each.active);
+      if (!time) {
+        return refuse(
+          400,
+          "invalid-request",
+          `${current.displayName} has no field ${body.mainTime}. Choose a field that holds dates or times.`,
+        );
+      }
+      if (!holdsTimes(time)) {
+        return refuse(
+          400,
+          "invalid-request",
+          `${time.displayName} does not hold dates or times. Choose a field that does, or say how this one stores times first.`,
+        );
+      }
+    }
     const reset = (body.reset as string[] | undefined) ?? [];
     const next: TableMetadata = { ...current };
     const edited = new Set(current.edited ?? []);
