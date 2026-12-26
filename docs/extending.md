@@ -1517,10 +1517,11 @@ covers. What most often needs care:
   (`storedReading`): give the constant as the type's own first value that
   is shown as the constant or later, so the column is compared as stored
   (`datetime`'s three-hundredths of a second, `smalldatetime`'s minutes).
-- **Exact decimals by an engine's rules** (`dialects/exact.ts`): state
-  the digits its products, sums, and totals are declared with
-  (`DecimalRules`), and arithmetic that would lose a digit is refused
-  before it runs. MySQL, MariaDB, and SQL Server each give theirs.
+- **Exact decimals by an engine's rules** (`dialects/exact.ts`): work out
+  the digits its products, sums, and totals are declared with, and refuse
+  what would lose one before it runs (`tooManyDigits`); `exactResults`
+  keeps the digits of what the other functions give. MySQL and MariaDB
+  (`mysql-exact.ts`), Databricks, and SQL Server do so.
 - **Subqueries merged back** (`mergesSubqueries`): set it where the
   planner merges a subquery into the query around it and no `fence` stops
   it, so a statement that would grow past what the planner can hold is
@@ -2082,10 +2083,10 @@ An engine that cannot start here runs the compiler's suites on another
 with stand-ins: Redshift's run on PGlite with SQL functions that imitate
 the Redshift functions PostgreSQL lacks, each linked to the documentation
 of the one it imitates, and a rewrite of the syntax PostgreSQL cannot
-parse (`packages/sql/test/redshift-stand-ins.ts`). Trino's,
-Snowflake's, and SQL Server's run on DuckDB the same way
-(`packages/sql/test/engines/trino-stand-ins.ts`, `snowflake-stand-ins.ts`,
-`sqlserver-stand-ins.ts`). Such an
+parse (`packages/sql/test/redshift-stand-ins.ts`). SQL Server's run on PGlite too
+(`packages/sql/test/engines/sqlserver-stand-ins.ts`), and Trino's and
+Snowflake's on DuckDB the same way (`trino-stand-ins.ts`,
+`snowflake-stand-ins.ts`). Such an
 engine's descriptor (`engines/redshift.ts`, `engines/trino.ts`) marks it
 `standIn`, so suites that measure a planner leave it out, and it runs on a
 real server when a URL is given. What only the real engine can show goes in
