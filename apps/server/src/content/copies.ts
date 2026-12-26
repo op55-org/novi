@@ -2,9 +2,11 @@ import {
   type CardInput,
   type CopiedDashboard,
   checkCopySize,
+  type Json,
   NoviError,
   nameSortKey,
   newId,
+  type Visualization,
 } from "@novi/core";
 import { withQuestions } from "@novi/query";
 import { and, asc, eq, isNull } from "drizzle-orm";
@@ -17,8 +19,10 @@ import { namedReads } from "../db/question-reads.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions } from "../db/schema.ts";
 import { treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { settingTexts } from "../pipeline/native-names.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { startOfCopy } from "./chart-choices.ts";
 import {
   cardQuestions,
   cardsInCopy,
@@ -314,6 +318,26 @@ async function writeCopy(
   // be built on another, and its depth is worked out from the rows there are.
   const ownById = new Map(own.map((question) => [question.id, question]));
   const shared = await sharedReads(tx, own);
+  // A question in SQL names some of its columns by its own id, so its copy names them by the
+  // copy's: in its chart, and in those its cards have of their own.
+  const named = settingTexts([
+    ...own.flatMap(({ query, visualization }) => [query as Json, visualization.settings]),
+    ...cards.map(({ overrides }) => overrides.visualization?.settings ?? null),
+  ]);
+  const starts = new Map(
+    own.flatMap((question) =>
+      question.query.type === "native"
+        ? [
+            [
+              question.id,
+              startOfCopy(services, question, inCopy(questionIds, question.id), named),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  const chartIn = (chart: Visualization, questionId: string | null) =>
+    starts.get(questionId ?? "")?.named(chart) ?? chart;
   const copied = own.map(
     (question): QuestionRow => ({
       id: inCopy(questionIds, question.id),
@@ -328,8 +352,8 @@ async function writeCopy(
       readTables: question.readTables,
       ...copiedReads(question, ownById, questionIds, shared),
       depth: null,
-      visualization: question.visualization,
-      resultColumns: question.resultColumns,
+      visualization: chartIn(question.visualization, question.id),
+      resultColumns: starts.get(question.id)?.resultColumns ?? question.resultColumns,
       ...made,
     }),
   );
@@ -348,7 +372,12 @@ async function writeCopy(
           w: card.w,
           h: card.h,
           content: card.content,
-          overrides: card.overrides,
+          overrides: card.overrides.visualization
+            ? {
+                ...card.overrides,
+                visualization: chartIn(card.overrides.visualization, card.questionId),
+              }
+            : card.overrides,
           wiring: card.wiring,
         }),
       ),

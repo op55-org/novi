@@ -676,6 +676,78 @@ describe("a chart", () => {
     expect(await drawn(copy, await filtered(copy))).toBe(300);
   });
 
+  it("draws in a copy of a dashboard what its own questions drew, and nothing they lost", async () => {
+    const { admin } = world.clients;
+    const board = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Board", collectionId: world.ids.shared },
+    });
+    const place = { tabId: null, x: 0, w: 12, h: 5, kind: "question" as const };
+    const [waiting, lost] = [newId(), newId()];
+    const write = async (owned: Record<string, { query: Query; visualization: Chart }>) => {
+      const now = await admin.ok(dashboardRoutes.get, { params: { id: board.id } });
+      return admin.ok(dashboardRoutes.save, {
+        params: { id: board.id },
+        body: {
+          revision: now.revision,
+          name: now.name,
+          description: null,
+          parameters: [],
+          tabs: [],
+          cards: [waiting, lost].map((questionId, at) => ({
+            ...place,
+            id: newId(),
+            y: at * 5,
+            questionId,
+            // A card's own chart names a column of the question by the same key.
+            overrides: at === 0 ? { visualization: number(second) } : {},
+          })),
+          questions: Object.entries(owned).map(([id, question]) => {
+            const revision = now.questions.find((each) => each.id === id)?.revision;
+            return {
+              ...question,
+              id,
+              name: id,
+              description: null,
+              ...(revision === undefined ? {} : { revision }),
+            };
+          }),
+        },
+      });
+    };
+    const second = (await draft(pair())).columns[1]?.name;
+    const twoAmounts = { query: pair(), visualization: number(second) };
+    const amount = (query: Query) => ({ query, visualization: number("amount") });
+    await write({ [waiting]: twoAmounts, [lost]: amount(world.native("SELECT 300 AS amount")) });
+    await run(lost);
+    await write({ [waiting]: twoAmounts, [lost]: amount(world.native("SELECT 1 AS rid")) });
+    await run(lost);
+    const saved = await write({
+      [waiting]: twoAmounts,
+      [lost]: amount(world.native("SELECT 20 AS amount, 4 AS units")),
+    });
+    // Copied before the first question has run, then after.
+    for (const { revision } of [saved, saved]) {
+      const { dashboard } = await admin.ok(dashboardRoutes.copy, {
+        params: { id: board.id },
+        body: { revision, name: "Copy", collectionId: world.ids.shared },
+      });
+      const copied = (name: string) => {
+        const id = dashboard.questions.find((each) => each.name === name)?.id;
+        if (!id) throw Error("Missing a copied question");
+        return id;
+      };
+      expect(await drawn(copied(waiting))).toBe(300);
+      const answered = (await run(copied(waiting))).columns[1]?.name;
+      const card = dashboard.cards.find(
+        (each) => each.kind === "question" && each.questionId === copied(waiting),
+      );
+      expect(card).toMatchObject({ overrides: { visualization: number(answered) } });
+      expect(await drawn(waiting)).toBe(300);
+      expect(await drawn(copied(lost))).toMatch(/amount/);
+      expect(await drawn(copied(lost))).toMatch(/amount/);
+    }
+  });
+
   it("copies nothing of a question that the person may not see", async () => {
     const { admin, analyst } = world.clients;
     const query = world.native("SELECT 20 AS amount, 4 AS units");

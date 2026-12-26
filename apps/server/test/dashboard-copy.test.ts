@@ -410,7 +410,8 @@ const COLUMNS = [
       "visualization",
       "resultColumns",
     ],
-    // What names the questions copied with it names their copies.
+    // What names the questions copied with it names their copies. One in SQL names columns by its
+    // own id, so its chart and columns are its copy's (`sql-question-kept.test.ts`).
     own: ["id", "dashboardId", "query", "readsBasis", "builtOn", "depth", ...STAMPS],
   },
 ] as const;

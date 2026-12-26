@@ -1182,7 +1182,8 @@ question would leave: its layout, and its chart as checked against it.
 A column the chart lost there stays missing in the copy, whose own
 history starts with those of the chart's names that may not be given
 again, and no other reservation. One lost since that revision counts
-too. A key the copied question was to give with its next answer
+too. A dashboard's own questions in SQL start the same way in a copy of
+the dashboard (`startOfCopy`), with the charts of its cards. A key the copied question was to give with its next answer
 becomes the one the copy gives. A new question whose chart holds a
 kept key without saying where it is from starts with the layout of a
 question the person may see that has the key, preferring the same
