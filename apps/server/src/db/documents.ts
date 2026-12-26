@@ -1,4 +1,5 @@
 import {
+  exactGroupingSchema,
   fieldRefSchema,
   isNoviError,
   type Json,
@@ -81,10 +82,13 @@ export const foundTableSchema = z.strictObject({
 export type FoundTable = z.infer<typeof foundTableSchema>;
 
 /**
- * The same for a field: its comment, how it stores times, and its declared
- * key with whether the database checks it (absent when not recorded).
+ * For a field, its comment, time storage, proof of exact grouping,
+ * the declared key with whether the database checks it, and the
+ * database's spelling of its name where that is not the field's.
  */
 export const foundFieldSchema = z.strictObject({
+  storedAs: z.string().optional(),
+  exactGrouping: exactGroupingSchema.optional(),
   description: z.string().nullable().optional(),
   temporalStorage: temporalStorageSchema.nullable().optional(),
   foreignKey: fieldRefSchema.extend({ enforced: z.boolean().optional() }).nullable().optional(),

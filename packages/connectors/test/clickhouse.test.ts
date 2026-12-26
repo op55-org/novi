@@ -7,10 +7,13 @@ import {
   clickhouseDriver,
   collect,
   isExhausted,
+  type KeepOptions,
+  keep,
   type ReadReport,
   type RunRead,
   runLabel,
   type StopOutcome,
+  transportBytes,
 } from "../src/index.ts";
 import { admin, fixture, PASSWORD, port, server, settings } from "./engines/clickhouse.ts";
 import { contextFor } from "./support/languages.ts";
@@ -81,6 +84,60 @@ if (server.url === null) {
       await expect(
         value(`SELECT * FROM url('http://127.0.0.1:${port()}/?query=SELECT+1', CSV, 'x Int32')`),
       ).rejects.toMatchObject({ code: "query-failed" });
+    });
+
+    it("keeps as much of an input whose texts carry a marker as of one whose do not", async () => {
+      // As the dialect writes a text it checks (`transferChecks` of `@novi/sql`).
+      const marked =
+        "if(isNull(code), code, if(isValidUTF8(code), concat({p1:String}, code), {p2:String}))";
+      const transferChecks: KeepOptions["transferChecks"] = {
+        utf8: {
+          accepts: (value) => typeof value === "string" && value.startsWith("v"),
+          marker: { bytes: 1, remove: (value) => value.slice(1) },
+        },
+      };
+      for (const [stored, value, count, limit] of [
+        ["repeat('界', 32)", "界".repeat(32), 1, 99],
+        ["concat(repeat('界', 340), 'x')", `${"界".repeat(340)}x`, 1024, 1024 * 1024],
+      ] as const) {
+        for (const checked of [false, true]) {
+          for (const maxBytes of [limit - 1, limit]) {
+            const read: KeepOptions = {
+              decodings: [{ baseType: "string", ...(checked ? { transferCheck: "utf8" } : {}) }],
+              zones: { report: "UTC", source: "UTC" },
+              transferChecks,
+              maxRows: count,
+              maxBytes,
+            };
+            const handle = await connection.run(
+              {
+                kind: "sql",
+                text: `SELECT ${checked ? marked : "code"} AS c0 FROM (SELECT ${stored} AS code FROM numbers(${count}))`,
+                params: checked ? ["v", ""] : [],
+                kinds: checked ? ["text", "text"] : [],
+              },
+              {
+                runId: runId(),
+                signal: new AbortController().signal,
+                timeoutMs: 20_000,
+                maxRows: count + 1,
+                maxBytes: transportBytes(read),
+              },
+            );
+            const kept = await keep(handle, read);
+            const key = JSON.stringify({ count, checked, maxBytes });
+            expect
+              .soft([kept.ended, kept.rowCount], key)
+              .toEqual(maxBytes === limit ? ["all", count] : ["bytes", count - 1]);
+            expect
+              .soft(
+                kept.columns[0]?.values.every((kept) => kept === value),
+                key,
+              )
+              .toBe(true);
+          }
+        }
+      }
     });
 
     it("refuses clauses that would change what comes back", async () => {

@@ -210,7 +210,7 @@ function MemberList({ group, members }: { group: GroupDetail; members: readonly 
             tone: "error",
             title: t("Novi could not remove {name}", { name: member.user.name }),
             ...(error instanceof Error ? { description: error.message } : {}),
-            action: { label: t("Retry"), onAction: () => void remove(member) },
+            action: { label: t("Retry"), onAction: () => void remove(member), until: signal },
           });
         }
       })

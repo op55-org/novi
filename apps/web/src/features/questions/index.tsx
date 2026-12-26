@@ -18,7 +18,7 @@ import {
   Skeleton,
   SkeletonText,
 } from "../../ui/index.ts";
-import { stashedEditKey, stashedQuestion } from "../dashboards/stash.ts";
+import { holdStashedEdit, stashedEditKey, stashedQuestion } from "../dashboards/stash.ts";
 import { DataPicker } from "./DataPicker.tsx";
 import {
   type DraftRead,
@@ -138,6 +138,8 @@ export function NewQuestionPage() {
   const unkept = useUnkeptWork([
     dashboard && editing === undefined ? stashedEditKey(dashboard) : null,
   ]);
+  // It waits as long as this page is open, however long the question takes.
+  useEffect(() => (dashboard ? holdStashedEdit(keep, dashboard) : undefined), [keep, dashboard]);
   // The dashboard's own question being changed, as the dashboard's kept changes have it.
   const [ownedQuestion] = useState(() =>
     dashboard && owned ? stashedQuestion(keep, dashboard, owned) : null,

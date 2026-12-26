@@ -24,9 +24,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import { apiKey, call, savedTable, tablesKey } from "../../../api/index.ts";
-import { isAbort } from "../../../app/saving.tsx";
+import { isAbort, LeaveDialog } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
-import { ConfirmDialog, useToast } from "../../../ui/index.ts";
+import { useToast } from "../../../ui/index.ts";
 import { type FieldChange, type TableChange, undoFieldChange, undoTableChange } from "./edits.ts";
 
 /**
@@ -46,8 +46,8 @@ import { type FieldChange, type TableChange, undoFieldChange, undoTableChange } 
  *   now before they save theirs over it.
  * - A failed change keeps its value and error; Retry sends it again.
  * - Leaving the source's data model ends them (`end`): a change that waits
- *   is not sent, one on its way is stopped and its answer disowned, and
- *   nothing is said afterwards.
+ *   is not sent, one on its way is stopped and its answer disowned,
+ *   nothing is said afterwards, and what was offered to undo goes with them.
  */
 
 /** The table or field a change is of, as the change was started from it. */
@@ -130,7 +130,8 @@ function merge<T extends { edited?: readonly string[] | undefined }>(
 
 /** What a save says when it is done. */
 export interface SaveNotices {
-  saved: (what: string, undo: () => void, note?: string) => void;
+  /** `ended` is aborted when these saves end: an undo pressed after that would send nothing. */
+  saved: (what: string, undo: () => void, ended: AbortSignal, note?: string) => void;
   undone: (what: string) => void;
 }
 
@@ -382,6 +383,7 @@ export class ModelSaves {
         this.#notices.saved(
           sending.what,
           () => this.#add({ ...sending, target: saved, change: undo, value: null, undoing: true }),
+          signal,
           sending.note,
         );
       }
@@ -445,12 +447,12 @@ export function ModelSavesProvider({
   const queryClient = useQueryClient();
   const toast = useToast();
   const notices: SaveNotices = {
-    saved: (what, undo, note) =>
+    saved: (what, undo, ended, note) =>
       toast({
         tone: "success",
         title: t("Saved"),
         description: note ?? what,
-        action: { label: t("Undo"), onAction: undo },
+        action: { label: t("Undo"), onAction: undo, until: ended },
       }),
     undone: (what) => toast({ tone: "info", title: t("Undone"), description: what }),
   };
@@ -462,6 +464,7 @@ export function ModelSavesProvider({
     return () => saves.end();
   }, [saves]);
   const pending = useSyncExternalStore(saves.subscribe, saves.saves);
+  const failed = pending.some((save) => save.status === "failed");
   const inside = useCallback(
     (pathname: string) =>
       pathname === `/admin/data-model/${datasourceId}` ||
@@ -476,20 +479,11 @@ export function ModelSavesProvider({
   return (
     <SavesContext.Provider value={saves}>
       {children}
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open) blocker.reset?.();
-        }}
-        title={t("Leave without saving?")}
-        description={
-          pending.some((save) => save.status === "failed")
-            ? t("Changes that could not be saved will be lost.")
-            : t("Changes still being saved may not be.")
-        }
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => blocker.proceed?.()}
+      <LeaveDialog
+        blocker={blocker}
+        sent={!failed && pending.length > 0}
+        unsaved={failed}
+        lost={t("Changes that could not be saved will be lost.")}
       />
     </SavesContext.Provider>
   );

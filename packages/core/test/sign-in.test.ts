@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { emailDomainSchema, emailSchema, normalizeEmail, safeReturnPath } from "../src/index.ts";
+import {
+  canSendPassword,
+  emailDomainSchema,
+  emailSchema,
+  normalizeEmail,
+  safeReturnPath,
+} from "../src/index.ts";
 
 /** Where a browser on a site goes when told to go to `location`. */
 const resolved = (location: string, from = "https://novi.example/some/page") =>
@@ -133,4 +139,26 @@ describe("email addresses", () => {
     expect(emailDomainSchema.safeParse("Kexample.com").success).toBe(false);
     expect(emailDomainSchema.safeParse("example.com.").success).toBe(false);
   });
+});
+
+describe("canSendPassword", () => {
+  it.each([
+    ["none", ""],
+    ["a space", " "],
+    ["blanks", " \t\n\u3000"],
+    ["a soft hyphen", "\u00ad"],
+    ["characters that show nothing", "\u200b\u2060\ufeff\u034f"],
+    ["a NUL", "\0"],
+    ["one ended by a NUL", "secret\0"],
+    ["half a character", "\ud83d"],
+  ])("refuses one a directory could take for none: %s", (_name, password) => {
+    expect(canSendPassword(password)).toBe(false);
+  });
+
+  it.each(["x", " x ", "correct horse", "\u200bx", "\u{1f434}", "p\u00e4ss"])(
+    "takes any other, blanks and all: %j",
+    (password) => {
+      expect(canSendPassword(password)).toBe(true);
+    },
+  );
 });

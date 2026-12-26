@@ -20,9 +20,12 @@ import type {
 import {
   DEFAULT_INSTANCE_SETTINGS,
   idSchema,
+  invalidRequest,
   NoviError,
+  queryInputSchema,
   querySchema,
   questionRoutes,
+  runRoutes,
   settingsForEveryone,
   viewSortSchema,
 } from "@novi/core";
@@ -42,6 +45,7 @@ import type { WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
+import { z } from "zod";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { KeptWork } from "../../src/app/keep.ts";
 import { draftAddress, type QuestionDraft } from "../../src/features/questions/draft.ts";
@@ -82,6 +86,7 @@ import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
  */
 
 const NOW = "2026-12-05T10:00:00.000Z";
+const copyOfSchema = z.strictObject({ id: idSchema, revision: z.number().int().min(1) });
 export const COLLECTION_ID = "0193b000-0000-7000-8000-000000000002";
 /** Another collection the person may add to. */
 export const OTHER_COLLECTION_ID = "0193b000-0000-7000-8000-000000000003";
@@ -119,6 +124,8 @@ export interface QuestionRunCall {
   query: StructuredQuery | null;
   fresh: boolean;
   sql?: NativeQuery | null | undefined;
+  /** For a query it sent: the saved question it is a draft of, where it named one. */
+  draftOf?: string | undefined;
   /** The values of a SQL question's tags, by name, as sent; undefined when none were. */
   parameters?: ParameterValues | undefined;
 }
@@ -418,8 +425,17 @@ export class FakeQuestionApi {
       return windowStream(answer, signal, this.heartbeats);
     }
     if (savedRun || adHoc) {
+      const sent = adHoc ? runRoutes.adHoc.body?.safeParse(body) : undefined;
+      if (sent && !sent.success) {
+        const refused = refuse(400, "invalid-request", "The run is not one the server reads.");
+        return new Response(JSON.stringify(refused.body), {
+          status: refused.status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       const run = runOf(adHoc ? (body?.query as Query | undefined) : null, {
         questionId: savedRun?.[1] ?? null,
+        ...(sent?.data.draftOf === undefined ? {} : { draftOf: sent.data.draftOf }),
         fresh: body?.fresh === true,
         parameters: body?.parameters as ParameterValues | undefined,
       });
@@ -810,6 +826,7 @@ export class FakeQuestionApi {
             "query",
             "visualization",
             "draftId",
+            "copyOf",
           ]
         : /^PATCH \/api\/v1\/questions\/[^/]+$/.test(route)
           ? ["revision", "name", "description", "query", "visualization", "draftId"]
@@ -825,6 +842,20 @@ export class FakeQuestionApi {
     }
     if (known !== null && body.draftId !== undefined && !idSchema.safeParse(body.draftId).success) {
       return refuse(400, "invalid-request", "The request is not valid: draftId (body).");
+    }
+    if (known !== null && body.query !== undefined) {
+      const { error } = queryInputSchema.safeParse(body.query);
+      if (error) {
+        const { code, message, details } = invalidRequest(error, "body.query");
+        return refuse(400, code, message, details);
+      }
+    }
+    if (known !== null && body.copyOf !== undefined) {
+      const { error } = copyOfSchema.safeParse(body.copyOf);
+      if (error) {
+        const { code, message, details } = invalidRequest(error, "body.copyOf");
+        return refuse(400, code, message, details);
+      }
     }
     if (route === "POST /api/v1/questions") return this.create(body);
     const dependents = /^GET \/api\/v1\/questions\/([^/]+)\/dependents$/.exec(route);

@@ -28,12 +28,19 @@ export interface Visit {
 
 export class Browser {
   readonly jar = new Map<string, Cookie>();
+  /** The address its connections come from: its own, or the proxy's in front of Novi. */
+  ip: string;
+  /** Headers added to every request on its way, as such a proxy adds them. */
+  added: Record<string, string>;
   readonly #novi: Pick<NoviApp, "app">;
-  readonly #ip: string;
 
-  constructor(novi: Pick<NoviApp, "app">, options: { ip?: string } = {}) {
+  constructor(
+    novi: Pick<NoviApp, "app">,
+    options: { ip?: string; added?: Record<string, string> } = {},
+  ) {
     this.#novi = novi;
-    this.#ip = options.ip ?? "203.0.113.20";
+    this.ip = options.ip ?? "203.0.113.20";
+    this.added = options.added ?? {};
   }
 
   /** The cookies a request to `path` carries. */
@@ -75,10 +82,11 @@ export class Browser {
     const headers = new Headers(init.headers);
     const cookie = this.cookieHeader(new URL(path, ORIGIN).pathname);
     if (cookie) headers.set("cookie", cookie);
+    for (const [name, value] of Object.entries(this.added)) headers.set(name, value);
     const response = await this.#novi.app.request(
       path,
       { ...init, headers },
-      { incoming: { socket: { remoteAddress: this.#ip } } },
+      { incoming: { socket: { remoteAddress: this.ip } } },
     );
     this.#keep(response);
     return response;

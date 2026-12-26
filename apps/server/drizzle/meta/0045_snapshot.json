@@ -1,6 +1,6 @@
 {
-  "id": "b59d91a1-6709-4293-bf24-0fa1297c5fb5",
-  "prevId": "2eef34a2-505b-43d4-9ccd-fce23de3c465",
+  "id": "88df26cf-dbdb-4eaf-ad5b-7d879079e7ae",
+  "prevId": "7ac0873a-6fdc-4fe2-ad50-5bc655eb4985",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -5121,6 +5121,12 @@
         "zone": {
           "name": "zone",
           "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled_at": {
+          "name": "settled_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },

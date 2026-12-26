@@ -23,6 +23,7 @@ import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
 import { changePerson, manualClock, TestClient } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
+import { confirmed } from "./support/subscribing.ts";
 
 function gate() {
   let resolve = () => {};
@@ -62,7 +63,7 @@ async function prepare(c: Cluster, port: number, people: string[]) {
     people,
     groups: [],
   };
-  const { id } = await admin.ok(routes.save, { body: { edit: null, spec } });
+  const { id } = await admin.ok(routes.save, await confirmed(admin, null, spec));
   return { id, spec };
 }
 
@@ -71,7 +72,7 @@ it.each(
     ["stopped", "suspended"].map((state) => ({ database, state })),
   ),
 )(
-  "queues once and resumes after a server is $state during a handoff on $database",
+  "queues once, resumes after a server is $state during a handoff and leaves that copy unconfirmed on $database",
   async ({ database, state }) => {
     const c = await startCluster({ servers: 2, database, statementLimit: 4, delayMs: 1 });
     const handed = gate();
@@ -123,9 +124,9 @@ it.each(
       await dueSubscriptions(b);
       expect((await c.db.select().from(subscriptions))[0]?.result).toContain("Skipped");
       if (state === "stopped") {
+        // Dead with the relay's answer on its way, it will never write that down.
         await c.kill(0);
         release.resolve();
-        await sending;
       }
       await c.db
         .update(jobs)
@@ -133,16 +134,17 @@ it.each(
         .where(eq(jobs.kind, "subscription"));
       await b.jobs.runDue();
       release.resolve();
-      await sending;
-      expect((await c.db.select().from(subscriptions))[0]?.result).toBe("Sent");
+      if (state === "suspended") await sending;
+      expect((await c.db.select().from(subscriptions))[0]?.result).toBe(
+        "3 of 4 sent. 1 not confirmed. A message may have arrived.",
+      );
       const receipts = await c.db.select().from(deliveries);
-      expect(receipts).toHaveLength(4);
+      expect(receipts.map((r) => r.outcome).sort()).toEqual(["sent", "sent", "sent", "unknown"]);
       expect(receipts.every((r) => r.finishedAt !== null)).toBe(true);
+      // The relay took that copy, and nobody gets a second one.
       const sent = relay.messages.slice(1).map((m) => m.match(/^Message-ID: (.+)$/im)?.[1]);
-      expect(sent).toHaveLength(5);
+      expect(sent).toHaveLength(4);
       expect(new Set(sent).size).toBe(4);
-      expect(sent[1]).toBe(sent[2]);
-      expect(sent.filter((m) => m === sent[0])).toHaveLength(1);
     } finally {
       release.resolve();
       relay.close();
@@ -189,17 +191,12 @@ it("runs once for forty equal grants and forty times for forty policy values", a
       return c.source.received.length;
     };
     expect(await run(1)).toBe(1);
-    await admin.ok(routes.save, {
-      body: { edit: { id, revision: 1 }, spec: { ...spec, people: await create("Regional") } },
-    });
+    const regional = { ...spec, people: await create("Regional") };
+    await admin.ok(routes.save, await confirmed(admin, { id, revision: 1 }, regional));
     expect(await run(2)).toBe(40);
     expect(relay.messages).toHaveLength(81);
-    await admin.ok(routes.save, {
-      body: {
-        edit: { id, revision: 2 },
-        spec: { ...spec, people: spec.people.slice(1), csv: true },
-      },
-    });
+    const fewer = { ...spec, people: spec.people.slice(1), csv: true };
+    await admin.ok(routes.save, await confirmed(admin, { id, revision: 2 }, fewer));
     // The interactive and full-download statements have different limits.
     expect(await run(3)).toBe(2);
     expect(relay.messages.slice(81).every((m) => m.includes("answer.csv"))).toBe(true);
@@ -222,13 +219,14 @@ it.each(CLUSTER_DATABASES)(
       const admin = c.client(0, "admin");
       const { id, spec } = await prepare(c, relay.port, [(await admin.me()).user.id]);
       const schedule = { frequency: "daily" as const, hour: 14, minute: 31 };
-      await admin.ok(routes.save, {
-        body: { edit: { id, revision: 1 }, spec: { ...spec, schedule } },
-      });
+      const daily = { ...spec, schedule };
+      await admin.ok(routes.save, await confirmed(admin, { id, revision: 1 }, daily));
       clock.advance(50000);
       const { revision } = await admin.ok(settingsRoutes.get, {});
       await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone: "Asia/Kolkata" } });
-      const { nextAt } = await c.client(1, "admin").ok(routes.preview, { body: schedule });
+      const { nextAt } = await c
+        .client(1, "admin")
+        .ok(routes.preview, { body: { schedule, edit: id } });
       clock.advance(20000);
       await Promise.all([dueSubscriptions(a), dueSubscriptions(b)]);
       expect(await c.db.select().from(sendings)).toMatchObject([{ dueAt: new Date(nextAt) }]);
@@ -253,7 +251,7 @@ it.each(
     const c = await startCluster({ servers: 2, database, statementLimit: 4, delayMs: 1 });
     const held = gate(),
       release = gate(),
-      accepted = gate(),
+      again = gate(),
       resume = gate();
     const options: Parameters<typeof smtpServer>[0] = {};
     const relay = await smtpServer(options);
@@ -273,31 +271,30 @@ it.each(
       spy.mockImplementation(async function (this: Pictures, input) {
         const result = await original.call(this, input);
         readings++;
-        if ((attempt === "first" && readings === 1) || (attempt === "takeover" && readings === 2)) {
+        if ((attempt === "first" && readings === 1) || (attempt === "takeover" && readings === 3)) {
           held.resolve();
           await release.promise;
+        }
+        // The first server wrote down that the relay never answered, and is lost before its retry.
+        if (attempt === "takeover" && readings === 2) {
+          again.resolve();
+          await resume.promise;
         }
         return result;
       });
       options.received = async () => {
-        if (relay.messages.length !== 2) return;
-        if (attempt === "takeover") {
-          accepted.resolve();
-          await resume.promise;
-        }
-        if (attempt === "retry") {
-          held.resolve();
-          await release.promise;
-        }
+        if (relay.messages.length !== 2 || attempt !== "retry") return;
+        held.resolve();
+        await release.promise;
       };
-      options.dropAnswer = attempt === "retry";
+      options.dropAnswer = attempt !== "first";
       await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
       const first = a.jobs.runNext();
       const ended = () => {
         throw new Error("Sending ended before the reading was held.");
       };
       if (attempt === "takeover") {
-        await Promise.race([accepted.promise, first.then(ended)]);
+        await Promise.race([again.promise, first.then(ended)]);
         await c.db
           .update(jobs)
           .set({ leaseExpiresAt: new Date(0) })

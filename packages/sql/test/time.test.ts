@@ -200,6 +200,38 @@ forEachEngine(({ engines, it }) => {
       }
     });
 
+    it("reads each end of a range by itself, a day whole and an instant to the instant", async () => {
+      // Rows 1 and 2 are on March 8th in New York, at 06:30 and 07:30 UTC.
+      const second = "2026-03-08T07:30:00Z";
+      const eighth = lit("2026-03-08", "date");
+      const ninth = lit("2026-03-09", "date");
+      const cases: [string, Expr[], number[][]][] = [
+        ["between", [eighth, lit(second, "datetime")], [[1], [2]]],
+        ["between", [eighth, lit("2026-03-08T07:29:59Z", "datetime")], [[1]]],
+        ["between", [lit(second, "datetime"), eighth], [[2]]],
+        ["time-range", [eighth, lit(second, "datetime")], [[1]]],
+        ["time-range", [lit(second, "datetime"), ninth], [[2]]],
+      ];
+      for (const column of ["at_local", "at_text", "at_seconds", "at_ms"]) {
+        for (const [fn, ends, rows] of cases) {
+          const filter = call(fn, [col(column), ...ends]);
+          expect(
+            await everywhere(
+              engines,
+              (engine) =>
+                tableQuery(engine, "events", {
+                  filters: [filter],
+                  fields: [col("id")],
+                  orderBy: [{ by: col("id"), direction: "asc" }],
+                }),
+              { reportTimeZone: NY, sourceTimeZone: NY },
+            ),
+            JSON.stringify(filter),
+          ).toEqual(rows);
+        }
+      }
+    });
+
     it("compares a date column with an instant's day in the report zone (R4)", async () => {
       const ids = (filter: Expr) =>
         everywhere(

@@ -159,10 +159,17 @@ describe("packing Herceg", { timeout: 60_000 }, () => {
     ["the other package's source", "../../herceg/declared.js", "packages/herceg/declared.d.ts"],
     ["a build of its own from before", "../dist/size.js", "packages/react/dist/size.d.ts"],
     ["a copy kept elsewhere", "../../../old/lib/index.js", "old/lib/index.d.ts"],
+    [
+      "a copy installed under the package itself",
+      "../node_modules/herceg/dist/index.js",
+      "packages/react/node_modules/herceg/dist/index.d.ts",
+    ],
     ["a package named for its types alone", "herceg", "node_modules/herceg/dist/index.d.ts"],
   ])("refuses declarations of %s", (_, named, given) => {
     write(given, "export type Size = 17;\nexport declare const size: 24;\n");
-    if (given.startsWith("old/")) write("old/package.json", { name: "herceg", version: "0.0.8" });
+    for (const copy of ["old", "packages/react/node_modules/herceg"])
+      if (given.startsWith(`${copy}/`))
+        write(`${copy}/package.json`, { name: "herceg", version: "0.0.8" });
     const quoted = JSON.stringify(named);
     const asks = named.startsWith(".")
       ? `import type { Size } from ${quoted};`

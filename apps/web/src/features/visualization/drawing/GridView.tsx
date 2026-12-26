@@ -22,6 +22,7 @@ import {
 import { createPivotGridModel } from "herceg/grid/pivot";
 import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { t } from "../../../i18n/index.ts";
+import { wholeOnHover } from "../../../ui/index.ts";
 import type {
   ColumnSort,
   HeaderSort,
@@ -78,14 +79,7 @@ export function useClickPlace() {
  * width is cut there, as its copy holds it whole), and none where it fits.
  * Herceg's cells carry no title of their own.
  */
-export function titleIfCut(event: PointerEvent<HTMLElement>): void {
-  const target = event.target;
-  const cell = target instanceof Element ? target.closest("[role=gridcell]") : null;
-  if (!(cell instanceof HTMLElement)) return;
-  const text = cell.textContent ?? "";
-  if (text !== "" && cell.scrollWidth > cell.clientWidth) cell.title = text;
-  else cell.removeAttribute("title");
-}
+export const titleIfCut = wholeOnHover("[role=gridcell]");
 
 /**
  * A table drawing in Herceg's grid. The model is made once per result (and

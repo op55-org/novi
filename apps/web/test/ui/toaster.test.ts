@@ -36,6 +36,28 @@ describe("a toaster", () => {
     expect(titles()).toEqual(["Undone", "Second", "Third", "Fourth"]);
   });
 
+  it("takes an action away once it can no longer be done, and keeps what the toast says", () => {
+    const toaster = createToaster();
+    const screen = new AbortController();
+    const undo = vi.fn();
+    toaster.show(
+      {
+        title: "Saved",
+        description: "Total",
+        action: { label: "Undo", onAction: undo, until: screen.signal },
+      },
+      0,
+    );
+    const [drawn] = toaster.items();
+    if (!drawn?.action) throw new Error("No action was offered.");
+    screen.abort();
+    expect(toaster.items()).toMatchObject([{ title: "Saved", description: "Total", open: true }]);
+    expect(toaster.items()[0]?.action).toBeUndefined();
+    // Pressed on the toast as it was drawn a moment before.
+    toaster.act(drawn);
+    expect(undo).not.toHaveBeenCalled();
+  });
+
   it("says quick confirmations that arrive together in one toast, once each", () => {
     vi.useFakeTimers();
     try {

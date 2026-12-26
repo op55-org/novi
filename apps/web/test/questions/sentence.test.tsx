@@ -302,6 +302,204 @@ describe("filter editors, by type", () => {
   });
 });
 
+describe("the control that takes a filter's value, once a choice has been made", () => {
+  /** Opens "Add a filter" and chooses a column with the keyboard. */
+  async function filterOn(column: string) {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Add a filter" }));
+    const popover = await editor("Filter");
+    await user.keyboard(`${column}{Enter}`);
+    return { user, popover: within(popover) };
+  }
+  type Opened = Awaited<ReturnType<typeof filterOn>>;
+  async function choose({ user, popover }: Opened, condition: string) {
+    await user.click(popover.getByRole("combobox", { name: "Condition" }));
+    await user.click(await screen.findByRole("option", { name: condition }));
+  }
+  /** Found by its role, a control is one a screen reader is told of when it has the keyboard. */
+  const hasKeyboard = (control: () => HTMLElement | undefined) =>
+    waitFor(() => expect(document.activeElement).toBe(control()));
+
+  it("has the keyboard: the value is typed and Enter adds the filter", async () => {
+    const view = renderSentence();
+    const opened = await filterOn("Total");
+    await choose(opened, "is more than");
+    await hasKeyboard(() => opened.popover.getByRole("textbox", { name: "Value" }));
+    await opened.user.keyboard("140{Enter}");
+    await screen.findByRole("button", { name: "Filter: Total is more than 140" });
+    expect(words(view.query())).toBe("Orders where Total is more than 140");
+  });
+
+  it("has it after a choice made with the keyboard, whose Enter asks nothing of the value", async () => {
+    const view = renderSentence();
+    const { user, popover } = await filterOn("Total");
+    await user.tab({ shift: true });
+    await user.keyboard("{Enter}");
+    const option = await screen.findByRole("option", { name: "is at least" });
+    option.focus();
+    await user.keyboard("{Enter}");
+    await hasKeyboard(() => popover.getByRole("textbox", { name: "Value" }));
+    expect(popover.queryByRole("alert")).toBeNull();
+    await user.keyboard("140{Enter}");
+    await screen.findByRole("button", { name: "Filter: Total is at least 140" });
+    expect(words(view.query())).toBe("Orders where Total is at least 140");
+  });
+
+  it("has it when the condition it already has is confirmed", async () => {
+    const view = renderSentence();
+    const opened = await filterOn("Total");
+    await choose(opened, "is more than");
+    const value = opened.popover.getByRole("textbox", { name: "Value" });
+    await hasKeyboard(() => value);
+    await choose(opened, "is more than");
+    await hasKeyboard(() => value);
+    await opened.user.keyboard("140{Enter}");
+    await screen.findByRole("button", { name: "Filter: Total is more than 140" });
+    expect(words(view.query())).toBe("Orders where Total is more than 140");
+  });
+
+  it("has it whatever the control is, and the list keeps it where there is none", async () => {
+    renderSentence();
+    const opened = await filterOn("Total");
+    const { user, popover } = opened;
+    await hasKeyboard(() => popover.getByRole("textbox", { name: "From" }));
+    await choose(opened, "is more than");
+    await hasKeyboard(() => popover.getByRole("textbox", { name: "Value" }));
+    await user.keyboard("140");
+    // The same field stays for the next condition: typing replaces what it holds.
+    await choose(opened, "is less than");
+    const value = popover.getByRole("textbox", { name: "Value" });
+    await hasKeyboard(() => value);
+    await user.keyboard("90");
+    expect(value).toHaveProperty("value", "90");
+    await choose(opened, "is one of");
+    await hasKeyboard(() => popover.getByRole("combobox", { name: "Type a number, then Enter" }));
+    await choose(opened, "is missing");
+    await hasKeyboard(() => popover.getByRole("combobox", { name: "Condition" }));
+    await choose(opened, "is between");
+    await hasKeyboard(() => popover.getByRole("textbox", { name: "From" }));
+  });
+
+  it("has it for a day, two days, and a period", async () => {
+    renderSentence();
+    const opened = await filterOn("Created at");
+    const { user, popover } = opened;
+    await hasKeyboard(() => popover.getByRole("button", { name: "Today" }));
+    await user.click(popover.getByRole("button", { name: "More conditions" }));
+    await hasKeyboard(() => popover.getByLabelText("Date"));
+    await choose(opened, "is between");
+    await hasKeyboard(() => popover.getByLabelText("First day"));
+    await choose(opened, "is in");
+    await hasKeyboard(() => popover.getByRole("spinbutton", { name: "How many" }));
+    await choose(opened, "is before");
+    await hasKeyboard(() => popover.getByLabelText("Date"));
+  });
+
+  it("has it for true or false", async () => {
+    renderSentence();
+    const { popover } = await filterOn("Gift");
+    await hasKeyboard(() => popover.getByRole("button", { name: "True" }));
+  });
+
+  describe("while its values are being listed", () => {
+    /** Status's values, listed once `list` is called; asking for them fails when there is no list. */
+    function held(answered: typeof STATUSES | null = STATUSES) {
+      stubFieldValues(answered ? { [statusField.id]: answered } : {});
+      const answer = globalThis.fetch;
+      let list = () => {};
+      const asked = new Promise<void>((resolve) => {
+        list = resolve;
+      });
+      vi.stubGlobal("fetch", async (...request: Parameters<typeof fetch>) => {
+        await asked;
+        return answer(...request);
+      });
+      return { list };
+    }
+
+    it("has the keyboard once they are there, and keys typed before change nothing", async () => {
+      const values = held();
+      renderSentence();
+      const { user, popover } = await filterOn("Status");
+      const condition = popover.getByRole("combobox", { name: "Condition" });
+      const chosen = condition.textContent;
+      await hasKeyboard(() => popover.getByRole("status"));
+      await user.keyboard("contains");
+      expect(condition.textContent).toBe(chosen);
+      values.list();
+      await popover.findByRole("checkbox", { name: "Completed" });
+      await hasKeyboard(() => popover.getAllByRole("checkbox")[0]);
+    });
+
+    it("gives it back to the condition where there are none to choose from", async () => {
+      const values = held({ ...STATUSES, values: [] });
+      renderSentence();
+      const opened = await filterOn("Status");
+      await hasKeyboard(() => opened.popover.getByRole("status"));
+      await choose(opened, "is none of");
+      await hasKeyboard(() => opened.popover.getByRole("status"));
+      values.list();
+      await opened.popover.findByText("No values to choose from.");
+      await hasKeyboard(() => opened.popover.getByRole("combobox", { name: "Condition" }));
+    });
+
+    it("has the condition start with it where there are none, before any choice", async () => {
+      const values = held({ ...STATUSES, values: [] });
+      renderSentence();
+      const { popover } = await filterOn("Status");
+      await hasKeyboard(() => popover.getByRole("status"));
+      values.list();
+      await popover.findByText("No values to choose from.");
+      await hasKeyboard(() => popover.getByRole("combobox", { name: "Condition" }));
+    });
+
+    it("has it where they are typed when they could not be listed", async () => {
+      const values = held(null);
+      renderSentence();
+      const opened = await filterOn("Status");
+      await choose(opened, "is none of");
+      await hasKeyboard(() => opened.popover.getByRole("status"));
+      values.list();
+      await opened.popover.findByText(/^The values could not be listed\./);
+      await hasKeyboard(() =>
+        opened.popover.getByRole("combobox", { name: "Type a value, then Enter" }),
+      );
+    });
+
+    it.each([
+      ["some", STATUSES, "Completed"],
+      ["none", { ...STATUSES, values: [] }, "No values to choose from."],
+      ["a refusal", null, /^The values could not be listed\./],
+    ])(
+      "leaves it with a person who has gone elsewhere, when %s come",
+      async (_, answered, shown) => {
+        const values = held(answered);
+        renderSentence();
+        const opened = await filterOn("Status");
+        await choose(opened, "is none of");
+        await hasKeyboard(() => opened.popover.getByRole("status"));
+        await opened.user.tab();
+        const elsewhere = opened.popover.getByRole("button", { name: "Add filter" });
+        expect(document.activeElement).toBe(elsewhere);
+        values.list();
+        await opened.popover.findByText(shown);
+        await new Promise((next) => setTimeout(next, 0));
+        expect(document.activeElement).toBe(elsewhere);
+      },
+    );
+  });
+
+  it("gives up its value to Escape, which adds nothing", async () => {
+    const view = renderSentence();
+    const opened = await filterOn("Total");
+    await choose(opened, "is more than");
+    await hasKeyboard(() => opened.popover.getByRole("textbox", { name: "Value" }));
+    await opened.user.keyboard("140{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Filter" })).toBeNull());
+    expect(words(view.query())).toBe("Orders");
+  });
+});
+
 describe("removing parts", () => {
   const built = () => {
     const context = { metadata: metadata.provider };

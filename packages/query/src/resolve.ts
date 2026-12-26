@@ -28,7 +28,7 @@ import {
   formatPath,
   type PathSegment,
 } from "./diagnostics.ts";
-import { columnLabel, foreignKeyLabel } from "./display.ts";
+import { columnLabel, distinguishChoices, foreignKeyLabel, missingChoice } from "./display.ts";
 import { builtinFunctions } from "./functions/index.ts";
 import {
   arity,
@@ -38,7 +38,8 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
-import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
+import { joinColumn, joinFits, joinRefusal, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
+import { generatedName, joinedName, missingLabel } from "./names.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
   Binning,
@@ -323,7 +324,8 @@ class Resolver {
     from: ScopeColumn["from"],
     prefix?: string,
   ): ScopeColumn[] {
-    const outputName = (name: string) => (from.kind === "join" ? `${from.alias}__${name}` : name);
+    const outputName = (name: string) =>
+      from.kind === "join" ? joinedName(from.alias, name) : name;
     const ref = (name: string): ColumnExpr =>
       from.kind === "join" ? { type: "column", name, join: from.alias } : { type: "column", name };
     if (relation.type === "table") {
@@ -340,7 +342,7 @@ class Resolver {
       );
     }
     if (relation.type === "question") {
-      return relation.columns.map((column, index) =>
+      const columns = relation.columns.map((column, index) =>
         describedColumn(
           column,
           index,
@@ -351,6 +353,8 @@ class Resolver {
           this.fieldFrom(column.field, relation.datasource?.id),
         ),
       );
+      distinguishChoices(columns);
+      return columns;
     }
     return [];
   }
@@ -382,6 +386,7 @@ class Resolver {
       this.checking = combined && this.combines !== undefined ? this.combines : this.supports;
       return combined;
     };
+    if (input.type === "stage") distinguishChoices(inputColumns);
     const via = first ? new ViaResolver(this, inputColumns) : undefined;
     const scope = this.scope(index, inputColumns, input.type === "missing", via);
     if (input.type === "question") scope.questionId = input.questionId;
@@ -656,7 +661,7 @@ class Resolver {
         this.diagnostics.push({
           path: output.path || formatPath(at()),
           code: "duplicate-name",
-          message: `This step would return two columns named ${output.name}.`,
+          message: `This step would return two columns named ${generatedName(output.name) ? output.column.displayName : output.name}.`,
           severity: ERROR,
         });
       }
@@ -757,7 +762,19 @@ class Resolver {
     switch (expr.type) {
       case "column": {
         const column = this.column(expr, path, scope);
-        if (!column) return { kind: "invalid", type: "unknown", path: at, expr };
+        if (!column) {
+          const saved =
+            expr.join === undefined
+              ? scope.questionId !== undefined
+              : scope.joins.some((j) => j.alias === expr.join && j.source.type === "question");
+          return {
+            kind: "invalid",
+            type: "unknown",
+            path: at,
+            expr,
+            ...(saved ? { displayName: missingLabel(expr.name) } : {}),
+          };
+        }
         if (aggregates === "allowed") {
           this.report(
             path,
@@ -849,7 +866,9 @@ class Resolver {
       const column = join.columns.find((candidate) => candidate.name === expr.name);
       if (!column && join.source.type !== "missing") {
         missing(
-          `${expr.name} is not a column of ${join.alias}.`,
+          join.source.type === "question" || generatedName(expr.name)
+            ? missingChoice(expr.name, join.columns)
+            : `${expr.name} is not a column of ${join.alias}.`,
           join.source.type === "question" ? join.source.questionId : undefined,
         );
       }
@@ -868,7 +887,12 @@ class Resolver {
     }
     const column = scope.input.get(expr.name);
     if (!column && !scope.inputMissing) {
-      missing(`There is no column named ${expr.name} here.`, scope.questionId);
+      missing(
+        scope.questionId || generatedName(expr.name)
+          ? missingChoice(expr.name, scope.input.values())
+          : `There is no column named ${expr.name} here.`,
+        scope.questionId,
+      );
     }
     return column;
   }
@@ -933,7 +957,7 @@ class Resolver {
           this.report(
             path,
             "type-mismatch",
-            `${columnLabel(a.column)} and ${columnLabel(b.column)} cannot be matched exactly. Convert one side in a custom column before joining.`,
+            joinRefusal(left, right, columnLabel(a.column), columnLabel(b.column)),
           );
         }
         keyPair = [left, right];
@@ -1213,7 +1237,7 @@ class ViaResolver {
       join.relation,
       { kind: "via", path },
       ref,
-      [...path, info.name].join("__"),
+      joinedName(...path, info.name),
       foreignKeyLabel(join.key.displayName),
     );
   }
@@ -1256,7 +1280,9 @@ class ViaResolver {
       this.resolver.report(
         at,
         "type-mismatch",
-        `${key.displayName} points to ${relation.displayName} → ${targetColumn.displayName}. Their stored values cannot be matched exactly. Ask an administrator to fix the link in the data model.`,
+        !field && key.read.type === "position" && key.read.description.kind === "breakout"
+          ? `Grouping ${key.displayName} can combine different keys. To match them exactly, look up the column from ${relation.displayName} before grouping.`
+          : `${key.displayName} points to ${relation.displayName} → ${targetColumn.displayName}. Their stored values cannot be matched exactly. Ask an administrator to fix the link in the data model.`,
       );
       return undefined;
     }

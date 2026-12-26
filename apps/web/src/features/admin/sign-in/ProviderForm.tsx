@@ -7,20 +7,20 @@ import {
   signInProviderRoutes,
 } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
 import {
-  type Attempt,
   type ConflictChange,
   ConflictDialog,
   isAbort,
+  LeaveDialog,
   useAttempts,
+  useFormSave,
 } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
-  ConfirmDialog,
   Field,
   Form,
   formValueToSubmit,
@@ -47,9 +47,9 @@ import { Rules } from "./Rules.tsx";
 
 /**
  * Adding or changing a sign-in provider: the callback address to register
- * first, its name, its kind's own settings form (drawn from the form the
- * kind declares, never written per kind), and, once it exists, who gets in
- * and what it gives them.
+ * first, for one that sends people away and back; its name; its kind's
+ * own settings form (drawn from the form the kind declares, never written
+ * per kind); and, once it exists, who gets in and what it gives them.
  *
  * What it holds to:
  * - The draft and the read it was started from move together. With
@@ -60,9 +60,12 @@ import { Rules } from "./Rules.tsx";
  * - Save takes one snapshot of the form and sends it; what is typed while
  *   it is on its way stays a change on top of what was saved.
  * - A secret is never shown: left alone it is kept, typed it is replaced.
- * - Check reads what the provider publishes about itself with the settings
- *   as typed; a change to the settings drops what it found.
- * - Leaving the screen ends what was pending.
+ * - Check asks the provider about itself with the settings as typed; a
+ *   change to them drops what it found, and so does another revision taken
+ *   into the form, with a check still on its way.
+ * - Leaving with changes asks first, during a save too, and ends what was
+ *   pending; how a save already sent ended is said where the person went
+ *   (`useFormSave`).
  */
 
 /** What a provider's page can do with what a trial found: add mappings to the draft. */
@@ -79,7 +82,8 @@ export interface ProviderFormProps {
   saved?: SignInProvider | undefined;
   /** The groups a claim can put people in. */
   groups: readonly GroupSummary[];
-  onSaved: (provider: SignInProvider) => void;
+  /** `left`: whether the form holds a change made since the save was sent, to be saved yet. */
+  onSaved: (provider: SignInProvider, left: boolean) => void;
   /** A way out beside the buttons. */
   cancel?: ReactNode;
   /** What a trial of the saved provider shows, under the form. */
@@ -97,35 +101,37 @@ type CheckState =
   | { state: "done"; result: ProviderCheck }
   | { state: "failed"; error: unknown };
 
+const IDLE: CheckState = { state: "idle" };
+
 export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: ProviderFormProps) {
   const queryClient = useQueryClient();
-  const adding = saved === undefined;
+  const navigate = useNavigate();
   const spec = kind.form;
   const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: draftOf(spec, saved) }));
   const latest = useRef(held);
   latest.current = held;
-  const saves = useAttempts();
+  const { run, saving, leave } = useFormSave();
   const checks = useAttempts();
-  const sending = useRef<Attempt | null>(null);
-  const [saving, setSaving] = useState(false);
   const [tried, setTried] = useState(false);
-  const [check, setCheck] = useState<CheckState>({ state: "idle" });
+  /** The last check, and the revision of the saved provider it was over; none when adding one. */
+  const [checked, setChecked] = useState<{ over: number | undefined; now: CheckState }>({
+    over: undefined,
+    now: IDLE,
+  });
   const [saveError, setSaveError] = useState<unknown>(null);
   const [conflict, setConflict] = useState<{
     theirs: SignInProvider;
     changed: (string | ConflictChange)[];
   } | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
   const formRef = useRef<HTMLFormElement>(null);
   const resultId = useId();
 
   const { base, draft } = held;
+  const adding = base === undefined;
+  const revision = base?.revision;
+  const check = checked.over === revision ? checked.now : IDLE;
+  // Over another revision, a check on its way is not of the settings the form shows.
+  useEffect(() => () => checks.end(), [revision, checks]);
   const choices = useMemo(
     () =>
       choicesFor(
@@ -171,16 +177,24 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
 
   const changeSettings = (settings: ProviderDraft["settings"]) => {
     checks.end();
-    setCheck({ state: "idle" });
+    setChecked({ over: revision, now: IDLE });
     change({ settings });
   };
 
   const runCheck = () => {
     const attempt = checks.start();
+    const setCheck = (now: CheckState) => setChecked({ over: revision, now });
     setCheck({ state: "checking" });
     call(
       signInProviderRoutes.check,
-      { body: { type: kind.type, settings: formValueToSubmit(spec, draft.settings) } },
+      {
+        body: {
+          type: kind.type,
+          settings: formValueToSubmit(spec, draft.settings),
+          // Its stored secrets stand in for those left alone.
+          ...(base ? { saved: { id: base.id, revision: base.revision } } : {}),
+        },
+      },
       { signal: attempt.signal },
     ).then(
       (result) => {
@@ -209,92 +223,89 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   };
 
   /** Someone else saved first: read what they saved, and ask. */
-  const meetConflict = async (attempt: Attempt, from: SignInProvider) => {
-    const theirs = await call(
-      signInProviderRoutes.get,
-      { params: { id: from.id } },
-      { signal: attempt.signal },
-    );
-    if (!attempt.current()) return;
+  const meetConflict = async (signal: AbortSignal, from: SignInProvider) => {
+    const theirs = await call(signInProviderRoutes.get, { params: { id: from.id } }, { signal });
+    if (signal.aborted) return;
     queryClient.setQueryData(providerQuery(from.id).queryKey, theirs);
     setConflict({ theirs, changed: changedBetween(spec, from, theirs, draft) });
   };
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    // One save at a time: pressing again while one is on its way does nothing.
-    if (sending.current?.current() || !ready()) return;
+    if (saving || !ready()) return;
     const snapshot = latest.current;
     const from = snapshot.base;
     const sent = from ? changesOf(spec, from, snapshot.draft) : null;
     if (sent && Object.keys(sent).length === 0) return;
-    const attempt = saves.start();
-    sending.current = attempt;
-    setSaving(true);
     setSaveError(null);
-    try {
-      const provider =
+    const name = snapshot.draft.name.trim();
+    const open = (id: string) =>
+      void navigate({ to: "/admin/sign-in/$id", params: { id }, search: {} });
+    await run(
+      () =>
         from && sent
-          ? await call(
-              signInProviderRoutes.update,
-              { params: { id: from.id }, body: { revision: from.revision, ...sent } },
-              { signal: attempt.signal },
-            )
-          : await call(
-              signInProviderRoutes.create,
-              {
-                body: {
-                  type: kind.type,
-                  slug: kind.slug,
-                  name: snapshot.draft.name.trim(),
-                  settings: formValueToSubmit(spec, snapshot.draft.settings),
-                },
+          ? call(signInProviderRoutes.update, {
+              params: { id: from.id },
+              body: { revision: from.revision, ...sent },
+            })
+          : call(signInProviderRoutes.create, {
+              body: {
+                type: kind.type,
+                slug: kind.slug,
+                name,
+                settings: formValueToSubmit(spec, snapshot.draft.settings),
               },
-              { signal: attempt.signal },
-            );
-      void invalidateSignIn(queryClient);
-      if (!attempt.current()) return;
-      queryClient.setQueryData(providerQuery(provider.id).queryKey, provider);
-      // The answer is to what was sent: changes made since stay changes, on top of it.
-      setHeld((current) => {
-        const next = draftOf(spec, provider);
-        return {
-          base: provider,
-          draft:
-            current.draft === snapshot.draft
-              ? next
-              : rebaseDraft(draftOf(spec, from), current.draft, next),
-        };
-      });
-      setTried(false);
-      onSaved(provider);
-    } catch (error) {
-      if (!attempt.current() || isAbort(error)) return;
-      if (from && isNoviError(error) && error.code === "conflict") {
-        // Someone else's save, or a name another provider has: read it again to tell which.
-        const fresh = await call(
-          signInProviderRoutes.get,
-          { params: { id: from.id } },
-          { signal: attempt.signal },
-        ).catch(() => null);
-        if (!attempt.current()) return;
-        if (fresh && fresh.revision !== from.revision) {
-          await meetConflict(attempt, from);
-          return;
-        }
-      }
-      setSaveError(error);
-    } finally {
-      if (attempt.current()) {
-        sending.current = null;
-        setSaving(false);
-      }
-    }
+            }),
+      {
+        take: (provider) => {
+          void invalidateSignIn(queryClient);
+          queryClient.setQueryData(providerQuery(provider.id).queryKey, provider);
+          // The answer is to what was sent: changes made since stay changes, on top of it.
+          const onto = (current: ProviderDraft) => {
+            const next = draftOf(spec, provider);
+            return current === snapshot.draft ? next : rebaseDraft(snapshot.draft, current, next);
+          };
+          setHeld((current) => ({ base: provider, draft: onto(current.draft) }));
+          setTried(false);
+          unsaved.current =
+            Object.keys(changesOf(spec, provider, onto(latest.current.draft))).length > 0;
+        },
+        saved: (provider) => onSaved(provider, unsaved.current),
+        failed: async (error, signal) => {
+          if (from && isNoviError(error) && error.code === "conflict") {
+            // Someone else's save, or a name another provider has: read it again to tell which.
+            const fresh = await call(
+              signInProviderRoutes.get,
+              { params: { id: from.id } },
+              { signal },
+            ).catch(() => null);
+            if (signal.aborted) return;
+            if (fresh && fresh.revision !== from.revision) {
+              await meetConflict(signal, from);
+              return;
+            }
+          }
+          setSaveError(error);
+        },
+        left: from
+          ? {
+              saved: (provider) => t("Saved {name}", { name: provider.name }),
+              open: (provider) => open(provider.id),
+              failed: t("Novi could not save {name}", { name: from.name }),
+              back: () => open(from.id),
+            }
+          : {
+              saved: (provider) => t("Added {name}", { name: provider.name }),
+              open: (provider) => open(provider.id),
+              failed: t("Novi could not add {name}", { name }),
+            },
+      },
+    );
   };
 
   // Read when someone leaves, which can be before the screen draws again after a save.
   const unsaved = useRef(false);
-  unsaved.current = dirty && !saving;
+  unsaved.current = dirty;
   const blocker = useBlocker({
     shouldBlockFn: () => unsaved.current,
     enableBeforeUnload: () => unsaved.current,
@@ -331,7 +342,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
       })),
   };
 
-  const callbackUrl = base?.callbackUrl ?? kind.callbackUrl;
+  const callbackUrl = base ? base.callbackUrl : kind.callbackUrl;
   return (
     <>
       <form
@@ -340,7 +351,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         onSubmit={(event) => void submit(event)}
         noValidate
       >
-        <CallbackAddress url={callbackUrl} />
+        {callbackUrl === null ? null : <CallbackAddress url={callbackUrl} />}
         <Field label={t("Name")} error={nameError} required>
           <TextField
             value={draft.name}
@@ -421,16 +432,12 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         }}
       />
 
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open) blocker.reset?.();
-        }}
-        title={t("Leave without saving?")}
-        description={t("What you typed in this form will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => blocker.proceed?.()}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saving}
+        unsaved={dirty}
+        lost={t("What you typed in this form will be lost.")}
+        onLeave={leave}
       />
     </>
   );

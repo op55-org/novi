@@ -1,6 +1,7 @@
 import {
   type ActivityEvent,
   ADMIN_GROUP_ID,
+  type AgentSettings,
   type AttributeValue,
   activityRoutes,
   type CollectionNode,
@@ -9,6 +10,7 @@ import {
   compareSortKeys,
   type DataGrant,
   type DatasourceSummary,
+  DEFAULT_AGENT_SETTINGS,
   DEFAULT_INSTANCE_SETTINGS,
   EVERYONE_GROUP_ID,
   explainTableAccess,
@@ -125,6 +127,11 @@ export class FakePeopleNovi {
   ];
   settings: InstanceSettings = { ...DEFAULT_INSTANCE_SETTINGS };
   settingsRevision = 0;
+  /** What agents may do, with the revision a change of it must name. */
+  agents: { revision: number; settings: AgentSettings } = {
+    revision: 0,
+    settings: { ...DEFAULT_AGENT_SETTINGS },
+  };
   /** One-time links made so far. */
   links = 0;
   /** Whether single sign-on is required: no invitations and no one-time links. */
@@ -896,6 +903,18 @@ export class FakePeopleNovi {
       }
       this.changeSettings(changes as Partial<InstanceSettings>);
       return ok(this.administered());
+    }
+    if (route === "GET /api/v1/agents/settings") return ok(this.agents);
+    if (route === "GET /api/v1/agents/tokens") return ok({ tokens: [], nextCursor: null });
+    if (route === "PUT /api/v1/agents/settings") {
+      if (body.revision !== this.agents.revision) {
+        return refuse(409, "conflict", "Someone changed the settings while you were editing.");
+      }
+      this.agents = {
+        revision: this.agents.revision + 1,
+        settings: body.settings as AgentSettings,
+      };
+      return ok(this.agents);
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
   }

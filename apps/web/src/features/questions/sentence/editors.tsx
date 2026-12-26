@@ -1,4 +1,4 @@
-import type { Expr, NamedExpr, OrderBy, Source, StructuredQuery } from "@novi/core";
+import type { Expr, NamedExpr, OrderBy, Source, SourceQuestion, StructuredQuery } from "@novi/core";
 import {
   addAggregation,
   addBreakout,
@@ -97,6 +97,35 @@ export function StepHeader({ title, onBack }: { title: string; onBack: () => voi
       />
       <span className="question-step__title">{title}</span>
     </div>
+  );
+}
+
+/** In place of a saved question chosen as data whose columns cannot be read: why, and the way to it. */
+export function ColumnsUnknown({
+  question: { id, name, native },
+  onBack,
+}: {
+  question: SourceQuestion;
+  onBack: () => void;
+}) {
+  return (
+    <>
+      <StepHeader title={name} onBack={onBack} />
+      <p className="question-editor__note">
+        {native
+          ? t(
+              "“{name}” is written in SQL and has not been run since its SQL changed. Run it, then choose it here.",
+              { name },
+            )
+          : t(
+              "“{name}” has used up its column names. Save it as a new question, then choose that one here.",
+              { name },
+            )}
+      </p>
+      <Link to="/question/$id" params={{ id }}>
+        {t("Open “{name}”", { name })}
+      </Link>
+    </>
   );
 }
 
@@ -458,7 +487,7 @@ export function SourceEditor({ close }: { close: () => void }) {
   const queryClient = useQueryClient();
   const attempts = useAttempts();
   const source = env.query.source;
-  const [runFirst, setRunFirst] = useState<{ id: string; name: string } | null>(null);
+  const [unknown, setUnknown] = useState<SourceQuestion | null>(null);
   // Why a choice was not made, and the choice, where making it again may work.
   const [problem, setProblem] = useState<{ text: string; retry?: DataOption } | undefined>();
   // The choice being opened: its tables are read before the question changes.
@@ -466,7 +495,7 @@ export function SourceEditor({ close }: { close: () => void }) {
 
   const choose = async (option: DataOption) => {
     if (option.kind === "question" && !option.question.columnsKnown) {
-      setRunFirst({ id: option.question.id, name: option.question.name });
+      setUnknown(option.question);
       return;
     }
     const attempt = attempts.start();
@@ -519,22 +548,7 @@ export function SourceEditor({ close }: { close: () => void }) {
     }
   };
 
-  if (runFirst) {
-    return (
-      <>
-        <StepHeader title={runFirst.name} onBack={() => setRunFirst(null)} />
-        <p className="question-editor__note">
-          {t(
-            "“{name}” is written in SQL and has not been run since its SQL changed. Run it, then choose it here.",
-            { name: runFirst.name },
-          )}
-        </p>
-        <Link to="/question/$id" params={{ id: runFirst.id }}>
-          {t("Open “{name}”", { name: runFirst.name })}
-        </Link>
-      </>
-    );
-  }
+  if (unknown) return <ColumnsUnknown question={unknown} onBack={() => setUnknown(null)} />;
   return (
     <>
       <DataList

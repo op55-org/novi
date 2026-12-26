@@ -736,6 +736,33 @@ describe("a measure on its own axis", () => {
     },
   );
 
+  it.each([
+    { type: "line", labels: false, size: { width: 440, height: 175 } },
+    { type: "line", labels: true, size: { width: 440, height: 175 } },
+    { type: "line", labels: false, size: { width: 340, height: 238 } },
+    { type: "line", labels: true, size: { width: 340, height: 238 } },
+    { type: "combo", labels: true, size: { width: 440, height: 175 } },
+  ])(
+    "keeps a goal's name where a small chart writes no values: $type, values asked for $labels, $size.width by $size.height",
+    async ({ type, labels, size }) => {
+      const result = sales("names");
+      const lines = Object.fromEntries(three.map((name) => [name, { display: "line" }]));
+      const stored = {
+        y: three,
+        goal: 0.15,
+        goalFor: "rate",
+        goalLabel: "Target",
+        labels,
+        ...(type === "combo" ? { seriesSettings: lines } : {}),
+      };
+      const drawing = (await draw(type, result, stored, { ...staticContext(), ...size }))
+        .drawing as ChartDrawing;
+      const read = readDrawing(chartToSVG(drawing, size));
+      expect(read.texts.filter((text) => text.includes("Target"))).toEqual(["Target"]);
+      expect(saidOf("Target", read.description)).toEqual(["Target for Conversion: 15.0%."]);
+    },
+  );
+
   it("leaves the name off a goal's own line among values written on the marks, and says it", async () => {
     const result = sales("names");
     const stored = { y: ["revenue", "orders"], stack: "normalized", goal: 0.5, labels: true };
@@ -852,6 +879,18 @@ describe("a measure on its own axis", () => {
       stored: { y: ["rate", "revenue"], goalFor: "items", columns: { items: Sales, rate: Sales } },
       set: "Sales (2)",
       drawn: "Sales",
+    },
+    {
+      name: "a lost column of a SQL question, by its label",
+      stored: { y: ["rate", "revenue"], goalFor: `__novi_${"a".repeat(32)}_${"b".repeat(32)}_fee` },
+      set: "fee",
+      drawn: "Conversion",
+    },
+    {
+      name: "a lost column of a SQL question without a label",
+      stored: { y: ["rate", "revenue"], goalFor: `__novi_${"a".repeat(64)}` },
+      set: "Missing column",
+      drawn: "Conversion",
     },
   ];
   it.each(moved)(

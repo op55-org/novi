@@ -1299,7 +1299,10 @@ export function buildCartesian(
       : kind === "combo"
         ? yNames.filter((name) => settings.seriesSettings[name]?.display !== "bar")
         : [];
-  if (settings.labels && valued.length > 0 && !isSmall(context)) {
+  const written = settings.labels && valued.length > 0 && !isSmall(context);
+  // Bars write theirs at any size.
+  const writtenOnBars = settings.labels && valued.length < yNames.length;
+  if (written) {
     const fields = [...dimensions, ...yNames];
     const groups: { rows: HercegTable; at: string | { data: number }; id: string }[] = [];
     if (filled) {
@@ -1356,11 +1359,18 @@ export function buildCartesian(
 
   // The goal's name keeps off the values written beside it, a combined
   // chart's bars' and lines' among them.
-  const goal = goalOf(input, settings, goalAxis, measureNames(yNames, measureName), issues, {
-    place: { attachment: "start" },
-    overlap: "move",
-    ...(kind === "combo" ? { overlapGroup: VALUES } : {}),
-  });
+  const goal = goalOf(
+    input,
+    settings,
+    { ...goalAxis, values: written || writtenOnBars },
+    measureNames(yNames, measureName),
+    issues,
+    {
+      place: { attachment: "start" },
+      overlap: "move",
+      ...(kind === "combo" ? { overlapGroup: VALUES } : {}),
+    },
+  );
   if (goal) drawn.marks.push(goal.mark);
 
   let domain: [number, number] | undefined;

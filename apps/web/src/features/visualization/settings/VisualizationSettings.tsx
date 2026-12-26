@@ -1,5 +1,6 @@
 import "./settings.css";
-import type { ResultSet } from "@novi/core";
+import type { Json, ResultSet } from "@novi/core";
+import { choiceLabels } from "@novi/query";
 import {
   isNewerThan,
   orderedSections,
@@ -22,9 +23,10 @@ import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState
 import { sameValue } from "../../../app/drafts.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import { ErrorState, SkeletonText } from "../../../ui/index.ts";
+import { DrawBoundary } from "../drawing/DrawBoundary.tsx";
 import { statsOf, useDrawingModule, useImplementation } from "../loading.ts";
 import { useVisualizationRegistry, VizResourcesContext } from "../registry.tsx";
-import { isChanged, removeAt, type SettingPath, setAt, storedAt } from "../sparse.ts";
+import { isChanged, putBackAt, removeAt, type SettingPath, setAt, storedAt } from "../sparse.ts";
 import { drawnType } from "../state.ts";
 import { type PanelContext, panelState, resolvedAt } from "./context.ts";
 import {
@@ -70,7 +72,26 @@ const SERIES_CONTEXT = { width: 640, height: 400, mode: "interactive", theme: "a
  * visualization draws with now, marked where someone changed it, with a
  * way back to automatic one by one.
  */
-export function VisualizationSettings({
+export function VisualizationSettings(props: VisualizationSettingsProps) {
+  const registry = useVisualizationRegistry();
+  const { result, type, settings, version, className } = props;
+  // What a failure is of: with another answer, type, or settings it is tried again.
+  const asked = useMemo(() => ({}), [registry, result, type, settings, version]);
+  return (
+    <DrawBoundary
+      guarding={asked}
+      title={t("Novi could not show these settings")}
+      frame={(failure) => (
+        <div className={["viz-panel", className].filter(Boolean).join(" ")}>{failure}</div>
+      )}
+    >
+      {() => <Panel {...props} />}
+    </DrawBoundary>
+  );
+}
+
+/** The panel inside its guard: a definition is code that can throw as it reads its settings. */
+function Panel({
   result,
   type,
   settings: stored,
@@ -156,6 +177,7 @@ export function VisualizationSettings({
   const context: PanelContext = {
     resources,
     result,
+    labels: choiceLabels(result.columns),
     stats: statsOf(result),
     panel: ready.panel,
     stored: settings,
@@ -185,12 +207,17 @@ export function VisualizationSettings({
         ),
         storedVersionOf(ready),
       ),
-    hold: (path) => {
-      const before = storedAt(settings, path);
+    hold: (path, part) => {
+      const written = part?.written ?? storedAt(settings, path);
+      const before = written === undefined ? settings : setAt(settings, path, written);
+      const putBack = (now: StoredSettings, from: StoredSettings, at: SettingPath) =>
+        (putBackAt(now as Json, from as Json, at) ?? {}) as StoredSettings;
       return () => {
         const now = latest.current;
-        const next =
-          before === undefined ? removeAt(now.settings, path) : setAt(now.settings, path, before);
+        let next = now.settings;
+        for (const value of part?.values ?? [[]]) next = putBack(next, before, [...path, ...value]);
+        // Whole again, it takes the form it was stored in, or is not stored.
+        if (sameValue(storedAt(next, path), written)) next = putBack(next, settings, path);
         // With nothing else set since, all is as the page stored it, not brought up to this version.
         if (sameValue(next, settings)) now.onChange(stored, version);
         else now.onChange(next, storedVersionOf(ready));
@@ -535,11 +562,12 @@ function PerColumn({
       <ul className="viz-entries" aria-labelledby={namedBy ?? labelId}>
         {columns.map((column) => {
           const base = [control.key, column.name];
+          const label = context.labels.get(column.name) ?? column.displayName;
           const title = resolvedAt(context.resolved, [...base, "title"]);
           return (
             <Entry
               key={column.name}
-              title={typeof title === "string" && title.trim() !== "" ? title : column.displayName}
+              title={typeof title === "string" && title.trim() !== "" ? title : label}
               changed={isChanged(context.stored, base)}
             >
               {control.controls.map((sub) =>
@@ -558,7 +586,7 @@ function PerColumn({
                     control={sub}
                     path={[...base, sub.key]}
                     context={context}
-                    placeholder={sub.key === "title" ? column.displayName : undefined}
+                    placeholder={sub.key === "title" ? label : undefined}
                   />
                 ),
               )}

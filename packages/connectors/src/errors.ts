@@ -1,4 +1,5 @@
 import {
+  type BaseType,
   type ExecutionFailure,
   executionFailureSchema,
   type Json,
@@ -141,6 +142,30 @@ export function resourcesExhausted(
 export function isExhausted(error: unknown): boolean {
   return (
     error instanceof NoviError && error.code === "query-failed" && error.details?.exhausted === true
+  );
+}
+
+/** A value of another kind than the type its column is declared with. */
+export interface StrayValue {
+  /** The column's place in the answer, from 0. */
+  column: number;
+  /** Its label, as the person's SQL gives it. */
+  label: string;
+  declared: BaseType;
+  found: BaseType;
+}
+
+/**
+ * The refusal of an answer to a person's own SQL (`RunRequest.byHand`) that
+ * holds a stray value. The driver says which column and which kinds. The
+ * server reads `details.strayValue`, and says it with the question's name
+ * and what to do.
+ */
+export function strayValue(stray: StrayValue): NoviError {
+  return new NoviError(
+    "invalid-query",
+    `Column ${stray.column + 1} of the answer holds a value that is not of its type.`,
+    { details: { strayValue: { ...stray } } },
   );
 }
 

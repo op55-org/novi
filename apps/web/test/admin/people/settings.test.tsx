@@ -277,6 +277,34 @@ describe("settings", () => {
     expect(name.getAttribute("aria-invalid")).toBe("true");
   });
 
+  it("keeps the time zone chosen when its save fails, says so, and saves it again", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const zone = await screen.findByRole("combobox", { name: "Time zone" });
+    await user.click(zone);
+    await user.type(await screen.findByRole("combobox", { name: "Search time zones" }), "tokyo");
+    await user.click(await screen.findByRole("option", { name: "Asia/Tokyo" }));
+    const message = "Something went wrong on the server. The error was logged with request id 7.";
+    api.interrupts.push({
+      method: "PATCH",
+      path: /settings/,
+      answer: () => refuse(500, "internal", message),
+    });
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await user.click(save);
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    expect(screen.getByRole("combobox", { name: "Time zone" }).textContent).toContain("Asia/Tokyo");
+
+    await user.click(save);
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(screen.queryByText(message)).toBeNull();
+    expect(api.callsTo("PATCH", /settings/).map((call) => call.body)).toEqual([
+      { revision: 0, reportTimeZone: "Asia/Tokyo" },
+      { revision: 0, reportTimeZone: "Asia/Tokyo" },
+    ]);
+  });
+
   it("says who can help to someone who may not change settings", async () => {
     const api = new FakePeopleNovi();
     api.interrupts.push({

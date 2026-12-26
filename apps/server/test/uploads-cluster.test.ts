@@ -840,7 +840,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       const cardId = cards[0]?.id ?? "";
       const joined = kind === "joined" || kind === "self";
       const sql = kind === "sql";
-      const calculated = kind === "count" || kind === "expression";
+      const calculated = kind === "count";
       const outputs =
         kind === "count"
           ? ["records"]
@@ -903,7 +903,11 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
                 reference: link.reference,
                 field: "region",
                 outputs,
-                ...(calculated ? { calculated: true } : {}),
+                ...(calculated
+                  ? { calculated: true, calculation: "Count of region", used: true }
+                  : kind === "expression"
+                    ? { calculated: true, calculation: "lowercase region" }
+                    : {}),
               },
             ]);
           if (manager && lost && joined)

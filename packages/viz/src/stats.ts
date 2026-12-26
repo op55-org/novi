@@ -20,6 +20,8 @@ export interface ColumnStats {
    */
   min: number | string | boolean | null;
   max: number | string | boolean | null;
+  /** Set when one of its numbers has a fraction, whatever type the column is declared. */
+  fractions?: true | undefined;
 }
 
 /** What suitability and settings read of a result, so they need not read its rows. */
@@ -120,6 +122,7 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
   let missing = 0;
   let min: number | string | boolean | null = null;
   let max: number | string | boolean | null = null;
+  let fractions = false;
   for (let row = 0; row < rowCount; row++) {
     const value = data[row];
     if (value === null || value === undefined || Number.isNaN(value)) {
@@ -132,6 +135,7 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
     }
     if (min === null || value < min) min = value;
     if (max === null || value > max) max = value;
+    if (!fractions) fractions = Number.isFinite(value) && !Number.isInteger(value);
   }
   return {
     distinct: Math.min(seen.size, DISTINCT_CAP),
@@ -139,6 +143,7 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
     missing: missing / rowCount,
     min,
     max,
+    ...(fractions ? { fractions: true as const } : {}),
   };
 }
 

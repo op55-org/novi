@@ -42,7 +42,9 @@ import type {
   SqlParam,
   StopOutcome,
 } from "../../types.ts";
+import { columnCollations } from "../column-collations.ts";
 import { type DuckdbOpenFailure, readSettings } from "./driver.ts";
+import { jsonRows } from "./text.ts";
 import { chunkRows, duckdbColumnType } from "./types.ts";
 
 /** Tables per page of `introspect`. */
@@ -270,10 +272,11 @@ class DuckdbSource implements Connection {
     const setup = await instance.connect();
     try {
       if (dataFiles.length > 0) {
-        const existing = await setup.runAndReadAll(
+        const existing = await jsonRows(
+          setup,
           "SELECT lower(table_name) FROM duckdb_tables() WHERE database_name = current_database() UNION ALL SELECT lower(view_name) FROM duckdb_views() WHERE database_name = current_database() AND NOT internal",
         );
-        const names = new Set(existing.getRowsJson().map((row) => String(row[0])));
+        const names = new Set(existing.map((row) => String(row[0])));
         const clash = dataFiles.find((file) => names.has(file.table.toLowerCase()));
         if (clash !== undefined) {
           throw invalidSetting(
@@ -305,8 +308,8 @@ class DuckdbSource implements Connection {
   async test(): Promise<{ version: string }> {
     const connection = await this.#pool.acquire();
     try {
-      const reader = await connection.runAndReadAll("SELECT version()");
-      return { version: `DuckDB ${String(reader.getRowsJson()[0]?.[0] ?? "")}` };
+      const [row] = await jsonRows(connection, "SELECT version()");
+      return { version: `DuckDB ${String(row?.[0] ?? "")}` };
     } finally {
       this.#pool.release(connection, true);
     }
@@ -493,8 +496,7 @@ async function readCatalog(
   schemas: readonly string[] | undefined,
   after: [string, string] | null,
 ): Promise<IntrospectedTable[]> {
-  const rows = async (sql: string, values: string[] = []) =>
-    (await connection.runAndReadAll(sql, values)).getRowsJson();
+  const rows = (sql: string, values: string[] = []) => jsonRows(connection, sql, values);
   const where = "database_name IN (current_database(), 'temp') AND NOT internal";
   const only = schemas === undefined || schemas.length === 0 ? [] : [...schemas];
   const chosen = only.length === 0 ? "" : `AND schema_name IN (${only.map(() => "?").join(", ")})`;
@@ -502,10 +504,10 @@ async function readCatalog(
     after === null ? "" : "AND (schema_name > ? OR (schema_name = ? AND table_name > ?))";
   const fromValues = after === null ? [] : [after[0], after[0], after[1]];
   const relations = await rows(
-    `SELECT schema_name, table_name, kind, comment, estimated_size FROM (
-       SELECT schema_name, table_name, 'table' AS kind, comment, estimated_size FROM duckdb_tables() WHERE ${where}
+    `SELECT schema_name, table_name, kind, comment, estimated_size, ddl, current_setting('default_collation') FROM (
+       SELECT schema_name, table_name, 'table' AS kind, comment, estimated_size, sql AS ddl FROM duckdb_tables() WHERE ${where}
        UNION ALL
-       SELECT schema_name, view_name, 'view', comment, NULL FROM duckdb_views() WHERE ${where}
+       SELECT schema_name, view_name, 'view', comment, NULL, NULL FROM duckdb_views() WHERE ${where}
      ) WHERE true ${chosen} ${from}
      ORDER BY 1, 2`,
     [...only, ...fromValues],
@@ -567,22 +569,35 @@ async function readCatalog(
     });
     columnsOf.set(id, list);
   }
-  const tables = relations.map(([schema, table, kind, comment, estimate]): IntrospectedTable => {
-    const id = key(schema, table);
-    const rowEstimate = estimate === null || estimate === undefined ? null : Number(estimate);
-    return {
-      schema: String(schema),
-      name: String(table),
-      kind: kind === "view" ? "view" : "table",
-      description: typeof comment === "string" && comment !== "" ? comment : null,
-      rowEstimate: rowEstimate !== null && Number.isFinite(rowEstimate) ? rowEstimate : null,
-      columns: columnsOf.get(id) ?? [],
-      foreignKeys: foreign.get(id) ?? [],
-      partitionKey: [],
-      sortKey: [],
-      // A DuckDB file keeps rows in the order they were written, by no key it could name.
-      mainTime: null,
-    };
-  });
+  const tables = relations.map(
+    ([schema, table, kind, comment, estimate, ddl, defaultOrder]): IntrospectedTable => {
+      const id = key(schema, table);
+      // The column catalog leaves collation_name empty even on columns
+      // with an explicit order. The table definition retains it.
+      const collations = columnCollations(ddl);
+      const columns = columnsOf.get(id) ?? [];
+      for (const column of columns) {
+        if (column.baseType !== "string") continue;
+        const order = collations.get(column.name);
+        const actual = order === null ? defaultOrder : order;
+        if (typeof actual === "string" && /^(?:binary|c|posix)?$/i.test(actual))
+          column.exactGrouping = true;
+      }
+      const rowEstimate = estimate === null || estimate === undefined ? null : Number(estimate);
+      return {
+        schema: String(schema),
+        name: String(table),
+        kind: kind === "view" ? "view" : "table",
+        description: typeof comment === "string" && comment !== "" ? comment : null,
+        rowEstimate: rowEstimate !== null && Number.isFinite(rowEstimate) ? rowEstimate : null,
+        columns,
+        foreignKeys: foreign.get(id) ?? [],
+        partitionKey: [],
+        sortKey: [],
+        // A DuckDB file keeps rows in the order they were written, by no key it could name.
+        mainTime: null,
+      };
+    },
+  );
   return tables;
 }

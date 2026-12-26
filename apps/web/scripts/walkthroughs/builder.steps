@@ -93,13 +93,13 @@
   click=role=option[name=/^Created at/]
   click=role=option[name=/^Month/]
   expect=css=.viz-chart
-  # A filter on the result: months whose figure passes 140.
+  # A filter on the result: months whose figure passes 140, typed as soon as the condition is chosen.
   click=role=button[name="Add to the question"]
   click=role=option[name="Filter on the result"]
   click=role=option[name=/^Sum of Net/]
   click=role=combobox >> text=is between
   click=role=option[name="is more than"]
-  fill=role=dialog >> role=textbox::140
+  type=140
   press=Enter
   expect=text=keeping months where
   expect=css=.viz-chart

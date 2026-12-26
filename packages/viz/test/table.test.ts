@@ -12,6 +12,7 @@ import {
   type VizColumn,
   valueWriter,
 } from "../src/index.ts";
+import { draw, render } from "./helpers.ts";
 
 const BERLIN = "Europe/Berlin";
 
@@ -221,6 +222,65 @@ describe("fieldRules", () => {
   });
 });
 
+describe("a column declared whole", () => {
+  const raw = { name: "n", baseType: "integer", kind: "raw", role: "measure" } as const;
+  /** The cells of a table whose one column is `spec`. */
+  const cells = async (spec: ColumnSpec, values: (number | string | null)[]) => {
+    const result = makeResult(
+      [spec],
+      values.map((value) => [value]),
+    );
+    return render((await draw("table", result)).drawing, result)
+      .split("\n")
+      .slice(1);
+  };
+
+  it.each([
+    ["doubles", raw, [3, 1e-7, null, 2.5, 2000], ["3", "0.0000001", "", "2.5", "2,000"]],
+    [
+      "digits",
+      { ...raw, encoding: "string" },
+      ["9223372036854775807", "0.0000001"],
+      ["9,223,372,036,854,775,807", "0.0000001"],
+    ],
+    // Two groups, "2.5" and "3", not "3" twice.
+    ["a grouping", { ...raw, role: "dimension" }, [2.5, 3], ["2.5", "3"]],
+  ] as [string, ColumnSpec, (number | string | null)[], string[]][])(
+    "shows the fractions it holds, as a decimal column does: %s",
+    async (_name, spec, values, shown) => {
+      expect(await cells(spec, values)).toEqual(shown);
+      expect(await cells({ ...spec, baseType: "decimal" }, values)).toEqual(shown);
+    },
+  );
+
+  it.each([
+    ["whole numbers only", raw, [3, 2000, null], ["3", "2,000", ""]],
+    ["a grouping by whole numbers", { ...raw, role: "dimension" }, [2026, 7], ["2026", "7"]],
+    ["a key", { ...raw, semanticType: "key" }, [120_045, 2.5], ["120045", "3"]],
+    ["a foreign key", { ...raw, semanticType: "foreign-key" }, [120_045, 2.5], ["120045", "3"]],
+    ["a postal code", { ...raw, semanticType: "postal-code" }, [10_115, 2.5], ["10115", "3"]],
+    [
+      "a format from the data model",
+      { ...raw, display: { format: { maximumFractionDigits: 0 } } },
+      [2000, 2.5],
+      ["2,000", "3"],
+    ],
+  ] as [string, ColumnSpec, (number | null)[], string[]][])(
+    "keeps its own format: %s",
+    async (_name, spec, values, shown) => {
+      expect(await cells(spec, values)).toEqual(shown);
+    },
+  );
+
+  it("keeps a format chosen in the chart's settings", async () => {
+    const result = makeResult([raw], [[2000], [2.5]]);
+    const { drawing } = await draw("table", result, {
+      columns: { n: { display: { format: { maximumFractionDigits: 0 } } } },
+    });
+    expect(render(drawing, result).split("\n").slice(1)).toEqual(["2,000", "3"]);
+  });
+});
+
 describe("resultStats", () => {
   it("counts distinct values, missing shares, and ranges", () => {
     const stats = resultStats(everyEncoding());
@@ -229,6 +289,21 @@ describe("resultStats", () => {
     expect(stats.columns.amount?.missing).toBeCloseTo(1 / 3);
     expect(stats.columns.status).toMatchObject({ distinct: 2, distinctCapped: false });
     expect(stats.columns.paid).toMatchObject({ distinct: 2 });
+  });
+
+  it("says which columns hold a fraction", () => {
+    const spec = (name: string): ColumnSpec => ({ name, baseType: "integer" });
+    const stats = resultStats(
+      makeResult(
+        [spec("whole"), spec("half"), { ...spec("digits"), encoding: "string" }, spec("infinite")],
+        [
+          [1, 1, "9223372036854775807", 1],
+          [null, 0.5, "0.0000001", Number.POSITIVE_INFINITY],
+        ],
+      ),
+    );
+    const found = Object.keys(stats.columns).filter((name) => stats.columns[name]?.fractions);
+    expect(found).toEqual(["half", "digits"]);
   });
 
   it("stops counting distinct values at the cap", () => {
