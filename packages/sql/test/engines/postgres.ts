@@ -128,12 +128,12 @@ const SESSION = [
  * the PostgreSQL engine, held to the same expectations as PGlite: where the
  * two answer differently, the test fails.
  *
- * Its database orders text by code point and maps case by Unicode's simple
- * mappings (PostgreSQL 17's built-in `C.UTF-8`), as PGlite does. Novi does
+ * Its database orders text by code point, and from PostgreSQL 17 maps case by
+ * Unicode's simple mappings (its built-in `C.UTF-8`), as PGlite does. Novi does
  * not override either on PostgreSQL: on a database of another locale, text
  * orders by that locale's collation and case follows its character tables
  * (`docs/architecture.md`), so the expectations shared with the other
- * engines would not hold there. Before 17 the server's default is kept.
+ * engines would not hold there. Before 17 case follows the server's default.
  */
 async function openServer(): Promise<Engine | Lacking> {
   const started = inject("postgres");
@@ -149,7 +149,7 @@ async function openServer(): Promise<Engine | Lacking> {
     await admin.query(
       version >= 170000
         ? `CREATE DATABASE ${quote(database)} TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'`
-        : `CREATE DATABASE ${quote(database)}`,
+        : `CREATE DATABASE ${quote(database)} TEMPLATE template0 LC_COLLATE 'C'`,
     );
   } catch (error) {
     await admin.end();
