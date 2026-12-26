@@ -1,0 +1,38 @@
+# What every job of the tests begins with: Node, pnpm, the packages, and,
+# where asked for, the database engines the tests start themselves.
+name: Set up Novi
+description: Install Node, pnpm, the packages, and the test engines
+inputs:
+  engines:
+    description: Whether to put ClickHouse, MariaDB, and InfluxDB in tmp/engines
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: 22
+    # The version is package.json's packageManager.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        cache: true
+    - run: pnpm install --frozen-lockfile
+      shell: bash
+    - id: engines
+      if: inputs.engines == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: tmp/engines
+        key: engines-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/engines.sh') }}
+    - if: inputs.engines == 'true' && steps.engines.outputs.cache-hit != 'true'
+      run: .github/engines.sh
+      shell: bash
+    # An engine that does not start would be skipped, not failed: ask each first.
+    - if: inputs.engines == 'true'
+      run: |
+        tmp/engines/clickhouse --version
+        tmp/engines/mariadb/bin/mariadbd --no-defaults --version
+        tmp/engines/mariadb/bin/mariadb --no-defaults --version
+        tmp/engines/influxdb3/influxdb3 --version
+        ls -d /usr/lib/postgresql/1[67]
+      shell: bash
