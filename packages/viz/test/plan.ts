@@ -11,8 +11,12 @@ import type { StoredSettings } from "../src/index.ts";
  * each kind of setting over results that have, between them, every trait the
  * results have (a grouping, a set of measures, a thing wrong): each pair of
  * a setting and a trait is drawn, not each pair of a setting and a result.
- * Kinds meet the results in orders of their own, so between them they draw
- * most of them.
+ *
+ * What it does not promise is a setting over two traits at once: a fault of
+ * one setting that shows only where, say, rows share a place, their measure
+ * adds up, and it is along a time. Two things a chart does something by
+ * together are therefore one trait (`wrongTraits` in `cross.ts`); of the
+ * pairs of traits left, a setting is drawn over half or more.
  *
  * A visualization with no more than `WHOLE` drawings in all has every one,
  * and so has every one where `NOVI_TEST_DRAWINGS` is `all`: for a chart

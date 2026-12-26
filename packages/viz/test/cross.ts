@@ -148,6 +148,29 @@ function traitsOf(groupings: readonly Grouping[], measures: readonly ColumnSpec[
   return [measures.map((measure) => measure.name).join(" and "), `by ${by}`];
 }
 
+/**
+ * What is wrong in a result, as traits of it: with each thing a chart does
+ * otherwise by. Rows that share a place are summed where their measure adds
+ * up, and the last is shown where it does not; a group missing, or a row,
+ * is one thing in a series and another where a place has one value; and a
+ * time or number with no value has no place on an axis, where a name is the
+ * empty group. So a setting drawn over the one is not drawn over the other.
+ */
+function wrongTraits(
+  wrong: string,
+  groupings: readonly Grouping[],
+  measures: readonly ColumnSpec[],
+): string[] {
+  const [along] = groupings;
+  const type = along?.spec.baseType ?? "nothing";
+  return [
+    // A chart of several measures takes the first where it takes one.
+    `${wrong}, of a measure that ${measures[0]?.additive ? "adds up" : "does not add up"}`,
+    `${wrong}, by ${groupings.length > 1 ? "two groupings" : "one"}`,
+    `${wrong}, along ${along?.spec.binning === undefined ? type : "bins"}`,
+  ];
+}
+
 /** A result's name in a failure: its measures and groupings. */
 function nameOf(groupings: readonly Grouping[], measures: readonly ColumnSpec[]): string {
   return traitsOf(groupings, measures).join(" ");
@@ -216,7 +239,7 @@ export function crossResults(): CrossResult[] {
       const changed = (label: string, change: (copy: Value[][]) => Value[][], wrong = label) =>
         out.push({
           name: `${name}, ${label}`,
-          traits: [...traits, wrong],
+          traits: [...traits, ...wrongTraits(wrong, groupings, measures)],
           result: makeResult(specs, change(rows.map((row) => [...row]))),
         });
       specs.forEach((spec, column) => {
@@ -338,7 +361,7 @@ export function crossResults(): CrossResult[] {
       }
       out.push({
         name: `${name}, cut short`,
-        traits: [...traits, "cut short"],
+        traits: [...traits, ...wrongTraits("cut short", groupings, measures)],
         result: makeResult(specs, rows, { truncated: true }),
       });
       return out;

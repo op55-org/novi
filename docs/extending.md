@@ -785,7 +785,10 @@ so a chart added falls in one with no list to edit.
 
 Every result is drawn with no settings, and each setting over results that
 have, between them, every trait the results have: each grouping, each set
-of measures, each thing wrong (`test/plan.ts`). A chart whose drawings are
+of measures, and each thing wrong with a measure that adds up and one that
+does not, by one grouping and two, and along each kind of axis
+(`test/plan.ts`). A setting that a chart treats differently where two other
+things meet needs a trait of the two in `test/cross.ts`. A chart whose drawings are
 few has all of them, and a result of 5,000 groups, which takes a second to
 draw and read, is drawn with no settings alone. To draw every setting over every result, for a chart
 you change much or another build of Herceg (about twenty minutes of the
