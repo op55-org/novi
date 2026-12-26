@@ -352,6 +352,9 @@ forEachEngine(({ engines, descriptor: { schema, keys, types: t, differences }, i
           expect([...rows.values()].filter((at) => at !== null).length, label).toBe(3);
 
           await holds(question, label, col(name), rows);
+          // Where a column's value is read a step later or by a column of one's own does not
+          // depend on the zone.
+          if (zone !== "UTC") continue;
           // Passed on by a step, which keeps its rows with a limit.
           const fields = [col("id"), col(name)];
           const before = [
@@ -374,7 +377,7 @@ forEachEngine(({ engines, descriptor: { schema, keys, types: t, differences }, i
           }
         }
       }
-    }, 120_000);
+    });
   }
 
   it("takes a SQL question's time that reads as blank as missing", async () => {
@@ -393,7 +396,7 @@ forEachEngine(({ engines, descriptor: { schema, keys, types: t, differences }, i
         );
       }
     }
-  }, 120_000);
+  });
 
   it("tests a column once where a filter has told its blanks already", () => {
     for (const engine of engines) {

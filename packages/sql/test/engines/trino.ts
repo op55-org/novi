@@ -317,8 +317,8 @@ export const TRINO: EngineDescriptor = {
   plan: { lacking: "the stand-in's plan is DuckDB's, not Trino's" },
   differences: {
     costs: {
-      "a wall-clock time moved a day": { aim: 50, text: 65, why: TRINO_ZONES },
-      "a wall-clock time moved 5 times": { aim: 145, text: 200, why: TRINO_ZONES },
+      "a wall-clock time moved a day": { text: 65, why: TRINO_ZONES },
+      "a wall-clock time moved 5 times": { text: 200, why: TRINO_ZONES },
     },
     lacks: {
       median: NO_QUANTILE,

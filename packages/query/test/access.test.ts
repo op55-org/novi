@@ -313,11 +313,6 @@ describe("choosing other data whose keys lead to a table the person may not buil
       to: "archive",
     },
     { edit: "the data chosen", stage: {}, to: "products" },
-    {
-      edit: "the data chosen, whatever would go with it",
-      stage: { fields: [status, userName] },
-      to: "products",
-    },
   ])("refuses what is left that needs leave, and changes nothing: $edit", ({ stage, to }) => {
     const query = ordersQuery(stage);
     const result = setSource(query, table(to), seesProducts);

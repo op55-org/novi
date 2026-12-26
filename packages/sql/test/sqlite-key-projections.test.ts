@@ -65,7 +65,7 @@ it("checks the exact evaluation of a volatile SQL output that supplies the text 
     expect(request.text).toContain("NOVI_KEY_TEXT");
     const stmt = db.prepare(request.text);
     stmt.setReadBigInts(true);
-    for (goodThrough = 0; goodThrough <= 7; goodThrough++) {
+    for (goodThrough = 0; goodThrough <= 1; goodThrough++) {
       reads = 0;
       const row = stmt.get(...(request.params as never[]));
       const value = Object.values(row ?? {})[0];

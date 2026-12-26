@@ -23,7 +23,7 @@ const qualified = (table: string): string => `${quote(DATASET)}.${quote(table)}`
  * digits, or collation, which belong to the column (data types,
  * "Parameterized data types").
  */
-export const castType = (type: string): string =>
+const castType = (type: string): string =>
   type.replace(/ COLLATE .*$/, "").replace(/\([^()]*\)/g, "");
 
 /**

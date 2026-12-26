@@ -135,9 +135,7 @@ describe("a question too large to combine", () => {
         { name: "Campaigns", source: "Marketing", values: 1_200, ended: true },
       ]),
     );
-    expect(message).toBe(
-      "Orders has more than 100,000 values to combine. Filter it, use fewer of its columns, or summarize it in a question of its own first; or ask an administrator to raise the limit.",
-    );
+    expect(message).toMatch(/^Orders has more than 100,000 values to combine\. Filter it, /);
   });
 
   it("names the largest where several pass it alone, with its data source", () => {

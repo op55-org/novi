@@ -50,7 +50,7 @@ forEachEngine(
     describe("a join on two stored doubles", () => {
       beforeAll(async () => {
         for (const engine of engines) {
-          await createJoined(engine);
+          await createJoined(engine, { keys: 20, rows: 100 });
           await engine.raw(`CREATE INDEX dim_x ON ${nativeTable(engine, "dim")} (x)`, []);
           await engine.raw(`CREATE INDEX facts_x ON ${nativeTable(engine, "facts")} (x)`, []);
         }

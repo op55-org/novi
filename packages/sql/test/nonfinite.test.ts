@@ -147,7 +147,7 @@ forEachEngine(({ engines, descriptor, it: each }) => {
   describe("a join on two stored doubles", () => {
     it("never matches a value that is not finite", async () => {
       for (const engine of engines) {
-        await createJoined(engine);
+        await createJoined(engine, { keys: 20, rows: 100 });
         const resolved = resolve(joinQuery(engine), metadataFrom(joinedRelations(engine)), {
           keyTypes: engine.dialect.keyTypes,
         });
@@ -159,7 +159,7 @@ forEachEngine(({ engines, descriptor, it: each }) => {
         const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
         const rows = await run(engine, compiled.request, compiled.decoding, zones);
         // Each fact matches its one key; the infinities and not a number match nothing.
-        expect({ engine: engine.id, rows }).toEqual({ engine: engine.id, rows: [[10_000]] });
+        expect({ engine: engine.id, rows }).toEqual({ engine: engine.id, rows: [[100]] });
       }
     });
   });

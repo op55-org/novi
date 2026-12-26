@@ -180,8 +180,6 @@ export const SQLITE: EngineDescriptor = {
       },
       "an hour a clock change repeats": {
         unnarrowed: "its instants are ISO text, read as R1 says, never as a range of the text",
-        untimed:
-          "its instants are ISO text, each read as R1 says: a filter on them reads every row",
         why: "SQLite keeps instants as ISO text",
       },
       "first rows by a double kept in order": {

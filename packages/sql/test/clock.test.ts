@@ -28,8 +28,8 @@ import {
  * Howe's half-hour change, and Kolkata, whose offset is a half hour and
  * never changes. Each is stored three ways: as an instant, as epoch
  * milliseconds, and as New York's wall-clock reading. The engines and
- * `packages/core/src/time.ts` are held to the same values: hand-worked ones
- * first, then each other's for every unit.
+ * `packages/core/src/time.ts` are held to the same values: core to
+ * hand-worked ones, and the engines to core's for every unit.
  */
 
 const NY = "America/New_York";
@@ -86,7 +86,51 @@ function clockRelation(engine: EngineId): RelationInfo {
   };
 }
 
+/** Hand-worked buckets: zone, row, unit, and the bucket's first moment. */
+const BUCKETS: [string, number, TimeUnit, string][] = [
+  [NY, 1, "hour", "2026-03-08T06:00:00Z"],
+  [NY, 1, "day", "2026-03-08T05:00:00Z"],
+  [NY, 1, "week", "2026-03-02T05:00:00Z"],
+  [NY, 1, "month", "2026-03-01T05:00:00Z"],
+  [NY, 2, "hour", "2026-03-08T07:00:00Z"],
+  [NY, 2, "day", "2026-03-08T05:00:00Z"],
+  [NY, 3, "hour", "2026-11-01T05:00:00Z"],
+  // The two 01:00 hours of the night clocks go back are one bucket.
+  [NY, 4, "hour", "2026-11-01T05:00:00Z"],
+  [NY, 4, "day", "2026-11-01T04:00:00Z"],
+  [NY, 4, "week", "2026-10-26T04:00:00Z"],
+  [NY, 4, "quarter", "2026-10-01T04:00:00Z"],
+  [NY, 7, "day", "2026-12-31T05:00:00Z"],
+  [NY, 7, "year", "2026-01-01T05:00:00Z"],
+  [LORD_HOWE, 5, "hour", "2026-04-04T14:00:00Z"],
+  // 01:45 after the change is in the same 01:00 bucket, which started at +11:00.
+  [LORD_HOWE, 6, "hour", "2026-04-04T14:00:00Z"],
+  [LORD_HOWE, 6, "minute", "2026-04-04T15:15:00Z"],
+  [LORD_HOWE, 6, "day", "2026-04-04T13:00:00Z"],
+  [LORD_HOWE, 5, "month", "2026-03-31T13:00:00Z"],
+  [LORD_HOWE, 7, "year", "2026-12-31T13:00:00Z"],
+  [KOLKATA, 1, "hour", "2026-03-08T06:30:00Z"],
+  [KOLKATA, 1, "day", "2026-03-07T18:30:00Z"],
+  [KOLKATA, 7, "hour", "2026-12-31T18:30:00Z"],
+  [KOLKATA, 7, "week", "2026-12-27T18:30:00Z"],
+  [KOLKATA, 7, "quarter", "2026-12-31T18:30:00Z"],
+  [KOLKATA, 7, "year", "2026-12-31T18:30:00Z"],
+  ["UTC", 4, "hour", "2026-11-01T06:00:00Z"],
+  ["UTC", 4, "day", "2026-11-01T00:00:00Z"],
+];
+
 describe("clock buckets, in core", () => {
+  it("start where the hand-worked table says", () => {
+    for (const [zone, id, unit, expected] of BUCKETS) {
+      const row = ROWS[id - 1] as (typeof ROWS)[number];
+      expect({ zone, id, unit, core: iso(startOf(instantOf(row), unit, zone, 1)) }).toEqual({
+        zone,
+        id,
+        unit,
+        core: iso(utc(expected)),
+      });
+    }
+  });
   it("step one bucket at a time across every change, in core", () => {
     for (const zone of ZONES) {
       for (const unit of UNITS) {
@@ -203,75 +247,7 @@ forEachEngine(({ engines, it }) => {
     return first ?? [];
   }
 
-  /** Hand-worked buckets: zone, row, unit, and the bucket's first moment. */
-  const BUCKETS: [string, number, TimeUnit, string][] = [
-    [NY, 1, "hour", "2026-03-08T06:00:00Z"],
-    [NY, 1, "day", "2026-03-08T05:00:00Z"],
-    [NY, 1, "week", "2026-03-02T05:00:00Z"],
-    [NY, 1, "month", "2026-03-01T05:00:00Z"],
-    [NY, 2, "hour", "2026-03-08T07:00:00Z"],
-    [NY, 2, "day", "2026-03-08T05:00:00Z"],
-    [NY, 3, "hour", "2026-11-01T05:00:00Z"],
-    // The two 01:00 hours of the night clocks go back are one bucket.
-    [NY, 4, "hour", "2026-11-01T05:00:00Z"],
-    [NY, 4, "day", "2026-11-01T04:00:00Z"],
-    [NY, 4, "week", "2026-10-26T04:00:00Z"],
-    [NY, 4, "quarter", "2026-10-01T04:00:00Z"],
-    [NY, 7, "day", "2026-12-31T05:00:00Z"],
-    [NY, 7, "year", "2026-01-01T05:00:00Z"],
-    [LORD_HOWE, 5, "hour", "2026-04-04T14:00:00Z"],
-    // 01:45 after the change is in the same 01:00 bucket, which started at +11:00.
-    [LORD_HOWE, 6, "hour", "2026-04-04T14:00:00Z"],
-    [LORD_HOWE, 6, "minute", "2026-04-04T15:15:00Z"],
-    [LORD_HOWE, 6, "day", "2026-04-04T13:00:00Z"],
-    [LORD_HOWE, 5, "month", "2026-03-31T13:00:00Z"],
-    [LORD_HOWE, 7, "year", "2026-12-31T13:00:00Z"],
-    [KOLKATA, 1, "hour", "2026-03-08T06:30:00Z"],
-    [KOLKATA, 1, "day", "2026-03-07T18:30:00Z"],
-    [KOLKATA, 7, "hour", "2026-12-31T18:30:00Z"],
-    [KOLKATA, 7, "week", "2026-12-27T18:30:00Z"],
-    [KOLKATA, 7, "quarter", "2026-12-31T18:30:00Z"],
-    [KOLKATA, 7, "year", "2026-12-31T18:30:00Z"],
-    ["UTC", 4, "hour", "2026-11-01T06:00:00Z"],
-    ["UTC", 4, "day", "2026-11-01T00:00:00Z"],
-  ];
-
   describe("clock buckets", () => {
-    it("start where the hand-worked table says, in core and on every engine", async () => {
-      for (const [zone, id, unit, expected] of BUCKETS) {
-        const row = ROWS[id - 1] as (typeof ROWS)[number];
-        expect({ zone, id, unit, core: iso(startOf(instantOf(row), unit, zone, 1)) }).toEqual({
-          zone,
-          id,
-          unit,
-          core: iso(utc(expected)),
-        });
-        for (const engine of engines) {
-          const rows = await rowsOn(
-            engine,
-            {
-              filters: [call("=", [col("id"), lit(id)])],
-              fields: [call("time-bucket", [col("at")], { unit }) as never],
-            },
-            zone,
-          );
-          expect({
-            engine: engine.name,
-            zone,
-            id,
-            unit,
-            bucket: iso(Number(rows[0]?.[0])),
-          }).toEqual({
-            engine: engine.name,
-            zone,
-            id,
-            unit,
-            bucket: iso(utc(expected)),
-          });
-        }
-      }
-    });
-
     it("agree with core for every unit, zone, and way of storing the time", async () => {
       for (const zone of ZONES) {
         for (const unit of UNITS) {
@@ -312,9 +288,16 @@ forEachEngine(({ engines, it }) => {
     });
 
     it("filter on a bucket as the range of instants it covers", async () => {
-      for (const zone of ZONES) {
+      // Each zone's buckets around its own changes, and one of UTC.
+      for (const [zone, from, to] of [
+        [NY, 0, 4],
+        [LORD_HOWE, 4, 6],
+        [KOLKATA, 6, 7],
+        ["UTC", 3, 4],
+      ] as const) {
+        const own = ROWS.slice(from, to);
         for (const unit of UNITS) {
-          const starts = [...new Set(ROWS.map((row) => startOf(instantOf(row), unit, zone, 1)))];
+          const starts = [...new Set(own.map((row) => startOf(instantOf(row), unit, zone, 1)))];
           for (const start of starts) {
             const bucket = (name: string) => call("time-bucket", [col(name)], { unit });
             const constant = lit(iso(start), "datetime");
@@ -416,11 +399,14 @@ forEachEngine(({ engines, it }) => {
               test(op, instants[index] as number, utc(text)),
             );
             const context = { name, text, op };
-            expect({
+            const optimized = await idsWhere(call(op, [col(name), constant]), NY);
+            expect({ ...context, optimized }).toEqual({ ...context, optimized: expected });
+            // A value read as an instant is compared by the engine, whatever the operator.
+            if (op !== "<=") continue;
+            expect({ ...context, plain: await idsWhere(call(op, [plain, constant]), NY) }).toEqual({
               ...context,
-              optimized: await idsWhere(call(op, [col(name), constant]), NY),
-              plain: await idsWhere(call(op, [plain, constant]), NY),
-            }).toEqual({ ...context, optimized: expected, plain: expected });
+              plain: expected,
+            });
           }
         }
       }

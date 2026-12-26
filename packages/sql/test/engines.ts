@@ -37,20 +37,6 @@ export interface Zones {
   sourceTimeZone: string;
 }
 
-/**
- * Closes engines whose tests will not run, and gives why. One of somebody
- * else's warehouse holds what its close drops.
- */
-async function givenUp(engines: readonly Engine[], reason: unknown): Promise<unknown> {
-  const closed = await Promise.allSettled(engines.map((engine) => engine.close()));
-  const failed = closed.flatMap((each) => (each.status === "rejected" ? [each.reason] : []));
-  if (failed.length === 0) return reason;
-  return new AggregateError(
-    [reason, ...failed],
-    "An engine for the tests could neither be made ready nor closed.",
-  );
-}
-
 /** Makes the fixture tables in an engine just opened, which is closed where one cannot be made. */
 export async function withFixtures(engine: Engine): Promise<Engine> {
   try {
@@ -62,7 +48,11 @@ export async function withFixtures(engine: Engine): Promise<Engine> {
       );
     }
   } catch (error) {
-    throw await givenUp([engine], error);
+    // One of somebody else's warehouse holds what its close drops.
+    await engine.close().catch((also: unknown) => {
+      throw new AggregateError([error, also], "An engine could neither be made ready nor closed.");
+    });
+    throw error;
   }
   return engine;
 }
@@ -71,33 +61,6 @@ export async function withFixtures(engine: Engine): Promise<Engine> {
 export async function openInstance(instance: EngineInstance): Promise<Engine | Lacking> {
   const opened = await instance.open();
   return isLacking(opened) ? opened : withFixtures(opened);
-}
-
-/**
- * Opens every engine registered for tests with the fixture data, and says
- * which could not start here. For a test that compares engines with each
- * other; a test of each engine's own answers runs in `forEachEngine`.
- */
-export async function openAll(
-  instances = DESCRIPTORS.flatMap((descriptor) => descriptor.instances),
-): Promise<{ engines: Engine[]; lacking: Map<string, string> }> {
-  const opened = await Promise.allSettled(instances.map((instance) => openInstance(instance)));
-  const engines: Engine[] = [];
-  const lacking = new Map<string, string>();
-  const failed: unknown[] = [];
-  opened.forEach((each, index) => {
-    if (each.status === "rejected") failed.push(each.reason);
-    else if (isLacking(each.value)) lacking.set(instances[index]?.name ?? "", each.value.lacking);
-    else engines.push(each.value);
-  });
-  // Nobody is given the others to close.
-  if (failed.length > 0) throw await givenUp(engines, failed[0]);
-  return { engines, lacking };
-}
-
-/** `openAll`'s engines. */
-export async function openEngines(): Promise<Engine[]> {
-  return (await openAll()).engines;
 }
 
 /** A case of a test: `it`, given its context, which may skip it saying why. */
@@ -120,21 +83,38 @@ export interface EngineBlock {
 }
 
 /**
- * Defines `body`'s tests once for each engine registered for tests, each in
- * a block of its own named for the engine (and marked so, `meta.engine`, for
- * the run's summary). In each block the engine is opened before the first
- * test and closed after the last; one that cannot start here leaves every
- * case of its block skipped with the reason.
+ * The engine a descriptor's cases run on: the first that can start here, or
+ * the first of all where none can, whose cases then say why. Others of the
+ * same dialect answer the same statements, so a shared question is asked of
+ * one of them; the dialect's own file asks `every`.
+ */
+const chosen = (descriptor: EngineDescriptor): readonly EngineInstance[] => {
+  const { instances } = descriptor;
+  return [instances.find((each) => each.absent?.() === undefined) ?? instances[0]].flatMap(
+    (each) => each ?? [],
+  );
+};
+
+/**
+ * Defines `body`'s tests once for each dialect registered for tests, on one
+ * engine of it (`chosen`), each in a block of its own named for the engine
+ * (and marked so, `meta.engine`, for the run's summary). In each block the
+ * engine is opened before the first test and closed after the last; one that
+ * cannot start here leaves every case of its block skipped with the reason.
+ * Opening engines is most of a short file's time: a file calls this once
+ * where its tables allow, not once for each test.
  */
 export function forEachEngine(
   body: (block: EngineBlock) => void,
   options: {
     /** Only these engines' blocks: for an engine's own tests, in its own file. */
     of?: readonly EngineDescriptor[];
+    /** On every engine of the dialect: PostgreSQL on its server and on PGlite. */
+    every?: boolean;
   } = {},
 ): void {
   for (const descriptor of options.of ?? DESCRIPTORS) {
-    for (const instance of descriptor.instances) {
+    for (const instance of options.every ? descriptor.instances : chosen(descriptor)) {
       describe(instance.name, { meta: { engine: instance.name } }, () => {
         const engines: Engine[] = [];
         let lacking: string | undefined;

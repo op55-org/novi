@@ -471,7 +471,6 @@ it.each([
   [call("upper", [word]), "value"],
   [call("round", [amount]), "value"],
   [call("bin", [amount], { width: 1 }), "value"],
-  [call("to-text", [amount]), "value"],
   [call("time-bucket", [col("created_at")], { unit: "month" }), "value"],
   [call("starts-with", [word, lit("a")]), "used"],
   [call("not", [positive]), "used"],

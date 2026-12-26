@@ -42,14 +42,14 @@ const pause = (milliseconds: number) =>
  */
 
 /** The host that answers for an account, and whom a token is for. */
-export const signInOf = (account: string, user: string): { host: string; subject: string } => ({
+const signInOf = (account: string, user: string): { host: string; subject: string } => ({
   host: `${account.toLowerCase().replaceAll("_", "-")}.snowflakecomputing.com`,
   // A locator's region is no part of the account's name.
   subject: `${account.replace(/\..*$/, "")}.${user}`.toUpperCase(),
 });
 
 /** How the API is told what a value is: a number past the digits of an exact one is a double. */
-export function binding(value: SqlParam): { type: string; value: string | null } {
+function binding(value: SqlParam): { type: string; value: string | null } {
   if (typeof value === "boolean") return { type: "BOOLEAN", value: String(value) };
   if (typeof value === "number") {
     return { type: Number.isSafeInteger(value) ? "FIXED" : "REAL", value: String(value) };

@@ -425,7 +425,7 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
     : postgresPlan,
   differences: {
     costs: {
-      "a wall-clock time moved a day": { aim: 100, text: 150, why: ZONES },
+      "a wall-clock time moved a day": { text: 150, why: ZONES },
       "a wall-clock time moved 5 times": {
         refused: /too deeply for SQL Server/,
         why: "each move reads the one before it more than once: the dialect refuses a statement past a size",

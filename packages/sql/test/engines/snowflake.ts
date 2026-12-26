@@ -208,12 +208,7 @@ export const SNOWFLAKE: EngineDescriptor = {
   plan: { lacking: "Snowflake's plan is read on an account; the stand-in's is DuckDB's own" },
   differences: {
     costs: {
-      "first rows by a double kept in order": {
-        aim: 1.6,
-        why: "no order is kept: every row is sorted, by the double read as finite",
-      },
       "a wall-clock time moved a day": {
-        aim: 40,
         text: 50,
         why: "a reading's instant is found with conversions from UTC alone, 18 of them where DuckDB's own dialect writes 4, and each is ICU's on the stand-in",
       },

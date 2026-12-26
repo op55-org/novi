@@ -123,21 +123,18 @@ async function checkGroups(e: Engine, fold: string, folds: boolean, collate?: ()
     for (const name of ["refs", "targets"]) await e.raw(`DROP TABLE ${nativeTable(e, name)}`, []);
   }
 }
-forEachEngine(
-  ({ engines, it }) => {
+forEachEngine(({ engines, it, descriptor: d }) => {
+  if (d === SQLITE || d === DUCKDB) {
     it("ends the link when a NOCASE grouping can combine codes", async () => {
       for (const e of engines) {
-        const fold = e.descriptor.keys.folded;
+        const fold = d.keys.folded;
         if (!fold) throw Error("missing folding collation");
         await checkGroups(e, fold, true);
       }
     });
-  },
-  { of: [SQLITE, DUCKDB] },
-);
+  }
 
-forEachEngine(
-  ({ engines, it }) => {
+  if (d === POSTGRES) {
     it("ends the link when an ICU grouping can combine codes", async (ctx) => {
       for (const e of engines) {
         if (!(await e.raw("SELECT 1 FROM pg_collation WHERE collprovider='i' LIMIT 1", [])).length)
@@ -156,11 +153,8 @@ forEachEngine(
         }
       }
     });
-  },
-  { of: [POSTGRES] },
-);
+  }
 
-forEachEngine(({ engines, it, descriptor: d }) => {
   it("adding a lookup after grouping preserves the groups and counts", async () => {
     for (const engine of engines) {
       const { schema, types } = d;
@@ -256,15 +250,13 @@ forEachEngine(({ engines, it, descriptor: d }) => {
         );
       }
     }
-  }, 60000);
-});
+  });
 
-/**
- * A step that groups by a key and, beside it, by a time kept as it is
- * stored. The times are grouped as stored and then once more as they read,
- * so what a later join reads of the key has to come through both.
- */
-forEachEngine(({ engines, it, descriptor: d }) => {
+  /**
+   * A step that groups by a key and, beside it, by a time kept as it is
+   * stored. The times are grouped as stored and then once more as they read,
+   * so what a later join reads of the key has to come through both.
+   */
   it("joins a grouped key where a time that may read as blank is grouped beside it", async () => {
     const { schema, types, keys, textTypes } = d;
     const uid = isLacking(textTypes)
@@ -393,7 +385,7 @@ forEachEngine(({ engines, it, descriptor: d }) => {
         }
       }
     }
-  }, 60_000);
+  });
 
   it("keeps one blank group where the time is itself what a later join reads", async () => {
     const { schema, types, keys } = d;
@@ -500,11 +492,9 @@ forEachEngine(({ engines, it, descriptor: d }) => {
         }
       }
     }
-  }, 60_000);
-});
+  });
 
-/** A double that is not finite reads as missing, and is grouped with what is. */
-forEachEngine(({ engines, it, descriptor: d }) => {
+  /** A double that is not finite reads as missing, and is grouped with what is. */
   it("keeps one group of missing numbers where a later join reads a double grouped before", async (context) => {
     const { schema, types } = d;
     const nonFinite = storedNonFinite(d);
@@ -584,5 +574,5 @@ forEachEngine(({ engines, it, descriptor: d }) => {
           ]);
       }
     }
-  }, 60_000);
+  });
 });

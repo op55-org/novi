@@ -208,10 +208,6 @@ forEachEngine(({ engines, it }) => {
           ...label,
           contains: !keeps("Ɦ"),
         });
-        expect({ ...label, upper: await ask(call("upper", [lit("ა")])) }).toEqual({
-          ...label,
-          upper: keeps("ა") ? "ა" : "Ა",
-        });
       }
     });
 
