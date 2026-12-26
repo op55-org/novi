@@ -392,13 +392,23 @@ describe("what a pass that publishes nothing writes down", () => {
     outcome,
   });
 
-  const ends: { how: string; end: (id: string) => Promise<unknown>; writes: () => object }[] = [
+  /**
+   * How each pass ends, what it answers the job queue, which tries a pass that throws again, and
+   * what it writes down.
+   */
+  const ends: {
+    how: string;
+    end: (id: string) => Promise<unknown>;
+    answers: (ended: unknown) => void;
+    writes: () => object;
+  }[] = [
     {
       how: "the service asked it to wait",
       end: (id) => {
         service.wait = 90;
         return pass(id);
       },
+      answers: (ended) => expect(ended).toBe("unfinished"),
       writes: () => ({
         goesOn: true,
         lastRun: ran("waiting"),
@@ -419,6 +429,7 @@ describe("what a pass that publishes nothing writes down", () => {
     {
       how: "it read nothing in its time",
       end: (id) => pass(id, 0),
+      answers: (ended) => expect(ended).toBe("unfinished"),
       writes: () => ({
         goesOn: false,
         lastRun: ran("unfinished"),
@@ -435,6 +446,11 @@ describe("what a pass that publishes nothing writes down", () => {
         service.refuse = new NoviError("datasource-unavailable", "The ledger is closed today.");
         return pass(id);
       },
+      answers: (ended) => {
+        expect(ended).toEqual(service.refuse);
+        // Which the queue tries again.
+        expect(ended).not.toBeInstanceOf(WouldRepeat);
+      },
       writes: () => ({
         goesOn: true,
         lastRun: ran("failed"),
@@ -450,6 +466,7 @@ describe("what a pass that publishes nothing writes down", () => {
         disk.free = 1024 ** 3;
         return pass(id);
       },
+      answers: (ended) => expect(ended).toBeInstanceOf(WouldRepeat),
       writes: () => ({
         goesOn: false,
         lastRun: ran("failed"),
@@ -461,16 +478,16 @@ describe("what a pass that publishes nothing writes down", () => {
       }),
     },
   ];
-  for (const { how, end, writes } of ends) {
+  for (const { how, end, answers, writes } of ends) {
     it(`where ${how}`, async () => {
       const id = await addLedger();
       await runJobs();
       await askedToStop(id, ANOTHERS);
-      await end(id);
+      answers(await end(id));
       const after = { ...writes(), claim: null, unendedPasses: 0 };
       expect(await written(id)).toEqual({ ...after, stopJobId: ANOTHERS });
       await askedToStop(id, MINE);
-      await end(id);
+      answers(await end(id));
       expect(await written(id)).toEqual({ ...after, stopJobId: null });
     });
   }
