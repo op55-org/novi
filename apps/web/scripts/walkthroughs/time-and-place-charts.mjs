@@ -378,10 +378,22 @@ async function follow(page, figure, where, rows, names) {
   for (const [name] of rows) {
     const label = await figure.locator("svg text", { hasText: name }).first().boundingBox();
     assert.ok(label, `${name} is not written`);
+    const middle = label.y + label.height / 2;
+    const marks = await figure.evaluate(
+      (element, y) =>
+        [...element.querySelectorAll("svg :is(path, rect, circle, line)")]
+          .map((each) => each.getBoundingClientRect())
+          .filter((each) => each.width > 0 && Math.abs(each.top + each.height / 2 - y) < 3)
+          .map((each) => each.left + each.width / 2),
+      middle,
+    );
+    // Where the line's own marks are, and then all along it.
+    const along = Array.from({ length: box.width / 4 }, (_, at) => box.x + at * 4);
     for (const off of [-1.5, 1.5]) {
-      const y = label.y + label.height / 2 + off;
+      const y = middle + off;
       let read = false;
-      for (let x = box.x + label.width; x < box.x + box.width && !read; x += 4) {
+      for (const x of [...marks, ...along]) {
+        if (read) break;
         await page.mouse.move(x, y);
         await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
         const words = await tooltip(figure);
