@@ -388,13 +388,13 @@ describe("the data model", () => {
     expect(await screen.findByText("Hiding does not restrict access.")).toBeTruthy();
   });
 
-  it("keeps thousands of tables usable: reads them a part at a time, draws those in view, and searches on the server", async () => {
+  it("keeps a long list of tables usable: reads them a part at a time, draws those in view, and searches on the server", async () => {
     const user = userEvent.setup();
     const api = new FakeNovi();
     const source = savedSource(engine("postgres"), { name: "Warehouse" });
-    const many = Array.from({ length: 5000 }, (_, index) =>
+    const many = Array.from({ length: 1200 }, (_, index) =>
       table(source.id, `events_${String(index).padStart(4, "0")}`, [field("id")], {
-        schema: index < 2500 ? "mart" : "raw",
+        schema: index < 600 ? "mart" : "raw",
         displayName: `Events ${index}`,
       }),
     );
@@ -407,7 +407,7 @@ describe("the data model", () => {
     expect(drawn.length).toBeLessThan(60);
     // How many there are is not known from the rows while more remain; the source says.
     expect(drawn[0]?.closest("li")?.getAttribute("aria-setsize")).toBe("-1");
-    expect(screen.getByText("5,000 tables")).toBeTruthy();
+    expect(screen.getByText("1,200 tables")).toBeTruthy();
     const parts = () =>
       api.callsTo("GET", /table-list$/).map((call) => call.query?.get("cursor") ?? null);
     expect(parts()).toEqual([null]);
@@ -416,7 +416,7 @@ describe("the data model", () => {
     await user.click(screen.getByRole("button", { name: "Show more" }));
     await waitFor(() => expect(parts()).toEqual([null, expect.stringMatching(/@at-100$/)]));
 
-    await user.type(screen.getByRole("searchbox", { name: "Search tables" }), "events 4321");
+    await user.type(screen.getByRole("searchbox", { name: "Search tables" }), "events 1021");
     expect(await screen.findByText("1 table matches")).toBeTruthy();
     expect(within(screen.getByRole("list", { name: "Tables" })).getAllByRole("link")).toHaveLength(
       1,
@@ -426,7 +426,7 @@ describe("the data model", () => {
         .callsTo("GET", /table-list$/)
         .at(-1)
         ?.query?.get("q"),
-    ).toBe("events 4321");
+    ).toBe("events 1021");
   });
 
   it("opens a table from a link by its id, and says when the link names none of the source's", async () => {

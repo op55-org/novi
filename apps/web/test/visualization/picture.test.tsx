@@ -1,4 +1,4 @@
-import { waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pictureFileName } from "../../src/features/visualization/drawing/picture.ts";
 import {
@@ -76,11 +76,14 @@ describe("a picture of the drawing on screen", () => {
   const examples = registry.list().map((definition) => [definition.id, definition] as const);
 
   it.each(examples)(
-    "%s offers a picture where it draws one, and saves it",
+    "%s draws its example with nothing on the console, and offers a picture where it can be one",
     async (type, definition) => {
       const example = await definition.example?.();
       if (example === undefined) throw new Error("It brings no example.");
       const { picture, onRender } = await offered(type, example);
+      expect(onRender.mock.calls[0]?.[0].type).toBe(type);
+      expect(screen.queryByText("Novi could not draw this visualization")).toBeNull();
+      expect(console.messages).toEqual([]);
       const kind = onRender.mock.calls[0]?.[0].kind;
       if (kind === "grid" || kind === "pivot") {
         expect(picture).toBeNull();
