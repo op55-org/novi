@@ -122,7 +122,8 @@ for (const { kind, title } of ON) {
             );
           let settled = 0;
           for (const answer of runs) void answer.finally(() => settled++);
-          await waitFor(() => waiting() + settled >= 60);
+          // And until as many stand at the source as may, so that they met however slow the machine.
+          await waitFor(() => waiting() + settled >= 60 && on.source.running >= LIMIT);
           gate.open();
           const answers = await Promise.all(runs);
           expect(

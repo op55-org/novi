@@ -8,7 +8,7 @@ import {
   startCluster,
 } from "./support/cluster.ts";
 import { type Answer, run } from "./support/cluster-runs.ts";
-import { sleep } from "./support/waiting.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A source's statement limit across three servers under load: kept while
@@ -76,6 +76,10 @@ for (const { kind, title, skip } of ON) {
           return original.call(db, delayed, ...rest);
         };
       }
+      // The first statements stand at the source until as many do as may: the limit is reached
+      // however slow the machine, and kept from there on.
+      const full = opening();
+      on.source.hold = () => full.promise;
       let next = 0;
       // As much load as it takes to have so many rebalances commit under it.
       const worker = async (server: number) => {
@@ -90,9 +94,11 @@ for (const { kind, title, skip } of ON) {
           );
         }
       };
-      await Promise.all([worker(0), worker(1), worker(2), worker(0), worker(1), worker(2)]);
-      expect(on.source.peak).toBeGreaterThan(1);
-      expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
+      const working = [0, 1, 2, 0, 1, 2].map(worker);
+      await waitFor(() => on.source.running >= LIMIT, "as many statements as may run at once");
+      full.open();
+      await Promise.all(working);
+      expect(on.source.peak).toBe(LIMIT);
     });
   });
 
