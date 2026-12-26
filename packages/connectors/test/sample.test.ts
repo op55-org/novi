@@ -50,8 +50,10 @@ describe("createSampleDatabase", () => {
   it("gives the same database for the same seed, and another for another", async () => {
     const again = join(base, "again.db");
     const other = join(base, "other.db");
-    await createSampleDatabase(again, { now: NOW });
-    await createSampleDatabase(other, { now: NOW, seed: 8 });
+    await Promise.all([
+      createSampleDatabase(again, { now: NOW }),
+      createSampleDatabase(other, { now: NOW, seed: 8 }),
+    ]);
     expect(digest(again)).toBe(digest(path));
     expect(digest(other)).not.toBe(digest(path));
   });
