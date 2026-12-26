@@ -38,7 +38,10 @@ export function whyLost(error: unknown): "forbidden" | "not-found" | undefined {
 /**
  * What a page shows of the thing it is about. One that has been read stays
  * on screen when reading it again fails, with whatever is open or typed in
- * it and the revision a draft was started from: only a refusal takes it.
+ * it and the revision a draft was started from: only a refusal takes it,
+ * and then for good, since the cache holds nothing of what was refused
+ * (`createQueryClient`): a page closed by one stays closed until a read
+ * succeeds.
  */
 export function keptRead<T>(read: UseQueryResult<T>): KeptRead<T> {
   if (read.isPending) return { state: "pending" };

@@ -7162,7 +7162,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   read stays when reading it again fails, with whatever is open on it and
   the revision a draft was started from, and `Page` says so with Retry
   (`unread`). A refusal (`forbidden`, `not-found`) takes the page, for
-  `LostPage` or an administration page's own words. A page's own list does
+  `LostPage` or an administration page's own words, and ends what the
+  cache held of it (`createQueryClient`), so a later reading that fails
+  otherwise brings nothing back: only one that succeeds does. A page's own list does
   the same (`keep` of `useListParts`), and several readings on one page
   are said as one (`allUnread`), those a section makes for itself with
   them (`useUnread`).

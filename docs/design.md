@@ -539,7 +539,8 @@ alone, and its one action.
 A page that cannot be read again in the background stays on screen,
 with what is open or being typed in it: a line above it says "Novi
 could not read this page again.", with Retry. Only an answer that what
-it shows is gone, or not the person's to see, takes the page.
+it shows is gone, or not the person's to see, takes the page, which
+stays closed until it can be read.
 
 Lists of people, groups, collections, and tables to manage or browse are
 searched by one field (`SearchField`). While it holds words it has a
