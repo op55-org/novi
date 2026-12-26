@@ -2468,9 +2468,15 @@ const ending = () => {
   }
 };
 process.on("exit", ending);
-process.on("SIGINT", () => {
-  ending();
-  stopPostgres().finally(() => process.exit(130));
-});
+for (const [signal, code] of [
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+  ["SIGHUP", 129],
+]) {
+  process.on(signal, () => {
+    ending();
+    stopPostgres().finally(() => process.exit(code));
+  });
+}
 
 process.exitCode = await main();
