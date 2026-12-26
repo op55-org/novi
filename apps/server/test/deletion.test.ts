@@ -40,6 +40,7 @@ import {
   subscriptions,
   users,
 } from "../src/db/schema.ts";
+import { verifyAccessToken } from "../src/identity/access-tokens.ts";
 import { writeTrashPlace } from "../src/services/settings.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
@@ -534,6 +535,27 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         entityId: token.id,
         details: { owner: analystId, name: "Two places" },
       });
+    },
+  );
+
+  it.skipIf(skipped)(
+    "a token limited to what goes and to an id of nothing ends, and is counted",
+    async () => {
+      const { id } = await world.admin.ok(collectionRoutes.create, {
+        body: { name: "The only one there", parentId: world.ids.shared },
+      });
+      const token = await makeToken(world.admin, ["content:read"], { collectionIds: [id] });
+      await db
+        .update(accessTokens)
+        .set({ collectionIds: [newId(), id] })
+        .where(eq(accessTokens.id, token.id));
+      const live = async () =>
+        (await verifyAccessToken(world.server.services, token.secret)) !== null;
+      await trash(world.server, world.admin, "collection", id);
+      expect(await live()).toBe(true);
+      expect((await deleteForGood(world.admin, "collection", id)).tokens).toBe(1);
+      expect(await live()).toBe(false);
+      expect(await db.select().from(accessTokens).where(eq(accessTokens.id, token.id))).toEqual([]);
     },
   );
 

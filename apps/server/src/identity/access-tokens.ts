@@ -326,15 +326,21 @@ export async function verifyAccessToken(
 }
 
 /**
- * That a token has no limit to collections, or one of them is there. A
- * limit to collections narrows what content a token reaches, and nothing
- * else of it: one limited only to what is gone would still read data. So it
- * is no token at all.
+ * That a token has no limit to collections, or one of them is there, not
+ * counting those of `without`. A limit to collections narrows what content
+ * a token reaches, and nothing else of it: one limited only to what is
+ * gone would still read data. So it is no token at all. A limit may name
+ * an id no collection has, so what stands is asked of the collections, not
+ * read off the ids. Signing in asks it of the collections as they are, and
+ * a deletion of what will be without those it takes: the same question, so
+ * a deletion counts every token it ends.
  */
-const limitStands = () =>
+const limitStands = (without: readonly string[] = []) =>
   or(
     isNull(accessTokens.collectionIds),
-    sql`exists (select 1 from ${collections} where ${collections.id} = any(${accessTokens.collectionIds}))`,
+    sql`exists (select 1 from ${collections}
+      where ${collections.id} = any(${accessTokens.collectionIds})
+        and not (${collections.id} = any(${sql.param([...without])}::uuid[])))`,
   );
 
 /**
@@ -431,11 +437,11 @@ export async function revokePersonTokens(
 
 /** The tokens limited to collections that go. */
 export interface LimitedTokens {
-  /** Live, and limited to nothing else: these end. */
+  /** Live, and limited to nothing else that is there: these end. */
   ended: string[];
-  /** Limited to nothing else, and revoked or expired already. */
+  /** Limited to nothing else that is there, and revoked or expired already. */
   closed: string[];
-  /** With another collection left. */
+  /** With another collection that is there left. */
   narrowed: string[];
 }
 
@@ -454,11 +460,11 @@ export async function tokensLimitedTo(
   const rows = rowsOf(
     await executor.execute(sql`
       select id::text as id, case
-          when not collection_ids <@ ${sql.param([...ids])}::uuid[] then 'narrowed'
+          when ${limitStands(ids)} then 'narrowed'
           when revoked_at is null and expires_at > ${now}::timestamptz then 'ended'
           else 'closed'
         end as becomes
-      from access_tokens where collection_ids && ${sql.param([...ids])}::uuid[]
+      from ${accessTokens} where collection_ids && ${sql.param([...ids])}::uuid[]
       order by id ${lock ? sql`for update` : sql``}`),
   );
   const of = (becomes: keyof LimitedTokens) =>
@@ -469,8 +475,8 @@ export async function tokensLimitedTo(
 /**
  * Takes collections deleted for good out of what these tokens are limited
  * to: the tokens the deletion's plan found, and no others. A limit never
- * widens: a token limited to nothing else is revoked, and as nothing is
- * left of what it was for, deleted with them.
+ * widens: a token limited to nothing else that is there is revoked, and as
+ * nothing is left of what it was for, deleted with them.
  */
 export async function takeCollectionsFromTokens(
   services: Pick<Services, "clock">,

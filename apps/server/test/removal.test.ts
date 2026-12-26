@@ -896,6 +896,33 @@ describe("someone else's token limited to a removed person's own collection", ()
     { do: "move" as const, with: "a folder" },
     { do: "delete" as const, with: "a folder" },
     { do: "delete" as const, with: "nothing" },
+  ])("ends too when all else it names is an id of nothing ($do, $with in it)", async (each) => {
+    const { id, own } = await leaving();
+    if (each.with !== "nothing") {
+      await world.admin.ok(collectionRoutes.create, { body: { name: "Folder", parentId: own } });
+    }
+    const token = await limitedTo([own]);
+    await db
+      .update(accessTokens)
+      .set({ collectionIds: [own, newId()] })
+      .where(eq(accessTokens.id, token));
+    const shown = await remove(
+      world.admin,
+      id,
+      each.do === "move" ? { do: "move", collectionId: world.ids.shared } : { do: "delete" },
+    );
+    expect({ alone: shown.tokens, withItems: shown.items.tokens }).toEqual({
+      alone: 1,
+      withItems: 0,
+    });
+    expect(await limits([token])).toEqual([null]);
+    expect(await db.select().from(accessTokens).where(eq(accessTokens.id, token))).toEqual([]);
+  });
+
+  it.each([
+    { do: "move" as const, with: "a folder" },
+    { do: "delete" as const, with: "a folder" },
+    { do: "delete" as const, with: "nothing" },
   ])("is compared, made or revoked since, for every choice ($do, $with in it)", async (each) => {
     const { id, own } = await leaving();
     if (each.with !== "nothing") {
