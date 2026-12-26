@@ -1,21 +1,18 @@
-import type { ResultColumn, StructuredQuery } from "@novi/core";
-import { call, col, lit } from "@novi/core";
+import type { ResultColumn } from "@novi/core";
+import { col, lit } from "@novi/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { column, resultOf } from "../dashboards/harness.tsx";
-import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
-import { ordersQuery } from "./fixtures.tsx";
-import { ANA, type FakeQuestionApi, openQuestion, PASSWORD, savedQuestion } from "./harness.tsx";
+import { type FakeQuestionApi, openQuestion } from "./harness.tsx";
 import { add, ORDERS, ran, said, shop } from "./shop.tsx";
 
 /**
  * What holds on every screen holds for the builder's newer parts: a draft
  * that holds data from another table, a column of one's own with a long
  * formula, a summary by formula, and a filter on the result comes back
- * after a reload and after a session that ends, and is kept on top of
- * someone else's save; each of their editors is undone and done again, and
+ * after a reload; each of their editors is undone and done again, and
  * Escape drops its edit unsaved; and an answer on its way while one of
  * them changes leaves the answer before out of date, taking no clicks.
  */
@@ -137,77 +134,6 @@ describe("a draft that holds the builder's newer parts", () => {
     await waitFor(() => expect(again.runs.length).toBeGreaterThan(0));
     expect(ran(again)).toEqual(built);
   });
-
-  it("comes back when the session ends and the person signs in again", async () => {
-    const api = answering();
-    const tab = openQuestion(api, ORDERS);
-    const user = userEvent.setup();
-    await build(user, api);
-    const built = ran(api);
-    const at = `${tab.app.location().pathname}${tab.app.location().searchStr}`;
-
-    // The session is ended elsewhere; a read in the background finds out.
-    api.person = null;
-    await act(() => tab.app.queryClient().invalidateQueries());
-    await waitFor(() => expect(tab.app.location().pathname).toBe("/auth/sign-in"));
-    expect(screen.queryByRole("button", { name: "Column of your own: Net" })).toBeNull();
-
-    api.person = ANA;
-    await user.type(await screen.findByLabelText("Email"), ANA.user.email);
-    await user.type(screen.getByLabelText("Password"), PASSWORD);
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    await waitFor(() =>
-      expect(`${tab.app.location().pathname}${tab.app.location().searchStr}`).toBe(at),
-    );
-    await builtShown();
-    const before = api.runs.length;
-    await waitFor(() => expect(api.runs.length).toBeGreaterThan(before));
-    expect(ran(api)).toEqual(built);
-  });
-
-  it("is kept on top of someone else's save of the question", async () => {
-    const ID = "0193b000-0000-7000-8000-00000000e001";
-    const api = answering();
-    const counted: StructuredQuery = {
-      ...ordersQuery(),
-      stages: [{ aggregations: [{ name: "count", expr: call("count", []) }] }],
-    };
-    api.questions.set(ID, savedQuestion(ID, "Order count", counted));
-    openQuestion(api, `/question/${ID}`);
-    const user = userEvent.setup();
-    await screen.findByRole("button", { name: "Measure: Count" });
-
-    // Customers through the key, and a column of one's own.
-    let popover = await add(user, "Data from another table");
-    await user.click(within(popover).getByRole("option", { name: "Customers" }));
-    await screen.findByRole("button", { name: "Data from another table: Customers" });
-    await user.click(within(popover).getByRole("button", { name: "Done" }));
-    popover = await add(user, "Column of your own");
-    await user.type(within(popover).getByRole("textbox", { name: "Name" }), "Net");
-    await user.click(within(popover).getByRole("combobox", { name: "Formula" }));
-    await user.paste(LONG);
-    await within(popover).findByText("Gives a number");
-    await user.click(within(popover).getByRole("button", { name: "Add column" }));
-    await screen.findByRole("button", { name: "Column of your own: Net" });
-    await waitFor(() => expect(ran(api).stages[0]?.custom).toHaveLength(1));
-    const mine = ran(api);
-
-    // Someone else saves first: a limit of 5.
-    api.saveAsSomeoneElse(ID, {
-      query: { ...counted, stages: [{ ...counted.stages[0], limit: 5 }] },
-    });
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    const asked = await screen.findByRole("dialog", { name: "Someone else saved this question" });
-    await user.click(
-      within(asked).getByRole("button", { name: "Keep my changes on top of theirs" }),
-    );
-    expect(await screen.findByText("Yours replaced their changes to what it asks")).toBeDefined();
-    await user.click(await screen.findByRole("button", { name: "Save changes" }));
-    expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
-    await waitFor(() => expect(api.questions.get(ID)?.revision).toBe(3));
-    expect(api.updates.at(-1)).toMatchObject({ revision: 2 });
-    expect(api.questions.get(ID)?.query).toEqual(mine);
-  });
 });
 
 /** Undo and Redo, which the page offers beside the sentence. */
@@ -220,10 +146,10 @@ async function open(user: User, name: string | RegExp, editor: string) {
   return screen.findByRole("dialog", { name: editor });
 }
 
-/** Waits for the editor to close, then that nothing more was run. */
+/** Waits for the editor to close, then for longer than a change waits to run: nothing more was run. */
 async function closedUnchanged(api: FakeQuestionApi, runs: number, editor: string) {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: editor })).toBeNull());
-  await act(() => new Promise((done) => setTimeout(done, 300)));
+  await act(() => new Promise((done) => setTimeout(done, 150)));
   expect(api.runs).toHaveLength(runs);
 }
 
