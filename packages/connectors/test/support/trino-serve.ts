@@ -12,7 +12,7 @@ import { ServiceEngine } from "./trino-engine.ts";
 import { json, TrinoStandIn } from "./trino-standin.ts";
 
 const engine = await ServiceEngine.open();
-const standIn = new TrinoStandIn({ engine });
+const standIn = new TrinoStandIn({ engine, columnsWithRows: true });
 standIn.script = ({ path }, reply) => {
   const url = new URL(path, "http://stand-in");
   if (url.pathname === "/stand-in/running") {
