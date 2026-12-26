@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { wholeOnHover } from "../../../ui/index.ts";
 import { type Box, COLUMNS, GAP, ROW_HEIGHT } from "../layout.ts";
 
 /**
@@ -13,6 +14,9 @@ export interface ViewGridItem extends Box {
   phoneHeight: "small" | "medium" | "large" | "auto";
 }
 
+/** A card's title or a section's heading, where one line cuts it short beside other cards. */
+export const wholeTitles = wholeOnHover(".dash-card__title, .dash-card__heading");
+
 export function ViewGrid({
   items,
   renderItem,
@@ -26,7 +30,7 @@ export function ViewGrid({
     "--dash-gap": `${GAP}px`,
   } as CSSProperties;
   return (
-    <div className="dash-grid" style={style}>
+    <div className="dash-grid" style={style} onPointerOver={wholeTitles}>
       {items.map((item) => (
         <div
           key={item.id}

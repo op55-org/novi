@@ -18,11 +18,13 @@ export const mysql = mysqlFamily({
   keyTypes: [
     {
       baseType: "integer",
+      keepsKeyOnTransfer: true,
       pattern: "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?",
       group: "signed",
     },
     {
       baseType: "integer",
+      keepsKeyOnTransfer: true,
       pattern: "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))? unsigned",
       group: "unsigned",
     },
@@ -34,6 +36,7 @@ export const mysql = mysqlFamily({
     },
     {
       baseType: "string",
+      keepsKeyOnTransfer: true,
       pattern: "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text) character set utf8mb4 collate \\w+",
       group: "text",
       text: true,

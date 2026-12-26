@@ -92,7 +92,7 @@ function forList(service: SyncedContext, request: Request): SyncedContext {
 async function prepare(services: Services, { owner, settings, list }: Input) {
   const saved = owner.saved;
   if (owner.kind === "provider") {
-    const kind = services.signIn.redirect(owner.type);
+    const kind = services.signIn.kind(owner.type);
     const read = kind?.listChoices;
     if (!kind || !read) throw unknownList();
     const config = { ...settings };

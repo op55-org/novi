@@ -60,10 +60,12 @@ exploration are outside its scope. One installation serves one organization.
 | Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
 | Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
 | SQL editor | CodeMirror 6 (`@codemirror/*`), loaded on demand | Light, accessible, works under the content security policy, and completes from the catalog a part at a time. See [The SQL editor](#the-sql-editor). |
-| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
+| Sign-in | Sessions in the application database; OpenID Connect through `openid-client`, directories (LDAP) through `ldapts` | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
-npm (`pnpm vendor:herceg` rebuilds them from a checkout).
+npm (`pnpm vendor:herceg` rebuilds them from a checkout, and refuses to
+where a package compiles against declarations other than those packed with
+it).
 
 ## Repository layout
 
@@ -223,7 +225,8 @@ The application database holds:
   answer its outline. Instance settings a release cannot read fall back
   to the defaults.
 - Changes take their locks in one order (`db/transactions.ts`). Content:
-  the collection tree's lock, then the content grants' revision, then a
+  the collection tree's lock, then the draft if the save names one,
+  then the content grants' revision, then a
   dashboard's row, then its questions' rows, then collections' own rows.
   A change waits for the tree's lock at most four seconds
   (`lock_timeout`, which then bounds every lock it takes), and a server
@@ -330,25 +333,59 @@ until an administrator reviews and publishes each one again.
   destinations, output names, queries, sources and visitor controls.
   Derive controls from the visitor layout. Show the kind, comparison in
   the filter bar’s words, required and multiple settings, all defaults,
-  affected cards and either the fixed choices or the fields that supply
-  them. Keep distinct fields by source, schema, table and column. Qualify
-  matching paths with the data source and, if needed, the card title.
+  and each card with the column, step, join path, saved output or SQL
+  variable it filters. Tell columns that would read alike there, in the
+  table, a join or a lookup, by the name a person or the database wrote,
+  or by place where Novi made the name or the names look alike too. Names
+  are compared as they look (`asItLooks` in core): what is not drawn, such
+  as a joiner, is left out and every blank is a space. They are shown as
+  they are written. Where a card's words, its title
+  and what the filter lands on, could be another card's, send its place on
+  the dashboard, tab by tab, as a piece of its own (`cardNames`). The page
+  marks it beside the words and never writes it into them, so no title can
+  pass for it. The same mark follows the card to its query, to the choices
+  it supplies and to the list of cards left out. Send each name of a review
+  (a filter's cards, the fields of a list, tables, output columns) as an
+  entry of its own, and show it as an item of a list: a name can hold any
+  mark that could be put between two.
+  Under a control that is not required, say that a visitor can clear it,
+  and what that does: it takes this condition away, and no other. A card
+  whose SQL cannot do without the value has no answer then
+  (`needsValue`), which the review says, naming it where others keep
+  theirs. A default is shown as the control reads it
+  (`parameterValuesFor`): several values as a list, a period as one.
+  Keep a filter's fixed list whatever its comparison, since it limits what
+  a visitor may ask, and leave out what the comparison does not use:
+  choices read from the data, and several values.
+  Refuse a copy, naming the control, when its default is a value the
+  control cannot take: a visit starts from the defaults.
+  Show fixed choices or their sources separately. Keep distinct fields by
+  source, schema, table, column and role. Quote dotted path segments and
+  identify calculated lists by their expression. Name a field as a source
+  of choices only if the expression can return its values. Qualify matching
+  paths with the data source and, if needed, the card.
   The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
   Review and confirmation each discover SQL names with one fresh
-  single-row run per distinct SQL question through the pipeline, outside
-  the transaction. Before running anything, ask for required variables
+  run per distinct SQL question through the pipeline, outside the
+  transaction. One row is enough where the engine declares its kinds.
+  Where they are read from the values (SQLite) the run is an ordinary
+  one, so the review knows as much of a column as its owner does. Before running anything, ask for required variables
   without defaults, grouped by question. A dashboard must wire them to
   filters. Show the administrator every review value, including each item
-  of a multiple selection, and bind them into the seal. They are neither
-  saved nor used as visitor defaults.
+  of a multiple selection, and bind them into the seal. Check the exact
+  keys by question and require each value. An empty list cannot satisfy a
+  required input. Review values are neither saved nor used as visitor defaults.
+  The dialog keeps what was typed while the preview is asked again, and only
+  the person's own act asks: not a return to the window or the network.
   Rebuild and authorize the graph in another snapshot. Match the exact SQL
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation
   never edits the question or substitutes remembered columns for a failure.
-  Only the fresh result supplies names and kinds. Assign its builder keys
+  Only the fresh result supplies names, and kinds but for what it could
+  not see ([below](#native-queries)). Assign its builder keys
   as on a signed-in rerun, so a review cannot move a saved reference to
   another output.
   A variable shows its name, kind, field and alias when bound, type,
@@ -380,6 +417,10 @@ until an administrator reviews and publishes each one again.
   After republication a card or choice conflict cancels outstanding
   requests and triggers one fresh document read. Keep compatible choices
   by filter id. A failed read or another conflict waits for Reload.
+  Refuse a filter value its comparison cannot use or its fixed list does
+  not hold (`visitorMayAsk`, which the page asks before it keeps a choice),
+  except the filter's own default, which the review showed.
+  A filter that is not required can still be cleared.
   Saved queries resolve only inside the copy. Project live metadata onto
   approved fields before expanding builders, joins, filter choices and
   inputs from other sources. Direct SQL runs intact and returns its
@@ -502,6 +543,8 @@ is offered as the data, or to join, beside the tables: `GET
 the source's questions the person may build on (`query` on every table
 each reads; for one in SQL, SQL on the source), and says of one in SQL
 whose columns are not known until it runs again (`columnsKnown: false`).
+The same holds of a builder's question whose column names are used up,
+by the rule a question built on it is refused by.
 The builder's list of data reads it as every list in parts: each source's
 first part, the next as the list is scrolled to its end, and what is
 typed in its search from the first part again.
@@ -605,7 +648,7 @@ engine Novi supports, or it is refused. R1 to R4 are about times and are in
 | Rule | Says |
 | --- | --- |
 | R5. A missing value is not anything | Comparisons with a missing value are false and their negations true (truth table below). `= null` asks whether a value is missing and `!= null` whether it is present. A list that holds a missing value matches a missing value in `in` and `not-in`. |
-| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. A quotient is a double on every engine, computed alike: each operand is first rounded to a double, then divided, so where an operand has more than 15 digits the answer may be a few units in its last place from the exact quotient, the same everywhere (`9007199254740993 ÷ 3` is `3002399751580330.5`, where the exact quotient `3002399751580331` is itself a double; `quotients.test.ts`). An exact whole number used in equality or a list of choices can match a double only if that double represents it exactly (`9007199254740993` cannot match `9007199254740992`). Fractional choices and ordered comparisons use the nearest double. a whole number or a decimal is compared with a number exactly, so a choice that is no value of the column's type (a fraction against whole numbers, a number past the type's range) matches nothing and the rest of a list still applies (`lists.test.ts`). What may differ between engines is stated, and nothing else: the last places of a sum or an average of doubles (each within `n · 2^-53 · Σ\|x\|` of the exact one), and since a sum is the engine's own, a formula built on a sum at the range's edge can differ by far more than its last places (`[MAX, 2^960, -MAX]` sums to `9.7e288` on SQLite and to 0 on the others, and a margin built on it is 1 on one and missing on the others); the last place of a median or a percentile between two values, and whether one whose step between them leaves the range is missing or finite (Aggregates of doubles, below); where a double leaves the range in arithmetic for each row or in a running sum, an engine that fails there fails the question with the one message for a number too large, where the others give missing, since guarding it would cost past the budget (Numbers past what an engine holds, below); which of missing or the answer over the finite values an aggregate gives for a group holding an infinity (the table there); the order of text; and the few clock changes ClickHouse reads by its own clock ([Data sources](#data-sources)). |
+| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. A quotient is a double on every engine, computed alike: each operand is first rounded to a double, then divided, so where an operand has more than 15 digits the answer may be a few units in its last place from the exact quotient, the same everywhere (`9007199254740993 ÷ 3` is `3002399751580330.5`, where the exact quotient `3002399751580331` is itself a double; `quotients.test.ts`). An exact whole number used in equality or a list of choices can match a double only if that double represents it exactly (`9007199254740993` cannot match `9007199254740992`). Fractional choices and ordered comparisons use the nearest double. A number already rounded to a double has lost the original digits. For example, a numeric literal rounded to `9007199254740992` can match that double. A whole number or a decimal is compared with a number exactly, so a choice that is no value of the column's type (a fraction against whole numbers, a number past the type's range) matches nothing and the rest of a list still applies (`lists.test.ts`). What may differ between engines is stated, and nothing else: the last places of a sum or an average of doubles (each within `n · 2^-53 · Σ\|x\|` of the exact one), and since a sum is the engine's own, a formula built on a sum at the range's edge can differ by far more than its last places (`[MAX, 2^960, -MAX]` sums to `9.7e288` on SQLite and to 0 on the others, and a margin built on it is 1 on one and missing on the others); the last place of a median or a percentile between two values, and whether one whose step between them leaves the range is missing or finite (Aggregates of doubles, below); where a double leaves the range in arithmetic for each row or in a running sum, an engine that fails there fails the question with the one message for a number too large, where the others give missing, since guarding it would cost past the budget (Numbers past what an engine holds, below); which of missing or the answer over the finite values an aggregate gives for a group holding an infinity (the table there); the order of text; and the few clock changes ClickHouse reads by its own clock ([Data sources](#data-sources)). |
 | R7. Nothing makes the compiler do unbounded work | Limits below, each refused with a message the person can act on. |
 
 R5, for a condition `c` on a value that may be missing:
@@ -703,8 +746,10 @@ for each day or text, a range of days, and a join on whole numbers are
 planned as the plain statement a person would write: read from each
 engine's own plan (`test/plans.ts`), each table is read once, the
 aggregate states are the plain statement's (ClickHouse adds a count of
-rows beside a sum of 32-bit whole numbers, to know it fits 64 bits), and
-no check for values ordinary tables do not hold is computed for each row;
+rows beside a sum of 32-bit whole numbers, to know it fits 64 bits; a
+count for each day keeps a total beside it where a stored date can show
+blank, since the days are grouped as stored and then merged), and
+no arithmetic check for values ordinary tables do not hold is computed for each row;
 MariaDB's and MySQL's plans show the tables read and not where an
 expression is computed. Their text is at most 30 times the plain text.
 Their time aims at 1.15 times the plain statement's with the same bound
@@ -712,7 +757,14 @@ parameters, measured in interleaved pairs, by processor time where the
 engine runs in the test's process and by the clock where it is a server,
 and is reported with its spread; it fails the test only past 1.5 times by
 processor time and 2 by the clock, far outside the noise measured on a
-loaded machine. A wall-clock time moved in a named zone, once and five
+loaded machine. SQLite can store unreadable text even between two valid
+days. Its three-day range keeps the index and checks each candidate.
+A day identical to SQLite's `DATE` output passes directly. Other spellings
+go to the result reader, excluding text with a zero byte that would cut
+the value short. The aim for this count is four times the bare range,
+which takes about 0.04 ms for 3,000 rows on the million-row fixture.
+
+A wall-clock time moved in a named zone, once and five
 times (a day and an hour in turn), is held the same way against the same
 moves of the stored reading with no zone, each engine to an aim a little
 over what it reached: one move takes 2.6 times the plain statement's
@@ -1013,7 +1065,9 @@ kinds of tags, `tagKinds`). Each language declares them (the engine's SQL,
 its dialect's), and a data source's summary carries them for each of its
 languages, so the server's renderer, the browser's editor, and the
 agents' tools read a template alike. Values are never written into the
-text. A number tag given digits a double would change binds them exactly.
+text. A number tag given digits a double would change binds them exactly,
+and one written with an exponent runs as the same number given as a number
+does ([how a number is read](#dashboards)).
 
 A language takes the tags it declares: values, bound apart from the text,
 and field filters, which only the engine's SQL, the one language with a
@@ -1026,9 +1080,15 @@ registry refuses a declaration its engine cannot keep. A language the
 engine does not take is refused.
 
 A tag whose name is absent from the values takes its default; one given as
-missing (null, empty text, an empty list) has no value, so its clause or
+missing (null, blank text, a list of nothing else) has no value, so its clause or
 field filter is dropped even when it has a default. A `required` tag
-without a value is refused, naming it.
+without a value is refused, naming it. No value fits a tag whose type
+does not make its comparison, or a value tag that is a period
+(`tagMisfit`): a save refuses it at the tag, a filter cannot be wired to
+it, and a run that has a value for it fails in the same words. A save
+refuses a default no run could use too (`tagIssue`: a word for a number, a
+number neither 38 digits nor a double holds, several where it takes one).
+A question stored with either still opens, to be mended.
 
 A native question renders the same wherever it is used: built on by
 another question it becomes a common table expression, rendered with the
@@ -1047,31 +1107,122 @@ A native question's columns are known only from running it: a run of the
 saved question with no values for its tags stores them, for the revision of
 the query it ran, when they differ from those stored. Each keeps the exact
 name the driver reported (`reportedName`), even a blank or a duplicate,
-beside its unique name in Novi. A single reported name keeps its own
-spelling. Blank and repeated outputs get internal names derived from
-their place and a digest of the ordered names. Their display labels
-stay readable. A real name shaped like an internal name
-(`__novi_` and 64 hexadecimal digits) gets a separate key. A saved
-pair such as `id` and `id_2` for two outputs called `id` keeps working
-by place while the ordered names and the SQL hold. A changed layout
-or a SQL edit retires keys that depended on position. Even if a real
-`id_2` appears later it gets a separate key and keeps its display label.
-Affected references show as missing in the builder. Run the SQL question,
-give the outputs distinct aliases and select them again.
+beside its unique name in Novi. A single nonblank name can keep its spelling
+while it stays single. The spelling must match exactly and be unique
+under the database's identifier rules. Novi cannot detect another expression taking
+over a name that stays single through every observation. A blank or a
+repeated name gets a key for its position. A saved pair such as `id`
+and `id_2` for two outputs called `id` can keep those keys while the
+layout and SQL hold. Without a recorded label even a matching
+`column_2` in second place could stand for a blank. Run the SQL
+question and choose that column again.
 
-Retired names stay reserved for the life of the question. Each costs a
-digest on its first remembered column. While the columns are unknown,
-`result_columns` holds only a version and the digests. Editing, restoring
-and rerunning preserve these reservations. A public copy cannot reassign
-one either. Reclaiming a name would require checking every saved reference,
-including cards, filters, reports, public copies and restorable revisions,
-against concurrent edits.
+A key retires when its output disappears, its name becomes ambiguous,
+or its position matters and the layout or SQL changes. A name that
+comes back gets a fresh key even if the same output survived. A SQL
+edit hides the columns until the next run, keeping candidates for
+single names privately. On a move or restore across sources, the
+issuing dialect determines which old outputs relied on position. The
+names that wait for the run were single by its rules, and stay so
+whatever the next dialect folds together, which is asked of the new
+layout alone. Uncertain positions end with the move.
 
-Changing the SQL clears its columns. A question built on one whose
-columns are unknown asks the person to run the SQL first. Clients never
-write columns. A structured question's stored columns are `describe()`'s,
-refreshed the same way when a sync changed its tables. Runs never read
-them.
+A builder's question can give names it was not saved with, when the SQL
+or table below gains columns. Every good signed-in run that reads the
+question, a file or a draft of another one included, notes such names
+beside those it holds, for the revision and the columns the run read.
+It takes none away. The question's own whole answer does, and so does
+an edit, which first asks what the old query gives now. A name the
+question holds that a question or table below has lost since is then
+reserved, since its readers were shown it as missing. An input that is
+not there or not known as a whole loses no name. The question carries
+its reservations across edits, restores and changes between SQL and
+the builder. Builders must give a conflicting output another name.
+Public copies respect the live question's reservations too. Removing
+a field in the builder reserves its name. Only a directly selected,
+unchanged table field can reclaim it, identified by its data source,
+schema, table and column. A SQL label or calculated field cannot. A
+run that sees an output disappear under an unchanged builder query
+retires its key unconditionally.
+
+The builder and chart pickers distinguish matching labels by position
+in the full result (for example, “amount, 2nd”). Public link review
+shows the labels of a builder's issued keys while approval compares
+the keys themselves. A generated key can carry a short hint for
+the missing label. A key without one reads as “Missing column”.
+Even when exactly one matching label remains, the person chooses
+whether to use that output. Printing and reopening a formula cannot
+make that choice. Files keep their own [column labels](#results).
+An identifier composed for a join or foreign key must fit a later
+column reference. Beyond 255 UTF-16 units it uses a 128-bit digest
+of the full path and a short display hint. The planner and the
+builder compose the same key.
+
+A chart names its columns as the answer on screen did. A draft of a
+saved question names the question it is of (`draftOf` on
+`POST /api/v1/queries/run`), and its answer has the names a run would
+give once that question is saved with this SQL. A past version of a
+question is shown as such a draft. A save checks every
+column chosen for a part of the chart against the question as the save
+leaves it (`content/chart-choices.ts`), a dashboard card's own chart
+among them, and stores the name the column has there:
+
+| The chosen name | Is stored as |
+| --- | --- |
+| One the question's columns have, known or waiting for a run | Itself |
+| A key made for this SQL, before the SQL has run | The key this question's next run gives the same place |
+| A key made for this SQL and these ordered names, once they are known | The name the output has now |
+| A key made for this SQL with variables and other names, of the generation that names its answers | The key an answer with those names gives the same place. A variable's value can add columns to an answer, and the question keeps only those it has without one |
+| Any other key, a reserved name, or the label of a column under another key | Nothing. The save asks the person to run the question and choose again |
+
+Both halves of a key's digest are keyed by the server. One proves the
+question, the SQL and the place. The other proves the SQL and its
+ordered names, which only an answer can check: where the first run
+returns others, the chart says the column is missing. A key kept
+through edits, or made before keys named their question, proves
+nothing by itself.
+
+Saving a question as a new one names the question it copies and the
+revision the person read (`copyOf` on `POST /api/v1/questions`). Where
+they may see it, the copy starts with what saving the same over that
+question would leave: its layout, and its chart as checked against it.
+A column the chart lost there stays missing in the copy, whose own
+history starts with those of the chart's names that may not be given
+again, and no other reservation. One lost since that revision counts
+too. A key the copied question was to give with its next answer
+becomes the one the copy gives. A new question whose chart holds a
+kept key without saying where it is from starts with the layout of a
+question the person may see that has the key, preferring the same
+SQL. With other SQL it starts with what an edit would leave of that
+layout. It takes none of the reservations.
+
+A name the chart held already, or that a copy brings with it, was not
+chosen now. It is stored as it is, and a lost one still reads as
+missing. A question never answers with a key it retired. Restoring a
+version keeps the chart as it was.
+
+The version 3 `result_columns` document keeps one generation number
+for all keys issued in this question's namespace. A run issuing keys
+advances it once. An answer with a value for a variable is not kept, so
+it takes no generation of its own: one SQL's answers share the
+generation its kept layout took, or the next where that layout took
+none, and the ordered names tell their keys apart. An edit gives that
+generation up where the SQL had variables, so SQL that comes back names
+every answer anew. Ordinary names and keys outside that namespace cost
+one SHA-256 digest each for the life of the question and a second
+digest for a restorable table field. The bound is 4,096 names
+(up to 512 KiB of hex plus JSON punctuation). On overflow the
+question records the layout and the reservation of every ordinary
+name in a single write. SQL can still issue fresh keys. To use
+the builder then, save a new question. Comparing a layout takes work
+linear in the columns and the reserved digests, using a map for lookups.
+
+A saved layout that contains a reserved key is withheld as a whole,
+since removing one column could shift another column's position.
+A question built on one whose columns are unknown asks the person to
+run the SQL first. Clients never write columns. A structured question's stored columns are `describe()`'s,
+refreshed the same way when a sync changed its tables, with the names
+that runs of other questions read from it since. Runs never read them.
 
 Each embedded statement must read the same tables it reads on its own.
 A common table expression can hide a database table in a later part
@@ -1084,8 +1235,8 @@ in descriptions. The choice depends only on the SQL and identifiers.
 The combining engine sees only loaded inputs. No SQL text from a
 question runs where the combining engine's input names are in scope.
 
-A question built on SQL selects just the outputs it reads, including
-those used by filters, joins, groups and sorts. The compiler quotes each
+A question built on SQL reads the outputs used by the projection,
+filters, joins, groups and sorts. The compiler quotes each single
 reported name and normally qualifies it (`d0."orders" AS c0`). SQLite
 can take an unknown quoted word alone as text. ClickHouse can take a
 qualified reference as a column whose name contains the dot, so it reads
@@ -1112,20 +1263,26 @@ even unused duplicates can prevent the engine from reading the rows.
 - A used name must appear exactly once, with its spelling and with no
   other name the dialect reads as that one. Other outputs can move,
   appear, disappear or change kind. Where duplicate outputs would make
-  the subquery fail (MariaDB and MySQL), or the engine could create a
-  name that shadows a requested one (SQLite and DuckDB), the compiler
-  gives the common table expression a column list in the order just
-  described. Only the positions found by name get the requested aliases.
+  the subquery fail (MariaDB and MySQL), or the engine could give a
+  duplicate a requested name (SQLite and DuckDB), Novi refuses the
+  named read before the data statement and asks for distinct aliases.
+  An unrelated duplicate on an engine that accepts it costs no check
+  beyond the two descriptions.
 - For columns saved without `reportedName`, the description must match
   all the saved display labels in order. The statement reads a unique
   label by name even then. This check writes nothing back.
 - A used blank or repeated name requires all the names in the same order
-  and an engine that can read them by place. InfluxDB reports duplicates when describing SQL but
-  cannot read two values by the same key in one result row.
+  and an engine that can read them by place. In a mixed read the
+  compiler projects the single names explicitly, then the subquery's
+  whole output with `*`. Only the blanks and repeats are addressed in
+  that tail by position. InfluxDB reports duplicates when describing
+  SQL but cannot read two values by the same key in one result row.
 - For every used output the base type and database type must match.
   PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as
-  can SQLite's declared integer spellings. Other differences in a
-  reported database type require a fresh run, even some widenings.
+  can SQLite's declared integer spellings. A decimal that SQLite no
+  longer declares is left to the check of each value, below. Other
+  differences in a reported database type require a fresh run, even some
+  widenings.
   The SQLite driver steps a prepared zero-row read of `sqlite_schema`
   before each statement. This refreshes even a view that reads no table
   and can otherwise keep its cached definition. SQLite expressions
@@ -1133,7 +1290,43 @@ even unused duplicates can prevent the engine from reading the rows.
   declared numeric can hold text. For both, a scalar checks each value
   the outer query uses before the engine can coerce it. Missing values
   pass. Whole numbers can stand for floating-point numbers, and a
-  decimal column may store whole or floating-point numbers.
+  decimal column may store whole or floating-point numbers. A SQL
+  question's own statement goes to the driver marked as a person's
+  (`RunRequest.byHand`), and there the driver checks declared numeric
+  columns in every batch; one on tables and views alone is never
+  checked ([the rule](running.md#sqlite)). A whole number stored
+  as a real passes to a whole-number sum as an integer, keeping the sum
+  exact through 64 bits or refusing overflow. A real
+  outside the safe integer range cannot stand for a whole number,
+  even when it has no fractional part. Convert mixed values to text in
+  SQL to keep them as written.
+- For an undeclared expression, and for a SQLite column whose declared
+  type says nothing of its values (`UUID`, `STRING`, `POINT`), the
+  driver reports no fixed kind.
+  The collector infers it from all retained non-null values as they
+  arrive, excluding every cell of a row cut by a limit. A fraction
+  widens whole numbers to floating point when the numbers fit. Mixed
+  kinds, including a fraction alongside a wide integer, travel as text
+  of unknown kind. A direct file writes each value by its own kind.
+  A builder checks against the kind saved from the SQL question's
+  answer, even when it reads past that answer's limit. A sync still
+  lists a table's `UUID` column as the number SQLite's affinity makes of
+  it, so a question on the table alone shows its text as missing.
+- A builder that only selects a column of no one kind, groups by it,
+  sorts by it, or counts where it is present passes each value as it is,
+  text such as `0008` included, on screen and in files. The first use that
+  computes from it (a sum, a comparison, a bin), in that step or a later
+  one, refuses the answer in words. So does loading it for a question over
+  several data sources, whose columns hold one kind each. Convert the
+  values in SQL first.
+- A smaller look never narrows a kind known of the same output of the
+  same SQL. An answer with no value in the column keeps the kind there
+  was. An answer cut short adds the kinds of its values to those read
+  before, by the collector's rules: which rows come first decides
+  nothing. A column known to hold more than one kind says so (`mixed`),
+  which tells it from one that held no value. A whole answer or another
+  SQL text settles the kind anew. This holds for a run of the SQL
+  question and for a publication's review alike.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can
@@ -1189,32 +1382,64 @@ and planning costs vary. Cache hits incur none of these source calls.
 
 ### Parameters
 
-Parameters belong to dashboards (and native questions through their tags):
-a label, a type (text, number, boolean, date, date range), an operator, a
-default, and whether several values are allowed. A value must be what the
-type names: a `date` takes a day (`2026-01-15`), not an instant; a `date
-range` takes a range whose ends are days or instants; a parameter without
-`multiple` takes one value (a `between` takes its two ends). A value that
-does not fit is an error the person sees, never an empty result. A parameter is wired to
-each card by a *target*: a column in the input scope of one stage of a
-structured query (it becomes a filter in that stage, so a date filter on a
-question grouped by month goes where the date still exists), or a template
-tag of a native one.
+Parameters belong to dashboards (and native questions through their
+tags): a label, a type (text, number, boolean, date, date range), an
+operator, a default, and whether several values are allowed. A value
+must be what the type names: a `date` takes a day (`2026-01-15`), not an
+instant; a `date range` takes a range whose ends are days or instants; a
+parameter without `multiple` takes one value (a `between` takes its two
+ends). A value that does not fit is an error the person sees, never an
+empty result. A parameter is wired to each card by a *target*: a column
+in the input scope of one stage of a structured query (it becomes a
+filter in that stage, so a date filter on a question grouped by month
+goes where the date still exists), or a template tag of a native one. A
+SQL field filter must agree with the dashboard on the comparison as well
+as the type (a period's `between` and `equals` are one comparison), and
+any tag must take as many values as the filter may ask for
+(`tagMismatch`): a save refuses a new wire that does not. A value tag only
+takes the value. The editor marks a mismatch ("No longer matches") and
+keeps the wire, so changing the comparison back restores the selection.
+
+A change to a question can leave a wire that fitted when it was made
+unfit. The wire stays: nobody's dashboard becomes impossible to save, or
+loses a connection, by a change to a question it reads.
+
+| What | With a wire that no longer fits |
+| --- | --- |
+| A save that leaves the wire and what its filter asks as they were | Keeps it |
+| A save that changes either, or makes the wire on another card | Refused, naming the filter |
+| A run, its step or tag gone from the question | Refused, naming the filter, whether the filter has a value or not |
+| Any other run without a value for the filter | Runs: nothing is compared |
+| A run with a value the tag still takes: one, of a filter that may ask for several | Runs |
+| A run with any other value | Refused, naming the filter. It never runs the SQL's own comparison under the dashboard's name for it |
+| A public link made or replaced | Leaves the card out, and the review lists it |
+
+A published copy's wires and a scheduled report's run by the same rules as
+the page's.
+
+The widget, settings, review and server ask one rule which settings a
+comparison uses (`filterOptions`). A fixed list restricts what may be
+chosen whatever the comparison. Without one, number comparisons other
+than "Equal to" and "Not equal to" take typed bounds, and text patterns
+take typed values, several where allowed, without listing field values.
+Range boundaries in a repeated local hour include the UTC offset.
 
 Values are sent by parameter id:
 
 | In the values | Means |
 | --- | --- |
 | absent | The parameter's default; with none, no filter (a native tag falls back on its own default). |
-| `null`, empty text, or an empty list | Cleared: no filter, even when there is a default. |
+| `null`, blank text, or a list of nothing else | Cleared: no filter, even when there is a default, the parameter's or a native tag's own. |
 | a value | That value. A number whose digits a double would change stays exact. |
 
 A run is refused, never answered unfiltered, when a `required` parameter
 wired to the card has no value (the diagnostic `parameter-required` names
 it, so the app can ask for one), or when a wiring's target does not exist
-or does not fit the query: a step the question does not have, a column
-target on a native question, a tag target on a structured one, or a tag
-the native question does not declare.
+or does not fit the query, whether or not the parameter has a value: a
+step the question does not have, a column target on a native question, a
+tag target on a structured one, or a tag the native question does not
+declare. A column its step does not have refuses only a run with a value
+for it: without one nothing is compared with the column.
 
 ### The query library
 
@@ -1241,7 +1466,7 @@ every edit on generated queries broken in each of these ways.
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `keyMatch(field, key, types)` | The exact comparison for two stored columns, or nothing. The engine supplies its [comparison groups](extending.md#stored-column-comparisons). Without an engine only whole numbers with whole numbers, text with text, dates with dates and booleans with booleans qualify. |
-| `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one usable foreign key between them, in either direction. A pair chosen in the join editor must pass the same test. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
+| `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one usable foreign key between them, in either direction. Suggestions, the join editor and resolution check the pair at the same step, including after a join to another source. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
 | `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), and the pairs a condition is made of and back. Whether a row of the input can match several joined rows is the warning below, which `resolve` gives at the join. |
 | `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. Each problem is said in the formula's own terms (`formula-words.ts`): what is wrong, by what was written, and what to write instead ("“-” needs a number on each side, and "x" is text: write a number, such as 10, or a column of numbers."; "There is no function named sume: did you mean sum(…)?"). A summary without an aggregate is said once, of the whole formula, and nothing inside a function that does not exist is judged. The page shows the words as given. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
@@ -1249,6 +1474,17 @@ every edit on generated queries broken in each of these ways.
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
 | `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a target, it checks the actions `drills` offers for the clicked values with the current metadata. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
 | `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to every grouping the click names, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
+
+When an edit would add a table the person cannot build on, the editor
+refuses it before suggesting or checking keys. This includes a lookup
+through a field a saved question returns. A trial join that reaches a
+limit reports that limit. The picker omits choices it cannot add.
+
+Choosing other data can lead a question's lookups to other tables, since
+the same key may point elsewhere. What was chosen is judged first; then
+the parts that no longer fit are dropped and listed; then what is left is
+judged. So data is refused where a lookup that stays would read a table
+the person cannot build on, and one that goes refuses nothing.
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). One warning exists,
@@ -1263,11 +1499,17 @@ standard deviation, variance, and the `-if` and share forms) counts rows
 or reads a column that is not the join's own; minimum, maximum, and
 distinct counts are not. A summary whose aggregate the library cannot
 place (one a plugin adds) is not named, and the warning says other
-summaries may be changed too. A join matches at most one row when its
-condition equates the joined table's single-column primary key (or a
-saved question's one grouping) with something; joins through foreign
-keys always do. The answer is what SQL says; the page shows the warning
-where the library puts it, on the join, and adds none of its own.
+summaries may be changed too. A join is taken to match at most one row
+when its condition equates the joined table's single-column primary key
+(or a saved question's one grouping) with something. A lookup through a
+foreign key matches one row for each row of its target that holds the
+value: at most one where the target holds each value once, as a key's
+target is meant to. Novi does not check that it does, and gives no
+warning for a lookup. A target with two rows for one code repeats each
+row that has the code, or counts it twice in a summary (see [The
+compiler](#the-compiler)). The answer is what SQL says; the page shows
+the warning where the library puts it, on the join, and adds none of its
+own.
 
 Metadata reaches the library through a synchronous `MetadataProvider`:
 the server builds one from its database, the web app from the metadata
@@ -1295,14 +1537,51 @@ through these steps and omits it from the final result. Unit changes,
 bins and groupings that merge distinct stored keys lose the link.
 For example, SQLite can read distinct ISO timestamps in a DATE
 column as one calendar day.
+
+For text, a grouping or DISTINCT can put A and a into one group.
+Each grouping uses the question's own rules. A lookup with at most one
+target row per key preserves the groups and counts. Two matching target
+rows repeat a grouped row or, before a summary, count the input twice.
+Where the order is unknown or can fold
+different keys together, look up the label before grouping.
+
+| Where the grouping runs | Evidence that preserves the link |
+| --- | --- |
+| SQLite | A table column with its default binary order or an explicit BINARY collation |
+| DuckDB | A table column whose default or declared order is binary, C or POSIX |
+| PostgreSQL | A deterministic collation on that column in the catalog |
+| MySQL and MariaDB | The dialect reads the text by code point even under a folding collation |
+| Combining database | Its own input tables group text exactly. Loading cannot restore a key a source has already grouped together. |
+
+Sync records a column's evidence in the field's catalog details.
+SQLite and DuckDB retain declarations in the table definition.
+A view or an unrecognized definition there supplies no proof.
+SQLite checks the schema version when a match depends on this evidence,
+using the same version read that protects the statement's column names.
+Sync after changing a column's collation.
 A calculated output is marked so an explicit conversion can use the
 expression rules (`compatible`) even through another question.
 
 Missing values, including infinite PostgreSQL and DuckDB dates and
-timestamps and unreadable SQLite ISO dates and times, never match.
+timestamps, never match. Each end uses its own field settings. The
+compiler checks ISO text and epoch counts with the configured reader
+beside the equality on stored values. The reading must fit the result
+clock. A dialect can supply a more direct test with `keyPresent`.
+An indexed time filter keeps its bound on the stored column and checks
+the reading alongside it so a missing reading cannot pass the bound
+("Times that show blank" in [Time](#time)).
+For example, ClickHouse can display the same time at the end of its
+clock for two different counts. Each count still matches only itself.
+PostgreSQL checks the clock range,
+the magnitude of a number and the length of its digits, including trailing
+zeroes. SQLite checks the actual storage class, number and flag grammar
+and configured time reader. Epoch storage accepts numeric values only.
+For raw calendar days and dates and times from SQL questions, the
+SQLite comparison calls the result reader with the report zone for
+days and the source zone for local times.
 Where equality makes one presence test enough, PostgreSQL can
-filter the target before merging. DuckDB checks whether a time is
-finite on the reference so it can probe the target's index. SQLite
+filter the target before merging. DuckDB checks finiteness and the
+readable calendar on the reference so it can probe the target's index. SQLite
 uses each field's time storage when checking a key. For example, a
 DATETIME field set to epoch milliseconds reads 1704067200000 as the
 start of 2024 in UTC. The comparison uses the stored number. SQLite
@@ -1312,8 +1591,11 @@ overrides text collations with the deterministic database default.
 The catalog reflects the last sync. A dialect can check live types
 (`keyGuard`). DuckDB checks the bound types and PostgreSQL checks the
 numeric kinds on both sides, so a whole number changed to a double
-cannot match on those paths. Other changes can still give a wrong
-answer or a database error. [Sync after changing a type](running.md#type-changes-and-indexes-for-links)
+cannot match on those paths. PostgreSQL type and operator errors ask
+for a sync if a column changed. A statement's result describes its
+outputs. It need not include either column of a join condition, so it
+cannot reliably detect a type change there. Other changes can still
+give a wrong answer or a database error. [Sync after changing a type](running.md#type-changes-and-indexes-for-links)
 before resuming reads.
 
 `@novi/sql` turns a resolved query into SQL and parameters for a dialect.
@@ -1427,9 +1709,9 @@ it, with such tables for both directions.
   builder's calendar) are shown in the zone the answers are in (before
   one has come, the query's zone or the instance's). A range of instants,
   brushed on a chart or made by a drill, shows as its days there, an end
-  at midnight as the last day it includes; it is kept as it is until a
-  day is changed, and then becomes those whole days, which the server
-  reads in the report zone.
+  at midnight as the last day it includes. Changing one end writes that
+  end's day, which the server reads in the report zone; the other end
+  stays the instant or the day it was, in a row policy too.
 - Sync records how each temporal column is stored (instant, local date and
   time, date, ISO text, epoch seconds or milliseconds).
 - Drivers set their sessions to UTC and parse temporal and large numeric
@@ -1446,6 +1728,69 @@ engines are held to it by tests over instants around clock changes.
 | R2. A local time has one reading | A reading the clock shows twice (when clocks go back) is the first of the two instants. A reading it skips (when clocks go forward) is read with the offset before the change, which lands after the jump: 02:30 on the night New York springs forward is 03:30 EDT. This holds for a change of any size (Troll's two hours, Lord Howe's half hour, Apia's skipped day). Every path agrees: reading a column, comparing it with a constant on the stored column or on its value, and core's `parseTime`. A reading a calculation makes (a time moved by days, the start of a bucket) is read the same way before anything else reads it. Times sort, and their least and greatest are taken, by their instants: readings near a skipped hour are not in their instants' order (02:30 that night is after 03:15). |
 | R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it: the two 01:00 hours of the night New York's clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. A bucket is its first moment: the first instant the clock reads its first reading or later, which where a change skips that reading is the change (Chatham's clock goes from 02:45 to 03:45, so its 03:00 hour that night starts at the change and holds 03:45 to 03:59). It is that moment wherever it is used: shown, compared, moved, taken apart, joined on, and read in a later step. No engine names a zone's changes, so a statement finds the change from how far into one the zone's buckets can start (`skippedLabelDistances`: 15 minutes in Chatham, none in most zones), read once per zone over 1800 to 2128. A bucket need not be one stretch of instants: where a change sends readings back across one of its edges, its readings come again after another bucket's (Chatham's clock going back from 03:45 to 02:45 crosses 03:00, so the 02:00 hour comes, then part of 03:00, then 02:00 again). A filter on a bucket, and a click on one, select exactly the rows the bucket holds. Minutes are exact spans of sixty seconds. `startOf`, `shiftBucket`, `bucketEnd`, `bucketIsSpan`, relative periods, bucket filters, and drills all use this one definition. |
 | R4. A date and a time compare by day | A date and time compared with a date is compared with that day in the report zone: "created at is January 15" is the half-open range of instants of that day, "after January 15" starts at the next midnight. A date compared with an instant, a constant or one computed, is compared with the instant's day the same way: a day equals every instant in it. |
+
+**Times that show blank.** An engine can keep a time no result shows: a day
+past the last one the result's calendar has, an infinite date, a count of
+seconds no clock holds, text in a SQLite column of dates. It shows blank,
+so it is missing (R5) to everything that tells a missing value from one
+that is there: a filter, a list of values, a count, and a group. One test
+decides (`packages/sql/src/compile/presence.ts`, from the dialect's
+reading of the column), so three rows of which one shows blank count two,
+and the blank is in one group with the rows that hold nothing.
+
+| Where | How the test is made |
+| --- | --- |
+| A comparison with a constant | Beside the bounds, which stay on the stored column for its index. Not at all where both bounds lie in the years 1 to 9999 and the column's type holds only times (`TimeDialect.readableWithinCalendar`) |
+| `is-null`, `not-null`, `coalesce`, a missing value in a list, `count`, `count-distinct`, `approx-distinct` | The value is read as missing where the test fails |
+| A choice between values (`case`) | Each result is read as missing where its own test fails, so what is chosen needs none |
+| A group by the column | Grouped as stored, which an index or a sort key serves, then each group tested once and the blank ones merged; for each row where an aggregate beside it does not merge (an average, a distinct count) |
+| The first groups by the column, alone or beside others, sorted by the groupings in any order, with a limit | Grouped as stored, sorted and limited to one group more, which an index serves without reading on, then each group tested once. The rows are read again only where a blank time was reached too soon |
+| A group by a bucket of it | For each row |
+| The same column in a step a filter on it already narrows | Not again |
+
+Only PostgreSQL reads the first groups that way (`Dialect.keyAbsent`,
+`QueryCompiler.firstGroups`), whose B-tree gives a time in order. Missing
+values sort last, so a blank time only ever moves a group later: groups
+reached with no blank time among them are the first ones, each whole. So
+are all of them where the limit is not reached, those that are one once
+read merged, and as many as asked for that read in the one time that
+sorts first, where `-infinity` comes before them.
+
+Elsewhere what was reached is left and the rows are read again, in two
+parts: the first groups of those whose every such time reads, which an
+index lets stop again, and the groups of those where one is blank or
+missing, found by ranges of the column. The second part reads every row
+where no index leads with the column.
+
+| Read | What stops at the limit |
+| --- | --- |
+| A table, its joins, or a saved question of them | Both readings, as above |
+| A SQL question | The first reading, its text written `NOT MATERIALIZED`, since PostgreSQL else keeps the rows of what is read twice. Where a blank time was reached too soon, every row is read: the text may take other rows each time (`LIMIT` without `ORDER BY`), and an answer is of one reading |
+| A step or question a limit has narrowed | Nothing: its rows are grouped once |
+| A step that groups with no limit of its own, which later steps filter, or group again by its groupings | A reading of the whole question with its times grouped as stored, as below |
+| The same where a later step joins, or an aggregate has a part in the order or in a later grouping | Nothing: every row is read, since a blank group is whole only then |
+
+A question whose summary has no limit and whose last step has one is
+written twice in one statement (`QueryCompiler.eitherWay`): with its times
+grouped as stored in every step, and as elsewhere. In the first, each group
+of a blank time is marked, a later filter lets a marked row through, and a
+later grouping keeps the mark. Where no marked row is among the first ones,
+they are the answer, and the second reading does not run; else the second
+is the answer, which may read every row. Where no index serves the first
+reading, it reads every row too, so a blank time among the first rows costs
+two readings of the table.
+
+A later join on something grouped reads the column it came from, such as
+the UUID behind its text. That column goes through both groupings beside
+it, and a time's or a number's own only where the value reads (not where a
+time shows blank or a double is not finite), so it never splits the group of
+missing values.
+
+The test goes with the value: a later step, a question built on this one,
+a column of one's own, and a bucket keep it. A SQL question's column is
+tested as its driver reads it. A time computed from one (moved, or taken
+apart) and the least and greatest of a column are not tested, and a sort
+of rows keeps the stored order, so an index still gives its ends.
 
 `addUnits` and `time-add` move minutes and hours as exact spans of the
 instant: an hour after 01:30 on the night New York springs forward is 03:30.
@@ -1537,6 +1882,7 @@ written in, registered with the server as one entry
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | How many statements a source of the engine runs at once, all servers together, unless an administrator sets another number: `DEFAULT_STATEMENT_LIMIT` (16), or fewer for a warehouse with a fixed number of slots. |
 | `statementLimitPerServer` | Whether each server reads its own copy of a source's data (a synced source's copy on that server's disk), so the limit holds on each server instead of being divided among them; false where the servers read one database. |
+| `readingRevision` | The revision of how the engine's values are read, 1 where left out: part of what every saved result and combining input is known by, so none is served once its engine's values read as something else. Raised by whoever changes that. |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
 | `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. |
@@ -1931,9 +2277,12 @@ Server's). Requests over HTTP (a sign-in provider's, a synced source's
 service's) go through one module, `packages/connectors/src/outbound.ts`,
 which states each caller's rules in one table: what it reaches by
 default, what the operator adds, where plain `http` may go, and whether
-answers are decompressed and waits honoured. Each reaches this machine
-only by `localhost` or a loopback address as written, never by a name
-that resolves to one ([running.md](running.md#who-may-reach-what)).
+answers are decompressed and waits honoured. A client of another
+protocol (an email relay's, a directory's) is given a socket the same
+module opened to the address it checked (`outboundSocket`). Each reaches
+this machine only by `localhost` or a loopback address as written, never
+by a name that resolves to one
+([running.md](running.md#who-may-reach-what)).
 
 **Sample data.** A new installation starts with one data source, "Sample
 data": a SQLite database of a made-up online shop, written to the data
@@ -2038,8 +2387,10 @@ marks each visible link with `usable`.
 
 A field PATCH includes `expected`, the identity, stored type, editable
 values and edit marks the administrator saw. Under the source lock the
-server compares that snapshot with the current field. A difference
-returns a conflict with the current values. The draft keeps its snapshot
+server compares that snapshot with the current field. Object member
+order is immaterial, including in nested display settings. Array order,
+types and text must match. A difference returns a 409 with the current
+values in `details.current`. The draft keeps its snapshot
 through a background read. A successful save advances other edits in the
 same queue only when based on that same snapshot. Undo uses the field
 returned by the save.
@@ -2297,7 +2648,8 @@ asks its questions there.
   and reads at most 500 tables.
 - **Columns change as the service's do.** A column a table newly declares
   (a custom field) or declares with another type makes that table read in
-  full again; one it no longer declares is dropped. The metadata sync
+  full again; one it no longer declares is dropped. One whose letters alone
+  change case is renamed and keeps its rows. The metadata sync
   then marks the field inactive, as for a database. A table of items of
   several shapes (`openColumns`, DynamoDB's) finds its columns in its
   rows: a batch adds the ones it brings and widens a column to a type
@@ -2459,6 +2811,18 @@ reading. A replacement compares the live schema with the proposed
 columns, including additions. Removal compares it with no table. Appending
 rows keeps the schema.
 
+- A replacement that changes only the case of a column's letters renames
+  that column: the copy compares names without case. The preview names one
+  change (`qty → QTY`) and the store renames the column where it stands. Its
+  field stays the same (`uploadedFields`), so builder questions, filters,
+  row policies, saved settings and links go on under the name they use and
+  show the new letters. The field keeps the copy's spelling beside that name
+  (`storedAs`), and every statement Novi writes uses it (`storedName`), as do
+  the SQL editor's suggestions. People's own SQL sees the new letters, and an
+  output it takes its name from may no longer match an approved one. DuckDB
+  finds a column under any case of A to Z, but `coût` finds no `COÛT`
+  (`nameInCopySql`): the preview counts links whose SQL spells such a name
+  among those that mention a removed one.
 - Novi resolves the saved question graph against each in a private scope
   of the query pipeline. A use that resolves now and fails on the proposed
   schema is named. This includes collisions with added columns, joined
@@ -2490,15 +2854,33 @@ rows keeps the schema.
   answer, including an empty projection, questions that lose outputs,
   and filters that stop applying. Trace each approved output's expression
   through joins, stages and saved questions to the fields it reads.
-  A function declares which arguments can supply its result unchanged.
-  A minimum, maximum, branch or fallback can return an input value.
+  Treat each argument as a possible source of visible values, even
+  through arithmetic or text changes, unless the function rules it out.
+  Literal conditions and fallbacks can rule out a branch. Keep its
+  dependencies when checking whether the question still works.
   Counts, conditions, matches, sorting and filtering use inputs without
   exposing those fields as outputs. Keep those uses distinct even when
   a calculation is the source of a filter's choices.
   Trace a filter's choices through the same target as the visitor's list,
   even when the field does not appear in the answer. A fixed list reads
-  no field. Link managers see references, output names and losses per
-  address. Other senders see counts and the file's own column names.
+  no field. Separate missing inputs from lost outputs and the audience
+  of linked results from the audience of rows. Link managers see references
+  and losses per address, and every way a changed field reaches an output
+  of an address: under its own name or another, or by a calculation. The
+  server says of each mapping whether it is a calculation, which, and
+  whether a value of the field can be read from it. Two of one name are
+  told apart by their address and by what they calculate, so the page
+  leaves none out by its name. Two outputs calculate the same only where
+  their definitions do, through custom columns, earlier steps and saved
+  questions (`query/src/calculations.ts`). The rows a total is over are
+  part of it: the tables, joins, filters, groups and limits it comes from,
+  and the clock its question sets for days and weeks.
+  Two of one wording say more, only as far as it takes to differ: what a
+  name in them stands for ("Sum of Adjusted (units + 1)"), then the rows
+  ("Sum of units from Boxes where city is York"), then how each filter,
+  group and join is defined. A long one is cut so that the part where it
+  differs still shows, and what no words tell apart is numbered.
+  Other senders see counts and the file's own column names.
   Tell them once, with the audience, who can identify the links.
   Put losses before possible SQL readers. Page long lists of names
   separately from the summary. Confirmation covers every page.
@@ -2526,10 +2908,10 @@ rows keeps the schema.
   access intact. Field settings and keys are named when they lose the
   fields they refer to, and a key when the column at either end stays
   and holds another kind of value. A sender sees names only for uses
-  they may read and a count for the rest. The screen names six of each
-  kind and counts the others until "Show all" is chosen, so a table that
-  hundreds of questions use still shows its decision without scrolling;
-  what is confirmed is every use the server named.
+  they may read and a count for the rest. Each summary list shows up to
+  six names or a count. Reader lists always start with a count. "Show all"
+  includes the names available to the sender, twenty per page. Confirmation
+  covers every use the server named.
 - Publication changes no saved query or dashboard wiring. Their revision
   histories record edits to those documents and have no entry for a file
   replacement.
@@ -2544,11 +2926,15 @@ holds the collection tree lock against concurrent content edits, even
 for a replacement that only adds columns. A failed upload keeps its
 decision with the revisions of the content, sources, access rules, people
 and addresses it depended on. A status request checks current management
-access and compares those revisions and the UTC day. It resolves the
-impact again only on a change, then stores that reading for other servers.
+access and compares the decision version, those revisions and the UTC day.
+It resolves the impact again only on a change, then stores that reading
+for other servers.
 Appends require matching names and types in any order, including the number
 of decimal places. A mismatch prevents adding rows and leaves the schema
-alone. Renaming keeps the physical identity for saved questions. Reusing
+alone. A replacement with the same named columns and types keeps the
+table's order. The confirmed file retains that order separately from its
+input positions. Every rebuild reads each file into those columns by name.
+Renaming keeps the physical identity for saved questions. Reusing
 a removed table's display name gives a different table neither its grants
 nor its questions.
 
@@ -2602,7 +2988,8 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
 5. **Compile** with the source's dialect. The compiler asks for each
    table's policy where the table is read, and refuses a table that was
    not authorized.
-6. **Look up the cache**, under a key of the source, its settings
+6. **Look up the cache**, under a key of the result validation and
+   collection rules' version, the source, its settings
    version, and its metadata generation (raised, in the database, by any
    sync or metadata edit that changes its tables or fields, so a cached
    `SELECT *` is not served after its table changed), the statement and
@@ -2648,7 +3035,7 @@ reads the catalog and closes the connection when the request ends.
 | --- | --- | --- |
 | `POST /api/v1/questions/:id/run` | A saved question, with parameter values | A stream |
 | `POST /api/v1/dashboards/:id/run` | The listed cards of a dashboard (`cardIds`), with parameter values | A stream |
-| `POST /api/v1/queries/run` | An ad-hoc query | A stream |
+| `POST /api/v1/queries/run` | An ad-hoc query, or a draft of a saved question (`draftOf`) | A stream |
 | `POST /api/v1/queries/sql` | The SQL an ad-hoc query compiles to; needs `native` | JSON |
 | `POST /api/v1/questions/:id/download` | Every row of a saved question, with values for its tags | A file |
 | `POST /api/v1/dashboards/:id/cards/:cardId/download` | Every row of a dashboard card, with the dashboard's filters | A file |
@@ -2925,7 +3312,13 @@ apply.
 lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,
 so a change of access applies to the next run. A run sent with `fresh`
 (Refresh, auto-refresh) skips the lookup and replaces the entry for every
-server; it is authorized as any run.
+server; it is authorized as any run. A saved result, an input kept for a
+question over several data sources included, is known by its statement and
+by how its values were read: its engine's `readingRevision`
+([Drivers](#drivers)), and a version of what the server does with every
+engine's values alike. So servers of two releases on one database never
+read each other's answers as meaning something else, and an upgrade that
+changes a reading leaves the answers saved before it to expire unread.
 
 | | Embedded mode | PostgreSQL mode |
 | --- | --- | --- |
@@ -2967,8 +3360,9 @@ server; it is authorized as any run.
   with raw deflate at level 1 off it, sealed, and kept in chunks of 1 MB.
   Each server encodes or decodes at most one result at the byte limit
   (64 MB, as sent) at a time, since each holds about twice its size
-  beyond the result while it does. An entry this release cannot read, or
-  whose seal does not open, is a miss, and is removed.
+  beyond the result while it does. An entry this release cannot read,
+  whose seal does not open, or that holds a number that is not finite,
+  which no result may, is a miss, and is removed.
 
 **Limits.**
 
@@ -3104,6 +3498,8 @@ particular order, `someRows` ([Results](#results)).
 as running the same question, card, or query is. Most stream directly
 from the driver. When a final SQL column check is needed, batches wait
 encrypted in a private temporary file, unlinked before its first write.
+If unlinking fails, the download is refused before writing any values
+and the server tries to remove the empty file again after closing it.
 Each batch is bound to the download and its place in the file. Only
 after the check passes are the batches read back, one at a time. The
 download holds its place until the file closes, including on refusal,
@@ -3599,11 +3995,45 @@ each chosen to hold every value of the column exactly:
 | Binary | Its placeholder text, as a result shows it (`<12 bytes>`) | |
 | Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
 
-When matching columns across inputs, the builder first admits the
-kinds guaranteed by transfer (whole numbers, plain text, booleans and
-dates, each with its own kind). The rest is resolved and compiled again
-using the loaded types and the combining engine's comparison groups.
-A saved question on another source follows the same checks as a table.
+Across inputs the builder considers whole numbers, text, flags, days and
+times, each with its own kind. A source declares whether loading a type
+keeps equal and unequal keys apart, loses that distinction, or keeps it
+if every present value passes a named check. An estimate allows a
+checkable key. The plan traces each comparison back to the input columns
+it needs, including through saved questions. Other columns need no check.
+
+Each input runs its checks as it reads the rows. Where decoding could
+lose information the same statement supplies evidence before that loss.
+DuckDB's text is decoded from its bytes with a decoder that keeps a
+leading U+FEFF, wherever it is read: in a result, within a list or a
+struct, from the combining database, in the names of a catalog, in the
+preview of an uploaded file and the parts of a split table.
+SQLite checks text against the original bytes, flags for 0 or 1, days
+for a date alone or a fixed midnight suffix and integers for whole numbers. Counts of seconds and
+milliseconds must be whole. A DATE column set to read those counts
+supplies an instant, even when the counts include a time of day.
+Both inputs must use one [time format](extending.md#stored-column-comparisons)
+throughout so an equal reading identifies exactly one stored spelling.
+An input with no value in the column, readable or not, shows none, so
+only this comparison is left out for it: the join then keeps the other
+side's rows without a match.
+MariaDB checks the number behind a flag.
+ClickHouse marks valid UTF-8 before converting its answer to JSON so
+malformed bytes cannot pass as a real replacement character. The mark is
+Novi's and is not charged to the limit on an input's bytes: the dialect
+declares its size (`TransferCheck.marker`), the driver may read as much
+more as the rows asked for can be marked with (`transportBytes`), and the
+keeper takes each mark off and counts the text alone.
+
+A verdict belongs to one column of one input. The ordered checks are
+part of the statement cache key. A failed or absent required check
+leaves the column without an exact key type. A value lost during loading
+also ends the guarantee, even for a type that needs no check.
+
+The rest is resolved and compiled again using the loaded types and the
+combining engine's comparison groups. The same checks apply through
+saved inputs, later stages and another join back to the first source.
+No extra column is transferred for a key.
 
 A value the column's type cannot hold (a date that is no day: a 13th
 month, 30 February, an hour of 25, a 60th second; a time of day may be
@@ -4045,27 +4475,48 @@ same decision that opens a table's reading uses the drawing's
 `reading.allowed`. The pivot takes the answer's refusal for `limited`,
 `language` and `several-sources` in the same words. It can read on for
 `no-order` and `unsortable` because its own groups have an order, provided
-the chosen axes and measures can be read. Text and yes-or-no measures
-keep the pivot local, with an explanation beside the cut. Editing a
+the chosen axes and measures can be read. Editing a
 card, a card out of date, a public link and a mailed report all use the
 bounded answer. A window is unavailable through an agent's tools.
 
+A pivot made in the page has a column for each value across, one more
+for totals, times its measures, and Herceg's grid takes 1,024 of them
+(`PIVOT_LIMITS`). Rows that make more (`pivotTooWide`) are shown as a
+plain table of the answer's columns, with a first notice that says why
+and what to choose less of. That is so of a whole answer and of the first
+rows of one cut short, wherever they are drawn: a card, Expand, the
+question page, a public link, a mailed report. A pivot that reads on
+draws at most 64 headings, so it reads on all the same: `Drawn.drawing`
+is the table of the rows held, and `Drawn.readingDrawing` the pivot.
+
 The remote grid (`ReadingPivotModel`, `createRemotePivotGrid`)
 shows keys in database order, with missing last, instead of first
-appearance. Whole numbers and exact decimals on the axes use their
-digits as labels so neighbouring keys stay distinct. Named aggregates
-can give a number or a time. A cell holding several different values
-of a non-additive measure is blank where the local pivot says "Several
-values". Only a present cell without a value uses the measure’s missing
-text. The pivot says what differs once. The grid says how many
-keys across are shown when it leaves any out and, with total columns,
-that totals include them all.
+appearance: numbers and times by value, no before yes, and text by its
+bytes (below). Whole numbers and exact decimals on the axes use their
+digits as labels so neighbouring keys stay distinct. The pivot says both
+once.
+
+A cell of a measure that does not add up holds the one value of its
+records: a number, a time, a text, or yes or no, which are labels of the
+grid written as the same column is in the local pivot. It says "Several
+values" where they differ. A present cell without a value uses the
+measure’s missing text, and a combination no record has is empty. The
+grid says how many keys across are shown when it leaves any out and,
+with total columns, that totals include them all.
+
+The grid takes an aggregate's exact digits for every value of an answer
+or for none, where the database sends them a column at a time. So once
+one amount of a measure needs digits, every amount of it carries them.
+The totals repeat in every window: where a later page is the first to need
+digits, the reading ends once and the next has them from the start.
 
 The page keeps the pivot's sort with its axes and measures as it keeps
 a table's view. A heading sorts the groups in the database. A row label
 or a cell in a total column stands for the key down. A shared cell stands
 for both keys. A cell of one record stands for its measure with its
 groupings in a summary. An absent cell or totals row offers no drill.
+What a cell shows is read from its column (`column.pivot`: the key across
+and the measure), never from the column's id.
 The grid can copy a loaded cell. Novi offers no separate pivot export.
 Downloading still gives the question's rows in the question's order.
 
@@ -4205,7 +4656,10 @@ to 2.1 s after a place). So:
 - A time or a date in a place is held as the engine wrote it, to its own
   precision, not as shown (to the millisecond), a date before the year 1
   included: each dialect's files write it as text and read it back
-  (`TimeDialect.exactTime`). A number is bound as the engine holds it: an
+  (`TimeDialect.exactTime`). One that is there and shows blank (an
+  infinity, a year past the calendar) keeps the place the order gives it:
+  only where the engine holds none is it missing there (`PLACE_MISSING`),
+  or it would be read again after every place. A number is bound as the engine holds it: an
   exact decimal as its digits, and a decimal column the engine holds as
   doubles (SQLite's `DECIMAL`, `Dialect.doubleDecimals`) as the double the
   answer carried, so a value a window showed always binds as a place and
@@ -4351,22 +4805,64 @@ drawn as missing values. Its rows take no clicks, and a menu a click
 opened on them closes. A draft with unsaved changes keeps the revision
 it was started from through all of this.
 
-A live pivot holds its headings, counts and totals. Before drawing
-a page it checks that the groups end where counted, that no group
-lies beyond that end and, whenever the statement groups the whole
-answer, that group and record counts still match the opening. With
-all headings present the cell counts must add up to each group’s
-record count. With omitted headings the sum may be smaller. A
-contradiction ends the reading and asks for Refresh. An update that
-preserves these counts can still change a measure, exchange keys or
-move a group in the sort between windows. A continuation narrowed by
-the key down cannot see changes outside its range. Novi holds no
-transaction or grouped copy across live windows.
+A live pivot holds its headings, counts and totals, and checks every
+part of its reading against them (`remote-pivot.ts` in `packages/viz`).
+The counts are of records, never of a measure's values: a record without
+a value is still under its heading. A contradiction ends the reading and
+asks for Refresh.
 
-If records still fall under no heading on a fresh answer with every
-heading shown, the page draws the bounded pivot from that answer’s
-first rows and names the field it could not read exactly. The card and
-Expand share this decision for the same answer, axes and measures.
+| Part | What must hold |
+| --- | --- |
+| Totals row | Each heading has a record at least. The records under the headings are at most the answer's, less one for each heading left out, and exactly the answer's where none is. |
+| Every page | The groups end where counted and none lies beyond. In each group the records under the headings are at most its own, and exactly its own where every heading is shown. The page's records, and one for each group not on it, are at most the answer's. Under each heading the page has no more records than the totals counted there. |
+| A page whose statement groups the whole answer | Its counts of groups and records are the opening's. |
+
+The headings and the totals come from two statements, and a heading can
+come, go, or be replaced between them. How much of that is found depends
+on what the opening counts.
+
+| The pivot | At the opening | On a page |
+| --- | --- | --- |
+| A totals row, every heading shown | A heading that came, went, or was replaced | |
+| A totals row, headings left out | A shown heading that went or was replaced | Nothing of the headings left out |
+| No totals row, every heading shown | A change in how many headings there are. One replaced by another opens under the old name. | A record of a heading not shown, which ends the reading |
+| No totals row, headings left out | A change to 64 headings or fewer | Nothing: a heading that went stays, its column empty, and a record of a new one counts as one of a heading left out |
+
+A continuation narrowed by the key down carries no counts of the whole
+answer, and is held by the room the others leave.
+
+What the counts leave room for is not found: a measure changed under the
+same keys, a record added while the groups off the page may still have
+fewer than they had, one added as another goes, or a group moved in the
+sort between two windows. Novi holds no transaction or grouped copy
+across live windows.
+
+A key the database groups by and does not find again (a `real` of
+PostgreSQL's, sent as its shortest digits) has no records under its
+heading on any reading. So where the reading that retried a loss of
+records loses some in its turn, the page draws the bounded pivot from that
+answer’s first rows and says that the others could not be read this time.
+It names no cause, since data that changed twice looks the same. A
+reading that drew what its view asked for is healthy, and clears an
+earlier answer's loss: on a table that keeps changing each loss offers
+Refresh. The card and Expand share one session (`pivotSession`), which
+tells the page's kept view (`KeptView`) what became of each answer's
+reading, once for both.
+
+A pivot's statement holds each value under each heading, and can be
+larger than its engine takes, such as ClickHouse's 128 KiB
+(`maxStatementBytes` and `maxParams` of the dialect). The compiler
+refuses it before it is sent, for a reason of its own (`details.reading`
+is `too-large`), since asking again is refused again. On that reason
+alone (`ReadingTooLarge`) the page draws the bounded pivot from the
+answer's rows, and says their limit and what to choose less of. The
+refusal belongs to the answer it was given for: neither the card nor
+Expand asks again of that one, and the next, which can have fewer
+headings, is asked for once in its turn. A sort a person chose that was
+in the refused statement is not kept, so the next answer is read on
+without it. A pivot of more values than a view takes
+(`VIEW_PIVOT_MEASURES`) is bounded before it asks. Access refused and a
+reading that expired never bring back rows the page holds.
 
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's
@@ -4543,8 +5039,8 @@ gives the server's message and Retry, as for other failed queries.
 - `across` groups by the across key and takes the first keys in order.
   Missing is a key of its own on either axis and sorts last.
 - `totals` counts records and distinct keys on each axis, including missing. For a
-  totals row it computes the measures for each key across. The grand
-  total includes every key, even those past the bound.
+  totals row it counts the records and computes the measures for each key
+  across. The grand total includes every key, even those past the bound.
 - `pivot` counts the records of each group down and those under each
   heading, and aggregates the values matching each bound key. The row
   total includes every record in the group. Where the statement groups
@@ -4557,12 +5053,28 @@ The inputs are the values of the answer. Text groups by its exact bytes,
 times by epoch millisecond, exact decimals by value before projecting
 their digits. A sum adds the non-missing values. The named aggregate
 `only` projects the conditional input once, groups its minimum and
-maximum and compares them in their own type. It returns the common value
-where they agree and a separate flag where they differ. No totals are
+maximum and compares them in their own type: text by its bytes, so texts
+a collation finds equal are several, and yes and no as 1 and 0, since not
+every engine orders them. A step below the cells writes each column of
+yes and no so once, and every heading reads it by name. It returns the
+common value where they agree and a separate flag where they differ. No totals are
 asked when a measure does not add up. A cell sort puts values in the
 chosen order, then several values, then missing, then absent (zero
 records). The place holds the rank and value of each such sort and the
 key down that settles ties.
+
+Text on either axis, and text a cell is sorted by, is in the order of its
+bytes in UTF-8, which is that of its code points, on every engine
+(`Dialect.textBytes`, `Dialect.groupedText`). A column's collation can put
+two different texts at one place, or change with a server's libraries, and
+the headings, the digest that seals them, and the place each page
+continues from need one order that tells every two texts apart. It is
+neither the collation's order nor UTF-16's, so the source declares text in
+the database's order and the grid never sorts it.
+
+A statement past an engine's size or number of parameters is refused in
+words of the pivot, whichever part it reads: the compiler is told what the
+statement is for (`CompileOptions.reads`).
 
 The server seals the axes, measures, totals options, heading order,
 bound and exact ordered keys into the reading. If a limit cuts the list
@@ -4573,9 +5085,13 @@ a sort by the key down reads a block ahead. A cell or total sort waits
 for a block to come into view or receive focus. Refresh starts over
 with the headings and totals.
 
-The page keeps one byte per cell in up to 32 blocks. Two bits hold
-membership capped at two for clicks. Six flag disagreements, one per
-measure. The grid holds the values. If a place is too long the grid
+The grid holds the values. What it has no place for is whether a cell
+stands for one record, which a click opens. The model
+(`ReadingPivotModel`) keeps that beside each block of the grid's, a byte a
+cell, and lets it go when the grid lets the block go. The grid keeps at
+most 16 blocks, within 8 MiB, by how near they are to the rows in view,
+besides those in view, focused or drawn, so there are as many of these:
+32 KiB for a block of 512 rows by 64 headings. If a place is too long the grid
 shows the rows through that place and the footer gives the reason.
 A grid revision has a fixed length. If a later block reaches a stop,
 the source keeps that block while the grid takes the shorter length
@@ -4796,7 +5312,7 @@ says how.
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
 | `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
-| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation. |
+| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal). |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
@@ -4832,7 +5348,8 @@ says how.
   (a title, the settings of each series its values name) goes with that
   column and is read only for it (`ColumnControl.owns`,
   [How settings are stored](extending.md#how-settings-are-stored)). Any
-  other setting drawn otherwise than set is said.
+  other setting drawn otherwise than set is said, and so is a pivot whose
+  rows are shown as a table ([Large tables](#large-tables)).
 - **What changes the reading is said wherever the drawing is read**: beside
   it, in its accessible description (a chart's own, which ends with
   them), and in its pictures and exports (as text a reader sees under
@@ -4920,21 +5437,45 @@ says how.
   the left (`withAxes`). Measures split by a grouping share one axis.
 - **A measure's own axis** (`seriesSettings[measure].axis` set to `own`)
   stands outside the shared right axis. Each stands alone, in measure
-  order. `valueAxes` groups the marks and their labels. A goal is one
-  measure's (`goalFor`; the first where none is stored) and reads on
-  that measure's axis, whichever it is, written as that axis writes its
-  values. A stored measure the chart no longer draws stays stored and is
-  said (`unfit`), and the goal is the first measure's until the person
-  chooses. Where measures always share one axis (bars, areas, a chart
-  split by a grouping) there is no measure to choose and the goal is
-  that axis'. Each linear scale runs through zero on a chart with
-  several axes. Only the left can be logarithmic or have set ends
-  (`yMin`, `yMax`), and only its values count towards rows cut off.
+  order. `valueAxes` groups the marks and their labels. An axis is named
+  by its measure, and measures of one name are numbered in the chart's
+  order ("Sales", "Sales (2)", `measureNames`), as they are wherever a
+  goal's measure is chosen or named. Each linear scale runs through zero
+  on a chart with several axes. Only the left can be logarithmic or have
+  set ends (`yMin`, `yMax`), and only its values count towards rows cut
+  off.
   An axis holding one measure takes its title and format. With named axes
   it takes its color too. Small cards leave off titles. Each axis too
   wide to fit is named in the notices. The measure stays in the plot,
   tooltips, keyboard readings and exports. `test/axes.test.ts` checks
   the choices and reads the scales and marks from the drawing.
+- **A goal is one measure's** (`goalFor`; the first where none is
+  stored) and reads on that measure's axis, whichever it is. Where
+  measures always share one axis (bars, areas, a chart split by a
+  grouping) there is no measure to choose, and the goal is that axis'.
+  One set for a measure the chart does not draw stays stored: it is
+  drawn for the first, a notice names both (one the chart draws by the
+  name the chart gives it), and it is drawn for its own again once the
+  chart draws that. Every chart with a goal draws it with
+  `goalOf` (`charts/goal.ts`), which decides the rest and gives all that
+  is said of it with the line, so nothing speaks of one that is not drawn:
+  - *Whether it is drawn.* The axis must be able to show it: a
+    logarithmic one has no zero or below, the ends a person set hold
+    still, and a stack to 100% shows shares of its places. An end left
+    open grows to hold the goal. One the axis cannot show is not drawn or
+    described as drawn, and one notice says so with its value: "Goal
+    (1,500,000) is outside what the chart shows."
+  - *What is said of it*, once, in the drawing's `lines`: its name, whose
+    it is where the chart draws several measures, and its value in that
+    measure's format, a share on a stack to 100% ("Goal for Conversion:
+    15.0%"). The line's label says it all where there is room, and the
+    goal's name alone where there is not. Where values are written on the
+    marks it leaves out the value ("Goal for Conversion"), and there is no
+    label where only Novi's own line, which keeps off no other text, can
+    say the goal: on a stack to 100%, beside another format, or without
+    room for the measure. The chart's description, the keyboard's reading
+    of a place (`i`), a picture's description, and a report's text say it
+    whole, once.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts
@@ -5032,7 +5573,10 @@ says how.
   writes a value the same way on an axis, in a tooltip, in a legend, and in
   a table cell. A date or timestamp column with a value before year 1 in
   the report zone shows the era by default. A time grouping keeps its
-  unit's format, and an explicit field format takes precedence.
+  unit's format, and an explicit field format takes precedence. A column of
+  whole numbers is written with no places after the point by default; where
+  the result holds a fraction in it, as a decimal column is. A key's default
+  stays.
 - **Novi shortens only large numbers, and never so a number says
   something else** (`single.ts`). A tile writes a value of a thousand or
   more short where the card is narrow ("12.3M"); a smaller one in full, to
@@ -5050,7 +5594,8 @@ says how.
   or the whole ("0.03%", "99.996%"), then as a bound ("<0.001%",
   ">99.999%"); a hair past the goal reads 100%. A stack to 100% leaves
   its bars' shares, labels and tooltips alike, to Herceg, which writes
-  them by that rule. The suite's reading of a
+  them by that rule, and a goal on one is written by it too, one past
+  the whole always as past it (">100%"). The suite's reading of a
   written number allows a format's rounding, never to zero or across it
   (`says`), and reads a bound as the share it bounds (`shareBound`).
 - **A number is a number however it travels** (`exact.ts`). What a column
@@ -5140,7 +5685,7 @@ worse than no chart.
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
-| Rows sharing a pivot's cell, of a measure that does not add up | In a local pivot the cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
+| Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values". A local pivot also counts them ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
@@ -5312,6 +5857,25 @@ too, for scheduled reports, and titles a chart's items the same way.
   stored in Novi's own layout schema. A card is a question, text
   (Markdown), a heading, or a link. A card may override its question's
   title and visualization settings.
+- **The first save from an agent's draft.** Opening the editor, choosing
+  a name and collection, and leaving write nothing to the collection.
+  The start dialog checks the name, description and collection with
+  the create contract, so the person can correct each field in place. It
+  opens again from **Add**, **Name and collection**, until the first save,
+  and from a refusal of either. What it is given is one change of the
+  draft, the collection with the name, so Undo takes back all of it; the
+  previews, what the tab keeps and the save read the draft. While the
+  first save is on its way, no step leads to another collection.
+  Escape restores the name the editor showed when the field took focus.
+  Save sends the whole document and its draft id to `POST /api/v1/dashboards`.
+  The route checks the fields of a blank dashboard or a whole document
+  according to the keys sent. The server and the web app's test server
+  use `checkDashboardDocument` in core to check each save and preview
+  as a whole. The save locks and decides the draft before writing anything,
+  then makes revision one, its cards, tabs and own questions, and finishes
+  the draft in one transaction. A second create gets the
+  [saved-draft refusal](#drafts-and-publishing), even if it uses the same
+  card ids. No empty dashboard is left behind.
 - **The dashboard's own questions.** A question made on a dashboard
   belongs to it, travels in its document (`questions`), and is made,
   changed, and put in the trash only by the dashboard's save, in the save's
@@ -5333,6 +5897,17 @@ too, for scheduled reports, and titles a chart's items the same way.
   items, a collection's items, and the trash never list it; it is opened,
   run, and downloaded by id by whoever may see the dashboard, with their
   own data access. The document read lists those the person may see.
+  A question belongs to the draft from the moment the person confirms it:
+  one built for the dashboard, saved questions chosen in **Add**, and one
+  chosen in place of a card's (`features/dashboards/placing.ts`). Each is
+  read with its fields first, so Save waits until it is on its card or the
+  person takes it back; one that cannot be read is kept with **Retry** and
+  **Leave it out**. Discard and leaving let go of it. What is placed is
+  checked against the tabs, cards, and filters as they are after the last
+  wait. A question built for the dashboard is the draft's own: it goes to
+  the tab the person started from, waits in the tab's store until its card
+  is drawn, and the address only marks the way back (`~built`), so it is
+  never read as a saved question.
   Discarding the dashboard's draft discards its changes to them. A
   dashboard in the trash says of each card that it cannot be edited.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
@@ -5391,10 +5966,11 @@ too, for scheduled reports, and titles a chart's items the same way.
   seen. The run of a draft refuses the same way, by the same function,
   and so does an agent's draft and its publish.
 - **Wiring that stops fitting.** When a card's question changes so that a
-  wire no longer fits (a column, step, or tag it no longer has), the card
-  fails while that filter has a value, naming the filter; it never runs
-  unfiltered. Without a value the filter filters nothing, and the card
-  runs.
+  wire no longer fits, the card fails, naming the filter; it never runs
+  unfiltered. A step or tag the question no longer has fails it always, the
+  filter set, cleared, or never set, until the card is wired again or the
+  wire is removed. A column it no longer has fails it while the filter has
+  a value: without one the filter compares nothing, and the card runs.
 - **Required filters.** A filter marked required, with no value and no
   default, fails the cards wired to it with `details.parameterId`; the
   others run. A SQL question's required tag without a value or default
@@ -5436,23 +6012,47 @@ too, for scheduled reports, and titles a chart's items the same way.
   Every step of undo and redo is carried over the same way, so
   undo takes back only the person's own steps. Changes made while a save
   is on its way are carried onto what was saved and stay unsaved; "Saved"
-  is said when nothing is left to save. Building a new question from the
+  is said when nothing is left to save. A refused save is said at the
+  part it names: a filter's setting, the name, a card or a question of the
+  dashboard's own by its name with the way to it, or where a first save
+  puts it (`features/dashboards/refusals.ts` reads the answer's
+  `details`). What is on screen can always be saved again once it is
+  mended: an unfinished field is kept as it was typed and checked when it
+  is sent. Building a new question from the
   editor keeps the draft in the app's memory and in the browser's session
   storage (so a reload finds it), and the page is left only once it is
   kept; held in memory alone, the question page says so, and asks before
-  the tab unloads. "Add to dashboard" on the question page saves nothing: the
+  the tab unloads. What is kept is read under the contract a dashboard is
+  read under, not the one a save is held to, so a dashboard that a save
+  would refuse as it is stored can be taken along and mended. "Add to
+  dashboard" on the question page saves nothing: the
   question goes into the draft on a new card, as the dashboard's own, and
   "Edit question" on such a card brings it back the same way with "Apply
   to dashboard", its cards keeping the wires that still fit it. Coming back after someone else saved puts the draft on their
   save by the same merge, which says the same of what it replaced. What
   is kept belongs to the session, and is forgotten when it ends.
+
+  | Kept in the tab | Until |
+  | --- | --- |
+  | The draft, while a question is built for it | An hour after the question page was left |
+  | A question built for it | Its card is on the dashboard, or the person leaves it out, discards, or leaves |
+  | The draft as a save sent it | Its page has the answer: made, or refused for certain. An end that does not say which (a lost connection) keeps it |
+  | The draft of a save someone else got ahead of | The person chooses |
+  | The draft of a session that ended unasked | The person signs in again |
+
+  After a reload, a save can be tried again with what the browser kept,
+  and for as long as it kept it: with session storage full or refused, the
+  draft is in memory alone and a reload loses it.
 - **What is not saved yet.** While editing, every card runs as the draft
   holds it: the dashboard's run route takes the draft (its filters, and
   each card's question, or the draft's query of a question of the
   dashboard's own that it made or changed, with the card's wiring), so a
   filter added or rewired, or a card added or changed, filters before the
-  save. Such a run needs what the save needs (`edit` on the dashboard),
-  and its draft is held whole to the bounds the save holds a document to
+  save. Such a run needs what the save needs, `edit` on the dashboard
+  or, before its first save, a collection the person may write to.
+  The latter runs at `POST /api/v1/collections/:id/dashboard-run` and
+  has no stored cards, filters or wires to rely on. In either case the
+  draft is held whole to the bounds the save holds a document to
   before anything of it is judged: its size (`MAX_DASHBOARD_BYTES` for
   its cards and filters, each query of it held to a question's bound),
   its cards' ids, its filters, its wires to filters it has, and no
@@ -5473,8 +6073,66 @@ too, for scheduled reports, and titles a chart's items the same way.
   a stored card's wiring is compared with only for someone who may see
   its question, so no answer tells how a card someone may not see is
   wired. A card the draft holds as saved keeps its saved answer when
-  editing begins. The value routes read the saved document. A filter's
-  default is chosen from the values of the first column it is wired to.
+  editing begins.
+- **What a filter can ask.** One table says which comparisons each kind of
+  filter makes, how many values each takes, and which can list the wired
+  columns' values to choose from (`PARAMETER_COMPARISONS` in
+  `packages/core/src/parameter-input.ts`, below the query library because
+  a save's contract reads it). The query library answers from it for
+  everything above (`parameterValuesFor`, `filterOptions`): the settings
+  offer those comparisons, the control and a public page take that many
+  values, the words on the filter and in a subscription's message say the
+  comparison ("Not Yes", "At least 10"), and the condition asks for it. A
+  save refuses anything else at the setting to change, a run at the
+  filter. The table is of what a filter asks; a SQL question's field
+  filter makes the comparison its author gave it, so one wired to a filter
+  must make the same one ([Parameters](#parameters)).
+  A setting the comparison has no use for (choices read from the data,
+  several values) is set aside in the editor's draft (`changeFilter` in
+  `features/dashboards/editor.ts`): neither shown nor saved, and the
+  filter's again when its comparison is changed back.
+  A value is read one way too (`readParameterValue`), from a control, the
+  address, a default, or a run's request, for the builder's condition and
+  a SQL variable alike. A default that is not edited stays as it was
+  given.
+- **How a number is read** (`numberValue` in core, and `numberLiteral` in
+  the query library for the value a statement is given). A number may
+  travel as a double, and does where that changes nothing:
+
+  | Given as | Is |
+  | --- | --- |
+  | A JSON number | The double it already is. An id past 2^53 must be given as text |
+  | Text without an exponent (`1.50`, `9007199254740993`) | Its digits, up to 38. The statement is given a double where the double is written back the same (`0.1`), and otherwise the digits, bound exactly; whole numbers past 2^53 always as digits |
+  | A whole number with an exponent (`9.007199254740993e15`) | Its digits (`9007199254740993`), as above |
+  | Any other with an exponent (`1.5e-7`, `1e300`, 2⁻¹⁵⁰ in its 105 digits) | The double, where the text is how the double is written back or every digit of what it holds (at most 767); else its digits, up to 38 |
+  | Anything else, one a double only comes near included | Refused: by a save where it is a default, and by a run |
+
+  The address carries a number as a JSON number under the same rule, and
+  as text otherwise.
+- **Choosing filter values.** The filter bar, the default picker, and
+  subscription settings use the same choices. A fixed list offers only
+  its options, with their labels, without a request, and keeps the
+  filter's kind. Each end of a between filter is chosen separately. A
+  date range names a whole period, a yes or no choice is a boolean, and
+  numbers compare by the digits they are read as, so `1.00` and `1` are
+  the same choice; two options that are the same choice are refused on
+  save, as is one the filter cannot read. The list restricts what the
+  page offers and what a click or a brush on a chart sets: a value it
+  does not hold opens the click's other choices, with no filter among
+  them. It does not restrict the address or a signed-in request, which
+  take any value of the filter's kind: a list is a convenience, never a
+  rule on who may see what (that is a row policy). Only a [public
+  page](#public-links) is held to it by the server. A default outside
+  the list stays visible for the editor to clear or replace before
+  saving.
+  A free-form filter requests no list, and neither does one whose
+  comparison is typed: the values of the wired columns (`targets`) are
+  listed for text and numbers compared whole ("Is", "Not equal to").
+  That list comes from the dashboard's values route, with the other
+  filters' values. For a filter added or changed in the editor,
+  including changes to its wiring or a wired question's query, the
+  editor asks the first wired field it can identify, with the person's
+  own access.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
   four, one stream at a time, so a dashboard of many cards never starts
@@ -5521,6 +6179,10 @@ too, for scheduled reports, and titles a chart's items the same way.
     with a link to the permissions on collections. It asks again when the
     chosen groups change, and says nothing until the answer for the groups
     chosen now has come.
+  - A password a person types leaves its field as it is sent, on every page
+    that takes one (signing in, setup, an invitation, a reset, a change,
+    making a token, a provider's trial), and no cache of the app holds it.
+    Refused, it is typed again; the rest of the form stays.
   - A sign-in starts its session, and writes a rehash, only if the password
     it checked is still the person's and they are still active, read under
     a lock on their row; a password change is written only over the one it
@@ -5565,29 +6227,57 @@ too, for scheduled reports, and titles a chart's items the same way.
     Lowering the lifetime shortens sessions already open. So a person the
     provider removes, or gives less, keeps what Novi gave them at most
     that long: their next sign-in asks the provider again.
+  - A session begun through a provider that reads each request ends too at
+    the first request that does not name its person
+    ([below](#a-proxy-that-has-signed-people-in)).
 - **Providers** come in three shapes behind one registry
-  (`identity/providers.ts`): redirect (OpenID Connect; later SAML),
-  credentials (passwords; later LDAP), and per-request (later: API keys, a
-  trusted proxy header). A redirect kind declares its settings form, which
-  the admin screen draws as it draws a database engine's, and four
-  operations: `normalize` (check settings, keep secrets apart), `check`
-  (read what the provider publishes), `begin` (where to send the browser),
-  and `complete` (who came back). Everything else below is the same for
-  every kind; only `identity/oidc/` names OpenID Connect.
+  (`identity/providers.ts`), beside Novi's own passwords:
+
+  | Shape | Signs in by | Kinds | Shared code |
+  | --- | --- | --- | --- |
+  | `redirect` | Sending the browser to the provider and back | OpenID Connect; later SAML | `redirect.ts` |
+  | `credentials` | A name and a password typed on Novi's page, checked elsewhere | [LDAP](#signing-in-with-a-directory) | `credentials.ts` |
+  | `per-request` | Reading each request, which says by itself who it is from | [Proxy header](#a-proxy-that-has-signed-people-in) | `arrival.ts` |
+
+  Every kind declares its settings form, which the admin screen draws as
+  it draws a database engine's, `normalize` (check settings, keep secrets
+  apart), and `check` (ask the provider about itself); and then what its
+  shape needs: `begin` and `complete` (where to send the browser, and who
+  came back), `authenticate` (whose a name and a password are), or `read`
+  (who a request is from). What follows once a provider said who someone
+  is, [who gets in](#who-gets-in), the account, the session, and the words
+  of a refusal, is one piece of code for all (`through.ts`). No kind is
+  named outside its own folder (`identity/oidc/`, `identity/ldap/`,
+  `identity/proxy/`) and its one entry in `identity/builtin.ts`.
 
 ### Signing in through a provider
 
 An administrator adds a provider (`/admin/sign-in`): a name, the kind's
 settings (for OpenID Connect: the issuer, the client ID, the client
-secret, and the scopes, `openid email profile` by default), and the
-callback address to register there, `<site>/auth/<slug>/callback`, which
-is shown first. Secrets are sealed with the installation's key, never sent
-back, and kept when a change leaves them out. A provider starts turned
-off; turning it on and off is apart from saving its settings.
+secret, and the scopes, `openid email profile` by default), and, for one
+that sends people away, the callback address to register there,
+`<site>/auth/<slug>/callback`, which is shown first. Secrets are sealed
+with the installation's key, never sent back, and kept when a change
+leaves them out; a change to a setting that decides where a secret goes
+(the kind's `resetOn`: OpenID Connect's issuer, a directory's server and
+how it is reached) asks for the stored secret again, saving and checking
+alike, so no one can have it sent somewhere it was not entered for. A
+provider starts turned off; turning it on and off is apart from saving its
+settings, and refused with what to do where this server cannot use it
+(`cannotUse`).
 
-A sign-in is the authorization code flow with PKCE (`S256`), state, and
-nonce; the client is confidential (`client_secret_basic`, or
-`client_secret_post` when that is all the provider takes) or public.
+**A provider is a way in** while it is on and this server can use it.
+`identity/ways-in.ts` alone decides that, for every sign-in and for every
+count of who can sign in: the administrators a change would leave, the
+people requiring single sign-on would lock out, the last provider while it
+is required, and whether someone's tokens still act for them. One that is
+on where the operator has since taken away what it depends on signs no one
+in, so no one is counted as coming in by it.
+
+An OpenID Connect sign-in is the authorization code flow with PKCE
+(`S256`), state, and nonce; the client is confidential
+(`client_secret_basic`, or `client_secret_post` when that is all the
+provider takes) or public.
 
 1. **Start.** The sign-in page posts to
    `/api/v1/auth/providers/:id/start` with the path the person was going
@@ -5645,6 +6335,137 @@ depend on) do not change while anyone has an identity there: the same
 subject at another issuer is another person. Another issuer is another
 provider.
 
+### Signing in with a directory
+
+LDAP (`identity/ldap/`) signs people in on Novi's own page with the name
+and password they have in a directory, through `ldapts`. The sign-in page
+posts them to `/api/v1/auth/providers/:id/sign-in`. One connection serves
+one sign-in, in this order:
+
+1. **A password that is empty, or could be taken for empty, is refused**
+   before anything is counted or asked. A directory answers a bind with a
+   name and no password as success, for anyone (RFC 4513, 5.1.2). That is
+   a password of no characters; one of blanks is an ordinary password by
+   the document, but no one's, and one made only of characters that show
+   nothing may be prepared into an empty one (RFC 4013), so both are
+   refused too, as is one holding a NUL, where a directory might stop
+   reading. Novi's own account is held to the same, as it is saved and
+   before anything is connected to: finding people as no one is a choice
+   on the form, never what an empty password comes to.
+2. **The attempt is counted** ([Limits](#limits)).
+3. **Novi finds the person** as an account of its own, or as no one where
+   the administrator chose so: a search under the search base for the
+   entries whose sign-in attributes equal the name, of which there must be
+   one. The name is the value of an equality filter and is never written
+   into a filter's text, and no distinguished name is ever made of it, so
+   no character typed means anything there. A name that is not text a name
+   can be (a NUL, a line's end, half a character) is searched for as a
+   name nobody has.
+4. **Novi binds as that entry** with the password. The directory says
+   whether it is right; Novi keeps it for the request alone, in no log,
+   error, or row. The bind asks for the directory's password policy too,
+   where it has one that answers (draft-behera-ldap-password-policy, as
+   OpenLDAP and 389 Directory Server have): a password it says must be
+   changed, or has expired, signs no one in, though the directory took it,
+   and the person is told to change it there. Active Directory has no such
+   answer: it refuses such a bind as it does a wrong password. One result
+   alone says that a password is wrong (49, `invalidCredentials`), and not
+   where the directory marks the account as locked beside it: any other
+   refusal is of something else, and is [no guess](#limits).
+5. **Groups** are read as Novi's own account again: from an attribute of
+   the person's entry (`memberOf`), or by searching for the groups that
+   list the person, and, where asked for, the groups those are in, each
+   once. More than 1,000 refuses the sign-in, since leaving some out would
+   change what someone may see without a word.
+
+No such person, more than one, someone whose guesses are used up, someone
+the directory refuses whatever their password, and a wrong password have
+one answer. Each asks the directory the same, one
+search and one bind (to a random name nobody has, where there is no one to
+try the password on), and is answered after a whole number of seconds, so
+neither the words, nor what the directory is asked, nor, as nearly as can
+be arranged, the time says which it was. A directory that takes more than
+a second to refuse one of them and not another can still be told apart by
+someone who asks often enough; the limits bound how often. An
+administrator's trial says which it was.
+
+- **Who a person is** is an id the directory gives once and never to
+  another entry (`entryUUID`, `objectGUID`, and two others on offer), not
+  a user name, which may be changed or given to someone else later. It is
+  the kind's `identifies`; the directory's address is not, since a copy of
+  a directory, or one that moved, holds the same ids.
+- **The connection** goes through the outbound module
+  (`outboundSocket`), to the address the operator's host rules checked;
+  the library is handed that open socket and can open none. It is
+  encrypted before anything is sent on it, from the start or by StartTLS,
+  its certificate checked for the host as entered against the system's
+  authorities or the one the administrator gave. An unencrypted one is the
+  administrator's choice, whose line on the form says that it lets the
+  network read everyone's password. No referral is followed. All of a
+  sign-in has ten seconds, and the directory may send 4 MiB in it. One
+  that is down, slow, or broken fails for itself alone.
+- **Claims** are `dn`, `groups` (each a distinguished name), the
+  attributes Novi reads, and any attribute a rule or a mapping names. A
+  directory does not say whether an address is verified, so it counts as
+  verified only where the rules vouch for its domain.
+
+### A proxy that has signed people in
+
+**Proxy header** (`identity/proxy/`) signs in whoever a proxy in front of
+Novi names in a header the administrator chose. A header is text anyone
+can send, so it is believed on one condition: the connection itself came
+from an address the operator listed for this, in `NOVI_SIGN_IN_PROXIES`.
+From anywhere else, the request is read as naming no one.
+
+- **A list of its own.** `NOVI_TRUSTED_PROXIES` counts for nothing here.
+  It says whose `X-Forwarded-For` is believed, so it holds load balancers,
+  or the network they are in, and a load balancer passes on every header a
+  visitor sends. An administrator who adds this provider is often not who
+  wrote that list; whose word signs people in is for the operator to say,
+  by itself.
+- **A narrow one.** A network wider than a /24 (a /64 of IPv6) stops the
+  server at start: that is one network of machines at most, and any larger
+  one holds others than the proxies.
+- **Without it**, the provider cannot be turned on, and one already on
+  signs no one in and is no one's way in, wherever those are counted. An
+  operator who empties the list can so leave no administrator who can sign
+  in, which no rule in Novi can refuse: the recovery command is the way
+  back.
+
+Whether the proxy removes the same headers from what it is sent, Novi
+cannot see; the form says that it must, and there is no header by default,
+not even one proxies commonly send. A header is read by its exact name, in
+any letter case: one spelled with an underscore for a dash is another.
+[Running Novi](running.md#behind-a-proxy-that-signs-people-in) says what
+must be true of the network.
+
+- **One name.** The header must be sent once and hold one name or address,
+  in UTF-8, without blanks, commas, or characters that show nothing. Two
+  headers, or a list, is what a proxy that adds its own beside a visitor's
+  makes; they are read from the request as it arrived (Node's
+  `rawHeaders`), since Node drops or joins them. Anything else signs no
+  one in. An empty header names no one.
+- **The session is Novi's own.** It begins in one place, a `POST` to
+  `/api/v1/auth/providers/:id/continue`. A page first asks who is signed
+  in (`GET /api/v1/auth/status`); the answer marks the provider that names
+  the request's person (`arriving`) and makes nothing: no account, no
+  session, no entry in Activity. The app then sends the `POST` at once,
+  with nothing to press.
+- **Requests that change things**, that `POST` among them, keep their own
+  protections (the site's `Origin` and the custom header): the proxy adds
+  its header to requests a page elsewhere has the browser send, too, so
+  such a page signs no one in.
+- **Every request of the session** is held to the header still naming the
+  same person: one that names someone else, or no one, or did not come
+  through the proxy, ends the session and is answered as without one. So a
+  session's cookie taken from a browser opens nothing by itself.
+- **Signing out** lasts in that browser until the person goes on by a
+  button on the sign-in page: a cookie remembers it, since the next
+  request names them again. A page that goes on by itself says so
+  (`asked: false`), and is refused where that cookie is.
+- **Tokens** are asked for as ever: the header stands in for none, and
+  `/mcp` does not read it.
+
 ### Who gets in
 
 An identity is (provider, subject). Someone with an identity signs in to
@@ -5697,14 +6518,26 @@ that account.
 ### Trying a provider
 
 **Try it** on a saved provider, on or off, runs a sign-in that starts no
-session and changes nothing. The callback sends the administrator back to
+session and changes nothing: with the name and password typed on the
+provider's page, or on the administrator's own request
+(`/api/v1/sign-in-providers/:id/trial/here`, counted against the limits a
+sign-in is), or by going to the provider and back. That callback sends the administrator back to
 the provider's page with the provider's answer in the address's fragment
 (`#trial=`), which the page takes out of the address and posts to
 `/api/v1/sign-in-providers/:id/trial/complete`; the server completes it
 once, for the administrator who began it, and answers with who the
 provider said signed in, every claim, and what Novi would do with them.
-It is shown once and stored nowhere. From the claims shown, a value can be
-mapped to a group or a claim to an attribute, as a change to save.
+It is shown once and stored nowhere. Where a kind can say what was wrong
+in words of its own (`SignInError`'s `said`), the trial shows them, and
+the sign-in page never does. From the claims shown, a value can be mapped
+to a group or a claim to an attribute, as a change to save.
+
+A trial carries the revision the page shows, and is refused with a
+conflict, before anything is sent anywhere, once that is not the saved
+one: a password goes only where the administrator saw it would. When the
+page reads a newer revision, it drops what a trial found and one still on
+its way. **Check** of a saved provider's form is held to the same: its
+answer is shown beside the revision it was over, and beside no other.
 
 ### Requiring single sign-on
 
@@ -5713,13 +6546,13 @@ links, and reset links for everyone; the server's recovery command still
 makes a link that works ([Running Novi](running.md#locked-out)). Sessions
 already open, a password's included, go on until they end.
 
-- Only an administrator whose session began through a provider that is on
-  may turn it on, so they know it works; at least one provider must be on.
+- Only an administrator whose session began through a provider that is a
+  way in may turn it on, so they know it works.
 - Before it is turned on, the screen says who could not sign in: active
-  people without an identity at a provider that is on, whose address's
-  domain no such provider joins.
-- While it is on, the last provider that is on can be neither turned off
-  nor deleted.
+  people without an identity at a provider that is a way in, whose
+  address's domain no such provider joins.
+- While it is on, the last provider that is a way in can be neither turned
+  off nor deleted.
 
 ### Taking a way in away
 
@@ -5780,10 +6613,36 @@ block one subscriber is given.
 | Password sign-in, one account from one address | 10 failures | Before the password is hashed; a success gives its attempt back. |
 | Password sign-in, one account from anywhere | 100 failures | As above. Its tripping is audited (`user.sign-in-limited`, with the address) once per window. |
 | Password sign-in, one address | 50 failures | As above. |
+| A name and password a provider checks | As the three above | By the name as typed (letter case, blanks, and characters that show nothing make no other name) at that provider; the count for an address is the same one, so a provider adds no guesses. Not counted when the provider did not answer. |
+| Wrong passwords for one person at a provider that checks them | As many in a row as its settings say (4 by default), then none for 30 minutes after the last | Before each is sent on, by the provider's own id for the person, so the ways of typing one name share it, and settled as soon as the provider answers it, as below. Audited as above. |
 | Checking a person's own password, one account (changing it; making a token) | 10 wrong passwords | Before the check; a right one gives it back. |
 | Sign-ins through a provider begun, one address | 200 that did not end in a sign-in | At the start; given back when the callback signs someone in. |
 | Callbacks from a provider, one address | 50 that did not sign anyone in | Only once the binding cookie matched a live attempt: a page elsewhere can make its visitors' browsers send callbacks, and none of them is counted. |
 | Setup, one address | 20 | Before the link is checked. |
+
+A directory counts wrong passwords itself, and locks the account past its
+own limit, everywhere the account is used. Kept below that limit, the
+count for one person means that nobody can have Novi's sign-in page lock
+someone out of the directory, as long as the directory forgets wrong
+passwords within the 30 minutes too: at most, someone who keeps guessing
+keeps them out of Novi's page. While it is used up, the right password is
+answered as a wrong one is, and not sent on.
+
+Each guess at a provider that checks passwords is counted by itself
+(`identity/guesses.ts`), since what counts depends on how it was answered:
+
+| The guess | Counts |
+| --- | --- |
+| On its way, or never answered (the connection broke, the server died) | Yes: the directory may have counted it |
+| Answered as wrong | Yes, from when it was answered |
+| Answered as right | No, whatever fails after it (the groups cannot be read, the rules let no one in); nor do the wrong ones answered before it was sent, which the directory forgets with it. Those still on their way, and those answered since, go on counting. |
+| Answered without judging the password (the account is locked, a rule or a failure refuses it, the directory is busy, takes none on this connection, or names another server) | No, and the wrong ones answered before it still do. Someone unlocked in the directory signs in at once. |
+
+A directory that answers for a locked account exactly as for a wrong
+password (Active Directory does) leaves nothing to tell them apart by, so
+that counts as wrong. The limits by name and address count every refusal
+alike, judged or not: were a locked person's not counted there, asking on
+without ever being told to wait would say who is locked.
 
 Ten guesses from another address never keep an account's owner out. The
 account's own ceiling bounds guessing spread over many addresses: 100 in
@@ -6111,8 +6970,12 @@ compiled, up to one attachment budget in the job's memory.
 The server uses the visualization registry's static light drawing and
 notices. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
 fonts and system fonts disabled. The server reads the two fonts' Unicode
-character maps once. A label or visible glyph outside their coverage
-selects a text table so the reader's mail program can supply its fonts.
+character maps once. A glyph outside their coverage, visible or in a
+label of a column the chart shows, selects a text table so the reader's
+mail program can supply its fonts. The table is the chart told as one
+(`asTable` in `@novi/viz`): its title and description, the columns it is
+drawn from with groupings first, by the names it gives them, and a note
+that it is shown as a table.
 Grids and pivots use the same Herceg models as the app, including the
 model's group and measure titles and totals. A cell over 4 KiB becomes
 an omission notice before the worker sends the table back. Each of two sending slots has at most one drawing
@@ -6130,46 +6993,107 @@ label's writing direction from the destination, formats the content
 and supplies a way to stop receiving. Email uses
 one relay connection per sending and reconnects on a disconnect.
 Its counter charges the formatted alternatives and attachments as
-each part arrives. Collection stops on the first part that cannot fit.
+each part arrives. Collection stops on the first part that cannot fit,
+and the note in its place says whether more was left out after it.
 
 ### Scheduling and several servers
 
 `nextOccurrence` in core uses the report zone and the same clock rules
 as the rest of Novi for calendar schedules. Hourly matches actual minutes,
 including both copies of a repeated minute. Each server checks due times every 30 seconds.
-A zone edit locks schedules in pages, settles due times on the old
-calendar through the instant of the edit and sets each next time from
-that instant in the new zone in the same transaction. A shared advisory
-lock on creation keeps an insert from missing a zone edit. A sweep that
-finds pending calendar changes uses the setting's stored timestamp and
-the same locked update. A short transaction locks
-a due row with `SKIP LOCKED`, advances its cursor and enqueues a job
-deduplicated by subscription. A sending already in progress skips the
-next occurrence. The [running guide](running.md#email-and-subscriptions)
-describes missed times and limits.
+
+A subscription keeps how far it has been settled (`settled_at`): every time
+promised up to there was sent or recorded, and none up to there is sent
+again, whichever calendar gives it. It only moves forward. The next time is
+the first after it by the row's schedule and zone. A sweep, the end of a
+sending, an edit, a pause and a zone edit are all that move them. Each locks
+the subscription's row and reads the clock after that, so for one schedule
+they follow each other in the order of the lock:
+
+| What happens | Settled, and the next time |
+| --- | --- |
+| A sweep finds it due (`SKIP LOCKED`) | Moves on. A job is queued, deduplicated by subscription. |
+| A sending ends after it came due | Moves on. The time is recorded as skipped. |
+| An edit keeps the schedule | Stays, due or not. A due report goes as last saved. |
+| An edit changes the schedule, or the report zone changes | What is due is settled first, then the new calendar starts at the instant read under the lock. |
+| A pause or a stop | A time already due is recorded as skipped. Later ones pass unrecorded, and resuming starts from now. |
+| The item is in the trash or gone, or its owner is inactive | Moves on. The first time passed over is recorded, once for each such pause. |
+
+A new calendar starts from the clock or from what is already settled,
+whichever is later, so servers whose clocks differ do not send a time
+twice, however often the zone or the schedule changes. No lock is shared
+by all schedules for this: nothing is decided across them, and one would
+hold every sweep and every sending's end on every server for as long as a
+zone edit takes.
+
+A save carries what its preview said it leads to: the next time, and
+whether a report that is due goes at once. Under the row's lock the server
+decides both again, at the instant it then acts on. Where either differs it
+changes nothing and answers with what is so now, for the person to confirm.
+
+A zone edit locks schedules in the order of their ids, 500 at a time, in
+the transaction that saves the setting, and keeps them locked until it
+commits. A shared advisory lock on creation keeps an insert from missing
+a zone edit. A sweep that finds a zone saved without its schedules uses
+the setting's stored timestamp and the same locked update. A sending
+frees its deduplication key in the transaction that records its end, so
+the next one can be queued before the job itself is marked done. The
+[running guide](running.md#email-and-subscriptions) describes missed
+times, limits and what a zone edit costs.
 
 The worker checks the job attempt and unexpired lease on the database
 clock under a shared lock before recording a handoff and again before
 recording its completion. It checks the subscription revision and current
-audience before sending. Each attempt takes its minute allowance before
-reading and returns it if the reading ends without a handoff. The
-opening and run scopes record the questions and data sources
-they actually reach, including joins and dependencies. The handoff checks
-the active subject and address, collection access, item and question
-revisions, grants and policies, and source connection, metadata and grant
-versions together at repeatable read. A change discards the message and
-allows one fresh reading. A retry or takeover reads for itself. No database
-lock spans the relay exchange.
-The delivery is unique by job and user. A successor skips a finished
-delivery and retries an unfinished one with its original id. Writing the
-retry's token digest before that handoff prevents a third attempt even
-when the successor itself stops. Either stop link works if the key
-changes between the two attempts.
+audience before sending. The opening and run scopes record the questions
+and data sources they actually reach, including joins and dependencies.
+The handoff checks the active subject and address, collection access,
+item and question revisions, grants and policies, and source connection,
+metadata and grant versions together at repeatable read. A retry or
+takeover reads for itself. No database lock spans the relay exchange.
+
+A sending asked for by hand counts against the person who asks, ten in
+an hour, in the transaction that queues it, so one refused for any other
+reason is not counted.
+
+Each preparation of a copy takes its place in the minute before reading.
+Whatever ends it before its handoff is committed gives the place back. A
+preparation can end without settling its reader in two ways: what was
+read is no longer what holds, or the database gave up the handoff for
+other work four times over (`db/transactions.ts`). Either way the message
+is discarded, the rest of the audience goes first, and the reader's report
+is prepared afresh, three times at most. After that the reader is
+counted as `changed` or `busy`. Neither is a denial, a fault of the item
+or a failed delivery, and neither moves the count that pauses a
+subscription. A connection to the application database that is lost ends
+the attempt, and the queue runs the sending again, up to its three
+attempts and within the sending's 15 minutes. It goes on from its receipts.
+
+A reading ends as read, denied or failed. A failed one carries every
+fault met on the way: a definition that no longer fits, a statement that
+could not run, a drawing that could not be made. The reader is counted
+once, and each kind of fault once for each reader.
+
+The delivery is unique by job and user. A copy is handed over a second
+time, with its original id, only on what its sender wrote in the receipt:
+that the relay had it and never answered, or that the server stopped before
+the relay took it. An open receipt that says nothing may be of a copy the
+relay accepted, so a server that takes the sending over leaves it, and it
+counts as not confirmed. The second handoff empties the receipt again and
+writes its own token digest, which prevents a third. Either stop link works
+if the key changes between the two.
+
+What a sender saw is written before anything else is done, tried again by
+itself until it is, so no other reader's work can end the attempt in
+between. The write needs no claim on the job, and goes on for 20 seconds
+after the run is stopped. A finished receipt never changes, and a retry
+whose receipt was finished meanwhile hands nothing over.
 
 A sending has its own row for the original requester, item, due time and first
 start. At completion the worker consumes that row and records Activity
 in one transaction, settling any crossed due time under the schedule
 lock. The sweep also settles abandoned sendings after the final attempt.
+Only their receipts say how far they came, and trying again is advised only
+when no copy went or may have gone.
 Receipts survive schedule deletion, which invalidates their stop links.
 
 Novi derives the unsubscribe secret from the delivery id and the
@@ -6326,16 +7250,25 @@ may hold rows and the person may write SQL) under `data`.
   the agent's name when saved; one written in SQL, which needs a token
   with `data:sql` and a person who may write SQL there, opens in the SQL
   editor; a saved SQL question is not replaced by a draft yet), a
-  dashboard's in its editor (a new
-  dashboard is made first, named as the draft says). The person saves it
-  as they save anything, and the save names the draft (`draftId` of the
-  question's create or change, or of the dashboard's save), so it
-  finishes the draft in its own transaction. A draft of a dashboard that
+  dashboard's in its editor. Opening a draft writes nothing to the
+  collection. The editor for a new dashboard stays at the draft's
+  address until its [first save](#dashboards). The person's save names
+  the draft (`draftId` on create or update) and finishes it in its
+  own transaction. A draft of a dashboard that
   changed since it was made does not open over the change.
 - A draft is done once a save finishes it, whoever saved it: its token's
   `publish_draft`, or its person's save from its link
   (`agents/drafts.ts`, `finishDraft`). It is saved once. A done draft is
   listed no more, opens no more, and counts toward no bound.
+  - A page save and a `publish_draft` that reach the decision to write
+    lock the draft in the save's transaction, before locking or writing
+    content, so of two at once the second waits for the first. Some end
+    before that: a request its contract refuses, a document the shared
+    check refuses, and a publish of a draft already done, which is
+    answered from what was saved. A refusal found while preparing a save
+    that names a draft Novi knows, such as a stale revision or an id
+    already in use, is returned only after the same draft decision. A
+    failed transaction leaves the draft open.
   - Publishing a done draft again answers with what was saved where the
     token may see that now (its collection limits included), and
     otherwise says only who saved it, the token or its person
@@ -6344,9 +7277,16 @@ may hold rows and the person may write SQL) under `data`.
     as another thing (the token published it while the page held it) is
     refused with `conflict`, in words that say it was saved already:
     `details.draftSaved`, and `details.savedAs` naming what it was saved
-    as where the person may see it. It saves nothing; the dashboard page
-    shows it with a link to that dashboard. Their save of the same thing
-    again (a retry) is taken.
+    as where the person may see it. It saves nothing. When the person
+    can open the saved dashboard, **Open saved dashboard** stays on the
+    page and opens it in a new tab so the person can copy changes from
+    the editor. **Open it** in the brief notice opens the saved dashboard
+    in the same tab, asking before leaving unsaved changes. Save is
+    disabled and there is no revision to merge with. Saving the same
+    item again still checks its revision. If a successful update's answer was lost,
+    the identical retry with the old revision meets the ordinary conflict.
+    With the current revision it is taken as another edit. A second
+    create asks for a different item and gets the saved-draft refusal.
   - A save naming any other draft (someone else's, one expired, one of
     the other kind, or none that was) is saved alike and finishes
     nothing, so a save tells nothing of others' drafts.
@@ -6368,9 +7308,11 @@ may hold rows and the person may write SQL) under `data`.
   it, and a wait that ran out or a lost connection is `unavailable`.
 - Publishing is idempotent: the draft is finished inside the
   transaction of the save it makes, so a publish called twice, or twice
-  at once, saves once and answers the same. At once with the person's
-  save from the page, the save that finishes the draft first stands and
-  the other saves nothing. A new dashboard is made with
+  at once, saves once and answers with the same item. If the page
+  finishes the draft first, the waiting publish answers as a repeat
+  publish, saying the person saved it. If a publish wins, the page gets
+  the saved-draft refusal for a different item or the ordinary revision
+  check for the same item. A new dashboard is made with
   its whole document in that one transaction, so a publish refused or
   failed at any point leaves no dashboard, and publishing again makes
   one.
@@ -6539,9 +7481,9 @@ logged by its kind alone.
 | Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
-| Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page sends them through their provider and back. |
+| Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page has them sign in through their provider again (there and back, or in the dialog). |
 | Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
-| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
+| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is a way in; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security
 
@@ -6556,8 +7498,15 @@ logged by its kind alone.
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
 | Taking over an account through SSO | Identities keyed by provider and subject, and the provider's issuer and client fixed while it has any; no joining by address unless an administrator turns it on for named domains, and only by a verified address compared without Unicode case folding; an unverified address matched to no account; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser by a `__Host-` cookie, marked used before the provider is contacted; ID tokens checked for signature against published key pairs, issuer, audience, expiry, and nonce. |
 | Staying in after being put out | Sessions begun through a provider end when it is turned off or deleted, when the person is disconnected from it, and at its own lifetime; deactivating someone ends their sessions and links. |
-| Locking an installation out | Turning off, deleting, unmapping, and disconnecting refused when no administrator who can sign in would be left; the recovery command makes one when none can. |
-| Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects followed; `https` only, but loopback where the operator allows plain `http`. |
+| Locking an installation out | Turning off, deleting, unmapping, and disconnecting refused when no administrator who can sign in would be left. An operator's settings are not Novi's to refuse. The recovery command makes one when none can. |
+| Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects or referrals followed; `https` only, but loopback where the operator allows plain `http`. |
+| Typed text that means something to a directory | A name is only ever the value of an equality filter; no filter's text and no distinguished name is made of it. |
+| A directory that takes an empty password | An empty password, and one a directory could take for empty, refused before anything is asked; an entry without a name signs no one in. |
+| Learning who has an account in a directory | One answer for nobody, two people, and a wrong password, from the same questions asked, at whole seconds. |
+| Guessing at a directory, or locking people out of it, through Novi | The limits passwords have, and a few wrong passwords in a row for one person, by the directory's own id for them ([Limits](#limits)). |
+| Passwords on their way to a directory | TLS from the start or StartTLS, checked before anything is sent; unencrypted only by an administrator's choice. |
+| Sending a stored provider secret somewhere else | A changed issuer, or a changed directory server, port, security, or certificate, asks for the secret again before it is used. |
+| Someone writing a trusted proxy's header themselves | Believed from the addresses in `NOVI_SIGN_IN_PROXIES` alone, a short list apart from the load balancers', sent once, holding one name; read again at every request of the session; never in place of a token. |
 | Provider text in pages and logs | What a provider or a callback sends is never shown, logged, or stored; failures are said in Novi's own words. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
@@ -6840,9 +7789,42 @@ Every response carries one (`apps/server/src/http/security.ts`).
   a time as the list scrolls or is searched, and every membership through
   one module (`features/admin/people/memberships.ts`), which tells an
   administrator's from a sign-in provider's.
-- Saves hold to one module (`app/saving.tsx`): one at a time for each
-  thing they change, each with its own answer; their requests end when
-  the screen goes away; and when someone else saved first, the person
+- Saves go through the hooks of one module (`app/saving.tsx`), or, for
+  the data model's, a store of their own (below). They run one at a time
+  for each thing they change, each with its own answer.
+  - What a save acts on, ids and fields alike, is held from when the person
+    acted. A save paused offline (`useSaveMutation`, over TanStack Query)
+    sends that when the connection is back, whatever the screen holds by
+    then.
+  - A save belongs to the thing it changes, which its caller names
+    (`target`), and ends when that leaves the screen, whether the screen
+    goes or shows another thing in its place. Not sent by then, it never
+    is, on reconnecting or when its turn comes. Sent, it may still finish:
+    its answer changes nothing where the person went but has what the app
+    holds read again. The pages of one data source, person, group, and
+    sign-in provider start anew for another (`remountDeps` in
+    `app/router.tsx`).
+  - Whoever left a page while its save was on its way is told on the page
+    they went to how it ended (`useSayEnded`): made, with a way to it, or
+    why not, and, where the server refused nothing, that it may have been
+    made all the same. A form with a page of its own (a data source, a
+    sign-in provider, a person, the settings, the agents' settings,
+    permissions) saves through `useFormSave`, which does this for each and
+    never stops a save that was sent; a dashboard's and a question's saves
+    do it from `useSaveMutation`'s `onLeft`. The data model's saves, one
+    property at a time, are stopped with its screen and say nothing.
+  - Leaving a page with changes asks first, in one dialog
+    (`LeaveDialog`): what will be lost, or, with a save on its way, that it
+    may still finish. A form that makes a thing (a data source, a sign-in
+    provider) goes to its page once it is made, unless something was
+    changed meanwhile: that stays in the form, to be saved to it.
+  - A page can stay on screen, and take edits, while the next one loads. A
+    person who chose to leave during a save is not brought back by its
+    answer; what is changed on a new dashboard's page after its first save
+    was sent is kept until the dashboard's own page shows it.
+  - A toast's action that needs the screen it was offered on, such as Undo
+    of a change to the data model, goes when that screen does (`until`).
+  When someone else saved first, the person
   chooses whose changes stay: in a dialog over the page, or, for what is
   saved from a dialog, in that dialog's place (`SavingDialog`), so one
   frame holds the choice and nothing of the form beneath it. A form or a set of grants being changed
@@ -6859,8 +7841,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   its way the dialog holds (the design system's `Dialog` takes `held`:
   its close button is unavailable, Cancel, Escape, and a click outside do
   nothing, and it is marked busy), and the page beneath takes no edits;
-  leaving the page first disowns its answer, and a line says what was
-  made. A test and the save after it act on what
+  leaving the page first disowns its answer, and a line says how it
+  ended: what was made, or why it was not. So does any dialog closed while
+  what it sent is on its way (`useSubmit`), without opening again. A test and the save after it act on what
   the form held when the button was pressed; a change before the save is
   sent ends that try.
 - The data model saves a property at a time through one store per data
@@ -6868,13 +7851,18 @@ Every response carries one (`apps/server/src/http/security.ts`).
   the table shown: a table's or field's changes go one at a time in
   order, each answer sets only the properties its change set, and a
   change that failed keeps its value and Retry until it is saved or given
-  up; leaving the source's data model with one asks first.
+  up; leaving the source's data model with one asks first, and ends the
+  undo offered for what was saved.
 - The dashboard editor's grid (`react-grid-layout`, behind
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written
-  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`~tab`,
-  `~refresh`, `~add`, `~expand`) begin with `~`, which a slug
+  `last-30-day` or `2026-01-01~2026-01-31`. A filter is absent until
+  someone sets it, and again after Reset: one cleared stays in the address
+  as cleared, since a card's SQL may have a default of its own, which
+  stands for an absent filter. The filter bar keeps the two apart for every
+  page it is on. The page's own keys (`~tab`,
+  `~refresh`, `~add`, `~built`, `~expand`) begin with `~`, which a slug
   (`[a-z0-9_-]`) never holds, so they never meet a filter whatever it is
   called; an older address's `tab` and `refresh` are read where no filter
   has that slug, and no new filter is given one. An expanded card that
@@ -6923,6 +7911,18 @@ Every response carries one (`apps/server/src/http/security.ts`).
   Pages give it a run, the stored type, and sparse settings; everything
   else comes from the registry the app provides at its root. Herceg and
   each visualization's code load when a result is first drawn.
+  Whatever fails (the run, choosing what draws it, loading the code,
+  making the drawing, painting it) is shown by one component, `Failure`:
+  what a definition throws as it is asked whether it fits, and what a
+  drawing throws or reports, is held by the boundary around each
+  (`DrawBoundary`), so the cards beside it stand. It says
+  what an error holds only under a root that says whoever is looking is
+  signed in (`SignedInProvider`, beside the registry): the app's does, and
+  a published page's, or one that says nothing, reads what failed and what
+  to do. The same holds where a visualization does not fit or was saved
+  with a column that is gone: why is a definition's words, or a column's
+  name, and is said to whoever is signed in. Nor is an error written to a visitor's console, where React puts
+  what a boundary caught (`publicRoot`).
 - Results are kept out of React state: Herceg tables are cached by run id,
   a dashboard's cards each read their own run from the page's runner, and
   cards are memoized so layout changes do not redraw charts. While a card
@@ -6955,7 +7955,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   that prepares the server where one is needed, and a program one needs
   running beside it (the sign-in walkthrough's provider, an InfluxDB),
   started first, whose printed variables the preparation and the steps
-  read, and stopped when it ends. `pnpm walkthroughs` builds the app, starts the
+  read, and stopped when it ends; one that needs the server started another
+  way starts its own (`startServer`). `pnpm walkthroughs` builds the app, starts the
   server on an empty data directory, and runs them all with `--strict` on
   that one new installation, in the order that lets each build on the
   last.
@@ -7008,7 +8009,9 @@ those.
   default) while its name stays in the text. Their controls are the
   dashboard filter bar's, above the answer. A value is sent exactly: a
   tag left alone takes its default on the server, and one cleared is sent
-  as cleared. A run refused for a tag's value opens its control.
+  as cleared. A run refused for a tag's value opens its control, once
+  nothing lies over the page: it takes focus, so it never opens over a
+  dialog or the search while something is typed there.
 - **The draft** takes the text when typing rests (300 ms; the first
   change after a rest at once, so the page shows it has changes before
   anything is clicked), when it runs, and when focus leaves the editor;
@@ -7061,7 +8064,8 @@ startup.
   one stops the server with a message naming it. Settings an admin may
   change at run time are in the application database. `NOVI_SITE_URL` is
   the one source of the public origin: for cookies, redirects, and the
-  cross-site check.
+  cross-site check. [Environment variables](guide/reference/settings.md)
+  lists every one, from the code.
 
 | Variable | Default | Holds |
 | --- | --- | --- |
@@ -7072,6 +8076,7 @@ startup.
 | `NOVI_SECRET_KEY` | | 32 bytes in base64 (`openssl rand -base64 32`); several, comma-separated, newest first, to replace a key. Required with `NOVI_DATABASE_URL`. |
 | `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |
 | `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
+| `NOVI_SIGN_IN_PROXIES` | | Comma-separated addresses, or networks no wider than a /24 (a /64 for IPv6), of proxies whose header may [sign people in](#a-proxy-that-has-signed-people-in) where an administrator set that up. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies and uploaded files. Several servers must share it. |
@@ -7201,7 +8206,15 @@ packages named in configuration is on the [roadmap](roadmap.md).
   provider of Novi's own (`test/support/oidc-provider.ts`), as strict as a
   real one and able to misbehave in each way Novi must refuse; the
   sign-in walkthrough runs the same provider (`oidc-serve.ts`) for a
-  browser.
+  browser. Signing in with a directory runs against one of Novi's own too
+  (`ldap-directory.ts`), which reads and writes the protocol's messages
+  itself, counts wrong passwords and locks entries, and can answer an
+  empty password as success, stall, break off, or refer elsewhere; the
+  `sign-in-directory` walkthrough runs it over TLS (`ldap-serve.ts`). A
+  proxy's header is tested in process, and over real connections where it
+  is sent twice; the `sign-in-proxy` walkthrough gives a browser a proxy
+  of its own, and starts the server again with no proxy listed, with every
+  address, with this one's, and with another's.
   Several servers on one database are tested on PGlite, with statements
   held between a server's steps, and on a PostgreSQL server, each with
   pools of their own; `pnpm several-servers` runs real server processes on

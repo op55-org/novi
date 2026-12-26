@@ -1,9 +1,10 @@
-import type { Card, Parameter } from "@novi/core";
+import { type Card, dashboardRoutes, type Parameter } from "@novi/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
 import { useBoxes } from "../visualization/harness.tsx";
-import { columnTarget, dashboard, parameter, questionCard } from "./fixtures.ts";
+import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
 import {
   FakeDashboardApi,
   openDashboard,
@@ -136,6 +137,99 @@ describe("viewing a dashboard", () => {
     expect((await nextRun(api, 1))?.cardIds).toEqual([BROKEN]);
     // The others kept their answers.
     expect(within(orders).getByText("29,521")).toBeDefined();
+  });
+
+  it("shows a title its card cuts short whole to a pointer over it, while viewing and editing", async () => {
+    const user = userEvent.setup();
+    openDashboard(shop());
+    const titleOf = async (name: string) =>
+      within(await screen.findByRole("region", { name })).getByRole("heading", { level: 2, name });
+    /** Lays a title out as the browser would: its words `needs` pixels in a box of `has`. */
+    const over = async (name: string, needs: number, has: number) => {
+      const title = await titleOf(name);
+      Object.defineProperty(title, "scrollWidth", { configurable: true, value: needs });
+      Object.defineProperty(title, "clientWidth", { configurable: true, value: has });
+      fireEvent.pointerOver(title);
+      return title.getAttribute("title");
+    };
+    expect(await over("Orders by status", 400, 240)).toBe("Orders by status");
+    expect(await over("Orders", 60, 240)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(document.querySelector(".dash-edit-grid")).not.toBeNull());
+    expect(await over("Orders by status", 400, 240)).toBe("Orders by status");
+  });
+
+  it("takes a title's hover title away as the card is renamed, twice without another hover, editing and viewing", async () => {
+    const user = userEvent.setup();
+    const api = shop();
+    const tab = openDashboard(api);
+    const titleOf = async (name: string) =>
+      within(await screen.findByRole("region", { name })).getByRole("heading", { level: 2, name });
+    const hover = (title: HTMLElement) => {
+      Object.defineProperty(title, "scrollWidth", { configurable: true, value: 400 });
+      Object.defineProperty(title, "clientWidth", { configurable: true, value: 240 });
+      fireEvent.pointerOver(title);
+    };
+    /** Renames a card, which keeps the heading it has, and gives the title left on it. */
+    const left = async (title: HTMLElement, next: string, rename: () => Promise<void>) => {
+      await rename();
+      expect(await titleOf(next)).toBe(title);
+      await waitFor(() => expect(title.hasAttribute("title")).toBe(false));
+    };
+
+    // Viewing: someone else renames it, and the page reads the dashboard again.
+    const viewed = await titleOf("Orders by status");
+    hover(viewed);
+    expect(viewed.title).toBe("Orders by status");
+    const theirs = (next: string) => async () => {
+      api.board = {
+        ...api.board,
+        revision: api.board.revision + 1,
+        cards: api.board.cards.map((card) =>
+          card.id === BY_STATUS && card.kind === "question"
+            ? { ...card, overrides: { ...card.overrides, title: next } }
+            : card,
+        ),
+      };
+      await tab.queryClient.invalidateQueries({
+        queryKey: apiKey(dashboardRoutes.get, { params: { id: DASHBOARD_ID } }),
+      });
+    };
+    await left(
+      viewed,
+      "Returns from first-time customers",
+      theirs("Returns from first-time customers"),
+    );
+    await left(viewed, "Short", theirs("Short"));
+
+    // Editing: the person renames it.
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(document.querySelector(".dash-edit-grid")).not.toBeNull());
+    const edited = await titleOf("Short");
+    hover(edited);
+    expect(edited.title).toBe("Short");
+    const mine = (from: string, next: string) => async () => {
+      const options = within(await screen.findByRole("region", { name: from })).getByRole(
+        "button",
+        { name: `Options for ${from}` },
+      );
+      // Its own click: the title goes for the new words, not for a pointer that left.
+      fireEvent.keyDown(options, { key: "Enter" });
+      await user.click(await screen.findByRole("menuitem", { name: "Change title" }));
+      const field = within(await screen.findByRole("dialog", { name: "Change title" })).getByRole(
+        "textbox",
+        { name: "Title" },
+      );
+      expect(edited.isConnected).toBe(true);
+      await user.clear(field);
+      await user.type(field, `${next}{Enter}`);
+    };
+    await left(
+      edited,
+      "October orders in the South West",
+      mine("Short", "October orders in the South West"),
+    );
+    await left(edited, "Few", mine("October orders in the South West", "Few"));
   });
 
   it("says why a card's question the person may see is not shown, and does not run it", async () => {
@@ -321,13 +415,13 @@ describe("filtering a dashboard", () => {
     run = await nextRun(api, 5);
     expect(run?.parameters).toMatchObject({ gift: true });
 
-    // Cleared: the value goes, and so does the filter from the address.
+    // Cleared: the value goes, and the address says that it did, which a reload keeps.
     await user.click(chip("Status"));
     await user.click(within(popover()).getByRole("button", { name: "Clear" }));
     run = await nextRun(api, 6);
     expect(run?.cardIds).toEqual([ORDERS, BY_STATUS].sort());
-    expect(run?.parameters).not.toHaveProperty("status");
-    expect(search()).not.toHaveProperty("status");
+    expect(run?.parameters.status).toBeNull();
+    expect(search().status).toBe("");
 
     // Reset: every filter back to its default; By status had none left to change.
     await user.click(screen.getByRole("button", { name: "Reset filters" }));

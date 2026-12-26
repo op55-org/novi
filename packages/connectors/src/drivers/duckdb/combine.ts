@@ -41,6 +41,29 @@ export function duckdbCombiner(): Combiner {
     return name;
   };
   return {
+    // A fresh database with the default binary order, regardless of
+    // the collation under which the source would have grouped the data.
+    exactTextGrouping: true,
+    inputType(base, time) {
+      switch (base) {
+        case "integer":
+          return "BIGINT";
+        case "decimal":
+          return "DECIMAL(38, 9)";
+        case "float":
+          return "DOUBLE";
+        case "boolean":
+          return "BOOLEAN";
+        case "date":
+          return time === "instant" ? "TIMESTAMPTZ" : "DATE";
+        case "datetime":
+          return time === "date" ? "DATE" : time === "instant" ? "TIMESTAMPTZ" : "TIMESTAMP";
+        case "time":
+          return "TIME";
+        default:
+          return "VARCHAR";
+      }
+    },
     version(ended) {
       version ??= readVersion(ended).catch((error) => {
         version = undefined;

@@ -18,7 +18,7 @@ import {
   VisualizationSettings,
 } from "../../src/features/visualization/index.ts";
 import { TooltipProvider } from "../../src/ui/index.ts";
-import { useBoxes } from "./harness.tsx";
+import { AppRoot, useBoxes } from "./harness.tsx";
 
 /**
  * Settings stored at an older version of their visualization's settings
@@ -119,6 +119,16 @@ describe("settings of an older version", () => {
       version: 2,
     });
   });
+
+  it("are kept as they were stored where an entry is dropped", async () => {
+    render(<Page result={fixtures.ordersByStatus()} start={{ valueTitle: "Orders counted" }} />);
+    const user = userEvent.setup();
+    const goal = await screen.findByRole("spinbutton", { name: /^Goal line/ });
+    await user.type(goal, "5");
+    expect(storedNow()).toEqual({ settings: { yTitle: "Orders counted", goal: 5 }, version: 2 });
+    await user.keyboard("{Escape}");
+    expect(storedNow()).toEqual({ settings: { valueTitle: "Orders counted" } });
+  });
 });
 
 describe("settings of a newer version", () => {
@@ -186,24 +196,21 @@ describe("technical chart errors", () => {
         },
       };
       const registry = createVisualizationRegistry([...builtins, broken]);
-      function show(visitor: boolean) {
-        return render(
-          <VisualizationRegistryProvider registry={registry}>
-            <Visualization
-              visitor={visitor}
-              run={{ status: "done", result: fixtures.ordersByStatus() }}
-              type={broken.id}
-              settings={{}}
-            />
-          </VisualizationRegistryProvider>,
-        );
-      }
-      const signed = show(false);
+      const shown = (
+        <Visualization
+          run={{ status: "done", result: fixtures.ordersByStatus() }}
+          type={broken.id}
+          settings={{}}
+        />
+      );
+      const signed = render(<AppRoot visualizations={registry}>{shown}</AppRoot>);
       const alert = await screen.findByRole("alert");
       expect(alert.querySelector("details")?.textContent).toContain(raw);
       expect(alert.textContent?.split("Show details")[0]).not.toContain(raw);
       signed.unmount();
-      show(true);
+      render(
+        <VisualizationRegistryProvider registry={registry}>{shown}</VisualizationRegistryProvider>,
+      );
       const publicError = await screen.findByRole("alert");
       expect(publicError.textContent).not.toContain(raw);
       expect(publicError.querySelector("details")).toBeNull();

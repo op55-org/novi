@@ -85,6 +85,9 @@ export function Subscriptions({ admin = false }: { admin?: boolean }) {
     </section>
   );
 }
+/** What it sends, by the name its report goes by: two tabs of a dashboard are two reports. */
+const reportName = ({ name, tab }: SubscriptionRow) => (tab ? `${name} — ${tab}` : name);
+
 function Row({ row }: { row: SubscriptionRow }) {
   const client = useQueryClient();
   const submit = useSubmit();
@@ -105,11 +108,12 @@ function Row({ row }: { row: SubscriptionRow }) {
       { settle: refresh, done: () => {} },
     );
   }
-  const label = `${row.name} · ${scheduleWords(row.schedule)} · ${row.owner.name}`;
+  const name = reportName(row);
+  const label = `${name} · ${scheduleWords(row.schedule)} · ${row.owner.name}`;
   const action = (text: string) => `${text} · ${label}`;
   return (
     <article className="reports__row" aria-label={label}>
-      <strong>{row.name}</strong>
+      <strong>{name}</strong>
       <span>
         {scheduleWords(row.schedule)} · {row.owner.name}
         {row.manage
@@ -205,7 +209,7 @@ function Row({ row }: { row: SubscriptionRow }) {
           onOpenChange={(open) => {
             if (!open) setStop(null);
           }}
-          title={t("Stop “{name}”?", { name: stop.name })}
+          title={t("Stop “{name}”?", { name: reportName(stop) })}
           description={t("Everyone will stop receiving this subscription.")}
           confirmLabel={t("Stop")}
           tone="danger"

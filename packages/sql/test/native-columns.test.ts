@@ -152,7 +152,7 @@ forEachDialect(({ dialect }) => {
   });
 
   it("quotes every reported name and refuses NUL", () => {
-    for (const name of hostile) {
+    for (const name of hostile.filter((name) => name.trim())) {
       const { request } = built(dialect, "SELECT 1", [name]);
       expect(request.text).toContain(reference(dialect, name, 0));
     }
@@ -182,6 +182,7 @@ forEachDialect(({ dialect }) => {
   it("checks blanks, repeated names and legacy outputs without substituting a builder name", () => {
     for (const names of [
       ["", "other"],
+      ["   ", "other"],
       ["x", "x"],
     ]) {
       const { request, native } = built(dialect, "SELECT * FROM activity", names);
@@ -205,6 +206,20 @@ forEachDialect(({ dialect }) => {
         displayName: "orders",
       });
     }
+  });
+
+  it("leaves a decimal no longer declared to a dialect that checks each value it reads", () => {
+    const read = reading(built(dialect, "SELECT * FROM activity", original).native);
+    const undeclared = (baseType: QueryColumn["baseType"], databaseType: string) =>
+      changedColumn(
+        { ...read, columns: read.columns.map((c) => ({ ...c, baseType, databaseType })) },
+        original.map((name) => ({ name, baseType: "unknown", databaseType: "" })),
+        dialect,
+      );
+    if (dialect.nativeColumns.checkValue) expect(undeclared("decimal", "EURO")).toBeNull();
+    else expect(undeclared("decimal", "EURO")).toMatchObject({ now: "unknown" });
+    expect(undeclared("integer", "INTEGER")).toMatchObject({ now: "unknown" });
+    expect(undeclared("string", "TEXT")).toMatchObject({ now: "unknown" });
   });
 });
 
@@ -295,6 +310,64 @@ forEachEngine(({ engines, descriptor, it }) => {
       }
     }
   });
+  it("keeps the unique reference by name when a repeated output also needs its place", async () => {
+    if (descriptor.differences.duplicateNames === "refused") return;
+    const saved = ["orders", "returns", "category", "category"];
+    for (const engine of engines) {
+      const text = "SELECT 20 AS returns, 300 AS orders, 10 AS category, 10 AS category";
+      const { request, native } = built(dialect, text, saved, {
+        fields: [col("field2"), col("field0")],
+      });
+      const read = reading(native);
+      // The two descriptions see the original order. The statement sees an exchange.
+      const changed = changedColumn(
+        read,
+        saved.map((name) => ({ name })),
+        dialect,
+      );
+      if (dialect.nativeColumns.uniqueRequired) {
+        expect(changed).toBe("distinct");
+        continue;
+      }
+      expect(changed).toBeNull();
+      expect(request.text).toContain(reference(dialect, "orders"));
+      expect(
+        (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+      ).toEqual([10, 300]);
+    }
+  });
+
+  it("never reads a duplicate under a suffix belonging to a real output", async () => {
+    if (descriptor.differences.duplicateNames === "refused") return;
+    for (const engine of engines) {
+      for (const name of ["x:1", "x_1"]) {
+        const text = `SELECT 20 AS x, 20 AS x, 300 AS ${q(name)}`;
+        const { request, native } = built(dialect, text, ["x", "x", name], {
+          fields: [col("field2")],
+        });
+        const read = reading(native);
+        const changed = await check(engine, read);
+        const collision =
+          (name === "x:1" && descriptor.id === "sqlite") ||
+          (name === "x_1" && descriptor.id === "duckdb");
+        if (dialect.nativeColumns.uniqueRequired || collision) {
+          expect(changed).toBe("distinct");
+          // With the real name first it still cannot be relied on. The
+          // order can differ in just the data statement.
+          expect(changedColumn(read, [{ name }, { name: "x" }, { name: "x" }], dialect)).toBe(
+            "distinct",
+          );
+          continue;
+        }
+        expect(changed).toBeNull();
+        expect(request.text).toContain(reference(dialect, name));
+        expect(
+          (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+        ).toEqual([300]);
+      }
+    }
+  });
+
   it("tells repeated names apart only after checking the exact names in order", async () => {
     for (const engine of engines) {
       const repeats = descriptor.differences.duplicateNames;
@@ -370,6 +443,7 @@ forEachEngine(({ engines, descriptor, it }) => {
         const names = await engine.names(text);
         const { request, native } = built(dialect, text, names);
         const read = reading(native);
+        if (!name.trim()) expect(read.positional).toBe(true);
         if (read.positional) expect(await check(engine, read)).toBeNull();
         else expect(request.text).toContain(reference(dialect, names[0] ?? "", 0, read.prefix));
         expect(

@@ -6,6 +6,7 @@ import {
   historyTargetSchema,
   ownedQuestionInputSchema,
   parameterInputSchema,
+  queryInputSchema,
   tabInputSchema,
   visualizationInputSchema,
   visualizationSchema,
@@ -460,6 +461,9 @@ export const describeTableOutput = z.strictObject({
         fields: z.array(
           z.strictObject({
             name: holds("name", z.string()),
+            storedAs: holds("name", z.string())
+              .optional()
+              .describe("What SQL calls it, where that is not `name`."),
             displayName: holds("name", z.string()),
             description: holds("content", z.string().nullable()),
             databaseType: holds("structure", z.string()),
@@ -603,7 +607,7 @@ const draftOutput = z.strictObject({
 export const draftQuestionInput = z.strictObject({
   name: entityNameSchema,
   description: descriptionSchema.optional(),
-  query: querySchema,
+  query: queryInputSchema,
   visualization: visualizationInputSchema
     .optional()
     .describe(

@@ -63,6 +63,9 @@ export const SQLITE: EngineDescriptor = {
   instances: [{ name: "sqlite", open }],
   // Times are text, as SQLite keeps them.
   keys: {
+    blankCalendar: ["bad", "bad", "bad"],
+    clockType: "DATETIME",
+    blankEpoch: ["bad", "bad"],
     catalog: (engine, table) => engine.raw("SELECT name,type FROM pragma_table_info(?)", [table]),
     spellings: [
       ["integer", "integer", "BIGINT", "INT"],
@@ -74,7 +77,7 @@ export const SQLITE: EngineDescriptor = {
       ["decimal", null, "NUMERIC", "DECIMAL(8,2)"],
       ["binary", null, "BLOB"],
     ],
-    changedGroups: ["DATETIME", "DATE"],
+    changedGroups: ["DATETIME", "DATE", "TEXT", "BOOLEAN", "BOOL", ["boolean", "INTEGER"]],
     probes: [
       ["date", "DATE", (n) => `date('2000-01-01',${n} || ' days')`],
       ["datetime", "DATETIME", (n) => `datetime('2000-01-01',${n} || ' seconds')`],
@@ -151,6 +154,14 @@ export const SQLITE: EngineDescriptor = {
     ),
   differences: {
     costs: {
+      "count by day": {
+        states: 2,
+        why: "a column of dates may hold text that names no day, which reads as blank: the days are grouped as stored, then each group read once and those that name none counted with the missing ones",
+      },
+      "three days": {
+        aim: 4,
+        why: "SQLite can store unreadable text between two indexed dates. Each matching day must still pass a calendar check.",
+      },
       "an hour a clock change repeats": {
         unnarrowed: "its instants are ISO text, read as R1 says, never as a range of the text",
         untimed:

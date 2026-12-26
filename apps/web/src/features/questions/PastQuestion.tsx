@@ -6,11 +6,17 @@ import { Visualization } from "../visualization/index.ts";
 import { answersRequest, type RunRequest, useQuestionRun } from "./runs.ts";
 import { tagParameter, valuesFor } from "./sql/tags.ts";
 
-/** An immutable question runs as composed, even if the current question has the same query. */
+/**
+ * An immutable question runs as composed, even if the current question has
+ * the same query. As a draft of that one its columns have the names its
+ * chart would find them by were the version restored.
+ */
 export function PastQuestion({
+  id,
   version,
   check,
 }: {
+  id: string;
   version: Extract<PastVersion, { kind: "question" }>;
   check: () => void;
 }) {
@@ -19,6 +25,7 @@ export function PastQuestion({
   const request: RunRequest = {
     kind: "query",
     query,
+    ...(query.type === "native" ? { draftOf: id } : {}),
     ...(query.type === "native" ? { parameters: valuesFor(query, values) } : {}),
   };
   const { runner, snapshot } = useQuestionRun(request);

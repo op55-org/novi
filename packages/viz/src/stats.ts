@@ -1,5 +1,6 @@
 import { type ColumnData, type ResultSet, valueAt } from "@novi/core";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
+import { ownValue, recordByName } from "./records.ts";
 
 /** Distinct values are counted up to this many; past it a column is "many-valued". */
 export const DISTINCT_CAP = 1000;
@@ -19,6 +20,8 @@ export interface ColumnStats {
    */
   min: number | string | boolean | null;
   max: number | string | boolean | null;
+  /** Set when one of its numbers has a fraction, whatever type the column is declared. */
+  fractions?: true | undefined;
 }
 
 /** What suitability and settings read of a result, so they need not read its rows. */
@@ -40,7 +43,7 @@ export interface ResultStats {
 
 /** The statistics of a result: one pass over each column. */
 export function resultStats(result: ResultSet): ResultStats {
-  const columns: Record<string, ColumnStats> = {};
+  const columns = recordByName<ColumnStats>();
   result.columns.forEach((column, index) => {
     const data = result.data[index];
     columns[column.name] =
@@ -119,6 +122,7 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
   let missing = 0;
   let min: number | string | boolean | null = null;
   let max: number | string | boolean | null = null;
+  let fractions = false;
   for (let row = 0; row < rowCount; row++) {
     const value = data[row];
     if (value === null || value === undefined || Number.isNaN(value)) {
@@ -131,6 +135,7 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
     }
     if (min === null || value < min) min = value;
     if (max === null || value > max) max = value;
+    if (!fractions) fractions = Number.isFinite(value) && !Number.isInteger(value);
   }
   return {
     distinct: Math.min(seen.size, DISTINCT_CAP),
@@ -138,10 +143,11 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
     missing: missing / rowCount,
     min,
     max,
+    ...(fractions ? { fractions: true as const } : {}),
   };
 }
 
 /** A column's statistics, or those of a column with no values when the result lacks it. */
 export function statsOf(stats: ResultStats, name: string): ColumnStats {
-  return stats.columns[name] ?? emptyStats(stats.rowCount);
+  return ownValue(stats.columns, name) ?? emptyStats(stats.rowCount);
 }

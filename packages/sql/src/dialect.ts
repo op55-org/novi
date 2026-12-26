@@ -10,6 +10,7 @@ import type {
   TemporalStorage,
   TextDeparture,
   TimeUnit,
+  TransferCheck,
 } from "@novi/core";
 import type {
   ExpansionBuilder,
@@ -131,6 +132,23 @@ export interface StoredRead {
   nonFinite?: boolean | undefined;
 }
 
+/**
+ * How to tell a time that reads as one from one that is there and reads as
+ * blank (`Compiled.present`).
+ */
+export interface Presence {
+  /** The column the time is kept in, as it is stored or as a select passed it on. */
+  column: Sql;
+  /**
+   * The test of a column that holds what `column` does: true exactly where
+   * its value reads, and false or missing where it reads as blank.
+   * Undefined where whatever is there reads.
+   */
+  test: (column: Sql) => Sql | undefined;
+  /** `Dialect.keyAbsent` of a column that holds what `column` does, where the dialect says it. */
+  absent?: ((column: Sql) => Sql | undefined) | undefined;
+}
+
 /** A constant of a list bound as one value (`Dialect.bindList`), and the kind it is bound as. */
 export interface ListChoice {
   value: string | number | boolean;
@@ -170,6 +188,13 @@ export interface Compiled {
    * directly (and use an index) instead of converting every row.
    */
   stored?: { storage: TemporalStorage; column: Sql } | undefined;
+  /**
+   * For a time whose column may hold one no result shows: how to tell
+   * (`Presence`). Set wherever `sql` may still give such a time, a bucket
+   * made from one included, and read through `compile/presence.ts` by what
+   * tells a missing value from one that is there.
+   */
+  present?: Presence | undefined;
   /**
    * The type as the database names it, where known: a table's column read
    * as it is stored (`ColumnInfo.databaseType`), or a dialect's own result
@@ -216,6 +241,14 @@ export interface Compiled {
    * in whole-number bins) rather than in doubles.
    */
   binned?: { width: number; origin: number; of: Compiled; exact: boolean } | undefined;
+  /**
+   * For an output of a SQL question whose values are of no one kind known
+   * (`NativeColumns.checkValue` cannot vouch for them): which SQL question of
+   * the statement and which of its outputs. Its values pass from step to step
+   * and into the answer as they are. The first use that needs a kind (a sum, a
+   * comparison, a bin) checks them, and so refuses them in words.
+   */
+  mixed?: { source: number; index: number } | undefined;
   /** For a condition: set when its SQL is never missing (true or false for every row). */
   definite?: boolean | undefined;
   /**
@@ -404,6 +437,9 @@ export interface TimeDialect {
    * before they are compared.
    */
   ordered: ReadonlySet<TemporalStorage>;
+  /** All ordered storage kinds are readable between two bounds within
+   * years 1–9999. A dynamic storage class may need checking even there. */
+  readableWithinCalendar?: true;
   /**
    * How an instant is bound to compare with a column of `databaseType`
    * stored as instants: `local` binds its UTC reading, for a type without
@@ -564,6 +600,11 @@ export interface TimeDialect {
 export interface Dialect extends RenderTarget {
   /** Exhaustive groups of stored types the engine can match exactly. */
   keyTypes: KeyTypes;
+  /** Per-value checks for input keys. A projection can preserve evidence
+   * that the source would discard before its driver sees the value. */
+  transferChecks?: Readonly<
+    Record<string, TransferCheck & { project?(shown: Sql, stored: Sql): Sql }>
+  >;
   /** Additional proof of the live column types, where the engine can still use a key index. */
   keyGuard?: (
     left: Sql,
@@ -573,7 +614,25 @@ export interface Dialect extends RenderTarget {
     origin?: FieldOrigin,
   ) => Sql | undefined;
   /** Whether a stored value survives its field’s reader, separately for each end. */
-  keyPresent?: (value: Sql, column: JoinColumn, sourceZone: string) => Sql | undefined;
+  keyPresent?: (
+    value: Sql,
+    column: JoinColumn,
+    settings: TimeSettings,
+    side: "reference" | "target",
+    /** On the target only, the reference whose reading is also checked. */
+    reference?: JoinColumn,
+  ) => Sql | undefined;
+  /**
+   * Where an index gives a column of times in order, so a summary by it,
+   * alone or beside other values, can stop at its limit: a condition that is
+   * true exactly where `keyPresent` or the column's reader takes the value as
+   * missing, a null included, and false (never missing) elsewhere, written
+   * as ranges of the bare column for that index to serve. The engine must
+   * sort by the alias of a grouping. Undefined elsewhere
+   * (`QueryCompiler.firstGroups`, and `eitherWay` for a summary a later
+   * step limits).
+   */
+  keyAbsent?: (value: Sql, column: JoinColumn, settings: TimeSettings) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
   keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
   /** Exact equality where the order by bytes is unnecessary or unavailable. */
@@ -925,7 +984,14 @@ export interface NativeColumns {
   reference: "qualified" | "unqualified";
   /** Database type changes known to preserve how this dialect computes and decodes this kind. */
   compatible?: (type: BaseType, before: string, after: string) => boolean;
-  /** Validate a dynamic output at each read where its declaration cannot guarantee its kind. */
+  /** Undeclared SQL kinds whose values checkValue verifies before transfer. */
+  checkedTransfer?: Partial<Record<BaseType, string>>;
+  /**
+   * Validate a dynamic output at each read where its declaration cannot
+   * guarantee its kind: always, where it has none and where it is a number.
+   * One of no known kind (`Compiled.mixed`) is validated only where something
+   * is computed from it, and then any value refuses it.
+   */
   checkValue?: (
     value: Sql,
     type: BaseType,
@@ -935,8 +1001,14 @@ export interface NativeColumns {
   ) => Sql;
   /** Names with the same key cannot be told apart, even quoted. */
   key(name: string): string;
-  /** Names the engine might invent while making a subquery's names unique. */
-  synthetic?: (name: string) => boolean;
+  /** Output keys that subquery renaming can assign to a different column. Receives folded keys. */
+  shadowed?: (keys: readonly string[]) => ReadonlySet<string>;
+  /**
+   * Written before the text of a SQL question the statement reads in more
+   * than one place, where the engine would else keep all its rows to read
+   * them twice, and not stop at a limit (`NOT MATERIALIZED`).
+   */
+  again?: string;
   /** An engine may qualify the later of two equally named outputs on its own. */
   unqualifiedName?: (name: string) => string | undefined;
   /** A subquery with any repeated names needs a column list, even if they are unused. */

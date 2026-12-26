@@ -7,6 +7,7 @@ import {
 } from "../../charts/cartesian.ts";
 import { isTemporal } from "../../columns.ts";
 import type { VisualizationImplementation } from "../../contracts.ts";
+import { recordByName } from "../../records.ts";
 
 /**
  * The first measure as bars (a line along single times, where a bar
@@ -19,7 +20,7 @@ export const implementation: VisualizationImplementation<CartesianSettings> = {
     return resolveCartesian("combo", columns, stats, stored, (y, own, _issues, x) => {
       // Along single times a bar would be too thin to see: lines alone.
       const single = x !== undefined && isTemporal(x) && x.unit === undefined;
-      const settings = { ...own };
+      const settings = recordByName(Object.entries(own));
       y.forEach((name, index) => {
         const set = own[name] ?? {};
         settings[name] = {

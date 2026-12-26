@@ -312,6 +312,10 @@ export const SQLSERVER: EngineDescriptor = {
   schema: OWN_SCHEMA,
   instances: [{ name: "sqlserver", open }],
   keys: {
+    blankCalendar:
+      "Its days and times, of the years 1 to 9999, are all within the result calendar.",
+    // Counts past the year 9999, the last its times have.
+    blankEpoch: [300_000_000_000, 300_000_000_000_000],
     async catalog(engine, table) {
       if (engine.standIn !== undefined) return declared.get(table) ?? [];
       const rows = await engine.raw(

@@ -14,6 +14,7 @@ function textMatch(name: string, displayName: string, label: string): FunctionDe
     params: [param("text", "string"), param("pattern", "string")],
     options: options.textMatch,
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     operator: { families: ["string"], label, values: "one" },
     format: ([a, b]) => `${a} ${label} ${b}`,
@@ -255,7 +256,19 @@ const caseValues = (call: CallInfo): number[] => {
 export const CONDITIONAL_FUNCTIONS: FunctionDef[] = [
   define({
     name: "case",
-    valueArguments: caseValues,
+    valueArguments: ({ args }) => {
+      const values: number[] = [];
+      for (let i = 0; i < args.length; i += 2) {
+        const test = args[i];
+        if (i === args.length - 1) values.push(i);
+        else if (test?.kind !== "literal") values.push(i + 1);
+        else if (test.value === true) {
+          values.push(i + 1);
+          break;
+        }
+      }
+      return values;
+    },
     category: "conditional",
     displayName: "Case",
     description:
@@ -275,7 +288,14 @@ export const CONDITIONAL_FUNCTIONS: FunctionDef[] = [
   }),
   define({
     name: "coalesce",
-    valueArguments: "all",
+    valueArguments: ({ args }) => {
+      const values: number[] = [];
+      for (const [i, arg] of args.entries()) {
+        if (arg.kind !== "literal") values.push(i);
+        else if (arg.value !== null) break;
+      }
+      return values;
+    },
     category: "conditional",
     displayName: "First present",
     description: "The first value that is not missing; missing when all are.",

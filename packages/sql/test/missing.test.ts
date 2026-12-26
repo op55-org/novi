@@ -81,14 +81,25 @@ forEachEngine(({ engines, it }) => {
     });
   }
 
-  /** One value of `expr` on every engine that can run `fn`: a row's value, or an aggregate's. */
-  async function valueOn(fn: string, expr: Expr, aggregate: boolean): Promise<Value> {
+  /**
+   * One value of `expr` on every engine that can run `fn`: a row's value,
+   * or an aggregate's, over the rows with these ids where they are given.
+   */
+  async function valueOn(
+    fn: string,
+    expr: Expr,
+    aggregate: boolean,
+    ids?: readonly number[],
+  ): Promise<Value> {
     const able = engines.filter((engine) => supports(engine, fn));
     if (able.length === 0) return "not run";
     const build = (engine: EngineId) =>
       resolveRelativeTimes(
         aggregate
-          ? tableQuery(engine, "events", { aggregations: [{ name: "v", expr }] })
+          ? tableQuery(engine, "events", {
+              ...(ids ? { filters: [call("in", [col("id"), ...ids.map((id) => lit(id))])] } : {}),
+              aggregations: [{ name: "v", expr }],
+            })
           : tableQuery(engine, "events", {
               custom: [{ name: "v", expr }],
               filters: [call("=", [col("id"), lit(1)])],
@@ -154,8 +165,11 @@ forEachEngine(({ engines, it }) => {
             }
             break;
           case "no-values":
-            // Every row's value missing: the group has none.
+            // Every row's value missing: the group has none. One value is enough for an answer.
             expect(await valueOn(def.name, call_(def, argsOf(def, "all")), aggregate)).toBeNull();
+            expect(
+              await valueOn(def.name, call_(def, argsOf(def, "none")), aggregate, [1]),
+            ).not.toBeNull();
             break;
           case "described":
             if (def.name === "case") {
@@ -164,6 +178,12 @@ forEachEngine(({ engines, it }) => {
                 await valueOn(def.name, call("case", [lit(false), PRESENT.number as Expr]), false),
               ).toBeNull();
               expect(await valueOn(def.name, call_(def, argsOf(def, 1)), false)).toBeNull();
+            } else if (def.name === "variance" || def.name === "stddev") {
+              // Fewer than two values: none, then one.
+              const present = call_(def, argsOf(def, "none"));
+              expect(await valueOn(def.name, call_(def, argsOf(def, "all")), true)).toBeNull();
+              expect(await valueOn(def.name, present, true, [1])).toBeNull();
+              expect(await valueOn(def.name, present, true, [1, 2])).not.toBeNull();
             } else if (def.name === "share") {
               // The share of rows where a missing condition holds: none of them.
               expect(await valueOn(def.name, call_(def, argsOf(def, "all")), true)).toBe(0);

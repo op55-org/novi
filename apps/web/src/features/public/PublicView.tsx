@@ -2,7 +2,6 @@ import "../dashboards/dashboard.css";
 import "./public.css";
 import {
   CLOSED_LINK,
-  col,
   isNoviError,
   NoviError,
   type ParameterValues,
@@ -10,7 +9,7 @@ import {
   type ResultSet,
   visitorRoutes,
 } from "@novi/core";
-import { parameterFilter } from "@novi/query";
+import { visitorMayAsk } from "@novi/query";
 import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -29,6 +28,7 @@ import {
   useVisualizationRegistry,
   VisualizationRegistryProvider,
 } from "../visualization/registry.tsx";
+import { SignedInProvider } from "../visualization/signedIn.tsx";
 import { Visualization } from "../visualization/Visualization.tsx";
 
 type Question = Extract<PublicPage["cards"][number], { kind: "question" }>;
@@ -88,17 +88,19 @@ export function PublicView({ token }: { token: string }) {
   );
   return (
     <QueryClientProvider client={client}>
-      <VisualizationRegistryProvider registry={registry}>
-        <TooltipProvider>
-          {closed ? (
-            <main className="public-state">
-              <p>{CLOSED_LINK}</p>
-            </main>
-          ) : (
-            <Page api={api} reading={reading.number} blocked={reading.blocked} reload={reload} />
-          )}
-        </TooltipProvider>
-      </VisualizationRegistryProvider>
+      <SignedInProvider signedIn={false}>
+        <VisualizationRegistryProvider registry={registry}>
+          <TooltipProvider>
+            {closed ? (
+              <main className="public-state">
+                <p>{CLOSED_LINK}</p>
+              </main>
+            ) : (
+              <Page api={api} reading={reading.number} blocked={reading.blocked} reload={reload} />
+            )}
+          </TooltipProvider>
+        </VisualizationRegistryProvider>
+      </SignedInProvider>
     </QueryClientProvider>
   );
 }
@@ -154,12 +156,10 @@ function Page({
       </main>
     );
   const page = query.data;
-  // A removed filter must not return with its old value on a later publication.
+  // A removed filter or choice must not return with its old value on a later publication.
   const choices = Object.entries(values).filter(([id, value]) => {
     const parameter = page.parameters.find((p) => p.id === id);
-    if (!parameter) return false;
-    const filter = parameterFilter(parameter, col("value"), value);
-    return !filter || !("error" in filter);
+    return parameter !== undefined && visitorMayAsk(parameter, value);
   });
   if (choices.length !== Object.keys(values).length) {
     setValues(Object.fromEntries(choices));
@@ -323,7 +323,6 @@ function Answer({
           </div>
         ) : (
           <Visualization
-            visitor
             {...card.visualization}
             label={card.title}
             run={query.data ? { status: "done", result: query.data } : { status: "waiting" }}

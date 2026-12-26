@@ -118,6 +118,20 @@ textarea.ui-input[data-code] {
   font: var(--text-code);
 }
 
+/* A number field, and why an entry was not taken under it. */
+.ui-number {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ui-number__problem {
+  color: var(--danger);
+  font: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
 .ui-input[inputmode="decimal"],
 .ui-input[inputmode="numeric"] {
   font-variant-numeric: tabular-nums;

@@ -1,5 +1,5 @@
 import type { TimeUnit } from "@novi/core";
-import { DUCKDB_KEY_TYPES } from "@novi/core";
+import { DUCKDB_KEY_TYPES, readableCalendar } from "@novi/core";
 import {
   binWriter,
   quantileOf,
@@ -335,7 +335,7 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
 }
 
 /** The type a time of the kind `value` holds is, as `TimeDialect.exactTime` reads it back. */
-function timeTypeOf(value: Compiled): string {
+function timeTypeOf(value: Pick<Compiled, "time" | "databaseType">): string {
   const type = value.databaseType?.toUpperCase();
   if (type !== undefined) {
     if (/WITH TIME ZONE|^TIMESTAMPTZ|^TIMESTAMP_TZ/.test(type)) return "TIMESTAMPTZ";
@@ -429,6 +429,7 @@ export const duckdb: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    readableWithinCalendar: true,
     // Microseconds (`TIMESTAMPTZ`) or nanoseconds (`TIMESTAMP_NS`); not `TIMESTAMP_MS` or `TIMESTAMP_S`.
     finerThanMilliseconds: (type) => !/^TIMESTAMP_(?:MS|S)\b/i.test(type),
     storedInstant: null,
@@ -519,12 +520,50 @@ export const duckdb: Dialect = {
       );
     return sql`(typeof(${left}) = ${name(field.databaseType)} AND typeof(${right}) = ${name(key.databaseType)})`;
   },
-  // An isfinite filter on the target prevents an indexed time probe.
-  // Equal stored times are either both finite or both missing.
+  // A filter on the target prevents an indexed time probe. Check
+  // finiteness here so the default stored reader leaves the target bare.
   keyEquality: (left, right, field) =>
     field === "datetime" || field === "date"
       ? sql`((${left} = ${right}) AND ISFINITE(${left}))`
       : undefined,
+  keyPresent(value, field, settings, side) {
+    // Each accepted pair uses the same clock and precision. Filtering
+    // only the reference keeps the target available for an indexed probe.
+    if (side === "target" || (field.baseType !== "datetime" && field.baseType !== "date")) return;
+    const storage = field.temporalStorage;
+    if (storage === "epoch-ms" || storage === "epoch-seconds" || storage === "iso-text") return;
+    const type = timeTypeOf({
+      databaseType: field.databaseType ?? undefined,
+      time: field.baseType === "date" ? "date" : "source-local",
+    });
+    // Every finite nanosecond timestamp fits the result calendar, and no other reads.
+    if (type === "TIMESTAMP_NS") return sql`ISFINITE(${value})`;
+    const zone =
+      type === "DATE"
+        ? settings.reportTimeZone
+        : type === "TIMESTAMPTZ"
+          ? "UTC"
+          : settings.sourceTimeZone;
+    const [first, last] = readableCalendar(zone);
+    const unit = type === "DATE" ? 86_400_000 : type === "TIMESTAMP_S" ? 1000 : 1;
+    const bound = (at: number) => {
+      const iso = new Date(at).toISOString().replace(/^\+/, "");
+      const text =
+        type === "DATE"
+          ? iso.slice(0, iso.indexOf("T"))
+          : type === "TIMESTAMPTZ"
+            ? iso
+            : iso.slice(0, -1);
+      return sql`CAST(${param(text, "text")} AS ${raw(type)})`;
+    };
+    const lower = bound(Math.ceil(first / unit) * unit);
+    const upper = bound(Math.floor(last / unit) * unit);
+    const end =
+      type === "TIMESTAMPTZ" || type === "TIMESTAMP"
+        ? sql`${value} < (${upper} + CAST(${param("1 millisecond", "text")} AS INTERVAL))`
+        : sql`${value} <= ${upper}`;
+    return sql`(${value} >= ${lower} AND ${end})`;
+  },
   keyText: (left, right) => sql`${left} COLLATE "binary" = ${right} COLLATE "binary"`,
   textOrderTotal: true,
   // A blob compares by its bytes; a cast to text keeps a column's collation (`NOCASE`, `NFC`).
@@ -557,7 +596,29 @@ export const duckdb: Dialect = {
   nativeColumns: {
     reference: "qualified",
     key: asciiName,
-    synthetic: (name) => /_[1-9][0-9]*$/.test(name),
+    // A duplicate x takes the first free x_N. Consider any order of
+    // these outputs: occupied suffixes can be taken by a duplicate,
+    // which can in turn displace another name (x_1_1, for example).
+    shadowed(keys) {
+      const seen = new Set<string>();
+      const duplicates: string[] = [];
+      for (const key of keys) {
+        if (seen.has(key)) duplicates.push(key);
+        seen.add(key);
+      }
+      const next = new Map<string, number>();
+      const shadowed = new Set<string>();
+      for (const key of duplicates) {
+        let suffix = next.get(key) ?? 1;
+        while (seen.has(`${key}_${suffix}`)) {
+          const occupied = `${key}_${suffix++}`;
+          shadowed.add(occupied);
+          duplicates.push(occupied);
+        }
+        next.set(key, suffix + 1);
+      }
+      return shadowed;
+    },
     // A subquery adds suffixes to duplicate names. A top-level limit keeps them.
     describe: (text, dialect) => render(sql`(\n${text}\n) LIMIT 0`, dialect),
   },

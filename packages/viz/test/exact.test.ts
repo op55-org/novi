@@ -2,6 +2,7 @@ import type { ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
 import { createGridModel } from "herceg/grid/model";
 import { describe, expect, it } from "vitest";
+import { canonicalDigits } from "../src/exact.ts";
 import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
 import {
   builtinVisualizations,
@@ -251,6 +252,22 @@ describe("numbers carried as their digits", () => {
     expect(teams()).toEqual(["E", "B", "D", "C", "A"]);
     model.setSort([{ field: "amount", order: "descending" }]);
     expect(teams()).toEqual(["A", "C", "D", "B", "E"]);
+  });
+
+  it("are read at the cost of their length, zeroes inside or not", () => {
+    // PostgreSQL keeps 16,383 digits after the point.
+    const zeroes = `0.1${"0".repeat(16_381)}1`;
+    expect(canonicalDigits(`${zeroes}00`)).toBe(zeroes);
+    const least = (text: string) =>
+      Math.min(
+        ...Array.from({ length: 5 }, () => {
+          const start = performance.now();
+          canonicalDigits(text);
+          return performance.now() - start;
+        }),
+      );
+    // Work that starts again at each zero is thousands of times that of other digits.
+    expect(least(zeroes) / least(`0.${"1".repeat(16_383)}`)).toBeLessThan(50);
   });
 
   it("order a chart's categories by their values exactly", async () => {

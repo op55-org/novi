@@ -19,6 +19,12 @@
     "boundaries": "node scripts/check-boundaries.mjs",
     "fixtures": "node scripts/engine-fixtures.mjs",
     "fixtures:check": "node scripts/engine-fixtures.mjs --check",
+    "docs:dev": "pnpm --filter @novi/docs dev",
+    "docs:build": "pnpm --filter @novi/docs build",
+    "docs:bases": "pnpm --filter @novi/docs build:bases",
+    "docs:reference": "node scripts/docs-reference.mjs",
+    "docs:reference:check": "node scripts/docs-reference.mjs --check",
+    "docs:pictures": "node scripts/docs-pictures.mjs",
     "walkthroughs": "node scripts/walkthroughs.mjs",
     "several-servers": "node scripts/several-servers.mjs"
   },

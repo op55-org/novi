@@ -2,15 +2,21 @@ import type {
   CardOverrides,
   CardQuestion,
   CardWiring,
-  Dashboard,
   OwnedQuestion,
   Parameter,
   ParameterTarget,
   Tab,
 } from "@novi/core";
 import { newId } from "@novi/core";
-import { sameExpr } from "@novi/query";
-import { type DashboardDraft, type DraftCard, draftOf, sameDraft } from "./document.ts";
+import { controlParameter, sameExpr } from "@novi/query";
+import {
+  type DashboardDraft,
+  type DashboardRead,
+  type DraftCard,
+  draftOf,
+  type SetAside,
+  sameDraft,
+} from "./document.ts";
 import {
   type Box,
   clampBox,
@@ -153,6 +159,8 @@ export type EditorAction =
   | { type: "move-parameter"; id: string; to: number }
   | { type: "remove-parameter"; id: string }
   | { type: "rename"; name: string; merge?: string }
+  /** What a dashboard not made yet starts with, chosen together and undone together. */
+  | { type: "describe"; name: string; description: string | null; creatingIn: string }
   | { type: "undo" }
   | { type: "redo" }
   /**
@@ -160,20 +168,20 @@ export type EditorAction =
    * is the draft that was saved; changes made since it was sent are carried
    * onto what was saved, and stay unsaved.
    */
-  | { type: "saved"; dashboard: Dashboard; sent?: DashboardDraft }
+  | { type: "saved"; dashboard: DashboardRead; sent?: DashboardDraft }
   /**
    * Someone else saved first: their dashboard with these changes on top of
    * it, and every step of undo and redo carried over the same way, so undo
    * takes back only this person's changes.
    */
-  | { type: "rebase"; dashboard: Dashboard }
+  | { type: "rebase"; dashboard: DashboardRead }
   /** Puts the draft back to the dashboard as saved, or as someone else saved it. */
-  | { type: "discard"; dashboard?: Dashboard };
+  | { type: "discard"; dashboard?: DashboardRead };
 
 /** How many steps undo keeps. */
 const HISTORY_LIMIT = 100;
 
-export function initialEditor(dashboard: Dashboard): EditorState {
+export function initialEditor(dashboard: DashboardRead): EditorState {
   const draft = draftOf(dashboard);
   return {
     saved: draft,
@@ -202,7 +210,7 @@ export function restoredEditor(
     draft: DashboardDraft;
     fromDraft?: string | undefined;
   },
-  read: Dashboard,
+  read: DashboardRead,
   rebase = true,
 ): EditorState {
   const restored: EditorState = {
@@ -528,14 +536,9 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       return step(state, { ...draft, parameters: [...draft.parameters, action.parameter], cards });
     }
     case "change-parameter": {
-      const next = {
-        ...draft,
-        parameters: draft.parameters.map((parameter) =>
-          parameter.id === action.id
-            ? cleanParameter({ ...parameter, ...action.change })
-            : parameter,
-        ),
-      };
+      const next = changeFilter(draft, action.id, action.change);
+      // Accepting a default as it is changes nothing, and is no step of undo.
+      if (sameExpr(next.parameters, draft.parameters)) return state;
       return step(
         state,
         next,
@@ -579,6 +582,16 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
         { ...draft, name: action.name },
         action.merge === undefined ? undefined : `name:${action.merge}`,
       );
+    }
+    case "describe": {
+      const { name, description, creatingIn } = action;
+      if (
+        name === draft.name &&
+        description === draft.description &&
+        creatingIn === draft.creatingIn
+      )
+        return state;
+      return step(state, { ...draft, name, description, creatingIn });
     }
     case "undo": {
       const previous = state.past[state.past.length - 1];
@@ -637,9 +650,38 @@ function cleanOverrides(overrides: CardOverrides): CardOverrides {
   return next;
 }
 
+/**
+ * The draft with a filter changed. A setting the filter's comparison does
+ * not use (choices read from the data, several values) is set aside, and
+ * is the filter's again when a comparison uses it, so a comparison changed
+ * away and back loses nothing.
+ */
+export function changeFilter(
+  draft: DashboardDraft,
+  id: string,
+  change: Partial<Omit<Parameter, "id" | "type">>,
+): DashboardDraft {
+  const { [id]: before, ...setAside } = draft.setAside ?? {};
+  const parameters = draft.parameters.map((parameter) => {
+    if (parameter.id !== id) return parameter;
+    const whole = { ...before, ...parameter, ...change };
+    const next = cleanParameter(whole);
+    const unused: SetAside = {
+      ...(whole.values && !next.values ? { values: whole.values } : {}),
+      ...(whole.multiple && !next.multiple ? { multiple: true } : {}),
+    };
+    if (Object.keys(unused).length > 0) setAside[id] = unused;
+    return next;
+  });
+  const { setAside: _setAside, ...rest } = draft;
+  return Object.keys(setAside).length > 0
+    ? { ...rest, parameters, setAside }
+    : { ...rest, parameters };
+}
+
 /** A parameter without settings given as nothing. */
 function cleanParameter(parameter: Parameter): Parameter {
-  const next: Parameter = { ...parameter };
+  const next = controlParameter(parameter);
   if (next.default === undefined || next.default === null) delete next.default;
   if (!next.multiple) delete next.multiple;
   if (!next.required) delete next.required;
@@ -664,7 +706,7 @@ function moved<T extends { id: string }>(list: readonly T[], id: string, to: num
  */
 function carriedOnto(
   state: EditorState,
-  dashboard: Dashboard,
+  dashboard: DashboardRead,
   base: DashboardDraft,
 ): { state: EditorState; replaced: ReplacedThing[] } {
   const saved = draftOf(dashboard);

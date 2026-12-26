@@ -12,6 +12,7 @@ import type {
 import { exactDivide } from "../dialects/doubles.ts";
 import { join, numberParam, param, raw, type Sql, soleParam, sql, wholeParam } from "../sql.ts";
 import { bounded } from "./expr.ts";
+import { readable } from "./presence.ts";
 import { compareBinned, TIME_WRITERS } from "./time.ts";
 
 /**
@@ -56,7 +57,7 @@ function compareValues(context: CallContext, operator: Comparison): Compiled {
   const right = asDouble(second, first);
   if (operator === "=" && (isNull(left) || isNull(right))) {
     if (isNull(left) && isNull(right)) return definite(raw("(1 = 1)"));
-    return definite(sql`(${(isNull(left) ? right : left).sql} IS NULL)`);
+    return definite(sql`(${readable(isNull(left) ? right : left).sql} IS NULL)`);
   }
   if (left.time !== undefined && right.time !== undefined) {
     return bool(context.time.compare(operator, left, right));
@@ -171,7 +172,7 @@ const notEqual: FunctionWriter = (context) => {
   const [left, right] = context.args as [Compiled, Compiled];
   if (isNull(left) || isNull(right)) {
     if (isNull(left) && isNull(right)) return definite(raw("(1 = 0)"));
-    return definite(sql`(${(isNull(left) ? right : left).sql} IS NOT NULL)`);
+    return definite(sql`(${readable(isNull(left) ? right : left).sql} IS NOT NULL)`);
   }
   return definite(negation(compareValues(context, "=").sql, context.dialect));
 };
@@ -290,7 +291,7 @@ const inList: FunctionWriter = (context) => {
       }
     }
   }
-  if (missing) parts.push(sql`${subject.sql} IS NULL`);
+  if (missing) parts.push(sql`${readable(subject).sql} IS NULL`);
   if (parts.length === 0) return definite(raw("(1 = 0)"));
   return bool(parts.length === 1 ? sql`(${parts[0] as Sql})` : sql`(${join(parts, " OR ")})`);
 };

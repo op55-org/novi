@@ -259,6 +259,8 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
     form: FORM,
     // A subject is unique at its issuer, and a pairwise one (Entra ID's) at its client too.
     identifies: ["issuer", "clientId"],
+    // The client secret goes to the token endpoint the issuer publishes.
+    resetOn: ["issuer"],
 
     async normalize(services, value) {
       const settings = readSettings(services, value);

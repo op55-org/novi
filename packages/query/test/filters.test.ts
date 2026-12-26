@@ -53,14 +53,24 @@ function inputs(editor: FilterEditor, type: BaseType, fn: string): FilterInput[]
             { editor, value: "2026-01-15" },
             { editor, value: "2026-01-15T10:00:00Z" },
           ];
-    case "date-range":
+    case "date-range": {
+      // Each end is a day or an instant by itself, where the column has times.
+      const mixed: FilterInput[] =
+        type === "date"
+          ? []
+          : [
+              { editor, from: "2026-01-15", to: "2026-02-01T00:00:00Z" },
+              { editor, from: "2026-01-01T09:30:00Z", to: "2026-01-20" },
+            ];
       return fn === "time-range"
         ? [
             { editor, from: "2026-01-01", to: "2026-01-31" },
             { editor, from: null, to: "2026-01-31" },
             { editor, from: "2026-01-01", to: null },
+            ...mixed,
           ]
-        : [{ editor, from: "2026-01-01", to: "2026-01-31" }];
+        : [{ editor, from: "2026-01-01", to: "2026-01-31" }, ...mixed];
+    }
     case "relative":
       return [
         {
@@ -171,6 +181,14 @@ describe("buildFilter and readFilter", () => {
     const cases: [ReturnType<typeof buildFilter>, string][] = [
       [
         buildFilter(signedUp, "=", { editor: "date", value: "2026-01-15T10:00:00Z" }),
+        "Expected a date, such as 2026-01-15.",
+      ],
+      [
+        buildFilter(signedUp, "between", {
+          editor: "date-range",
+          from: "2026-01-15",
+          to: "2026-02-01T00:00:00Z",
+        }),
         "Expected a date, such as 2026-01-15.",
       ],
       [

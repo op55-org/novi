@@ -272,7 +272,21 @@ describe("a save through the page naming a draft it does not finish", () => {
     const before = await rows();
 
     let revision = question.revision;
+    const stale = (draftId?: string) =>
+      world.clients.analyst.call(questionRoutes.update, {
+        params: { id: question.id },
+        body: {
+          revision: question.revision + 100,
+          description: "Stale",
+          ...(draftId ? { draftId } : {}),
+        },
+      });
+    const ordinary = await stale();
+    expect(ordinary.status).toBe(409);
     for (const draftId of [someoneElses, expired, ofADashboard, newId()]) {
+      const refused = await stale(draftId);
+      expect(refused.status).toBe(ordinary.status);
+      expect(refused.body).toEqual(ordinary.body);
       const changed = await world.clients.analyst.ok(questionRoutes.update, {
         params: { id: question.id },
         body: { revision, description: `Saved naming ${draftId}`, draftId },
