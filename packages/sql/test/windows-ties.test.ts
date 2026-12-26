@@ -226,10 +226,9 @@ async function readOn(subject: Reading, size: number, rounds: number): Promise<V
 }
 
 forEachEngine(({ engines, descriptor, it: test }) => {
-  describe("windows of rows that share a time", () => {
-    // InfluxDB's tables hold one timestamp: its `time` is among the columns read above.
-    if (descriptor === INFLUXDB) return;
-
+  // InfluxDB's tables hold one timestamp: its `time` is among the columns read above.
+  const block = descriptor === INFLUXDB ? describe.skip : describe;
+  block("windows of rows that share a time", () => {
     beforeAll(async () => {
       for (const engine of engines) await createTimes(engine);
     });

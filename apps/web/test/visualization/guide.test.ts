@@ -112,7 +112,8 @@ describe("the guide to adding a chart type", () => {
       for (const line of block.lines) {
         const command = line.replace(/#.*$/, "").trim();
         if (command === "") continue;
-        const filtered = /^pnpm --filter (\S+) (\S+)$/.exec(command);
+        // A command may have settings written before it.
+        const filtered = /^(?:[A-Z_]+=\S+ )*pnpm --filter (\S+) (\S+)$/.exec(command);
         if (filtered === null) {
           faults.push(`a command not held: ${command}`);
           continue;
