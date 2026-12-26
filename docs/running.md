@@ -1119,6 +1119,8 @@ errors each refusal names. Only a run on an account shows:
   job and the columns of each page before its rows (Novi refuses one that does
   not), and that every timestamp arrives as whole microseconds, those within a record or a
   list too;
+- that `tables.list` calls itself `bigquery#tableList`, and counts the tables it
+  lists: Novi ends a listing as failed where either is not so;
 - the words of errors Novi reads: a required partition filter, a number past
   its range, and a place in the statement;
 - what a job that failed says it read;

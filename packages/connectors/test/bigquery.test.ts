@@ -3004,14 +3004,33 @@ describe("listing tables", () => {
         asBefore();
       }
     }
-    // It says there are some, and gives none.
-    const hidden = service.alters((body, seen) => {
-      if (!page("tables")(seen)) return;
-      delete body.tables;
-      delete body.nextPageToken;
+    // Its count is not how many it lists: with none, with one of three, with one named twice, or with more.
+    service.namesPerPage = 1000;
+    const some = (...tables: string[]) =>
+      tables.map((tableId) => ({ kind: "bigquery#table", tableReference: { ...one, tableId } }));
+    const counted: Record<string, JsonObject> = {
+      none: { tables: [], totalItems: 3 },
+      "one of three": { tables: some("t1"), totalItems: 3 },
+      "one of three twice": { tables: some("t1", "t1", "t2"), totalItems: 3 },
+      "more than there are": { tables: some("t1", "t2", "t3"), totalItems: 2 },
+      // A table's own resource is no list, whatever stands beside it.
+      "a table": { kind: "bigquery#table", tables: undefined, totalItems: undefined },
+    };
+    for (const [name, change] of Object.entries(counted)) {
+      const asBefore = service.alters((body, seen) => {
+        if (page("tables")(seen)) Object.assign(body, change);
+      });
+      const error = await failure(all(connection));
+      expect({ name, code: error.code }).toEqual({ name, code: "datasource-unavailable" });
+      asBefore();
+    }
+    // One page counts them otherwise than the page before it.
+    service.namesPerPage = 2;
+    const recounted = service.alters((body, seen) => {
+      if (page("tables")(seen) && seen.query.pageToken === undefined) body.totalItems = 4;
     });
     expect(await failure(all(connection))).toMatchObject({ code: "datasource-unavailable" });
-    hidden();
+    recounted();
     expect(names(await all(connection))).toEqual(["a/t1", "a/t2", "a/t3"]);
   });
 

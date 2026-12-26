@@ -191,4 +191,21 @@ describe("a sync of BigQuery", () => {
     expect(await shown(source)).toMatchObject({ status: "ok", lastError: null });
     expect(await described("orders")).not.toHaveProperty("unread");
   });
+
+  it("takes no table for gone that a listing counts and does not name", async () => {
+    const source = await addSource("Short");
+    await syncDatasource(server.services, source);
+    const asBefore = service.alters((body, seen) => {
+      if (!seen.path.endsWith("/datasets/sales/tables")) return;
+      body.tables = (body.tables as JsonObject[]).slice(0, 1);
+      delete body.nextPageToken;
+    });
+    await expect(syncDatasource(server.services, source)).rejects.toThrow();
+    asBefore();
+    const active = await server.services.db
+      .select({ name: tables.name, active: tables.active })
+      .from(tables)
+      .where(eq(tables.datasourceId, source));
+    expect(active.map((each) => each.active)).toEqual([true, true, true]);
+  });
 });

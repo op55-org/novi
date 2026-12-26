@@ -13,6 +13,7 @@ import { PageTokens } from "./tokens.ts";
  *
  * A listing that ends says it covered everything, and what it left out is
  * taken to be gone: so an answer that is not a page of the list asked for,
+ * a count of its items that is not how many it lists,
  * a page that leads back to one before it, and a location BigQuery could
  * not reach all fail it. One table that BigQuery names and does not describe
  * is listed as not read (`IntrospectedTable.unread`), and the listing goes
@@ -40,8 +41,8 @@ const OF_ONE_TABLE: ReadonlySet<string> = new Set([
 
 /** The kind each list says it is. */
 const LISTS = {
-  datasets: /^bigquery#datasetList$/,
-  tables: /^bigquery#table/,
+  datasets: "bigquery#datasetList",
+  tables: "bigquery#tableList",
 } as const;
 
 export interface CatalogOptions {
@@ -170,10 +171,14 @@ export class Catalog {
     from: string,
     signal: AbortSignal | undefined,
   ): Promise<{ names: string[]; more: boolean }> {
-    let names: string[] = [];
+    const names: string[] = [];
     let more = false;
     const keepFirst = () => {
-      names = [...new Set(names)].sort();
+      // Counted twice, one name would stand for another that the listing left out.
+      if (new Set(names).size < names.length) {
+        throw new UnreadableAnswer("A listing names a table twice.");
+      }
+      names.sort();
       if (names.length > this.#namesHeld) {
         names.length = this.#namesHeld;
         more = true;
@@ -221,9 +226,11 @@ export class Catalog {
     const tokens = new PageTokens();
     let pageToken: string | undefined;
     let listed = 0;
+    /** How many items there are in all, where a page says (`tables.list` does). */
+    let total: number | undefined;
     do {
       const page = await this.#ask({ path, query: { maxResults, pageToken }, signal }, project);
-      if (!LISTS[list].test(textOf(page.kind) ?? "")) {
+      if (page.kind !== LISTS[list]) {
         throw new UnreadableAnswer("The answer is not the list that was asked for.");
       }
       // Said beside the names it could list: taken for all there are, the rest would be dropped.
@@ -236,8 +243,12 @@ export class Catalog {
       listed += items.length;
       pageToken = textOf(page.nextPageToken);
       if (pageToken !== undefined) tokens.take(pageToken);
-      else if (listed === 0 && (countOf(page.totalItems) ?? 0) > 0) {
-        throw new UnreadableAnswer("A listing says there are items, and lists none.");
+      const said = countOf(page.totalItems);
+      const changed = said !== undefined && total !== undefined && said !== total;
+      total ??= said;
+      // Taken for all there are, fewer would have a sync retire the rest.
+      if (changed || (pageToken === undefined && total !== undefined && total !== listed)) {
+        throw new UnreadableAnswer("A listing says there are more items than it lists, or fewer.");
       }
       yield items;
     } while (pageToken !== undefined);
