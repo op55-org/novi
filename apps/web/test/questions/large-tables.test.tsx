@@ -727,7 +727,7 @@ describe("a table the row limit cut", () => {
     expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull();
   });
 
-  it("ends its reading once the person may no longer read it: its menu closes, its rows take no clicks, and Refresh reads the question again", async () => {
+  it("goes once the person may no longer read it, its menu too, and the page says why and asks for nothing again", async () => {
     const { api } = shop();
     const { queryClient } = openQuestion(api, `/question/${ID}`);
     await idsShown();
@@ -746,36 +746,18 @@ describe("a table the row limit cut", () => {
     if (scroller === null) throw new Error("No scroller.");
     scroller.scrollTop = 1_500 * 40;
     fireEvent.scroll(scroller);
-    const notice = await noticeShown();
-    expect(notice.words).toBe("These rows are out of date.");
-    expect(notice.button?.textContent).toBe("Refresh");
-    await waitFor(() =>
-      expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull(),
-    );
-    // The line under the table says why, in the server's words, and nothing offers Retry.
-    await lineSays(/^You do not have access to the data this reads\. Ask an administrator/);
-    expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(/Opened/);
-    expect(within(answer).queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(queryClient.getQueryData(tableKey(addressOf(orders)))).toBeNull();
-    // Its rows act on nothing, from the keyboard or the pointer.
-    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
-    fireEvent.keyDown(grid, { key: "ArrowDown" });
-    fireEvent.keyDown(grid, { key: "Enter" });
-    const cell = [...answer.querySelectorAll<HTMLElement>("[role=gridcell]")].find(
-      (each) => each.textContent === "1",
-    );
-    if (cell === undefined) throw new Error("No cell of the first row.");
-    press(cell);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull();
-    // Refresh reads the question again, which the server refuses: the page says so, with no rows.
-    const runs = api.runs.length;
-    fireEvent.click(notice.button as HTMLElement);
-    await waitFor(() => expect(api.runs.length).toBe(runs + 1));
-    await waitFor(() => expect(document.querySelector(".viz-reading")).toBeNull());
     expect(
-      await screen.findByText(/^You do not have access to the data this reads\./),
+      await screen.findByText(
+        /^You do not have access to the data this reads\. Ask an administrator/,
+      ),
     ).toBeDefined();
+    expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull();
+    expect(document.querySelector("[role=gridcell]")).toBeNull();
+    await waitFor(() => expect(queryClient.getQueryData(tableKey(addressOf(orders)))).toBeNull());
+    const asked = api.windows?.asked.length;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(api.windows?.asked.length).toBe(asked);
+    expect(api.runs).toHaveLength(1);
   });
 
   it("keeps the columns where the person moved, widened, and hid them through Refresh", async () => {
@@ -1458,6 +1440,15 @@ describe("a pivot the row limit cut", () => {
       if (!scroller) throw new Error("No scroller.");
       scroller.scrollTop = 1500 * 40;
       fireEvent.scroll(scroller);
+      if (change === "lost access") {
+        expect(
+          await screen.findByText(
+            /^You do not have access to the data this reads\. Ask an administrator/,
+          ),
+        ).toBeDefined();
+        expect(document.querySelector("[role=gridcell]")).toBeNull();
+        return;
+      }
       const notice = await noticeShown();
       if (change === "unreachable window") {
         expect(notice.words).toBe(far);
@@ -1466,19 +1457,15 @@ describe("a pivot the row limit cut", () => {
       }
       expect(notice.words).toBe("These rows are out of date.");
       expect(notice.button?.textContent).toBe("Refresh");
-      if (change === "lost access") {
-        await lineSays(/^You do not have access to the data this reads\. Ask an administrator/);
-      } else {
-        if (notice.button) fireEvent.click(notice.button);
-        await waitFor(() =>
-          expect(
-            api.windowCalls.some(
-              ({ body }) => body?.revision === revision + 1 && body?.reading === null,
-            ),
-          ).toBe(true),
-        );
-        await idsShown();
-      }
+      if (notice.button) fireEvent.click(notice.button);
+      await waitFor(() =>
+        expect(
+          api.windowCalls.some(
+            ({ body }) => body?.revision === revision + 1 && body?.reading === null,
+          ),
+        ).toBe(true),
+      );
+      await idsShown();
     },
   );
   it("closes an open drill and takes no new clicks when the pivot goes out of date", async () => {
