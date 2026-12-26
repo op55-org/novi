@@ -87,8 +87,13 @@ export function nestedNames(
     [a, b],
     [b, a],
   ] as const) {
-    // A value for each row is the most a grouping has: one without has fewer.
-    if (oneRowAValue(stats, inner.name) && !oneRowAValue(stats, outer.name)) {
+    // A value for each row is the most a grouping has: one without has fewer. Past what is counted
+    // (`DISTINCT_CAP`) none is told to lie in another: saved charts' defaults are chosen by this.
+    if (
+      !statsOf(stats, inner.name).distinctCapped &&
+      oneRowAValue(stats, inner.name) &&
+      !oneRowAValue(stats, outer.name)
+    ) {
       return { inner, outer };
     }
   }

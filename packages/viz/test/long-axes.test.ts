@@ -172,25 +172,32 @@ describe("the automatic choice", () => {
   );
 });
 
+// A question saved without a series keeps none of its own: which it draws is decided anew each
+// time, by the values as far as they are counted. So past the count a chart draws what it did.
 describe("two groupings over a long axis", () => {
   const rows = DISTINCT_CAP + 1;
+  const channels = makeResult(
+    [AXES.time.column, { name: "channel", baseType: "string" }, COUNT],
+    Array.from({ length: rows }, (_, row) => [AXES.time.at(row), row % 2 ? "Web" : "Shop", row]),
+  );
 
-  it("draw one line where each day has one row, not a line for each weekday", async () => {
-    const result = makeResult(
-      [AXES.time.column, { name: "weekday", baseType: "string" }, COUNT],
-      Array.from({ length: rows }, (_, row) => [AXES.time.at(row), `Day ${row % 7}`, row]),
-    );
-    const { settings } = await draw("line", result);
-    expect(settings).toMatchObject({ x: "day", series: null });
+  it("draw a line for each channel, though each day has one row", async () => {
+    const { settings } = await draw("line", channels);
+    expect(settings).toMatchObject({ x: "day", series: "channel" });
   });
 
-  it("draw products as the bars, in the colors of their categories", async () => {
+  it("stack the channels chosen for an area", async () => {
+    const { settings } = await draw("area", channels, { series: "channel" });
+    expect(settings).toMatchObject({ x: "day", series: "channel", stack: "stacked" });
+  });
+
+  it("draw categories as the bars, in the colors of their products", async () => {
     const result = makeResult(
       [{ name: "category", baseType: "string" }, { name: "product", baseType: "string" }, COUNT],
       Array.from({ length: rows }, (_, row) => [`Category ${row % 5}`, `Product ${row}`, row]),
     );
     const { settings } = await draw("row", result);
-    expect(settings).toMatchObject({ x: "product", series: "category" });
+    expect(settings).toMatchObject({ x: "category", series: "product" });
   });
 });
 

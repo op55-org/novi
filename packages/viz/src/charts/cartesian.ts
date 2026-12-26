@@ -195,8 +195,10 @@ export function resolveCartesian(
             ) {
               return nested.outer.name;
             }
-            // Split only where the x groupings repeat: one row per x needs no series.
-            if (oneRowAValue(stats, x)) return null;
+            // Split only where the x groupings repeat: one row per x needs no series. Past what is
+            // counted of them (`DISTINCT_CAP`), they are taken to repeat: a saved chart's series
+            // are drawn by this, so it stays as it is.
+            if (statsOf(stats, x).distinct >= stats.rowCount) return null;
             // Where they repeat, a split however many values it has: drawn
             // unsplit, a line zigzags through every row at each x and bars
             // overlap. Past the palette, colors repeat; the picker ranks such
@@ -211,7 +213,7 @@ export function resolveCartesian(
   const xColumn = columnNamed(columns, x);
   const timeX = xColumn !== undefined && isTemporal(xColumn);
   const several = series !== null || yDrawn.length > 1;
-  const stacking = series !== null && x !== null && !oneRowAValue(stats, x);
+  const stacking = series !== null && x !== null && statsOf(stats, x).distinct < stats.rowCount;
 
   const stackOptions: readonly Stack[] = ["none", "stacked", "normalized"];
   // A stack adds its parts up: only measures that add up stack.
