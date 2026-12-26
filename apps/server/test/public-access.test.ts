@@ -285,11 +285,11 @@ for (const database of CLUSTER_DATABASES)
       const lookups = async (token: string) => {
         const trace: string[] = [];
         const stage = server(0).stage.hold((text) => {
-          const table =
-            /from "(settings|public_links|users|memberships|questions|dashboards|collections|sessions)"/i.exec(
-              text,
-            )?.[1];
-          if (table) trace.push(table);
+          // Every table a statement reads: one can read several.
+          const tables = text.matchAll(
+            /from "(settings|public_links|users|memberships|questions|dashboards|collections|sessions)"/gi,
+          );
+          trace.push(...[...tables].flatMap(([, table]) => table ?? []));
           return text.includes('insert into "rate_limits"');
         });
         stage.release();

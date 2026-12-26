@@ -43,6 +43,87 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+describe("the first page", () => {
+  it("opens on the one answer that says who is signed in", async () => {
+    const { api, secret } = browser();
+    const tab = open(api, `/collection/${secret}`);
+    await tab.page().findByRole("button", { name: /^Account menu for Ana/ });
+    await tab.page().findByRole("heading", { name: "Ana's plans" });
+    expect(api.callsTo("GET", /^\/api\/v1\/auth\/status$/)).toHaveLength(1);
+    expect(api.callsTo("GET", /^\/api\/v1\/me$/)).toHaveLength(0);
+  });
+});
+
+describe("who the first answer named", () => {
+  const STATUS = /^\/api\/v1\/auth\/status$/;
+  const accountOf = (tab: Tab, name: string) =>
+    tab.page().findByRole("button", { name: new RegExp(`^Account menu for ${name}`) });
+
+  it.each([
+    [
+      "they sign out",
+      async (api: FakeBrowserNovi, tab: Tab) => {
+        await signOut(userEvent.setup(), tab);
+        expect(api.signedIn).toBeNull();
+      },
+    ],
+    [
+      "a request finds their session over",
+      async (api: FakeBrowserNovi, tab: Tab) => {
+        api.signedIn = null;
+        await act(() => tab.app.queryClient().invalidateQueries());
+      },
+    ],
+    [
+      "they sign out in another tab",
+      async (api: FakeBrowserNovi) => {
+        const other = open(api, "/");
+        await other.page().findByRole("heading", { name: "Hello, Ana" });
+        await act(async () => {
+          await call(authRoutes.signOut);
+          await other.app.session.signedOut();
+        });
+      },
+    ],
+  ])("is nowhere in the page once %s, nor when the next person signs in", async (_, end) => {
+    const user = userEvent.setup();
+    const { api, ana, bo } = browser();
+    const tab = open(api, "/");
+    await accountOf(tab, "Ana");
+    // Ana is held twice: in the sign-in state, and as the person signed in.
+    expect(cached(tab).split(ana.email).length - 1).toBe(2);
+
+    await end(api, tab);
+    await waitFor(() => expect(tab.path()).toBe("/auth/sign-in"));
+    await tab.page().findByLabelText("Email");
+    expect(cached(tab)).not.toContain(ana.email);
+    expect(cached(tab)).not.toContain(ana.id);
+
+    await signIn(user, tab, bo);
+    await accountOf(tab, "Bo");
+    expect(cached(tab)).not.toContain(ana.email);
+    expect(cached(tab)).not.toContain(ana.id);
+    expectNowhere(/Ana/);
+  });
+
+  it("gives way to whoever another tab signs in while the answer is on its way", async () => {
+    const { api, ana, bo } = browser();
+    const answer = api.wire.hold("GET", STATUS);
+    const tab = open(api, "/");
+    await waitFor(() => expect(answer.count()).toBe(1));
+
+    // The answer names Ana; Bo signs in elsewhere before it comes.
+    api.signedIn = bo.id;
+    const other = open(api, "/auth/sign-in");
+    await act(() => other.app.session.signedIn(api.me(bo), "/"));
+    answer.end();
+
+    await accountOf(tab, "Bo");
+    await tab.page().findByRole("heading", { name: "Hello, Bo" });
+    expect(cached(tab)).not.toContain(ana.email);
+  });
+});
+
 describe("in one tab", () => {
   it("shows the next person nothing the first one loaded, kept, or was told", async () => {
     const user = userEvent.setup();

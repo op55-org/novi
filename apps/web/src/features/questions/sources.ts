@@ -1,7 +1,7 @@
-import { isNoviError, type Question, questionRoutes } from "@novi/core";
+import { isNoviError, type Question } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
-import { apiQuery } from "../../api/index.ts";
+import { questionQuery } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 
 /**
@@ -27,7 +27,7 @@ export function useSettled<T>(value: T, delay = 250): T {
 export function useReadQuestion(): (id: string) => Promise<Question> {
   const queryClient = useQueryClient();
   return useCallback(
-    (id: string) => queryClient.fetchQuery(apiQuery(questionRoutes.get, { params: { id } })),
+    (id: string) => queryClient.fetchQuery(questionQuery(queryClient, id)),
     [queryClient],
   );
 }

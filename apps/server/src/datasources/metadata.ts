@@ -23,6 +23,7 @@ import { keyMatch } from "@novi/query";
 import { and, asc, eq, getTableColumns, ilike, isNull, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, seesAllRows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { canUpload } from "../access/uploads.ts";
 import { queueReads } from "../content/reads.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
@@ -159,20 +160,31 @@ async function seenAccess(
  * those hidden in the data model and those they may not build on: a
  * picker's part is never emptied after it is read.
  */
-export async function tableList(
+export const tableList = (
   services: Pick<Services, "db" | "secrets" | "engines">,
   checker: AccessChecker,
   datasourceId: string,
-  input: {
-    q?: string | undefined;
-    buildable?: "true" | undefined;
-    checkKeys?: "true" | undefined;
-    schema?: string | undefined;
-    name?: string | undefined;
-    ignoreCase?: "true" | undefined;
-    cursor?: string | undefined;
-    limit?: number | undefined;
-  },
+  input: TableListInput,
+): Promise<{ tables: TableSummary[]; nextCursor: string | null }> =>
+  onSteadyAccess(checker, () => tableListOnce(services, checker, datasourceId, input));
+
+/** Which of a source's tables a list gives, and which part of them. */
+interface TableListInput {
+  q?: string | undefined;
+  buildable?: "true" | undefined;
+  checkKeys?: "true" | undefined;
+  schema?: string | undefined;
+  name?: string | undefined;
+  ignoreCase?: "true" | undefined;
+  cursor?: string | undefined;
+  limit?: number | undefined;
+}
+
+async function tableListOnce(
+  services: Pick<Services, "db" | "secrets" | "engines">,
+  checker: AccessChecker,
+  datasourceId: string,
+  input: TableListInput,
 ): Promise<{ tables: TableSummary[]; nextCursor: string | null }> {
   const buildable = input.buildable === "true";
   await requireSource(services, checker, datasourceId);

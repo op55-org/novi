@@ -6768,12 +6768,12 @@ and by the admin screens to explain):
   returns (`audience`): its owner for a personal collection,
   everyone when Everyone may see it, or the groups that may (the first
   three by name, and how many more), each decided by `core`'s
-  `groupsThatCanSee`: every group's grants are read once for a request and
-  indexed by collection (`ContentGrantIndex`), and each collection's path
-  is walked once, reading only the grants on it. Administrators can open
-  every collection, so `audience` leaves them out; screens say it wherever
-  a collection is offered or shown, and name administrators where nobody
-  but them and an owner can open it.
+  `groupsThatCanSee`: where the collections are and every group's grants
+  on their paths are read in one statement each time it is said, so it
+  names who could open them at one moment, and reads no other grant.
+  Administrators can open every collection, so `audience` leaves them
+  out; screens say it wherever a collection is offered or shown, and name
+  administrators where nobody but them and an owner can open it.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
 
@@ -6821,6 +6821,26 @@ groups themselves, and API responses carry what the person may do
 rename, edit, move, trash, restore; `canEditQuery`, `canQuery`), decided by
 the same function the routes refuse with (`access/actions.ts`), so the web
 app offers exactly those and never recomputes them.
+
+### Access that stands still
+
+A request reads each grant and each collection's place once and decides
+everything on them, and grants change while it does. Nothing is let out
+on access read before the thing itself, or something made after a grant
+was taken away would show to those who lost it.
+
+| Read | Keeps to it by |
+| --- | --- |
+| Questions, one or several (`readQuestions`); recent items; the data sources | Their order: the things first, where each is after it, then the grants |
+| Every list, the collection tree, and a dashboard with its cards | One last statement (`AccessChecker.stands`): whether the person, their groups, those groups' grants, and the places of the collections walked are what the answer was decided on |
+| Who can open a collection | One statement that reads its path and the grants on it |
+| A change | Its own transaction, under the locks that hold access still |
+
+When the last statement finds a difference, the read is made once more on
+access as it is then; if that moves too, it is refused (`unavailable`,
+"Try again in a moment.") and the web app asks again
+(`access/steady.ts`). A run is decided when it starts, on what is
+committed then.
 
 ### Lists
 
@@ -7517,7 +7537,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Directive | Allows | Why |
 | --- | --- | --- |
-| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The script that runs before the first paint (the theme, and asking who is signed in) is a file. |
 | `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
 | `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
 | `img-src 'self' blob:` | Images from the site, `blob:` addresses the page's own scripts made, and on a signed-in person's pages with a base map, its tile origins alone | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
@@ -7575,7 +7595,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Area | Route | Purpose |
 | --- | --- | --- |
-| Home | `/` | Recent items; onboarding when empty. Pinning is planned. |
+| Home | `/` | Recent items: what the person opened at its own page, so not the questions a dashboard's cards or another question read; onboarding when empty. Pinning is planned. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Trash | `/trash` | What was put in the trash, to restore. |
@@ -7631,6 +7651,23 @@ Every response carries one (`apps/server/src/http/security.ts`).
   at every end. What this leaves: the text of an unsaved question stays in
   that tab's session storage while nobody is signed in, until the tab
   closes or someone else signs in there. Nothing shows it.
+- A page opens on one answer: the sign-in state, which names the person to
+  their own session. The page's first script (`public/first.js`) asks for
+  it while the app's code is on its way, and the app takes that answer. It
+  listens to the browser's other tabs before it asks, and the app goes on
+  listening on the same channel (`app/tabs.ts`): a sign-out or a sign-in
+  told before the app is here throws the answer away, and the app asks for
+  itself, so no page opens as whoever was signed in before.
+- The code of most pages is loaded when the page is first opened. The
+  routes of a dashboard and a question start reading it at the same moment
+  (`app/readAhead.ts`), under the entry the page reads, so the two trips
+  to the server are one wait. A link that is only pointed at loads the
+  code and reads nothing, since opening is recorded; a page left before
+  its code came stops the read. A question is asked for by itself each
+  time it is opened, since dashboards and other questions read questions
+  beside their own: what the app holds of it, or is still reading, is
+  dropped, and its page shows the answer to its own request alone, which
+  decides that the person may see it and records it as opened.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was
@@ -7677,7 +7714,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   | --- | --- |
   | New question, a join | Each source's tables a question may be built on, a part at a time with the server's search (`table-list`, `buildable`); recent tables are checked against their entries. |
   | A question | The tables `tablesToRead` names, in rounds until it names none (two for most questions, at most five). An edit that adds a table is applied once those it would need are read: until then its choice shows it is working, and leaving ends it. |
-  | A dashboard | The tables of every card's question, in rounds shared by all of them; no card's drawing waits for them, only a card's click menu. |
+  | A dashboard | Every card's question, in one request once the first answers are in (`POST /api/v1/questions/read`, at most 100, each decided and answered as reading it alone is), the saved questions those are built on the same way, then the tables they read, in rounds shared by all of them; no card's drawing waits for them, only a card's click menu. |
   | The data model | A source's tables a part at a time (100) with a search; the open table by its id. A foreign key's target is a table searched for, then one of its keys. |
   | Data permissions | The tables and schemas the grants name, with the grants; the schemas and tables to add an exception on, a part at a time with a search, once the picker opens; a policy's table when its grant shows. |
   | Browse data | Each source's tables a question may be built on (`table-list`, `buildable`). |

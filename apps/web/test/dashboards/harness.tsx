@@ -26,6 +26,7 @@ import {
   parameterValuesSchema,
   type Query,
   type Question,
+  questionRoutes,
   type ResultColumn,
   type ResultSet,
   type RunEvent,
@@ -551,9 +552,10 @@ export class FakeDashboardApi {
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}` || route === "POST /api/v1/dashboards")
       await this.savesGate.pass(signal);
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
-    if (/^GET \/api\/v1\/questions\/[^/]+$/.test(route)) {
+    const questionIds = readIds({ method, path: url.pathname, body });
+    if (questionIds.length > 0) {
       await this.questionReadsGate.pass(signal);
-      await this.inputs.get(url.pathname.split("/").at(-1) ?? "")?.gate.pass(signal);
+      for (const id of questionIds) await this.inputs.get(id)?.gate.pass(signal);
     }
     if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
       await this.fieldReadsGate.pass(signal);
@@ -761,6 +763,17 @@ export class FakeDashboardApi {
     });
   }
 
+  /** One question, read alone or with others. */
+  private readQuestion(id: string): Answer {
+    const failure = this.inputs.get(id)?.failure;
+    if (failure) return failure;
+    if (this.refuseQuestionReads) return this.refuseQuestionReads;
+    const found = this.questions.get(id);
+    return found
+      ? ok(found)
+      : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
+  }
+
   private route(method: string, url: URL, route: string, body: Record<string, unknown>): Answer {
     if (route === "GET /api/v1/auth/status") {
       return ok({
@@ -871,14 +884,21 @@ export class FakeDashboardApi {
       return ok({ count: this.dependents.get(found.id) ?? 0 });
     }
     const questionGet = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
-    if (questionGet?.[1]) {
-      const failure = this.inputs.get(questionGet[1])?.failure;
-      if (failure) return failure;
-      if (this.refuseQuestionReads) return this.refuseQuestionReads;
-      const found = this.questions.get(questionGet[1]);
-      return found
-        ? ok(found)
-        : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
+    if (questionGet?.[1]) return this.readQuestion(questionGet[1]);
+    if (route === "POST /api/v1/questions/read") {
+      const parsed = questionRoutes.read.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+      const answers = parsed.data.ids.map((id) => ({ id, answer: this.readQuestion(id) }));
+      // A refusal is its question's alone; a server that fails, fails the request.
+      const failed = answers.find(({ answer }) => answer.status >= 500);
+      if (failed) return failed.answer;
+      return ok({
+        questions: answers.map(({ id, answer }) =>
+          answer.status === 200
+            ? { question: answer.body }
+            : { id, ...(answer.body as Record<string, unknown>) },
+        ),
+      });
     }
     const field = /^GET \/api\/v1\/fields\/([^/]+)\/values$/.exec(route);
     if (field?.[1]) {
@@ -1482,6 +1502,19 @@ export function openDashboard(
   const router = app.router();
   const queryClient = app.queryClient();
   return { ...view, router, queryClient, keep: app.keep(), toaster: app.toaster };
+}
+
+/** The questions a request reads, alone or together; none for a request that reads none. */
+function readIds(call: Pick<Call, "method" | "path" | "body">): string[] {
+  const alone = /^\/api\/v1\/questions\/([^/?]+)$/.exec(call.path)?.[1];
+  if (call.method === "GET" && alone) return [alone];
+  if (call.method !== "POST" || alone !== "read") return [];
+  return Array.isArray(call.body?.ids) ? call.body.ids.map(String) : [];
+}
+
+/** The questions each request for some asked for, in the order sent. */
+export function questionReads(api: FakeDashboardApi): string[][] {
+  return api.calls.map(readIds).filter((ids) => ids.length > 0);
 }
 
 /** The tables each read of tables with their fields asked for, by name, in the order sent. */
