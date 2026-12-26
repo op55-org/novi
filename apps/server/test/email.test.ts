@@ -1,43 +1,16 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newId, subscriptionRoutes as routes } from "@novi/core";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { email } from "../src/channels/email.ts";
 import { emailMessage } from "../src/channels/email-message.ts";
 import { channelConfigs } from "../src/db/schema.ts";
+import { makeCertificate } from "./support/certificate.ts";
 import { createTestServer } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
 import { waitFor } from "./support/waiting.ts";
 
-const folder = mkdtempSync(join(tmpdir(), "novi-cert-"));
-const key = join(folder, "key"),
-  cert = join(folder, "cert");
-beforeAll(() => {
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-subj",
-      "/CN=localhost",
-      "-addext",
-      "subjectAltName=IP:127.0.0.1",
-      "-keyout",
-      key,
-      "-out",
-      cert,
-      "-days",
-      "1",
-    ],
-    { stdio: "ignore" },
-  );
-});
-afterAll(() => rmSync(folder, { recursive: true, force: true }));
+const own = makeCertificate(["IP:127.0.0.1"]);
 const to = { name: "Reader", userId: newId(), email: "reader@example.org" };
 const message = {
   id: newId(),
@@ -54,8 +27,8 @@ const settings = {
   security: "plain",
 };
 it.each(["tls", "starttls"] as const)("checks the relay certificate over %s", async (tls) => {
-  const ca = readFileSync(cert, "utf8");
-  const server = await smtpServer({ tls, key: readFileSync(key, "utf8"), cert: ca });
+  const ca = own.cert;
+  const server = await smtpServer({ tls, ...own });
   try {
     const channel = email({ allowedHosts: [], ca });
     const value = channel.check({ ...settings, port: server.port, security: tls });
@@ -251,8 +224,7 @@ it.each(["hidden", "refuse", "pretend", "inject"] as const)(
     const relay = await smtpServer({
       tls: "starttls",
       upgrade,
-      key: readFileSync(key, "utf8"),
-      cert: readFileSync(cert, "utf8"),
+      ...own,
     });
     try {
       const channel = email({ allowedHosts: [], timeoutMs: 450 });
@@ -272,51 +244,30 @@ it.each(["hidden", "refuse", "pretend", "inject"] as const)(
   },
 );
 
-for (const [name, san, dates] of [
-  ["other", "DNS:other.example.org", []],
-  ["name only", "DNS:localhost", []],
-  ["expired", "IP:127.0.0.1", ["-not_before", "20200101000000Z", "-not_after", "20200102000000Z"]],
-  ["future", "IP:127.0.0.1", ["-not_before", "20400101000000Z", "-not_after", "20400102000000Z"]],
-] as const) {
-  it.each(["tls", "starttls"] as const)(
-    `refuses a trusted ${name} certificate over %s`,
-    async (tls) => {
-      const file = join(folder, name);
-      execFileSync(
-        "openssl",
-        [
-          "req",
-          "-x509",
-          "-key",
-          key,
-          "-subj",
-          "/CN=localhost",
-          "-addext",
-          `subjectAltName=${san}`,
-          "-out",
-          file,
-          ...dates,
-        ],
-        { stdio: "ignore" },
-      );
-      const ca = readFileSync(file, "utf8");
-      const relay = await smtpServer({ tls, cert: ca, key: readFileSync(key, "utf8") });
-      try {
-        await expect(
-          email({ allowedHosts: [], ca }).send(
-            { ...settings, security: tls, port: relay.port },
-            to,
-            message,
-            new AbortController().signal,
-          ),
-        ).rejects.toThrow(/TLS|certificate/);
-        expect(relay.messages).toHaveLength(0);
-      } finally {
-        relay.close();
-      }
-    },
-  );
-}
+it.each([
+  ["other", "DNS:other.example.org", undefined],
+  ["name only", "DNS:localhost", undefined],
+  ["expired", "IP:127.0.0.1", ["20200101000000Z", "20200102000000Z"]],
+  ["future", "IP:127.0.0.1", ["20400101000000Z", "20400102000000Z"]],
+] as const)("refuses a trusted %s certificate", async (_name, san, validity) => {
+  const other = makeCertificate([san], validity);
+  for (const tls of ["tls", "starttls"] as const) {
+    const relay = await smtpServer({ tls, ...other });
+    try {
+      await expect(
+        email({ allowedHosts: [], ca: other.cert }).send(
+          { ...settings, security: tls, port: relay.port },
+          to,
+          message,
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow(/TLS|certificate/);
+      expect(relay.messages).toHaveLength(0);
+    } finally {
+      relay.close();
+    }
+  }
+});
 
 it("bounds an unfinished greeting and closes the socket", async () => {
   const relay = await smtpServer({ flood: true });

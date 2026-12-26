@@ -687,7 +687,7 @@ describe("the connection", () => {
     },
   );
 
-  const expired = ["-not_before", "20200101000000Z", "-not_after", "20200102000000Z"];
+  const expired = ["20200101000000Z", "20200102000000Z"] as const;
   const refused: [string, () => { cert: string; key: string }, FormValue, RegExp][] = [
     ["signed by no authority known here", () => own, { caCertificate: "" }, /could not verify/],
     ["for another name", () => makeCertificate(["DNS:other.example.com"]), {}, /for another name/],
