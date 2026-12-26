@@ -1,8 +1,11 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { dashboardRoutes } from "@novi/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
 import { useBoxes } from "../visualization/harness.tsx";
-import { columnTarget, dashboard, parameter, questionCard } from "./fixtures.ts";
+import { refuse } from "../wire.ts";
+import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
 import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
 
 /**
@@ -91,5 +94,37 @@ describe("a dashboard full screen", () => {
     await waitFor(() => expect(shown).toBeNull());
     await user.click(screen.getByRole("button", { name: "Options for Orders" }));
     expect(full.contains(await screen.findByRole("menu"))).toBe(false);
+  });
+
+  it("says inside what is shown that it could not be read again, with Retry", async () => {
+    const api = shop();
+    const tab = openDashboard(api);
+    await screen.findByRole("region", { name: "Orders" });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Full screen" }));
+    await waitFor(() => expect(shown).not.toBeNull());
+    const full = shown as Element;
+    const BEHIND = "Novi could not read this page again.";
+    api.refuseDashboard = refuse(503, "unavailable", "Novi's server is restarting. Try again.");
+    const readAgain = () =>
+      act(() =>
+        tab.queryClient.refetchQueries({
+          queryKey: apiKey(dashboardRoutes.get, { params: { id: DASHBOARD_ID } }),
+        }),
+      );
+    await readAgain();
+    expect(full.contains(await screen.findByText(BEHIND))).toBe(true);
+    expect(screen.getAllByText(BEHIND)).toHaveLength(1);
+
+    // Leaving full screen, the page says it where it does elsewhere.
+    await user.click(screen.getByRole("button", { name: "Leave full screen" }));
+    await waitFor(() => expect(full.contains(screen.getByText(BEHIND))).toBe(false));
+    await user.click(screen.getByRole("button", { name: "Full screen" }));
+    await waitFor(() => expect(full.contains(screen.getByText(BEHIND))).toBe(true));
+
+    api.refuseDashboard = null;
+    await user.click(within(full as HTMLElement).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText(BEHIND)).toBeNull());
+    expect(shown).toBe(full);
   });
 });

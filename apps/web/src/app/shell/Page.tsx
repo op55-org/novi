@@ -61,11 +61,13 @@ export interface PageProps {
   width?: "measure" | "full" | "narrow";
   /** The latest reading of what the page shows failed (`keptRead`): said above it, with Retry. */
   unread?: ReadAgain | undefined;
+  /** Where in the page to say that instead, while a part of it fills the screen without the rest. */
+  sayIn?: Element | null | undefined;
   children: ReactNode;
 }
 
 /** A page of the app: its content, its trail in the header, and its title in the browser. */
-export function Page({ title, crumbs, width = "measure", unread, children }: PageProps) {
+export function Page({ title, crumbs, width = "measure", unread, sayIn, children }: PageProps) {
   useDocumentTitle(title);
   const shell = useMaybeShell();
   const target = shell?.crumbsTarget ?? null;
@@ -80,18 +82,19 @@ export function Page({ title, crumbs, width = "measure", unread, children }: Pag
     });
   }, []);
   const behind = allUnread(unread, ...sections.values());
+  const line = behind ? (
+    <p className="app-page__unread" role="status">
+      {t("Novi could not read this page again.")}{" "}
+      <Button size="compact" variant="quiet" loading={behind.retrying} onClick={behind.retry}>
+        {t("Retry")}
+      </Button>
+    </p>
+  ) : null;
   return (
     <>
       {target && trail ? createPortal(<Breadcrumbs>{trail}</Breadcrumbs>, target) : null}
       <div className="app-page" data-width={width}>
-        {behind ? (
-          <p className="app-page__unread" role="status">
-            {t("Novi could not read this page again.")}{" "}
-            <Button size="compact" variant="quiet" loading={behind.retrying} onClick={behind.retry}>
-              {t("Retry")}
-            </Button>
-          </p>
-        ) : null}
+        {sayIn ? createPortal(line, sayIn) : line}
         <SectionContext.Provider value={say}>{children}</SectionContext.Provider>
       </div>
     </>

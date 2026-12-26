@@ -571,6 +571,8 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   useAutoRefresh(runner, refreshMinutes);
   const root = useRef<HTMLDivElement>(null);
   const fullScreen = useFullScreen(root);
+  // Full screen shows nothing outside the dashboard, so what the page says of its reading goes in it.
+  const [saidIn, setSaidIn] = useState<HTMLElement | null>(null);
   const [header, setHeader] = useState<HTMLElement | null>(null);
   useBarHeight(editing ? header : null, root);
 
@@ -2261,7 +2263,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   }
 
   return (
-    <Page title={draft.name} width="full" unread={unread}>
+    <Page title={draft.name} width="full" unread={unread} sayIn={saidIn}>
       <DashboardContext.Provider value={environment}>
         <CardOrderContext.Provider value={cardOrder}>
           {/* Full screen shows the dashboard alone: what floats over it goes inside. */}
@@ -2272,6 +2274,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
               data-editing={editing ? "" : undefined}
               data-full-screen={fullScreen.on ? "" : undefined}
             >
+              {fullScreen.on ? <div ref={setSaidIn} className="dash__said" /> : null}
               <header ref={setHeader} className="dash__header">
                 {editing ? (
                   <input

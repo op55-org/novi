@@ -18,6 +18,15 @@
   background: var(--stone-0);
 }
 
+/* Where full screen says that the page could not be read again: the gap below it is the grid's. */
+.dash__said:empty {
+  display: none;
+}
+
+.dash__said > .app-page__unread {
+  margin: 0;
+}
+
 /* -- Name and actions ----------------------------------------------------------------- */
 
 .dash__header {
