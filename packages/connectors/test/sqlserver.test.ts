@@ -4,7 +4,7 @@ import { checkServer, prelude, sessionStatement } from "../src/drivers/sqlserver
 import { failureOf } from "../src/drivers/sqlserver/failures.ts";
 import { checkSqlServerStatement } from "../src/drivers/sqlserver/gate.ts";
 import { readSqlServerSettings } from "../src/drivers/sqlserver/routes.ts";
-import { ConnectFailure } from "../src/drivers/sqlserver/session.ts";
+import { ConnectFailure, Session } from "../src/drivers/sqlserver/session.ts";
 import {
   boundValue,
   columnType,
@@ -296,8 +296,9 @@ describe("SQL Server's types", () => {
     ["sql_variant", { type: { name: "Variant" }, dataLength: 8009 }, true],
     [null, { type: { name: "UDT" }, udtInfo: { typeName: "geography" } }, true],
     [null, { type: { name: "UDT" }, udtInfo: { typeName: "geometry" } }, false],
-    // A type of a later SQL Server's is shown as text, whatever it is sent as.
-    ["quaternion(4)", { type: { name: "VarBinary" }, dataLength: 32 }, true],
+    // A type of a later SQL Server's, which nothing sent can be held to.
+    ["quaternion(4)", { type: { name: "VarBinary" }, dataLength: 32 }, false],
+    ["quaternion(4)", { type: { name: "NVarChar" }, dataLength: 65_535 }, false],
   ])("takes %s sent as %j as the column described: %s", (systemType, sent, same) => {
     const column = described(systemType, systemType === null ? { userType: "geography" } : {});
     expect(isAsDescribed([column], [{ colName: "x", ...sent }])).toBe(same);
@@ -798,6 +799,26 @@ onStandIn("on a stand-in that speaks TDS", () => {
     );
     // The connection goes on.
     expect(await rowsOf(await connection.run(sql("SELECT 2"), options()))).toEqual([[1]]);
+  });
+
+  it("shows no row of a column of a type it does not know, and says which", async () => {
+    const { standIn, connection } = await source({
+      answers: always({ columns: [{ name: "turn", type: "int" }], rows: [[1]] }),
+    });
+    const describe = Session.prototype.describe;
+    vi.spyOn(Session.prototype, "describe").mockImplementation(async function (
+      this: Session,
+      ...asked
+    ) {
+      const columns = await describe.apply(this, asked);
+      return columns.map((column) => ({ ...column, systemType: "quaternion(4)" }));
+    });
+    const error = await failure(connection.run(sql("SELECT turn FROM t"), options()));
+    expect(error.code).toBe("unsupported");
+    expect(error.message).toBe(
+      "Novi cannot read the column “turn”: its type, quaternion(4), is one it does not know. Leave the column out, or convert it to text in a SQL question.",
+    );
+    expect(standIn.logins).toHaveLength(1);
   });
 
   it("shows a server's version without the password it was given", async () => {

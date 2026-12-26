@@ -49,6 +49,7 @@ import {
   type DescribedColumn,
   driverValue,
   isAsDescribed,
+  ofUnknownType,
   resultColumn,
   textSizeFor,
 } from "./values.ts";
@@ -283,12 +284,20 @@ interface Limits extends SessionLimits {
   closeMs: number;
 }
 
-/** The end of a run whose result is not the one its description said. */
-const changed = () =>
-  new NoviError(
-    "query-failed",
-    "A table or a view this query reads was changed while it ran. Run it again.",
+/** The end of a run whose result is not the one its description said, or cannot be held to it. */
+function notAsDescribed(described: readonly DescribedColumn[]): NoviError {
+  const unknown = ofUnknownType(described);
+  if (unknown === undefined) {
+    return new NoviError(
+      "query-failed",
+      "A table or a view this query reads was changed while it ran. Run it again.",
+    );
+  }
+  return new NoviError(
+    "unsupported",
+    `Novi cannot read the column “${unknown.name ?? ""}”: its type, ${resultColumn(unknown).databaseType}, is one it does not know. Leave the column out, or convert it to text in a SQL question.`,
   );
+}
 
 class SqlServerConnection implements Connection {
   readonly #settings: SqlServerSettings;
@@ -630,7 +639,7 @@ class SqlServerConnection implements Connection {
         results++;
         // A second result is a second statement's.
         if (results > 1) rows.fail(multipleStatements());
-        else if (!isAsDescribed(described, sent)) rows.fail(changed());
+        else if (!isAsDescribed(described, sent)) rows.fail(notAsDescribed(described));
       },
       row: (row) => rows.add(row),
       // Text may take two bytes a character on the way, and is counted as it is written out.

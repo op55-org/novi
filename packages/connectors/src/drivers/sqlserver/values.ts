@@ -33,7 +33,7 @@ export type Reading =
   | { kind: "instant" }
   /** Its length only. */
   | { kind: "binary" }
-  /** An `sql_variant`'s value of any type, or one of a type Novi does not know: as its text. */
+  /** An `sql_variant`'s value, of any type: as its text. */
   | { kind: "variant" };
 
 /** What a type of SQL Server's is to Novi. */
@@ -235,14 +235,14 @@ const SENT_AS: Readonly<Record<string, readonly string[]>> = {
   vector: ["vector", "varchar(max)", "nvarchar(max)"],
 };
 
-/** The types a column described so may be sent as; null for a type Novi does not know, read as text whatever it is. */
-function comparable({ systemType, userType }: DescribedColumn): readonly string[] | null {
+/** The types a column described so may be sent as; none for a type Novi does not know, whose values nothing can be held to. */
+function comparable({ systemType, userType }: DescribedColumn): readonly string[] {
   if (systemType === null) return [`assembly ${(userType ?? "").toLowerCase()}`];
   const [, own = "", held] =
     /^(\w+)(?:\(([^)]*)\))?$/.exec(systemType.toLowerCase().replace(/\s+/g, "")) ?? [];
   const others = SENT_AS[own];
   if (others !== undefined) return others;
-  if (TYPES[own] === undefined) return null;
+  if (TYPES[own] === undefined) return [];
   // A type written without what it holds has what SQL Server gives it then.
   if (own === "decimal" || own === "numeric") {
     const [precision, scale = "0"] = (held ?? "18").split(",");
@@ -252,11 +252,16 @@ function comparable({ systemType, userType }: DescribedColumn): readonly string[
   return [LENGTHS[own] === undefined ? own : `${own}(${held ?? "1"})`];
 }
 
+/** The first column of a type Novi does not know, if there is one: its values could not be told from another type's. */
+export const ofUnknownType = (described: readonly DescribedColumn[]): DescribedColumn | undefined =>
+  described.find((column) => comparable(column).length === 0);
+
 /**
  * Whether what the server sends with a statement's rows is what it described
  * the statement to give: the same columns, in the same order, by name and by
  * type. It is not where a table or a view the statement reads was changed
- * between the two.
+ * between the two, nor where a column is of a type Novi does not know
+ * (`ofUnknownType`).
  */
 export function isAsDescribed(
   described: readonly DescribedColumn[],
@@ -266,8 +271,7 @@ export function isAsDescribed(
     described.length === sent.length &&
     described.every((column, index) => {
       const own = sent[index] as SentColumn;
-      const types = comparable(column);
-      return (column.name ?? "") === own.colName && (types?.includes(sentType(own)) ?? true);
+      return (column.name ?? "") === own.colName && comparable(column).includes(sentType(own));
     })
   );
 }
