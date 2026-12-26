@@ -1,16 +1,15 @@
 import { REPORT_LIMITS, subscriptionRoutes as routes, settingsRoutes } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import type { Executor } from "../src/db/database.ts";
+import { type Database, type Executor, rowsOf } from "../src/db/database.ts";
 import { rateLimits, sendings, subscriptions } from "../src/db/schema.ts";
 import type { Services } from "../src/services.ts";
 import * as calendar from "../src/subscriptions/schedule.ts";
 import { ON_POSTGRES, POSTGRES_URL } from "./support/cluster.ts";
-import { lockWaiters } from "./support/deletions.ts";
 import { manualClock } from "./support/server.ts";
 import { confirmed } from "./support/subscribing.ts";
 import { type TwoServers, twoServers } from "./support/two-servers.ts";
-import { opening } from "./support/waiting.ts";
+import { opening, waitFor } from "./support/waiting.ts";
 
 // Two servers' transactions overlap only on a real PostgreSQL. A daily 09:01 is due a minute
 // after the clock starts.
@@ -176,6 +175,19 @@ test("two servers count what one person sends by hand together", async (w) => {
   expect(await c.db.select().from(sendings)).toHaveLength(1);
 });
 
+/**
+ * Waits until a session waits for a lock that `tx` has. Others may wait meanwhile, for one
+ * another: a run's heartbeat for the row its answer is written in.
+ */
+async function heldUpBy(tx: Executor, db: Database): Promise<void> {
+  const [holder] = rowsOf(await tx.execute(sql`select pg_backend_pid() as pid`));
+  await waitFor(async () => {
+    const waiting = await db.execute(sql`select pid from pg_stat_activity
+      where datname = current_database() and ${Number(holder?.pid)}::int = any(pg_blocking_pids(pid))`);
+    return rowsOf(waiting).length > 0;
+  }, "a session held up by the transaction");
+}
+
 test("a report handed over while a zone is being saved waits for it and goes once", async (w) => {
   const { a, b, c, admin, id } = w;
   await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
@@ -187,7 +199,7 @@ test("a report handed over while a zone is being saved waits for it and goes onc
     await settle(services, tx);
     // The schedule's row is locked until the zone is committed, and the handoff meets it.
     sending = b.jobs.runDue();
-    await lockWaiters(c.db, 1);
+    await heldUpBy(tx, c.db);
   });
   expect((await w.zone("Asia/Tokyo")).status).toBe(200);
   await sending;
