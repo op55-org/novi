@@ -1497,7 +1497,7 @@ packages:
     resolution: {integrity: sha512-iaiV2wyzJ4mW358NX4CX3yGit+WjKYzpaQ+rldK9BjL/5jFpeV6ruWnZVq7MEyMn3Gd0DLi8g/79NZAAQaGscw==}
 
   '@herceg/react@file:vendor/herceg-react-0.1.0.tgz':
-    resolution: {integrity: sha512-sfR37ssN/NQ7dqjVVtHNU0Jj4ITyt8l7znF6U8BsrYdNbdcobf90ZffvvWfu/PhfvRLGnm+V948uZrDcc4aesQ==, tarball: file:vendor/herceg-react-0.1.0.tgz}
+    resolution: {integrity: sha512-5BZ+qt1VqlORiBLedwmaITRuUK6JTFAHfQzZwfyAnSRKhHRvxlmKqwFfB7kGh2c9uxxih4J+d3hvsuMe/F7Imw==, tarball: file:vendor/herceg-react-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=20'}
     peerDependencies:
@@ -3370,7 +3370,7 @@ packages:
     resolution: {integrity: sha512-1ALZXSmCGmW3h8AMz4R4+QKSKFi7sNgXLVwmwB8FYVtl1CwQ3WDkSAEY/d5tp1g/vbQgq2s1WlHgfO3jbw1TsA==}
 
   herceg@file:vendor/herceg-0.1.0.tgz:
-    resolution: {integrity: sha512-v0U/dytoN9k+hx4ovPZOYKacrC+/g4BDMQBDjeLVBeawI8rnuz/GWlC6EUa29FyiFYghuIDOF6vkuYyDGbuINA==, tarball: file:vendor/herceg-0.1.0.tgz}
+    resolution: {integrity: sha512-kQle+wufr+vlxCltVMAZBAhIHvwx0IIFgbv9cHsZIbbS7n2dFEFdena5gApI/mkY0sXesNla7Lh7KrKZbzyK5w==, tarball: file:vendor/herceg-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=20'}
 
@@ -4256,14 +4256,14 @@ packages:
   std-env@4.3.0:
     resolution: {integrity: sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==}
 
+  strict-event-emitter-types@2.0.0:
+    resolution: {integrity: sha512-Nk/brWYpD85WlOgzw5h173aci0Teyv8YdIAEtV+N88nDB0dLlazZyJMIsN6eo1/AR61l+p6CJTG1JIyFaoNEEA==}
+
   string_decoder@1.4.0:
     resolution: {integrity: sha512-r8azg21Y67ckRmeG0hHol5CeDXMs4ZFkFT6eXMO39hX7khvJcopBcYTCeWZ0rQXkMoPh8lVdbjmsOMGL8krxRQ==}
 
   stringify-entities@4.0.5:
     resolution: {integrity: sha512-jNuI2fNNw5ecxrWmgm90R3iH0Kc/94AQwoQWoSUYphWzvmUA2pjFG34H56Z7Z3FkvH3FpYwwewKAa97oQnPFhw==}
-
-  strict-event-emitter-types@2.0.0:
-    resolution: {integrity: sha512-Nk/brWYpD85WlOgzw5h173aci0Teyv8YdIAEtV+N88nDB0dLlazZyJMIsN6eo1/AR61l+p6CJTG1JIyFaoNEEA==}
 
   style-mod@4.1.5:
     resolution: {integrity: sha512-WQ2llCZa9sZSkJA+aOwpg5DkfbAXFKGh//t3MRTBeruFiSBC+GXUmbBzrw3bXyboCWAbtCW9InDfBsXrRD/rAg==}
@@ -8401,6 +8401,8 @@ snapshots:
 
   std-env@4.3.0: {}
 
+  strict-event-emitter-types@2.0.0: {}
+
   string_decoder@1.4.0:
     dependencies:
       safe-buffer: 5.2.1
@@ -8409,8 +8411,6 @@ snapshots:
     dependencies:
       character-entities-html4: 2.1.0
       character-entities-legacy: 3.0.0
-
-  strict-event-emitter-types@2.0.0: {}
 
   style-mod@4.1.5: {}
 
@@ -8610,6 +8610,11 @@ snapshots:
 
   ws@8.23.1: {}
 
+  wsl-utils@1.0.1:
+    dependencies:
+      is-wsl: 3.1.1
+      powershell-utils: 0.2.1
+
   xml-crypto@6.4.0:
     dependencies:
       '@xmldom/is-dom-node': 1.0.1
@@ -8617,11 +8622,6 @@ snapshots:
       xpath: 0.0.33
 
   xpath@0.0.33: {}
-
-  wsl-utils@1.0.1:
-    dependencies:
-      is-wsl: 3.1.1
-      powershell-utils: 0.2.1
 
   xtend@4.0.2: {}
 

@@ -98,6 +98,16 @@ describe("faults once known, which Herceg mended", () => {
     expect(items.map((item) => item.rows)).toEqual([[0], [1], [2]]);
   });
 
+  it("a bar, a row, a line, and an area chart of 5,000 names place every one", async () => {
+    const result = makeResult(
+      [named, counted],
+      Array.from({ length: 5000 }, (_, index) => [`Team ${index + 1}`, 1 + ((index * 37) % 101)]),
+    );
+    for (const type of ["bar", "row", "line", "area"]) {
+      expect((await listed(type, result)).faults, type).toEqual([]);
+    }
+  });
+
   it("a treemap of 5,000 groups draws and lists every one", async () => {
     const result = makeResult(
       [named, counted],

@@ -6,7 +6,13 @@ import {
   type VisualizationPicture,
   type VisualizationRendered,
 } from "../../src/features/visualization/index.ts";
-import { registry, renderWithRegistry, useBoxes, useConsoleRecorder } from "./harness.tsx";
+import {
+  registry,
+  renderWithRegistry,
+  useBoxes,
+  useCanvases,
+  useConsoleRecorder,
+} from "./harness.tsx";
 
 /**
  * The drawing on screen as a picture: offered for what can be one, by the
@@ -70,6 +76,7 @@ async function offered(
 
 describe("a picture of the drawing on screen", () => {
   useBoxes();
+  useCanvases();
   const console = useConsoleRecorder();
   const saved = useSaved();
 
@@ -147,7 +154,7 @@ describe("a picture of the drawing on screen", () => {
     const bar = await registry.get("bar")?.example?.();
     if (bar === undefined) throw new Error("No bar example.");
     const { picture } = await offered("bar", bar);
-    // This test's browser has no canvas to draw on.
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null);
     await expect(picture?.save("png")).rejects.toThrow(/could not draw the picture as PNG/);
     expect(saved.files).toEqual([]);
   });
