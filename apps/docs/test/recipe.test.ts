@@ -80,7 +80,12 @@ function start(...args: string[]): { child: ChildProcess; ended: Promise<number 
   if (script === undefined) throw new Error("running.md no longer has the script.");
   const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const file = join(folder, "source-settings.sh");
-  writeFileSync(file, script.replace("https://bi.example.com", site));
+  // As it is written, but for the site and for how long it waits for one that does not answer.
+  expect(script).toContain("--max-time 5 ");
+  writeFileSync(
+    file,
+    script.replace("https://bi.example.com", site).replace("--max-time 5 ", "--max-time 1 "),
+  );
   const child = spawn("sh", [file, ...args], {
     env: { ...process.env, TMPDIR: temporary() },
     stdio: "pipe",
@@ -173,7 +178,7 @@ describe("the script for a data source's settings", () => {
     expect(paths().filter((path) => path.endsWith("/sign-out"))).toHaveLength(1);
     expect(said).toContain("Not signed out");
     expect(readdirSync(temporary())).toEqual([]);
-  }, 20_000);
+  });
 
   it("refused, says so with its exit and leaves nothing", async () => {
     holding = async (path) => {
