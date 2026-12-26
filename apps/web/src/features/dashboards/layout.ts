@@ -51,7 +51,7 @@ export function overlaps(a: Box, b: Box): boolean {
 }
 
 /** The first row below every box. */
-export function bottomOf(boxes: readonly Box[]): number {
+function bottomOf(boxes: readonly Box[]): number {
   return boxes.reduce((bottom, box) => Math.max(bottom, box.y + box.h), 0);
 }
 
@@ -81,19 +81,34 @@ export function readingOrder<T extends Box>(boxes: readonly T[]): T[] {
 }
 
 /**
+ * The boxes laid down in `order` (the same boxes, or one of them changed):
+ * each moves down until it overlaps none laid before it and, when they are
+ * packed to the `top`, then up as far as it can.
+ */
+function laidDown<T extends Box & { id: string }>(
+  boxes: readonly T[],
+  order: readonly T[],
+  top = false,
+): T[] {
+  const placed: T[] = [];
+  const free = (box: Box) => !placed.some((other) => overlaps(other, box));
+  for (const box of order) {
+    let next = box;
+    while (!free(next)) next = { ...next, y: next.y + 1 };
+    while (top && next.y > 0 && free({ ...next, y: next.y - 1 })) next = { ...next, y: next.y - 1 };
+    placed.push(next);
+  }
+  const byId = new Map(placed.map((box) => [box.id, box]));
+  return boxes.map((box) => byId.get(box.id) ?? box);
+}
+
+/**
  * The boxes with overlaps undone: in reading order, a box that overlaps one
  * placed before it moves down until it overlaps none. Boxes that overlap
  * nothing stay where they are.
  */
 export function withoutOverlaps<T extends Box & { id: string }>(boxes: readonly T[]): T[] {
-  const placed: T[] = [];
-  for (const box of readingOrder(boxes)) {
-    let next = box;
-    while (placed.some((other) => overlaps(other, next))) next = { ...next, y: next.y + 1 };
-    placed.push(next);
-  }
-  const byId = new Map(placed.map((box) => [box.id, box]));
-  return boxes.map((box) => byId.get(box.id) ?? box);
+  return laidDown(boxes, readingOrder(boxes));
 }
 
 /** A box kept inside the grid: within its columns, at least one cell, at most its width. */
@@ -124,15 +139,8 @@ export function placeBox<T extends Box & { id: string }>(
 ): T[] {
   const moving = boxes.find((candidate) => candidate.id === id);
   if (!moving) return [...boxes];
-  const target = { ...moving, ...clampBox(box) };
-  const placedBoxes: T[] = [target];
-  for (const other of readingOrder(boxes.filter((candidate) => candidate.id !== id))) {
-    let next = other;
-    while (placedBoxes.some((done) => overlaps(done, next))) next = { ...next, y: next.y + 1 };
-    placedBoxes.push(next);
-  }
-  const byId = new Map(placedBoxes.map((each) => [each.id, each]));
-  return boxes.map((each) => byId.get(each.id) ?? each);
+  const others = readingOrder(boxes.filter((candidate) => candidate.id !== id));
+  return laidDown(boxes, [{ ...moving, ...clampBox(box) }, ...others]);
 }
 
 /**
@@ -141,17 +149,7 @@ export function placeBox<T extends Box & { id: string }>(
  * grid does after every move on a packed dashboard, so the two agree.
  */
 export function packUp<T extends Box & { id: string }>(boxes: readonly T[]): T[] {
-  const placedBoxes: T[] = [];
-  for (const box of readingOrder(boxes)) {
-    let next = box;
-    while (placedBoxes.some((done) => overlaps(done, next))) next = { ...next, y: next.y + 1 };
-    while (next.y > 0 && !placedBoxes.some((done) => overlaps(done, { ...next, y: next.y - 1 }))) {
-      next = { ...next, y: next.y - 1 };
-    }
-    placedBoxes.push(next);
-  }
-  const byId = new Map(placedBoxes.map((each) => [each.id, each]));
-  return boxes.map((each) => byId.get(each.id) ?? each);
+  return laidDown(boxes, readingOrder(boxes), true);
 }
 
 /** Whether boxes are packed to the top: packing them would move none. */

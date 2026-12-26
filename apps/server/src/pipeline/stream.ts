@@ -119,7 +119,7 @@ export function eventStream(
           waiting.delete(wake);
           resolve(false);
         }, options.stallMs);
-        timer.unref?.();
+        timer.unref();
         waiting.add(wake);
       });
       if (!waited && open) {
@@ -195,7 +195,7 @@ export function eventStream(
         if (options.requestSignal.aborted) stop();
         else options.requestSignal.addEventListener("abort", onRequestAbort, { once: true });
         heartbeat = setInterval(beat, options.heartbeatMs);
-        heartbeat.unref?.();
+        heartbeat.unref();
         void (async () => {
           try {
             await work(stream, abort.signal);

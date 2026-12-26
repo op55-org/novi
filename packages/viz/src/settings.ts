@@ -243,13 +243,15 @@ export class SettingsReader {
   /**
    * One column: the stored one when the result has it, `accept` takes it,
    * and no picker apart from it holds it; else `fallback(free)`, where
-   * `free` passes the columns no picker apart from it holds or stores. A
-   * stored null means "none" and is kept when `optional`.
+   * `free` passes the columns no picker apart from it holds or stores (the
+   * first `accept` takes, where there is no `fallback`). A stored null
+   * means "none" and is kept when `optional`.
    */
   column(
     key: string,
     accept: (column: VizColumn) => boolean,
-    fallback: (free: (column: VizColumn) => boolean) => string | null,
+    fallback: (free: (column: VizColumn) => boolean) => string | null = (free) =>
+      this.columns.find((column) => accept(column) && free(column))?.name ?? null,
     optional = false,
   ): string | null {
     const value = this.stored[key];
@@ -356,7 +358,8 @@ export class SettingsReader {
   }
 
   /** Per-column settings (titles and displays), dropping columns the result no longer has. */
-  columnSettings(key = COLUMN_SETTINGS_KEY): Record<string, ColumnSettings> {
+  columnSettings(): Record<string, ColumnSettings> {
+    const key = COLUMN_SETTINGS_KEY;
     const all = this.entries(key, (entry, name) => {
       const settings: ColumnSettings = {};
       if (typeof entry.title === "string") settings.title = entry.title;
@@ -398,10 +401,8 @@ export interface SeriesSettings {
 }
 
 /** Per-series settings by series key. Series come and go with the data, so none are dropped. */
-export function readSeriesSettings(
-  reader: SettingsReader,
-  key = SERIES_SETTINGS_KEY,
-): Record<string, SeriesSettings> {
+export function readSeriesSettings(reader: SettingsReader): Record<string, SeriesSettings> {
+  const key = SERIES_SETTINGS_KEY;
   return reader.entries(key, (entry, name) => {
     const settings: SeriesSettings = {};
     const set = (at: string) => entry[at] !== undefined && entry[at] !== null;
@@ -562,6 +563,15 @@ export const axesSection = (options: { yScale?: boolean; yRange?: boolean } = {}
   }
   return { title: "Axes", controls };
 };
+
+/** The titles of a chart's two axes, where nothing else of them can be set. */
+export const axisTitlesSection = (): PanelSection => ({
+  title: "Axes",
+  controls: [
+    { kind: "text", key: "xTitle", label: "X axis title" },
+    { kind: "text", key: "yTitle", label: "Y axis title" },
+  ],
+});
 
 export const legendControl = (): PanelControl => ({
   kind: "choice",

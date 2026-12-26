@@ -1,5 +1,4 @@
 import {
-  ADMIN_GROUP_ID,
   type DataGrant,
   type DataLevel,
   type DataPermissions,
@@ -23,8 +22,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { apiQuery, call, keptRead, useListParts, useTables } from "../../../api/index.ts";
-import { useLeaveSignal } from "../../../app/saving.tsx";
+import {
+  apiQuery,
+  call,
+  isForbidden,
+  keptRead,
+  useListParts,
+  useTables,
+} from "../../../api/index.ts";
 import { useUnread } from "../../../app/shell/Page.tsx";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
@@ -35,21 +40,15 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
-  LoadMore,
   listEnd,
-  matches,
   Notice,
   Popover,
   PopoverContent,
   PopoverTrigger,
   Select,
   Skeleton,
-  useShownPart,
-  useToast,
 } from "../../../ui/index.ts";
-import { isForbidden } from "../people/data.ts";
-import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
-import { DraftBar } from "./DraftBar.tsx";
+import { ListSkeleton } from "../people/PeoplePage.tsx";
 import {
   dataKey,
   type GrantChange,
@@ -63,6 +62,7 @@ import {
   withSourceChoice,
 } from "./draft.ts";
 import { changeLine, type EffectContext, effectLine, effectOf, grantTarget } from "./effects.tsx";
+import { GrantsEditor, groupNames } from "./GrantsEditor.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { RowPolicy } from "./RowPolicy.tsx";
 import { shownChoice, sqlLine } from "./sql.ts";
@@ -160,8 +160,6 @@ function DataGrantsEditor({
   initial: DataPermissions;
 }) {
   const navigate = useNavigate();
-  const toast = useToast();
-  const leaving = useLeaveSignal();
   const draft = useGrantDraft<DataGrant, DataPermissions>({
     initial,
     queryKey: apiQuery(permissionRoutes.data, { params: { id: source.id } }).queryKey,
@@ -170,7 +168,6 @@ function DataGrantsEditor({
     replace: (body) => call(permissionRoutes.replaceData, { params: { id: source.id }, body }),
   });
   const [announcement, setAnnouncement] = useState("");
-  const [search, setSearch] = useState("");
 
   // Places chosen for a new exception: the grants as read name them only once it is saved.
   const [chosen, setChosen] = useState<{
@@ -211,12 +208,7 @@ function DataGrantsEditor({
   const people = useQuery(apiQuery(userRoutes.attributes));
   const attributes = people.data?.names ?? NO_NAMES;
 
-  const groups = useMemo(
-    () => initial.groups.filter((group) => group.id !== ADMIN_GROUP_ID),
-    [initial.groups],
-  );
-  const groupName = (id: string) =>
-    initial.groups.find((group) => group.id === id)?.name ?? t("A removed group");
+  const groupName = groupNames(initial.groups);
   const schemaOf = (tableId: string) => tableById.get(tableId)?.schema ?? null;
   const placeName = (scope: DataScope) => {
     if (scope.kind === "source") return source.name;
@@ -270,16 +262,16 @@ function DataGrantsEditor({
     setAnnouncement(said);
   };
 
-  const found = useMemo(
-    () => (search.trim() === "" ? groups : groups.filter((group) => matches(group.name, search))),
-    [groups, search],
-  );
-  const part = useShownPart(found);
-
   return (
-    <>
-      <div className="perm-toolbar">
-        {sources.length > 1 ? (
+    <GrantsEditor
+      draft={draft}
+      groups={initial.groups}
+      label={t("Groups on {source}", { source: source.name })}
+      subject={t("the permissions on {source}", { source: source.name })}
+      changes={changeWords}
+      said={announcement}
+      source={
+        sources.length > 1 ? (
           <Select
             aria-label={t("Data source")}
             className="perm-toolbar__source"
@@ -289,57 +281,26 @@ function DataGrantsEditor({
             }
             options={sources.map((each) => ({ value: each.id, label: each.name }))}
           />
-        ) : null}
-        {groups.length > 8 ? (
-          <SearchField value={search} onChange={setSearch} label={t("Search groups")} />
-        ) : null}
-      </div>
-      <ul className="perm-list" aria-label={t("Groups on {source}", { source: source.name })}>
-        {part.shown.map((group) => (
-          <GroupGrants
-            key={group.id}
-            group={group}
-            source={source}
-            grants={draft.held}
-            tableById={tableById}
-            schemaOf={schemaOf}
-            placeName={placeName}
-            tableWords={tableWords}
-            attributes={attributes}
-            effects={effects}
-            onKnow={know}
-            onChange={update}
-          />
-        ))}
-        {search.trim() === "" || matches(t("Administrators"), search) ? (
-          <li className="perm-group">
-            <p className="perm-sentence">
-              {tRich("{group} can do everything", {
-                group: <strong className="perm-group__name">{groupName(ADMIN_GROUP_ID)}</strong>,
-              })}
-            </p>
-          </li>
-        ) : null}
-      </ul>
-      <LoadMore hasMore={part.hasMore} onMore={part.more} />
-      <p className="visually-hidden" aria-live="polite">
-        {announcement}
-      </p>
-      <DraftBar
-        changes={changeWords}
-        subject={t("the permissions on {source}", { source: source.name })}
-        onSave={draft.save}
-        onDiscard={() => {
-          const undo = draft.discard();
-          toast({
-            title: t("Discarded"),
-            action: { label: t("Undo"), onAction: undo, until: leaving() },
-          });
-        }}
-        onTakeTheirs={draft.takeTheirs}
-        onKeepMine={draft.keepMine}
-      />
-    </>
+        ) : null
+      }
+    >
+      {(group) => (
+        <GroupGrants
+          key={group.id}
+          group={group}
+          source={source}
+          grants={draft.held}
+          tableById={tableById}
+          schemaOf={schemaOf}
+          placeName={placeName}
+          tableWords={tableWords}
+          attributes={attributes}
+          effects={effects}
+          onKnow={know}
+          onChange={update}
+        />
+      )}
+    </GrantsEditor>
   );
 }
 

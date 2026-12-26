@@ -12,31 +12,21 @@ import { layoutAmounts, partsOf, summedRows, sumsNeedDigits } from "../../charts
 import {
   baseOptions,
   categoryValues,
+  chosenFor,
   isSmall,
   legendOption,
   requireColumn,
+  seriesInfo,
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import {
-  defaultMeasure,
-  isNameGrouping,
-  isPartMeasure,
-  partRows,
-  requireAdditive,
-} from "../../charts/parts.ts";
+import { isNameGrouping, partRows, requireAdditive } from "../../charts/parts.ts";
 import { compactFormat } from "../../charts/single.ts";
-import { chosenColor, colorScale } from "../../colors.ts";
-import type {
-  ChartDrawing,
-  SeriesInfo,
-  StoredSettings,
-  VisualizationImplementation,
-} from "../../contracts.ts";
+import { chosenColor } from "../../colors.ts";
+import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { belowShare, compareDigits, sumDigits, writeDigits } from "../../exact.ts";
 import { formatOf } from "../../fields.ts";
 import { IssueList, originalRow } from "../../issues.ts";
-import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -50,6 +40,7 @@ import {
   seriesSection,
   titleSection,
 } from "../../settings.ts";
+import { isAdditiveMeasure } from "../../suitability.ts";
 import { MARK } from "../../table.ts";
 import { chromeColors } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
@@ -158,12 +149,8 @@ export const implementation: VisualizationImplementation<PieSettings> = {
   resolve(columns, _stats, stored) {
     const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
-    const dimension = reader.column(
-      "dimension",
-      isNameGrouping,
-      () => columns.find(isNameGrouping)?.name ?? null,
-    );
-    const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
+    const dimension = reader.column("dimension", isNameGrouping);
+    const value = reader.column("value", isAdditiveMeasure);
     // Kept within the panel's range, and said where they were not.
     const maxSlices = reader.number("maxSlices", 8) ?? 8;
     const minShare = reader.number("minShare", 0.02) ?? 0.02;
@@ -234,14 +221,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
         ]
       : totals;
     const keys = gathered ? parts.map((part) => part.name) : categoryValues(rows, dimension.name);
-    const overrides = recordByName<string>();
-    const titles = recordByName<string>();
-    for (const key of keys) {
-      const own = settings.seriesSettings[key];
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, context.theme, overrides);
+    const { overrides, titles, scale } = chosenFor(keys, settings, context.theme);
     if (gathered) {
       const own = overrides[OTHER];
       scale.map[OTHER] =
@@ -278,12 +258,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       [by],
       slices.numbers(measure.name),
     );
-    const name = valueNames(fields, dimension.name);
-    const series: SeriesInfo[] = keys.map((key) => ({
-      key,
-      label: name(key),
-      color: scale.map[key] ?? "",
-    }));
+    const series = seriesInfo(keys, valueNames(fields, dimension.name), scale);
 
     const marks: ChartMark[] = [
       pie(slices, {

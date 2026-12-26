@@ -9,10 +9,9 @@ import {
   REPORT_LIMITS,
   type ViewSort,
 } from "@novi/core";
-import { fileColumnNames, type ParameterWiring } from "@novi/query";
-import { and, eq } from "drizzle-orm";
-import { dashboardCards } from "../db/schema.ts";
-import { requireQuestionAt, visibleDashboard } from "./operations.ts";
+import { fileColumnNames } from "@novi/query";
+import { savedCard } from "./card.ts";
+import { requireQuestionAt } from "./operations.ts";
 import { type DownloadOrder, readerOf } from "./readings.ts";
 import {
   type DownloadColumn,
@@ -300,7 +299,7 @@ function fileResponse(
         if (signal.aborted) return cancelled();
         signal.addEventListener("abort", cancelled, { once: true });
         limit = setTimeout(() => fail(outOfTime()), Math.max(0, download.deadline - Date.now()));
-        limit.unref?.();
+        limit.unref();
         const head = format.head(columns);
         if (head !== "") controller.enqueue(encoder.encode(head));
       },
@@ -418,7 +417,7 @@ async function download(
  * An instant as the report zone's clock shows it, for a file's name:
  * `2026-12-10 14.05` (no colon, which some systems refuse in names).
  */
-export function wallClock(instant: Date, timeZone: string): string {
+function wallClock(instant: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -538,50 +537,31 @@ export async function downloadCard(
   sorted: DownloadSort = {},
 ): Promise<Response> {
   env = startingRun(env);
-  const { spec, name } = await inTurn(env, async () => {
-    const dashboard = await visibleDashboard(env, dashboardId);
-    if (dashboard.revision !== revisions.dashboard) {
-      throw new NoviError(
-        "conflict",
-        "This dashboard changed since you opened it. Reload it to download what it shows now.",
-      );
-    }
-    const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
-    const unknown = Object.keys(values).find((id) => !parameters.has(id));
-    if (unknown !== undefined) {
-      throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
-    }
-    const [card] = await env.services.db
-      .select()
-      .from(dashboardCards)
-      .where(and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.id, cardId)));
-    if (card?.kind !== "question" || card.questionId === null) {
-      throw new NoviError("not-found", "There is no such question card on this dashboard.");
-    }
-    await requireQuestionAt(
+  const { run, name } = await inTurn(env, async () => {
+    const { questionId, title, run } = await savedCard(
       env,
-      card.questionId,
-      revisions.question,
-      "This card's question changed since you opened the dashboard. Reload it to download what it shows now.",
-    );
-    const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
-      const parameter = parameters.get(wire.parameterId);
-      return parameter ? [{ parameter, target: wire.target }] : [];
-    });
-    const title = card.overrides.title;
-    return {
-      spec: {
-        origin: "saved" as const,
-        source: { type: "question" as const, questionId: card.questionId },
-        dashboardId,
-        wiring,
-        values,
+      dashboardId,
+      cardId,
+      revisions,
+      values,
+      {
+        dashboard: new NoviError(
+          "conflict",
+          "This dashboard changed since you opened it. Reload it to download what it shows now.",
+        ),
+        question: new NoviError(
+          "conflict",
+          "This card's question changed since you opened the dashboard. Reload it to download what it shows now.",
+        ),
       },
+    );
+    return {
+      run,
       name:
         typeof title === "string" && title.trim() !== ""
           ? title
-          : await questionName(env, card.questionId),
+          : await questionName(env, questionId),
     };
   });
-  return download(env, spec, sorted, format, name);
+  return download(env, { ...run, values }, sorted, format, name);
 }

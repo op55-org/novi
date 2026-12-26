@@ -1,4 +1,11 @@
-import type { FormControl, FormSpec, FormValue, Json, SecretStates } from "@novi/core";
+import {
+  type FormControl,
+  type FormSpec,
+  type FormValue,
+  isNoviError,
+  type Json,
+  type SecretStates,
+} from "@novi/core";
 import { t } from "../i18n/index.ts";
 
 /**
@@ -143,4 +150,11 @@ export function serverFieldErrors(details: unknown, prefix: string): FormErrors 
     if (key && errors[key] === undefined) errors[key] = message;
   }
   return errors;
+}
+
+/** The same for a request that failed: none unless the server refused what was sent. */
+export function refusedFields(error: unknown, prefix = "body"): FormErrors {
+  return isNoviError(error) && error.code === "invalid-request"
+    ? serverFieldErrors(error.details, prefix)
+    : {};
 }

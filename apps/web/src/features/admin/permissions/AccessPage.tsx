@@ -8,8 +8,9 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { apiQuery, keptRead } from "../../../api/index.ts";
+import { apiQuery, isForbidden, isNotFound, keptRead } from "../../../api/index.ts";
 import { useUnread } from "../../../app/shell/Page.tsx";
+import { joinNames } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -26,10 +27,10 @@ import {
   type TableColumn,
   useShownPart,
 } from "../../../ui/index.ts";
-import { isForbidden, isNotFound, personQuery, usePeople } from "../people/data.ts";
+import { personQuery, usePeople } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
-import { dataLevelWords, joinNames, sqlWords } from "./words.ts";
+import { dataLevelWords, sqlWords } from "./words.ts";
 
 /**
  * What one person may do with each table of a data source, and which of

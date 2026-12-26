@@ -8515,8 +8515,10 @@ beside the budgets. A request is counted before its body is read and
 before anything else is done for it, whatever it asks (a tool call, a
 list of tools, a notification, something the protocol library refuses),
 in `rate_limits` on the database's clock, so every server counts the
-same. Past either, `429` with `Retry-After`; a request refused so costs
-two reads (the token, the full window) and writes nothing.
+same. Past either, `429` with `Retry-After`. The token's limit is charged
+first: a request it refuses costs two reads (the token, the full window)
+and writes nothing, and one the person's limit refuses keeps its charge
+against the token.
 
 A list of tools is answered from what the token's scopes and the results'
 choice fix, and for an app from what its person could still allow it: each

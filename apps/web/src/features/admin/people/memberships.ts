@@ -8,7 +8,8 @@ import {
 } from "@novi/core";
 import type { QueryClient } from "@tanstack/react-query";
 import { apiQuery, call } from "../../../api/index.ts";
-import { locale, t } from "../../../i18n/index.ts";
+import { joinNames } from "../../../i18n/format.ts";
+import { t } from "../../../i18n/index.ts";
 import { invalidatePeople } from "./data.ts";
 
 /**
@@ -116,20 +117,11 @@ export function membershipSource(membership: {
     : t("From {providers}", { providers });
 }
 
-/** Names joined for a sentence: "Okta", "Okta and Google". */
-function joinNames(names: readonly string[]): string {
-  try {
-    return new Intl.ListFormat(locale(), { style: "long", type: "conjunction" }).format(names);
-  } catch {
-    return names.join(", ");
-  }
-}
-
 /** A group's members, as the server lists them. */
 export const groupMembersQuery = (id: string) => apiQuery(groupRoutes.members, { params: { id } });
 
 /** Adds a person to a group. Adding someone already in it changes nothing. */
-export function addMembership(groupId: string, userId: string, signal?: AbortSignal) {
+function addMembership(groupId: string, userId: string, signal?: AbortSignal) {
   return call(groupRoutes.addMember, { params: { id: groupId, userId } }, { signal });
 }
 
@@ -137,7 +129,7 @@ export function addMembership(groupId: string, userId: string, signal?: AbortSig
  * Removes what an administrator made of a person's membership; a provider's
  * stays. Where a provider is the only origin, the server refuses.
  */
-export function removeMembership(groupId: string, userId: string, signal?: AbortSignal) {
+function removeMembership(groupId: string, userId: string, signal?: AbortSignal) {
   return call(groupRoutes.removeMember, { params: { id: groupId, userId } }, { signal });
 }
 

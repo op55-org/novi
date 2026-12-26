@@ -91,19 +91,9 @@
   background: color-mix(in srgb, var(--stone-2) 60%, transparent);
 }
 
-.ui-table tbody tr[data-selected] {
-  background: var(--bay-wash);
-}
-
-.ui-table__select,
 .ui-table__actions {
   width: 1%;
   white-space: nowrap;
-}
-
-.ui-table td.ui-table__select,
-.ui-table th.ui-table__select {
-  padding-right: 0;
 }
 
 .ui-table__actions {
@@ -118,16 +108,11 @@
 @media (hover: hover) {
   .ui-table
     tbody
-    tr:not(:hover, :focus-within, [data-selected])
+    tr:not(:hover, :focus-within)
     .ui-table__actions
     .ui-button:not([data-state="open"]) {
     opacity: 0;
   }
-}
-
-.ui-table caption {
-  padding: var(--space-3) var(--space-4) 0;
-  text-align: left;
 }
 
 .ui-table tbody th[scope="row"] {

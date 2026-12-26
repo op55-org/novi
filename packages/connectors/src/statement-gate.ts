@@ -1,6 +1,19 @@
-import { type NativeSyntax, NoviError } from "@novi/core/engine";
+import { type NativeSyntax, NoviError, type ParamKind } from "@novi/core/engine";
 import { emptyStatement, multipleStatements, notReadOnly } from "./errors.ts";
 import { leadingKeyword, lex, type Statement } from "./sql-lexer.ts";
+import type { RunRequest, SqlParam } from "./types.ts";
+
+/** The statement of a run's request and its values, for an engine that runs SQL; refuses any other request. */
+export function sqlRequest(
+  request: RunRequest,
+  engine: string,
+): { text: string; params: SqlParam[]; kinds: ParamKind[] } {
+  const { kind, text, params, kinds } = request;
+  if (kind !== "sql" || typeof text !== "string" || !Array.isArray(params)) {
+    throw new NoviError("unsupported", `${engine} runs SQL statements only.`);
+  }
+  return { text, params, kinds: Array.isArray(kinds) ? kinds : [] };
+}
 
 /** What a driver lets through before the engine sees a statement. */
 export interface GateRules {

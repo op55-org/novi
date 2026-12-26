@@ -8,7 +8,6 @@ export { Badge, Count } from "./Badge.tsx";
 export { Breadcrumbs } from "./Breadcrumbs.tsx";
 export { Button, type ButtonProps, type ButtonVariant } from "./Button.tsx";
 export { ButtonLink } from "./ButtonLink.tsx";
-export { Card } from "./Card.tsx";
 export { Checkbox } from "./Checkbox.tsx";
 export { Combobox, type ComboboxOption } from "./Combobox.tsx";
 export {
@@ -36,6 +35,7 @@ export {
   formValueToSubmit,
   initialFormValue,
   isVisible,
+  refusedFields,
   type SecretsState,
   serverFieldErrors,
   validateForm,
@@ -56,13 +56,7 @@ export { holdsUnreadNumber, NumberField } from "./NumberField.tsx";
 export { PageHeader } from "./PageHeader.tsx";
 export { PasswordField } from "./PasswordField.tsx";
 export { Phrase, PhraseAdd, type PhraseEditorApi, Sentence } from "./Phrase.tsx";
-export {
-  Popover,
-  PopoverAnchor,
-  PopoverClose,
-  PopoverContent,
-  PopoverTrigger,
-} from "./Popover.tsx";
+export { Popover, PopoverContent, PopoverTrigger } from "./Popover.tsx";
 export { RadioGroup } from "./RadioGroup.tsx";
 export { movedOn, useReturnFocus } from "./returnFocus.ts";
 export { SearchField } from "./SearchField.tsx";
@@ -73,7 +67,6 @@ export { Spinner } from "./Spinner.tsx";
 export { EmptyState, ErrorState, errorMessage, ListFailure, NoAccess } from "./States.tsx";
 export { Switch } from "./Switch.tsx";
 export { Table, type TableColumn, type TableSort } from "./Table.tsx";
-export { Tab, TabList, TabPanel, Tabs } from "./Tabs.tsx";
 export { TextArea, TextField } from "./TextField.tsx";
 export {
   createToaster,
@@ -83,5 +76,6 @@ export {
   useToast,
 } from "./Toast.tsx";
 export { Tooltip, TooltipProvider } from "./Tooltip.tsx";
+export { useCopy } from "./useCopy.ts";
 export { useValueFocus } from "./valueFocus.ts";
 export { wholeOnHover } from "./wholeOnHover.ts";

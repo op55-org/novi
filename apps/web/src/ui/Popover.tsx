@@ -40,9 +40,6 @@ export function Popover({
   );
 }
 export const PopoverTrigger = Primitive.Trigger;
-/** Positions the popover against an element other than its trigger. */
-export const PopoverAnchor = Primitive.Anchor;
-export const PopoverClose = Primitive.Close;
 
 /**
  * A popover's content. It has no heading (docs/design.md, "How much to

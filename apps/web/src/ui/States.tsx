@@ -20,7 +20,6 @@ interface StateLayoutProps {
    * state is the page and its title is the page's; below, it is a heading.
    */
   headingLevel?: 1 | 2 | 3;
-  className?: string;
   children?: ReactNode;
   role?: "alert" | "status";
 }
@@ -37,14 +36,13 @@ function StateLayout({
   size = "page",
   align = "start",
   headingLevel = 2,
-  className,
   children,
   role,
 }: StateLayoutProps) {
   const Heading = `h${headingLevel}` as const;
   return (
     <div
-      className={cx("ui-state", className)}
+      className="ui-state"
       data-size={size}
       data-align={align}
       data-level={headingLevel}
@@ -71,7 +69,6 @@ export interface EmptyStateProps {
   size?: "page" | "compact";
   align?: "start" | "center";
   headingLevel?: 1 | 2 | 3;
-  className?: string;
 }
 
 /** What would be here, in one line, and the one action that creates it. */
@@ -98,9 +95,6 @@ export interface ErrorStateProps {
   size?: "page" | "compact" | "small";
   align?: "start" | "center";
   headingLevel?: 1 | 2 | 3;
-  /** More actions beside Retry. */
-  actions?: ReactNode;
-  className?: string;
 }
 
 /** The technical detail of an error, for "Show details". Never includes secrets: the server sends none. */
@@ -134,18 +128,11 @@ export function ErrorState({
   size,
   align,
   headingLevel,
-  actions,
-  className,
 }: ErrorStateProps) {
   if (size === "small") {
     const Heading = `h${headingLevel ?? 2}` as const;
     return (
-      <div
-        className={cx("ui-state", className)}
-        data-size="small"
-        data-align={align ?? "start"}
-        role="alert"
-      >
+      <div className="ui-state" data-size="small" data-align={align ?? "start"} role="alert">
         <Heading className="ui-state__title">{title}</Heading>
         <div className="ui-state__actions">
           {onRetry ? (
@@ -157,7 +144,6 @@ export function ErrorState({
               onClick={onRetry}
             />
           ) : null}
-          {actions}
           <Popover>
             <PopoverTrigger asChild>
               <Button size="compact" variant="quiet">
@@ -180,18 +166,12 @@ export function ErrorState({
       size={size}
       align={align}
       headingLevel={headingLevel}
-      className={className}
       role="alert"
       actions={
-        onRetry || actions ? (
-          <>
-            {onRetry ? (
-              <Button variant="secondary" icon={<RotateCw />} loading={retrying} onClick={onRetry}>
-                {t("Retry")}
-              </Button>
-            ) : null}
-            {actions}
-          </>
+        onRetry ? (
+          <Button variant="secondary" icon={<RotateCw />} loading={retrying} onClick={onRetry}>
+            {t("Retry")}
+          </Button>
         ) : undefined
       }
     >

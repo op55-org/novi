@@ -1,6 +1,5 @@
 import "./Markdown.css";
 import { Fragment, type ReactNode } from "react";
-import { cx } from "./cx.ts";
 import { ExternalLink, isSafeUrl } from "./Link.tsx";
 
 /**
@@ -14,8 +13,8 @@ import { ExternalLink, isSafeUrl } from "./Link.tsx";
  * lists, `>` quotes, fenced code, `---` rules, `**bold**`, `*italic*` or
  * `_italic_`, `` `code` ``, and `[links](https://...)`.
  */
-export function Markdown({ text, className }: { text: string; className?: string }) {
-  return <div className={cx("ui-markdown", className)}>{blocks(text)}</div>;
+export function Markdown({ text }: { text: string }) {
+  return <div className="ui-markdown">{blocks(text)}</div>;
 }
 
 type Block =
@@ -27,7 +26,7 @@ type Block =
   | { kind: "rule" };
 
 /** The blocks of a text, line by line. */
-export function parseBlocks(text: string): Block[] {
+function parseBlocks(text: string): Block[] {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const result: Block[] = [];
   let paragraph: string[] = [];
@@ -133,7 +132,7 @@ export function inline(text: string): ReactNode[] {
   let last = 0;
   let key = 0;
   for (const match of text.matchAll(INLINE)) {
-    const at = match.index ?? 0;
+    const at = match.index;
     if (at > last) nodes.push(text.slice(last, at));
     last = at + match[0].length;
     const next = key++;

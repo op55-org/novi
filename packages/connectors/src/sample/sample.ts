@@ -159,7 +159,7 @@ export async function createSampleDatabase(
 // Calendar
 // ---------------------------------------------------------------------------
 
-const pad = (value: number, width = 2) => String(value).padStart(width, "0");
+const pad = (value: number) => String(value).padStart(2, "0");
 
 function isoDate(ms: number): string {
   const date = new Date(ms);

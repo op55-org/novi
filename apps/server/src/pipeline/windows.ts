@@ -6,10 +6,8 @@ import {
   type TableView,
   type ViewWindow,
 } from "@novi/core";
-import type { ParameterWiring } from "@novi/query";
-import { and, eq } from "drizzle-orm";
-import { dashboardCards } from "../db/schema.ts";
-import { requireQuestionAt, visibleDashboard } from "./operations.ts";
+import { savedCard } from "./card.ts";
+import { requireQuestionAt } from "./operations.ts";
 import { changedSince, readerOf, readingTarget } from "./readings.ts";
 import { inTurn, type RunEnvironment, type RunSpec, runHeld, startingRun } from "./run.ts";
 import { errorEvent, type RunStream } from "./stream.ts";
@@ -131,7 +129,13 @@ export async function cardWindow(
   let spec: Omit<RunSpec, "runId" | "window" | "values" | "fresh">;
   try {
     env = startingRun(env);
-    spec = await inTurn(env, () => cardSpec(env, dashboardId, cardId, revisions, request));
+    const { run } = await inTurn(env, () =>
+      savedCard(env, dashboardId, cardId, revisions, request.values, {
+        dashboard: changedSince("This dashboard"),
+        question: changedSince("This card's question"),
+      }),
+    );
+    spec = { kind: "card", ...run };
   } catch (error) {
     await stream.emit(errorEvent(error));
     return;
@@ -151,47 +155,6 @@ export async function cardWindow(
     }),
     request,
   );
-}
-
-/** What a card's window runs: its question with the dashboard's filters through its wiring. */
-async function cardSpec(
-  env: RunEnvironment,
-  dashboardId: string,
-  cardId: string,
-  revisions: { dashboard: number; question: number },
-  request: WindowRequest,
-): Promise<Omit<RunSpec, "runId" | "window" | "values" | "fresh">> {
-  const dashboard = await visibleDashboard(env, dashboardId);
-  if (dashboard.revision !== revisions.dashboard) throw changedSince("This dashboard");
-  const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
-  const unknown = Object.keys(request.values).find((id) => !parameters.has(id));
-  if (unknown !== undefined) {
-    throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
-  }
-  const [card] = await env.services.db
-    .select()
-    .from(dashboardCards)
-    .where(and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.id, cardId)));
-  if (card?.kind !== "question" || card.questionId === null) {
-    throw new NoviError("not-found", "There is no such question card on this dashboard.");
-  }
-  await requireQuestionAt(
-    env,
-    card.questionId,
-    revisions.question,
-    changedSince("This card's question"),
-  );
-  const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
-    const parameter = parameters.get(wire.parameterId);
-    return parameter ? [{ parameter, target: wire.target }] : [];
-  });
-  return {
-    kind: "card",
-    origin: "saved",
-    source: { type: "question", questionId: card.questionId },
-    dashboardId,
-    wiring,
-  };
 }
 
 /** A window of the table of a query the client composed. */

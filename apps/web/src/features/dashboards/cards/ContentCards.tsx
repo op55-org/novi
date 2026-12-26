@@ -1,6 +1,5 @@
-import { newId } from "@novi/core";
-import { Copy, Link2, Pencil, Trash2 } from "lucide-react";
-import { type FormEvent, memo, useCallback, useEffect, useState } from "react";
+import { Link2, Pencil } from "lucide-react";
+import { type FormEvent, memo, useEffect, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -9,7 +8,6 @@ import {
   Field,
   isSafeUrl,
   Markdown,
-  type MenuEntry,
   SegmentedControl,
   TextArea,
   TextField,
@@ -21,44 +19,12 @@ import type {
   LinkCard as LinkData,
   TextCard as TextData,
 } from "../document.ts";
-import { type Box, MIN_SIZES } from "../layout.ts";
-import { CardFrame } from "./CardFrame.tsx";
+import { CardFrame, type CardFrameProps, cardEntries } from "./CardFrame.tsx";
 
 /** Text, heading, and link cards: words people write, shown as text. */
 
-interface ContentProps<C> {
+interface ContentProps<C> extends Pick<CardFrameProps, "editing" | "onPlace"> {
   card: C;
-  editing: boolean;
-  onPlace: (id: string, box: Box) => void;
-}
-
-/** What every content card's menu offers while editing. */
-function editMenu(
-  {
-    dispatch,
-    actions,
-    phone,
-  }: Pick<ReturnType<typeof useDashboard>, "dispatch" | "actions" | "phone">,
-  id: string,
-  first: MenuEntry[],
-): MenuEntry[] {
-  return [
-    ...first,
-    {
-      label: t("Duplicate"),
-      icon: <Copy aria-hidden />,
-      // On a phone, a copy goes last, where a phone shows what was added.
-      onSelect: () =>
-        dispatch({ type: "duplicate-card", id, newId: newId(), ...(phone ? { at: "end" } : {}) }),
-    },
-    { kind: "separator" },
-    {
-      label: t("Remove"),
-      icon: <Trash2 aria-hidden />,
-      danger: true,
-      onSelect: () => actions.remove(id),
-    },
-  ];
 }
 
 /** Markdown, drawn through the design system's renderer; edited in place, with a preview. */
@@ -72,7 +38,6 @@ export const TextCard = memo(function TextCard({ card, editing, onPlace }: Conte
     return () => void dashboard.writing.delete(card.id);
   }, [writing, card.id, dashboard.writing]);
   const [view, setView] = useState<"write" | "preview">("write");
-  const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
   const open = editing && writing;
   const label = t("Text");
   return (
@@ -80,17 +45,17 @@ export const TextCard = memo(function TextCard({ card, editing, onPlace }: Conte
       card={card}
       label={label}
       editing={editing}
-      min={MIN_SIZES.text}
-      onPlace={place}
+      onPlace={onPlace}
       menu={
         editing
-          ? editMenu(dashboard, card.id, [
+          ? [
               {
                 label: t("Edit text"),
                 icon: <Pencil aria-hidden />,
                 onSelect: () => setWriting(true),
               },
-            ])
+              ...cardEntries(dashboard, card.id),
+            ]
           : []
       }
       actions={
@@ -148,16 +113,14 @@ export const HeadingCard = memo(function HeadingCard({
 }: ContentProps<HeadingData>) {
   const dashboard = useDashboard();
   const { dispatch } = dashboard;
-  const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
   return (
     <CardFrame
       card={card}
       label={card.text || t("Heading")}
       editing={editing}
-      min={MIN_SIZES.heading}
-      onPlace={place}
+      onPlace={onPlace}
       className="dash-card--heading"
-      menu={editing ? editMenu(dashboard, card.id, []) : []}
+      menu={editing ? cardEntries(dashboard, card.id) : []}
       headerContent={
         editing ? (
           <input
@@ -190,7 +153,6 @@ export const LinkCard = memo(function LinkCard({ card, editing, onPlace }: Conte
   const dashboard = useDashboard();
   const { dispatch } = dashboard;
   const [changing, setChanging] = useState(false);
-  const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
   const label = card.title || card.url;
   return (
     <>
@@ -198,17 +160,17 @@ export const LinkCard = memo(function LinkCard({ card, editing, onPlace }: Conte
         card={card}
         label={label}
         editing={editing}
-        min={MIN_SIZES.link}
-        onPlace={place}
+        onPlace={onPlace}
         menu={
           editing
-            ? editMenu(dashboard, card.id, [
+            ? [
                 {
                   label: t("Edit link"),
                   icon: <Pencil aria-hidden />,
                   onSelect: () => setChanging(true),
                 },
-              ])
+                ...cardEntries(dashboard, card.id),
+              ]
             : []
         }
       >

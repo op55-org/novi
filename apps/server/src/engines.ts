@@ -256,7 +256,7 @@ export function sessionNeeds(engine: EngineDefinition): SessionNeeds {
  * lists them, after the databases. This is the one list a kind joins:
  * adding one is its folder and a line here.
  */
-export function builtinSyncedKinds(): SyncedKind[] {
+function builtinSyncedKinds(): SyncedKind[] {
   return [azureDevOpsBoards(), amazonDynamoDb(), uploadedFiles()];
 }
 

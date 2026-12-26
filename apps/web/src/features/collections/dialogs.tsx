@@ -30,7 +30,7 @@ import {
   DialogFooter,
   Field,
   Link,
-  serverFieldErrors,
+  refusedFields,
   TextArea,
   TextField,
 } from "../../ui/index.ts";
@@ -90,12 +90,6 @@ export function withWhoCanChange(error: unknown): unknown {
     "forbidden",
     `${error.message} ${t("An administrator can change what you may do here.")}`,
   );
-}
-
-/** A field's error from the server's answer, if it was about that field. */
-function bodyError(error: unknown, key: string): string | undefined {
-  if (!isNoviError(error) || error.code !== "invalid-request") return undefined;
-  return serverFieldErrors(error.details, "body")[key];
 }
 
 export interface NewCollectionDialogProps {
@@ -165,11 +159,11 @@ export function NewCollectionDialog({
   };
 
   const nameError =
-    tried && name.trim() === "" ? t("A name is needed.") : bodyError(create.error, "name");
+    tried && name.trim() === "" ? t("A name is needed.") : refusedFields(create.error).name;
   const parentError =
     tried && !place.reading && place.shown === null
       ? t("Choose where the collection goes.")
-      : bodyError(create.error, "parentId");
+      : refusedFields(create.error).parentId;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -323,7 +317,7 @@ export function RenameCollectionDialog({
   };
 
   const nameError =
-    tried && name.trim() === "" ? t("A name is needed.") : bodyError(save.error, "name");
+    tried && name.trim() === "" ? t("A name is needed.") : refusedFields(save.error).name;
   const conflict = isNoviError(save.error) && save.error.code === "conflict";
 
   const submit = (event: FormEvent) => {

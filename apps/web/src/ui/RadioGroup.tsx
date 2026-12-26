@@ -19,10 +19,7 @@ export interface RadioGroupProps {
   help?: ReactNode;
   error?: ReactNode;
   optional?: boolean;
-  orientation?: "vertical" | "horizontal";
-  name?: string;
   disabled?: boolean;
-  required?: boolean;
 }
 
 /**
@@ -37,17 +34,13 @@ export function RadioGroup({
   help,
   error,
   optional,
-  orientation = "vertical",
-  name,
   disabled,
-  required,
 }: RadioGroupProps) {
-  const made = useId();
-  const group = name ?? made;
+  const group = useId();
   const invalid = error !== undefined && error !== null && error !== false && error !== "";
   return (
     <FieldSet legend={legend} help={help} error={error} optional={optional}>
-      <div className="ui-radio-group" data-orientation={orientation}>
+      <div className="ui-radio-group">
         {options.map((option) => (
           <label
             key={option.value}
@@ -61,7 +54,6 @@ export function RadioGroup({
                 value={option.value}
                 checked={value === option.value}
                 disabled={disabled || option.disabled}
-                required={required}
                 aria-invalid={invalid || undefined}
                 onChange={() => onValueChange(option.value)}
               />

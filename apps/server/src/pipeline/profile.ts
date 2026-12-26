@@ -54,14 +54,14 @@ import { compareValues, distinctValuesQuery, valuesOf } from "./values.ts";
  *   runs out of time is skipped; the others go on.
  */
 
-export const SAMPLE_ROWS = 10_000;
+const SAMPLE_ROWS = 10_000;
 /** The most distinct values a fingerprint keeps as a complete list. */
-export const LISTED_VALUES = 200;
+const LISTED_VALUES = 200;
 const COLUMNS_PER_QUERY = 20;
 const MAX_COLUMNS = 200;
 const QUERY_TIMEOUT_MS = 30_000;
 /** Tables one pass profiles at most. */
-export const TABLES_PER_PASS = 200;
+const TABLES_PER_PASS = 200;
 /** How long one pass may take, in milliseconds. */
 export const PASS_BUDGET_MS = 10 * 60_000;
 

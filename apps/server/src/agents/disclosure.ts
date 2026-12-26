@@ -20,7 +20,7 @@ export interface Withheld<T> {
 }
 
 /** What a schema, or any wrapper of it, is marked to hold; undefined for none. */
-export function markOf(schema: z.ZodType): ToolFieldKind | undefined {
+function markOf(schema: z.ZodType): ToolFieldKind | undefined {
   for (let at: z.ZodType | undefined = schema, depth = 0; at && depth < 8; depth++) {
     const marked = toolFields.get(at)?.holds;
     if (marked) return marked;
@@ -30,7 +30,7 @@ export function markOf(schema: z.ZodType): ToolFieldKind | undefined {
 }
 
 /** The schema a wrapper (optional, nullable, default, readonly, a pipe's input) holds. */
-export function innerOf(schema: z.ZodType): z.ZodType | undefined {
+function innerOf(schema: z.ZodType): z.ZodType | undefined {
   const def = schema._zod.def as { type: string; innerType?: z.ZodType; in?: z.ZodType };
   switch (def.type) {
     case "optional":

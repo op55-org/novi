@@ -22,7 +22,7 @@ import {
   type TableMetadata,
   walkExpr,
 } from "@novi/core";
-import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { rowsOf } from "../db/database.ts";
@@ -190,7 +190,7 @@ export function pathOf(nodes: ReadonlyMap<string, CollectionNode>, id: string): 
  * into a cycle or a parent that is not there cannot be decided, and every
  * decision on it refuses.
  */
-export function isWholePath(path: readonly CollectionNode[]): boolean {
+function isWholePath(path: readonly CollectionNode[]): boolean {
   return path.length > 0 && path.at(-1)?.parentId === null;
 }
 
@@ -291,7 +291,6 @@ export class AccessChecker {
   readonly #nodes = new Map<string, CollectionNode>();
   /** Whether two readings of one collection already differed, so that no later one can make them agree. */
   #moved = false;
-  readonly #namedTables = new Map<string, Promise<TableAccess>>();
   readonly #contentReach = new Map<string, Promise<ContentReach>>();
   readonly #dataReach = new Map<string, Promise<DataReach>>();
   readonly #builtOnUnread = new Map<string, Promise<BuiltOnUnread>>();
@@ -394,7 +393,6 @@ export class AccessChecker {
     for (const kept of [
       this.#dataGrants,
       this.#nodes,
-      this.#namedTables,
       this.#contentReach,
       this.#dataReach,
       this.#builtOnUnread,
@@ -1041,45 +1039,6 @@ export class AccessChecker {
     return access;
   }
 
-  /**
-   * Access to a table named as a query names it. A table Novi does not
-   * know (never synced, or inactive) cannot be decided, so it is `none`
-   * for everyone but administrators.
-   */
-  namedTableAccess(
-    datasourceId: string,
-    ref: { schema: string | null; table: string },
-  ): Promise<TableAccess> {
-    const key = JSON.stringify([datasourceId, ref.schema, ref.table]);
-    let access = this.#namedTables.get(key);
-    if (!access) {
-      access = this.#lookUpNamedTable(datasourceId, ref);
-      this.#namedTables.set(key, access);
-    }
-    return access;
-  }
-
-  async #lookUpNamedTable(
-    datasourceId: string,
-    ref: { schema: string | null; table: string },
-  ): Promise<TableAccess> {
-    if (this.isAdmin) return { level: "query", rows: "all" };
-    if (!this.#withinSources(datasourceId)) return { level: "none", rows: [] };
-    const [table] = await this.#services.db
-      .select({ id: tables.id, schema: tables.schema })
-      .from(tables)
-      .where(
-        and(
-          eq(tables.datasourceId, datasourceId),
-          ref.schema === null ? isNull(tables.schema) : eq(tables.schema, ref.schema),
-          eq(tables.name, ref.table),
-          eq(tables.active, true),
-        ),
-      );
-    if (!table) return { level: "none", rows: [] };
-    return this.tableAccess(datasourceId, { tableId: table.id, schema: table.schema });
-  }
-
   /** Whether the subject may see a data source at all: any table at `view` or more. */
   async hasAnyDataAccess(datasourceId: string): Promise<boolean> {
     if (!this.#withinSources(datasourceId)) return false;
@@ -1094,9 +1053,9 @@ export class AccessChecker {
    * Refuses unless the subject has at least `need` on a collection. One
    * the subject may not see answers as one that does not exist (`unseen`).
    */
-  async requireCollection(id: string, need: ContentLevel, what = "collection"): Promise<void> {
+  async requireCollection(id: string, need: ContentLevel): Promise<void> {
     const level = await this.collectionLevel(id);
-    if (!contentAllows(level, need)) throw refusal(level, need, what);
+    if (!contentAllows(level, need)) throw refusal(level, need, "collection");
   }
 }
 

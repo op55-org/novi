@@ -7,7 +7,7 @@
  */
 
 /** What kind of problem a diagnostic reports. */
-export const DIAGNOSTIC_CODES = [
+const DIAGNOSTIC_CODES = [
   /** The source or a join reads a table the metadata does not have (or the user may not see). */
   "unknown-table",
   /** The source or a join reads a saved question the metadata does not have. */

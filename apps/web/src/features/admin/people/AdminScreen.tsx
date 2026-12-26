@@ -5,8 +5,9 @@ import { Page } from "../../../app/shell/Page.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Link, NoAccess } from "../../../ui/index.ts";
 
-/** The administration areas these screens belong to, by their path under `/admin`. */
-export type PeopleArea =
+/** The administration areas, by their path under `/admin`. */
+type AdminArea =
+  | "datasources"
   | "people"
   | "groups"
   | "permissions"
@@ -18,7 +19,7 @@ export type PeopleArea =
   | "activity";
 
 export interface AdminScreenProps {
-  area: PeopleArea;
+  area: AdminArea;
   title: string;
   /** The path after "Admin": links, then this page's name. */
   crumbs: ReactNode[];
@@ -29,9 +30,8 @@ export interface AdminScreenProps {
 }
 
 /**
- * A page of the people, groups, permissions, sign-in, settings, or agents areas. Someone the
- * server does not let administer the area is told so, and who can help,
- * instead of the page.
+ * A page of administration. Someone the server does not let administer
+ * its area is told so, and who can help, instead of the page.
  */
 export function AdminScreen({ area, title, crumbs, width, unread, children }: AdminScreenProps) {
   const me = useMe();

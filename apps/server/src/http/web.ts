@@ -63,7 +63,7 @@ async function topFiles(dist: string): Promise<Set<string>> {
 const NOT_PAGES = /^\/(api|mcp|oauth|\.well-known)(\/|$)/;
 
 /** Whether a path is one the page may answer. */
-export const isPagePath = (path: string): boolean => !NOT_PAGES.test(path);
+const isPagePath = (path: string): boolean => !NOT_PAGES.test(path);
 
 /** What a page's document and headers take from the installation's settings, read for each page. */
 export interface PageSettings {

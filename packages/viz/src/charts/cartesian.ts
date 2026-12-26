@@ -78,7 +78,7 @@ import {
 import { EMPTY, type HercegTable } from "../table.ts";
 import { PALETTE_SIZE, paletteColor } from "../theme.ts";
 import { endsToTry, firstMeasure, spanOf } from "../variations.ts";
-import { boundedDomain, passes, usableBounds } from "./bounds.ts";
+import { boundedDomain, type Extents, extentOf, rowsCut, usableBounds } from "./bounds.ts";
 import {
   axisTitle,
   baseOptions,
@@ -87,6 +87,7 @@ import {
   isSmall,
   legendOption,
   requireColumn,
+  seriesInfo,
   timeAxisFormat,
   valueAxisFormat,
   valueNames,
@@ -593,15 +594,9 @@ function periodsOf(
   unit: TimeUnit,
   timeZone: string,
 ): number[] | undefined {
-  let first = Number.POSITIVE_INFINITY;
-  let last = Number.NEGATIVE_INFINITY;
-  for (let index = 0; index < times.length; index++) {
-    const value = times[index] ?? Number.NaN;
-    if (!Number.isFinite(value)) continue;
-    first = Math.min(first, value);
-    last = Math.max(last, value);
-  }
-  if (!Number.isFinite(first)) return undefined;
+  const span = extentOf({ low: times, high: times });
+  if (span === undefined) return undefined;
+  const [first, last] = span;
   const periods: number[] = [];
   for (let at = first; at <= last; at = bucketEnd(at, unit, timeZone)) {
     if (periods.length >= MAX_FILLED) return undefined;
@@ -716,7 +711,7 @@ function positionsOf(source: HercegTable, x: string): (number | string)[] {
  * no amount is filled in, so no series is interpolated inside the stack
  * and the stack breaks only where no series has a row.
  */
-export function stackTable(
+function stackTable(
   source: HercegTable,
   x: VizColumn,
   series: string,
@@ -741,7 +736,7 @@ export function stackTable(
  * periods to fill: it draws as it is. A row without a time has no period
  * (the caller counts it).
  */
-export function zeroPeriods(
+function zeroPeriods(
   source: HercegTable,
   x: VizColumn,
   series: string | null,
@@ -983,7 +978,7 @@ export function buildCartesian(
     const title = own(key)?.title;
     return title === undefined ? [] : [{ ...pair, name: title }];
   });
-  const seriesInfo: SeriesInfo[] =
+  const series: SeriesInfo[] =
     pairs.length > 0
       ? pairs.map(({ key, pair }) => ({
           key,
@@ -992,15 +987,11 @@ export function buildCartesian(
             pairName(measureName(pair.field), seriesName?.(pair.value) ?? pair.value),
           color: scale.map[key] ?? "",
         }))
-      : seriesKeys.map((key) => ({
-          key,
-          label: seriesName?.(key) ?? measureName(key),
-          color: scale.map[key] ?? "",
-        }));
+      : seriesInfo(seriesKeys, seriesName ?? measureName, scale);
 
   // A grouping's values and pairs share one axis, so there is no axis to choose per series.
   if (seriesColumn && kind === "line") {
-    for (const info of seriesInfo) info.controls = ["title", "color"];
+    for (const info of series) info.controls = ["title", "color"];
   }
 
   // Rows a time or number axis cannot place are counted and left out here:
@@ -1127,7 +1118,7 @@ export function buildCartesian(
     }
   }
   if (!paired || byValue) {
-    for (const info of seriesInfo) info.color = scale.map[info.key] ?? info.color;
+    for (const info of series) info.color = scale.map[info.key] ?? info.color;
   }
   const dimensions = seriesColumn ? [x.name, seriesColumn.name] : [x.name];
   const yField = yNames.length === 1 ? (yNames[0] ?? "") : yNames;
@@ -1172,6 +1163,15 @@ export function buildCartesian(
           stats,
           settings.stack === "stacked" ? span : undefined,
         );
+  // Pairs stack each measure's values in a stack of its own, the measures'
+  // stacks side by side.
+  const offset = settings.stack === "normalized" ? ("fill" as const) : ("zero" as const);
+  const stackOption =
+    settings.stack === "none"
+      ? {}
+      : {
+          stack: paired ? { offset, groupBy: "field" as const } : offset === "fill" ? offset : true,
+        };
   const drawn: Drawn = { marks: [], info: {} };
   const markInfo = (table: HercegTable, names: readonly string[]): MarkInfo => ({
     table,
@@ -1216,17 +1216,6 @@ export function buildCartesian(
     // Every series holds every position of a stack (`stackTable`), so the
     // stack breaks only across periods with no rows: there it leaves the gap
     // a line leaves, or, without a `continuity`, connects across.
-    const stack =
-      settings.stack === "none"
-        ? undefined
-        : paired
-          ? {
-              offset: settings.stack === "normalized" ? ("fill" as const) : ("zero" as const),
-              groupBy: "field" as const,
-            }
-          : settings.stack === "normalized"
-            ? ("fill" as const)
-            : true;
     drawn.marks.push(
       area(data, {
         id: "area",
@@ -1236,56 +1225,27 @@ export function buildCartesian(
         ...singleColor,
         curve,
         markers: settings.markers,
-        ...(stack !== undefined ? { stack } : {}),
+        ...stackOption,
         ...(continuity ? { continuity } : {}),
       }),
     );
     drawn.info.area = markInfo(data, yNames);
   } else if (kind === "bar" || kind === "row") {
-    // Pairs stack each measure's values in a stack of its own, the
-    // measures' stacks side by side.
-    const stack =
-      settings.stack === "none"
-        ? undefined
-        : paired
-          ? {
-              offset: settings.stack === "normalized" ? ("fill" as const) : ("zero" as const),
-              groupBy: "field" as const,
-            }
-          : settings.stack === "normalized"
-            ? ("fill" as const)
-            : true;
-    // Values on bars, which a person turned on, are written as their
-    // column writes them, as the tooltips and the table give them; on a
-    // stack to 100% Herceg writes each bar's share, as its tooltip does.
-    const labels = settings.labels ? true : undefined;
-    if (kind === "bar") {
-      drawn.marks.push(
-        bar(data, {
-          id: "bar",
-          orient: "x",
-          x: x.name,
-          y: yField,
-          ...seriesOption,
-          ...barColor,
-          ...(stack !== undefined ? { stack } : {}),
-          ...(labels !== undefined ? { labels } : {}),
-        }),
-      );
-    } else {
-      drawn.marks.push(
-        bar(data, {
-          id: "bar",
-          orient: "y",
-          x: yField,
-          y: x.name,
-          ...seriesOption,
-          ...barColor,
-          ...(stack !== undefined ? { stack } : {}),
-          ...(labels !== undefined ? { labels } : {}),
-        }),
-      );
-    }
+    drawn.marks.push(
+      bar(data, {
+        id: "bar",
+        ...(kind === "bar"
+          ? { orient: "x" as const, x: x.name, y: yField }
+          : { orient: "y" as const, x: yField, y: x.name }),
+        ...seriesOption,
+        ...barColor,
+        ...stackOption,
+        // Values on bars, which a person turned on, are written as their
+        // column writes them, as the tooltips and the table give them; on a
+        // stack to 100% Herceg writes each bar's share, as its tooltip does.
+        ...(settings.labels ? { labels: true } : {}),
+      }),
+    );
     drawn.info.bar = markInfo(data, yNames);
   } else {
     drawCombo(drawn, data, x, measures, axes, settings, scale.map, continuity, curve, dimensions);
@@ -1429,7 +1389,7 @@ export function buildCartesian(
 
   const legend = legendOption(
     settings.legend,
-    seriesInfo.map((one) => one.label),
+    series.map((one) => one.label),
     context,
     {
       issues,
@@ -1467,7 +1427,7 @@ export function buildCartesian(
     const { title } = valueAxis;
     const plot = plotRoom(context, [], {
       ...(typeof title === "string" && title !== "" ? { title } : {}),
-      legend: { option: legend, names: seriesInfo.map((one) => one.label) },
+      legend: { option: legend, names: series.map((one) => one.label) },
     });
     Object.assign(options, namedByField((sorted ?? bands).map(nameOf), context, plot.height));
   }
@@ -1512,7 +1472,7 @@ export function buildCartesian(
   return {
     kind: "chart",
     options,
-    series: seriesInfo,
+    series,
     marks: drawn.info,
     annotations: drawn.marks.flatMap((mark) => {
       const id = "spec" in mark ? mark.spec.id : undefined;
@@ -1524,12 +1484,6 @@ export function buildCartesian(
     truncated: result.truncated,
     issues: issues.issues,
   };
-}
-
-/** Where each row is drawn along the value axis: its lowest and highest point, NaN for none. */
-interface Extents {
-  low: Float64Array;
-  high: Float64Array;
 }
 
 /**
@@ -1620,37 +1574,6 @@ function valueExtents(
   return { low, high };
 }
 
-/** The lowest and highest point drawn, or none. */
-function extentOf(extents: Extents): readonly [number, number] | undefined {
-  let low = Number.POSITIVE_INFINITY;
-  let high = Number.NEGATIVE_INFINITY;
-  for (let row = 0; row < extents.low.length; row++) {
-    const from = extents.low[row] ?? Number.NaN;
-    const to = extents.high[row] ?? Number.NaN;
-    if (Number.isNaN(from) || Number.isNaN(to)) continue;
-    low = Math.min(low, from);
-    high = Math.max(high, to);
-  }
-  return Number.isFinite(low) ? [low, high] : undefined;
-}
-
-/** The rows drawn past the axis' ends; rows a chart `filled` in are not the result's. */
-function rowsCut(
-  extents: Extents,
-  [from, to]: readonly [number, number],
-  filled: Uint8Array | undefined,
-): number {
-  let count = 0;
-  for (let row = 0; row < extents.low.length; row++) {
-    if (filled?.[row]) continue;
-    const low = extents.low[row] ?? Number.NaN;
-    const high = extents.high[row] ?? Number.NaN;
-    if (Number.isNaN(low) || Number.isNaN(high)) continue;
-    if (passes(low, high, [from, to])) count++;
-  }
-  return count;
-}
-
 function drawCombo(
   drawn: Drawn,
   data: HercegTable,
@@ -1722,13 +1645,13 @@ const VALUES = "values";
 type Continuity = { maxGap?: { milliseconds: number } };
 
 /** Group measures by jumps of at least this factor in their largest absolute values. */
-export const SECOND_AXIS = 10;
+const SECOND_AXIS = 10;
 
 /**
  * Each measure's choice, or the automatic groups where none was chosen.
  * A split, or a logarithmic scale, needs no automatic separation.
  */
-export function withAxes(
+function withAxes(
   measures: readonly string[],
   settings: Readonly<Record<string, SeriesSettings>>,
   own: Readonly<Record<string, SeriesSettings>>,

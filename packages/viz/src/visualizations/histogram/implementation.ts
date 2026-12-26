@@ -18,6 +18,7 @@ import type {
 import { valueWriter } from "../../fields.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting, tableOf } from "../../issues.ts";
 import {
+  axisTitlesSection,
   type CommonSettings,
   columnsSection,
   columnTitle,
@@ -82,13 +83,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
           },
         ],
       },
-      {
-        title: "Axes",
-        controls: [
-          { kind: "text", key: "xTitle", label: "X axis title" },
-          { kind: "text", key: "yTitle", label: "Y axis title" },
-        ],
-      },
+      axisTitlesSection(),
       titleSection(),
       columnsSection(),
     ],
@@ -157,14 +152,14 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
       // the origin's alignment, whichever side of the origin it is.
       const { width, origin } = x.binning;
       const edges = input.table.numbers(x.name);
-      const weights = value ? input.table.numbers(value.name) : undefined;
+      const weights = input.table.numbers(value.name);
       const centers = new Float64Array(input.table.length);
       const heights = new Float64Array(input.table.length);
       let lowest = Number.POSITIVE_INFINITY;
       for (let row = 0; row < input.table.length; row++) {
         const edge = edges[row] ?? Number.NaN;
         centers[row] = edge + width / 2;
-        heights[row] = weights ? (weights[row] ?? 0) : 1;
+        heights[row] = weights[row] ?? 0;
         if (Number.isFinite(edge)) lowest = Math.min(lowest, edge);
       }
       const start = Number.isFinite(lowest)
@@ -172,13 +167,13 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         : origin;
       const columns: Record<string, ColumnInput> = {
         [x.name]: centers,
-        [value?.name ?? "__rows"]: heights,
+        [value.name]: heights,
       };
       data = tableOf(columns, input.table);
       mark = histogram(data, {
         id: "histogram",
         x: x.name,
-        weight: value?.name ?? "__rows",
+        weight: value.name,
         bins: { step: width, start },
         fill: color,
         fillOpacity: 0.9,

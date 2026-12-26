@@ -293,7 +293,7 @@ export class Executions {
           () => leave(waiter.timeout?.() ?? stoppedError("timeout")),
           Math.max(0, deadline - Date.now()),
         );
-        timer.unref?.();
+        timer.unref();
       };
       const passOn = () => {
         const resume = resumeOuter;

@@ -99,7 +99,7 @@ import { isWayIn } from "./ways-in.ts";
  */
 
 /** How long an attempt may take, from start to callback. */
-export const ATTEMPT_LIFETIME_MS = 10 * 60_000;
+const ATTEMPT_LIFETIME_MS = 10 * 60_000;
 
 /** A `state` as `newToken` makes them. Anything else names no attempt begun here, live or not. */
 const STATE = /^[A-Za-z0-9_-]{43}$/;

@@ -18,6 +18,7 @@ import { isNumber } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, rowsMeeting } from "../../issues.ts";
 import {
+  axisTitlesSection,
   type CommonSettings,
   columnsSection,
   columnTitle,
@@ -65,13 +66,7 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
           { kind: "toggle", key: "outliers", label: "Points past the whiskers" },
         ],
       },
-      {
-        title: "Axes",
-        controls: [
-          { kind: "text", key: "xTitle", label: "X axis title" },
-          { kind: "text", key: "yTitle", label: "Y axis title" },
-        ],
-      },
+      axisTitlesSection(),
       titleSection(),
       columnsSection(),
     ],

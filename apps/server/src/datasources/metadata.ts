@@ -67,7 +67,7 @@ function knownEdits<T extends string>(edited: readonly string[], known: readonly
 }
 
 /** A field as administrators see it: with what they changed. */
-export function describeFieldForAdmin(row: FieldRow): Field {
+function describeFieldForAdmin(row: FieldRow): Field {
   return { ...describeField(row), edited: knownEdits(row.edited, fieldEditSchema.options) };
 }
 

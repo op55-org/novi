@@ -2,7 +2,6 @@ import {
   type AccessToken,
   AGENT_SCOPES,
   type AgentScope,
-  isNoviError,
   type TokenPolicy,
   tokenRoutes,
 } from "@novi/core";
@@ -26,9 +25,10 @@ import {
   ErrorState,
   Field,
   Loading,
+  refusedFields,
   SkeletonText,
-  serverFieldErrors,
   TextField,
+  useCopy,
   useToast,
 } from "../../ui/index.ts";
 import {
@@ -305,23 +305,6 @@ function TokenRow({ token, onRevoke }: { token: AccessToken; onRevoke: () => voi
 /** The address an agent, or an app that connects by signing in, is given. */
 const serverAddress = () => new URL("/mcp", window.location.origin).toString();
 
-/** Copies `text`, and says so, or says what to do when the browser will not. */
-function useCopy(): (text: string) => Promise<void> {
-  const toast = useToast();
-  return async (text) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast({ tone: "success", title: t("Copied") });
-    } catch {
-      toast({
-        tone: "error",
-        title: t("Novi could not copy it"),
-        description: t("Select it and copy it."),
-      });
-    }
-  };
-}
-
 /** The server's address, to copy into an app or an agent's settings. */
 function ServerAddress() {
   const copy = useCopy();
@@ -335,7 +318,7 @@ function ServerAddress() {
           onFocus={(event) => event.currentTarget.select()}
           spellCheck={false}
         />
-        <Button icon={<Copy />} onClick={() => void copy(address)}>
+        <Button icon={<Copy />} onClick={() => void copy(address, t("Novi could not copy it"))}>
           {t("Copy")}
         </Button>
       </div>
@@ -394,10 +377,7 @@ function NewTokenDialog({
     onOpenChange(false);
   };
 
-  const server =
-    isNoviError(make.error) && make.error.code === "invalid-request"
-      ? serverFieldErrors(make.error.details, "body")
-      : {};
+  const server = refusedFields(make.error);
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : server.name;
 
   const submit = (event: FormEvent) => {
@@ -464,7 +444,11 @@ function NewTokenDialog({
           <ServerAddress />
           <DialogFooter>
             <Button onClick={close}>{t("Done")}</Button>
-            <Button variant="primary" onClick={() => void copy(made.secret)} autoFocus>
+            <Button
+              variant="primary"
+              onClick={() => void copy(made.secret, t("Novi could not copy it"))}
+              autoFocus
+            >
               {t("Copy token")}
             </Button>
           </DialogFooter>

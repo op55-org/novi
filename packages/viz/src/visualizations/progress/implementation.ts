@@ -21,8 +21,6 @@ import { spanOf } from "../../variations.ts";
 /** A number against a goal: how far along, as a bar and a share. */
 export interface ProgressSettings extends SingleSettings {
   goal: number;
-  /** Whether the goal was chosen from the value because none was set: the panel asks for one. */
-  goalIsDefault: boolean;
 }
 
 export const implementation: VisualizationImplementation<ProgressSettings> = {
@@ -54,10 +52,7 @@ export const implementation: VisualizationImplementation<ProgressSettings> = {
         message: "A goal must be above zero; one was chosen from the value.",
       });
     }
-    return {
-      settings: { ...single, goal, goalIsDefault: storedGoal === null || storedGoal <= 0 },
-      issues: reader.issues,
-    };
+    return { settings: { ...single, goal }, issues: reader.issues };
   },
 
   variations(columns, stats): StoredSettings[] {

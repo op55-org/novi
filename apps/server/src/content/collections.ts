@@ -113,7 +113,7 @@ async function setPlace(
 }
 
 /** A collection as the API returns it. */
-export async function describeCollection(
+async function describeCollection(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   id: string,
@@ -161,11 +161,11 @@ export async function collectionCrumbs(
   );
 }
 
-/** Refuses unless the collection exists and the subject has `need` on it. */
-async function require(checker: AccessChecker, id: string, need: "view" | "edit") {
+/** Refuses unless the collection exists and the subject may see it. */
+async function requireSeen(checker: AccessChecker, id: string) {
   const path = await checker.collectionPath(id);
   if (path.length === 0) throw unseen("collection");
-  await checker.requireCollection(id, need);
+  await checker.requireCollection(id, "view");
   return path;
 }
 
@@ -175,7 +175,7 @@ export async function getCollection(
   subject: UserSubject,
   id: string,
 ): Promise<Collection> {
-  await require(checker, id, "view");
+  await requireSeen(checker, id);
   await recordView(services, services.db, subject.userId, "collection", id);
   return describeCollection(services, checker, id);
 }
@@ -306,7 +306,7 @@ async function collectionChildrenOnce(
   id: string,
   page: { cursor?: string | undefined; limit?: number | undefined },
 ): Promise<Part<CollectionTreeNode>> {
-  await require(checker, id, "view");
+  await requireSeen(checker, id);
   if (isTrashed(await collectionTrash(checker, id))) return { items: [], nextCursor: null };
   const parts: KeyPart[] = [
     { expr: byBytes(collections.sortKey), kind: "text", direction: "asc" },
@@ -371,7 +371,7 @@ async function collectionItemsOnce(
   id: string,
   page: ItemsPage,
 ): Promise<Part<Item>> {
-  await require(checker, id, "view");
+  await requireSeen(checker, id);
   const sort = page.sort ?? "name";
   const direction = page.direction ?? "asc";
   const keyOf = (type: "collection" | "dashboard" | "question"): KeyPart[] => {

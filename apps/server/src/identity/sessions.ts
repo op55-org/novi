@@ -1,5 +1,5 @@
 import { type FormValue, newId } from "@novi/core";
-import { and, desc, eq, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, lt, notInArray, or, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { DB_CLOCK, DB_NOW, interval } from "../db/now.ts";
@@ -201,19 +201,9 @@ export async function endSession(executor: Executor, sessionId: string): Promise
   await executor.delete(sessions).where(eq(sessions.id, sessionId));
 }
 
-/** Ends every session of a person, except `keep` when given. */
-export async function endUserSessions(
-  executor: Executor,
-  userId: string,
-  keep?: string,
-): Promise<void> {
-  await executor
-    .delete(sessions)
-    .where(
-      keep === undefined
-        ? eq(sessions.userId, userId)
-        : and(eq(sessions.userId, userId), ne(sessions.id, keep)),
-    );
+/** Ends every session of a person. */
+export async function endUserSessions(executor: Executor, userId: string): Promise<void> {
+  await executor.delete(sessions).where(eq(sessions.userId, userId));
 }
 
 /**

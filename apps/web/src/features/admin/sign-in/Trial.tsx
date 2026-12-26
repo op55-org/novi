@@ -15,7 +15,8 @@ import { useLocation, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
 import { isAbort, useSubmit } from "../../../app/saving.tsx";
-import { locale, t } from "../../../i18n/index.ts";
+import { joinNames } from "../../../i18n/format.ts";
+import { t } from "../../../i18n/index.ts";
 import {
   Button,
   Dialog,
@@ -28,6 +29,7 @@ import {
   type TableColumn,
   TextField,
 } from "../../../ui/index.ts";
+import { useDrawn } from "../../../ui/refs.ts";
 import { goAway } from "../../auth/away.ts";
 import { failureWords } from "../../auth/failures.ts";
 import type { TrialTools } from "./ProviderForm.tsx";
@@ -82,13 +84,7 @@ export function Trial({
   const handled = useRef<string | null>(null);
 
   // Whether the page is drawn, so an answer that comes after it went is disowned.
-  const drawn = useRef(true);
-  useEffect(() => {
-    drawn.current = true;
-    return () => {
-      drawn.current = false;
-    };
-  }, []);
+  const drawn = useDrawn();
 
   // The provider's answer, once: out of the address first, so neither a reload nor the history
   // sends it again, then to the server, which completes it for the administrator who began it.
@@ -378,9 +374,7 @@ function ClaimValue({ value }: { value: Json }) {
 /** The values a claim offers to map: its own, or each of its list's. */
 function valuesOf(value: Json): string[] {
   const all = Array.isArray(value) ? value : [value];
-  return all
-    .filter((one): one is string | number | boolean => typeof one !== "object" && one !== null)
-    .map(String);
+  return all.filter((one): one is string | number | boolean => typeof one !== "object").map(String);
 }
 
 /** Whether a claim's value can give a group or an attribute. */
@@ -406,8 +400,6 @@ function DecisionWords({
       </>
     );
   }
-  const list = (items: string[]) =>
-    new Intl.ListFormat(locale(), { type: "conjunction" }).format(items);
   const { account } = decision;
   const lines = [
     account.kind === "existing"
@@ -424,11 +416,13 @@ function DecisionWords({
               { name: account.name, email: account.email },
             ),
     decision.groups.length > 0
-      ? t("Put them in {groups}.", { groups: list(decision.groups.map((group) => group.name)) })
+      ? t("Put them in {groups}.", {
+          groups: joinNames(decision.groups.map((group) => group.name)),
+        })
       : null,
     Object.keys(decision.attributes).length > 0
       ? t("Give them {attributes}.", {
-          attributes: list(
+          attributes: joinNames(
             Object.entries(decision.attributes).map(([name, value]) =>
               t("{name} {value}", {
                 name,
@@ -440,7 +434,7 @@ function DecisionWords({
       : null,
     decision.removedAttributes.length > 0
       ? t("Remove {attributes}, which the claims do not give.", {
-          attributes: list(decision.removedAttributes),
+          attributes: joinNames(decision.removedAttributes),
         })
       : null,
     decision.keptAdministrator

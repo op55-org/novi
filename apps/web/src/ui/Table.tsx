@@ -2,8 +2,6 @@ import "./Table.css";
 import { ArrowDown, ArrowUp, ArrowUpDown, Ellipsis } from "lucide-react";
 import type { ReactNode } from "react";
 import { t } from "../i18n/index.ts";
-import { Checkbox } from "./Checkbox.tsx";
-import { cx } from "./cx.ts";
 import { IconButton } from "./IconButton.tsx";
 import { ContextMenu, Menu, type MenuEntry } from "./Menu.tsx";
 
@@ -31,9 +29,8 @@ export interface TableSort {
 }
 
 export interface TableProps<Row> {
-  /** Names the table for assistive technology; shown when `showCaption` is set. */
+  /** Names the table for assistive technology. */
   caption: string;
-  showCaption?: boolean;
   columns: readonly TableColumn<Row>[];
   rows: readonly Row[];
   rowKey: (row: Row) => string;
@@ -41,67 +38,34 @@ export interface TableProps<Row> {
   rowLabel: (row: Row) => string;
   sort?: TableSort | null;
   onSortChange?: (sort: TableSort) => void;
-  /** Keys of selected rows. Giving it adds a column of checkboxes. */
-  selection?: ReadonlySet<string>;
-  onSelectionChange?: (selection: Set<string>) => void;
   /** A row's actions, in a menu at its end and on right-click. */
   rowActions?: (row: Row) => readonly MenuEntry[];
   /** `comfortable` for lists whose rows have a second line (a description). */
   density?: "default" | "comfortable";
-  className?: string;
 }
 
 /**
  * A list of things in rows: collections' items, people, data sources. Not
- * for query results, which Herceg draws. Headers sort, rows can be
- * selected, and each row's actions are in a menu at its end.
+ * for query results, which Herceg draws. Headers sort, and each row's
+ * actions are in a menu at its end.
  */
 export function Table<Row>({
   caption,
-  showCaption = false,
   columns,
   rows,
   rowKey,
   rowLabel,
   sort,
   onSortChange,
-  selection,
-  onSelectionChange,
   rowActions,
   density = "default",
-  className,
 }: TableProps<Row>) {
-  const selectable = selection !== undefined && onSelectionChange !== undefined;
-  const allSelected =
-    selectable && rows.length > 0 && rows.every((row) => selection.has(rowKey(row)));
-  const someSelected = selectable && rows.some((row) => selection.has(rowKey(row)));
-
-  const toggle = (key: string, checked: boolean) => {
-    if (!selectable) return;
-    const next = new Set(selection);
-    if (checked) next.add(key);
-    else next.delete(key);
-    onSelectionChange(next);
-  };
-
   return (
-    <div className={cx("ui-table-wrap", className)}>
+    <div className="ui-table-wrap">
       <table className="ui-table" data-density={density}>
-        <caption className={showCaption ? undefined : "visually-hidden"}>{caption}</caption>
+        <caption className="visually-hidden">{caption}</caption>
         <thead>
           <tr>
-            {selectable ? (
-              <th className="ui-table__select" scope="col">
-                <Checkbox
-                  aria-label={t("Select all")}
-                  checked={allSelected}
-                  indeterminate={someSelected && !allSelected}
-                  onCheckedChange={(checked) =>
-                    onSelectionChange(checked ? new Set(rows.map(rowKey)) : new Set())
-                  }
-                />
-              </th>
-            ) : null}
             {columns.map((column) => {
               const active = sort?.key === column.key;
               return (
@@ -111,7 +75,7 @@ export function Table<Row>({
                   data-align={column.align}
                   data-hide={column.hideOnPhone ? "phone" : undefined}
                   style={column.width ? { width: column.width } : undefined}
-                  aria-sort={active ? sort?.direction : column.sortable ? "none" : undefined}
+                  aria-sort={active ? sort.direction : column.sortable ? "none" : undefined}
                 >
                   {column.sortable && onSortChange ? (
                     <button
@@ -122,13 +86,13 @@ export function Table<Row>({
                         onSortChange({
                           key: column.key,
                           direction:
-                            active && sort?.direction === "ascending" ? "descending" : "ascending",
+                            active && sort.direction === "ascending" ? "descending" : "ascending",
                         })
                       }
                     >
                       {column.header}
                       {active ? (
-                        sort?.direction === "ascending" ? (
+                        sort.direction === "ascending" ? (
                           <ArrowUp aria-hidden />
                         ) : (
                           <ArrowDown aria-hidden />
@@ -155,19 +119,9 @@ export function Table<Row>({
         <tbody>
           {rows.map((row) => {
             const key = rowKey(row);
-            const selected = selectable && selection.has(key);
             const entries = rowActions?.(row) ?? [];
             const cells = (
-              <tr key={key} data-selected={selected ? "" : undefined}>
-                {selectable ? (
-                  <td className="ui-table__select">
-                    <Checkbox
-                      aria-label={t("Select {name}", { name: rowLabel(row) })}
-                      checked={selected}
-                      onCheckedChange={(checked) => toggle(key, checked)}
-                    />
-                  </td>
-                ) : null}
+              <tr key={key}>
                 {columns.map((column) =>
                   column.rowHeader ? (
                     <th

@@ -38,7 +38,8 @@ export type ByClass = Record<WorkClass, number>;
 
 export const noneByClass = (): ByClass => ({ question: 0, download: 0, maintenance: 0 });
 
-const total = (counts: ByClass): number => counts.question + counts.download + counts.maintenance;
+export const total = (counts: ByClass): number =>
+  counts.question + counts.download + counts.maintenance;
 
 /** How many statements a source runs at once when neither it nor its engine says. */
 export { DEFAULT_STATEMENT_LIMIT } from "@novi/connectors";

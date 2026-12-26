@@ -88,7 +88,6 @@ export function Shell() {
         setUploadStart((n) => n + 1);
         void navigate({ to: "/upload", search: {} });
       },
-      openSearch: () => setSearchOpen(true),
       newCollection: (parentId) =>
         setCreating({ kind: "collection", in: parentId ?? defaultPlace() }),
       newDashboard: (collectionId) =>

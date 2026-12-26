@@ -1,7 +1,9 @@
-import { groupRoutes, isNoviError, type UserDetail, userRoutes } from "@novi/core";
+import { groupRoutes, type UserDetail, userRoutes } from "@novi/core";
 import type { QueryClient } from "@tanstack/react-query";
 
 import { apiKey, apiQuery, useListParts } from "../../../api/index.ts";
+
+export { isForbidden, isNotFound } from "../../../api/index.ts";
 
 /**
  * Server state of the people and groups screens: the queries they read and
@@ -32,19 +34,6 @@ export function invalidatePeople(queryClient: QueryClient): Promise<void> {
     ),
   ).then(() => undefined);
 }
-
-/** Whether an error is the server's refusal because the person may not do this. */
-export function isForbidden(error: unknown): boolean {
-  return isNoviError(error) && error.code === "forbidden";
-}
-
-/** Whether an error says the thing asked for does not exist. */
-export function isNotFound(error: unknown): boolean {
-  return isNoviError(error) && error.code === "not-found";
-}
-
-/** Whether a person can sign in now, has yet to accept their invitation, or was deactivated. */
-export type PersonStatus = "active" | "invited" | "deactivated";
 
 export function statusOf(user: Pick<UserDetail, "active" | "hasPassword" | "lastSignInAt">) {
   if (!user.active) return "deactivated" as const;

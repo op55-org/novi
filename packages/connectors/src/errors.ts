@@ -200,6 +200,11 @@ export function notReadOnly(what = "This statement"): NoviError {
   );
 }
 
+/** The end of a listing of tables that was cancelled. */
+export function listingCancelled(): NoviError {
+  return new NoviError("query-cancelled", "Reading the tables was cancelled.");
+}
+
 /** The refusal for an empty statement. */
 export function emptyStatement(): NoviError {
   return new NoviError("invalid-query", "There is no statement to run. Write a query first.");

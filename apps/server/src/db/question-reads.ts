@@ -47,7 +47,7 @@ export interface ReadsBasis {
 }
 
 /** The generation of tables read not worked out yet: never a data source's (they start at 1). */
-export const NOT_WORKED_OUT = 0;
+const NOT_WORKED_OUT = 0;
 
 /**
  * How deep questions built on questions may go: the longest chain of saved

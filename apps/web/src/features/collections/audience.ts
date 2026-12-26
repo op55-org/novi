@@ -1,5 +1,6 @@
 import type { CollectionAudience, DataAudience, Me } from "@novi/core";
-import { locale, t } from "../../i18n/index.ts";
+import { joinNames } from "../../i18n/format.ts";
+import { t } from "../../i18n/index.ts";
 
 /**
  * Who can open what is in a collection, in words. The server decides it
@@ -16,7 +17,7 @@ export interface Audienced {
 function groupNames(audience: Extract<CollectionAudience, { kind: "groups" }>): string {
   const names = audience.groups.map((group) => group.name);
   if (audience.more > 0) names.push(t("{count} more", { count: audience.more }));
-  return new Intl.ListFormat(locale(), { style: "long", type: "conjunction" }).format(names);
+  return joinNames(names);
 }
 
 /**
@@ -97,7 +98,7 @@ export function seeingWords(data: DataAudience): string {
   const names = data.groups.map((group) => group.name);
   if (names.length === 0) return data.others ? t("some groups") : t("administrators");
   if (data.others) names.push(t("other groups"));
-  return new Intl.ListFormat(locale(), { style: "long", type: "conjunction" }).format(names);
+  return joinNames(names);
 }
 
 /** Whether people other than its owner (and administrators) can open what is in it. */

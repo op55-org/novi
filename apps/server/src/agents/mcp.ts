@@ -89,7 +89,7 @@ import { readAgentSettings } from "./settings.ts";
  */
 
 /** The largest request body the endpoint reads. */
-export const MCP_BODY_LIMIT_BYTES = 1024 * 1024;
+const MCP_BODY_LIMIT_BYTES = 1024 * 1024;
 
 /**
  * Requests with a bearer token that is not a live token, per client address

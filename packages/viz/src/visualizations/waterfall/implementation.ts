@@ -24,13 +24,14 @@ import {
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { chosenColor } from "../../colors.ts";
-import { isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
+import { isAdditive, isDimension } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { amountsOf, compareDigits, sumDigits } from "../../exact.ts";
 import { labelOf } from "../../fields.ts";
 import { IssueList, tableOf, unmet } from "../../issues.ts";
 import type { PanelControl } from "../../panel.ts";
 import {
+  axesSection,
   type CommonSettings,
   columnsSection,
   columnTitle,
@@ -41,7 +42,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
-import { NEEDS_ADDITIVE } from "../../suitability.ts";
+import { isAdditiveMeasure, NEEDS_ADDITIVE } from "../../suitability.ts";
 import { EMPTY } from "../../table.ts";
 import { chromeColors, paletteColor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
@@ -79,13 +80,10 @@ export interface WaterfallSettings extends CommonSettings {
  * The key of the closing total Novi adds: no value a database returns is
  * it, so a step named "Total" stays a step. Its fields write it "Total".
  */
-export const ADDED_TOTAL = "(total)";
+const ADDED_TOTAL = "(total)";
 
 /** Herceg's roles of a step, as its `measure` field holds them. */
 const ROLES = ["relative", "absolute", "total"] as const;
-
-const isStep = (column: VizColumn) => isDimension(column);
-const isAmount = (column: VizColumn) => isMeasure(column) && isAdditive(column);
 
 const panelControls: { data: PanelControl[]; display: PanelControl[]; colors: PanelControl[] } = {
   data: [
@@ -149,15 +147,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       { title: "Data", controls: panelControls.data },
       { title: "Display", controls: panelControls.display },
       { title: "Colors", controls: panelControls.colors },
-      {
-        title: "Axes",
-        controls: [
-          { kind: "toggle", key: "showXAxis", label: "Show the x axis" },
-          { kind: "text", key: "xTitle", label: "X axis title" },
-          { kind: "toggle", key: "showYAxis", label: "Show the y axis" },
-          { kind: "text", key: "yTitle", label: "Y axis title" },
-        ],
-      },
+      axesSection({ yScale: false, yRange: false }),
       titleSection(),
       columnsSection(),
     ],
@@ -166,16 +156,8 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
   resolve(columns, stats, stored) {
     const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
-    const x = reader.column(
-      "x",
-      isStep,
-      (free) => columns.find((one) => isStep(one) && free(one))?.name ?? null,
-    );
-    const y = reader.column(
-      "y",
-      isAmount,
-      (free) => columns.find((one) => isAmount(one) && free(one))?.name ?? null,
-    );
+    const x = reader.column("x", isDimension);
+    const y = reader.column("y", isAdditiveMeasure);
     const steps = stats.rowCount;
     return {
       settings: {
@@ -326,7 +308,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     // given, and both are said; one that no step comes before is only a balance.
     const carried = balances.at(-2) ?? "0";
     const closed = closing === undefined ? Number.NaN : (amounts[closing] ?? Number.NaN);
-    if (given && closing !== undefined && kept.length > 1 && carried !== digits(closed)) {
+    if (given && kept.length > 1 && carried !== digits(closed)) {
       issues.add("unbalanced", x.name, 1, {
         words: {
           step: valueNames(fields, x.name)(dictionary[codes[closing] ?? -1] ?? ""),

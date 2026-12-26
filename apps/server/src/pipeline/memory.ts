@@ -1,4 +1,5 @@
 import { NoviError } from "@novi/core";
+import { cancelled, watchWait } from "./waits.ts";
 
 /**
  * Bytes of results the whole server holds at once, and whose they are. A
@@ -176,9 +177,8 @@ interface Waiter {
   /** Called once it is admitted, after its bytes are counted. */
   admitted(): void;
   reject(error: unknown): void;
-  timer: NodeJS.Timeout | null;
-  signal: AbortSignal;
-  onAbort: (() => void) | null;
+  /** Ends the watching of its time and signal (`watchWait`); nothing while it is not watched. */
+  unwatch(): void;
 }
 
 export class ResultMemory {
@@ -254,7 +254,12 @@ export class ResultMemory {
     waitUntil?: number,
   ): Promise<MemoryHold> {
     const wanted = Math.max(0, Math.min(bytes, this.#limit));
-    return this.#reserve(person, wanted, signal, waitUntil);
+    return new Promise<MemoryHold>((resolve, reject) => {
+      const waiter = this.#waiter(person, wanted, null, reject, this.arrival());
+      waiter.admitted = () => resolve(this.#hold(person, wanted, waiter.order));
+      lineUp(this.#starting, waiter);
+      this.#wait(waiter, signal, waitUntil);
+    });
   }
 
   /**
@@ -284,11 +289,11 @@ export class ResultMemory {
    */
   place(person: MemoryPerson, bytes: number, arrival = this.arrival()): MemoryPlace {
     const wanted = Math.max(0, Math.min(bytes, this.#limit));
-    const waiter = this.#waiter(person, wanted, null, ignore, NEVER, arrival);
+    const waiter = this.#waiter(person, wanted, null, ignore, arrival);
     waiter.offered = false;
     let left = false;
     const join = () => {
-      if (!this.#starting.includes(waiter)) this.#line(waiter);
+      if (!this.#starting.includes(waiter)) lineUp(this.#starting, waiter);
     };
     return {
       take: () => {
@@ -298,7 +303,7 @@ export class ResultMemory {
         if (waiter.offered !== true) return null;
         left = true;
         this.#remove(waiter);
-        this.#settle(waiter);
+        waiter.unwatch();
         return this.#hold(person, wanted, arrival);
       },
       turn: (signal, waitUntil) =>
@@ -308,7 +313,6 @@ export class ResultMemory {
             return;
           }
           join();
-          waiter.signal = signal;
           waiter.admitted = resolve;
           waiter.reject = (error) => {
             // Its wait ended without its room: it is out of the line.
@@ -317,7 +321,7 @@ export class ResultMemory {
           };
           // What the line said before does not count: it is looked at again.
           waiter.offered = false;
-          this.#wait(waiter, waitUntil);
+          this.#wait(waiter, signal, waitUntil);
         }),
       leave: () => {
         if (left) return;
@@ -327,27 +331,12 @@ export class ResultMemory {
     };
   }
 
-  #reserve(
-    person: MemoryPerson,
-    bytes: number,
-    signal: AbortSignal,
-    waitUntil: number | undefined,
-  ): Promise<MemoryHold> {
-    return new Promise<MemoryHold>((resolve, reject) => {
-      const waiter = this.#waiter(person, bytes, null, reject, signal, this.arrival());
-      waiter.admitted = () => resolve(this.#hold(person, bytes, waiter.order));
-      this.#line(waiter);
-      this.#wait(waiter, waitUntil);
-    });
-  }
-
   /** A waiter that admitting resolves (set by its caller), and that leaving rejects. */
   #waiter(
     person: MemoryPerson,
     bytes: number,
     hold: Hold | null,
     reject: (error: unknown) => void,
-    signal: AbortSignal,
     order: number,
   ): Waiter {
     return {
@@ -355,28 +344,19 @@ export class ResultMemory {
       bytes,
       hold,
       order,
-      admitted: () => {},
+      admitted: ignore,
       reject,
-      timer: null,
-      signal,
-      onAbort: null,
+      unwatch: ignore,
     };
-  }
-
-  /** Puts `waiter` among those asking to start, before those that asked after it. */
-  #line(waiter: Waiter): void {
-    const at = this.#starting.findIndex((other) => other.order > waiter.order);
-    if (at < 0) this.#starting.push(waiter);
-    else this.#starting.splice(at, 0, waiter);
   }
 
   /**
    * Admits what the line lets in now, `waiter` among them; if it still
-   * waits, arms its limit and its signal, or refuses it at once when it may
+   * waits, watches its limit and `signal`, or refuses it at once when it may
    * not wait at all.
    */
-  #wait(waiter: Waiter, waitUntil: number | undefined): void {
-    if (waiter.signal.aborted) {
+  #wait(waiter: Waiter, signal: AbortSignal, waitUntil: number | undefined): void {
+    if (signal.aborted) {
       this.#remove(waiter);
       waiter.reject(cancelled());
       return;
@@ -391,10 +371,12 @@ export class ResultMemory {
       this.#leave(waiter, this.#refusal(waiter));
       return;
     }
-    waiter.timer = setTimeout(() => this.#leave(waiter, this.#refusal(waiter)), waitMs);
-    waiter.timer.unref?.();
-    waiter.onAbort = () => this.#leave(waiter, cancelled());
-    waiter.signal.addEventListener("abort", waiter.onAbort, { once: true });
+    waiter.unwatch = watchWait(
+      waitMs,
+      [signal],
+      () => this.#refusal(waiter),
+      (error) => this.#leave(waiter, error),
+    );
   }
 
   #isWaiting(waiter: Waiter): boolean {
@@ -451,21 +433,11 @@ export class ResultMemory {
       return Promise.reject(new MemoryRefusal("waited", false, this.#waitMs));
     }
     return new Promise<void>((resolve, reject) => {
-      const waiter = this.#waiter(
-        hold.person,
-        target - hold.bytes,
-        hold,
-        reject,
-        signal,
-        hold.order,
-      );
+      const waiter = this.#waiter(hold.person, target - hold.bytes, hold, reject, hold.order);
       waiter.admitted = resolve;
       hold.waiting = waiter;
-      // In the order of the holds' age.
-      const at = this.#growing.findIndex((other) => other.order > hold.order);
-      if (at < 0) this.#growing.push(waiter);
-      else this.#growing.splice(at, 0, waiter);
-      this.#wait(waiter, waitUntil);
+      lineUp(this.#growing, waiter);
+      this.#wait(waiter, signal, waitUntil);
     });
   }
 
@@ -558,7 +530,7 @@ export class ResultMemory {
           kept += waiter.bytes;
           if (waiter.offered !== true) {
             waiter.offered = true;
-            this.#settle(waiter);
+            waiter.unwatch();
             const told = waiter.admitted;
             waiter.admitted = ignore;
             waiter.reject = ignore;
@@ -567,7 +539,7 @@ export class ResultMemory {
           continue;
         }
         this.#remove(waiter);
-        this.#settle(waiter);
+        waiter.unwatch();
         if (waiter.hold === null) {
           waiter.admitted();
         } else {
@@ -629,30 +601,25 @@ export class ResultMemory {
     if (starting >= 0) this.#starting.splice(starting, 1);
   }
 
-  #settle(waiter: Waiter): void {
-    if (waiter.timer !== null) clearTimeout(waiter.timer);
-    if (waiter.onAbort !== null) waiter.signal.removeEventListener("abort", waiter.onAbort);
-    waiter.timer = null;
-    waiter.onAbort = null;
-  }
-
   /** Ends `waiter`'s wait with `error`; then admits what that lets in, unless the line is being admitted already. */
   #leave(waiter: Waiter, error: NoviError, admit = true): void {
     if (!this.#isWaiting(waiter)) return;
     this.#remove(waiter);
-    this.#settle(waiter);
+    waiter.unwatch();
     if (waiter.hold !== null) waiter.hold.waiting = null;
     waiter.reject(error);
     if (admit) this.#admit();
   }
 }
 
-const cancelled = () => new NoviError("query-cancelled", "The query was cancelled.");
-
 const ignore = (): void => undefined;
 
-/** The signal of a place that is not waiting: it never aborts. */
-const NEVER = new AbortController().signal;
+/** Puts `waiter` in `line` before those whose run asked after its own. */
+function lineUp(line: Waiter[], waiter: Waiter): void {
+  const at = line.findIndex((other) => other.order > waiter.order);
+  if (at < 0) line.push(waiter);
+  else line.splice(at, 0, waiter);
+}
 
 /** The words of a refusal of room the server does not have. */
 const busyWords =

@@ -103,7 +103,7 @@ export const STATEMENT_TOO_LARGE =
   "This question is too large to run: it would make a database query of more than a few megabytes. Simplify it: use fewer custom columns built on each other, fewer values in its lists, or fewer saved questions joined together.";
 
 /** The error for a statement past `MAX_STATEMENT_SIZE`. */
-export function statementTooLarge(): NoviError {
+function statementTooLarge(): NoviError {
   return new NoviError("invalid-query", STATEMENT_TOO_LARGE, {
     details: { reason: "statement-too-large" },
   });
@@ -414,6 +414,3 @@ const paramKey = (
   type: ParamKind,
   element: string,
 ): string => `${type}:${element}:${typeof value}:${Object.is(value, -0) ? "-0" : String(value)}`;
-
-/** How many parameters a fragment binds. */
-export const paramCount = (fragment: Sql): number => fragment.params;

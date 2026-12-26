@@ -3,6 +3,7 @@ import { constants, copyFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { DuckDBConnection, DuckDBInstance, DuckDBValue } from "@duckdb/node-api";
 import {
+  canonicalJson,
   DUCKDB_KEY_TYPES,
   isNoviError,
   isStorable,
@@ -497,18 +498,6 @@ function jsonText(value: SyncedValue): string {
     .join(",")}}`;
 }
 
-/** JSON text with every object's keys in order: the same place always gives the same text. */
-function canonicalText(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalText).join(",")}]`;
-  if (typeof value === "object" && value !== null) {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, each]) => each !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([key, each]) => `${JSON.stringify(key)}:${canonicalText(each)}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
-
 /**
  * Refuses a place to go on from (a batch's `resume`, a pull's `mark`) that
  * the application database could not keep or that is not JSON: too large,
@@ -673,12 +662,29 @@ function checkTable(table: SyncedTable): void {
   }
 }
 
+/** The columns of a table's key, in the key's order. */
+const keyColumnsOf = (table: SyncedTable) =>
+  table.key.map((key) => table.columns.find((column) => column.name === key) as SyncedColumn);
+
 /** The columns rows give values for (lookups are the store's own). */
 const pulledColumns = (table: SyncedTable) => table.columns.filter((column) => !column.lookup);
+
+/** Each column as a `CREATE TABLE` declares it, in order. */
+const declarations = (columns: readonly SyncedColumn[]) =>
+  columns.map((column) => `${quote(column.name)} ${storedType(column)}`).join(", ");
 
 /** `CAST(source.column AS type)` for each column, in order. */
 const casts = (columns: readonly SyncedColumn[], source: string) =>
   columns.map((column) => `CAST(${source}.${quote(column.name)} AS ${storedType(column)})`);
+
+/** The condition that a row of `t` has the key of a row of text, `source`. */
+const sameKey = (key: readonly SyncedColumn[], source: string) =>
+  key
+    .map(
+      (column) =>
+        `t.${quote(column.name)} = CAST(${source}.${quote(column.name)} AS ${storedType(column)})`,
+    )
+    .join(" AND ");
 
 /** Whether `error` is DuckDB refusing a value it was asked to convert. */
 const conversionError = (error: unknown) =>
@@ -882,9 +888,7 @@ export class WorkingCopy {
         for (const table of options.base.declaration.tables) {
           if (readsWhole) {
             await connection.run(
-              `CREATE TABLE IF NOT EXISTS ${WORK}.main.${quote(table.name)} (${table.columns
-                .map((column) => `${quote(column.name)} ${storedType(column)}`)
-                .join(", ")})`,
+              `CREATE TABLE IF NOT EXISTS ${WORK}.main.${quote(table.name)} (${declarations(table.columns)})`,
             );
           }
           const state: TableState = {
@@ -940,6 +944,24 @@ export class WorkingCopy {
 
   async #run(sql: string, values?: DuckDBValue[]): Promise<void> {
     await this.#connection.run(sql, values);
+  }
+
+  /** The rows a statement answers with. */
+  #read(sql: string, values?: DuckDBValue[]) {
+    return jsonRows(this.#connection, sql, values);
+  }
+
+  /** The number a statement answers with: a count. */
+  async #count(sql: string): Promise<number> {
+    return Number((await this.#read(sql))[0]?.[0] ?? 0);
+  }
+
+  /** Drops what a table's pull keeps beside its rows: its stage, keys, and parts, and the places seen. */
+  async #dropPull(name: string): Promise<void> {
+    for (const table of [stageTable(name), keysTable(name), partsTable(name)]) {
+      await this.#run(`DROP TABLE IF EXISTS ${table}`);
+    }
+    await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
   }
 
   async #save(name: string, state: TableState): Promise<void> {
@@ -1017,23 +1039,11 @@ export class WorkingCopy {
         again.add(partOf);
       }
     }
-    for (const name of again) {
+    for (const name of [...again, ...drop]) {
       await this.#transaction(null, async () => {
-        await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
-        await this.#run(`DROP TABLE IF EXISTS ${partsTable(name)}`);
+        if (drop.has(name)) await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(name)}`);
+        await this.#dropPull(name);
         await this.#run(`DELETE FROM ${PROGRESS}.progress WHERE name = $1`, [name]);
-        await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
-      });
-      this.#states.delete(name);
-    }
-    for (const name of drop) {
-      await this.#transaction(null, async () => {
-        await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(name)}`);
-        await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
-        await this.#run(`DROP TABLE IF EXISTS ${keysTable(name)}`);
-        await this.#run(`DROP TABLE IF EXISTS ${partsTable(name)}`);
-        await this.#run(`DELETE FROM ${PROGRESS}.progress WHERE name = $1`, [name]);
-        await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
       });
       this.#states.delete(name);
     }
@@ -1086,9 +1096,7 @@ export class WorkingCopy {
       await this.#transaction(null, async () => {
         await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(name)}`);
         await this.#run(
-          `CREATE TABLE ${this.#mainTable(name)} (${declared.columns
-            .map((column) => `${quote(column.name)} ${storedType(column)}`)
-            .join(", ")})`,
+          `CREATE TABLE ${this.#mainTable(name)} (${declarations(declared.columns)})`,
         );
         await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
         await this.#save(name, fresh);
@@ -1138,11 +1146,7 @@ export class WorkingCopy {
     const columns: SyncedColumn[] = [];
     if (readAgain) {
       statements.push(`DROP TABLE IF EXISTS ${this.#mainTable(name)}`);
-      statements.push(
-        `CREATE TABLE ${this.#mainTable(name)} (${declared.columns
-          .map((column) => `${quote(column.name)} ${storedType(column)}`)
-          .join(", ")})`,
-      );
+      statements.push(`CREATE TABLE ${this.#mainTable(name)} (${declarations(declared.columns)})`);
       columns.push(...declared.columns);
     } else {
       for (const column of declared.columns) {
@@ -1207,12 +1211,7 @@ export class WorkingCopy {
     await this.#fit(columns.length);
     await this.#transaction(name, async () => {
       // A pull that was under way when the shape changed starts over in full.
-      if (readAgain) {
-        await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
-        await this.#run(`DROP TABLE IF EXISTS ${keysTable(name)}`);
-        await this.#run(`DROP TABLE IF EXISTS ${partsTable(name)}`);
-        await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
-      }
+      if (readAgain) await this.#dropPull(name);
       if (!replacing) for (const statement of statements) await this.#run(statement);
       if (state.pull?.staged && !readAgain) {
         await this.#alignStage(name, next.table);
@@ -1230,8 +1229,7 @@ export class WorkingCopy {
 
   /** Brings a stage's columns to the table's, keeping its order column. */
   async #alignStage(name: string, table: SyncedTable): Promise<void> {
-    const rows = await jsonRows(
-      this.#connection,
+    const rows = await this.#read(
       `SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = '${WORK}' AND schema_name = 'main' AND table_name = $1`,
       [stageName(name)],
     );
@@ -1310,21 +1308,12 @@ export class WorkingCopy {
       await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
       if (sweeps) {
         await this.#run(`DROP TABLE IF EXISTS ${keysTable(name)}`);
-        await this.#run(
-          `CREATE TABLE ${keysTable(name)} (${table.key
-            .map((key) => {
-              const column = table.columns.find((each) => each.name === key) as SyncedColumn;
-              return `${quote(key)} ${storedType(column)}`;
-            })
-            .join(", ")})`,
-        );
+        await this.#run(`CREATE TABLE ${keysTable(name)} (${declarations(keyColumnsOf(table))})`);
       }
       if (staged) {
         await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
         await this.#run(
-          `CREATE TABLE ${stageTable(name)} (${quote(SEQ)} BIGINT, ${table.columns
-            .map((column) => `${quote(column.name)} ${storedType(column)}`)
-            .join(", ")})`,
+          `CREATE TABLE ${stageTable(name)} (${quote(SEQ)} BIGINT, ${declarations(table.columns)})`,
         );
       }
       await this.#run(`DROP TABLE IF EXISTS ${partsTable(name)}`);
@@ -1485,10 +1474,7 @@ export class WorkingCopy {
           const digits = `split_part(ltrim(CAST(${quote(column.name)} AS VARCHAR), '-'), '.', 1)`;
           return `coalesce(max(CASE WHEN ${digits} = '0' THEN 0 ELSE length(${digits}) END), 0)`;
         };
-        const [found] = await jsonRows(
-          this.#connection,
-          `SELECT ${some.map(whole).join(", ")} FROM ${target}`,
-        );
+        const [found] = await this.#read(`SELECT ${some.map(whole).join(", ")} FROM ${target}`);
         some.forEach((column, index) => {
           out.set(column.name, Math.max(out.get(column.name) ?? 0, Number(found?.[index] ?? 0)));
         });
@@ -1582,7 +1568,7 @@ export class WorkingCopy {
       );
     }
     const place = createHash("sha256")
-      .update(canonicalText(batch.resume ?? null))
+      .update(canonicalJson(batch.resume ?? null))
       .digest("hex")
       .slice(0, 32);
     // Its new columns first, in transactions of their own (`#addColumns`).
@@ -1656,9 +1642,7 @@ export class WorkingCopy {
         return read;
       }
       const columns = pulledColumns(state.table);
-      const keyColumns = state.table.key.map(
-        (key) => state.table.columns.find((column) => column.name === key) as SyncedColumn,
-      );
+      const keyColumns = keyColumnsOf(state.table);
       const keyText = (key: SyncedKey) =>
         keyColumns.map((column) => textOf(given, column, key[givenName(column)]));
       if (batch.rows.length > 0) {
@@ -1693,12 +1677,7 @@ export class WorkingCopy {
             );
           } else {
             await this.#run(
-              `DELETE FROM ${this.#mainTable(name)} t WHERE EXISTS (SELECT 1 FROM ${batchTable} WHERE ${keyColumns
-                .map(
-                  (key) =>
-                    `t.${quote(key.name)} = CAST(b.${quote(key.name)} AS ${storedType(key)})`,
-                )
-                .join(" AND ")})`,
+              `DELETE FROM ${this.#mainTable(name)} t WHERE EXISTS (SELECT 1 FROM ${batchTable} WHERE ${sameKey(keyColumns, "b")})`,
             );
             await this.#run(
               `INSERT INTO ${this.#mainTable(name)} (${list}) SELECT ${converted} FROM ${batchTable} QUALIFY row_number() OVER (PARTITION BY ${keyOf("b")} ORDER BY CAST(b.${quote(SEQ)} AS BIGINT) DESC) = 1`,
@@ -1723,11 +1702,7 @@ export class WorkingCopy {
         );
         try {
           await this.#run(
-            `DELETE FROM ${this.#mainTable(name)} t WHERE EXISTS (SELECT 1 FROM ${temporaryTable("gone")} g WHERE ${keyColumns
-              .map(
-                (key) => `t.${quote(key.name)} = CAST(g.${quote(key.name)} AS ${storedType(key)})`,
-              )
-              .join(" AND ")})`,
+            `DELETE FROM ${this.#mainTable(name)} t WHERE EXISTS (SELECT 1 FROM ${temporaryTable("gone")} g WHERE ${sameKey(keyColumns, "g")})`,
           );
         } finally {
           await this.#run(`DROP TABLE IF EXISTS ${temporaryTable("gone")}`);
@@ -1795,8 +1770,7 @@ export class WorkingCopy {
       );
       for (let at = 0; at < columns.length; at += PRESENCE_COLUMNS) {
         const some = columns.slice(at, at + PRESENCE_COLUMNS);
-        const [counts] = await jsonRows(
-          this.#connection,
+        const [counts] = await this.#read(
           `SELECT ${some
             .map(
               (column) =>
@@ -1841,10 +1815,8 @@ export class WorkingCopy {
       `INSERT INTO ${partsTable(name)} SELECT DISTINCT ${value} FROM ${stageTable(name)} s WHERE s.${quote(SEQ)} >= $1 AND s.${quote(split.name)} IS NOT NULL ON CONFLICT DO NOTHING`,
       [state.seq],
     );
-    const found = Number(
-      (await jsonRows(this.#connection, `SELECT count(*) FROM ${partsTable(name)}`))[0]?.[0] ?? 0,
-    );
-    if (found > MAX_PARTS) throw tooManyParts(given, givenName(split));
+    if ((await this.#count(`SELECT count(*) FROM ${partsTable(name)}`)) > MAX_PARTS)
+      throw tooManyParts(given, givenName(split));
   }
 
   /**
@@ -1875,7 +1847,6 @@ export class WorkingCopy {
     const columns = table.columns;
     const key = new Set(table.key);
     const stage = stageTable(name);
-    const one = (sql: string) => jsonRows(this.#connection, sql);
     if (!table.allRows) await this.#keepLast(name, table);
     const declared = new Set((state.declared ?? columns).map((column) => column.name));
     // What may be left out of what is made: the columns an open table found (not those it
@@ -1901,7 +1872,7 @@ export class WorkingCopy {
       const held: unknown[] = [];
       for (let at = 0; at < counts.length; at += PRESENCE_COLUMNS) {
         const some = counts.slice(at, at + PRESENCE_COLUMNS);
-        held.push(...((await one(`SELECT ${some.join(", ")} FROM ${stage}`))[0] ?? []));
+        held.push(...((await this.#read(`SELECT ${some.join(", ")} FROM ${stage}`))[0] ?? []));
       }
       const kept = holding(held);
       const empty = columns.filter((each) => !kept.includes(each));
@@ -1923,8 +1894,7 @@ export class WorkingCopy {
     } else {
       const split = columns.find((column) => givenName(column) === table.splitBy);
       if (split === undefined) {
-        const rows = Number((await one(`SELECT count(*) FROM ${stage}`))[0]?.[0] ?? 0);
-        if (rows > 0) {
+        if ((await this.#count(`SELECT count(*) FROM ${stage}`)) > 0) {
           throw new NoviError(
             "datasource-unavailable",
             `No row of ${given} has ${table.splitBy}, which it is split by, so the sync stopped. Check the name it is split by. The copy before is kept.`,
@@ -1966,9 +1936,8 @@ export class WorkingCopy {
     const table = state.table;
     const stage = stageTable(name);
     const value = asText(split, quote(split.name));
-    const read = (sql: string) => jsonRows(this.#connection, sql);
     const values = (
-      await read(
+      await this.#read(
         `SELECT ${value} FROM ${stage} GROUP BY 1 ORDER BY 1 NULLS LAST LIMIT ${MAX_PARTS + 2}`,
       )
     ).map((row) => (row[0] === null || row[0] === undefined ? null : String(row[0])));
@@ -1980,7 +1949,7 @@ export class WorkingCopy {
     const counts = new Map(values.map((part) => [JSON.stringify(part), [] as unknown[]]));
     for (let at = 0; at < optional.length; at += PRESENCE_COLUMNS) {
       const some = optional.slice(at, at + PRESENCE_COLUMNS);
-      for (const row of await read(
+      for (const row of await this.#read(
         `SELECT ${value}, ${some.map((column) => `count(${quote(column.name)})`).join(", ")} FROM ${stage} GROUP BY 1`,
       )) {
         const part = row[0] === null || row[0] === undefined ? null : String(row[0]);
@@ -2060,11 +2029,9 @@ export class WorkingCopy {
     // given one table, or a value its part's filter misses, leave rows out.
     let placed = 0;
     for (const partName of new Set(made.map((each) => each.table.name))) {
-      placed += Number(
-        (await read(`SELECT count(*) FROM ${this.#mainTable(partName)}`))[0]?.[0] ?? 0,
-      );
+      placed += await this.#count(`SELECT count(*) FROM ${this.#mainTable(partName)}`);
     }
-    const rows = Number((await read(`SELECT count(*) FROM ${stage}`))[0]?.[0] ?? 0);
+    const rows = await this.#count(`SELECT count(*) FROM ${stage}`);
     if (placed !== rows) {
       throw new NoviError(
         "datasource-unavailable",
@@ -2177,8 +2144,7 @@ export class WorkingCopy {
         );
       }
     }
-    const stages = await jsonRows(
-      this.#connection,
+    const stages = await this.#read(
       `SELECT table_name FROM duckdb_tables() WHERE database_name = '${WORK}' AND schema_name = 'main' AND starts_with(table_name, $1)`,
       [stageName("")],
     );

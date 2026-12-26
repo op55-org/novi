@@ -49,8 +49,6 @@ export interface CollectionPickerProps {
   choosable?: (node: CollectionNode) => boolean;
   /** What to say when no collection can be chosen. */
   noneText?: string;
-  invalid?: boolean;
-  id?: string;
   "aria-label"?: string;
 }
 
@@ -75,12 +73,10 @@ export function CollectionPicker({
   exclude,
   choosable = (node) => node.canEdit,
   noneText = t("No collection you can add to."),
-  invalid,
-  id,
   "aria-label": ariaLabel,
 }: CollectionPickerProps) {
   const me = useMe();
-  const field = useFieldControl({ id, invalid });
+  const field = useFieldControl({});
   const tops = useQuery(apiQuery(collectionRoutes.tree));
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());

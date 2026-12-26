@@ -57,7 +57,7 @@ import type { Subject } from "./subject.ts";
 async function describeUsers(
   services: Pick<Services, "signIn" | "config">,
   executor: Executor,
-  ids?: readonly string[],
+  ids: readonly string[],
 ): Promise<UserDetail[]> {
   const rows = await executor
     .select({
@@ -75,56 +75,38 @@ async function describeUsers(
     })
     .from(users)
     .innerJoin(collections, eq(collections.ownerId, users.id))
-    .where(ids === undefined ? undefined : inIds(users.id, [...ids]))
+    .where(inIds(users.id, ids))
     .orderBy(asc(users.name), asc(users.email));
-  const groupRows =
-    rows.length === 0
-      ? []
-      : await executor
-          .select({
-            userId: memberships.userId,
-            id: groups.id,
-            name: groups.name,
-            ...originColumns,
-          })
-          .from(memberships)
-          .innerJoin(groups, eq(groups.id, memberships.groupId))
-          .leftJoin(signInProviders, providerOfMembership)
-          .where(
-            inIds(
-              memberships.userId,
-              rows.map((row) => row.id),
-            ),
-          )
-          .orderBy(asc(groups.name), asc(groups.id));
+  if (rows.length === 0) return [];
   const userIds = rows.map((row) => row.id);
-  const identityRows =
-    userIds.length === 0
-      ? []
-      : await executor
-          .select({
-            userId: identities.userId,
-            providerId: signInProviders.id,
-            providerName: signInProviders.name,
-            lastSignInAt: identities.lastSignInAt,
-          })
-          .from(identities)
-          .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
-          .where(inIds(identities.userId, userIds))
-          .orderBy(asc(signInProviders.name), asc(signInProviders.id));
-  const providedRows =
-    userIds.length === 0
-      ? []
-      : await executor
-          .select({
-            userId: providedAttributes.userId,
-            name: providedAttributes.name,
-            providerId: signInProviders.id,
-            providerName: signInProviders.name,
-          })
-          .from(providedAttributes)
-          .innerJoin(signInProviders, eq(signInProviders.id, providedAttributes.providerId))
-          .where(inIds(providedAttributes.userId, userIds));
+  const groupRows = await executor
+    .select({ userId: memberships.userId, id: groups.id, name: groups.name, ...originColumns })
+    .from(memberships)
+    .innerJoin(groups, eq(groups.id, memberships.groupId))
+    .leftJoin(signInProviders, providerOfMembership)
+    .where(inIds(memberships.userId, userIds))
+    .orderBy(asc(groups.name), asc(groups.id));
+  const identityRows = await executor
+    .select({
+      userId: identities.userId,
+      providerId: signInProviders.id,
+      providerName: signInProviders.name,
+      lastSignInAt: identities.lastSignInAt,
+    })
+    .from(identities)
+    .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
+    .where(inIds(identities.userId, userIds))
+    .orderBy(asc(signInProviders.name), asc(signInProviders.id));
+  const providedRows = await executor
+    .select({
+      userId: providedAttributes.userId,
+      name: providedAttributes.name,
+      providerId: signInProviders.id,
+      providerName: signInProviders.name,
+    })
+    .from(providedAttributes)
+    .innerJoin(signInProviders, eq(signInProviders.id, providedAttributes.providerId))
+    .where(inIds(providedAttributes.userId, userIds));
   // Counted without the administrators' lock: deactivating counts again under it.
   const admins = await administratorsWhoCanSignIn(services, executor, null);
   return rows.map((row) => {
@@ -206,15 +188,9 @@ export async function listUsers(
     limit + 1,
   );
   const part = read.slice(0, limit);
+  const ids = part.map((entry) => entry.row.id);
   const described = new Map(
-    (part.length === 0
-      ? []
-      : await describeUsers(
-          services,
-          services.db,
-          part.map((entry) => entry.row.id),
-        )
-    ).map((user) => [user.id, user]),
+    (await describeUsers(services, services.db, ids)).map((user) => [user.id, user]),
   );
   const [counted] = await services.db
     .select({ total: sql<number>`count(*)`.mapWith(Number) })
@@ -222,7 +198,7 @@ export async function listUsers(
     .where(where);
   const last = part.at(-1);
   return {
-    users: part.flatMap((entry) => described.get(entry.row.id) ?? []),
+    users: ids.flatMap((id) => described.get(id) ?? []),
     nextCursor: read.length > limit && last ? encodeCursor(last.key, seal) : null,
     total: counted?.total ?? 0,
   };

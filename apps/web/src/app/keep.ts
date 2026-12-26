@@ -348,7 +348,7 @@ export interface KeptLimits {
  * (Firefox counts it in UTF-16, two bytes a character), so the store stays
  * under half of that by itself.
  */
-export const KEPT_LIMITS: KeptLimits = { entries: 200, characters: 1_200_000 };
+const KEPT_LIMITS: KeptLimits = { entries: 200, characters: 1_200_000 };
 
 /** When a stored entry was kept: its `at`, the last property of its JSON. */
 function keptAt(raw: string): number {

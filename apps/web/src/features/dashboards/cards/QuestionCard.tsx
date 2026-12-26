@@ -1,9 +1,8 @@
-import { type ClickedValue, isNoviError, newId, type ResultSet } from "@novi/core";
+import { type ClickedValue, isNoviError, type ResultSet } from "@novi/core";
 import type { VisualizationRegistry } from "@novi/viz";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ChartColumnBig,
-  Copy,
   Download,
   ExternalLink,
   History,
@@ -14,35 +13,24 @@ import {
   RotateCw,
   SquarePen,
   Table2,
-  Trash2,
 } from "lucide-react";
 import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
 import { dataAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
-import {
-  Button,
-  EmptyState,
-  errorMessage,
-  IconButton,
-  type MenuEntry,
-  NoAccess,
-  useToast,
-} from "../../../ui/index.ts";
+import { Button, EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
 import { DownloadNotices, RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
-  pictureEntries,
+  usePictureMenu,
   useVisualizationRegistry,
   Visualization,
   type VisualizationClickEvent,
-  type VisualizationPicture,
   type VisualizationRun,
 } from "../../visualization/index.ts";
 import { type MayEdit, useDashboard } from "../context.ts";
 import { cardTitle, type QuestionCard as QuestionCardData, takesClicks } from "../document.ts";
-import { type Box, MIN_SIZES } from "../layout.ts";
 import type { CardRunState } from "../runs.ts";
 import { expectedType } from "../shape.ts";
-import { CardFrame, type CardFrameProps } from "./CardFrame.tsx";
+import { CardFrame, type CardFrameProps, cardEntries, removeEntry } from "./CardFrame.tsx";
 import { TitleDialog } from "./TitleDialog.tsx";
 
 export interface QuestionCardProps {
@@ -59,7 +47,7 @@ export interface QuestionCardProps {
    * is not planned: an answer asked with another key is out of date.
    */
   planned: string | null;
-  onPlace: (id: string, box: Box) => void;
+  onPlace: CardFrameProps["onPlace"];
 }
 
 /**
@@ -160,6 +148,24 @@ export function cardAnswer(
   };
 }
 
+/** A card's run as it goes, and what a click on its drawing does, for the card and its expanded view. */
+export function useCardDrawing(id: string) {
+  const { runner, actions } = useDashboard();
+  const state = useSyncExternalStore(
+    useCallback((listener: () => void) => runner.subscribe(id, listener), [runner, id]),
+    () => runner.snapshot(id),
+  );
+  const onClick = useCallback(
+    (event: VisualizationClickEvent) => actions.click(id, event),
+    [actions, id],
+  );
+  const takesClick = useCallback(
+    (values: readonly ClickedValue[]) => actions.takes(id, values),
+    [actions, id],
+  );
+  return { state, onClick, takesClick };
+}
+
 /**
  * A card that shows a question: its title, its answer drawn as the
  * question's visualization (or the card's own), its own progress, error,
@@ -175,58 +181,33 @@ export const QuestionCard = memo(function QuestionCard({
   planned,
   onPlace,
 }: QuestionCardProps) {
-  const { runner, dispatch, actions, phone, downloads, mayEdit } = useDashboard();
+  const dashboard = useDashboard();
+  const { runner, dispatch, actions, downloads, mayEdit } = dashboard;
   const registry = useVisualizationRegistry();
   const limitLabel = useDownloadLimitLabel();
   const navigate = useNavigate();
   const [table, setTable] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  // The drawing on screen as a picture, while it can be one.
-  const [picture, setPicture] = useState<VisualizationPicture | null>(null);
-  const toast = useToast();
-  const state = useSyncExternalStore(
-    useCallback((listener: () => void) => runner.subscribe(card.id, listener), [runner, card.id]),
-    () => runner.snapshot(card.id),
-  );
+  const picture = usePictureMenu();
+  const { state, onClick, takesClick } = useCardDrawing(card.id);
   const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
-  const onClick = useCallback(
-    (event: VisualizationClickEvent) => actions.click(card.id, event),
-    [actions, card.id],
-  );
-  const takesClick = useCallback(
-    (values: readonly ClickedValue[]) => actions.takes(card.id, values),
-    [actions, card.id],
-  );
   const onRetry = useCallback(() => runner.retry(card.id), [runner, card.id]);
   const onDownload = useCallback(() => actions.download(card.id, "csv"), [actions, card.id]);
-  const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
 
   const question = card.question;
-  const min = MIN_SIZES.chart;
   if (!question.available) {
-    const menu: MenuEntry[] = editing
-      ? [
-          {
-            label: t("Remove"),
-            icon: <Trash2 aria-hidden />,
-            danger: true,
-            onSelect: () => actions.remove(card.id),
-          },
-        ]
-      : [];
     // A question the person may see but that cannot be shown says why, in the server's words.
     return (
-      <CardShell
+      <CardFrame
         card={card}
         label={
           question.message
             ? t("A question that cannot be shown")
             : t("A question you don't have access to")
         }
-        menu={menu}
+        menu={editing ? [removeEntry(actions, card.id)] : []}
         editing={editing}
-        min={min}
-        onPlace={place}
+        onPlace={onPlace}
       >
         <div className="dash-card__state">
           {question.message ? (
@@ -241,7 +222,7 @@ export const QuestionCard = memo(function QuestionCard({
             <NoAccess size="compact" align="center" what={t("this question")} headingLevel={3} />
           )}
         </div>
-      </CardShell>
+      </CardFrame>
     );
   }
 
@@ -302,15 +283,7 @@ export const QuestionCard = memo(function QuestionCard({
       );
     }
     // A picture of what the card draws, while that answers the card as the page shows it.
-    menu.push(
-      ...pictureEntries(outOfDate ? null : picture, (error) =>
-        toast({
-          title: t("Novi could not make the picture"),
-          description: errorMessage(error),
-          tone: "error",
-        }),
-      ),
-    );
+    menu.push(...picture.entries(!outOfDate));
   } else {
     const own = question.ownedByDashboard && question.canEdit;
     menu.push(
@@ -326,25 +299,7 @@ export const QuestionCard = memo(function QuestionCard({
         icon: <Replace aria-hidden />,
         onSelect: () => actions.replaceQuestion(card.id),
       },
-      {
-        label: t("Duplicate"),
-        icon: <Copy aria-hidden />,
-        // On a phone, a copy goes last, where a phone shows what was added.
-        onSelect: () =>
-          dispatch({
-            type: "duplicate-card",
-            id: card.id,
-            newId: newId(),
-            ...(phone ? { at: "end" as const } : {}),
-          }),
-      },
-      { kind: "separator" },
-      {
-        label: t("Remove"),
-        icon: <Trash2 aria-hidden />,
-        danger: true,
-        onSelect: () => actions.remove(card.id),
-      },
+      ...cardEntries(dashboard, card.id),
     );
   }
 
@@ -409,7 +364,7 @@ export const QuestionCard = memo(function QuestionCard({
         reads={saved && !editing && !outOfDate ? actions.reads(card.id) : undefined}
         onEditSettings={editing ? () => actions.openVisualization(card.id) : undefined}
         emptyDescription={filtered || undefined}
-        onPicture={setPicture}
+        onPicture={picture.onPicture}
       />
     );
   }
@@ -422,21 +377,20 @@ export const QuestionCard = memo(function QuestionCard({
 
   return (
     <>
-      <CardShell
+      <CardFrame
         card={card}
         title={title}
         label={title}
         menu={menu}
         actions={headerActions}
         editing={editing}
-        min={min}
-        onPlace={place}
+        onPlace={onPlace}
         status={status}
         stale={outOfDate}
       >
         {body}
         <DownloadNotices downloads={downloads} answer={answer.result} />
-      </CardShell>
+      </CardFrame>
       {renaming ? (
         <TitleDialog
           open
@@ -455,8 +409,3 @@ export const QuestionCard = memo(function QuestionCard({
     </>
   );
 });
-
-/** A question card's frame: observed, so it runs when it comes near the window. */
-function CardShell(props: Omit<CardFrameProps, "observed">) {
-  return <CardFrame {...props} observed />;
-}

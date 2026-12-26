@@ -31,6 +31,11 @@ export function formatDate(iso: string): string {
   return new Intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(iso));
 }
 
+/** Names in a sentence: "Sales", "Sales and Finance", "Sales, Finance, and Ops". */
+export function joinNames(names: readonly string[]): string {
+  return new Intl.ListFormat(locale(), { type: "conjunction" }).format(names);
+}
+
 /** A date and time, written for the locale. */
 export function formatDateTime(iso: string): string {
   return new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(
@@ -75,13 +80,10 @@ export function formatAsOf(
  * it reads as the times beside it do wherever the person is. Null for a
  * result read from the source itself. Every place that says it uses this.
  */
-export function dataAsOf(
-  result: { asOf?: string | undefined; timeZone: string },
-  now?: Date,
-): string | null {
+export function dataAsOf(result: { asOf?: string | undefined; timeZone: string }): string | null {
   if (result.asOf === undefined) return null;
   return t("Data as of {when}", {
-    when: formatAsOf(result.asOf, { timeZone: result.timeZone, now }),
+    when: formatAsOf(result.asOf, { timeZone: result.timeZone }),
   });
 }
 

@@ -15,7 +15,8 @@ import {
 } from "@novi/core";
 import { type ConflictChange, shortValues } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
-import { formControls, formValueToSubmit, initialFormValue } from "../../../ui/formValue.ts";
+import { formValueToSubmit, initialFormValue } from "../../../ui/formValue.ts";
+import { changedSettings, rebaseSettings, same } from "../declaredSettings.ts";
 
 /**
  * A provider's page as its form holds it while it is changed, and what
@@ -90,7 +91,7 @@ function domainsOf(draft: ProviderDraft): string[] {
 }
 
 /** The admission rules a draft holds, as the API takes them (unchecked). */
-export function admissionOf(draft: ProviderDraft): Admission {
+function admissionOf(draft: ProviderDraft): Admission {
   return {
     newPeople: draft.newPeople,
     // Folded as the server folds them: ASCII letters only, so a look-alike is refused, not changed.
@@ -111,8 +112,6 @@ const attributesOf = (draft: ProviderDraft): AttributeMapping[] =>
     claim: claim.trim(),
     attribute: attribute.trim(),
   }));
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export type ProviderUpdate = Omit<
   NonNullable<RouteInput<typeof signInProviderRoutes.update>["body"]>,
@@ -205,20 +204,13 @@ export function rulesReady(errors: RuleErrors): boolean {
  * as changed, every other part and setting is as `to` has it.
  */
 export function rebaseDraft(from: ProviderDraft, mine: ProviderDraft, to: ProviderDraft) {
-  const settings: Record<string, FormValue[string]> = { ...to.settings };
-  for (const key of new Set([...Object.keys(from.settings), ...Object.keys(mine.settings)])) {
-    if (same(mine.settings[key], from.settings[key])) continue;
-    const value = mine.settings[key];
-    if (value === undefined) delete settings[key];
-    else settings[key] = value;
-  }
   const admissionMine = admissionOf(mine);
   const keepAdmission = !same(admissionMine, admissionOf(from));
   const groupsChanged = !same(groupsOf(mine), groupsOf(from));
   const attributesChanged = !same(attributesOf(mine), attributesOf(from));
   return {
     name: mine.name.trim() === from.name ? to.name : mine.name,
-    settings,
+    settings: rebaseSettings(from.settings, mine.settings, to.settings),
     newPeople: keepAdmission ? mine.newPeople : to.newPeople,
     domains: keepAdmission ? mine.domains : to.domains,
     domainTyping: keepAdmission ? mine.domainTyping : to.domainTyping,
@@ -246,22 +238,7 @@ export function changedBetween(
   if (before.name !== after.name) {
     labels.push({ label: t("Name"), values: shortValues(yours.name, after.name) });
   }
-  for (const control of formControls(spec)) {
-    // A secret is never sent back: only whether one is stored can differ.
-    const changed =
-      control.kind === "secret"
-        ? before.secrets[control.key]?.set !== after.secrets[control.key]?.set
-        : !same(before.settings[control.key], after.settings[control.key]);
-    if (!changed) continue;
-    labels.push(
-      control.kind === "secret"
-        ? control.label
-        : {
-            label: control.label,
-            values: shortValues(yours.settings[control.key], after.settings[control.key]),
-          },
-    );
-  }
+  labels.push(...changedSettings(spec, before, after, yours.settings));
   if (!same(before.admission, after.admission)) labels.push(t("Who gets an account"));
   if (!same(before.groupMappings, after.groupMappings)) labels.push(t("Groups from claims"));
   if (!same(before.attributeMappings, after.attributeMappings)) {

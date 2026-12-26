@@ -15,7 +15,7 @@ import {
   type SessionNeeds,
   SQL_LANGUAGE,
 } from "@novi/core";
-import { ByteMeter, droppedRow } from "../../batch-bytes.ts";
+import { ByteMeter } from "../../batch-bytes.ts";
 import {
   choiceSetting,
   integerSetting,
@@ -26,6 +26,7 @@ import {
 import {
   errorField,
   invalidSetting,
+  listingCancelled,
   messageOf,
   networkMessage,
   notReadOnly,
@@ -35,10 +36,11 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
+import { lineRows } from "../../line-rows.ts";
 import { Lines, type MessageLine, NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { timeOfKeys } from "../../main-time.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
-import { ResourcePool } from "../../pool.ts";
+import { type ResourcePool, requestPool } from "../../pool.ts";
 import type { RunRoom } from "../../room.ts";
 import {
   type BatchSource,
@@ -48,11 +50,12 @@ import {
   cutBy,
   RunControl,
   runLabel,
+  stoppedError,
   unconfirmed,
   untilStopped,
   waitedOut,
 } from "../../run-control.ts";
-import { checkStatement } from "../../statement-gate.ts";
+import { checkStatement, sqlRequest } from "../../statement-gate.ts";
 import {
   type ConnectContext,
   type Connection,
@@ -62,13 +65,13 @@ import {
   type IntrospectedTable,
   type IntrospectOptions,
   type RunColumn,
-  type RunEnd,
   type RunHandle,
   type RunOptions,
   type RunRequest,
   type SqlParam,
   type StopOutcome,
 } from "../../types.ts";
+import { connectionsControl, TLS_CONTROLS, type TlsMode } from "../server-settings.ts";
 import { keyParts } from "./keys.ts";
 import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader } from "./types.ts";
 
@@ -86,7 +89,6 @@ import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader }
  * request's body (`multipart/form-data`), never in its URL.
  */
 
-const ROWS_PER_BATCH = 2000;
 /** The longest line of a statement of Novi's own (the catalog, a stop) the driver reads. */
 const OWN_LINE_BYTES = 16 * 1024 * 1024;
 /** How long the server has to answer a request to stop a statement. */
@@ -109,9 +111,6 @@ const INTROSPECT_TIMEOUT_MS = 60_000;
 const PAGE_SIZE = 100;
 /** The oldest ClickHouse whose SQL the dialect writes (the analyzer, `enable_analyzer`). */
 const OLDEST = [24, 3] as const;
-
-const TLS_MODES = ["verify", "require", "disable"] as const;
-type TlsMode = (typeof TLS_MODES)[number];
 
 const READS = new Set(["SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "EXISTS"]);
 
@@ -188,29 +187,7 @@ const FORM: FormSpec = {
         { key: "password", kind: "secret", label: "Password" },
       ],
     },
-    {
-      controls: [
-        {
-          key: "tls",
-          kind: "choice",
-          label: "Encryption (TLS)",
-          options: [
-            { value: "verify", label: "Encrypted and verified" },
-            { value: "require", label: "Encrypted, certificate not checked" },
-            { value: "disable", label: "Off (trusted networks only)" },
-          ],
-          default: "verify",
-        },
-        {
-          key: "caCertificate",
-          kind: "secret",
-          multiline: true,
-          label: "CA certificate (PEM)",
-          visibleWhen: { key: "tls", in: ["verify"] },
-          advanced: true,
-        },
-      ],
-    },
+    { controls: TLS_CONTROLS },
     {
       controls: [
         {
@@ -221,16 +198,7 @@ const FORM: FormSpec = {
           placeholder: "max_threads = 8",
           advanced: true,
         },
-        {
-          key: "maxConnections",
-          kind: "number",
-          label: "Connections at most",
-          min: 1,
-          max: 50,
-          integer: true,
-          default: 5,
-          advanced: true,
-        },
+        connectionsControl(),
       ],
     },
   ],
@@ -256,7 +224,7 @@ function readSettings(config: FormValue): Settings {
     database: textSetting(config, "database") ?? "default",
     user: requiredText(config, "user", "Enter the user name Novi signs in with."),
     password: secretSetting(config, "password"),
-    tls: choiceSetting(config, "tls", TLS_MODES, "verify"),
+    tls: choiceSetting(config, "tls", ["verify", "require", "disable"], "verify"),
     ca: textSetting(config, "caCertificate"),
     extra: readExtraSettings(textSetting(config, "settings")),
     size: integerSetting(config, "maxConnections", 5, {
@@ -360,12 +328,7 @@ class ClickHouseConnection implements Connection {
   readonly #leases = new Set<Lease>();
   /** Requests to stop statements still waiting for the server's answer. */
   readonly #kills = new Set<Promise<StopOutcome>>();
-  /**
-   * The requests statements may have at once, one for each of the agent's
-   * connections: a run takes one with its first room (`RunControl.leased`)
-   * before it sends anything, so it never waits inside the agent for a
-   * connection while it holds memory.
-   */
+  /** The requests statements may have at once. */
   readonly #slots: ResourcePool<symbol>;
   /** The check of the host, made once (names are checked again for every socket). */
   #checked: Promise<void> | null = null;
@@ -377,10 +340,7 @@ class ClickHouseConnection implements Connection {
     this.#where = `${settings.host}:${settings.port}`;
     this.#agent = makeAgent(settings, context, settings.size);
     this.#client = makeClient(settings, this.#agent);
-    this.#slots = new ResourcePool<symbol>(settings.size, {
-      create: async () => Symbol("request"),
-      destroy: () => undefined,
-    });
+    this.#slots = requestPool(settings.size);
     this.#killAgent = makeAgent(settings, context, KILL_CONNECTIONS);
     this.#killer = makeClient(settings, this.#killAgent);
   }
@@ -427,12 +387,9 @@ class ClickHouseConnection implements Connection {
         );
       case 159:
       case 160:
-        return new NoviError(
-          "query-timeout",
-          "The query took longer than allowed and was stopped. Narrow it with filters, or ask an administrator to raise the time limit.",
-        );
+        return stoppedError("timeout");
       case 394:
-        return new NoviError("query-cancelled", "The query was cancelled.");
+        return stoppedError("cancelled");
       // MEMORY_LIMIT_EXCEEDED, NOT_ENOUGH_SPACE: past what the server gives one query.
       case 241:
       case 243:
@@ -770,9 +727,7 @@ class ClickHouseConnection implements Connection {
       ? [options.after.schema ?? "", options.after.name]
       : ["", ""];
     while (true) {
-      if (options.signal?.aborted) {
-        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-      }
+      if (options.signal?.aborted) throw listingCancelled();
       const page = await this.#catalogPage(schemas, after);
       if (page.length === 0) return;
       yield page;
@@ -892,17 +847,8 @@ class ClickHouseConnection implements Connection {
   }
 
   async run(request: RunRequest, options: RunOptions): Promise<RunHandle> {
-    if (
-      request.kind !== "sql" ||
-      typeof request.text !== "string" ||
-      !Array.isArray(request.params)
-    ) {
-      throw new NoviError("unsupported", "ClickHouse runs SQL statements only.");
-    }
+    const { text, params, kinds } = sqlRequest(request, "ClickHouse");
     checkSession(this.#context.session);
-    const text = request.text;
-    const params = request.params as SqlParam[];
-    const kinds = Array.isArray(request.kinds) ? (request.kinds as ParamKind[]) : [];
     checkClauses(
       checkStatement(text, {
         syntax: this.#context.syntax(SQL_LANGUAGE),
@@ -1005,41 +951,28 @@ class ClickHouseConnection implements Connection {
       throw control.settle(this.#translate(error));
     }
     let rows = 0;
-    let end: RunEnd | null = null;
     const source: BatchSource = {
-      read: async () => {
-        if (end !== null) return end;
-        const batch: DriverValue[][] = [];
-        meter.begin();
-        while (batch.length < ROWS_PER_BATCH) {
-          const message = await lines.next(meter.rowLimit);
-          if (message === null) {
+      read: lineRows(
+        {
+          next: async () => {
+            const message = await lines.next(meter.rowLimit);
+            if (message === null || message === TOO_LONG || message === NO_ROOM) return message;
+            progress(message);
+            if (message.row === undefined) return undefined;
+            rows++;
+            return message.row.map((value, index) => (readers[index] ?? valueReaderOf)(value));
+          },
+          columns: readers.length,
+          dropped: () => lines.dropped,
+          ended: () => {
             lease.complete = true;
             if (reported !== null) report?.({ ...reported, billedBytes: null, final: true });
-            end = rowLimit > 0 && rows >= rowLimit ? cutBy("rows") : COMPLETE;
-            break;
-          }
-          // A row past what the run may still read is not taken in.
-          if (message === TOO_LONG) {
-            end = cutBy("bytes");
-            break;
-          }
-          // One its room could not take was dropped: the rows end with it.
-          if (message === NO_ROOM) {
-            const dropped: DriverValue[] = readers.map(() => null);
-            droppedRow(dropped, lines.dropped);
-            batch.push(dropped);
-            break;
-          }
-          progress(message);
-          if (message.row === undefined) continue;
-          rows++;
-          const row = message.row.map((value, index) => (readers[index] ?? valueReaderOf)(value));
-          batch.push(row);
-          if (!meter.add(row)) break;
-        }
-        return batch.length > 0 ? control.counted(batch, meter.batchBytes) : (end ?? COMPLETE);
-      },
+            return rowLimit > 0 && rows >= rowLimit ? cutBy("rows") : COMPLETE;
+          },
+        },
+        meter,
+        control,
+      ),
       release: () => this.#release(lease),
       translate: this.#translate,
     };
@@ -1218,12 +1151,6 @@ function sortColumns(sorting: string, names: ReadonlySet<string>): string[] {
   return columns;
 }
 
-/**
- * An HTTP agent whose sockets connect only to addresses the context has
- * checked (every new socket resolves and checks the host again), with the
- * TLS the form asks for, and whose idle sockets close before the server's
- * do.
- */
 /** ClickHouse's error when no statement by an id is running. */
 const NOTHING_TO_KILL = "785";
 

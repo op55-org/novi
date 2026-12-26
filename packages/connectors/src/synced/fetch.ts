@@ -61,7 +61,7 @@ const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 const MAX_SENDS = 4;
 
 /** Waits `ms`, ending early with the signal's reason when it aborts. */
-function sleepFor(ms: number, signal: AbortSignal): Promise<void> {
+export function sleepFor(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason);
@@ -187,7 +187,6 @@ function serviceError(error: unknown, signal: AbortSignal): unknown {
   );
 }
 
-/** Sends one request to the checked address and reads its answer within the limits. */
 /**
  * An answer's body as text. A refusal's is a message, kept as an engine's
  * is (`engineText`): its head, and how long it was.
@@ -199,6 +198,7 @@ function answerText(status: number, body: Buffer): string {
   return engineText(head.text(), [], head.bytes);
 }
 
+/** Sends one request to the checked address and reads its answer within the limits. */
 async function sendOnce(
   prepared: Awaited<ReturnType<typeof prepareOutbound>>,
   init: ServiceRequest,

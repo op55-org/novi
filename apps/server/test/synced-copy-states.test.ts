@@ -997,6 +997,132 @@ describe("a pass whose server dies", () => {
   });
 });
 
+describe("what a pass that publishes nothing writes down", () => {
+  /** The job `pass` runs as, and another's: a stop asked of it is done with, one asked of another stays. */
+  const MINE = "0193b000-0000-7000-8000-0000000000c1";
+  const ANOTHERS = "0193b000-0000-7000-8000-0000000000c9";
+
+  /** Every part of the copy's row and of the source's sync state that a pass's end writes. */
+  async function written(id: string) {
+    const { working, lastRun, stopJobId, waitUntil, claim, unendedPasses } = await copyRow(id);
+    const [source] = await server.services.db
+      .select({
+        status: dataSources.syncStatus,
+        progress: dataSources.syncProgress,
+        words: dataSources.lastSyncError,
+      })
+      .from(dataSources)
+      .where(eq(dataSources.id, id));
+    return {
+      goesOn: working !== null,
+      lastRun,
+      stopJobId,
+      waitUntil,
+      claim,
+      unendedPasses,
+      ...source,
+    };
+  }
+
+  const askedToStop = (id: string, jobId: string) =>
+    server.services.db
+      .update(syncedCopies)
+      .set({ stopJobId: jobId })
+      .where(eq(syncedCopies.datasourceId, id));
+
+  const ran = (outcome: string) => ({
+    version: 1,
+    startedAt: server.clock.now().toISOString(),
+    endedAt: server.clock.now().toISOString(),
+    rows: 0,
+    requests: 0,
+    outcome,
+  });
+
+  const ends: { how: string; end: (id: string) => Promise<unknown>; writes: () => object }[] = [
+    {
+      how: "the service asked it to wait",
+      end: (id) => {
+        service.wait = 90;
+        return pass(id);
+      },
+      writes: () => ({
+        goesOn: true,
+        lastRun: ran("waiting"),
+        waitUntil: new Date(server.clock.now().getTime() + 90_000),
+        status: "incomplete",
+        progress: {
+          tables: 0,
+          schemas: 0,
+          through: { schema: null, name: "entries" },
+          stoppedBy: "time-limit",
+          rows: 0,
+        },
+        words: `The service asked Novi to wait, so the sync goes on at ${new Date(
+          server.clock.now().getTime() + 90_000,
+        ).toISOString()}. Questions read the copy before until it finishes.`,
+      }),
+    },
+    {
+      how: "it read nothing in its time",
+      end: (id) => pass(id, 0),
+      writes: () => ({
+        goesOn: false,
+        lastRun: ran("unfinished"),
+        waitUntil: null,
+        status: "unfinished",
+        progress: null,
+        words:
+          "Its last pass read nothing from the service in its time. Questions read the copy before, and the next sync begins again from it.",
+      }),
+    },
+    {
+      how: "it failed, and the next may not",
+      end: (id) => {
+        service.refuse = new NoviError("datasource-unavailable", "The ledger is closed today.");
+        return pass(id);
+      },
+      writes: () => ({
+        goesOn: true,
+        lastRun: ran("failed"),
+        waitUntil: null,
+        status: "failed",
+        progress: null,
+        words: "The ledger is closed today.",
+      }),
+    },
+    {
+      how: "it failed, as the next would",
+      end: (id) => {
+        disk.free = 1024 ** 3;
+        return pass(id);
+      },
+      writes: () => ({
+        goesOn: false,
+        lastRun: ran("failed"),
+        waitUntil: null,
+        status: "failed",
+        progress: null,
+        words:
+          "The sync stopped: the disk Novi keeps copies on is nearly full. Free some space there, or give NOVI_SYNC_DIR a larger disk; the copy before is kept.",
+      }),
+    },
+  ];
+  for (const { how, end, writes } of ends) {
+    it(`where ${how}`, async () => {
+      const id = await addLedger();
+      await runJobs();
+      await askedToStop(id, ANOTHERS);
+      await end(id);
+      const after = { ...writes(), claim: null, unendedPasses: 0 };
+      expect(await written(id)).toEqual({ ...after, stopJobId: ANOTHERS });
+      await askedToStop(id, MINE);
+      await end(id);
+      expect(await written(id)).toEqual({ ...after, stopJobId: null });
+    });
+  }
+});
+
 describe("what the job queue does with a failed pass", () => {
   it("tries one again after a failure that may pass, and not one the next pass would meet again", async () => {
     const id = await addLedger();

@@ -20,7 +20,7 @@ export interface DataListSource {
 }
 
 /** A key for an option, for a choice's id. */
-export const dataOptionId = (option: DataOption): string =>
+const dataOptionId = (option: DataOption): string =>
   option.kind === "table"
     ? JSON.stringify([option.datasourceId, option.table.schema, option.table.name])
     : JSON.stringify([option.datasourceId, option.question.id]);
@@ -33,8 +33,6 @@ export interface DataListProps {
   selected?: ((option: DataOption) => boolean) | undefined;
   /** Options listed first, as "Recently used". */
   leading?: readonly DataOption[] | undefined;
-  /** Leaves out an option (the data a question already reads, say). */
-  include?: ((option: DataOption) => boolean) | undefined;
   emptyText?: string | undefined;
   /**
    * Shown in the list's place when, with nothing typed, every list has been
@@ -69,7 +67,6 @@ export function DataList({
   onChoose,
   selected,
   leading = [],
-  include,
   emptyText,
   empty,
   headed = false,
@@ -103,7 +100,6 @@ export function DataList({
   const byId = new Map<string, DataOption>();
   const choices: Choice[] = [];
   const add = (option: DataOption, choice: Omit<Choice, "id">, prefix = "") => {
-    if (include && !include(option)) return;
     const id = `${prefix}${dataOptionId(option)}`;
     byId.set(id, option);
     choices.push({

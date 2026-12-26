@@ -7,13 +7,7 @@ import {
   type RouteInput,
   type RouteResponse,
 } from "@novi/core";
-import {
-  QueryCache,
-  QueryClient,
-  queryOptions,
-  useQuery,
-  useSuspenseQuery,
-} from "@tanstack/react-query";
+import { QueryCache, QueryClient, queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import { apiKey, call } from "./api.ts";
 import type { CallArgs } from "./client.ts";
 import { whyLost } from "./kept-read.ts";
@@ -98,9 +92,4 @@ export const meQuery = () => apiQuery(meRoutes.get);
  */
 export function useMe(): Me {
   return useSuspenseQuery(meQuery()).data;
-}
-
-/** The person, or null while loading or when no one is signed in. For screens outside the guard. */
-export function useMaybeMe(): Me | null {
-  return useQuery({ ...meQuery(), enabled: false }).data ?? null;
 }

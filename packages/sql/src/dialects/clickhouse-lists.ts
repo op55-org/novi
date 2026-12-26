@@ -1,6 +1,7 @@
 import { formatLocal } from "@novi/core";
 import type { ListChoice, ListSubject } from "../dialect.ts";
 import { listParam, type ParamKind, type Sql } from "../sql.ts";
+import { bare, decimalDigits } from "./clickhouse-exact.ts";
 import { fullDigits, spaced } from "./common.ts";
 
 /**
@@ -29,37 +30,19 @@ type NumberType =
   | { kind: "decimal"; precision: number; scale: number }
   | { kind: "double" };
 
-/** The precision of `Decimal32(S)` and its kin, by their width. */
-const DECIMAL_PRECISION: Readonly<Record<string, number>> = {
-  "32": 9,
-  "64": 18,
-  "128": 38,
-  "256": 76,
-};
-
-/** A type that keeps the values of the type it wraps. */
-const WRAPPER = /^(?:Nullable|LowCardinality)\((.*)\)$/s;
-
 /**
  * The number type a ClickHouse type name stands for (`Nullable(UInt64)`,
  * `Decimal(19, 4)`, `Decimal64(4)`, `Float32`), or undefined for any other.
  */
 function numberType(name: string | undefined): NumberType | undefined {
   if (name === undefined) return undefined;
-  let type = name.trim();
-  for (let inner = WRAPPER.exec(type); inner !== null; inner = WRAPPER.exec(type)) {
-    type = (inner[1] ?? "").trim();
-  }
+  const type = bare(name);
   const whole = /^(U?)Int(8|16|32|64|128|256)$/.exec(type);
   if (whole !== null) return { kind: "whole", signed: whole[1] === "", bits: Number(whole[2]) };
   if (/^Float(32|64)$/.test(type)) return { kind: "double" };
-  const sized = /^Decimal(32|64|128|256)\(\s*(\d+)\s*\)$/.exec(type);
-  const decimal = /^Decimal\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)$/.exec(type);
-  const precision =
-    (sized !== null ? DECIMAL_PRECISION[sized[1] ?? ""] : Number(decimal?.[1])) ?? Number.NaN;
-  const scale = Number((sized !== null ? sized[2] : decimal?.[2]) ?? 0);
-  if (!(precision >= 1 && precision <= 76 && scale <= precision)) return undefined;
-  return { kind: "decimal", precision, scale };
+  const decimal = decimalDigits(type);
+  if (decimal === null || decimal.precision < 1 || decimal.precision > 76) return undefined;
+  return decimal.scale <= decimal.precision ? { kind: "decimal", ...decimal } : undefined;
 }
 
 /**

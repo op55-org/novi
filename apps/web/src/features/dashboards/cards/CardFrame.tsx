@@ -1,10 +1,11 @@
-import { ArrowDown, ArrowUp, Ellipsis } from "lucide-react";
+import { newId } from "@novi/core";
+import { ArrowDown, ArrowUp, Copy, Ellipsis, Trash2 } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
 import { t } from "../../../i18n/index.ts";
 import { cx, IconButton, Menu, type MenuEntry } from "../../../ui/index.ts";
-import { useCardOrder, useDashboard } from "../context.ts";
+import { type DashboardEnvironment, useCardOrder, useDashboard } from "../context.ts";
 import type { DraftCard } from "../document.ts";
-import { type Box, COLUMNS } from "../layout.ts";
+import { type Box, COLUMNS, MIN_SIZES } from "../layout.ts";
 
 export interface CardFrameProps {
   card: DraftCard;
@@ -19,20 +20,45 @@ export interface CardFrameProps {
   /** More buttons in the header, before the menu (shown with it, on hover or focus). */
   actions?: ReactNode;
   editing: boolean;
-  /** The smallest it may be made. */
-  min: { w: number; h: number };
   /** Moves or resizes the card from the keyboard, other cards making room. */
-  onPlace?: ((box: Box) => void) | undefined;
+  onPlace: (id: string, box: Box) => void;
   /** Shown over the bottom of the body: a run under way. */
   status?: ReactNode;
   /** The answer shown is out of date: drawn quieter. */
   stale?: boolean;
-  /** Whether it is in view, near, or far: given for cards that run. */
-  observed?: boolean;
   className?: string;
   /** The card's content; none for a heading, which is all header. */
   children?: ReactNode;
 }
+
+/** What a card's menu ends with while editing. */
+export function cardEntries(
+  { dispatch, actions, phone }: Pick<DashboardEnvironment, "dispatch" | "actions" | "phone">,
+  id: string,
+): MenuEntry[] {
+  return [
+    {
+      label: t("Duplicate"),
+      icon: <Copy aria-hidden />,
+      // On a phone, a copy goes last, where a phone shows what was added.
+      onSelect: () =>
+        dispatch({ type: "duplicate-card", id, newId: newId(), ...(phone ? { at: "end" } : {}) }),
+    },
+    { kind: "separator" },
+    removeEntry(actions, id),
+  ];
+}
+
+/** Removes the card, in its menu while editing. */
+export const removeEntry = (
+  actions: Pick<DashboardEnvironment["actions"], "remove">,
+  id: string,
+): MenuEntry => ({
+  label: t("Remove"),
+  icon: <Trash2 aria-hidden />,
+  danger: true,
+  onSelect: () => actions.remove(id),
+});
 
 /**
  * A card on the dashboard: a quiet frame with its title, its content, and
@@ -49,11 +75,9 @@ export function CardFrame({
   menu,
   actions,
   editing,
-  min,
   onPlace,
   status,
   stale,
-  observed,
   className,
   children,
 }: CardFrameProps) {
@@ -61,7 +85,7 @@ export function CardFrame({
   const order = useCardOrder();
   const element = useRef<HTMLElement>(null);
   // On a phone, cards stand in one column: one is moved a step in that order from its menu.
-  const placing = editing && !phone ? onPlace : undefined;
+  const placing = editing && !phone;
   const at = order.indexOf(card.id);
   const steps: MenuEntry[] =
     editing && phone && at !== -1
@@ -99,13 +123,15 @@ export function CardFrame({
   const titleId = useId();
   const helpId = useId();
 
+  // A card that runs is told whether it is in view, near, or far.
+  const runs = card.kind === "question";
   useEffect(() => {
-    if (!observed || !element.current) return;
+    if (!runs || !element.current) return;
     return observe(element.current, card.id);
-  }, [observed, observe, card.id]);
+  }, [runs, observe, card.id]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!editing || !placing || event.target !== event.currentTarget) return;
+    if (!placing || event.target !== event.currentTarget) return;
     const step: Record<string, [number, number]> = {
       ArrowLeft: [-1, 0],
       ArrowRight: [1, 0],
@@ -116,17 +142,18 @@ export function CardFrame({
     if (!move || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
     const [dx, dy] = move;
+    const min = MIN_SIZES[card.kind === "question" ? "chart" : card.kind];
     if (event.shiftKey) {
       const w = Math.min(Math.max(min.w, card.w + dx), COLUMNS - card.x);
       const h = Math.max(min.h, card.h + dy);
       if (w === card.w && h === card.h) return;
-      placing({ x: card.x, y: card.y, w, h });
+      onPlace(card.id, { x: card.x, y: card.y, w, h });
       page.announce(t("{card}: {w} columns wide, {h} rows tall", { card: label, w, h }));
     } else {
       const x = Math.min(Math.max(0, card.x + dx), COLUMNS - card.w);
       const y = Math.max(0, card.y + dy);
       if (x === card.x && y === card.y) return;
-      placing({ x, y, w: card.w, h: card.h });
+      onPlace(card.id, { x, y, w: card.w, h: card.h });
       page.announce(t("{card}: column {x}, row {y}", { card: label, x: x + 1, y: y + 1 }));
     }
   };

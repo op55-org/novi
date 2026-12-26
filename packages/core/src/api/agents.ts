@@ -137,7 +137,6 @@ export const tokenRoutes = {
   }),
 };
 
-/** The administrator's settings for agents, with the revision a change names. */
 /**
  * Whether each of the agents' settings holds a secret, as
  * `INSTANCE_SETTING_SECRETS` declares the instance's: the audit trail
@@ -162,6 +161,7 @@ export const agentSettingChangeSchema = settingChangeSchemaOf(
 );
 export type AgentSettingChange = z.infer<typeof agentSettingChangeSchema>;
 
+/** The administrator's settings for agents, with the revision a change names. */
 export const agentSettingsReadSchema = z.strictObject({
   settings: agentSettingsSchema,
   revision: z.number().int().min(0),

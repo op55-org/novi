@@ -94,7 +94,7 @@ export function plainNumber(text: string): PlainNumber | null {
 }
 
 /** What Novi shows for bytes it does not copy, as it does for a database's binary columns. */
-export const bytesShown = (bytes: Uint8Array): string => `<${bytes.byteLength} bytes>`;
+const bytesShown = (bytes: Uint8Array): string => `<${bytes.byteLength} bytes>`;
 
 const JSON_NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 

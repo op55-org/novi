@@ -1,6 +1,7 @@
 import { setImmediate as afterWaiting } from "node:timers/promises";
-import { NoviError } from "@novi/core";
+import type { NoviError } from "@novi/core";
 import { personBusy, type RunLimits } from "./limits.ts";
+import { cancelled, watchWait } from "./waits.ts";
 
 /** A person's turn to prepare a run. `end` gives it to the next of theirs; calling it again does nothing. */
 export interface Turn {
@@ -13,9 +14,8 @@ export type TurnLimits = Pick<RunLimits, "perUser" | "userTurnQueueLength" | "qu
 interface Waiter {
   resolve(): void;
   reject(error: unknown): void;
-  timer: NodeJS.Timeout;
-  signal: AbortSignal;
-  onAbort: () => void;
+  /** Ends the watching of its time and signals (`watchWait`). */
+  unwatch: () => void;
 }
 
 /**
@@ -107,13 +107,13 @@ export class PrepareTurns {
       const waiter: Waiter = {
         resolve,
         reject,
-        signal,
-        timer: setTimeout(() => this.#leave(userId, waiter, personBusy(this.#limits)), waitMs),
-        onAbort: () => this.#leave(userId, waiter, cancelled()),
+        unwatch: watchWait(
+          waitMs,
+          [signal, this.#lifetime],
+          () => personBusy(this.#limits),
+          (error) => this.#leave(userId, waiter, error),
+        ),
       };
-      waiter.timer.unref?.();
-      signal.addEventListener("abort", waiter.onAbort, { once: true });
-      this.#lifetime.addEventListener("abort", waiter.onAbort, { once: true });
       line.push(waiter);
     });
   }
@@ -138,7 +138,7 @@ export class PrepareTurns {
     while (line && line.length > 0 && this.holding(userId) < this.#limits.perUser) {
       const waiter = line.shift() as Waiter;
       this.#held.set(userId, this.holding(userId) + 1);
-      this.#settle(waiter);
+      waiter.unwatch();
       waiter.resolve();
     }
     if (line?.length === 0) this.#lines.delete(userId);
@@ -150,18 +150,10 @@ export class PrepareTurns {
     if (!line || index < 0) return;
     line.splice(index, 1);
     if (line.length === 0) this.#lines.delete(userId);
-    this.#settle(waiter);
+    waiter.unwatch();
     waiter.reject(error);
-  }
-
-  #settle(waiter: Waiter): void {
-    clearTimeout(waiter.timer);
-    waiter.signal.removeEventListener("abort", waiter.onAbort);
-    this.#lifetime.removeEventListener("abort", waiter.onAbort);
   }
 }
 
 /** The turn of the system's work, which no one else waits for. */
 const NO_TURN: Turn = { end: () => undefined };
-
-const cancelled = (): NoviError => new NoviError("query-cancelled", "The query was cancelled.");

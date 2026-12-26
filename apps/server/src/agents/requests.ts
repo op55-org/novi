@@ -9,14 +9,16 @@ import type { Services } from "../services.ts";
  * for its token and for its person across their tokens. It is counted
  * before the body is read and before anything else is done, in the
  * application database on its clock as the other limits are, so every
- * server counts the same. A request past it costs a read and nothing else.
+ * server counts the same. The token's limit is charged first: a request
+ * past it costs a read and nothing else, and one past the person's alone
+ * keeps its charge against the token.
  *
  * The budgets count tool calls and what they use, for a day; this bounds
  * how fast anything at all arrives, for a minute.
  */
 
 /** How long a request limit's window lasts. */
-export const REQUEST_WINDOW_MS = 60_000;
+const REQUEST_WINDOW_MS = 60_000;
 
 /** A request refused by the limit: whose limit, and in how many seconds to try again. */
 export interface RequestRefused {
@@ -26,35 +28,22 @@ export interface RequestRefused {
 
 /**
  * Counts one request against the token's limit and then the person's;
- * answers null when it may go on, or what refused it. A request the
- * person's limit refuses stays counted on the token's.
+ * answers null when it may go on, or what refused it.
  */
 export async function takeRequest(
   services: Pick<Services, "db">,
   settings: AgentSettings,
   who: { tokenId: string; userId: string },
 ): Promise<RequestRefused | null> {
-  const limits: [RequestRefused["whose"], RateLimit, string][] = [
-    [
-      "token",
-      {
-        name: "agent-requests-token",
-        max: settings.requestsPerMinute.token,
-        windowMs: REQUEST_WINDOW_MS,
-      },
-      who.tokenId,
-    ],
-    [
-      "person",
-      {
-        name: "agent-requests-person",
-        max: settings.requestsPerMinute.person,
-        windowMs: REQUEST_WINDOW_MS,
-      },
-      who.userId,
-    ],
-  ];
-  for (const [whose, limit, subject] of limits) {
+  for (const [whose, subject] of [
+    ["token", who.tokenId],
+    ["person", who.userId],
+  ] as const) {
+    const limit: RateLimit = {
+      name: `agent-requests-${whose}`,
+      max: settings.requestsPerMinute[whose],
+      windowMs: REQUEST_WINDOW_MS,
+    };
     try {
       await takeAttempt(services, limit, subject);
     } catch (error) {

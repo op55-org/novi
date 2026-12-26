@@ -1,17 +1,9 @@
 import { NoviError, SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, type ChartMark, funnel, sunburst, treemap } from "herceg";
-import { colorScale } from "../colors.ts";
-import { isAdditive, isMeasure, isNumber, type VizColumn } from "../columns.ts";
-import type {
-  BuildInput,
-  ChartDrawing,
-  Resolved,
-  SeriesInfo,
-  StoredSettings,
-} from "../contracts.ts";
+import { isAdditive, isMeasure, type VizColumn } from "../columns.ts";
+import type { BuildInput, ChartDrawing, Resolved, StoredSettings } from "../contracts.ts";
 import { IssueList } from "../issues.ts";
 import type { SettingsPanel } from "../panel.ts";
-import { recordByName } from "../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -22,26 +14,20 @@ import {
   seriesSection,
   titleSection,
 } from "../settings.ts";
-import type { ResultStats } from "../stats.ts";
-import { ONE_ROW_PER_STEP } from "../suitability.ts";
+import { isAdditiveMeasure, ONE_ROW_PER_STEP } from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
 import { layoutAmounts, partsOf, summedRows, sumsNeedDigits } from "./amounts.ts";
 import {
   baseOptions,
   categoryValues,
+  chosenFor,
   requireColumn,
+  seriesInfo,
   valueNames,
   withSeriesTitles,
 } from "./common.ts";
-import {
-  defaultMeasure,
-  isNameGrouping,
-  isPartMeasure,
-  nameGroupings,
-  partRows,
-  requireAdditive,
-} from "./parts.ts";
+import { isNameGrouping, partRows, requireAdditive } from "./parts.ts";
 
 /**
  * Funnels, treemaps, and sunbursts: groupings of names (one for a funnel,
@@ -132,7 +118,6 @@ export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
 export function resolveHierarchy(
   kind: HierarchyKind,
   columns: readonly VizColumn[],
-  stats: ResultStats,
   stored: StoredSettings,
 ): Resolved<HierarchySettings> {
   const reader = new SettingsReader(columns, stored, hierarchyPanel(kind));
@@ -140,7 +125,7 @@ export function resolveHierarchy(
   const path = reader.columnList(
     "path",
     isNameGrouping,
-    () => nameGroupings(columns, stats, levels.max),
+    () => columns.filter(isNameGrouping).map((column) => column.name),
     levels.min,
     levels.max,
   );
@@ -150,10 +135,10 @@ export function resolveHierarchy(
     kind === "funnel"
       ? reader.column(
           "value",
-          isStepMeasure,
-          () => defaultMeasure(columns) ?? columns.find(isStepMeasure)?.name ?? null,
+          isMeasure,
+          () => (columns.find(isAdditiveMeasure) ?? columns.find(isMeasure))?.name ?? null,
         )
-      : reader.column("value", isPartMeasure, () => defaultMeasure(columns));
+      : reader.column("value", isAdditiveMeasure);
   return {
     settings: {
       ...readCommon(reader),
@@ -193,14 +178,7 @@ export function buildHierarchy(
   // A funnel's steps are one measure: each takes the chart's accent (the
   // empty step its neutral color) unless a person colors it.
   const keys = categoryValues(rows, top);
-  const overrides = recordByName<string>();
-  const titles = recordByName<string>();
-  for (const key of keys) {
-    const own = settings.seriesSettings[key];
-    if (own?.color) overrides[key] = own.color;
-    if (own?.title) titles[key] = own.title;
-  }
-  const scale = colorScale(keys, context.theme, overrides);
+  const { overrides, titles, scale } = chosenFor(keys, settings, context.theme);
   if (kind === "funnel") {
     for (const key of keys) {
       if (key !== EMPTY && overrides[key] === undefined) {
@@ -209,12 +187,7 @@ export function buildHierarchy(
     }
   }
   const fields = withSeriesTitles(input.fields, top, titles);
-  const name = valueNames(fields, top);
-  const series: SeriesInfo[] = keys.map((key) => ({
-    key,
-    label: name(key),
-    color: scale.map[key] ?? "",
-  }));
+  const series = seriesInfo(keys, valueNames(fields, top), scale);
 
   const parts = names.length === 1 ? partsOf(input, rows, names, measure.name) : [];
   const reduced =
@@ -289,9 +262,6 @@ export function buildHierarchy(
     issues: issues.issues,
   };
 }
-
-/** A number a funnel's steps are measured by: any measure. */
-const isStepMeasure = (column: VizColumn): boolean => isMeasure(column) && isNumber(column);
 
 /** Whether some value of a category field is on more than one row. */
 function repeats(table: HercegTable, field: string): boolean {

@@ -110,7 +110,7 @@ export const SAID_FOR_ROOM: ReadonlySet<string> = new Set([
 ]);
 
 /** A dial's ends are its own, not an axis': what its rows past them are said in. */
-export const PAST_DIAL = "{count} rows go past the ends set for the dial and are cut off.";
+const PAST_DIAL = "{count} rows go past the ends set for the dial and are cut off.";
 
 /**
  * Reasons whose rows are drawn, only not as they are: cut off at a set

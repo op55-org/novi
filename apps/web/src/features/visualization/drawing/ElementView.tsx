@@ -8,6 +8,7 @@ import {
 } from "@novi/viz";
 import { useLayoutEffect, useRef } from "react";
 import { locale } from "../../../i18n/index.ts";
+import { useLatest } from "../../../ui/refs.ts";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { clickEvent } from "./clicks.ts";
 import type { ReportFailure } from "./DrawBoundary.tsx";
@@ -58,8 +59,7 @@ export function ElementView({
 }: ElementViewProps) {
   const box = useRef<HTMLElement>(null);
   const mounted = useRef<{ renderer: ElementRenderer; view: MountedView } | null>(null);
-  const latestClick = useRef({ onClick, takesClick });
-  latestClick.current = { onClick, takesClick };
+  const latestClick = useLatest({ onClick, takesClick });
   const clickable = onClick !== undefined;
   const { width, height } = size;
 

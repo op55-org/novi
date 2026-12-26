@@ -155,11 +155,8 @@ export async function queueReads(
   });
 }
 
-const dueOf = (alias: string) =>
-  readsDue({
-    readsBasis: sql.raw(`${alias}.reads_basis`),
-    datasourceId: sql.raw(`${alias}.datasource_id`),
-  });
+/** `readsDue` where a statement names the questions `q`. */
+const due = readsDue({ readsBasis: sql`q.reads_basis`, datasourceId: sql`q.datasource_id` });
 
 /**
  * Queues the job of a question's source when its row, just written in
@@ -174,7 +171,7 @@ export async function queueReadsIfDue(
   const [row] = rowsOf(
     await tx.execute(sql`
       select q.datasource_id::text as datasource_id from questions q
-      where q.id = ${questionId}::uuid and q.datasource_id is not null and ${dueOf("q")}`),
+      where q.id = ${questionId}::uuid and q.datasource_id is not null and ${due}`),
   );
   if (row) await queueReads(services, tx, String(row.datasource_id));
 }
@@ -218,7 +215,7 @@ export async function queueDueReads(services: Pick<Services, "db" | "jobs">): Pr
     await services.db.execute(sql`
       select distinct q.datasource_id::text as datasource_id from questions q
       where q.datasource_id is not null and (
-        (q.reads_basis is not null and ${dueOf("q")})
+        (q.reads_basis is not null and ${due})
         or (q.built_on is not null and ${depthOutOfStep({ depth: sql`q.depth`, builtOn: sql`q.built_on`, readTables: sql`q.read_tables` })}))`),
   );
   for (const row of rows) await queueReads(services, services.db, String(row.datasource_id));
@@ -301,7 +298,7 @@ async function anyDue(db: Executor, datasourceId: string): Promise<boolean> {
   const [row] = rowsOf(
     await db.execute(sql`
       select exists (select 1 from questions q
-        where q.datasource_id = ${datasourceId}::uuid and ${dueOf("q")}) as due`),
+        where q.datasource_id = ${datasourceId}::uuid and ${due}) as due`),
   );
   return row?.due === true;
 }

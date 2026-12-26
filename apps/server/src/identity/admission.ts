@@ -89,7 +89,7 @@ export function holds(value: Json | undefined, wanted: string): boolean {
  * A claim's value as a person's attribute, or null when it cannot be one:
  * text Novi's database cannot hold is none, and no row policy matches it.
  */
-export function attributeOf(value: Json | undefined): AttributeValue | null {
+function attributeOf(value: Json | undefined): AttributeValue | null {
   if (value === undefined || value === null) return null;
   const parsed = attributeValueSchema.safeParse(value);
   if (!parsed.success || textProblems(parsed.data).length > 0) return null;
@@ -105,7 +105,7 @@ export function attributeOf(value: Json | undefined): AttributeValue | null {
  * address before its `@`. A name Novi's database cannot hold is none, as an
  * attribute's value is (`attributeOf`), not a name made of what is left.
  */
-export function newName(identity: Pick<ExternalIdentity, "name">, email: string): string {
+function newName(identity: Pick<ExternalIdentity, "name">, email: string): string {
   const said = identity.name !== null && isStorable(identity.name) ? identity.name : "";
   const parsed = entityNameSchema.safeParse(
     withoutHiddenCharacters(said).replace(/\s+/g, " ").slice(0, 255),
@@ -365,6 +365,15 @@ export async function applyPlan(
   let userId: string;
   let changed = false;
   const actor = (id: string) => ({ subject: { type: "user" as const, userId: id }, request });
+  const connect = (userId: string) =>
+    tx.insert(identities).values({
+      id: newId(now.getTime()),
+      userId,
+      providerId: provider.id,
+      subject: identity.subject,
+      createdAt: now,
+      lastSignInAt: now,
+    });
   if (plan.account.kind === "created") {
     ({ userId } = await insertUser(services, tx, {
       email: plan.account.email,
@@ -373,14 +382,7 @@ export async function applyPlan(
       passwordHash: null,
       grantedBy: null,
     }));
-    await tx.insert(identities).values({
-      id: newId(now.getTime()),
-      userId,
-      providerId: provider.id,
-      subject: identity.subject,
-      createdAt: now,
-      lastSignInAt: now,
-    });
+    await connect(userId);
     await audit(services, tx, actor(userId), {
       action: "user.admit",
       entityType: "user",
@@ -390,14 +392,7 @@ export async function applyPlan(
   } else {
     userId = plan.account.user.id;
     if (plan.account.kind === "joined") {
-      await tx.insert(identities).values({
-        id: newId(now.getTime()),
-        userId,
-        providerId: provider.id,
-        subject: identity.subject,
-        createdAt: now,
-        lastSignInAt: now,
-      });
+      await connect(userId);
       changed = true;
       await audit(services, tx, actor(userId), {
         action: "identity.join",

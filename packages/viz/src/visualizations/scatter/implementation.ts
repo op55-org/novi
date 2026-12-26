@@ -1,19 +1,21 @@
 import { SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, type ChartMark, point } from "herceg";
-import { boundedDomain, passes, usableBounds } from "../../charts/bounds.ts";
+import { boundedDomain, extentOf, rowsCut, usableBounds } from "../../charts/bounds.ts";
 import {
   axisTitle,
   baseOptions,
   categoryValues,
+  chosenFor,
   legendOption,
   requireColumn,
+  seriesInfo,
   valueAxisFormat,
   valueNames,
   wholeTicks,
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { type GoalAxis, goalOf, reaching } from "../../charts/goal.ts";
-import { chosenColor, colorScale } from "../../colors.ts";
+import { chosenColor } from "../../colors.ts";
 import {
   columnNamed,
   isDimension,
@@ -22,15 +24,9 @@ import {
   rowDimensions,
   type VizColumn,
 } from "../../columns.ts";
-import type {
-  ChartDrawing,
-  SeriesInfo,
-  StoredSettings,
-  VisualizationImplementation,
-} from "../../contracts.ts";
+import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import { measureNames } from "../../names.ts";
-import { recordByName } from "../../records.ts";
 import {
   type AxesSettings,
   axesSection,
@@ -262,24 +258,14 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         : undefined;
 
     const keys = color ? categoryValues(table, color.name) : [y.name];
-    const overrides = recordByName<string>();
-    const titles = recordByName<string>();
-    for (const key of keys) {
-      const own = settings.seriesSettings[key];
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, context.theme, overrides);
+    const { overrides, titles, scale } = chosenFor(keys, settings, context.theme);
     if (!color) {
       const own = overrides[y.name];
       scale.map[y.name] =
         own === undefined ? paletteColor(0, context.theme) : chosenColor(own, context.theme);
     }
     const fields = color ? withSeriesTitles(input.fields, color.name, titles) : input.fields;
-    const name = color ? valueNames(fields, color.name) : undefined;
-    const series: SeriesInfo[] = name
-      ? keys.map((key) => ({ key, label: name(key), color: scale.map[key] ?? "" }))
-      : [];
+    const series = color ? seriesInfo(keys, valueNames(fields, color.name), scale) : [];
     // A point needs both numbers, and a size of zero or more where bubbles
     // are sized: rows without are counted and not handed to Herceg, which
     // would draw a negative size at its smallest.
@@ -337,27 +323,14 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     // Ends a person set for the y axis: points past them are not drawn, and counted.
     let yDomain: [number, number] | undefined;
     if (settings.yMin !== null || settings.yMax !== null) {
-      const ys = rows.numbers(y.name);
-      let low = Number.POSITIVE_INFINITY;
-      let high = Number.NEGATIVE_INFINITY;
-      for (let row = 0; row < rows.length; row++) {
-        const value = ys[row] ?? Number.NaN;
-        if (!Number.isFinite(value)) continue;
-        low = Math.min(low, value);
-        high = Math.max(high, value);
-      }
+      const ys = { low: rows.numbers(y.name), high: rows.numbers(y.name) };
       yDomain = boundedDomain(
         { min: settings.yMin, max: settings.yMax },
-        reaching(Number.isFinite(low) ? [low, high] : undefined, settings.goal, goalAxis),
+        reaching(extentOf(ys), settings.goal, goalAxis),
         settings.yScale,
         false,
       );
-      let cut = 0;
-      for (let row = 0; row < rows.length; row++) {
-        const value = ys[row] ?? Number.NaN;
-        if (passes(value, value, yDomain)) cut++;
-      }
-      issues.add("cut-off", y.name, cut);
+      issues.add("cut-off", y.name, rowsCut(ys, yDomain));
     }
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const yFormat = valueAxisFormat([y], settings.columns, stats);

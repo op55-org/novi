@@ -1,5 +1,5 @@
 import type { CollectionMatch, Item } from "@novi/core";
-import { and, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, ilike, isNull, or, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { onSteadyAccess } from "../access/steady.ts";
 import {
@@ -39,6 +39,12 @@ import {
  */
 
 type Table = typeof collections | typeof dashboards | typeof questions;
+
+const TABLES: readonly [ItemType, Table][] = [
+  ["collection", collections],
+  ["dashboard", dashboards],
+  ["question", questions],
+];
 
 /**
  * The order of a search on a table: by how the name matches, then by name
@@ -90,8 +96,10 @@ async function searchOnce(
   // What the person may not see, and what is in a collection in the trash, is never read.
   const untrashed = { trashed: await trashedCollections(services.db) };
   const reads = wants("question") ? await readsAllow(checker, "view") : undefined;
-  const where = async (type: ItemType, table: Table): Promise<SQL | undefined> =>
-    and(
+  const sources: ReturnType<typeof listedSource>[] = [];
+  for (const [type, table] of TABLES) {
+    if (!wants(type)) continue;
+    const where = and(
       isNull(table.archivedAt),
       inReadersTrees(type, checker.subject),
       await placeAllows(checker, type, "view", untrashed),
@@ -102,38 +110,8 @@ async function searchOnce(
           ? or(ilike(table.name, pattern), ilike(table.description, pattern))
           : ilike(table.name, pattern),
     );
-  const sources = [
-    ...(wants("collection")
-      ? [
-          listedSource(
-            services,
-            "collection",
-            await where("collection", collections),
-            searchKey(collections, q),
-          ),
-        ]
-      : []),
-    ...(wants("dashboard")
-      ? [
-          listedSource(
-            services,
-            "dashboard",
-            await where("dashboard", dashboards),
-            searchKey(dashboards, q),
-          ),
-        ]
-      : []),
-    ...(wants("question")
-      ? [
-          listedSource(
-            services,
-            "question",
-            await where("question", questions),
-            searchKey(questions, q),
-          ),
-        ]
-      : []),
-  ];
+    sources.push(listedSource(services, type, where, searchKey(table, q)));
+  }
   return judgedPart({
     parts: searchKey(collections, q),
     sources,

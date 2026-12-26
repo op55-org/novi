@@ -16,7 +16,7 @@ import type { Services } from "../services.ts";
 const HOUR_MS = 60 * 60_000;
 
 /** How long each kind of link works. */
-export const LINK_LIFETIMES: Record<UserTokenKind, number> = {
+const LINK_LIFETIMES: Record<UserTokenKind, number> = {
   setup: 7 * 24 * HOUR_MS,
   invitation: 7 * 24 * HOUR_MS,
   "password-reset": 24 * HOUR_MS,
@@ -31,7 +31,7 @@ const LINK_PATHS: Record<UserTokenKind, string> = {
   recovery: "/auth/reset-password",
 };
 
-export function linkUrl(origin: string, kind: UserTokenKind, token: string): string {
+function linkUrl(origin: string, kind: UserTokenKind, token: string): string {
   return `${origin}${LINK_PATHS[kind]}#token=${token}`;
 }
 

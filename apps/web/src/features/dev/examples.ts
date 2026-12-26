@@ -11,9 +11,7 @@ export type ExampleState =
 const examples = new WeakMap<VisualizationDefinition, Promise<VisualizationExample | null>>();
 
 /** A definition's example, loaded once; null where it brings none. */
-export function exampleOf(
-  definition: VisualizationDefinition,
-): Promise<VisualizationExample | null> {
+function exampleOf(definition: VisualizationDefinition): Promise<VisualizationExample | null> {
   let found = examples.get(definition);
   if (found === undefined) {
     found = definition.example?.() ?? Promise.resolve(null);

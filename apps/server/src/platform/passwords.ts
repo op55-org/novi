@@ -21,7 +21,7 @@ export interface ScryptCost {
 }
 
 /** The cost new hashes use: about 32 MiB and tens of milliseconds per hash. */
-export const DEFAULT_SCRYPT_COST: ScryptCost = { ln: 15, r: 8, p: 1 };
+const DEFAULT_SCRYPT_COST: ScryptCost = { ln: 15, r: 8, p: 1 };
 
 const KEY_LENGTH = 32;
 const SALT_LENGTH = 16;

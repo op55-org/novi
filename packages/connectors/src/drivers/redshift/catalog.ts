@@ -1,5 +1,5 @@
-import { NoviError } from "@novi/core";
 import type pg from "pg";
+import { listingCancelled } from "../../errors.ts";
 import { timeOfKeys } from "../../main-time.ts";
 import type { IntrospectedColumn, IntrospectedTable } from "../../types.ts";
 import { redshiftBaseType, redshiftTemporalStorage, redshiftTypeFromName } from "./types.ts";
@@ -186,9 +186,7 @@ export async function* readCatalog(
     if (index < phase) continue;
     let after: [string, string] | null = index === phase ? first : ["", ""];
     while (after !== null) {
-      if (signal?.aborted) {
-        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-      }
+      if (signal?.aborted) throw listingCancelled();
       const from: [string, string] = after;
       const page: CatalogPage = await session((client) => readPage(client, from));
       if (page.tables.length > 0) yield page.tables;

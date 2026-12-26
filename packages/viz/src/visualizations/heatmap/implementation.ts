@@ -14,6 +14,7 @@ import type { ChartDrawing, VisualizationImplementation } from "../../contracts.
 import { valueWriter } from "../../fields.ts";
 import { IssueList, keptRows, leaveOutRepeated, type Needed, rowsMeeting } from "../../issues.ts";
 import {
+  axisTitlesSection,
   type CommonSettings,
   columnsSection,
   columnTitle,
@@ -71,13 +72,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
         title: "Display",
         controls: [rampControl()],
       },
-      {
-        title: "Axes",
-        controls: [
-          { kind: "text", key: "xTitle", label: "X axis title" },
-          { kind: "text", key: "yTitle", label: "Y axis title" },
-        ],
-      },
+      axisTitlesSection(),
       titleSection(),
       columnsSection(),
     ],
@@ -94,7 +89,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     });
     const x = reader.column("x", isDimension, (free) => ranked.find(free)?.name ?? null);
     const y = reader.column("y", isDimension, (free) => ranked.find(free)?.name ?? null);
-    const color = reader.column("color", isMeasure, () => columns.find(isMeasure)?.name ?? null);
+    const color = reader.column("color", isMeasure);
     return {
       settings: {
         ...common,

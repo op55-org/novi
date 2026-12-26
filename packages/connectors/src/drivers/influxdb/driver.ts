@@ -7,7 +7,7 @@ import {
   type SessionNeeds,
   SQL_LANGUAGE,
 } from "@novi/core";
-import { ByteMeter, droppedRow } from "../../batch-bytes.ts";
+import { ByteMeter } from "../../batch-bytes.ts";
 import {
   choiceSetting,
   integerSetting,
@@ -20,6 +20,7 @@ import {
   emptyStatement,
   errorField,
   invalidSetting,
+  listingCancelled,
   messageOf,
   multipleStatements,
   networkMessage,
@@ -31,16 +32,16 @@ import {
 } from "../../errors.ts";
 import { exactNumbers, rawNumber } from "../../exact-json.ts";
 import { checkedAgent, sendRequest } from "../../http-agent.ts";
+import { lineRows } from "../../line-rows.ts";
 import { Lines, NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { timeOfKeys } from "../../main-time.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
-import { ResourcePool } from "../../pool.ts";
+import { type ResourcePool, requestPool } from "../../pool.ts";
 import {
   type BatchSource,
   BatchStream,
   COMPLETE,
   CONFIRMED,
-  cutBy,
   RunControl,
   runLabel,
   unconfirmed,
@@ -57,13 +58,13 @@ import {
   type IntrospectedTable,
   type IntrospectOptions,
   type RunColumn,
-  type RunEnd,
   type RunHandle,
   type RunOptions,
   type RunRequest,
   type SqlParam,
   type StopOutcome,
 } from "../../types.ts";
+import { connectionsControl, TLS_CONTROLS, type TlsMode } from "../server-settings.ts";
 import {
   influxdbBaseType,
   influxdbTemporalStorage,
@@ -89,7 +90,6 @@ import {
  * say whether it did (`capabilities.cancellation`, and the stops below).
  */
 
-const ROWS_PER_BATCH = 2000;
 /** The longest line of a statement of Novi's own (the catalog, the version) the driver reads. */
 const OWN_LINE_BYTES = 16 * 1024 * 1024;
 /** A pooled connection unused this long is closed, before the server's own idle limit. */
@@ -97,9 +97,6 @@ const IDLE_SOCKET_MS = 2500;
 /** The time limit for reading the catalog and testing the connection. */
 const OWN_TIMEOUT_MS = 60_000;
 const PAGE_SIZE = 100;
-
-const TLS_MODES = ["verify", "require", "disable"] as const;
-type TlsMode = (typeof TLS_MODES)[number];
 
 /**
  * Statements a run may be: the ones `DESCRIBE` describes, which are the
@@ -119,8 +116,8 @@ const INFLUXQL_READS = new Set(["SELECT", "SHOW"]);
 const ANSWERED_SHOWS =
   "SHOW MEASUREMENTS, SHOW FIELD KEYS, SHOW TAG KEYS, SHOW TAG VALUES, and SHOW RETENTION POLICIES";
 
-/** A column of a `SHOW` statement's answer: text, or true or false. */
-const shown = (name: string, type: "Utf8" | "Boolean" = "Utf8"): PlanColumn => ({ name, type });
+/** A column of a `SHOW` statement's answer: text. */
+const shown = (name: string): PlanColumn => ({ name, type: "Utf8" });
 
 /**
  * Each class of InfluxQL's `SHOW` statements (its reference), by its words
@@ -250,42 +247,9 @@ const FORM: FormSpec = {
         { key: "token", kind: "secret", label: "Token", required: true },
       ],
     },
+    { controls: TLS_CONTROLS },
     {
-      controls: [
-        {
-          key: "tls",
-          kind: "choice",
-          label: "Encryption (TLS)",
-          options: [
-            { value: "verify", label: "Encrypted and verified" },
-            { value: "require", label: "Encrypted, certificate not checked" },
-            { value: "disable", label: "Off (trusted networks only)" },
-          ],
-          default: "verify",
-        },
-        {
-          key: "caCertificate",
-          kind: "secret",
-          multiline: true,
-          label: "CA certificate (PEM)",
-          visibleWhen: { key: "tls", in: ["verify"] },
-          advanced: true,
-        },
-      ],
-    },
-    {
-      controls: [
-        {
-          key: "maxConnections",
-          kind: "number",
-          label: "Connections at most",
-          min: 1,
-          max: 50,
-          integer: true,
-          default: 5,
-          advanced: true,
-        },
-      ],
+      controls: [connectionsControl()],
     },
   ],
 };
@@ -308,7 +272,7 @@ function readSettings(config: FormValue): Settings {
     port: integerSetting(config, "port", 8181, { min: 1, max: 65_535, label: "The port" }),
     database: requiredText(config, "database", "Enter the database Novi reads."),
     token,
-    tls: choiceSetting(config, "tls", TLS_MODES, "verify"),
+    tls: choiceSetting(config, "tls", ["verify", "require", "disable"], "verify"),
     ca: textSetting(config, "caCertificate"),
     size: integerSetting(config, "maxConnections", 5, {
       min: 1,
@@ -392,12 +356,7 @@ class InfluxdbConnection implements Connection {
   readonly #agent: http.Agent;
   readonly #where: string;
   readonly #leases = new Set<Lease>();
-  /**
-   * The requests statements may have at once, one for each of the agent's
-   * connections: a run takes one with its first room (`RunControl.leased`)
-   * before it sends anything, so it never waits inside the agent for a
-   * connection while it holds memory.
-   */
+  /** The requests statements may have at once. */
   readonly #slots: ResourcePool<symbol>;
   #closed = false;
   /**
@@ -410,10 +369,7 @@ class InfluxdbConnection implements Connection {
     this.#settings = settings;
     this.#context = context;
     this.#where = `${settings.host}:${settings.port}`;
-    this.#slots = new ResourcePool<symbol>(settings.size, {
-      create: async () => Symbol("request"),
-      destroy: () => undefined,
-    });
+    this.#slots = requestPool(settings.size);
     this.#agent = checkedAgent(
       {
         port: settings.port,
@@ -528,9 +484,7 @@ class InfluxdbConnection implements Connection {
       );
       return await readAll(response);
     } catch (error) {
-      if (signal?.aborted) {
-        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-      }
+      if (signal?.aborted) throw listingCancelled();
       if (controller.signal.aborted) throw noAnswer();
       throw this.#translate(error);
     } finally {
@@ -573,9 +527,7 @@ class InfluxdbConnection implements Connection {
     let after = options.after?.name ?? "";
     const deleted = await this.#deletedTables(options.signal);
     while (true) {
-      if (options.signal?.aborted) {
-        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-      }
+      if (options.signal?.aborted) throw listingCancelled();
       const names = await this.#rows(
         `SELECT table_name FROM information_schema.tables
          WHERE table_schema = 'iox' AND table_name > $1
@@ -811,54 +763,41 @@ class InfluxdbConnection implements Connection {
     }
     const names = columns.map((column) => column.name);
     const known = new Set(names);
-    let end: RunEnd | null = null;
     const source: BatchSource = {
-      read: async () => {
-        if (end !== null) return end;
-        const batch: DriverValue[][] = [];
-        meter.begin();
-        while (batch.length < ROWS_PER_BATCH) {
-          let line: string | null | typeof TOO_LONG | typeof NO_ROOM;
-          try {
-            line = await lines.line(meter.rowLimit);
-          } catch (error) {
-            if (lines.refused) throw error;
-            // The server ends a response without its last chunk when the
-            // statement fails while it streams; the error is only in its log.
-            throw endedEarly();
-          }
-          if (line === null) {
+      read: lineRows(
+        {
+          next: async () => {
+            let line: string | null | typeof TOO_LONG | typeof NO_ROOM;
+            try {
+              line = await lines.line(meter.rowLimit);
+            } catch (error) {
+              if (lines.refused) throw error;
+              // The server ends a response without its last chunk when the
+              // statement fails while it streams; the error is only in its log.
+              throw endedEarly();
+            }
+            if (line === null || line === TOO_LONG || line === NO_ROOM) return line;
+            if (line === "") return undefined;
+            const row = parseRow(line);
+            // A name the plan did not give would be read as missing values.
+            for (const name in row) {
+              if (!known.has(name)) throw answered ? unknownShownColumn(name) : unknownColumn();
+            }
+            return names.map((name, index) =>
+              (readers[index] as (value: unknown) => DriverValue)(row[name]),
+            );
+          },
+          columns: names.length,
+          dropped: () => lines.dropped,
+          ended: () => {
             if (!response.complete) throw endedEarly();
             lease.complete = true;
-            end = COMPLETE;
-            break;
-          }
-          // A row past what the run may still read is not taken in.
-          if (line === TOO_LONG) {
-            end = cutBy("bytes");
-            break;
-          }
-          // One its room could not take was dropped: the rows end with it.
-          if (line === NO_ROOM) {
-            const dropped: DriverValue[] = names.map(() => null);
-            droppedRow(dropped, lines.dropped);
-            batch.push(dropped);
-            break;
-          }
-          if (line === "") continue;
-          const row = parseRow(line);
-          // A name the plan did not give would be read as missing values.
-          for (const name in row) {
-            if (!known.has(name)) throw answered ? unknownShownColumn(name) : unknownColumn();
-          }
-          const values = names.map((name, index) =>
-            (readers[index] as (value: unknown) => DriverValue)(row[name]),
-          );
-          batch.push(values);
-          if (!meter.add(values)) break;
-        }
-        return batch.length > 0 ? control.counted(batch, meter.batchBytes) : (end ?? COMPLETE);
-      },
+            return COMPLETE;
+          },
+        },
+        meter,
+        control,
+      ),
       release: async () => this.#release(lease),
       translate: this.#translate,
     };

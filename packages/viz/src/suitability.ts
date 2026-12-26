@@ -167,7 +167,7 @@ export function axisGrouping(
 }
 
 /** Why bars cannot stand at single times. */
-export const BARS_BY_UNIT =
+const BARS_BY_UNIT =
   "Needs times grouped by a unit, such as by day: a bar at each single time is too thin to see.";
 
 /**
@@ -223,10 +223,10 @@ export function comparedBy(
 }
 
 /** Why a chart along an axis would draw three groupings over each other. */
-export const TWO_GROUPINGS =
+const TWO_GROUPINGS =
   "Needs two groupings at most, one along the axis and one to split by: its rows would be drawn over each other.";
 /** Why a chart along an axis would split by a time grouping, which it does not. */
-export const SPLIT_BY_NAMES =
+const SPLIT_BY_NAMES =
   "Needs a second grouping that is not a time, to split by: its rows would be drawn over each other.";
 /** Why a chart along an axis would draw rows sharing a place over each other. */
 export const ONE_ROW_PER_PLACE =

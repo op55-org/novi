@@ -34,7 +34,7 @@ export function CollectionTree() {
   );
   const ids = useId();
 
-  const path = current.data?.id === currentId ? current.data?.path : undefined;
+  const path = current.data?.id === currentId ? current.data.path : undefined;
   useEffect(() => {
     if (!currentId || !path) return;
     const opened = [...path.map((step) => step.id), currentId];

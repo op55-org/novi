@@ -4,19 +4,19 @@ import { partsOf, summedRows } from "../../charts/amounts.ts";
 import {
   baseOptions,
   categoryValues,
+  chosenFor,
   legendOption,
   requireColumn,
+  seriesInfo,
   valueNames,
   withMeasureTitles,
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { isNameGrouping } from "../../charts/parts.ts";
-import { colorScale } from "../../colors.ts";
 import { columnNamed, isAdditive, isMeasure, type VizColumn } from "../../columns.ts";
-import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { labelOf } from "../../fields.ts";
 import { IssueList, keptRows, leaveOutRepeated, rowsMeeting } from "../../issues.ts";
-import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -98,7 +98,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
       const open = names.filter(free);
       return (open.find(fits) ?? open[0])?.name ?? null;
     });
-    const value = reader.column("value", isMeasure, () => columns.find(isMeasure)?.name ?? null);
+    const value = reader.column("value", isMeasure);
     const series = reader.column(
       "series",
       isNameGrouping,
@@ -133,14 +133,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
       );
     }
     const keys = series ? categoryValues(input.table, series.name) : [value.name];
-    const overrides = recordByName<string>();
-    const titles = recordByName<string>();
-    for (const key of keys) {
-      const own = settings.seriesSettings[key];
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, context.theme, overrides);
+    const { titles, scale } = chosenFor(keys, settings, context.theme);
     // One shape is named and colored as its measure is; several, as the
     // values of their grouping are.
     const rules = series
@@ -149,11 +142,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
     const name = series
       ? valueNames(rules, series.name)
       : () => titles[value.name] ?? labelOf(input.fields, value);
-    const info: SeriesInfo[] = keys.map((key) => ({
-      key,
-      label: name(key),
-      color: scale.map[key] ?? "",
-    }));
+    const info = seriesInfo(keys, name, scale);
     // A missing value leaves its vertex out, as a gap. Rows sharing a spoke
     // and shape are summed where their measure adds up, so the vertex shows
     // their sum; otherwise the last is shown, and the others counted.

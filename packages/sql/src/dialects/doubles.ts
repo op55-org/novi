@@ -44,7 +44,7 @@ const UNDER_ONE = raw("0.99999999999999");
  */
 
 /** `a + b` or `a - b` of doubles: a sum past the range is missing. */
-export function guardedSum(a: Sql, b: Sql, operator: "+" | "-"): Sql {
+function guardedSum(a: Sql, b: Sql, operator: "+" | "-"): Sql {
   const op = raw(` ${operator} `);
   // Below 4e307 each, the sum is in range; with one below 1e288 (under
   // half a unit of the largest double's last place), it rounds into it.

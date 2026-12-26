@@ -59,7 +59,7 @@ export function useSqlSources(datasourceId: string | null): {
 }
 
 /** How many tables one search lists. */
-export const TABLES_PER_SEARCH = 50;
+const TABLES_PER_SEARCH = 50;
 
 /**
  * Reads a data source's tables and fields for the editor's completion and

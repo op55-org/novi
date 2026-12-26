@@ -171,7 +171,6 @@ export const questionOutlineSchema = z.strictObject({
   archived: z.boolean(),
   actions: contentActionsSchema,
 });
-export type QuestionOutline = z.infer<typeof questionOutlineSchema>;
 
 /** What a change to a question answers: the question, or its outline to someone who may not see it. */
 export const changedQuestionSchema = z.union([questionSchema, questionOutlineSchema]);

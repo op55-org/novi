@@ -158,7 +158,6 @@ export const linkInfoSchema = z.strictObject({
   /** How many of the person's tokens for agents still let one in: what using it offers to revoke. */
   liveTokens: z.number().int().min(0),
 });
-export type LinkInfo = z.infer<typeof linkInfoSchema>;
 
 export const authRoutes = {
   status: defineRoute({

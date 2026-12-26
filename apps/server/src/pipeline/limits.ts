@@ -8,9 +8,10 @@ import {
   noneByClass,
   type Places,
   type SourceDemand,
-  WORK_CLASSES,
+  total,
   type WorkClass,
 } from "./shares.ts";
+import { cancelled, watchWait } from "./waits.ts";
 
 /** The limits every run is held to. */
 export interface RunLimits {
@@ -132,7 +133,7 @@ export interface RunLimits {
  * its rows' end included, and a run of an aggregate's few rows would
  * otherwise wait in line behind large results to learn it has ended.
  */
-export const SMALL_RESULT_BYTES = 256 * 1024;
+const SMALL_RESULT_BYTES = 256 * 1024;
 
 export const DEFAULT_RUN_LIMITS: RunLimits = {
   defaultRows: 2_000,
@@ -233,9 +234,8 @@ interface Waiter {
   arrival: Arrival;
   resolve(): void;
   reject(error: unknown): void;
-  timer: NodeJS.Timeout;
-  signal: AbortSignal;
-  onAbort: () => void;
+  /** Ends the watching of its time and signal (`watchWait`). */
+  unwatch: () => void;
 }
 
 interface SourceState {
@@ -307,7 +307,7 @@ export class RunGate {
     const [, id, workClass] = key.split(":");
     const source = this.#sources.get(id ?? "");
     if (!source) return 0;
-    if (workClass === undefined) return totalOf(source.running);
+    if (workClass === undefined) return total(source.running);
     return source.running[workClass as WorkClass] ?? 0;
   }
 
@@ -402,22 +402,16 @@ export class RunGate {
         workClass,
         holdsUser,
         arrival,
-        signal,
         resolve,
         reject,
-        // Refused for the limit it waits on when the time is up.
-        timer: setTimeout(
-          () =>
-            this.#leave(
-              waiter,
-              this.#refusal(waiter.holdsUser || user === null ? "source" : "user"),
-            ),
+        unwatch: watchWait(
           waitMs,
+          [signal],
+          // For the limit it waits on when the time is up.
+          () => this.#refusal(waiter.holdsUser || user === null ? "source" : "user"),
+          (error) => this.#leave(waiter, error),
         ),
-        onAbort: () => this.#leave(waiter, cancelled()),
       };
-      waiter.timer.unref?.();
-      signal.addEventListener("abort", waiter.onAbort, { once: true });
       if (holdsUser || user === null) {
         this.#enqueue(source, waiter);
         // Asks for places now that one more run wants them.
@@ -647,7 +641,7 @@ export class RunGate {
       const resume = options.pause?.();
       const end = turns.start();
       const timer = setTimeout(() => expired(this.#refusal("source")), turns.left);
-      timer.unref?.();
+      timer.unref();
       return () => {
         clearTimeout(timer);
         end();
@@ -677,7 +671,7 @@ export class RunGate {
         this.#take(source, waiter.workClass, waiter.arrival);
         this.#admit(waiter);
       } else if (source.queue.length >= this.#limits.queueLength) {
-        this.#settle(waiter);
+        waiter.unwatch();
         this.#giveUser(user);
         waiter.reject(this.#refusal("source"));
       } else {
@@ -709,13 +703,8 @@ export class RunGate {
   }
 
   #admit(waiter: Waiter): void {
-    this.#settle(waiter);
+    waiter.unwatch();
     waiter.resolve();
-  }
-
-  #settle(waiter: Waiter): void {
-    clearTimeout(waiter.timer);
-    waiter.signal.removeEventListener("abort", waiter.onAbort);
   }
 
   #leave(waiter: Waiter, error: NoviError): void {
@@ -725,7 +714,7 @@ export class RunGate {
       const index = source.queue.indexOf(waiter);
       if (index < 0) return;
       source.queue.splice(index, 1);
-      this.#settle(waiter);
+      waiter.unwatch();
       waiter.reject(error);
       // Runs behind it of another class may now go, and the places follow what is wanted.
       this.#pumpSource(source.id);
@@ -735,7 +724,7 @@ export class RunGate {
       if (index < 0) return;
       queue.splice(index, 1);
       if (queue.length === 0) this.#userQueues.delete(waiter.user as string);
-      this.#settle(waiter);
+      waiter.unwatch();
       waiter.reject(error);
     }
     // The person's place it held, if any, goes to their next run.
@@ -775,12 +764,6 @@ type GateLimits = Pick<
   "perUser" | "maintenancePerSource" | "queueWaitMs" | "queueLength" | "userQueueLength"
 >;
 
-function totalOf(counts: ByClass): number {
-  let sum = 0;
-  for (const workClass of WORK_CLASSES) sum += counts[workClass];
-  return sum;
-}
-
 function queueOf(queues: Map<string, Waiter[]>, key: string): Waiter[] {
   let queue = queues.get(key);
   if (!queue) {
@@ -789,5 +772,3 @@ function queueOf(queues: Map<string, Waiter[]>, key: string): Waiter[] {
   }
   return queue;
 }
-
-const cancelled = (): NoviError => new NoviError("query-cancelled", "The query was cancelled.");

@@ -274,3 +274,48 @@ it("retries the failed part of the tables alone, leaving schemas and earlier cho
   expect(tableReads(api)[2]?.query?.get("cursor")).toBe(tableReads(api)[1]?.query?.get("cursor"));
   expect(schemaReads(api)).toHaveLength(1);
 });
+
+describe("finding a group among many", () => {
+  const many = () => {
+    const { api } = warehouse();
+    for (const name of ["Finance", "Legal", "Marketing", "Operations", "Research", "Sales"]) {
+      api.group(name);
+    }
+    return api;
+  };
+  const shown = (list: HTMLElement) =>
+    [...list.querySelectorAll(".perm-group__name")].map((name) => name.textContent);
+
+  it("narrows the groups on a data source by name, administrators among them", async () => {
+    const user = userEvent.setup();
+    openApp("/admin/permissions", many());
+    const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
+    expect(shown(list).at(-1)).toBe("Administrators");
+    const search = screen.getByRole("searchbox", { name: "Search groups" });
+    await user.type(search, "ma");
+    await waitFor(() => expect(shown(list)).toEqual(["Marketing"]));
+    await user.clear(search);
+    await user.type(search, "admin");
+    await waitFor(() => expect(shown(list)).toEqual(["Administrators"]));
+  });
+
+  it("narrows the groups on collections by name, administrators among them", async () => {
+    const user = userEvent.setup();
+    openApp("/admin/permissions/collections", many());
+    const list = await screen.findByRole("list", { name: "Groups on collections" });
+    expect(shown(list).at(-1)).toBe("Administrators");
+    const search = screen.getByRole("searchbox", { name: "Search groups" });
+    await user.type(search, "le");
+    await waitFor(() => expect(shown(list)).toEqual(["Legal", "Sales"]));
+    await user.clear(search);
+    await user.type(search, "admin");
+    await waitFor(() => expect(shown(list)).toEqual(["Administrators"]));
+  });
+
+  it("offers no search where the groups are few, and the choice of a source only among several", async () => {
+    openApp("/admin/permissions", warehouse().api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+    expect(screen.queryByRole("searchbox", { name: "Search groups" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Data source" })).toBeNull();
+  });
+});

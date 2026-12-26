@@ -1,4 +1,4 @@
-import type { FormControl, FormValue, Json } from "@novi/core";
+import { canonicalJson, type FormControl, type FormValue, type Json } from "@novi/core";
 import type { SyncedKind } from "./types.ts";
 
 /**
@@ -52,7 +52,7 @@ export function checkScope(kind: SyncedKind): void {
     const values = samples(control);
     const changes = shownIn(control, bases, byKey).some((base) => {
       const scopes = values.map((value) =>
-        canonical(kind.scope({ ...base, [control.key]: value })),
+        canonicalJson(kind.scope({ ...base, [control.key]: value })),
       );
       return scopes.some((scope) => scope !== scopes[0]);
     });
@@ -90,7 +90,7 @@ export function roundSettings(kind: SyncedKind, config: FormValue): string {
   for (const [key, value] of Object.entries(config)) {
     if (!alike.has(key) && value !== undefined) kept[key] = value as Json;
   }
-  return canonical(kept);
+  return canonicalJson(kept);
 }
 
 /** The form's defaults, then each option of each choice and toggle on them. */
@@ -154,19 +154,4 @@ function samples(control: FormControl): (string | number | boolean)[] {
         "https://two.example.com/second",
       ];
   }
-}
-
-/** JSON with object keys in order, so two scopes compare by what they hold. */
-function canonical(value: Json): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value !== null && typeof value === "object") {
-    return `{${Object.keys(value)
-      .sort()
-      .map(
-        (key) =>
-          `${JSON.stringify(key)}:${canonical((value as Record<string, Json>)[key] ?? null)}`,
-      )
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
 }

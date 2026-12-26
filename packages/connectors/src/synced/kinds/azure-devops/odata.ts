@@ -31,7 +31,7 @@ import type { ServiceResponse, SyncedContext } from "../../types.ts";
  */
 
 /** The Azure DevOps resource a Microsoft Entra token is asked for. */
-export const AZURE_DEVOPS_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798";
+const AZURE_DEVOPS_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798";
 
 /** The released version of the Analytics feed Novi reads. */
 export const ANALYTICS_VERSION = "v2.0";
@@ -51,7 +51,7 @@ export const PAGE_ROWS = 1000;
  * documentation names no size; people who read the feed report pages of
  * 10,000.
  */
-export const ANALYTICS_PAGE_ROWS = 10_000;
+const ANALYTICS_PAGE_ROWS = 10_000;
 
 /**
  * About how large Novi asks a page to be, in bytes: a table's pages are
@@ -81,13 +81,13 @@ export const PAGE_BYTES = 32 * 1024 * 1024;
  * fields in an organization, which the six entity types that carry fields
  * describe in some 7 MB; four times that.
  */
-export const METADATA_BYTES = 32 * 1024 * 1024;
+const METADATA_BYTES = 32 * 1024 * 1024;
 
 /**
  * How many entities a page's text holds (objects in its top-level array),
  * counted front to back without reading it, stopping once past `most`.
  */
-export function entitiesIn(text: string, most: number): number {
+function entitiesIn(text: string, most: number): number {
   const arrays: boolean[] = [];
   let inString = false;
   let count = 0;
@@ -131,7 +131,6 @@ export interface ODataPage {
   nextLink: string | null;
 }
 
-/** Text for an OData literal in a filter: a string in single quotes. */
 /** The most of a project's name an error shows, in characters. */
 const NAME_SHOWN = 100;
 
@@ -141,6 +140,7 @@ export function shownName(name: string): string {
   return chars.length <= NAME_SHOWN ? name : `${chars.slice(0, NAME_SHOWN - 1).join("")}…`;
 }
 
+/** Text for an OData literal in a filter: a string in single quotes. */
 export function literal(text: string): string {
   return `'${text.replaceAll("'", "''")}'`;
 }

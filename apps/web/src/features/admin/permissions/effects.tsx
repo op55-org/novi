@@ -9,10 +9,11 @@ import {
   groupGrantAt,
 } from "@novi/core";
 import { createContext, type ReactNode, useContext } from "react";
+import { joinNames } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { Button } from "../../../ui/index.ts";
 import { dataKey } from "./draft.ts";
-import { grantWords, joinNames } from "./words.ts";
+import { grantWords } from "./words.ts";
 
 /**
  * What a change to a group's data grants does to its people, as `core`'s

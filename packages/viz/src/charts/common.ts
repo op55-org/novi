@@ -9,15 +9,17 @@ import {
 } from "herceg";
 import type { FieldRule, ValueMapping } from "herceg/fields";
 import { displayOf } from "herceg/fields";
+import { colorScale } from "../colors.ts";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
-import type { BuildInput, Drawing, VizContext } from "../contracts.ts";
+import type { BuildInput, Drawing, SeriesInfo, VizContext } from "../contracts.ts";
 import { formatOf, missingText, timeFormat, valueWriter } from "../fields.ts";
 import { IssueList, tableOf } from "../issues.ts";
 import { ownValue, recordByName } from "../records.ts";
+import type { SeriesSettings } from "../settings.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
-import { themeFor } from "../theme.ts";
+import { type Appearance, themeFor } from "../theme.ts";
 import { wordsOf } from "../words.ts";
 
 /** Helpers every chart's build shares. */
@@ -82,11 +84,6 @@ export function valueNames(rules: readonly FieldRule[], field: string): (value: 
   return (value) => display.text(value);
 }
 
-/** A field's numbers as a plain array view; NaN for missing values. */
-export function numbersOf(table: HercegTable, field: string): ArrayLike<number> {
-  return table.numbers(field);
-}
-
 /**
  * What a chart's options start from: theme, time zone, locale, fields, and
  * the person's description. `drawWith` ends the description with what the
@@ -149,6 +146,33 @@ export function valueAxisFormat(
   return undefined;
 }
 
+/**
+ * What a person chose for a chart's values, by the value: the colors and
+ * the titles they gave, and the scale that colors every value, theirs in
+ * the colors they chose.
+ */
+export function chosenFor(
+  keys: readonly string[],
+  { seriesSettings }: { seriesSettings: Readonly<Record<string, SeriesSettings>> },
+  appearance: Appearance,
+) {
+  const overrides = recordByName<string>();
+  const titles = recordByName<string>();
+  for (const key of keys) {
+    const own = seriesSettings[key];
+    if (own?.color) overrides[key] = own.color;
+    if (own?.title) titles[key] = own.title;
+  }
+  return { overrides, titles, scale: colorScale(keys, appearance, overrides) };
+}
+
+/** A chart's series as its legend lists them and its settings offer them: a key's name and color. */
+export const seriesInfo = (
+  keys: readonly string[],
+  name: (key: string) => string,
+  { map }: { map: Readonly<Record<string, string>> },
+): SeriesInfo[] => keys.map((key) => ({ key, label: name(key), color: map[key] ?? "" }));
+
 /** Rules that name series values (a person's titles for them), kept with the column's own mappings. */
 export function withSeriesTitles(
   rules: readonly FieldRule[],
@@ -179,7 +203,7 @@ export function withMeasureTitles(
 }
 
 /** Whether a column is drawn along a time axis. */
-export const isTimeAxis = (column: VizColumn): boolean => family(column) === "temporal";
+const isTimeAxis = (column: VizColumn): boolean => family(column) === "temporal";
 
 /**
  * Units whose buckets Herceg's calendar labels name as their own column
@@ -284,7 +308,7 @@ export function axisTitle(
  * are integers by the query library's rules (`describe`), and so is a
  * whole-number column itself. An average of whole numbers is not.
  */
-export function isWhole(column: Pick<VizColumn, "baseType" | "binning">): boolean {
+function isWhole(column: Pick<VizColumn, "baseType" | "binning">): boolean {
   if (column.baseType !== "integer") return false;
   const bins = column.binning;
   return bins === undefined || (Number.isInteger(bins.width) && Number.isInteger(bins.origin));
@@ -318,15 +342,6 @@ export function niceCeil(value: number): number {
   return 10 * power;
 }
 
-/** The measure's values are all zero or more. */
-export function nonNegative(stats: ResultStats, column: string): boolean {
-  const { min } = statsOf(stats, column);
-  return min === null || (typeof min === "number" && min >= 0);
-}
-
-/** The format the rules give a column, for tiles that write values outside a chart. */
-export { formatOf };
-
 /**
  * The most of a drawing's height a legend above or below the plot takes:
  * a third in a card (`LEGEND_SHARE`), half in a drawing as tall as an
@@ -334,8 +349,8 @@ export { formatOf };
  * keeps the rest at every size. Beside the plot a legend takes at most a
  * third of the width, past which it goes below.
  */
-export const LEGEND_SHARE = 1 / 3;
-export const LEGEND_SHARE_TALL = 1 / 2;
+const LEGEND_SHARE = 1 / 3;
+const LEGEND_SHARE_TALL = 1 / 2;
 
 /** A drawing at least this tall is a closer look (an expanded card, a page): its legend may take more. */
 export const ALWAYS_A_LEGEND = 400;

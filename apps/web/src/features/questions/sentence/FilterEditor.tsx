@@ -6,7 +6,6 @@ import {
   type FilterColumn,
   type FilterInput,
   type FilterReading,
-  type FilterValue,
   familyOf,
   type OperatorChoice,
   operatorsFor,
@@ -16,29 +15,27 @@ import {
   replacePart,
   type ScopeEntry,
   sameExpr,
-  scope,
 } from "@novi/query";
-import { type FormEvent, type ReactNode, useId, useMemo, useState } from "react";
+import { type FormEvent, useId, useMemo, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import {
-  Button,
-  Checkbox,
-  DateField,
-  Select,
-  TextField,
-  useValueFocus,
-} from "../../../ui/index.ts";
+import { Button, Checkbox, Select, useValueFocus } from "../../../ui/index.ts";
 import {
   DateRange,
-  fieldValuesSource,
+  emptyInput,
+  FilterInputEditor,
   pickPeriods,
   RelativePeriod,
   samePeriod,
-  ValuesEditor,
 } from "../../filters/index.ts";
 import { ChoiceList } from "./ChoiceList.tsx";
 import { type EditorProps, StepHeader } from "./editors.tsx";
-import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
+import {
+  columnChoices,
+  entryOf,
+  Refusal,
+  useScope,
+  useSentenceEnvironment,
+} from "./environment.tsx";
 
 /**
  * A filter: a column, then the editor for its type. Operators are the ones
@@ -48,10 +45,7 @@ import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.ts
  */
 export function FilterEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
-  const groups = useMemo(
-    () => scope(env.query, stage, "filters", env.metadata.provider, env.context),
-    [env.query, stage, env.metadata, env.context],
-  );
+  const groups = useScope(stage, "filters");
   const reading = useMemo(
     () => (at ? readFilter(env.query, at, env.metadata.provider) : undefined),
     [at, env.query, env.metadata],
@@ -171,31 +165,6 @@ function ColumnFilter(props: ColumnFilterProps) {
   );
 }
 
-/** An empty input for an operator's editor. */
-function emptyInput(choice: OperatorChoice | undefined): FilterInput | null {
-  switch (choice?.editor) {
-    case "none":
-      return { editor: "none" };
-    case "one":
-      return { editor: "one", value: "" };
-    case "two":
-      return { editor: "two", from: "", to: "" };
-    case "list":
-      return { editor: "list", values: [] };
-    case "date":
-      return { editor: "date", value: "" };
-    case "date-range":
-      return { editor: "date-range", from: null, to: null };
-    case "relative":
-      return {
-        editor: "relative",
-        period: { direction: "last", amount: 30, unit: "day", includeCurrent: false },
-      };
-    default:
-      return null;
-  }
-}
-
 /** Keeps what was entered when the operator changes to one with the same editor; starts afresh otherwise. */
 function carried(
   input: FilterInput | null,
@@ -222,8 +191,7 @@ function OperatorForm({
   onApply,
   build,
   operators,
-  intro,
-}: ColumnFilterProps & { operators: readonly OperatorChoice[]; intro?: ReactNode }) {
+}: ColumnFilterProps & { operators: readonly OperatorChoice[] }) {
   const env = useSentenceEnvironment();
   const initial =
     reading && operators.some((choice) => choice.fn === reading.operator) ? reading : undefined;
@@ -247,90 +215,6 @@ function OperatorForm({
     if (built && !("error" in built)) onApply(built);
   };
 
-  const numeric = familyOf(column.baseType) === "number";
-  let editor: ReactNode = null;
-  if (input?.editor === "one") {
-    editor = (
-      <>
-        <TextField
-          aria-label={t("Value")}
-          size="compact"
-          inputMode={numeric ? "decimal" : undefined}
-          value={String(input.value)}
-          onChange={(event) => setInput({ ...input, value: event.target.value })}
-          invalid={tried && error !== null}
-          aria-describedby={tried && error ? errorId : undefined}
-        />
-        {matchesCase ? (
-          <Checkbox
-            checked={input.caseSensitive !== false}
-            onCheckedChange={(on) => setInput({ ...input, caseSensitive: on })}
-          >
-            {t("Match case")}
-          </Checkbox>
-        ) : null}
-      </>
-    );
-  } else if (input?.editor === "two") {
-    editor = (
-      <div className="question-filter__pair">
-        <TextField
-          aria-label={t("From")}
-          placeholder={t("From")}
-          size="compact"
-          inputMode="decimal"
-          value={String(input.from)}
-          onChange={(event) => setInput({ ...input, from: event.target.value })}
-        />
-        <span aria-hidden>–</span>
-        <TextField
-          aria-label={t("To")}
-          placeholder={t("To")}
-          size="compact"
-          inputMode="decimal"
-          value={String(input.to)}
-          onChange={(event) => setInput({ ...input, to: event.target.value })}
-        />
-      </div>
-    );
-  } else if (input?.editor === "list") {
-    editor = (
-      <ValuesEditor
-        source={fieldValuesSource(field)}
-        values={input.values}
-        onChange={(values) => setInput({ editor: "list", values })}
-        numeric={numeric}
-        label={column.label}
-      />
-    );
-  } else if (input?.editor === "date") {
-    editor = (
-      <DateField
-        size="compact"
-        aria-label={t("Date")}
-        day={input.value || null}
-        onDayChange={(value) => setInput({ ...input, value: value ?? "" })}
-      />
-    );
-  } else if (input?.editor === "date-range") {
-    // "Is within" stops at an instant it names; "is between" includes it.
-    editor = (
-      <DateRange
-        input={input}
-        onChange={setInput}
-        timeZone={env.timeZone}
-        inclusiveEnd={operator !== "time-range"}
-      />
-    );
-  } else if (input?.editor === "relative") {
-    editor = (
-      <RelativePeriod
-        period={input.period}
-        onChange={(period) => setInput({ editor: "relative", period })}
-      />
-    );
-  }
-
   return (
     <form
       ref={form}
@@ -338,7 +222,6 @@ function OperatorForm({
       onSubmit={submit}
       noValidate={input?.editor !== "date" && input?.editor !== "date-range"}
     >
-      {intro}
       {operators.length > 1 ? (
         <Select
           aria-label={t("Condition")}
@@ -358,12 +241,29 @@ function OperatorForm({
           options={operators.map((option) => ({ value: option.fn, label: option.label }))}
         />
       ) : null}
-      {editor}
-      {tried && error ? (
-        <p className="question-filter__error" id={errorId} role="alert">
-          {error}
-        </p>
+      {input ? (
+        <FilterInputEditor
+          input={input}
+          onChange={setInput}
+          type={column.baseType}
+          label={column.label}
+          field={field}
+          timeZone={env.timeZone}
+          // "Is within" stops at an instant it names; "is between" includes it.
+          inclusiveEnd={operator !== "time-range"}
+          dash
+          errorId={tried && error ? errorId : undefined}
+        />
       ) : null}
+      {matchesCase && input?.editor === "one" ? (
+        <Checkbox
+          checked={input.caseSensitive !== false}
+          onCheckedChange={(on) => setInput({ ...input, caseSensitive: on })}
+        >
+          {t("Match case")}
+        </Checkbox>
+      ) : null}
+      <Refusal id={errorId}>{tried && error}</Refusal>
       <div className="question-filter__actions">
         <Button type="submit" variant="primary" size="compact">
           {applyLabel}
@@ -564,17 +464,10 @@ function TimeFilter(props: ColumnFilterProps) {
           </Button>
         </form>
       ) : null}
-      {error ? (
-        <p className="question-filter__error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <Refusal>{error}</Refusal>
       <Button size="compact" variant="quiet" onClick={() => setMode("more")}>
         {t("More conditions")}
       </Button>
     </div>
   );
 }
-
-/** A filter value's words as typed, for a chip. */
-export const valueWords = (value: FilterValue): string => String(value);

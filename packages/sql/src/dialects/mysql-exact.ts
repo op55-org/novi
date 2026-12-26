@@ -48,7 +48,7 @@ const WORDS = 9;
 const words = (digits: number): number => Math.ceil(digits / WORD);
 
 /** The digits of a type as the server names it (`decimal(10,2) unsigned`, `int`), where it is an exact number. */
-export function typeDigits(type: string): Digits | null {
+function typeDigits(type: string): Digits | null {
   const name = type.trim().toLowerCase();
   const decimal = /^(?:decimal|numeric|dec|fixed)\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)/.exec(name);
   if (decimal !== null) {
@@ -85,7 +85,7 @@ export function digitsOf(value: Compiled): Digits | null {
  * in words of their own, within the nine words of their arithmetic, and the
  * result within 65 digits and `places` after the point. Null otherwise.
  */
-export function productDigits(digits: readonly Digits[], places: number): Digits | null {
+function productDigits(digits: readonly Digits[], places: number): Digits | null {
   const [first, ...rest] = digits;
   if (first === undefined) return null;
   let product = first;
@@ -112,7 +112,7 @@ const adds = (whole: number, scale: number, places: number): boolean =>
  * part and a word for its carry, and the most places, within nine words
  * and 65 digits. Null otherwise.
  */
-export function sumDigits(digits: readonly Digits[], places: number): Digits | null {
+function sumDigits(digits: readonly Digits[], places: number): Digits | null {
   const [first, ...rest] = digits;
   if (first === undefined) return null;
   let sum = first;

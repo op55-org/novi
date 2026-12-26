@@ -243,7 +243,7 @@ const diagnosticSchema = z.object({
  * results may hold rows, the database's own text that the pipeline left
  * for people who may write SQL) under `data`.
  */
-export function refusalOf(error: NoviError, results: AgentResultKind): ToolRefusal {
+function refusalOf(error: NoviError, results: AgentResultKind): ToolRefusal {
   const retry = error.details?.retryAfterSeconds;
   const own = isInOwnWords(error);
   const problems = z.array(diagnosticSchema).safeParse(error.details?.diagnostics);

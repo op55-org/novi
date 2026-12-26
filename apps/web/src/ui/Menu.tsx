@@ -185,19 +185,16 @@ export interface ContextMenuProps {
   entries: readonly MenuEntry[];
   /** The area that opens the menu on right-click or the context-menu key. */
   children: ReactElement;
-  disabled?: boolean;
 }
 
 /** A menu opened on an area by right-click, a long press, or the context-menu key. */
-export function ContextMenu({ entries, children, disabled }: ContextMenuProps) {
+export function ContextMenu({ entries, children }: ContextMenuProps) {
   const container = useFloatingContainer();
   const [open, setOpen] = useState(false);
   const content = useEscape(() => setOpen(false));
   return (
     <ContextPrimitive.Root open={open} onOpenChange={setOpen}>
-      <ContextPrimitive.Trigger asChild disabled={disabled}>
-        {children}
-      </ContextPrimitive.Trigger>
+      <ContextPrimitive.Trigger asChild>{children}</ContextPrimitive.Trigger>
       <ContextPrimitive.Portal container={container}>
         <ContextPrimitive.Content ref={content} className="ui-floating" collisionPadding={8} loop>
           {renderEntries(entries, ContextPrimitive as unknown as Parts)}

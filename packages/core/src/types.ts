@@ -3,6 +3,10 @@ import { z } from "zod";
 /** Any JSON value. Used for settings and options whose shape another schema owns. */
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
+/** Whether a value is a JSON object: not a list, not null. */
+export const isJsonObject = (value: Json | undefined): value is { [key: string]: Json } =>
+  value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value);
+
 export const jsonSchema: z.ZodType<Json> = z.lazy(() =>
   z.union([
     z.string(),
@@ -13,6 +17,23 @@ export const jsonSchema: z.ZodType<Json> = z.lazy(() =>
     z.record(z.string(), jsonSchema),
   ]),
 );
+
+/**
+ * JSON text with every object's keys in order, so that two values which say
+ * the same give the same text whatever order they were written or read back
+ * in (`jsonb` keeps an order of its own). A property that is undefined is
+ * left out.
+ */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, each]) => each !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, each]) => `${JSON.stringify(key)}:${canonicalJson(each)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
 
 /**
  * What a column holds, as Novi sees it. Drivers map each database type to one
@@ -68,7 +89,6 @@ export function typeFamily(type: BaseType): TypeFamily {
   return FAMILIES[type];
 }
 
-export const isNumeric = (type: BaseType): boolean => FAMILIES[type] === "number";
 export const isTemporal = (type: BaseType): boolean => FAMILIES[type] === "temporal";
 
 /**
@@ -163,7 +183,6 @@ export const timeZoneSchema = z
   );
 
 export const sortDirectionSchema = z.enum(["asc", "desc"]);
-export type SortDirection = z.infer<typeof sortDirectionSchema>;
 
 /**
  * How a field's values are written and colored for people: Herceg's field

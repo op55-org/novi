@@ -3,7 +3,6 @@ import {
   estimateText,
   type GroupKey,
   groupRows,
-  type MeasureText,
   only,
   type RowView,
   rowTotals,
@@ -96,15 +95,14 @@ export function numberWidth(
   write: (value: number | string | null) => string,
   heading: string,
   level?: number,
-  measure: MeasureText = estimateText,
 ): number {
   const shapes = new Set<string>();
   for (const value of values) shapes.add(write(value).replace(/[0-9]/g, "0"));
-  let widest = measure(heading, HEADING_FONT) + SORT_ROOM;
+  let widest = estimateText(heading, HEADING_FONT) + SORT_ROOM;
   for (const shape of shapes) {
-    widest = Math.max(widest, measure(shape, CELL_FONT));
+    widest = Math.max(widest, estimateText(shape, CELL_FONT));
     if (level !== undefined) {
-      widest = Math.max(widest, measure(shape + COUNT_ROOM, CELL_FONT) + TOGGLE_ROOM * level);
+      widest = Math.max(widest, estimateText(shape + COUNT_ROOM, CELL_FONT) + TOGGLE_ROOM * level);
     }
   }
   const fitted = Math.ceil(widest + CELL_ROOM);
@@ -141,9 +139,8 @@ export const QUIET_GROUPS = { groupCheckboxes: false } as const;
 export function gridModelOptions(
   drawing: GridDrawing,
   table: HercegTable,
-  view: RowView<Schema> = rowView(table),
+  data: RowView<Schema> = rowView(table),
 ): GridModelOptions {
-  const data = view;
   const untotalled = new Map(
     (drawing.untotalled ?? []).map(({ column, name }) => [column, name] as const),
   );

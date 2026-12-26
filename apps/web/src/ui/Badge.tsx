@@ -1,44 +1,27 @@
 import "./Badge.css";
 import type { ReactNode } from "react";
 import { locale } from "../i18n/index.ts";
-import { cx } from "./cx.ts";
 
 export interface BadgeProps {
   /** `neutral` for plain facts; the others carry meaning, so pair them with words. */
   tone?: "neutral" | "bay" | "success" | "danger" | "mimosa";
-  className?: string;
   children: ReactNode;
 }
 
 /** A short label beside something, in words alone: "Admin", "Syncing", "Failed". */
-export function Badge({ tone = "neutral", className, children }: BadgeProps) {
+export function Badge({ tone = "neutral", children }: BadgeProps) {
   return (
-    <span className={cx("ui-badge", className)} data-tone={tone}>
+    <span className="ui-badge" data-tone={tone}>
       {children}
     </span>
   );
 }
 
-export interface CountProps {
-  value: number;
-  /** What is counted, for assistive technology: "3 unread". Without it the number is read alone. */
-  label?: string;
-  tone?: "neutral" | "bay" | "mimosa";
-  /** Shows `max+` above it. */
-  max?: number;
-  className?: string;
-}
+/** The largest number a count writes; above it, "999+". */
+const COUNT_MOST = 999;
 
 /** A number beside a label: items in a list, filters applied. */
-export function Count({ value, label, tone = "neutral", max = 999, className }: CountProps) {
-  const text =
-    value > max
-      ? `${new Intl.NumberFormat(locale()).format(max)}+`
-      : new Intl.NumberFormat(locale()).format(value);
-  return (
-    <span className={cx("ui-count", className)} data-tone={tone}>
-      <span aria-hidden={label ? true : undefined}>{text}</span>
-      {label ? <span className="visually-hidden">{label}</span> : null}
-    </span>
-  );
+export function Count({ value }: { value: number }) {
+  const written = new Intl.NumberFormat(locale()).format(Math.min(value, COUNT_MOST));
+  return <span className="ui-count">{value > COUNT_MOST ? `${written}+` : written}</span>;
 }

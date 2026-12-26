@@ -1,8 +1,8 @@
 import { NoviError } from "@novi/core";
-import { family, isAdditive, isDimension, isNumber, type VizColumn } from "../columns.ts";
-import { type IssueList, keptRows, type Need, rowsMeeting } from "../issues.ts";
+import { family, isDimension, type VizColumn } from "../columns.ts";
+import { type IssueList, keptRows, rowsMeeting } from "../issues.ts";
 import { type ResultStats, statsOf } from "../stats.ts";
-import { NEEDS_ADDITIVE } from "../suitability.ts";
+import { isAdditiveMeasure, NEEDS_ADDITIVE } from "../suitability.ts";
 import type { HercegTable } from "../table.ts";
 
 /**
@@ -20,8 +20,7 @@ export const isNameGrouping = (column: VizColumn): boolean =>
  * since a part's size is its share of the sum of all of them (and a part
  * of several rows is their sum).
  */
-export const isPartMeasure = (column: VizColumn): boolean =>
-  column.role === "measure" && isNumber(column) && isAdditive(column);
+export const isPartMeasure = isAdditiveMeasure;
 
 /** The first measure that adds up. */
 export function defaultMeasure(columns: readonly VizColumn[]): string | null {
@@ -63,8 +62,7 @@ export function partRows(
   groupings: readonly string[],
   measure: string,
   issues: IssueList,
-  need: Need = "zero-or-more",
 ): HercegTable {
-  const kept = rowsMeeting(source, [{ column: measure, need }], issues);
+  const kept = rowsMeeting(source, [{ column: measure, need: "zero-or-more" }], issues);
   return keptRows(source, kept, [...groupings, measure]);
 }

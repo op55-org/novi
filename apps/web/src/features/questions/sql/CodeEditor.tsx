@@ -37,6 +37,7 @@ import {
 import { classHighlighter } from "@lezer/highlight";
 import type { NativeSyntax } from "@novi/core";
 import { type RefObject, useEffect, useImperativeHandle, useRef } from "react";
+import { useLatest } from "../../../ui/refs.ts";
 import { styleNonce } from "../../../ui/styleNonce.ts";
 import { catalogCompletion } from "./completion.ts";
 import type { SqlCatalog } from "./source.ts";
@@ -264,8 +265,7 @@ export default function CodeEditor({
   const view = useRef<EditorView | null>(null);
   // What the editor last told the page, so the page's echo of it is not taken back.
   const reported = useRef(text);
-  const latest = useRef({ onText, onSelected, onRun, onLeave });
-  latest.current = { onText, onSelected, onRun, onLeave };
+  const latest = useLatest({ onText, onSelected, onRun, onLeave });
   const languages = useRef(new Compartment());
   const editable = useRef(new Compartment());
   const described = useRef(new Compartment());

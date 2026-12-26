@@ -3,9 +3,11 @@ import { type ChartConfig, geopoint } from "herceg";
 import {
   baseOptions,
   categoryValues,
+  chosenFor,
   legendOption,
   MOVABLE_VIEW,
   requireColumn,
+  seriesInfo,
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
@@ -18,7 +20,6 @@ import {
   outlines,
   viewOf,
 } from "../../charts/world.ts";
-import { colorScale } from "../../colors.ts";
 import {
   columnNamed,
   isDimension,
@@ -28,14 +29,8 @@ import {
   isNumber,
   rowDimensions,
 } from "../../columns.ts";
-import type {
-  ChartDrawing,
-  SeriesInfo,
-  StoredSettings,
-  VisualizationImplementation,
-} from "../../contracts.ts";
+import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
-import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -147,12 +142,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       isNumber,
       (free) => columns.find((column) => isLongitude(column) && free(column))?.name ?? null,
     );
-    const size = reader.column(
-      "size",
-      isMeasure,
-      (free) => columns.find((column) => isMeasure(column) && free(column))?.name ?? null,
-      true,
-    );
+    const size = reader.column("size", isMeasure, undefined, true);
     const color = reader.column(
       "color",
       isNameGrouping,
@@ -215,21 +205,9 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     const name = columnNamed(result.columns, settings.name);
 
     const keys = color ? categoryValues(table, color.name) : [];
-    const overrides = recordByName<string>();
-    const titles = recordByName<string>();
-    for (const key of keys) {
-      const own = settings.seriesSettings[key];
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, context.theme, overrides);
+    const { titles, scale } = chosenFor(keys, settings, context.theme);
     const fields = color ? withSeriesTitles(input.fields, color.name, titles) : input.fields;
-    const pointName = color ? valueNames(fields, color.name) : (key: string) => key;
-    const series: SeriesInfo[] = keys.map((key) => ({
-      key,
-      label: pointName(key),
-      color: scale.map[key] ?? "",
-    }));
+    const series = color ? seriesInfo(keys, valueNames(fields, color.name), scale) : [];
     // A point needs coordinates, and a size where points are sized.
     const issues = new IssueList(input);
     const needs: Needed[] = [

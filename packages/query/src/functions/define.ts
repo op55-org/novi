@@ -41,12 +41,8 @@ export function commonOf(call: CallInfo, indexes: readonly number[]): BaseType {
 /** The first argument's type, or `unknown`. */
 export const firstType = (call: CallInfo): BaseType => call.args[0]?.type ?? "unknown";
 
-/** Whether an argument is a literal (a constant). */
-export const isLiteralArg = (call: CallInfo, index: number): boolean =>
-  call.args[index]?.kind === "literal";
-
 /** Units no shorter than a day: a date stays a date when truncated or moved by them. */
-export const DAY_OR_LONGER = new Set(["day", "week", "month", "quarter", "year"]);
+const DAY_OR_LONGER = new Set(["day", "week", "month", "quarter", "year"]);
 
 /** A date when the input is a date and the unit is a day or longer; a datetime otherwise. */
 export function temporalResult(call: CallInfo): BaseType {

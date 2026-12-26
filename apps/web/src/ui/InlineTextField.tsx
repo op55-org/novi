@@ -10,6 +10,7 @@ import {
 } from "react";
 import { t } from "../i18n/index.ts";
 import { LinkButton } from "./Link.tsx";
+import { useDrawn } from "./refs.ts";
 import { errorMessage } from "./States.tsx";
 import { TextArea, TextField } from "./TextField.tsx";
 
@@ -107,13 +108,7 @@ export function InlineTextField({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ text: string; error: unknown } | null>(null);
   if (!changed && failure !== null) setFailure(null);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  const live = useDrawn();
   const errorId = useId();
 
   const save = (text: string) => {

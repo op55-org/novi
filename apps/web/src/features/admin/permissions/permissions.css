@@ -164,12 +164,6 @@
   justify-content: flex-end;
 }
 
-.perm-condition__pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--space-2);
-}
-
 .perm-condition__error {
   color: var(--danger);
 }
@@ -189,12 +183,6 @@
 .perm-policy.ui-skeleton {
   display: block;
   margin-block: 4px;
-}
-
-.perm-add__failed {
-  padding: var(--space-1) var(--space-2);
-  color: var(--ink-2);
-  font: var(--text-small);
 }
 
 .perm-lifted.ui-notice {

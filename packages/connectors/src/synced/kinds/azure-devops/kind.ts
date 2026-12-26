@@ -9,7 +9,7 @@ import type {
 } from "../../types.ts";
 import { type EntityTypes, parseMetadata, type TableSource, tableSources } from "./model.ts";
 import { ANALYTICS_VERSION, type Credentials, literal, ODataClient, shownName } from "./odata.ts";
-import { type PullScope, pullTable } from "./pulls.ts";
+import { type PullScope, projectFilter, pullTable } from "./pulls.ts";
 
 /**
  * Azure DevOps Boards as a synced source: work items, their history, and
@@ -238,9 +238,7 @@ class AzureDevOpsConnection implements SyncedConnection {
     if (this.#projects !== null) return this.#projects;
     const chosen = this.#settings.chosen;
     const query: Record<string, string> = { $select: "ProjectName" };
-    if (chosen !== null) {
-      query.$filter = chosen.map((name) => `ProjectName eq ${literal(name)}`).join(" or ");
-    }
+    if (chosen !== null) query.$filter = projectFilter(chosen);
     const names: string[] = [];
     let page = await this.#client.get(null, "Projects", query, signal);
     for (;;) {

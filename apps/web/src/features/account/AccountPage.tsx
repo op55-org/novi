@@ -1,16 +1,16 @@
 import { Subscriptions } from "../subscriptions/List.tsx";
 import "./account.css";
-import { isNoviError, type Me, meRoutes, tokenRoutes } from "@novi/core";
+import { type Me, meRoutes, tokenRoutes } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { apiKey, call, useMe } from "../../api/index.ts";
+import { apiKey, call, isForbidden, useMe } from "../../api/index.ts";
 import { useSayEnded, useSayFailed, useSubmit } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { themeOptions } from "../../app/shell/UserMenu.tsx";
 import { type ThemePreference, useThemePreference } from "../../app/theme.ts";
-import { formatDateTime } from "../../i18n/format.ts";
-import { locale, t } from "../../i18n/index.ts";
+import { formatDateTime, joinNames } from "../../i18n/format.ts";
+import { t } from "../../i18n/index.ts";
 import {
   Badge,
   Button,
@@ -19,8 +19,8 @@ import {
   Field,
   PageHeader,
   PasswordField,
+  refusedFields,
   SegmentedControl,
-  serverFieldErrors,
   TextField,
   useToast,
 } from "../../ui/index.ts";
@@ -102,7 +102,7 @@ function signInWays(me: Me): string | null {
     ...me.signIn.providers.map((provider) => provider.name),
   ];
   if (ways.length === 0) return null;
-  return new Intl.ListFormat(locale(), { type: "conjunction" }).format(ways);
+  return joinNames(ways);
 }
 
 function NameForm() {
@@ -120,10 +120,7 @@ function NameForm() {
   const name = held.name;
 
   const empty = name.trim() === "";
-  const server =
-    isNoviError(save.error) && save.error.code === "invalid-request"
-      ? serverFieldErrors(save.error.details, "body")
-      : {};
+  const server = refusedFields(save.error);
 
   return (
     <form
@@ -192,11 +189,8 @@ function PasswordForm() {
   const [revokeTokens, setRevokeTokens] = useState(true);
   const [tried, setTried] = useState(false);
 
-  const wrongCurrent = isNoviError(change.error) && change.error.code === "forbidden";
-  const server =
-    isNoviError(change.error) && change.error.code === "invalid-request"
-      ? serverFieldErrors(change.error.details, "body")
-      : {};
+  const wrongCurrent = isForbidden(change.error);
+  const server = refusedFields(change.error);
   const currentError =
     tried && current === ""
       ? t("Enter your current password.")

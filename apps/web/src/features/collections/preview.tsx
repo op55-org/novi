@@ -38,7 +38,7 @@ export function losesWords(owner: { name: string }): string {
 }
 
 /** Who could see a thing's data where it would go, where not all who could open it there could. */
-export function dataThereWords(kind: Movable, data: DataAudience): string {
+function dataThereWords(kind: Movable, data: DataAudience): string {
   const groups = seeingWords(data);
   return kind === "dashboard"
     ? t("There, only {groups} could see the data of {count} of its cards.", {

@@ -4,10 +4,12 @@ import {
   type DownloadFormat,
   isNoviError,
   type NativeQuery,
+  type NoviError,
   type Parameter,
   type ParameterValue,
   type ParameterValues,
   type ResultSet,
+  type SourceLanguage,
   type Visualization as StoredVisualization,
   storedName,
   type TemplateTag,
@@ -38,6 +40,7 @@ import {
   Select,
   Skeleton,
 } from "../../../ui/index.ts";
+import { useLatest } from "../../../ui/refs.ts";
 import { FilterBar } from "../../dashboards/filterbar/FilterBar.tsx";
 import { fieldValuesSource, type ValuesSource } from "../../filters/index.ts";
 import type { DownloadSort, Downloads } from "../../runs/index.ts";
@@ -48,7 +51,6 @@ import { TableList } from "./Reference.tsx";
 import { type NamedField, useNamedFields, useSqlCatalog } from "./source.ts";
 import {
   firstLanguageOf,
-  inLanguage,
   languageOf,
   languagesOf,
   nameInSql,
@@ -179,8 +181,7 @@ export function SqlWorkspace({
     const before = tagsFor([...settled.current.values()], syntax);
     return followText(query.tags, found.names, new Map(before.map((tag) => [tag.name, tag])));
   }, [found, syntax, query.tags]);
-  const latest = useRef({ query, tags, onQuery });
-  latest.current = { query, tags, onQuery };
+  const latest = useLatest({ query, tags, onQuery });
   const step = useRef({ at: 0, count: 0 });
   /** Gives the draft the text as typed, with the tags it holds. */
   const flush = useCallback(() => {
@@ -217,18 +218,27 @@ export function SqlWorkspace({
     held.current.text = next;
     setText(next);
   }, []);
-  const onTag = (tag: TemplateTag) => {
+  /** Changes the draft's query, giving it the text as typed too. */
+  const change = (changed: Partial<NativeQuery>) => {
     held.current.sent = held.current.text;
-    onQuery({
-      ...query,
-      text: held.current.text,
-      tags: tags.map((each) => (each.name === tag.name ? tag : each)),
-    });
+    onQuery({ ...query, text: held.current.text, ...changed });
   };
+  const onTag = (tag: TemplateTag) =>
+    change({ tags: tags.map((each) => (each.name === tag.name ? tag : each)) });
+  // A language that takes no field filters makes each a value.
+  const write = (next: SourceLanguage, datasourceId = query.datasourceId) =>
+    change({ datasourceId, language: next.id, tags: tagsFor(tags, next.syntax) });
 
   // -- Running --
   const live: NativeQuery = useMemo(() => ({ ...query, text, tags }), [query, text, tags]);
   const key = pageKey(text, tags, values);
+  const asking = (asked: NativeQuery, withValues: ParameterValues): RunRequest => ({
+    kind: "query",
+    answerKey,
+    draftOf,
+    query: asked,
+    parameters: valuesFor(asked, withValues),
+  });
   // The saved question as saved, while the text as typed is still its text: typing it has not
   // reached the draft yet when a click comes straight after it.
   const asSaved =
@@ -239,10 +249,7 @@ export function SqlWorkspace({
   const request: RunRequest | null =
     ran !== null && ran.key === key && ran.request.answerKey === answerKey
       ? ran.request
-      : (asSaved ??
-        (editable
-          ? { kind: "query", answerKey, draftOf, query: live, parameters: valuesFor(live, values) }
-          : null));
+      : (asSaved ?? (editable ? asking(live, values) : null));
   // A draft only reruns text the person already ran, including a selection.
   // An access change while editing cannot submit the text being typed.
   useEffect(() => {
@@ -256,43 +263,22 @@ export function SqlWorkspace({
   const canRun = text.trim() !== "";
   const run = (withValues: ParameterValues = values) => {
     if (!editable) return;
-    const chosen = editor.current?.selection();
+    const chosen = editor.current?.selection() ?? null;
     flush();
-    if (chosen === null || chosen === undefined) {
+    let next: RunRequest;
+    if (chosen === null) {
       if (text.trim() === "") return;
-      const next: RunRequest =
-        asSaved && withValues === values
-          ? asSaved
-          : {
-              kind: "query",
-              answerKey,
-              draftOf,
-              query: live,
-              parameters: valuesFor(live, withValues),
-            };
-      setRan({ key: pageKey(text, tags, withValues), request: next, from: 0 });
-      runner.run(next);
-      return;
+      next = asSaved && withValues === values ? asSaved : asking(live, withValues);
+    } else {
+      if (!syntax) return;
+      const names = new Set(tagsInText(chosen.text, syntax).names);
+      const part = tags.filter((tag) => names.has(tag.name));
+      next = asking({ ...live, text: chosen.text, tags: part }, withValues);
     }
-    if (!syntax) return;
-    const names = new Set(tagsInText(chosen.text, syntax).names);
-    const part: NativeQuery = {
-      ...live,
-      text: chosen.text,
-      tags: tags.filter((tag) => names.has(tag.name)),
-    };
-    const next: RunRequest = {
-      kind: "query",
-      answerKey,
-      draftOf,
-      query: part,
-      parameters: valuesFor(part, withValues),
-    };
-    setRan({ key: pageKey(text, tags, withValues), request: next, from: chosen.from });
+    setRan({ key: pageKey(text, tags, withValues), request: next, from: chosen?.from ?? 0 });
     runner.run(next);
   };
-  const runLatest = useRef(run);
-  runLatest.current = run;
+  const runLatest = useLatest(run);
   const onRun = useCallback(() => runLatest.current(), []);
 
   // A tag's value applied runs the query with it; the saved question as saved runs by itself.
@@ -308,16 +294,11 @@ export function SqlWorkspace({
   const failure = snapshot.run?.status === "failed" ? snapshot.run.error : undefined;
   const place = useMemo(() => {
     if (!isNoviError(failure)) return null;
-    const details = failure.details ?? {};
-    const position = typeof details.position === "number" ? details.position : undefined;
-    const diagnostics = Array.isArray(details.diagnostics) ? details.diagnostics : [];
-    const path = diagnostics
-      .map((each) =>
-        typeof each === "object" && each !== null && "path" in each ? String(each.path) : "",
-      )
+    const position = failure.details?.position;
+    const path = pathsOf(failure)
       .map(textPlace)
       .find((at) => at !== undefined);
-    const at = position ?? path;
+    const at = typeof position === "number" ? position : path;
     if (at === undefined) return null;
     // A place in what ran: in the editor, from where that text starts.
     return { at: at + (ran?.from ?? 0) };
@@ -361,15 +342,9 @@ export function SqlWorkspace({
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!isNoviError(failure)) return;
-    const details = failure.details ?? {};
-    const diagnostics = Array.isArray(details.diagnostics) ? details.diagnostics : [];
     const named = [
-      typeof details.tag === "string" ? details.tag : undefined,
-      ...diagnostics.map((each) => {
-        const path =
-          typeof each === "object" && each !== null && "path" in each ? String(each.path) : "";
-        return /^tags\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(path)?.[1];
-      }),
+      typeof failure.details?.tag === "string" ? failure.details.tag : undefined,
+      ...pathsOf(failure).map((path) => /^tags\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(path)?.[1]),
     ];
     const tag = named.find((name) => tags.some((candidate) => candidate.name === name));
     if (tag === undefined || !root.current) return;
@@ -408,7 +383,7 @@ export function SqlWorkspace({
         onLeave={flush}
         syntax={syntax}
         catalog={catalog}
-        label={language?.displayName ?? t("SQL")}
+        label={language.displayName}
         describedBy={describedBy}
         placeholder={t("Write a query, then {keys} to run it", {
           keys: isMac() ? "⌘ Enter" : "Ctrl Enter",
@@ -509,6 +484,20 @@ export function SqlWorkspace({
         notice={errorView}
       />
     );
+  const languageChoice = (
+    <Select
+      size="compact"
+      className="sql-workspace__choice"
+      value={language?.id ?? null}
+      placeholder={t("Choose a language")}
+      aria-label={t("Language")}
+      onValueChange={(id) => {
+        const next = languages.find((each) => each.id === id);
+        if (next && next.id !== language?.id) write(next);
+      }}
+      options={languages.map((each) => ({ value: each.id, label: each.displayName }))}
+    />
+  );
   // A question in a language its source does not take (one its engine no longer lists, or a
   // source whose engine was changed under it): it runs nothing, its text is shown as it is, and
   // someone who may write queries on the source chooses one of its languages, an edit like any
@@ -531,29 +520,7 @@ export function SqlWorkspace({
                 },
               )}
         </p>
-        {mayChoose ? (
-          <div className="sql-workspace__bar">
-            <Select
-              size="compact"
-              className="sql-workspace__choice"
-              value={null}
-              placeholder={t("Choose a language")}
-              aria-label={t("Language")}
-              onValueChange={(id) => {
-                const next = languages.find((each) => each.id === id);
-                if (!next) return;
-                held.current.sent = held.current.text;
-                onQuery(
-                  inLanguage(
-                    { ...query, text: held.current.text, tags: tagsFor(tags, next.syntax) },
-                    next,
-                  ),
-                );
-              }}
-              options={languages.map((each) => ({ value: each.id, label: each.displayName }))}
-            />
-          </div>
-        ) : null}
+        {mayChoose ? <div className="sql-workspace__bar">{languageChoice}</div> : null}
         <pre className="sql-editor__text">{text}</pre>
       </div>
     );
@@ -587,50 +554,14 @@ export function SqlWorkspace({
               if (!next || next.id === source.id) return;
               // In the language of the same id there, or the new source's first.
               const written = languageOf(next, query) ?? firstLanguageOf(next);
-              if (!written) return;
-              held.current.sent = held.current.text;
-              onQuery(
-                inLanguage(
-                  {
-                    ...query,
-                    datasourceId: id,
-                    text: held.current.text,
-                    tags: tagsFor(tags, written.syntax),
-                  },
-                  written,
-                ),
-              );
+              if (written) write(written, id);
             }}
             options={writable.map((each) => ({ value: each.id, label: each.name }))}
           />
         ) : (
           <span className="sql-workspace__source">{source.name}</span>
         )}
-        {languages.length > 1 && language ? (
-          <Select
-            size="compact"
-            className="sql-workspace__choice"
-            value={language.id}
-            aria-label={t("Language")}
-            onValueChange={(id) => {
-              const next = languages.find((each) => each.id === id);
-              if (!next || next.id === language.id) return;
-              held.current.sent = held.current.text;
-              // A language that takes no field filters makes each a value.
-              onQuery(
-                inLanguage(
-                  {
-                    ...query,
-                    text: held.current.text,
-                    tags: tagsFor(tags, next.syntax),
-                  },
-                  next,
-                ),
-              );
-            }}
-            options={languages.map((each) => ({ value: each.id, label: each.displayName }))}
-          />
-        ) : null}
+        {languages.length > 1 && language ? languageChoice : null}
         <span className="sql-workspace__grow" />
         <Button
           size="compact"
@@ -686,6 +617,14 @@ export function SqlWorkspace({
       {filterBar}
       {answer}
     </div>
+  );
+}
+
+/** The places in the query a refusal names. */
+function pathsOf(error: NoviError): string[] {
+  const diagnostics = error.details?.diagnostics;
+  return (Array.isArray(diagnostics) ? diagnostics : []).flatMap((each: unknown) =>
+    typeof each === "object" && each !== null && "path" in each ? [String(each.path)] : [],
   );
 }
 

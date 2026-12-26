@@ -53,7 +53,7 @@ const NOT_FOUND = "There is no such data source.";
 const TEST_TIMEOUT_MS = 30_000;
 
 /** An engine as the admin screens see it. */
-export function describeEngine(engine: EngineDefinition): Engine {
+function describeEngine(engine: EngineDefinition): Engine {
   const { driver, synced } = engine;
   return {
     id: driver.id,
@@ -497,6 +497,8 @@ export async function updateDatasource(
   },
 ): Promise<DatasourceDetail> {
   const { settingsVersion: basedOn, revision: readAt, ...fields } = changes;
+  // What is written as it was sent; a value left out leaves its column as it is.
+  const { settings: _settings, schemas: _schemas, ...columns } = fields;
   const changesProperties = PROPERTIES.some((key) => fields[key] !== undefined);
   let lifetimeChanged = false;
   const update = async (tx: Executor) => {
@@ -571,18 +573,7 @@ export async function updateDatasource(
       await tx
         .update(dataSources)
         .set({
-          ...(fields.name !== undefined ? { name: fields.name } : {}),
-          ...(fields.description !== undefined ? { description: fields.description } : {}),
-          ...(fields.timeZone !== undefined ? { timeZone: fields.timeZone } : {}),
-          ...(fields.syncIntervalMinutes !== undefined
-            ? { syncIntervalMinutes: fields.syncIntervalMinutes }
-            : {}),
-          ...(fields.copyLimitGb !== undefined ? { copyLimitGb: fields.copyLimitGb } : {}),
-          ...(fields.profiling !== undefined ? { profiling: fields.profiling } : {}),
-          ...(fields.statementLimit !== undefined ? { statementLimit: fields.statementLimit } : {}),
-          ...(fields.cacheTtlSeconds !== undefined
-            ? { cacheTtlSeconds: fields.cacheTtlSeconds }
-            : {}),
+          ...columns,
           ...(schemasChanged ? { schemas: fields.schemas ?? null } : {}),
           // A round reads one database through one choice of schemas: a change to either ends
           // the round under way, whose pass then records nothing more (`sync.ts`), and the
@@ -774,18 +765,14 @@ export async function testSettings(
 }
 
 /** Tries a saved source's connection, on its pool. */
-export async function testSaved(
-  services: Services,
-  id: string,
-  options: TestOptions = {},
-): Promise<{ version: string }> {
+export async function testSaved(services: Services, id: string): Promise<{ version: string }> {
   await loadSource(services, id);
   const lease = services.connections.lease(id);
   try {
     return await runTest(
       services,
       lease.then((pool) => pool.connection.test()),
-      options.timeoutMs ?? TEST_TIMEOUT_MS,
+      TEST_TIMEOUT_MS,
     );
   } finally {
     lease.then(

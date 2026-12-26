@@ -16,7 +16,7 @@ import { readInstanceSettings } from "../services/settings.ts";
  */
 
 /** Rows removed by one statement. */
-export const RETENTION_BATCH = 1000;
+const RETENTION_BATCH = 1000;
 /** Statements one sweep runs for one table at most; the next sweep takes what is left. */
 const RETENTION_BATCHES = 200;
 

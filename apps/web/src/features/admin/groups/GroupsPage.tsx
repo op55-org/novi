@@ -4,7 +4,7 @@ import type { GroupDetail } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { keptRead } from "../../../api/index.ts";
+import { isForbidden, keptRead } from "../../../api/index.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Badge,
@@ -22,7 +22,7 @@ import {
   useShownPart,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { groupsQuery, isForbidden } from "../people/data.ts";
+import { groupsQuery } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { GroupNameDialog, RemoveGroupDialog } from "./dialogs.tsx";
 

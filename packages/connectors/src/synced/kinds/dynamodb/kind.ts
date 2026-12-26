@@ -57,9 +57,9 @@ export interface DynamoDbOptions {
 }
 
 /** The read units a second a sync spends at most on an on-demand table, unless the form sets them. */
-export const DEFAULT_CEILING = 100;
+const DEFAULT_CEILING = 100;
 /** The share of a provisioned table's read capacity a sync spends at most, unless the form sets it. */
-export const PROVISIONED_SHARE = 0.2;
+const PROVISIONED_SHARE = 0.2;
 /** The most read units a second a form may set. */
 const MAX_CEILING = 40_000;
 /** The most tables a source reads. */

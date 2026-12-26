@@ -172,3 +172,16 @@ export class ResourcePool<T> {
     });
   }
 }
+
+/**
+ * The requests a source's statements may have at once over HTTP, one for
+ * each of its agent's `size` connections. A run takes one with its first
+ * room (`RunControl.leased`) before it sends anything, so it never waits
+ * inside the agent for a connection while it holds memory.
+ */
+export function requestPool(size: number): ResourcePool<symbol> {
+  return new ResourcePool(size, {
+    create: async () => Symbol("request"),
+    destroy: () => undefined,
+  });
+}

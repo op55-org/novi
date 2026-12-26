@@ -75,3 +75,36 @@ export function passes(low: number, high: number, [from, to]: readonly [number, 
   const slack = (to - from) * 1e-9;
   return low < from - slack || high > to + slack;
 }
+
+/** Where each row is drawn along an axis: its lowest and highest point, NaN for none. */
+export interface Extents {
+  low: ArrayLike<number>;
+  high: ArrayLike<number>;
+}
+
+/** The lowest and highest point drawn, or none. */
+export function extentOf({ low, high }: Extents): readonly [number, number] | undefined {
+  let lowest = Number.POSITIVE_INFINITY;
+  let highest = Number.NEGATIVE_INFINITY;
+  for (let row = 0; row < low.length; row++) {
+    const from = low[row] ?? Number.NaN;
+    const to = high[row] ?? Number.NaN;
+    if (Number.isNaN(from) || Number.isNaN(to)) continue;
+    lowest = Math.min(lowest, from);
+    highest = Math.max(highest, to);
+  }
+  return Number.isFinite(lowest) ? [lowest, highest] : undefined;
+}
+
+/** The rows drawn past an axis' ends; rows a chart `filled` in are not the result's. */
+export function rowsCut(
+  { low, high }: Extents,
+  ends: readonly [number, number],
+  filled?: Uint8Array,
+): number {
+  let count = 0;
+  for (let row = 0; row < low.length; row++) {
+    if (!filled?.[row] && passes(low[row] ?? Number.NaN, high[row] ?? Number.NaN, ends)) count++;
+  }
+  return count;
+}

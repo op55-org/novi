@@ -72,12 +72,6 @@
   border-bottom: 0;
 }
 
-@media (max-width: 639px) {
-  .app-hide-phone {
-    display: none;
-  }
-}
-
 /* Says a page's subject is in the trash, with the way out, above what it holds. */
 .app-notice {
   margin-bottom: var(--space-5);

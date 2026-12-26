@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { listingCancelled } from "../../errors.ts";
 import { timeOfKeys } from "../../main-time.ts";
 import type { IntrospectedTable } from "../../types.ts";
 import { mysqlColumnType, mysqlDatabaseType } from "./types.ts";
@@ -123,9 +123,7 @@ export async function* readCatalog(
     throw new Error(`A page of tables must hold a whole number of them, not ${pageSize}.`);
   }
   const cancelled = () => {
-    if (signal?.aborted) {
-      throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-    }
+    if (signal?.aborted) throw listingCancelled();
   };
   let wanted: string[];
   if (schemas === undefined || schemas.length === 0) {

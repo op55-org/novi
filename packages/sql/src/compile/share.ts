@@ -2,7 +2,6 @@ import type {
   FunctionDef,
   ResolvedCall,
   ResolvedColumn,
-  ResolvedCustom,
   ResolvedExpr,
   ResolvedNamed,
   ResolvedStage,
@@ -123,6 +122,49 @@ export function shareFinder(threshold = SHARED_SIZE): {
   return { observe, shared };
 }
 
+/** What an expression is rewritten to; itself where nothing in it changes. */
+type Rewrite = (expr: ResolvedExpr) => ResolvedExpr;
+
+/**
+ * Rewrites expressions, each once however many places hold it: a call as
+ * `call` says, which rewrites its arguments, and a custom column by its
+ * definition.
+ */
+function rewriter(call: (expr: ResolvedCall, rewrite: Rewrite) => ResolvedExpr): Rewrite {
+  const done = new Map<ResolvedExpr, ResolvedExpr>();
+  const rewrite: Rewrite = (expr) => {
+    const known = done.get(expr);
+    if (known !== undefined) return known;
+    let next: ResolvedExpr = expr;
+    if (expr.kind === "call") next = call(expr, rewrite);
+    else if (expr.kind === "custom") {
+      const definition = rewrite(expr.definition);
+      if (definition !== expr.definition) next = { ...expr, definition };
+    }
+    done.set(expr, next);
+    return next;
+  };
+  return rewrite;
+}
+
+/** `call` with `args`; itself where they are the ones it has. */
+const withArgs = (call: ResolvedCall, args: ResolvedExpr[]): ResolvedCall =>
+  args.some((arg, index) => arg !== call.args[index]) ? { ...call, args } : call;
+
+/** `stage` with each of its expressions rewritten, its custom columns first. */
+function rewriteStage(stage: ResolvedStage, rewrite: Rewrite): ResolvedStage {
+  const named = (entry: ResolvedNamed): ResolvedNamed => ({ ...entry, expr: rewrite(entry.expr) });
+  return {
+    ...stage,
+    custom: stage.custom.map(named),
+    filters: stage.filters.map(rewrite),
+    breakouts: stage.breakouts.map(named),
+    aggregations: stage.aggregations.map(named),
+    outputs: stage.outputs.map((output) => ({ ...output, expr: rewrite(output.expr) })),
+    orderBy: stage.orderBy.map((order) => ({ ...order, expr: rewrite(order.expr) })),
+  };
+}
+
 /** Functions of several operands computed as each operand taken in turn: `a + b + c` is `(a + b) + c`. */
 const PAIRWISE = new Set(["+", "*"]);
 
@@ -134,47 +176,27 @@ const PAIRWISE = new Set(["+", "*"]);
  */
 export function pairwise(stage: ResolvedStage): ResolvedStage {
   let changed = false;
-  const done = new Map<ResolvedExpr, ResolvedExpr>();
-  const rewrite = (expr: ResolvedExpr): ResolvedExpr => {
-    const known = done.get(expr);
-    if (known !== undefined) return known;
-    let next: ResolvedExpr = expr;
-    if (expr.kind === "call") {
+  const rewritten = rewriteStage(
+    stage,
+    rewriter((expr, rewrite) => {
       const args = expr.args.map(rewrite);
-      if (args.some((arg, index) => arg !== expr.args[index])) next = { ...expr, args };
-      if (PAIRWISE.has(expr.fn.name) && args.length > 2) {
-        let left = args[0] as ResolvedExpr;
-        for (const right of args.slice(1, -1)) {
-          const pair = [left, right];
-          const rule = expr.fn.returns;
-          left = {
-            ...expr,
-            args: pair,
-            type:
-              typeof rule === "function" ? rule({ args: pair, options: expr.options }) : expr.type,
-            aggregate: pair.some((arg) => arg.kind === "call" && arg.aggregate),
-          };
-        }
-        next = { ...expr, args: [left, args[args.length - 1] as ResolvedExpr] };
+      if (!PAIRWISE.has(expr.fn.name) || args.length <= 2) return withArgs(expr, args);
+      changed = true;
+      let left = args[0] as ResolvedExpr;
+      for (const right of args.slice(1, -1)) {
+        const pair = [left, right];
+        const rule = expr.fn.returns;
+        left = {
+          ...expr,
+          args: pair,
+          type:
+            typeof rule === "function" ? rule({ args: pair, options: expr.options }) : expr.type,
+          aggregate: pair.some((arg) => arg.kind === "call" && arg.aggregate),
+        };
       }
-    } else if (expr.kind === "custom") {
-      const definition = rewrite(expr.definition);
-      if (definition !== expr.definition) next = { ...expr, definition };
-    }
-    if (next !== expr) changed = true;
-    done.set(expr, next);
-    return next;
-  };
-  const named = (entry: ResolvedNamed): ResolvedNamed => ({ ...entry, expr: rewrite(entry.expr) });
-  const rewritten: ResolvedStage = {
-    ...stage,
-    custom: stage.custom.map(named),
-    filters: stage.filters.map(rewrite),
-    breakouts: stage.breakouts.map(named),
-    aggregations: stage.aggregations.map(named),
-    outputs: stage.outputs.map((output) => ({ ...output, expr: rewrite(output.expr) })),
-    orderBy: stage.orderBy.map((order) => ({ ...order, expr: rewrite(order.expr) })),
-  };
+      return { ...expr, args: [left, args[args.length - 1] as ResolvedExpr] };
+    }),
+  );
   return changed ? rewritten : stage;
 }
 
@@ -188,53 +210,22 @@ export function withShared(
   stage: ResolvedStage,
   shared: ReadonlySet<ResolvedExpr>,
 ): { stage: ResolvedStage; added: number } {
-  const custom: ResolvedNamed[] = [...stage.custom];
-  const done = new Map<ResolvedExpr, ResolvedExpr>();
-  const rewrite = (expr: ResolvedExpr): ResolvedExpr => {
-    const known = done.get(expr);
-    if (known !== undefined) return known;
-    let next: ResolvedExpr = expr;
-    if (expr.kind === "call") {
-      const args = expr.args.map(rewrite);
-      if (args.some((arg, index) => arg !== expr.args[index])) next = { ...expr, args };
-      if (expr.fn === AS_INSTANT && !shared.has(expr)) next = args[0] as ResolvedExpr;
-      else if (shared.has(expr)) {
-        const index = custom.length;
-        const name = `shared_${index}`;
-        custom.push({ name, expr: next, path: expr.path });
-        const reference: ResolvedCustom = {
-          kind: "custom",
-          name,
-          index,
-          definition: next,
-          type: expr.type,
-          path: expr.path,
-        };
-        next = reference;
-      }
-    } else if (expr.kind === "custom") {
-      const definition = rewrite(expr.definition);
-      if (definition !== expr.definition) next = { ...expr, definition };
-    }
-    done.set(expr, next);
-    return next;
+  const added: ResolvedNamed[] = [];
+  const rewritten = rewriteStage(
+    stage,
+    rewriter((expr, rewrite) => {
+      const next = withArgs(expr, expr.args.map(rewrite));
+      if (!shared.has(expr)) return expr.fn === AS_INSTANT ? (next.args[0] as ResolvedExpr) : next;
+      const index = stage.custom.length + added.length;
+      const name = `shared_${index}`;
+      added.push({ name, expr: next, path: expr.path });
+      return { kind: "custom", name, index, definition: next, type: expr.type, path: expr.path };
+    }),
+  );
+  return {
+    stage: { ...rewritten, custom: [...rewritten.custom, ...added] },
+    added: added.length,
   };
-  const count = stage.custom.length;
-  for (let index = 0; index < count; index++) {
-    const named = custom[index] as ResolvedNamed;
-    custom[index] = { ...named, expr: rewrite(named.expr) };
-  }
-  const named = (entry: ResolvedNamed): ResolvedNamed => ({ ...entry, expr: rewrite(entry.expr) });
-  const rewritten: ResolvedStage = {
-    ...stage,
-    filters: stage.filters.map(rewrite),
-    breakouts: stage.breakouts.map(named),
-    aggregations: stage.aggregations.map(named),
-    outputs: stage.outputs.map((output) => ({ ...output, expr: rewrite(output.expr) })),
-    orderBy: stage.orderBy.map((order) => ({ ...order, expr: rewrite(order.expr) })),
-    custom,
-  };
-  return { stage: rewritten, added: custom.length - count };
 }
 
 /**
@@ -318,33 +309,17 @@ export function instantReads(stage: ResolvedStage): ResolvedStage {
     }
     return call;
   };
-  const done = new Map<ResolvedExpr, ResolvedExpr>();
-  const rewrite = (expr: ResolvedExpr): ResolvedExpr => {
-    const known = done.get(expr);
-    if (known !== undefined) return known;
-    let next: ResolvedExpr = expr;
-    if (expr.kind === "call") {
+  const rewritten = rewriteStage(
+    stage,
+    rewriter((expr, rewrite) => {
       const reads = READS_INSTANTS.has(expr.fn.name);
-      const args = expr.args.map((arg) =>
-        reads && arg.kind === "column" && arg.type === "datetime" ? instantOf(arg) : rewrite(arg),
+      return withArgs(
+        expr,
+        expr.args.map((arg) =>
+          reads && arg.kind === "column" && arg.type === "datetime" ? instantOf(arg) : rewrite(arg),
+        ),
       );
-      if (args.some((arg, index) => arg !== expr.args[index])) next = { ...expr, args };
-    } else if (expr.kind === "custom") {
-      const definition = rewrite(expr.definition);
-      if (definition !== expr.definition) next = { ...expr, definition };
-    }
-    done.set(expr, next);
-    return next;
-  };
-  const named = (entry: ResolvedNamed): ResolvedNamed => ({ ...entry, expr: rewrite(entry.expr) });
-  const rewritten: ResolvedStage = {
-    ...stage,
-    custom: stage.custom.map(named),
-    filters: stage.filters.map(rewrite),
-    breakouts: stage.breakouts.map(named),
-    aggregations: stage.aggregations.map(named),
-    outputs: stage.outputs.map((output) => ({ ...output, expr: rewrite(output.expr) })),
-    orderBy: stage.orderBy.map((order) => ({ ...order, expr: rewrite(order.expr) })),
-  };
+    }),
+  );
   return instants.size === 0 ? stage : rewritten;
 }

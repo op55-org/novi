@@ -18,7 +18,7 @@ import { t } from "../../../i18n/index.ts";
  */
 
 /** The settings a tag starts with: a value of text. */
-export function newTag(name: string): TemplateTag {
+function newTag(name: string): TemplateTag {
   return { name, kind: "value", type: "text" };
 }
 
@@ -54,7 +54,7 @@ export function tagsFor(tags: TemplateTag[], syntax: NativeSyntax): TemplateTag[
  * a field filter loses its field, its condition, and its default, which
  * were made for it, and keeps its name, label, and whether it is required.
  */
-export function asValueTag(tag: TemplateTag): TemplateTag {
+function asValueTag(tag: TemplateTag): TemplateTag {
   if (tag.kind !== "field-filter") return tag;
   const {
     field: _field,

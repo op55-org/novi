@@ -11,7 +11,7 @@ import { DEFAULT_RUN_LIMITS } from "./pipeline/limits.ts";
  * in the application database instead (see `settings`).
  */
 
-export const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
+const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
 export interface Config {
@@ -169,7 +169,7 @@ function list(value: string | undefined): string[] {
 }
 
 /** Whether text is an IP address or a network in CIDR notation. */
-export function isAddressOrNetwork(text: string): boolean {
+function isAddressOrNetwork(text: string): boolean {
   const [address, prefix, ...rest] = text.split("/");
   if (address === undefined || rest.length > 0) return false;
   const family = isIP(address);

@@ -84,7 +84,7 @@ export function tableQuery(queryClient: QueryClient, address: TableAddress) {
 }
 
 /** Puts a table another route brought into its entry. */
-export function holdTable(queryClient: QueryClient, table: TableMetadata): void {
+function holdTable(queryClient: QueryClient, table: TableMetadata): void {
   const key = tableKey(addressOf(table));
   void queryClient.cancelQueries({ queryKey: key, exact: true });
   queryClient.setQueryData<TableMetadata | null>(key, table);

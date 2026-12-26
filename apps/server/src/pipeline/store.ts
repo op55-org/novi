@@ -63,7 +63,7 @@ import { type ClaimedWrite, ClaimLost } from "./claims.ts";
 /** Bytes of one stored chunk at most. */
 export const CHUNK_BYTES = 1024 * 1024;
 /** How long a handed-over result is kept for the runs waiting on it. */
-export const HANDOVER_MS = 60_000;
+const HANDOVER_MS = 60_000;
 /** A server tidies the stored results at most this often, in milliseconds. */
 export const TIDY_EVERY_MS = 10_000;
 /** The encoding's version, its first byte. */
@@ -130,7 +130,7 @@ export async function decodeResult(bytes: Buffer): Promise<CachedResult | null> 
  * result budget does not count; this bounds it to what one result at the
  * limit costs.
  */
-export class CodecGate {
+class CodecGate {
   readonly #budget: number;
   #used = 0;
   #queue: { bytes: number; go: () => void }[] = [];

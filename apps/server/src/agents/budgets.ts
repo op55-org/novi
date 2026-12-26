@@ -1,5 +1,6 @@
 import { type AgentBudget, type AgentSettings, NoviError } from "@novi/core";
 import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Executor } from "../db/database.ts";
 import { agentUsage } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
@@ -72,23 +73,25 @@ export interface CountedCall {
   charge(usage: Usage): Promise<void>;
 }
 
+/** A counter as it is read. */
+const COUNTED = {
+  key: agentUsage.key,
+  windowStart: agentUsage.windowStart,
+  calls: agentUsage.calls,
+  statements: agentUsage.statements,
+  rows: agentUsage.rows,
+  bytes: agentUsage.bytes,
+  bytesRead: agentUsage.bytesRead,
+  leftMs: sql<number>`(extract(epoch from (${agentUsage.windowStart} + ${WINDOW} - now())) * 1000)::float8`,
+};
+
 /** The counters of these keys as they are, each with whether its window has ended. */
 async function readCounters(
   services: Pick<Services, "db">,
   keys: readonly string[],
 ): Promise<Map<string, Counted & { ended: boolean }>> {
   const rows = await services.db
-    .select({
-      key: agentUsage.key,
-      windowStart: agentUsage.windowStart,
-      calls: agentUsage.calls,
-      statements: agentUsage.statements,
-      rows: agentUsage.rows,
-      bytes: agentUsage.bytes,
-      bytesRead: agentUsage.bytesRead,
-      leftMs: sql<number>`(extract(epoch from (${agentUsage.windowStart} + ${WINDOW} - now())) * 1000)::float8`,
-      ended: sql<boolean>`${agentUsage.windowStart} <= now() - ${WINDOW}`,
-    })
+    .select({ ...COUNTED, ended: sql<boolean>`${agentUsage.windowStart} <= now() - ${WINDOW}` })
     .from(agentUsage)
     .where(inArray(agentUsage.key, [...keys]));
   return new Map(
@@ -96,80 +99,50 @@ async function readCounters(
   );
 }
 
-async function countCall(services: Pick<Services, "db">, key: string): Promise<Counted> {
+/**
+ * Counts calls and statements against a key, in one statement: in the
+ * key's day as it is now, one begun if it ended. With `most`, only while
+ * at most that many statements are taken in the day after. The counter as
+ * it is after, or null when too few statements were left.
+ */
+async function count(
+  executor: Executor,
+  key: string,
+  taken: { calls: number; statements: number },
+  most?: number,
+): Promise<Counted | null> {
   // To the millisecond, as a charge finds the window again by it.
   const now = sql`date_trunc('milliseconds', now())`;
   const fresh = sql`${agentUsage.windowStart} <= now() - ${WINDOW}`;
-  const [row] = await services.db
-    .insert(agentUsage)
-    .values({ key, windowStart: now, calls: 1 })
-    .onConflictDoUpdate({
-      target: agentUsage.key,
-      set: {
-        windowStart: sql`case when ${fresh} then ${now} else ${agentUsage.windowStart} end`,
-        calls: sql`case when ${fresh} then 1 else ${agentUsage.calls} + 1 end`,
-        statements: sql`case when ${fresh} then 0 else ${agentUsage.statements} end`,
-        rows: sql`case when ${fresh} then 0 else ${agentUsage.rows} end`,
-        bytes: sql`case when ${fresh} then 0 else ${agentUsage.bytes} end`,
-        bytesRead: sql`case when ${fresh} then 0 else ${agentUsage.bytesRead} end`,
-      },
-    })
-    .returning({
-      key: agentUsage.key,
-      windowStart: agentUsage.windowStart,
-      calls: agentUsage.calls,
-      statements: agentUsage.statements,
-      rows: agentUsage.rows,
-      bytes: agentUsage.bytes,
-      bytesRead: agentUsage.bytesRead,
-      leftMs: sql<number>`(extract(epoch from (${agentUsage.windowStart} + ${WINDOW} - now())) * 1000)::float8`,
-    });
-  if (!row) throw new Error("Counting a call returned nothing.");
-  return { ...row, leftMs: Number(row.leftMs) };
-}
-
-/**
- * Takes `count` statements from a key's budget in one conditional
- * statement: counted in the key's day as it is now (one begun if it ended,
- * as a call begins one), and only while at most `budget` are taken in it
- * after. The counter as it is after, or null when too few were left.
- */
-async function takeStatementsOf(
-  executor: Executor,
-  key: string,
-  budget: number,
-  count: number,
-): Promise<Counted | null> {
-  if (count > budget) return null;
-  const now = sql`date_trunc('milliseconds', now())`;
-  const fresh = sql`${agentUsage.windowStart} <= now() - ${WINDOW}`;
+  const added = (column: AnyPgColumn, amount: number) =>
+    sql`case when ${fresh} then ${amount} else ${column} + ${amount} end`;
   const [row] = await executor
     .insert(agentUsage)
-    .values({ key, windowStart: now, calls: 0, statements: count })
+    .values({ key, windowStart: now, ...taken })
     .onConflictDoUpdate({
       target: agentUsage.key,
       set: {
         windowStart: sql`case when ${fresh} then ${now} else ${agentUsage.windowStart} end`,
-        calls: sql`case when ${fresh} then 0 else ${agentUsage.calls} end`,
-        statements: sql`case when ${fresh} then ${count} else ${agentUsage.statements} + ${count} end`,
-        rows: sql`case when ${fresh} then 0 else ${agentUsage.rows} end`,
-        bytes: sql`case when ${fresh} then 0 else ${agentUsage.bytes} end`,
-        bytesRead: sql`case when ${fresh} then 0 else ${agentUsage.bytesRead} end`,
+        calls: added(agentUsage.calls, taken.calls),
+        statements: added(agentUsage.statements, taken.statements),
+        rows: added(agentUsage.rows, 0),
+        bytes: added(agentUsage.bytes, 0),
+        bytesRead: added(agentUsage.bytesRead, 0),
       },
       // Decided on the row as it is once locked, so statements at once cannot pass it.
-      setWhere: sql`${fresh} or ${agentUsage.statements} + ${count} <= ${budget}`,
+      ...(most === undefined
+        ? {}
+        : { setWhere: sql`${fresh} or ${agentUsage.statements} + ${taken.statements} <= ${most}` }),
     })
-    .returning({
-      key: agentUsage.key,
-      windowStart: agentUsage.windowStart,
-      calls: agentUsage.calls,
-      statements: agentUsage.statements,
-      rows: agentUsage.rows,
-      bytes: agentUsage.bytes,
-      bytesRead: agentUsage.bytesRead,
-      leftMs: sql<number>`(extract(epoch from (${agentUsage.windowStart} + ${WINDOW} - now())) * 1000)::float8`,
-    });
+    .returning(COUNTED);
   return row ? { ...row, leftMs: Number(row.leftMs) } : null;
+}
+
+/** A budget a call counts against: its counter's key, and whose it is as a refusal says it. */
+interface Purse {
+  key: string;
+  budget: AgentBudget;
+  whose: string;
 }
 
 /**
@@ -240,60 +213,61 @@ export async function takeCall(
   who: { tokenId: string; userId: string },
   readsData: boolean,
 ): Promise<CountedCall> {
-  const keys = { token: `token:${who.tokenId}`, person: `person:${who.userId}` };
-  const before = await readCounters(services, [keys.token, keys.person]);
-  for (const [key, budget, whose] of [
-    [keys.token, settings.tokenBudget, "This token's"],
-    [keys.person, settings.personBudget, "Your"],
-  ] as const) {
+  const purses: Purse[] = [
+    { key: `token:${who.tokenId}`, budget: settings.tokenBudget, whose: "This token's" },
+    { key: `person:${who.userId}`, budget: settings.personBudget, whose: "Your" },
+  ];
+  const before = await readCounters(
+    services,
+    purses.map(({ key }) => key),
+  );
+  for (const { key, budget, whose } of purses) {
     const counted = before.get(key);
     if (!counted || counted.ended) continue;
     const part = spent(counted, budget, readsData, true);
     if (part) throw new BudgetSpent(counted, whose, part);
   }
-  const token = await countCall(services, keys.token);
-  const tokenSpent = spent(token, settings.tokenBudget, readsData);
-  if (tokenSpent) throw new BudgetSpent(token, "This token's", tokenSpent);
-  const person = await countCall(services, keys.person);
-  const personSpent = spent(person, settings.personBudget, readsData);
-  if (personSpent) throw new BudgetSpent(person, "Your", personSpent);
+  /** Each budget's counter with this call in it, by key. */
+  const taken = new Map<string, Counted>();
+  for (const { key, budget, whose } of purses) {
+    const counted = await count(services.db, key, { calls: 1, statements: 0 });
+    if (!counted) throw new Error("Counting a call returned nothing.");
+    const part = spent(counted, budget, readsData);
+    if (part) throw new BudgetSpent(counted, whose, part);
+    taken.set(key, counted);
+  }
   let charged = false;
   return {
-    async takeStatements(count) {
-      if (count <= 0) return;
-      const budgets = [
-        [keys.token, settings.tokenBudget, "This token's"],
-        [keys.person, settings.personBudget, "Your"],
-      ] as const;
-      const refused = await transaction(services.db, async (tx) => {
-        for (const [key, budget, whose] of budgets) {
-          if (await takeStatementsOf(tx, key, budget.statements, count)) continue;
-          // Gives back what the token's took, with the transaction.
-          throw new TooFew(key, whose, budget.statements);
-        }
-        return null;
-      }).catch((error: unknown) => {
-        if (error instanceof TooFew) return error;
-        throw error;
-      });
-      if (!refused) return;
-      // Said with when its day ends and what is left, as the counter is now.
-      const now = (await readCounters(services, [refused.key])).get(refused.key);
-      const counted = now ?? (refused.key === keys.token ? token : person);
-      const left = refused.budget - (now?.ended ? 0 : counted.statements);
-      throw new BudgetSpent(
-        counted,
-        refused.whose,
-        "queries",
-        left > 0 ? { left, needed: count } : undefined,
-      );
+    async takeStatements(statements) {
+      if (statements <= 0) return;
+      try {
+        await transaction(services.db, async (tx) => {
+          for (const purse of purses) {
+            const most = purse.budget.statements;
+            const wanted = { calls: 0, statements };
+            if (statements <= most && (await count(tx, purse.key, wanted, most))) continue;
+            // Gives back what the token's took, with the transaction.
+            throw new TooFew(purse);
+          }
+        });
+      } catch (error) {
+        if (!(error instanceof TooFew)) throw error;
+        const { key, budget, whose } = error.purse;
+        // Said with when its day ends and what is left, as the counter is now.
+        const now = (await readCounters(services, [key])).get(key);
+        const counted = now ?? taken.get(key);
+        if (!counted) throw error;
+        const left = budget.statements - (now?.ended ? 0 : counted.statements);
+        const short = left > 0 ? { left, needed: statements } : undefined;
+        throw new BudgetSpent(counted, whose, "queries", short);
+      }
     },
     async charge(usage) {
       if (charged) return;
       charged = true;
       if (usage.rows === 0 && usage.bytes === 0 && usage.bytesRead === 0) return;
       try {
-        for (const counted of [token, person]) {
+        for (const counted of taken.values()) {
           await services.db
             .update(agentUsage)
             .set({
@@ -314,16 +288,11 @@ export async function takeCall(
 
 /** Ends the transaction taking statements, naming the budget that had too few left. */
 class TooFew extends Error {
-  readonly key: string;
-  readonly whose: string;
-  /** The statements the budget holds in a day. */
-  readonly budget: number;
+  readonly purse: Purse;
 
-  constructor(key: string, whose: string, budget: number) {
-    super(`The budget ${key} has too few statements left.`);
-    this.key = key;
-    this.whose = whose;
-    this.budget = budget;
+  constructor(purse: Purse) {
+    super(`The budget ${purse.key} has too few statements left.`);
+    this.purse = purse;
   }
 }
 

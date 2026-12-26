@@ -59,25 +59,16 @@ export type ContentFacts = {
     }
 );
 
-const ACTIONS: readonly ContentAction[] = ["rename", "edit", "move", "trash", "restore", "delete"];
-
-/** For each action, null when the person may take it, or the error that says why not. */
-export function decideActions(facts: ContentFacts): Record<ContentAction, NoviError | null> {
-  const decided = {} as Record<ContentAction, NoviError | null>;
-  for (const action of ACTIONS) decided[action] = decideAction(facts, action);
-  return decided;
-}
-
 /** What a person may do to one thing, as an answer says it. */
 export function actionsOf(facts: ContentFacts): ContentActions {
-  const decided = decideActions(facts);
+  const may = (action: ContentAction) => decideAction(facts, action) === null;
   return {
-    rename: decided.rename === null,
-    edit: decided.edit === null,
-    move: decided.move === null,
-    trash: decided.trash === null,
-    restore: decided.restore === null,
-    delete: decided.delete === null,
+    rename: may("rename"),
+    edit: may("edit"),
+    move: may("move"),
+    trash: may("trash"),
+    restore: may("restore"),
+    delete: may("delete"),
   };
 }
 
@@ -129,6 +120,7 @@ export function requireAction(facts: ContentFacts, action: ContentAction): void 
   if (refused) throw refused;
 }
 
+/** Null when the person may take the action, or the error that says why not. */
 function decideAction(facts: ContentFacts, action: ContentAction): NoviError | null {
   const what = facts.kind;
   if (!contentAllows(facts.level, "edit")) return refusal(facts.level, "edit", what);
@@ -227,12 +219,12 @@ export interface Making {
 
 /**
  * Whether a person may move a thing into a place: the move's own rules
- * (`decideActions`), then whose items it goes into. Into their own items
+ * (`decideAction`), then whose items it goes into. Into their own items
  * goes only what they made, or what is theirs already; an administrator
  * moves anything. Answers say it (a move's account), and the route refuses
  * with it.
  */
-export function decideMove(
+function decideMove(
   facts: ContentFacts,
   making: Making,
   into: { theirOwn: boolean },

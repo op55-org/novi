@@ -5,7 +5,6 @@ import {
   resolve,
   type ScopeEntry,
   sameExpr,
-  scope,
   setFields,
   useDefaultFields,
 } from "@novi/query";
@@ -15,9 +14,12 @@ import { t } from "../../../i18n/index.ts";
 import { Button, Checkbox, IconButton } from "../../../ui/index.ts";
 import type { EditorProps } from "./editors.tsx";
 import {
+  applied,
   columnId,
+  Refusal,
   type SentenceEnvironment,
   SentenceEnvironmentProvider,
+  useScope,
   useSentenceEnvironment,
 } from "./environment.tsx";
 import { FilterEditor } from "./FilterEditor.tsx";
@@ -112,12 +114,8 @@ const FieldRow = memo(function FieldRow({
 
 export function FieldsEditor({ stage, close }: EditorProps) {
   const env = useSentenceEnvironment();
-  const entries = useMemo(
-    () =>
-      scope(env.query, stage, "fields", env.metadata.provider, env.context).flatMap((group) =>
-        group.columns.filter((entry) => entry.ref.type !== "output"),
-      ),
-    [env.query, stage, env.metadata, env.context],
+  const entries = useScope(stage, "fields").flatMap((group) =>
+    group.columns.filter((entry) => entry.ref.type !== "output"),
   );
   const defaults = useMemo(
     () => returned(useDefaultFields(env.query, stage, env.context).query, stage, env.context),
@@ -186,13 +184,9 @@ export function FieldsEditor({ stage, close }: EditorProps) {
       all
         ? useDefaultFields(query, stage, env.context)
         : setFields(query, stage, chosen, env.context);
-    const result = edit(env.query);
-    if (result.refused !== undefined) {
-      setProblem(result.refused);
-      return;
-    }
-    env.apply(edit);
-    close();
+    const refused = applied(env, edit);
+    if (refused) setProblem(refused);
+    else close();
   };
 
   return (
@@ -210,11 +204,7 @@ export function FieldsEditor({ stage, close }: EditorProps) {
           />
         ))}
       </ul>
-      {problem ? (
-        <p className="question-filter__error" role="alert">
-          {problem}
-        </p>
-      ) : null}
+      <Refusal>{problem}</Refusal>
       <div className="question-fields__actions">
         <Button
           size="compact"

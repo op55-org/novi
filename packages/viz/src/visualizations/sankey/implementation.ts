@@ -5,20 +5,16 @@ import { layoutAmounts } from "../../charts/amounts.ts";
 import {
   baseOptions,
   categoryValues,
+  chosenFor,
   requireColumn,
+  seriesInfo,
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import {
-  defaultMeasure,
-  isNameGrouping,
-  isPartMeasure,
-  requireAdditive,
-} from "../../charts/parts.ts";
-import { colorScale, emptyColor } from "../../colors.ts";
-import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import { isNameGrouping, requireAdditive } from "../../charts/parts.ts";
+import { emptyColor } from "../../colors.ts";
+import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting, tableOf } from "../../issues.ts";
-import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -29,6 +25,7 @@ import {
   seriesSection,
   titleSection,
 } from "../../settings.ts";
+import { isAdditiveMeasure } from "../../suitability.ts";
 import { EMPTY, type HercegTable } from "../../table.ts";
 
 /**
@@ -92,18 +89,9 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
 
   resolve(columns, _stats, stored) {
     const reader = new SettingsReader(columns, stored, implementation.panel);
-    const names = columns.filter(isNameGrouping);
-    const source = reader.column(
-      "source",
-      isNameGrouping,
-      (free) => names.find(free)?.name ?? null,
-    );
-    const target = reader.column(
-      "target",
-      isNameGrouping,
-      (free) => names.find(free)?.name ?? null,
-    );
-    const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
+    const source = reader.column("source", isNameGrouping);
+    const target = reader.column("target", isNameGrouping);
+    const value = reader.column("value", isAdditiveMeasure);
     return {
       settings: {
         ...readCommon(reader),
@@ -139,14 +127,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     const keys = [
       ...new Set([...categoryValues(rows, source.name), ...categoryValues(rows, target.name)]),
     ];
-    const overrides = recordByName<string>();
-    const titles = recordByName<string>();
-    for (const key of keys) {
-      const own = settings.seriesSettings[key];
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, input.context.theme, overrides);
+    const { overrides, titles, scale } = chosenFor(keys, settings, input.context.theme);
     // The empty target is the empty group too: neutral, as the empty source is.
     if (keys.includes(EMPTY_TARGET) && overrides[EMPTY_TARGET] === undefined) {
       scale.map[EMPTY_TARGET] = emptyColor(input.context.theme);
@@ -164,11 +145,11 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     const sources = new Set(categoryValues(rows, source.name));
     const nameFrom = valueNames(fields, source.name);
     const nameTo = valueNames(fields, target.name);
-    const series: SeriesInfo[] = keys.map((key) => ({
-      key,
-      label: sources.has(key) ? nameFrom(key) : nameTo(key),
-      color: scale.map[key] ?? "",
-    }));
+    const series = seriesInfo(
+      keys,
+      (key) => (sources.has(key) ? nameFrom(key) : nameTo(key)),
+      scale,
+    );
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields: [...fields, ...approximate],

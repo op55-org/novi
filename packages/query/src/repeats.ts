@@ -179,7 +179,7 @@ function columnsRead(
  * returns one row. Otherwise a row may match several, and measures of the
  * stage may count it more than once.
  */
-export function matchesAtMostOne(join: ResolvedJoin): boolean {
+function matchesAtMostOne(join: ResolvedJoin): boolean {
   const source = join.source;
   let unique: ReadonlySet<string>;
   if (source.type === "table") {

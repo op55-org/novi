@@ -20,20 +20,19 @@ import {
 } from "@novi/query";
 import type { StoredSettings } from "@novi/viz";
 import { ChartColumnBig, Download, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { dataAsOf, formatRelative, someRowsText } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
   EmptyState,
-  errorMessage,
   IconButton,
   LinkButton,
   Menu,
   NoAccess,
   SegmentedControl,
-  useToast,
 } from "../../../ui/index.ts";
+import { useLatest } from "../../../ui/refs.ts";
 import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
 import {
   DownloadNotices,
@@ -50,14 +49,13 @@ import {
   type ColumnSort,
   type HeaderSort,
   keptView,
-  pictureEntries,
   storedVisualization,
   type TableReads,
+  usePictureMenu,
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
   VisualizationPickerButton,
-  type VisualizationPicture,
   VisualizationSettings,
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
@@ -150,9 +148,7 @@ export function ResultArea({
   const view = chosenView ?? (tableFirst && visualization.type === "auto" ? "table" : "chart");
   const [panel, setPanel] = useState<"picker" | "settings" | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  // The drawing on screen as a picture, while it can be one.
-  const [picture, setPicture] = useState<VisualizationPicture | null>(null);
-  const toast = useToast();
+  const picture = usePictureMenu();
   const result = snapshot.result;
   // How a person left the answer's table as it reads on: its sort, its groups. Kept through a run
   // again, and followed by its download.
@@ -160,7 +156,7 @@ export function ResultArea({
 
   // Callbacks read the latest values through refs, so the visualization keeps its props and does not draw again.
   const current = answersRequest(snapshot, request);
-  const latest = useRef({
+  const latest = useLatest({
     query,
     metadata,
     onEdit,
@@ -171,23 +167,11 @@ export function ResultArea({
     result,
     current,
   });
-  latest.current = {
-    query,
-    metadata,
-    onEdit,
-    onDrill,
-    onDownload,
-    onVisualizationChange,
-    visualization,
-    result,
-    current,
-  };
 
   // An answer takes clicks only while it answers the question as it stands; its drills are its own.
   if (menu && !current) setMenu(null);
   const answered = snapshot.answers?.query;
-  const latestAnswer = useRef({ query: answered, result });
-  latestAnswer.current = { query: answered, result };
+  const latestAnswer = useLatest({ query: answered, result });
   const onClick = useCallback((event: VisualizationClickEvent) => {
     const { metadata: known, onDrill: drill } = latest.current;
     const { query: asked, result: given } = latestAnswer.current;
@@ -390,7 +374,7 @@ export function ResultArea({
         emptyTitle={period ? t("No rows from {period}", { period: period.text }) : undefined}
         emptyDescription={emptyDescription}
         emptyAction={allDates}
-        onPicture={setPicture}
+        onPicture={picture.onPicture}
       />
     );
   }
@@ -451,13 +435,7 @@ export function ResultArea({
                 onSelect: () => downloadAs("jsonl"),
               },
               // A picture of what is drawn, while it answers the question as it stands.
-              ...pictureEntries(current && !notice ? picture : null, (error) =>
-                toast({
-                  title: t("Novi could not make the picture"),
-                  description: errorMessage(error),
-                  tone: "error",
-                }),
-              ),
+              ...picture.entries(current && !notice),
             ]}
           />
         ) : null}

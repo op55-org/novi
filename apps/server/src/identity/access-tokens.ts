@@ -101,12 +101,12 @@ export function randomPartOf(text: string, prefix: string, length = 43): string 
 }
 
 /** A personal token, identifiable separately from other kinds of secrets. */
-export function newPersonalToken(): string {
+function newPersonalToken(): string {
   return newPrefixedToken(PERSONAL_TOKEN_PREFIX);
 }
 
 /** Whether text has a personal token's form, its checksum included. Says nothing of whether it is one. */
-export function looksLikePersonalToken(text: string): boolean {
+function looksLikePersonalToken(text: string): boolean {
   return randomPartOf(text, PERSONAL_TOKEN_PREFIX) !== null;
 }
 
