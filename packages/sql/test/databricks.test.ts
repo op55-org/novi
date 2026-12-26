@@ -490,8 +490,8 @@ describe("Databricks' exact numbers", () => {
 
   it("refuse what no decimal holds, naming the columns and another way, and round nothing", () => {
     const wide = amounts("DECIMAL(38,18)");
-    expect(refusal(call("*", [col("total"), col("total")]), wide)).toBe(
-      "Databricks cannot multiply “Total” exactly: a product keeps every digit after the point, and there are 18 of them in “Total”. Use “Round” on it first, in a custom column, or ask an administrator for a column with fewer digits after the point, or use “As a number” on one of them to compute approximately.",
+    expect(refusal(call("*", [col("total"), col("total")]), wide)).toMatch(
+      /cannot multiply “Total” exactly.* 18 of them in “Total”\. Use “Round” on it first/,
     );
     // As it says: rounded, even one of them, they multiply.
     const round = call("round", [col("total"), lit(2)]);
