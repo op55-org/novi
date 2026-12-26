@@ -10,7 +10,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { rowsOf } from "../src/db/database.ts";
-import { sharedExecutions } from "../src/db/schema.ts";
+import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
 import { loadUserSubject, systemSubject } from "../src/identity/subject.ts";
 import { runQuery } from "../src/pipeline/run.ts";
 import { scopeFor } from "../src/pipeline/scope.ts";
@@ -669,7 +669,11 @@ describe("a run that waited on another server's statement longer than a run wait
       const runner = run(on, 0, "analyst", query).catch(() => null);
       await waitFor(() => on.source.running === 1);
       const waiter = run(on, 1, "admin", query);
-      // It waits on server 0's execution longer than a run may wait for its turn.
+      await waitFor(
+        async () => (await on.db.select().from(executionWaiters)).length === 1,
+        "the second server's wait on the first one's execution",
+      );
+      // It waits there longer than a run may wait for its turn.
       await sleep(2 * QUEUE_WAIT);
       if (how === "stops") await on.retire(0);
       else await on.kill(0);
