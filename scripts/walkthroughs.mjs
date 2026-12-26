@@ -588,21 +588,33 @@ async function walkTheme(theme, walkthroughs, options) {
   mkdirSync(out, { recursive: true });
   const waiting = chains(walkthroughs);
   const lanes = Math.min(options.lanes, waiting.length);
+  const lane = async (first, at) => {
+    const outcomes = [];
+    let chain = first;
+    for (let turn = 0; chain !== undefined; turn++) {
+      const place = turn === 0 ? `${at}` : `${at}-${turn}`;
+      outcomes.push(...(await installation({ theme, out, at, place, chain, waiting }, options)));
+      chain = waiting.shift();
+    }
+    return outcomes;
+  };
   // Each lane starts with a chain of its own: the first has the one that sets up.
-  const walks = waiting
-    .splice(0, lanes)
-    .map((chain, lane) => installation({ theme, out, lane, chain, waiting }, options));
-  return (await Promise.all(walks)).flat();
+  return (await Promise.all(waiting.splice(0, lanes).map(lane))).flat();
 }
 
-/** Walks `chain` on one new installation, then what still waits; returns each one's outcome. */
-async function installation({ theme, out, lane, chain, waiting }, options) {
-  const dataDir = join(out, `data-${lane}`);
-  const serverLog = join(out, `server-${lane}.log`);
+/**
+ * Walks `chain` on one new installation, then what still waits; returns
+ * each one's outcome. Ends after a chain in which one failed: what it left
+ * half done (single sign-on required, say) is no fault of those after it,
+ * which go on with a new installation.
+ */
+async function installation({ theme, out, at, place, chain, waiting }, options) {
+  const dataDir = join(out, `data-${place}`);
+  const serverLog = join(out, `server-${place}.log`);
   // Installations walked at once take the port asked for, and those after it.
   const asked = Number(process.env.NOVI_WALKTHROUGH_PORT) || 0;
   const before = options.together ? options.themes.indexOf(theme) * options.lanes : 0;
-  const port = asked ? asked + before + lane : 0;
+  const port = asked ? asked + before + at : 0;
   const server = await startServer(dataDir, serverLog, port ? { NOVI_PORT: String(port) } : {});
   if (server.token === null) {
     await server.stop();
@@ -623,7 +635,10 @@ async function installation({ theme, out, lane, chain, waiting }, options) {
     const failed = new Set();
     const walkthroughs = [...chain];
     for (;;) {
-      if (walkthroughs.length === 0) walkthroughs.push(...(waiting.shift() ?? []));
+      if (walkthroughs.length === 0) {
+        if (failed.size > 0) break;
+        walkthroughs.push(...(waiting.shift() ?? []));
+      }
       const each = walkthroughs.shift();
       if (each === undefined) break;
       const log = join(out, `${each.name}.log`);
