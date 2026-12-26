@@ -263,6 +263,12 @@ export interface Engine {
    */
   standIn?: string | undefined;
   /**
+   * On a stand-in that gives the second output of a name one of its own
+   * (`x_1`), though the engine does not, why: the case that has a real
+   * output of that name is left out.
+   */
+  renamesRepeated?: string | undefined;
+  /**
    * Whether its statements run in this process (an embedded engine, or one
    * standing in), so their work is this process's processor time; else on
    * a server, timed by the clock.

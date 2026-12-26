@@ -15,6 +15,7 @@ import {
   DuckDBTypeId,
   type DuckDBValue,
 } from "@duckdb/node-api";
+import { jsonColumn } from "../../src/drivers/duckdb/text.ts";
 
 /**
  * The engine behind the stand-ins for Trino and Amazon Athena
@@ -405,9 +406,16 @@ export class ServiceStatement {
         this.#end();
         return null;
       }
-      return chunk
-        .getRows()
-        .map((row) => row.map((value, index) => encoded(columns[index], value)));
+      // DuckDB's library drops a leading U+FEFF of text, which neither service does.
+      const texts = result?.columnTypes().map((type, index) => {
+        return type.typeId === DuckDBTypeId.VARCHAR ? jsonColumn(chunk, index, type) : null;
+      });
+      return chunk.getRows().map((row, at) =>
+        row.map((value, index) => {
+          const text = texts?.[index];
+          return text ? (text(at) ?? null) : encoded(columns[index], value);
+        }),
+      );
     } catch (error) {
       throw this.#failed(error);
     }

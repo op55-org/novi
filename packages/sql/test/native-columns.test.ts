@@ -327,6 +327,7 @@ forEachEngine(({ engines, descriptor, it }) => {
     if (descriptor.differences.duplicateNames === "refused") return;
     for (const engine of engines) {
       for (const name of ["x:1", "x_1"]) {
+        if (name === "x_1" && engine.renamesRepeated !== undefined) continue;
         const text = `SELECT 20 AS x, 20 AS x, 300 AS ${q(name)}`;
         const { request, native } = built(dialect, text, ["x", "x", name], {
           fields: [col("field2")],
