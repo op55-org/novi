@@ -203,7 +203,6 @@ export class Api {
   async send(sent: Sent): Promise<http.IncomingMessage> {
     /** Whether the API may have taken it an earlier time: it was lost, or refused in no words of the API's. */
     let taken = false;
-    const unwanted = () => sent.stopped?.aborted === true;
     for (let attempt = 1; ; attempt++) {
       let failure: unknown;
       try {
@@ -225,7 +224,7 @@ export class Api {
         failure instanceof ServerError
           ? PASSING.has(failure.answer.status)
           : lostOnTheWay(failure) && !sent.signal.aborted;
-      if (!again || attempt >= ATTEMPTS || unwanted()) throw failure;
+      if (!again || attempt >= ATTEMPTS) throw failure;
       taken ||= !(failure instanceof ServerError && saysUnrun(failure.answer));
       // Between half the wait and all of it, so that runs refused together do not come back together.
       const wait = FIRST_WAIT_MS * 2 ** (attempt - 1) * (0.5 + Math.random() / 2);
@@ -233,7 +232,8 @@ export class Api {
       try {
         await pause(wait, undefined, { signal: AbortSignal.any(signals) });
       } catch (error) {
-        throw unwanted() ? failure : error;
+        // Stopped, now or before the wait: what the request ended with says what is known of it.
+        throw sent.stopped?.aborted === true ? failure : error;
       }
     }
   }
