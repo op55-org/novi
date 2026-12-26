@@ -122,7 +122,7 @@ const repoRoot = resolve(webDir, "../..");
 const SIZES = {
   desktop: { viewport: { width: 1280, height: 800 } },
   laptop: { viewport: { width: 1280, height: 820 } },
-  narrow: { viewport: { width: 900, height: 800 } },
+  narrow: { viewport: { width: 800, height: 820 } },
   phone: {
     viewport: { width: 390, height: 844 },
     isMobile: true,

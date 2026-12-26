@@ -232,12 +232,15 @@
   press=Enter
   expect=role=button[name="Data: Orders"]
   eval=(() => { const ask = window.fetch; const asked = new Promise((list) => { window.listValues = list; }); window.fetch = async (...request) => { const answer = await ask(...request); if (!/\/fields\/[^/]+\/values/.test(String(request[0]))) return answer; await asked; return Response.json({ values: [], truncated: false, timedOut: false, someFailed: false }); }; })()
-  tab-to=role=button[name="Add a filter"]
+  tab-to=role=button[name="Add to the question"]
+  press=Enter
+  expect-focus=role=dialog[name="Add"] >> role=combobox[name="Search"]
+  type=Filter
   press=Enter
   expect-focus=role=combobox[name="Search columns"]
   type=Status
   press=Enter
-  expect-focus=role=dialog[name="Filter"] >> css=[aria-busy=true]
+  expect-focus=role=dialog[name="Add"] >> css=[aria-busy=true]
   press=Shift+Tab
   expect-focus=role=combobox[name="Condition"]
   press=Enter
@@ -245,12 +248,12 @@
   press=ArrowDown
   expect-focus=role=option[name="is none of"]
   press=Enter
-  expect-focus=role=dialog[name="Filter"] >> css=[aria-busy=true]
-  tree=17-values-read::role=dialog[name="Filter"]
+  expect-focus=role=dialog[name="Add"] >> css=[aria-busy=true]
+  tree=17-values-read::role=dialog[name="Add"]
   eval=window.listValues()
-  expect=role=dialog[name="Filter"] >> text=No values to choose from.
+  expect=role=dialog[name="Add"] >> text=No values to choose from.
   expect-focus=role=combobox[name="Condition"]
-  tree=18-no-values::role=dialog[name="Filter"]
+  tree=18-no-values::role=dialog[name="Add"]
   shot=18-no-values
   press=Tab
   expect-focus=role=button[name="Add filter"]

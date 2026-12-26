@@ -56,6 +56,7 @@ const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
   { name: "question", script: "question.txt", sizes: "desktop", viewportOnly: true },
   { name: "builder", script: "builder.steps", sizes: "desktop", viewportOnly: true },
+  { name: "builder-narrow", script: "builder-narrow.steps", sizes: "narrow", viewportOnly: true },
   { name: "builder-phone", script: "builder-phone.steps", sizes: "phone", viewportOnly: true },
   { name: "builder-keys", script: "builder-keys.steps", sizes: "zoomed", viewportOnly: true },
   {
