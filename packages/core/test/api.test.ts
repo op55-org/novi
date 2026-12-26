@@ -166,3 +166,12 @@ describe("the settings that say how large tables open", () => {
     }
   });
 });
+
+describe("a stored visualization", () => {
+  it("says the version of its settings as a whole number from 1, or leaves it out", () => {
+    const read = (version: unknown) =>
+      core.visualizationSchema.safeParse({ type: "bar", settings: {}, version }).success;
+    expect([undefined, 1, 2].map(read)).toEqual([true, true, true]);
+    expect([0, -1, 1.5, "2"].map(read)).toEqual([false, false, false, false]);
+  });
+});
