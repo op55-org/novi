@@ -4,13 +4,23 @@ import {
   col,
   type Expr,
   lit,
+  metadataFrom,
   type Query,
   type Stage,
   type StructuredQuery,
+  type TimeUnit,
 } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { canDrill, drills, filterText, readFilterExpr, resolve } from "../src/index.ts";
-import { metadata, ordersQuery } from "./fixtures.ts";
+import {
+  canDrill,
+  describe as columnsOf,
+  type DrillOptions,
+  drills,
+  filterText,
+  readFilterExpr,
+  resolve,
+} from "../src/index.ts";
+import { metadata, orders, ordersQuery, QUESTION } from "./fixtures.ts";
 
 const MARCH = Date.parse("2026-03-01T00:00:00Z");
 
@@ -148,6 +158,32 @@ describe("drills", () => {
     });
   });
 
+  it("keep the bins shown where they filter their summary, which a step after them reads", () => {
+    const bins = (filters: Expr[]) =>
+      ordersQuery({
+        filters,
+        breakouts: [{ name: "b", expr: call("bin", [col("total")], { count: 10 }) }],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      });
+    const click = [{ column: "count", value: 3 }];
+    const kept = (query: StructuredQuery, options?: DrillOptions) => {
+      const [filter] = drills(query, click, metadata, options);
+      valid(filter?.query);
+      expect(filter?.query?.stages[1]).toEqual({ filters: [call("=", [col("count"), lit(3)])] });
+      return filter?.query?.stages[0]?.breakouts?.[0]?.expr;
+    };
+    // Read by a step, ten bins would divide the whole of the column again, and hold other rows.
+    const narrow = bins([call("between", [col("total"), lit(0), lit(50)])]);
+    expect(kept(narrow)).toEqual(call("bin", [col("total")], { width: 5, origin: 0 }));
+    // As the answer clicked was cut.
+    const answer = columnsOf(narrow, metadata).map((column) =>
+      column.name === "b" ? { ...column, binning: { width: 2, origin: 1 } } : column,
+    );
+    expect(kept(narrow, { answer })).toEqual(call("bin", [col("total")], { width: 2, origin: 1 }));
+    // Those that divide the whole of it already stay as they are written.
+    expect(kept(bins([]))).toEqual(call("bin", [col("total")], { count: 10 }));
+  });
+
   it("show the rows behind a bar, with the conditions of conditional summaries", () => {
     const underlying = drills(
       summary,
@@ -246,6 +282,20 @@ describe("drills", () => {
     expect(words && filterText(words)).toBe("Created at: Hour is April 4, 2026 at 12:15");
     // Read in the filter editor, it is a filter of its own expression, kept whole.
     expect(readFilterExpr(bucket, "datetime")).toEqual({ kind: "custom", filter: bucket });
+    // A brush that ends in that hour takes the hours from its first to its last.
+    const brushed = behind(
+      Date.parse("2026-04-04T10:15:00Z"),
+      Date.parse("2026-04-04T13:15:00Z"),
+      "Pacific/Chatham",
+    );
+    const hour = call("time-bucket", [col("created_at")], { unit: "hour" });
+    expect(brushed?.stages[0]?.filters).toEqual([
+      call("and", [
+        call(">=", [hour, lit("2026-04-04T10:15:00.000Z", "datetime")]),
+        call("<", [hour, lit("2026-04-04T13:15:00.000Z", "datetime")]),
+      ]),
+    ]);
+    valid(brushed);
   });
 
   it("filter a clicked bucket by itself where it reaches outside the instants every engine reads in a zone", () => {
@@ -748,5 +798,165 @@ describe("drills", () => {
       ),
     ).toEqual([]);
     expect(drills(summary, [{ column: "nope", value: 1 }], metadata)).toEqual([]);
+  });
+});
+
+describe("a click on a grouping that leaves its unit to Novi", () => {
+  const automatic = call("time-bucket", [col("created_at")], { unit: "auto" });
+  const over = (from: string, to: string) =>
+    ordersQuery({
+      filters: [
+        call("time-range", [col("created_at"), lit(from, "datetime"), lit(to, "datetime")]),
+      ],
+      breakouts: [{ name: "at", expr: automatic }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+  const twoYears = over("2025-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z");
+  const march = {
+    column: "at",
+    from: MARCH,
+    to: Date.parse("2026-04-01T00:00:00Z"),
+  };
+  const marchAlone = call("time-range", [
+    col("created_at"),
+    lit("2026-03-01T00:00:00.000Z", "datetime"),
+    lit("2026-04-01T00:00:00.000Z", "datetime"),
+  ]);
+  /** The columns of an answer whose grouping came to `unit`. */
+  const answered = (query: StructuredQuery, unit: TimeUnit) =>
+    columnsOf(query, metadata).map((column) =>
+      column.name === "at" ? { ...column, unit } : column,
+    );
+
+  it("filters the bucket that was drawn, and zooms by leaving the unit to Novi again", () => {
+    const found = drills(twoYears, [march], metadata);
+    expect(found.find((drill) => drill.kind === "underlying")?.query?.stages).toEqual([
+      { filters: [marchAlone] },
+    ]);
+    const zoom = found.find((drill) => drill.kind === "zoom");
+    expect(zoom?.label).toBe("See this month by day");
+    expect(zoom?.query?.stages[0]).toMatchObject({
+      filters: [marchAlone],
+      breakouts: [{ name: "at", expr: automatic }],
+    });
+    valid(zoom?.query);
+  });
+
+  it("reads the unit from the clicked answer, not from what the question takes now", () => {
+    // Three weeks of days are shown; the question has since been held to two years.
+    const day = { column: "at", from: MARCH, to: MARCH + 86_400_000 };
+    const found = drills(twoYears, [day], metadata, { answer: answered(twoYears, "day") });
+    expect(found.find((drill) => drill.kind === "zoom")?.label).toBe("See this day by hour");
+    const [is] = drills(twoYears, [{ column: "at", value: MARCH }], metadata, {
+      answer: answered(twoYears, "quarter"),
+    });
+    // The filter names the unit: it stays the same bucket whatever period is shown later.
+    expect(is?.query?.stages[0]?.filters?.at(-1)).toEqual(
+      call("=", [
+        call("time-bucket", [col("created_at")], { unit: "quarter" }),
+        lit("2026-03-01T00:00:00.000Z", "datetime"),
+      ]),
+    );
+    expect(is?.query?.stages[0]?.breakouts?.[0]?.expr).toEqual(automatic);
+    valid(is?.query);
+  });
+
+  it("filters exactly the hour that was drawn, across a change of the clock", () => {
+    const timeZone = "America/New_York";
+    const night = over("2026-10-31T04:00:00.000Z", "2026-11-02T05:00:00.000Z");
+    // The 01:00 hour New York's clocks show twice.
+    const hour = {
+      column: "at",
+      from: Date.parse("2026-11-01T05:00:00Z"),
+      to: Date.parse("2026-11-01T07:00:00Z"),
+    };
+    const options = { timeZone, answer: answered(night, "hour") };
+    const found = drills(night, [hour], metadata, options);
+    expect(found.find((drill) => drill.kind === "underlying")?.query?.stages[0]?.filters).toEqual([
+      call("time-range", [
+        col("created_at"),
+        lit("2026-11-01T05:00:00.000Z", "datetime"),
+        lit("2026-11-01T07:00:00.000Z", "datetime"),
+      ]),
+    ]);
+  });
+
+  it("offers no zoom where the bucket cannot be shown in finer ones", () => {
+    const signedUp = call("time-bucket", [col("signed_up")], { unit: "auto" });
+    const people: StructuredQuery = {
+      ...ordersQuery({
+        filters: [
+          call("time-range", [
+            col("signed_up"),
+            lit("2026-03-01", "date"),
+            lit("2026-04-01", "date"),
+          ]),
+        ],
+        breakouts: [{ name: "at", expr: signedUp }],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      }),
+      source: { type: "table", schema: "public", table: "people" },
+    };
+    const day = { column: "at", from: MARCH, to: MARCH + 86_400_000 };
+    const kinds = drills(people, [day], metadata).map((drill) => drill.kind);
+    expect(kinds).toContain("underlying");
+    expect(kinds).not.toContain("zoom");
+  });
+
+  it("names no unit to zoom into where a question under it is not at hand", () => {
+    const columns = columnsOf(ordersQuery(), metadata);
+    const under: StructuredQuery = {
+      ...twoYears,
+      source: { type: "question", questionId: QUESTION },
+    };
+    const zoom = (query?: StructuredQuery) => {
+      const md = metadataFrom([orders], { [QUESTION]: { name: "Saved", columns, query } });
+      const answer = answered(twoYears, "month");
+      return drills(under, [march], md, { answer }).find((drill) => drill.kind === "zoom")?.label;
+    };
+    // Its filters may hold the month closer, and the zoom come to hours.
+    expect(zoom()).toBe("See this month in smaller parts");
+    expect(zoom(ordersQuery())).toBe("See this month by day");
+  });
+
+  it("splits a summary by a time in the unit that fits", () => {
+    const byStatus = ordersQuery({
+      breakouts: [{ name: "status", expr: col("status") }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const options = drills(byStatus, [{ column: "status", value: "paid" }], metadata).find(
+      (drill) => drill.kind === "breakout",
+    )?.options;
+    expect(
+      options?.find((option) => option.label === "Created at")?.query.stages[0]?.breakouts,
+    ).toEqual([{ name: "created_at_auto", expr: automatic }]);
+  });
+});
+
+describe("a click on a number of bins", () => {
+  it("filters the bin that was drawn, however wide the question's bins would be now", () => {
+    const bins = ordersQuery({
+      breakouts: [{ name: "b", expr: call("bin", [col("total")], { count: 10 }) }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    // Drawn while a filter held the numbers to 0 to 100.
+    const answer = columnsOf(bins, metadata).map((column) =>
+      column.name === "b" ? { ...column, binning: { width: 10, origin: 0 } } : column,
+    );
+    const [is] = drills(bins, [{ column: "b", value: 20 }], metadata, { answer });
+    expect(is?.query?.stages[0]?.filters).toEqual([
+      call("=", [call("bin", [col("total")], { width: 10, origin: 0 }), lit(20)]),
+    ]);
+    valid(is?.query);
+    const underlying = drills(bins, [{ column: "b", from: 20, to: 30 }], metadata, { answer }).find(
+      (drill) => drill.kind === "underlying",
+    );
+    expect(underlying?.query?.stages).toEqual([
+      {
+        filters: [
+          call("and", [call(">=", [col("total"), lit(20)]), call("<", [col("total"), lit(30)])]),
+        ],
+      },
+    ]);
   });
 });

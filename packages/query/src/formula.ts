@@ -16,7 +16,7 @@ import { sameExpr } from "./equal.ts";
 import { closestName, formulaName, formulaWords, signature } from "./formula-words.ts";
 import { builtinFunctions } from "./functions/index.ts";
 import type { FunctionDef, FunctionRegistry } from "./functions/registry.ts";
-import { uniqueName } from "./names.ts";
+import { columnHint, generatedName, missingLabel, uniqueName } from "./names.ts";
 import { resolve } from "./resolve.ts";
 import type { ResolvedExpr, ResolvedQuery } from "./resolved.ts";
 import { type ScopePoint, scopeOf } from "./scope.ts";
@@ -130,8 +130,18 @@ export function printFormula(
   columns: readonly FormulaColumn[],
   functions: FunctionRegistry = builtinFunctions(),
 ): string {
-  const named = (ref: ColumnExpr | CustomExpr) =>
-    columns.find((column) => sameExpr(column.ref, ref))?.name ?? ref.name;
+  const named = (ref: ColumnExpr | CustomExpr) => {
+    const column = columns.find((c) => sameExpr(c.ref, ref));
+    if (column) return column.name;
+    const taken = new Set(columns.map((c) => looseName(c.name)));
+    if (!generatedName(ref.name) && !taken.has(looseName(ref.name))) return ref.name;
+    // A missing token must stay missing when the formula is read back,
+    // even if an existing column has exactly the same display label.
+    const base = missingLabel(ref.name);
+    let label = base;
+    for (let i = 2; taken.has(looseName(label)); i++) label = `${base} (${i})`;
+    return label;
+  };
   return print(expr, named, functions).text;
 }
 
@@ -1153,8 +1163,11 @@ function columnsOf(
     if (refs.has(key)) return;
     refs.add(key);
     let name = label;
-    for (let n = 1; taken.has(name); n++)
-      name = n === 1 ? `${label} (${own})` : `${label} (${own}) ${n}`;
+    if (taken.has(label)) {
+      const qualified = `${label} (${columnHint(own) ?? "column"})`;
+      name = qualified;
+      for (let n = 2; taken.has(name); n++) name = `${qualified} ${n}`;
+    }
     taken.add(name);
     columns.push({ name, ref, baseType, group, offered: isOffered });
   };

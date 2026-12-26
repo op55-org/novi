@@ -9,11 +9,8 @@ import {
   type ResolveOptions,
   requiredMetadata,
 } from "@novi/query";
-import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import { MAX_DEPTH } from "../db/question-reads.ts";
-import { knownColumns } from "../db/result-columns.ts";
-import { dataSources } from "../db/schema.ts";
 import { inspectAccess, lowestLevel } from "./authorize.ts";
 import type {
   OtherSource,
@@ -22,6 +19,7 @@ import type {
   SourceTableRef,
   TableScope,
 } from "./metadata.ts";
+import { availableColumns, builderConflict } from "./native-names.ts";
 import type { QueryScope } from "./scope.ts";
 
 /**
@@ -158,17 +156,7 @@ export async function resolveSources(
   const loadSources = async (ids: Iterable<string>) => {
     for (const id of ids) {
       if (sources.has(id)) continue;
-      const [row] = await scope.db
-        .select({
-          id: dataSources.id,
-          name: dataSources.name,
-          engine: dataSources.engine,
-          settingsVersion: dataSources.settingsVersion,
-          metadataGeneration: dataSources.metadataGeneration,
-          grantsRevision: dataSources.grantsRevision,
-        })
-        .from(dataSources)
-        .where(eq(dataSources.id, id));
+      const row = await scope.source(id);
       if (row === undefined) continue;
       await scope.checker.report?.access?.source(scope.checker, row);
       sources.set(id, {
@@ -229,18 +217,13 @@ export async function resolveSources(
       row,
       own.metadata,
       columns,
-      options.resolve(own),
+      asSource(options.resolve(own)),
       others,
       planned,
     );
     nodes.set(id, node);
     heights.set(id, height);
-    columns.set(id, {
-      name: row.name,
-      columns: node.columns,
-      datasourceId: row.query.datasourceId,
-      ...(node.combined ? { combined: true } : {}),
-    });
+    columns.set(id, questionColumns(node));
     planned.set(id, {
       datasourceId: row.query.datasourceId,
       name: row.name,
@@ -343,6 +326,12 @@ function questionsRead(query: Query): string[] {
   return query.type === "structured" ? requiredMetadata(query).questions : [];
 }
 
+/** Options for resolving a question another reads: what it returns is read, and not only shown. */
+export const asSource = (options: ResolveOptions): ResolveOptions => ({
+  ...options,
+  asSource: true,
+});
+
 async function resolveNode(
   row: QuestionRow,
   metadata: SourceMetadata,
@@ -359,16 +348,26 @@ async function resolveNode(
       row,
       combined: false,
       resolved: null,
-      columns: knownColumns(row.resultColumns),
+      columns: availableColumns(row),
       reads: { tables: [], questions: [], bound: true },
     };
   }
   const resolved = await metadata.resolve(query, columns, "all", options, others);
+  const outputs = outputColumns(resolved);
+  const conflict = builderConflict(row, outputs);
+  // Authorize all the underlying reads before reporting the invalid name.
+  if (conflict)
+    resolved.diagnostics.push({
+      severity: "error",
+      path: "stages",
+      code: "invalid-name",
+      message: conflict,
+    });
   return {
     row,
     combined: isCombined({ datasourceId: query.datasourceId, root: resolved, questions: planned }),
     resolved,
-    columns: outputColumns(resolved),
+    columns: conflict ? [] : outputs,
     reads: readsOf(resolved, query.datasourceId),
   };
 }
@@ -476,13 +475,15 @@ export function graphErrors(
  */
 export function graphColumns(graph: SourceGraph): Map<string, QuestionColumns> {
   const columns = new Map<string, QuestionColumns>();
-  for (const [id, node] of graph.questions) {
-    columns.set(id, {
-      name: node.row.name,
-      columns: node.columns,
-      datasourceId: node.row.query.datasourceId,
-      ...(node.combined ? { combined: true } : {}),
-    });
-  }
+  for (const [id, node] of graph.questions) columns.set(id, questionColumns(node));
   return columns;
 }
+
+/** A question of a graph as what reads it knows it. */
+const questionColumns = (node: QuestionNode): QuestionColumns => ({
+  name: node.row.name,
+  columns: node.columns,
+  datasourceId: node.row.query.datasourceId,
+  query: node.row.query,
+  ...(node.combined ? { combined: true } : {}),
+});

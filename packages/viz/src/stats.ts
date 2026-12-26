@@ -17,6 +17,14 @@ export interface ColumnStats {
   distinct: number;
   /** Whether there are more distinct values than `distinct` says. */
   distinctCapped: boolean;
+  /**
+   * Whether no two rows hold the same value (missing ones hold none), known
+   * however many rows there are: never "no" because `distinct` stopped
+   * counting. Past the cap it is found when first asked for, by reading the
+   * column until two rows agree, since only a column a chart draws along is
+   * asked about.
+   */
+  readonly unique: boolean;
   /** The share of rows whose value is missing, from 0 to 1. */
   missing: number;
   /**
@@ -26,6 +34,8 @@ export interface ColumnStats {
    */
   min: number | string | boolean | null;
   max: number | string | boolean | null;
+  /** Set when one of its numbers has a fraction, whatever type the column is declared. */
+  fractions?: true | undefined;
 }
 
 /** What suitability and settings read of a result, so they need not read its rows. */
@@ -180,6 +190,7 @@ function emptyStats(rowCount: number): ColumnStats {
   return {
     distinct: 0,
     distinctCapped: false,
+    unique: true,
     missing: rowCount === 0 ? 0 : 1,
     min: null,
     max: null,
@@ -207,6 +218,7 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
     return {
       distinct: Math.min(seen.size, DISTINCT_CAP),
       distinctCapped: seen.size > DISTINCT_CAP,
+      unique: seen.size + missing === rowCount,
       missing: missing / rowCount,
       min,
       max,
@@ -214,9 +226,12 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
   }
   const seen = new Set<unknown>();
   let capped = false;
+  // Among the rows counted; past the cap, until it is asked for.
+  let unique: boolean | undefined;
   let missing = 0;
   let min: number | string | boolean | null = null;
   let max: number | string | boolean | null = null;
+  let fractions = false;
   for (let row = 0; row < rowCount; row++) {
     const value = data[row];
     if (value === null || value === undefined || Number.isNaN(value)) {
@@ -224,19 +239,44 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
       continue;
     }
     if (!capped) {
+      if (seen.has(value)) unique = false;
       seen.add(value);
       if (seen.size > DISTINCT_CAP) capped = true;
     }
     if (min === null || value < min) min = value;
     if (max === null || value > max) max = value;
+    if (!fractions) fractions = Number.isFinite(value) && !Number.isInteger(value);
   }
   return {
     distinct: Math.min(seen.size, DISTINCT_CAP),
     distinctCapped: capped,
+    get unique() {
+      unique ??= !capped || allDifferent(data, rowCount);
+      return unique;
+    },
     missing: missing / rowCount,
     min,
     max,
+    ...(fractions ? { fractions: true as const } : {}),
   };
+}
+
+/** Whether no two of a column's values are the same, missing ones aside. */
+function allDifferent(data: readonly unknown[], rowCount: number): boolean {
+  const seen = new Set<unknown>();
+  for (let row = 0; row < rowCount; row++) {
+    const value = data[row];
+    if (value === null || value === undefined || Number.isNaN(value)) continue;
+    if (seen.has(value)) return false;
+    seen.add(value);
+  }
+  return true;
+}
+
+/** Whether each row holds a value of its own in a column: none missing, and no two the same. */
+export function oneRowAValue(stats: ResultStats, name: string): boolean {
+  const own = statsOf(stats, name);
+  return own.unique && own.missing === 0;
 }
 
 /** A column's statistics, or those of a column with no values when the result lacks it. */

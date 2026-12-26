@@ -1,4 +1,4 @@
-import type { Json, ResultColumn } from "@novi/core";
+import { columnHint, type Json, type ResultColumn } from "@novi/core";
 import {
   acceptsColumn,
   type ColorControl,
@@ -244,8 +244,9 @@ export function MemberSetting({ control, path, current, context }: ControlProps<
     names,
     (name) =>
       context.series.find((series) => (series.settingKey ?? series.key) === name)?.label ??
-      context.result.columns.find((column) => column.name === name)?.displayName ??
-      name,
+      context.labels.get(name) ??
+      columnHint(name) ??
+      t("Missing column"),
   );
   const options = names.map((name) => ({ value: name, label: labels.get(name) ?? name }));
   return (
@@ -282,7 +283,10 @@ export function ColumnSetting({ control, path, current, context }: ControlProps<
   const columns = offeredColumns(control, panelState(context));
   const options = [
     ...(control.min === 0 ? [{ value: NONE, label: t("None") }] : []),
-    ...columns.map((column) => ({ value: column.name, label: column.displayName })),
+    ...columns.map((column) => ({
+      value: column.name,
+      label: context.labels.get(column.name) ?? column.displayName,
+    })),
   ];
   const choose = (value: string) => context.set(path, value === NONE ? null : value);
   const value = chosen === null ? (control.min === 0 ? NONE : null) : chosen;
@@ -359,8 +363,7 @@ export function ColumnListSetting({
     (name): name is string => typeof name === "string",
   );
   const columns = offeredColumns(control, panelState(context));
-  const byName = new Map(context.result.columns.map((column) => [column.name, column]));
-  const chosen = names.filter((name) => byName.has(name));
+  const chosen = names.filter((name) => context.labels.has(name));
   const rest = columns.filter((column) => !chosen.includes(column.name));
   const put = (next: string[]) => context.set(path, next satisfies Json);
   const move = (from: number, to: number) => {
@@ -378,7 +381,7 @@ export function ColumnListSetting({
           {chosen.length > 0 ? (
             <ol className="viz-columns__list">
               {chosen.map((name, index) => {
-                const label = byName.get(name)?.displayName ?? name;
+                const label = context.labels.get(name) ?? t("Missing column");
                 // What cannot act is not shown: no order for one column, no way out below the least.
                 return (
                   <li key={name} className="viz-columns__item">
@@ -419,7 +422,10 @@ export function ColumnListSetting({
           {rest.length > 0 && chosen.length < control.max ? (
             <AddColumn
               label={row.label}
-              options={rest.map((column) => ({ value: column.name, label: column.displayName }))}
+              options={rest.map((column) => ({
+                value: column.name,
+                label: context.labels.get(column.name) ?? column.displayName,
+              }))}
               onAdd={(name) => put([...chosen, name])}
             />
           ) : null}
@@ -587,7 +593,7 @@ export function PaletteSelect({
 
 /** A band of a gauge as stored: up to a value, in a color or the automatic one. */
 interface Band {
-  to: number | null;
+  to: number;
   color?: string | undefined;
 }
 
@@ -598,12 +604,19 @@ function readBands(value: unknown): Band[] {
     const { to, color } = entry as { to?: unknown; color?: unknown };
     return [
       {
-        to: typeof to === "number" ? to : null,
+        to: typeof to === "number" ? to : 0,
         color: typeof color === "string" ? color : undefined,
       },
     ];
   });
 }
+
+/** Bands as they are stored. */
+const storedBands = (bands: readonly Band[]): Json =>
+  bands.map((band) => ({
+    to: band.to,
+    ...(band.color !== undefined ? { color: band.color } : {}),
+  }));
 
 /** Colored ranges of a dial, each up to its end, in order. */
 export function BandsSetting({
@@ -619,13 +632,7 @@ export function BandsSetting({
       context.reset(path);
       return;
     }
-    context.set(
-      path,
-      next.map((band) => ({
-        to: band.to ?? 0,
-        ...(band.color !== undefined ? { color: band.color } : {}),
-      })),
-    );
+    context.set(path, storedBands(next));
   };
   const row = rowProps(control, path, context);
   return (
@@ -637,8 +644,14 @@ export function BandsSetting({
               <NumberField
                 size="compact"
                 aria-label={t("Band {number} ends at", { number: index + 1 })}
+                needed
                 value={band.to}
-                hold={() => context.hold(path)}
+                hold={() =>
+                  context.hold(path, {
+                    values: [[String(index), "to"]],
+                    written: storedBands(bands),
+                  })
+                }
                 onValueChange={(to) =>
                   write(bands.map((other, at) => (at === index ? { ...other, to } : other)))
                 }

@@ -4,7 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { useBoxes } from "../visualization/harness.tsx";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
-import { FakeDashboardApi, openDashboard, QUESTIONS, question, shownOf } from "./harness.tsx";
+import {
+  FakeDashboardApi,
+  openDashboard,
+  QUESTIONS,
+  question,
+  questionReads,
+  shownOf,
+} from "./harness.tsx";
 
 /**
  * The answer a card shows is the answer to the card as it is now: after a
@@ -181,7 +188,7 @@ describe("a card answered for another revision of its question", () => {
     const card = await screen.findByRole("region", { name: "Orders" });
     await waitFor(() => expect(within(card).getByText("5")).toBeDefined());
     await waitFor(() => expect(api.runs).toHaveLength(2));
-    expect(api.callsTo("GET", new RegExp(`/questions/${saved.id}$`)).length).toBeGreaterThan(0);
+    expect(questionReads(api).flat()).toContain(saved.id);
     // Read again, the card is called as the question now is.
     const renamed = await screen.findByRole("region", { name: "Orders, all of them" });
 

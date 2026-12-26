@@ -1,5 +1,6 @@
 import {
   COLUMN_SETTINGS_KEY,
+  columnHint,
   type Json,
   SERIES_SETTINGS_KEY,
   type SeriesAxis,
@@ -201,7 +202,7 @@ export class SettingsReader {
     const others = this.columns.filter(isMeasure).map(({ name }) => name);
     const apart = measureNames([...new Set([...names, ...others, column])], (name) =>
       columnNamed(this.columns, name) === undefined
-        ? (savedName({ stored: this.stored }, name) ?? name)
+        ? (savedName({ stored: this.stored }, name) ?? columnHint(name) ?? "Missing column")
         : title(name),
     );
     return { column: apart.get(column) ?? column, instead: apart.get(instead) ?? instead };

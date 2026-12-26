@@ -18,6 +18,8 @@ export function takeChangedQuestion(
     void queryClient.invalidateQueries({ queryKey: key });
     return null;
   }
+  // A read begun before the change would put the version it found over this one.
+  void queryClient.cancelQueries({ queryKey: key, exact: true });
   queryClient.setQueryData(key, answer);
   return answer;
 }

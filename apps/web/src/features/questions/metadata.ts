@@ -23,6 +23,7 @@ import {
   endSourceTables,
   failedReads,
   fetchTables,
+  questionQuery,
   type TableAddress,
   tableKey,
   useTables,
@@ -365,14 +366,16 @@ export function withReadQuestions(queryClient: QueryClient, context: EditContext
   };
 }
 
-/** What the query library knows of a saved question the page has read: its data source too. */
+/** What the query library knows of a saved question the page has read: its data source and what it asks too. */
 export function questionInfo(
-  question: Pick<Question, "name" | "resultColumns" | "datasourceId">,
+  question: Pick<Question, "name" | "resultColumns" | "datasourceId" | "query">,
 ): QuestionInfo {
   return {
     name: question.name,
     columns: question.resultColumns,
     datasourceId: question.datasourceId,
+    query: question.query,
+    remembered: true,
   };
 }
 
@@ -431,7 +434,7 @@ export function useMetadataReadings(
   const dependencies = new Map([...queries].map(([key, query]) => [key, inputsOf(client, query)]));
   const ids = [...new Set([...dependencies.values()].flat())].sort();
   const questions = useQueries({
-    queries: ids.map((id) => apiQuery(questionRoutes.get, { params: { id } })),
+    queries: ids.map((id) => questionQuery(client, id)),
   });
   const questionAt = new Map(ids.map((id, index) => [id, questions[index]]));
   const revisions = questions

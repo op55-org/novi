@@ -18,6 +18,19 @@ const refusal = (promise: Promise<unknown>) =>
   );
 
 describe("a chart whose saved column is gone", () => {
+  it("names a missing SQL selection by its label and keeps the key only for repair", async () => {
+    const key = `__novi_${"a".repeat(32)}_g1p1_${"b".repeat(32)}_amount`;
+    for (const [column, label] of [
+      [key, "amount"],
+      [`orders__${key}`, "amount"],
+      [`__novi_${"a".repeat(64)}`, "Missing column"],
+    ] as const) {
+      const error = await refusal(draw("line", fixtures.revenueByMonth(), { y: [column] }));
+      expect(staleSettings(error)?.[0]?.column).toBe(column);
+      expect(error).toMatchObject({ message: `Y axis: “${label}” is no longer in the results.` });
+    }
+  });
+
   it("is not drawn with another column under its title, and says which is gone", async () => {
     // Saved as bars of revenue titled Revenue; the results now hold orders only.
     const error = await refusal(

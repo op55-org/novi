@@ -1,7 +1,9 @@
 import "./sign-in.css";
 import type { SignInProviderKind } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { useRef } from "react";
+import { ofSameThing } from "../../../app/shell/keyboard.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
@@ -116,16 +118,30 @@ function NewProviderForm({
   groups: Parameters<typeof ProviderForm>[0]["groups"];
   several: boolean;
 }) {
+  const router = useRouter();
   const navigate = useNavigate();
   const toast = useToast();
+  const made = useRef(false);
   return (
     <ProviderForm
       key={kind.type}
       kind={kind}
       groups={groups}
-      onSaved={(provider) => {
-        toast({ tone: "success", title: t("Added {name}", { name: provider.name }) });
-        void navigate({ to: "/admin/sign-in/$id", params: { id: provider.id }, search: {} });
+      onSaved={(provider, left) => {
+        toast({
+          tone: "success",
+          title: made.current ? t("Saved") : t("Added {name}", { name: provider.name }),
+        });
+        made.current = true;
+        // What was changed while it was being added is saved here first.
+        if (!left) {
+          void navigate({
+            to: "/admin/sign-in/$id",
+            params: { id: provider.id },
+            search: {},
+            ...ofSameThing(router),
+          });
+        }
       }}
       cancel={
         several ? (

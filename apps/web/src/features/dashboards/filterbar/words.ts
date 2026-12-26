@@ -1,5 +1,10 @@
 import type { Parameter, ParameterValue } from "@novi/core";
-import { dayWords as day, rangeWords as range, valueWords as value } from "@novi/query";
+import {
+  dayWords as day,
+  parameterComparisons,
+  rangeWords as range,
+  valueWords as words,
+} from "@novi/query";
 import { locale, t } from "../../../i18n/index.ts";
 
 export { QUICK_RANGES } from "@novi/query";
@@ -11,34 +16,38 @@ export const rangeWords = (from: string | null, to: string | null, zone: string)
   range(from, to, zone, locale(), t);
 /** The dashboard filter's displayed value. */
 export const valueWords = (parameter: Parameter, v: ParameterValue, zone: string) =>
-  value(parameter, v, zone, locale(), t);
+  words(parameter, v, zone, locale(), t);
 
-/** The operators each kind of filter offers, with their names. */
-export function operatorsOf(
-  type: Parameter["type"],
-): { value: NonNullable<Parameter["operator"]>; label: string }[] {
-  switch (type) {
-    case "text":
-      return [
-        { value: "equals", label: t("Is") },
-        { value: "not-equals", label: t("Is not") },
-        { value: "contains", label: t("Contains") },
-        { value: "starts-with", label: t("Starts with") },
-      ];
-    case "number":
-      return [
-        { value: "equals", label: t("Equal to") },
-        { value: "between", label: t("Between") },
-        { value: "greater-than", label: t("More than") },
-        { value: "less-than", label: t("Less than") },
-      ];
-    case "date":
-      return [
-        { value: "equals", label: t("On") },
-        { value: "greater-than", label: t("After") },
-        { value: "less-than", label: t("Before") },
-      ];
-    default:
-      return [];
+type Comparison = NonNullable<Parameter["operator"]>;
+
+/** What a comparison is called on a kind of filter. */
+function comparisonLabel(type: Parameter["type"], operator: Comparison): string {
+  const number = type === "number";
+  const date = type === "date";
+  switch (operator) {
+    case "equals":
+      return number ? t("Equal to") : date ? t("On") : t("Is");
+    case "not-equals":
+      return number ? t("Not equal to") : date ? t("Not on") : t("Is not");
+    case "contains":
+      return t("Contains");
+    case "starts-with":
+      return t("Starts with");
+    case "between":
+      return t("Between");
+    case "greater-than":
+      return date ? t("After") : t("More than");
+    case "less-than":
+      return date ? t("Before") : t("Less than");
   }
+}
+
+/**
+ * The comparisons a kind of filter offers, with their names, as the query
+ * library has them; none for a kind with one, which leaves nothing to choose.
+ */
+export function operatorsOf(type: Parameter["type"]): { value: Comparison; label: string }[] {
+  const offered = parameterComparisons(type);
+  if (offered.length < 2) return [];
+  return offered.map((value) => ({ value, label: comparisonLabel(type, value) }));
 }

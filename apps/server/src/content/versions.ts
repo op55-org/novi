@@ -22,13 +22,15 @@ import { canSeeData, queryAccess } from "../access/query-access.ts";
 import { cursorSeal, decodeCursor, encodeCursor } from "../db/pages.ts";
 import { revisions, users } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { columnsFor } from "../pipeline/choices.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { resolveSources } from "../pipeline/sources.ts";
 import type { Actor, Services } from "../services.ts";
 import { cardQuestions, draftCards, loadDashboard, saveDashboard } from "./dashboards.ts";
 import { dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
 import { querySentence } from "./query-sentence.ts";
-import { canSeeQuestion, loadQuestion, updateQuestion, type WithinChange } from "./questions.ts";
+import { canSeeQuestion, loadQuestion, updateQuestion } from "./questions.ts";
+import type { WithinChange } from "./save.ts";
 
 type Snapshot = DashboardSnapshot | QuestionSnapshot;
 const unavailable = () =>
@@ -316,7 +318,13 @@ export async function readVersion(
     return {
       ...base,
       kind: "question",
-      question: { name, description, query, visualization, resultColumns },
+      question: {
+        name,
+        description,
+        query,
+        visualization,
+        resultColumns: await columnsFor(services, checker, { query, resultColumns }),
+      },
       sentence: query.type === "native" ? null : await sentence(services, checker, snapshot),
     };
   }

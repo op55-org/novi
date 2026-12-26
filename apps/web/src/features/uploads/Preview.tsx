@@ -69,19 +69,18 @@ function linkHelp(links: UploadImpact["links"]) {
 function audience(review: UploadReview, impact: UploadImpact) {
   const count = impact.links?.count ?? 0;
   if (!count && !review.groups.length) return t("Only administrators can see these rows.");
-  const people = [t("administrators"), ...review.groups];
-  if (count)
-    people.push(
-      count === 1
-        ? t("anyone with the public link")
-        : t("anyone with one of {count} public links", { count }),
-    );
-  const groups = new Intl.ListFormat(locale()).format(people);
-  const visible =
+  const groups = new Intl.ListFormat(locale()).format([t("administrators"), ...review.groups]);
+  const rows = t("Rows visible to {groups}.", { groups });
+  if (!count) return rows;
+  const visitors =
+    count === 1
+      ? t("anyone with the public link")
+      : t("anyone with one of {count} public links", { count });
+  const results =
     impact.links?.mayRead || impact.links?.uncertain.count
-      ? t("Rows may be visible to {groups}.", { groups })
-      : t("Rows visible to {groups}.", { groups });
-  return [visible, linkHelp(impact.links)].filter(Boolean).join(" ");
+      ? t("Results from this file may be visible to {visitors}.", { visitors })
+      : t("Linked results visible to {visitors}.", { visitors });
+  return [rows, results, linkHelp(impact.links)].filter(Boolean).join(" ");
 }
 
 type NameList = { title: string; items: string[] };
@@ -180,9 +179,11 @@ export function Impact({
         })
       : null,
     names?.gone.length
-      ? t("Links will lose {columns}.", {
-          columns: columns(t("Fields links will lose"), names.gone),
-        })
+      ? names.gone.length === 1
+        ? t("Links will lose the input {column}.", { column: list.format(names.gone) })
+        : t("Links will lose the inputs {columns}.", {
+            columns: columns(t("Inputs links will lose"), names.gone),
+          })
       : null,
     addresses(t("Public links that will show fewer columns"), links?.fewer),
     addresses(t("Links where questions cannot be shown"), links?.broken),
@@ -247,19 +248,18 @@ export function Impact({
       : null,
     impact.others ? t("Other affected uses · {count}.", { count: impact.others }) : null,
   ].filter(Boolean);
-  const mapped = links?.exposures?.filter(
-    ({ field, outputs, calculated }) => calculated || outputs.some((name) => name !== field),
-  );
+  const mapped = links?.exposures;
   const expandable = details.length || readers?.others || links?.losses?.length || mapped?.length;
   if (all && mapped?.length) {
-    const mappings = mapped.flatMap(({ reference, field, calculated, outputs }) =>
-      outputs
-        .filter((output) => calculated || field !== output)
-        .map((output) =>
-          calculated
-            ? t("{link} uses {field} to calculate {output}.", { link: reference, field, output })
-            : t("{link} can show {field} as {output}.", { link: reference, field, output }),
-        ),
+    // Every mapping the server sent, whatever its names. Two of one name differ by their link or
+    // by what they calculate.
+    const mappings = mapped.flatMap(({ reference: link, field, calculation, used, outputs }) =>
+      outputs.map((output) => {
+        const words = used
+          ? t("{link} uses {field} to calculate {output}", { link, field, output })
+          : t("{link} can show {field} as {output}", { link, field, output });
+        return calculation ? `${words} · ${calculation}.` : `${words}.`;
+      }),
     );
     details.push({ title: t("Linked outputs"), items: mappings });
   }

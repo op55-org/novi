@@ -1,0 +1,393 @@
+/*
+ * Novi's type and colors on the generator's theme. The values are those of
+ * the app (docs/design.md, "Color" and "Type"); the names are the
+ * generator's.
+ */
+
+:root {
+  --rp-font-family-base: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  --rp-font-family-mono: "Atkinson Hyperlegible Mono Variable", ui-monospace, monospace;
+  --rp-radius: 8px;
+  --rp-radius-small: 6px;
+  --rp-radius-large: 12px;
+  --rp-sidebar-width: 280px;
+  --rp-content-max-width: 920px;
+  --docs-focus: #f2c230;
+}
+
+html:not(.rp-dark) {
+  --rp-c-bg: #fff;
+  --rp-c-bg-soft: #f2f4f3;
+  --rp-c-bg-mute: #e9edec;
+  --rp-c-bg-alt: #f2f4f3;
+  --rp-c-divider: #b7c2c2;
+  --rp-c-divider-light: #d8dfde;
+  --rp-c-text-0: #10262b;
+  --rp-c-text-1: #10262b;
+  --rp-c-text-2: #51666b;
+  --rp-c-text-3: #51666b;
+  --rp-c-text-4: #8b9b9e;
+  --rp-c-text-code: #10262b;
+  --rp-c-text-code-bg: #e9edec;
+  --rp-c-text-code-border: transparent;
+  --rp-c-brand: #0b5c66;
+  --rp-c-brand-light: #0b5c66;
+  --rp-c-brand-lighter: #e2f0f1;
+  --rp-c-brand-dark: #0b5c66;
+  --rp-c-brand-darker: #084850;
+  --rp-c-brand-tint: #e2f0f1;
+  --rp-c-link: #0b5c66;
+  --rp-c-gray: #51666b;
+  --rp-c-gray-light-1: #51666b;
+  --rp-code-title-bg: #f2f4f3;
+  --rp-code-block-bg: #f2f4f3;
+  --rp-code-block-color: #10262b;
+  --shiki-token-constant: #0b5c66;
+  --shiki-token-string: #7a4a00;
+  --shiki-token-string-expression: #7a4a00;
+  --shiki-token-comment: #51666b;
+  --shiki-token-keyword: #8a2b52;
+  --shiki-token-parameter: #10262b;
+  --shiki-token-function: #084850;
+  --shiki-token-punctuation: #51666b;
+  --shiki-token-link: #0b5c66;
+  --docs-focus-gap: #fff;
+  --docs-focus-edge: #10262b;
+}
+
+html.rp-dark {
+  --rp-c-bg: #0d181b;
+  --rp-c-bg-soft: #14232a;
+  --rp-c-bg-mute: #1b2e35;
+  --rp-c-bg-alt: #14232a;
+  --rp-c-divider: #44595f;
+  --rp-c-divider-light: #27393f;
+  --rp-c-text-0: #e7eeee;
+  --rp-c-text-1: #e7eeee;
+  --rp-c-text-2: #9baeb1;
+  --rp-c-text-3: #9baeb1;
+  --rp-c-text-4: #6b8086;
+  --rp-c-text-code: #e7eeee;
+  --rp-c-text-code-bg: #1b2e35;
+  --rp-c-text-code-border: transparent;
+  --rp-c-brand: #62c6d0;
+  --rp-c-brand-light: #62c6d0;
+  --rp-c-brand-lighter: #143a41;
+  --rp-c-brand-dark: #62c6d0;
+  --rp-c-brand-darker: #8adbe3;
+  --rp-c-brand-tint: #143a41;
+  --rp-c-link: #62c6d0;
+  --rp-c-gray: #9baeb1;
+  --rp-c-gray-light-1: #9baeb1;
+  --rp-code-title-bg: #14232a;
+  --rp-code-block-bg: #14232a;
+  --rp-code-block-color: #e7eeee;
+  --shiki-token-constant: #8adbe3;
+  --shiki-token-string: #f0c987;
+  --shiki-token-string-expression: #f0c987;
+  --shiki-token-comment: #9baeb1;
+  --shiki-token-keyword: #f0a3c0;
+  --shiki-token-parameter: #e7eeee;
+  --shiki-token-function: #8adbe3;
+  --shiki-token-punctuation: #9baeb1;
+  --shiki-token-link: #62c6d0;
+  --docs-focus: #f5cb45;
+  --docs-focus-gap: #0d181b;
+  --docs-focus-edge: #f5cb45;
+}
+
+/* Focus is seen on everything that takes it; the theme hides it on buttons. */
+:where(a, button, summary, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--docs-focus-edge);
+  outline-offset: 2px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 4px var(--docs-focus);
+}
+#content:focus,
+#content:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.docs-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.docs-skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: var(--rp-c-brand);
+  color: var(--rp-c-bg);
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+.docs-skip:focus {
+  transform: none;
+}
+
+/* The bar */
+
+.rp-nav__title__link {
+  gap: 4px;
+  font-size: 1.125rem;
+}
+.docs-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 200px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--rp-c-divider);
+  border-radius: 6px;
+  background: var(--rp-c-bg);
+  color: var(--rp-c-text-2);
+  font-size: 0.9375rem;
+  cursor: pointer;
+}
+.docs-search:hover {
+  border-color: var(--rp-c-brand);
+  color: var(--rp-c-text-1);
+}
+.docs-search__key {
+  margin-left: auto;
+  font-family: inherit;
+  font-size: 0.8125rem;
+}
+.docs-appearance {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  background: none;
+  color: var(--rp-c-text-2);
+  cursor: pointer;
+}
+.docs-appearance:hover {
+  background: var(--rp-c-bg-mute);
+  color: var(--rp-c-text-1);
+}
+.docs-appearance__dark,
+.rp-dark .docs-appearance__light {
+  display: none;
+}
+.rp-dark .docs-appearance__dark {
+  display: block;
+}
+@media (max-width: 768px) {
+  .docs-search {
+    min-width: 44px;
+    height: 44px;
+    justify-content: center;
+    border-color: transparent;
+  }
+  .docs-search__word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .docs-search__key {
+    display: none;
+  }
+  .docs-appearance {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/*
+ * The chosen result: white on a light brand color cannot be read in the
+ * dark theme. The generator colors each part by two classes, and its sheet
+ * may be read after this one, so these rules are stronger by a class.
+ */
+.rp-dark .rp-suggest-item--current .rp-suggest-item__link,
+.rp-dark .rp-suggest-item--current .rp-suggest-item__icon,
+.rp-dark .rp-suggest-item--current .rp-suggest-item__statement,
+.rp-dark .rp-suggest-item--current .rp-suggest-item__mark,
+.rp-dark .rp-suggest-item--current .rp-suggest-item__title,
+.rp-dark .rp-suggest-item--current .rp-suggest-item__action-icon {
+  color: var(--rp-c-bg);
+}
+
+/* The page that is not there */
+
+.docs-missing {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 96px 24px;
+}
+.docs-missing h1 {
+  margin-bottom: 1rem;
+  font-size: 2rem;
+  font-weight: 600;
+}
+.docs-missing p {
+  margin-bottom: 1rem;
+}
+.docs-missing a {
+  color: var(--rp-c-link);
+  text-decoration: underline;
+}
+
+/* The pages, by who reads them */
+
+.docs-pages__group {
+  margin-bottom: 4px;
+}
+.docs-pages summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--rp-c-text-1);
+  font-weight: 600;
+  font-size: 0.9375rem;
+  cursor: pointer;
+  list-style: none;
+}
+.docs-pages summary::-webkit-details-marker {
+  display: none;
+}
+.docs-pages summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid var(--rp-c-text-2);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform 120ms ease;
+}
+.docs-pages details[open] > summary::before {
+  transform: rotate(45deg);
+}
+.docs-pages summary:hover {
+  background: var(--rp-c-bg-mute);
+}
+.docs-pages ul {
+  margin: 0 0 12px 11px;
+  padding-left: 11px;
+  border-left: 1px solid var(--rp-c-divider-light);
+}
+.docs-pages li a {
+  display: block;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--rp-c-text-2);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+.docs-pages li a:hover {
+  background: var(--rp-c-bg-mute);
+  color: var(--rp-c-text-1);
+}
+.docs-pages li a[aria-current="page"] {
+  background: var(--rp-c-brand-tint);
+  color: var(--rp-c-link);
+  font-weight: 600;
+}
+@media (max-width: 768px) {
+  .docs-pages summary,
+  .docs-pages li a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  /* The generator only moves the closed drawer out of sight, where Tab still finds its links. */
+  .rp-doc-layout__sidebar:not(.rp-doc-layout__sidebar--open) {
+    visibility: hidden;
+  }
+}
+/* Where the pages are always shown they cover the button that opens them. */
+@media (min-width: 769px) {
+  .rp-sidebar-menu__left {
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .docs-pages summary::before {
+    transition: none;
+  }
+}
+
+/* The page */
+
+.rp-doc {
+  font-size: 1.0625rem;
+  line-height: 1.65;
+}
+.rp-doc h1 {
+  font-size: 2rem;
+  line-height: 1.2;
+}
+.rp-doc h2 {
+  margin-top: 2.5rem;
+  margin-bottom: 0.75rem;
+  font-size: 1.375rem;
+  line-height: 1.3;
+}
+.rp-doc h2:first-of-type::before {
+  display: none;
+}
+.rp-doc h3 {
+  margin-top: 2rem;
+  margin-bottom: 0.5rem;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+.rp-doc h4 {
+  font-size: 1rem;
+}
+.rp-doc a.rp-link:not(.rp-header-anchor) {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.rp-doc .rp-header-anchor:focus-visible {
+  opacity: 1;
+}
+.rp-doc table {
+  border-radius: 0;
+  border: 0;
+}
+.rp-doc thead {
+  background: none;
+}
+.rp-doc th {
+  padding: 6px 16px 6px 0;
+  border-bottom: 1px solid var(--rp-c-divider);
+  color: var(--rp-c-text-2);
+  font-size: 0.9375rem;
+}
+.rp-doc td {
+  padding: 9px 16px 9px 0;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  vertical-align: top;
+}
+.rp-doc tbody tr:hover {
+  background: none;
+}
+.rp-doc img {
+  margin: 1.5rem 0;
+  border: 1px solid var(--rp-c-divider-light);
+  border-radius: 8px;
+}
+.rp-doc :not(pre) > code {
+  padding: 1px 5px;
+  border: 0;
+  border-radius: 4px;
+}

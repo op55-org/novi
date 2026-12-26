@@ -4,6 +4,7 @@ import {
   historyRoutes,
   questionRoutes,
   searchRoutes,
+  settingsForEveryone,
   settingsRoutes,
   trashRoutes,
 } from "@novi/core";
@@ -28,6 +29,7 @@ import {
 } from "./collections.ts";
 import {
   createDashboard,
+  createDashboardWith,
   getDashboard,
   moveDashboard,
   saveDashboard,
@@ -40,6 +42,7 @@ import {
   getQuestion,
   moveQuestion,
   questionDependents,
+  readQuestions,
   setQuestionTrashed,
   updateQuestion,
 } from "./questions.ts";
@@ -54,7 +57,7 @@ import {
 /** Collections, questions, dashboards, search, recent items, the trash, and instance settings. */
 export function registerContentRoutes(router: Router, services: Services): void {
   router.route(collectionRoutes.tree, async ({ subject }) =>
-    collectionTops(services, accessFor(services, subject), subject),
+    collectionTops(services, accessFor(services, subject)),
   );
   router.route(collectionRoutes.children, async ({ subject, params, query }) => {
     const part = await collectionChildren(services, accessFor(services, subject), params.id, query);
@@ -101,12 +104,17 @@ export function registerContentRoutes(router: Router, services: Services): void 
   // A save from an agent's draft finishes it in the save's transaction (`finishedByPage`).
   router.route(questionRoutes.create, async ({ subject, actor, body: { draftId, ...body } }) =>
     createQuestion(services, accessFor(services, subject), actor, body, {
-      within: finishedByPage(services, subject, "question", draftId),
+      draft: finishedByPage(services, subject, "question", draftId),
     }),
   );
   router.route(questionRoutes.get, async ({ subject, params }) =>
     getQuestion(services, accessFor(services, subject), subject, params.id),
   );
+  router.route(questionRoutes.read, async ({ subject, body }) => ({
+    questions: (await readQuestions(services, accessFor(services, subject), body.ids)).map(
+      (read) => ("error" in read ? { id: read.id, ...read.error.toBody() } : read),
+    ),
+  }));
   router.route(questionRoutes.dependents, async ({ subject, params }) =>
     questionDependents(services, accessFor(services, subject), params.id),
   );
@@ -114,7 +122,7 @@ export function registerContentRoutes(router: Router, services: Services): void 
     questionRoutes.update,
     async ({ subject, actor, params, body: { draftId, ...body } }) =>
       updateQuestion(services, accessFor(services, subject), actor, params.id, body, {
-        within: finishedByPage(services, subject, "question", draftId),
+        draft: finishedByPage(services, subject, "question", draftId),
       }),
   );
   router.route(questionRoutes.move, async ({ subject, actor, params, body }) =>
@@ -141,9 +149,14 @@ export function registerContentRoutes(router: Router, services: Services): void 
     ),
   );
 
-  router.route(dashboardRoutes.create, async ({ subject, actor, body }) =>
-    createDashboard(services, accessFor(services, subject), actor, body),
-  );
+  router.route(dashboardRoutes.create, async ({ subject, actor, body }) => {
+    const checker = accessFor(services, subject);
+    if (!("cards" in body)) return createDashboard(services, checker, actor, body);
+    const { draftId, ...document } = body;
+    return createDashboardWith(services, checker, actor, document, {
+      draft: finishedByPage(services, subject, "dashboard", draftId),
+    });
+  });
   router.route(dashboardRoutes.get, async ({ subject, params }) =>
     getDashboard(services, accessFor(services, subject), subject, params.id),
   );
@@ -151,7 +164,7 @@ export function registerContentRoutes(router: Router, services: Services): void 
     dashboardRoutes.save,
     async ({ subject, actor, params, body: { draftId, ...document } }) =>
       saveDashboard(services, accessFor(services, subject), actor, params.id, document, {
-        within: finishedByPage(services, subject, "dashboard", draftId),
+        draft: finishedByPage(services, subject, "dashboard", draftId),
       }),
   );
   for (const [kind, routes] of [
@@ -206,7 +219,10 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.publicRoute(settingsRoutes.baseMap, async () => ({
     baseMap: await readBaseMap(services.db, services.config),
   }));
-  router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
+  router.route(settingsRoutes.get, async () =>
+    settingsForEveryone(await readSettings(services.db, limits())),
+  );
+  router.route(settingsRoutes.administer, async () => readSettings(services.db, limits()));
   router.route(settingsRoutes.update, async ({ subject, actor, body, c }) => {
     await transaction(services.db, async (tx) => {
       const at = services.clock.now();

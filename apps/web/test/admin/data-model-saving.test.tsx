@@ -237,7 +237,7 @@ describe("a change that failed to save", () => {
     act(() => {
       void app.router.navigate({ to: "/admin/datasources" });
     });
-    const dialog = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
     await user.click(within(dialog).getByRole("button", { name: "Leave" }));
     await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/datasources"));
 
@@ -270,6 +270,31 @@ function priced() {
   api.seed(source, [orders]);
   return { api, source, orders };
 }
+
+describe("an undo offered for a saved change", () => {
+  it("goes when the source's data model is left, and what was saved is still said", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    const app = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await screen.findByRole("combobox", { name: "Meaning of Status" });
+    await chooseMeaning(user, "Email address");
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+
+    // Another table of the source is still inside it.
+    await act(() =>
+      app.router.navigate({
+        to: "/admin/data-model/$datasourceId",
+        params: { datasourceId: source.id },
+      }),
+    );
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+
+    await act(() => app.router.navigate({ to: "/admin/datasources" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(fieldPatches(api)).toHaveLength(1);
+  });
+});
 
 describe("the currency code of a field", () => {
   it("is dropped by Escape, and saved by leaving the field", async () => {
@@ -313,6 +338,14 @@ describe("the decimal places of a field", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "Type the number with digits only, like 1000.",
     );
+    // Nor the 1 on the way to a number that is not whole, which is then neither saved nor undone.
+    await user.clear(places());
+    await user.type(places(), "1.5");
+    await user.tab();
+    expect(screen.getByRole("alert").textContent).toBe("Type a whole number, like 1000.");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fieldPatches(api)).toHaveLength(0);
+    expect(screen.queryByText("Saved")).toBeNull();
     await user.clear(places());
     await user.type(places(), "10");
     await new Promise((resolve) => setTimeout(resolve, 50));

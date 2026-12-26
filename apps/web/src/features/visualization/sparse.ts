@@ -61,6 +61,36 @@ export function removeAt(settings: StoredSettings, path: SettingPath): StoredSet
 }
 
 /**
+ * `now` with the one value at `path` as `before` has it, and all else as it
+ * is: what undoing an edit of that value gives. A path goes into a list by
+ * position ("0"); a list that has lost or gained an entry since is left as it
+ * is, since nothing says which entry was edited. An object the edit made goes
+ * with the last of what it held, and one that stood empty stands.
+ */
+export function putBackAt(
+  now: Json | undefined,
+  before: Json | undefined,
+  path: SettingPath,
+): Json | undefined {
+  const [key, ...rest] = path;
+  if (key === undefined) return before;
+  if (Array.isArray(now)) {
+    if (!Array.isArray(before) || before.length !== now.length) return now;
+    const at = Number(key);
+    return now.map((entry, index) =>
+      index === at ? (putBackAt(entry, before[at], rest) ?? entry) : entry,
+    );
+  }
+  if (now !== undefined && !isObject(now)) return now;
+  const held = isObject(before) ? before : undefined;
+  const value = putBackAt(now && ownValue(now, key), held && ownValue(held, key), rest);
+  if (value !== undefined) return { ...now, [key]: value };
+  if (now === undefined) return undefined;
+  const { [key]: _, ...others } = now;
+  return held === undefined && Object.keys(others).length === 0 ? undefined : others;
+}
+
+/**
  * A visualization as a question or a card stores it: its type, its sparse
  * settings, and the version they are stored at, left out for 1.
  */

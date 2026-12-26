@@ -9,12 +9,12 @@ async function api(method, path, body) {
   const response = await fetch(`${base}/api/v1/${path}`, {
     method,
     headers: {
-      "Content-Type": "application/json",
+      "Content-Type": Buffer.isBuffer(body) ? "application/octet-stream" : "application/json",
       Origin: base,
       "X-Novi-Request": "1",
       Cookie: cookie,
     },
-    body: JSON.stringify(body),
+    body: Buffer.isBuffer(body) ? body : JSON.stringify(body),
   });
   const json = await response.json();
   if (!response.ok) throw new Error(`${path}: ${JSON.stringify(json)}`);
@@ -34,18 +34,11 @@ const collectionId = "00000000-0000-7000-8000-000000000010";
 const sample = (await api("GET", "datasources")).datasources.find(
   (source) => source.name === "Sample data",
 );
-function places(name, text) {
-  return api("POST", "questions", {
+const mapped = (name, query) =>
+  api("POST", "questions", {
     name,
     collectionId,
-    query: {
-      type: "native",
-      version: 1,
-      datasourceId: sample.id,
-      language: "sql",
-      tags: [],
-      text,
-    },
+    query,
     visualization: {
       type: "map",
       settings: {
@@ -57,6 +50,32 @@ function places(name, text) {
       },
     },
   });
+function places(name, text) {
+  return mapped(name, {
+    type: "native",
+    version: 1,
+    datasourceId: sample.id,
+    language: "sql",
+    tags: [],
+    text,
+  });
+}
+
+/** A table of a CSV, uploaded as a person's file is, once it can be asked. */
+async function uploaded(name, csv) {
+  const file = Buffer.from(csv);
+  const { id } = await api("POST", "uploads", { fileName: `${name}.csv`, size: file.length });
+  await api("PUT", `uploads/${id}/parts/0`, file);
+  await api("POST", `uploads/${id}/finish`);
+  const { token } = await api("POST", `uploads/${id}/preview`, { header: true });
+  await api("POST", `uploads/${id}/confirm`, { token, name });
+  for (let tries = 0; tries < 300; tries++) {
+    const status = await api("GET", `uploads/${id}`);
+    if (status.stage === "failed") throw new Error(`${name}: ${status.error}`);
+    if (status.table) return status.table;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(`${name} was not read in 30 seconds`);
 }
 const question = await places(
   "Shops by the bay",
@@ -135,8 +154,34 @@ await api("PUT", `dashboards/${scrolling.id}`, {
     ...[1, 2, 3].map((i) => ({ ...card(`North ${i}`, 0, 24, 12), y: i * 12, questionId: pole.id })),
   ],
 });
+// A question of a table, whose places lead to their rows when clicked, on a
+// dashboard with room to scroll. Madrid is first, as the walkthrough taps it.
+const cities = await uploaded(
+  "cities",
+  "city,latitude,longitude\nMadrid,40.4168,-3.7038\nVigo,42.2328,-8.7226\nBarcelona,41.3851,2.1734\nMalaga,36.7213,-4.4214\nGijon,43.5322,-5.6611\n",
+);
+const spain = await mapped("Cities of Spain", {
+  type: "structured",
+  version: 1,
+  datasourceId: cities.source,
+  source: { type: "table", schema: null, table: cities.name },
+  stages: [{}],
+});
+const touched = await api("POST", "dashboards", { name: "Spain", collectionId });
+await api("PUT", `dashboards/${touched.id}`, {
+  name: touched.name,
+  revision: touched.revision,
+  description: null,
+  parameters: [],
+  tabs: [],
+  cards: [
+    { ...card("Cities", 0, 24, 12), questionId: spain.id },
+    ...[1, 2].map((i) => ({ ...card(`North ${i}`, 0, 24, 12), y: i * 12, questionId: pole.id })),
+  ],
+});
 await checkMaps({
   scrolling,
+  touched,
   base,
   api,
   cookie,

@@ -40,10 +40,13 @@ export function needsSpread(
   if (shape.summary && columns.some((column) => column.kind === "aggregation")) {
     return summary;
   }
-  if (shape.numbers.length === 0 || !columns.some(isSpreadGroup)) {
-    return "Needs rows with a number and a grouping of names.";
+  const grouped = columns.some(isSpreadGroup);
+  if (shape.numbers.length === 0) {
+    return grouped
+      ? "Needs rows with a number."
+      : "Needs rows with a number and a grouping of names.";
   }
-  return undefined;
+  return grouped ? undefined : "Needs rows with a grouping of names.";
 }
 
 /**

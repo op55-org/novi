@@ -2,13 +2,13 @@ import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { datasourceRoutes, type NativeQuery, type Question, querySchema } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { ENGINES } from "../admin/engines.ts";
-import { column, resultOf } from "../dashboards/harness.tsx";
+import { column, Gate, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, datasource, ordersQuery, patternLanguage } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
@@ -116,6 +116,40 @@ function shop() {
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+describe("a SQL question on a phone", () => {
+  type Happy = typeof window & {
+    happyDOM?: { setViewport(viewport: { width: number; height: number }): void };
+  };
+  useBoxes(390, 844);
+
+  it("goes on to the next value the SQL needs in the sheet its controls are in", async () => {
+    (window as Happy).happyDOM?.setViewport({ width: 390, height: 844 });
+    try {
+      const api = shop();
+      api.questions.set(
+        ID,
+        savedQuestion(ID, "Large orders", {
+          ...byStatus(),
+          text: "SELECT id, total FROM orders WHERE status = {{status}} AND total > {{least}}",
+          tags: [
+            { name: "status", kind: "value", type: "text", required: true },
+            { name: "least", kind: "value", type: "number", required: true },
+          ],
+        }),
+      );
+      openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      const status = within(await screen.findByRole("dialog", { name: "Status" }));
+      await user.type(status.getByRole("combobox"), "paid{Enter}");
+      await user.click(status.getByRole("button", { name: "Apply" }));
+      expect(await screen.findByRole("dialog", { name: "Least" })).toBeDefined();
+      expect(lastRun(api)?.parameters).toEqual({ status: "paid" });
+    } finally {
+      (window as Happy).happyDOM?.setViewport({ width: 1024, height: 768 });
+    }
+  });
+});
+
 describe("a new SQL query", () => {
   useBoxes(1200, 800);
 
@@ -132,6 +166,7 @@ describe("a new SQL query", () => {
     await user.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(api.runs).toHaveLength(1));
     expect(lastRun(api)?.sql).toMatchObject({ text: "SELECT id, total FROM orders", tags: [] });
+    expect(lastRun(api)?.draftOf).toBeUndefined();
     expect(await within(await answer()).findByText("120")).toBeDefined();
     // The answer is a table first.
     expect(within(await answer()).getByRole("grid")).toBeDefined();
@@ -403,6 +438,55 @@ describe("a new SQL query", () => {
     expect(await within(await answer()).findByText("120")).toBeDefined();
   });
 
+  it.each([
+    {
+      over: "a dialog",
+      open: () => screen.getByRole("button", { name: "Save" }).click(),
+      field: () => screen.findByRole<HTMLInputElement>("textbox", { name: "Name" }),
+    },
+    {
+      over: "the search",
+      open: () => void fireEvent.keyDown(document.body, { key: "k", metaKey: true }),
+      field: () => screen.findByRole<HTMLInputElement>("combobox"),
+    },
+  ])("opens a tag's control once $over typed in is closed", async ({ open, field }) => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    // The fake refuses at once what it does not run; its refusal comes late here.
+    const late = new Gate();
+    late.close();
+    vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+      const reply = await api.fetch(url, init);
+      if (String(url).endsWith("/run")) await late.pass(init?.signal);
+      return reply;
+    });
+    const user = userEvent.setup();
+    type(await sqlEditor(), "SELECT id, total FROM orders WHERE status = {{status}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    act(open);
+    const typed = await field();
+    await user.type(typed, "Paid ");
+
+    // The refusal comes in the middle of the words: the rest goes where they began.
+    late.release();
+    await screen.findByText(/needs a value\./);
+    await user.keyboard("orders");
+    expect(typed.value).toBe("Paid orders");
+    expect(screen.queryByRole("dialog", { name: "Status" })).toBeNull();
+
+    await user.keyboard("{Escape}");
+    expect(await screen.findByRole("dialog", { name: "Status" })).toBeDefined();
+    // Once for each refusal: opening and closing something else does not ask again.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(open);
+    await field();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("marks as an optional clause only brackets around a tag: an index by an array is the text's", async () => {
     const api = shop();
     openQuestion(api, NEW_SQL);
@@ -643,6 +727,13 @@ describe("a new SQL query", () => {
       tags: [{ name: "status", kind: "value", type: "text" }],
     });
     await waitFor(() => expect(tab.router.state.location.pathname).toMatch(/^\/question\/0193b/));
+    // The dialog held the keyboard until then. It is on the page now, and not in the SQL.
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("main")));
+    await user.keyboard("x");
+    expect((await sqlEditor()).state.doc.toString()).toBe(
+      "SELECT id FROM orders [[WHERE status = {{status}}]]",
+    );
   });
 });
 
@@ -703,6 +794,8 @@ describe("a saved SQL question", () => {
     expect(lastRun(api)).toMatchObject({
       questionId: null,
       sql: { text: `${byStatus().text} LIMIT 10` },
+      // Its columns then have the names a chart saved over the question finds them by.
+      draftOf: ID,
     });
   });
 

@@ -1,5 +1,6 @@
 import { NoviError, type ResultSet } from "@novi/core";
 import { estimateText, type MeasureText, renderToSVG } from "herceg";
+import { ownWords } from "./as-table.ts";
 import type {
   Drawing,
   Notice,
@@ -162,10 +163,11 @@ export function drawPicture(
     );
   }
   const inner = width - 2 * PAD;
-  const named = settingText(first.settings, "title") || options.title.trim();
+  const own = ownWords(first.settings);
+  const named = own.title || options.title.trim();
   const title = wrap(named, inner, TITLE.size, TITLE.weight, measure, TITLE.lines);
   const about = wrap(
-    settingText(first.settings, "description"),
+    own.description,
     inner,
     DESCRIPTION.size,
     DESCRIPTION.weight,
@@ -276,13 +278,6 @@ function dataTime(
     when = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(instant);
   }
   return say("Data as of {when}", { when });
-}
-
-/** A text setting of resolved settings, trimmed; empty where there is none. */
-function settingText(settings: unknown, key: string): string {
-  if (settings === null || typeof settings !== "object" || !(key in settings)) return "";
-  const value = (settings as Record<string, unknown>)[key];
-  return typeof value === "string" ? value.trim() : "";
 }
 
 type Colors = ReturnType<typeof pictureColors>;

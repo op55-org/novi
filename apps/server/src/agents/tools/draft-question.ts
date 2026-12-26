@@ -1,9 +1,14 @@
-import { AUTO_VISUALIZATION, draftQuestionInput, draftQuestionOutput } from "@novi/core";
+import {
+  AUTO_VISUALIZATION,
+  checkQuestionSize,
+  draftQuestionInput,
+  draftQuestionOutput,
+} from "@novi/core";
 import { outputColumns } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { draftingChecker } from "../../access/checker.ts";
 import { requireWritableCollection } from "../../content/collections.ts";
-import { checkQuestionSize, getQuestion } from "../../content/questions.ts";
+import { getQuestion } from "../../content/questions.ts";
 import { dataSources } from "../../db/schema.ts";
 import { authorizeOnly } from "../../pipeline/run.ts";
 import { scopeFor } from "../../pipeline/scope.ts";

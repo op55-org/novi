@@ -55,6 +55,16 @@ const byTeam = () =>
       ["C", 6],
     ],
   );
+/** `values` counts of one team in 1,025 regions: more headings than a pivot's grid takes of one value. */
+const manyRegions = (values: number) =>
+  fixtures.makeResult(
+    [
+      TEAM,
+      REGION,
+      ...[COUNT, { ...COUNT, name: "returns", displayName: "Returns" }].slice(0, values),
+    ],
+    Array.from({ length: 1025 }, (_, i) => ["A", `R${i}`, 1, 2].slice(0, 2 + values)),
+  );
 /** Counts by month and team, of both signs. */
 const signed = () =>
   fixtures.makeResult(
@@ -950,6 +960,21 @@ export const NOTICES: readonly NoticeCase[] = [
     type: "gauge",
     result: byTeam,
     settings: { value: "count", min: 0, max: 100, bands: [{ to: 40, color: "green" }] },
+  },
+  {
+    source:
+      "Too many columns for a pivot, so its rows are shown as a table. Choose fewer values or filter “{column}”.",
+    where: "beside",
+    type: "pivot",
+    result: () => manyRegions(2),
+    settings: { rows: "team", pivot: "region" },
+  },
+  {
+    source: "Too many columns for a pivot, so its rows are shown as a table. Filter “{column}”.",
+    where: "beside",
+    type: "pivot",
+    result: () => manyRegions(1),
+    settings: { rows: "team", pivot: "region" },
   },
   // Said in the panel only, or in place of the drawing.
   {

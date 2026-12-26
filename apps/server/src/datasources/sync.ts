@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { IntrospectedColumn, IntrospectedTable } from "@novi/connectors";
 import { type FieldEdit, isNoviError, newId, type SyncProgress, type TableEdit } from "@novi/core";
 import { and, eq, or, sql } from "drizzle-orm";
@@ -8,6 +9,7 @@ import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
 import { finishPublishedFiles } from "../uploads/copy.ts";
+import { uploadedFields } from "./field.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
@@ -92,7 +94,11 @@ export interface SyncLimits {
   budgetMs: number;
 }
 
+type TableRow = typeof tables.$inferSelect;
 type FieldRow = typeof fields.$inferSelect;
+
+/** Rows one statement inserts, which keeps it under the limit on a statement's parameters. */
+const INSERT_ROWS = 1000;
 
 const edited = <T extends string>(list: readonly string[], property: T) => list.includes(property);
 const tableKey = (schema: string | null, name: string) => JSON.stringify([schema, name]);
@@ -108,6 +114,8 @@ const notReadIn = (round: number) =>
  * read. Run in the page's transaction after `holdRound`: the source's row,
  * which every change to its tables and fields holds first
  * (`holdSource`), keeps what it reads here as it is until it commits.
+ * Columns of `uploaded` files are shown under their own names, and keep
+ * their fields when only the case of their letters changes.
  */
 async function applyPage(
   tx: Executor,
@@ -115,9 +123,13 @@ async function applyPage(
   datasourceId: string,
   round: number,
   page: readonly IntrospectedTable[],
-  literalNames: boolean,
+  uploaded: boolean,
 ): Promise<{ read: number; changed: boolean }> {
   if (page.length === 0) return { read: 0, changed: false };
+  const foundOf = (table: IntrospectedTable) => ({
+    description: table.description,
+    mainTime: table.mainTime,
+  });
   const names = [...new Set(page.map((table) => table.name))];
   const existing = await tx
     .select()
@@ -126,6 +138,9 @@ async function applyPage(
   const byKey = new Map(existing.map((row) => [tableKey(row.schema, row.name), row]));
   let changed = false;
   const toRead: { tableId: string; table: IntrospectedTable }[] = [];
+  const found: (typeof tables.$inferInsert)[] = [];
+  /** Tables the listing gives as they are held: all of these are marked read together. */
+  const asBefore: string[] = [];
 
   for (const table of page) {
     const prior = byKey.get(tableKey(table.schema, table.name));
@@ -134,25 +149,33 @@ async function applyPage(
     toRead.push({ tableId, table });
     if (prior) {
       if (!prior.active || prior.kind !== table.kind) changed = true;
+      const next: Partial<TableRow> = {
+        kind: table.kind,
+        rowEstimate: table.rowEstimate,
+        partitionKey: table.partitionKey,
+        sortKey: table.sortKey,
+        active: true,
+        ...(table.description !== null && !edited<TableEdit>(prior.edited, "description")
+          ? { description: table.description }
+          : {}),
+        ...(edited<TableEdit>(prior.edited, "mainTime") ? {} : { mainTime: table.mainTime }),
+        found: foundOf(table),
+      };
+      if (
+        Object.entries(next).every(([key, value]) =>
+          isDeepStrictEqual(prior[key as keyof TableRow], value),
+        )
+      ) {
+        asBefore.push(tableId);
+        continue;
+      }
       await tx
         .update(tables)
-        .set({
-          kind: table.kind,
-          rowEstimate: table.rowEstimate,
-          partitionKey: table.partitionKey,
-          sortKey: table.sortKey,
-          active: true,
-          seenRound: round,
-          ...(table.description !== null && !edited<TableEdit>(prior.edited, "description")
-            ? { description: table.description }
-            : {}),
-          found: { description: table.description },
-          updatedAt: now,
-        })
+        .set({ ...next, seenRound: round, updatedAt: now })
         .where(eq(tables.id, tableId));
     } else {
       changed = true;
-      await tx.insert(tables).values({
+      found.push({
         id: tableId,
         datasourceId,
         schema: table.schema,
@@ -165,9 +188,10 @@ async function applyPage(
         rowEstimate: table.rowEstimate,
         partitionKey: table.partitionKey,
         sortKey: table.sortKey,
+        mainTime: table.mainTime,
         seenRound: round,
         edited: [],
-        found: { description: table.description },
+        found: foundOf(table),
         createdAt: now,
         updatedAt: now,
       });
@@ -175,6 +199,14 @@ async function applyPage(
   }
 
   if (toRead.length === 0) return { read: 0, changed };
+  for (let i = 0; i < found.length; i += INSERT_ROWS)
+    await tx.insert(tables).values(found.slice(i, i + INSERT_ROWS));
+  if (asBefore.length > 0) {
+    await tx
+      .update(tables)
+      .set({ seenRound: round, updatedAt: now })
+      .where(inIds(tables.id, asBefore));
+  }
   const fieldRows = await tx
     .select()
     .from(fields)
@@ -194,7 +226,8 @@ async function applyPage(
   const kept: string[] = [];
   const updates: (() => Promise<unknown>)[] = [];
   for (const { tableId, table } of toRead) {
-    if (applyColumns(tx, now, tableId, table, byTable.get(tableId) ?? [], inserts, kept, updates)) {
+    const rows = byTable.get(tableId) ?? [];
+    if (applyColumns(tx, now, tableId, table, rows, uploaded, inserts, kept, updates)) {
       changed = true;
     }
   }
@@ -215,10 +248,9 @@ async function applyPage(
     )
     .returning({ id: fields.id });
   if (gone.length > 0) changed = true;
-  if (literalNames) for (const field of inserts) field.displayName = field.name;
-  // Stay under the statement parameter limit when the listing holds several wide tables.
-  for (let i = 0; i < inserts.length; i += 1000)
-    await tx.insert(fields).values(inserts.slice(i, i + 1000));
+  if (uploaded) for (const field of inserts) field.displayName = field.name;
+  for (let i = 0; i < inserts.length; i += INSERT_ROWS)
+    await tx.insert(fields).values(inserts.slice(i, i + INSERT_ROWS));
   return { read: toRead.length, changed };
 }
 
@@ -233,11 +265,13 @@ function applyColumns(
   tableId: string,
   table: IntrospectedTable,
   existing: readonly FieldRow[],
+  uploaded: boolean,
   inserts: (typeof fields.$inferInsert)[],
   kept: string[],
   pending: (() => Promise<unknown>)[],
 ): boolean {
   const byName = new Map(existing.map((row) => [row.name, row]));
+  const held = uploaded ? uploadedFields(existing) : (name: string) => byName.get(name);
   const keys = new Map(table.foreignKeys.map((fk) => [fk.column, fk]));
   let changed = false;
 
@@ -259,12 +293,14 @@ function applyColumns(
       primaryKey: column.primaryKey || column.declaredPrimaryKey,
       foreignKey: reference !== undefined,
     });
+    const prior = held(column.name);
     const found = {
+      ...(prior && prior.name !== column.name ? { storedAs: column.name } : {}),
+      ...(column.exactGrouping ? { exactGrouping: column.exactGrouping } : {}),
       description: column.description,
       temporalStorage: column.temporalStorage,
       foreignKey: reference ? { ...reference.references, enforced: reference.enforced } : null,
     };
-    const prior = byName.get(column.name);
     if (!prior) {
       changed = true;
       inserts.push(newField(now, tableId, column, inferred, foreignKey, found));
@@ -280,6 +316,7 @@ function applyColumns(
       declaredPrimaryKey: column.declaredPrimaryKey,
       position: column.position,
       active: true,
+      ...(uploaded && !edited<FieldEdit>(own, "displayName") ? { displayName: column.name } : {}),
       ...(edited<FieldEdit>(own, "temporalStorage")
         ? {}
         : { temporalStorage: column.temporalStorage }),
@@ -296,6 +333,7 @@ function applyColumns(
     if (differs.length === 0) continue;
     const shape = new Set([
       "active",
+      "displayName",
       "databaseType",
       "baseType",
       "position",
@@ -305,7 +343,12 @@ function applyColumns(
       "temporalStorage",
       "foreignKey",
     ]);
-    if (differs.some(([key]) => shape.has(key))) changed = true;
+    if (
+      prior.found.exactGrouping !== found.exactGrouping ||
+      prior.found.storedAs !== found.storedAs ||
+      differs.some(([key]) => shape.has(key))
+    )
+      changed = true;
     pending.push(() =>
       tx
         .update(fields)

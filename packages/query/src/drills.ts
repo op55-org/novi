@@ -12,28 +12,30 @@ import type {
   TimeUnit,
 } from "@novi/core";
 import {
+  AUTOMATIC_UNIT,
   binRange,
-  bucketEdgeIsExact,
   bucketEnd,
-  bucketIsSpan,
   call,
   col,
   isDateOnly,
   isTemporal,
   lit,
+  TIME_UNITS,
   typeFamily,
-  ZONED_EVERYWHERE,
 } from "@novi/core";
+import { unitsTaken, withUnitsTaken } from "./automatic.ts";
 import { rawRole } from "./columns.ts";
 import { hasErrors } from "./diagnostics.ts";
-import { humanize } from "./display.ts";
+import { bucketUnit, humanize } from "./display.ts";
 import { builtinFunctions } from "./functions/index.ts";
 import type { FunctionRegistry } from "./functions/registry.ts";
 import { UNIT_WORDS } from "./functions/time.ts";
+import { isAutomatic } from "./held.ts";
 import { outputNames, suggestName, uniqueName } from "./names.ts";
-import { narrowedFilters } from "./ranges.ts";
+import { type Origin, originOf } from "./origins.ts";
+import { narrowedFilters, rangeIsBuckets } from "./ranges.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
-import type { ResolvedExpr, ResolvedQuery } from "./resolved.ts";
+import type { Binning, ResolvedExpr, ResolvedNamed, ResolvedQuery } from "./resolved.ts";
 import { scopeOf } from "./scope.ts";
 import { filterText } from "./sentence.ts";
 import { numberLiteral } from "./types.ts";
@@ -65,18 +67,19 @@ export interface Drill {
   options?: { label: string; query: StructuredQuery }[] | undefined;
 }
 
-/** Where a result column comes from. */
-type Origin =
-  | { kind: "breakout"; stage: number; index: number }
-  | { kind: "aggregation"; stage: number; index: number }
-  | { kind: "raw"; stage: number; ref: Expr };
-
 interface Click {
   clicked: ClickedValue;
   column: QueryColumn;
   /** The column's place among the last stage's outputs. */
   output: number;
   origin: Origin;
+  /**
+   * What the column stands for in the stage it comes from (`originExpr`),
+   * as the answer was cut: an automatic grouping by the unit it took, a
+   * number of bins by their width. A condition on it then means the same
+   * whatever else its question comes to be held to.
+   */
+  expr: Expr | undefined;
 }
 
 /** The groups a clicked number counts (`ClickedValue`'s `of`), where the click says them. */
@@ -87,10 +90,16 @@ export interface DrillOptions extends ResolveOptions {
   /**
    * The zone the clicked result's times were truncated in
    * (`ResultSet.timeZone`). A click on a time bucket that is not one span of
-   * instants there (`bucketIsSpan`) filters the bucket itself, not the
+   * instants there (`rangeIsBuckets`) filters the bucket itself, not the
    * instants from its start to the next bucket's. UTC when absent.
    */
   timeZone?: string | undefined;
+  /**
+   * The clicked result's columns. They say which unit each automatic
+   * grouping took and how wide its bins are, so a click filters the bucket
+   * or bin that was drawn; without them, those the question takes now.
+   */
+  answer?: readonly QueryColumn[] | undefined;
 }
 
 const FINER: Partial<Record<TimeUnit, TimeUnit>> = {
@@ -126,23 +135,37 @@ const isStructured = (query: Pick<Query, "type"> | Query): query is StructuredQu
   query.type === "structured" && "stages" in query;
 
 /** The clicked values the last stage outputs, each with where its column comes from. */
-function clicksOf(resolved: ResolvedQuery, clicked: readonly ClickedValue[]): Click[] {
+type ClicksIn = (clicked: readonly ClickedValue[]) => Click[];
+
+/** Reads clicked values of a question's `answer`. */
+function clickReader(resolved: ResolvedQuery, answer: DrillOptions["answer"]): ClicksIn {
   const lastIndex = resolved.stages.length - 1;
   const last = resolved.stages[lastIndex];
-  if (!last) return [];
-  const clicks: Click[] = [];
-  for (const entry of clicked) {
-    const index = last.outputs.findIndex((output) => output.name === entry.column);
-    const output = last.outputs[index];
-    if (!output) continue;
-    clicks.push({
-      clicked: entry,
-      column: output.column,
-      output: index,
-      origin: trace(resolved, lastIndex, index),
+  if (!last) return () => [];
+  const cut = withUnitsTaken(resolved, unitsTaken(resolved, answer));
+  const columns = new Map(
+    last.outputs.map((output, index) => {
+      const binning =
+        answer?.find((column) => column.name === output.name)?.binning ?? output.column.binning;
+      const origin = originOf(resolved, lastIndex, index);
+      const expr = originExpr(cut, origin);
+      const read: Omit<Click, "clicked"> = {
+        column: binning ? { ...output.column, binning } : output.column,
+        output: index,
+        origin,
+        expr:
+          binning && expr?.type === "call" && expr.fn === "bin"
+            ? { ...expr, options: { width: binning.width, origin: binning.origin } }
+            : expr,
+      };
+      return [output.name, read] as const;
+    }),
+  );
+  return (clicked) =>
+    clicked.flatMap((entry) => {
+      const read = columns.get(entry.column);
+      return read ? [{ clicked: entry, ...read }] : [];
     });
-  }
-  return clicks;
 }
 
 /** The groups a clicked number counts, where a click says them beside its other values. */
@@ -196,7 +219,8 @@ export function drills(
   options?: DrillOptions,
 ): Drill[] {
   const resolved = resolve(query, metadata, options);
-  const all = clicksOf(resolved, clicked);
+  const clicksIn = clickReader(resolved, options?.answer);
+  const all = clicksIn(clicked);
   if (all.length === 0) return [];
   const clicks = all.filter(names);
 
@@ -217,7 +241,7 @@ export function drills(
   // Filters by a clicked value.
   for (const click of clicks) {
     if (!("value" in click.clicked)) continue;
-    for (const drill of filterDrills(query, click, metadata, options)) {
+    for (const drill of filterDrills(resolved, click, metadata, options)) {
       if (drill.query && check(drill.query)) result.push(drill);
     }
   }
@@ -231,7 +255,7 @@ export function drills(
     );
     // The groups clicked, as conditions on the rows they group. Where the
     // click does not say which they are, nothing below could show them.
-    const filters = clickedGroups(query, resolved, grouping, dimensions, measures, timeZone);
+    const filters = clickedGroups(query, clicksIn, grouping, dimensions, measures, timeZone);
     if (filters === undefined) return result;
 
     const functions = options?.functions ?? builtinFunctions();
@@ -252,6 +276,14 @@ export function drills(
         ),
       ],
     };
+    // The unit an automatic grouping of a drill's question takes, as far as is known here.
+    const unitIn: UnitIn = (next, index) => {
+      const expr = resolve(next, metadata, options).stages[grouping]?.breakouts[index]?.expr;
+      const unit = expr && bucketUnit(expr);
+      return unit && expr.kind === "call"
+        ? { unit, certain: expr.automatic?.certain === true }
+        : undefined;
+    };
     if (check(underlying))
       result.push({
         kind: "underlying",
@@ -260,7 +292,7 @@ export function drills(
       });
 
     for (const click of dimensions) {
-      const zoom = zoomDrill(query, grouping, click, filters, timeZone, check);
+      const zoom = zoomDrill(query, grouping, click, filters, timeZone, check, unitIn);
       if (zoom?.query && check(zoom.query)) result.push(zoom);
     }
 
@@ -278,36 +310,11 @@ export function drills(
         result.push({ kind: "breakout", label: "Split by…", options: choices });
     }
   } else if (standsForRows(query, all)) {
-    const rows = clickedRows(query, resolved, all, timeZone);
+    const rows = clickedRows(query, clicksIn, all, timeZone);
     if (rows && check(rows))
       result.push({ kind: "underlying", label: `See these ${sourceName(resolved)}`, query: rows });
   }
   return result;
-}
-
-/** Follows a result column back through stages that pass it on, to the stage that made it. */
-function trace(resolved: ResolvedQuery, stageIndex: number, outputIndex: number): Origin {
-  const stage = resolved.stages[stageIndex];
-  const output = stage?.outputs[outputIndex];
-  if (!stage || !output) return { kind: "raw", stage: stageIndex, ref: lit(null) };
-  if (stage.grouped) {
-    return outputIndex < stage.breakouts.length
-      ? { kind: "breakout", stage: stageIndex, index: outputIndex }
-      : { kind: "aggregation", stage: stageIndex, index: outputIndex - stage.breakouts.length };
-  }
-  const expr = output.expr;
-  if (
-    expr.kind === "column" &&
-    stageIndex > 0 &&
-    expr.column.from.kind === "source" &&
-    expr.column.read.type === "position"
-  ) {
-    return trace(resolved, stageIndex - 1, expr.column.read.index);
-  }
-  if (expr.kind === "custom")
-    return { kind: "raw", stage: stageIndex, ref: { type: "custom", name: expr.name } };
-  if (expr.kind === "column") return { kind: "raw", stage: stageIndex, ref: expr.column.ref };
-  return { kind: "raw", stage: stageIndex, ref: lit(null) };
 }
 
 /** The stage the clicked groupings and summaries come from, when they all come from one. */
@@ -393,6 +400,12 @@ function isField(expr: Expr): boolean {
   );
 }
 
+/** The unit of the periods a click's column holds, as the answer was cut. */
+const unitOf = ({ expr, column }: Click): TimeUnit | undefined =>
+  expr?.type === "call" && expr.fn === "time-bucket"
+    ? (expr.options?.unit as TimeUnit | undefined)
+    : column.unit;
+
 /** Whether a range is of several buckets: a brush's across them, or a day's drawn of a result of hours. */
 const ofSeveral = (clicked: ClickedValue, unit: TimeUnit, timeZone: string): boolean =>
   "from" in clicked &&
@@ -405,13 +418,8 @@ const ofSeveral = (clicked: ClickedValue, unit: TimeUnit, timeZone: string): boo
  * The column is the expression it stands for in the stage it comes from,
  * or `subject` where the condition goes elsewhere.
  */
-function condition(
-  query: StructuredQuery,
-  click: Click,
-  timeZone: string,
-  subject?: Expr,
-): Expr | undefined {
-  const expr = subject ?? originExpr(query, click.origin);
+function condition(click: Click, timeZone: string, subject?: Expr): Expr | undefined {
+  const expr = subject ?? click.expr;
   if (!expr) return undefined;
   const entry = click.clicked;
   if (!("value" in entry || "from" in entry)) return undefined;
@@ -420,30 +428,25 @@ function condition(
     const value = valueConstant(entry.value, click.column.baseType);
     return value ? call("=", [expr, value]) : undefined;
   }
-  // A range stands for a bin or for buckets: compare what was binned or truncated,
-  // where the range holds exactly the buckets' rows; otherwise the bucket
-  // itself. A bucket reaching outside the instants every engine reads in a
-  // zone is missing for some of them there, so it is compared itself too.
+  // A range stands for a bin or for buckets: compare what was binned or truncated, where the
+  // range holds exactly their rows (`rangeIsBuckets`); otherwise the bucket itself, or, brushed,
+  // the buckets from the first on and before the one after the last.
   const bucket = expr.type === "call" && expr.fn === "time-bucket" ? expr : undefined;
   const unit = bucket?.options?.unit as TimeUnit | undefined;
-  const [first, last] = ZONED_EVERYWHERE;
-  if (bucket !== undefined && unit !== undefined && typeof entry.from === "number") {
-    const { to } = entry;
-    const several = typeof to === "number" && ofSeveral(entry, unit, timeZone);
-    const instants =
-      bucketIsSpan(entry.from, unit, timeZone) &&
-      (!several || bucketEdgeIsExact(to, unit, timeZone));
-    const outside =
-      timeZone !== "UTC" &&
-      unit !== "minute" &&
-      (entry.from < first || (typeof to === "number" && to > last + 1));
-    if (!instants || outside) {
-      const start = valueConstant(entry.from, "datetime");
-      if (!start) return undefined;
-      if (!several) return call("=", [bucket, start]);
-      const end = valueConstant(to, "datetime");
-      return end ? call("and", [call(">=", [bucket, start]), call("<", [bucket, end])]) : undefined;
-    }
+  const { from: start, to: end } = entry;
+  if (
+    bucket !== undefined &&
+    unit !== undefined &&
+    typeof start === "number" &&
+    typeof end === "number" &&
+    !rangeIsBuckets(start, end, unit, timeZone)
+  ) {
+    const from = valueConstant(start, "datetime");
+    const to = valueConstant(end, "datetime");
+    if (!from || !to) return undefined;
+    return bucketEnd(start, unit, timeZone) === end
+      ? call("=", [bucket, from])
+      : call("and", [call(">=", [bucket, from]), call("<", [bucket, to])]);
   }
   const inner =
     expr.type === "call" && (expr.fn === "bin" || expr.fn === "time-bucket")
@@ -487,13 +490,12 @@ function condition(
  * the last stage outputs it, for a stage after the last.
  */
 function conditions(
-  query: StructuredQuery,
   clicks: readonly Click[],
   timeZone: string,
   asNamed = false,
 ): Expr[] | undefined {
   const exprs = clicks.map((click) =>
-    condition(query, click, timeZone, asNamed ? col(click.column.name) : undefined),
+    condition(click, timeZone, asNamed ? col(click.column.name) : undefined),
   );
   return exprs.every((expr) => expr !== undefined) ? (exprs as Expr[]) : undefined;
 }
@@ -509,7 +511,7 @@ function conditions(
  */
 function clickedRows(
   query: StructuredQuery,
-  resolved: ResolvedQuery,
+  clicksIn: ClicksIn,
   all: readonly Click[],
   timeZone: string,
 ): StructuredQuery | undefined {
@@ -517,19 +519,18 @@ function clickedRows(
   const numbers =
     counted === undefined || counted.whole === true
       ? []
-      : counted.of.flatMap((row) => clicksOf(resolved, row));
+      : counted.of.flatMap((row) => clicksIn(row));
   const clicks = [...all.filter(names), ...numbers];
   // The conditions of some of the clicks: each named value's, and one that a row holds one of the numbers.
   const held = (own: readonly Click[], asNamed: boolean): Expr[] | undefined => {
     const named = conditions(
-      query,
       own.filter((click) => !numbers.includes(click)),
       timeZone,
       asNamed,
     );
     const listed = own.filter((click) => numbers.includes(click));
     if (listed.length === 0) return named;
-    const among = oneOfGrouping(query, listed, timeZone, asNamed);
+    const among = oneOfGrouping(listed, timeZone, asNamed);
     const [only] = among ?? [];
     return named && only && among?.length === 1 ? [...named, only] : undefined;
   };
@@ -568,12 +569,43 @@ const narrowTo = (stage: Stage, filters: readonly Expr[], timeZone: string): Sta
     ? stage
     : { ...stage, filters: narrowedFilters(stage.filters ?? [], filters, timeZone) };
 
+/**
+ * The question with a step after its last, which reads what that returned.
+ * A number of bins it showed over the range it is filtered to would divide
+ * the column's own range once a step reads them, and the clicked group be
+ * gone: those are named by the width they were shown in.
+ */
+function withStepAfter(
+  shown: ResolvedQuery,
+  metadata: MetadataProvider,
+  options: DrillOptions | undefined,
+): StructuredQuery {
+  const { query } = shown;
+  const last = query.stages.length - 1;
+  const next: StructuredQuery = { ...query, stages: [...query.stages, {}] };
+  const read = resolve(next, metadata, options).stages[last]?.breakouts;
+  const breakouts = query.stages[last]?.breakouts?.map((named, index) => {
+    const bins = binsOf(shown.stages[last]?.breakouts[index]);
+    if (bins === undefined || named.expr.type !== "call") return named;
+    const drawn = options?.answer?.find(({ name }) => name === named.name)?.binning ?? bins;
+    const as = binsOf(read?.[index]);
+    if (as?.width === drawn.width && as.origin === drawn.origin) return named;
+    const { width, origin } = drawn;
+    return { ...named, expr: { ...named.expr, options: { width, origin } } };
+  });
+  return breakouts ? withStage(next, last, { ...query.stages[last], breakouts }) : next;
+}
+
+const binsOf = (named: ResolvedNamed | undefined): Binning | undefined =>
+  named?.expr.kind === "call" ? named.expr.binning : undefined;
+
 function filterDrills(
-  query: StructuredQuery,
+  resolved: ResolvedQuery,
   click: Click,
   metadata: MetadataProvider,
-  options: ResolveOptions | undefined,
+  options: DrillOptions | undefined,
 ): Drill[] {
+  const { query } = resolved;
   const entry = click.clicked;
   if (!("value" in entry)) return [];
   const lastIndex = query.stages.length - 1;
@@ -585,9 +617,8 @@ function filterDrills(
     subject = { type: "column", name: click.column.name };
     target = click.origin.stage === lastIndex ? lastIndex + 1 : lastIndex;
   } else {
-    const expr = originExpr(query, click.origin);
-    if (!expr) return [];
-    subject = expr;
+    if (!click.expr) return [];
+    subject = click.expr;
     target = click.origin.stage;
   }
   const family = typeFamily(click.column.baseType);
@@ -599,10 +630,10 @@ function filterDrills(
         : ["=", "!="];
   const value = valueConstant(entry.value, click.column.baseType);
   if (!value) return [];
+  const base = target < query.stages.length ? query : withStepAfter(resolved, metadata, options);
   return operators.map((fn) => {
     const filter =
       fn === "is-null" || fn === "not-null" ? call(fn, [subject]) : call(fn, [subject, value]);
-    const base = target < query.stages.length ? query : { ...query, stages: [...query.stages, {}] };
     const next = withStage(base, target, addFilters(base.stages[target] ?? {}, [filter]));
     const words = resolve(next, metadata, options).stages[target]?.filters.at(-1);
     return { kind: "filter", label: words ? filterText(words) : fn, query: next };
@@ -629,13 +660,13 @@ const MOST_NAMED = 100;
  */
 function clickedGroups(
   query: StructuredQuery,
-  resolved: ResolvedQuery,
+  clicksIn: ClicksIn,
   grouping: number,
   dimensions: readonly Click[],
   measures: readonly Click[],
   timeZone: string,
 ): Expr[] | undefined {
-  const named = conditions(query, dimensions, timeZone);
+  const named = conditions(dimensions, timeZone);
   if (named === undefined || measures.length === 0) return named;
   const breakouts = query.stages[grouping]?.breakouts ?? [];
   /** A group's click on each grouping of the stage, in their order; undefined where it lacks one. */
@@ -653,9 +684,9 @@ function clickedGroups(
   const counted = countedOf(measures);
   if (counted === undefined) return inOrder(dimensions) === undefined ? undefined : named;
   if (counted.whole === true && showsEveryGroup(query, grouping)) return named;
-  const groups = counted.of.map((group) => inOrder(clicksOf(resolved, group)));
+  const groups = counted.of.map((group) => inOrder(clicksIn(group)));
   if (groups.length === 0 || !groups.every((group) => group !== undefined)) return undefined;
-  return amongGroups(query, groups as Click[][], timeZone);
+  return amongGroups(groups as Click[][], timeZone);
 }
 
 /** Whether a question shows every group a stage of it makes: nothing there or later keeps only some. */
@@ -671,11 +702,11 @@ const showsEveryGroup = (query: StructuredQuery, grouping: number): boolean =>
     );
 
 /** Whether a click on a grouping names one of its groups: a value, or the range of one bucket or bin. */
-function isOneGroup({ clicked, column }: Click, timeZone: string): boolean {
+function isOneGroup(click: Click, timeZone: string): boolean {
+  const { clicked, column } = click;
   if (!("from" in clicked)) return "value" in clicked;
-  return column.unit === undefined
-    ? column.binning !== undefined
-    : !ofSeveral(clicked, column.unit, timeZone);
+  const unit = unitOf(click);
+  return unit === undefined ? column.binning !== undefined : !ofSeveral(clicked, unit, timeZone);
 }
 
 /**
@@ -684,18 +715,13 @@ function isOneGroup({ clicked, column }: Click, timeZone: string): boolean {
  * sets them apart, a grouping's values as a list and periods that follow
  * each other as one. Undefined where there are too many to name.
  */
-function amongGroups(
-  query: StructuredQuery,
-  groups: readonly (readonly Click[])[],
-  timeZone: string,
-): Expr[] | undefined {
+function amongGroups(groups: readonly (readonly Click[])[], timeZone: string): Expr[] | undefined {
   const [first = []] = groups;
   const keyOf = (click: Click | undefined) => JSON.stringify(click?.clicked);
   const apart = first.flatMap((click, index) =>
     groups.some((group) => keyOf(group[index]) !== keyOf(click)) ? [index] : [],
   );
   const shared = conditions(
-    query,
     first.filter((_, index) => !apart.includes(index)),
     timeZone,
   );
@@ -712,14 +738,13 @@ function amongGroups(
   const each =
     apart.length === 1 && only !== undefined
       ? oneOfGrouping(
-          query,
           own.flatMap((clicks) => clicks),
           timeZone,
         )
       : own.length > MOST_NAMED
         ? undefined
         : own.map((clicks) => {
-            const held = conditions(query, clicks, timeZone);
+            const held = conditions(clicks, timeZone);
             return held && call("and", held);
           });
   if (each === undefined || !each.every((expr) => expr !== undefined)) return undefined;
@@ -736,14 +761,13 @@ function amongGroups(
  * one; with `asNamed`, on its column as the last stage outputs it.
  */
 function oneOfGrouping(
-  query: StructuredQuery,
   clicks: readonly Click[],
   timeZone: string,
   asNamed = false,
 ): (Expr | undefined)[] | undefined {
   const valued = clicks.filter(({ clicked }) => "value" in clicked && clicked.value !== null);
   const [any] = valued;
-  const subject = any && (asNamed ? col(any.column.name) : originExpr(query, any.origin));
+  const subject = any && (asNamed ? col(any.column.name) : any.expr);
   const constants = valued.map(({ clicked, column }) =>
     "value" in clicked ? valueConstant(clicked.value, column.baseType) : undefined,
   );
@@ -759,7 +783,7 @@ function oneOfGrouping(
             : call("in", [subject, ...(constants as Expr[])]),
         ]),
     ...others.map((click) =>
-      condition(query, click, timeZone, asNamed ? col(click.column.name) : undefined),
+      condition(click, timeZone, asNamed ? col(click.column.name) : undefined),
     ),
   ];
 }
@@ -914,9 +938,18 @@ function regrouped(
   return resolves(carried) ? carried : cut;
 }
 
+/** The unit the grouping at `index` of a question takes, and whether that is certain (`isCertain`). */
+type UnitIn = (
+  query: StructuredQuery,
+  index: number,
+) => { unit: TimeUnit; certain: boolean } | undefined;
+
 /**
  * A clicked time bucket or bin shown in finer pieces, the stage's other
- * groupings kept (`regrouped`).
+ * groupings kept (`regrouped`). A grouping that leaves its unit to Novi
+ * stays so: the clicked bucket is then the period shown, whose own unit
+ * is finer (`unitIn` says which; where it can only guess, the filters it
+ * does not know make it finer still, and the label names none).
  */
 function zoomDrill(
   query: StructuredQuery,
@@ -925,6 +958,7 @@ function zoomDrill(
   filters: readonly Expr[],
   timeZone: string,
   resolves: (query: StructuredQuery) => boolean,
+  unitIn: UnitIn,
 ): Drill | undefined {
   if (click.origin.kind !== "breakout") return undefined;
   const position = click.origin.index;
@@ -933,6 +967,22 @@ function zoomDrill(
   const named = breakouts[position];
   const expr = named?.expr;
   if (!named || expr?.type !== "call") return undefined;
+  // What was clicked: a period, or those brushed or drawn as one.
+  const these = (unit: TimeUnit) =>
+    ofSeveral(click.clicked, unit, timeZone)
+      ? `these ${UNIT_WORDS[unit].many}`
+      : `this ${UNIT_WORDS[unit].one}`;
+  const zoomLabel = (unit: TimeUnit, next: TimeUnit) =>
+    `See ${these(unit)} by ${UNIT_WORDS[next].one}`;
+  if (isAutomatic(expr)) {
+    const zoomed = regrouped(query, grouping, breakouts, filters, timeZone, resolves);
+    const unit = unitOf(click);
+    const next = unitIn(zoomed, position);
+    if (unit === undefined || next === undefined) return undefined;
+    if (TIME_UNITS.indexOf(next.unit) >= TIME_UNITS.indexOf(unit)) return undefined;
+    const label = next.certain ? zoomLabel(unit, next.unit) : `See ${these(unit)} in smaller parts`;
+    return { kind: "zoom", label, query: zoomed };
+  }
   let finer: Expr;
   let label: string;
   if (expr.fn === "time-bucket") {
@@ -940,10 +990,7 @@ function zoomDrill(
     const next = unit ? FINER[unit] : undefined;
     if (!unit || !next) return undefined;
     finer = { ...expr, options: { ...expr.options, unit: next } };
-    const these = ofSeveral(click.clicked, unit, timeZone)
-      ? `these ${UNIT_WORDS[unit].many}`
-      : `this ${UNIT_WORDS[unit].one}`;
-    label = `See ${these} by ${UNIT_WORDS[next].one}`;
+    label = zoomLabel(unit, next);
   } else if (expr.fn === "bin" && click.column.binning) {
     const width = click.column.binning.width / 10;
     finer = {
@@ -952,7 +999,6 @@ function zoomDrill(
     };
     label = "See this bin in smaller bins";
   } else return undefined;
-  // Narrowed to the groups clicked, so the finer groups split them alone.
   const replaced: NamedExpr = { ...named, expr: finer };
   if (replaced.displayName !== undefined) delete replaced.displayName;
   const next = breakouts.map((part, index) => (index === position ? replaced : part));
@@ -988,7 +1034,7 @@ function breakoutChoices(
       if (column.semanticType === "key" || column.semanticType === "foreign-key") continue;
       if (column.name === "id" || /_id$/i.test(column.name)) continue;
       const expr: Expr = isTemporal(column.baseType)
-        ? call("time-bucket", [column.ref], { unit: "month" })
+        ? call("time-bucket", [column.ref], { unit: AUTOMATIC_UNIT })
         : column.ref;
       const aggregations = stage.aggregations ?? [];
       const name = uniqueName(suggestName(expr), outputNames({ aggregations }));

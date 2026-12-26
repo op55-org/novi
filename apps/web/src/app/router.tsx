@@ -1,4 +1,10 @@
-import { parameterValuesSchema, type SignInFailure, signInFailureSchema } from "@novi/core";
+import {
+  dashboardRoutes,
+  parameterValuesSchema,
+  questionRoutes,
+  type SignInFailure,
+  signInFailureSchema,
+} from "@novi/core";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
@@ -10,6 +16,7 @@ import {
   type RouterHistory,
   type SearchSchemaInput,
 } from "@tanstack/react-router";
+import { apiQuery } from "../api/index.ts";
 import { AccountPage } from "../features/account/AccountPage.tsx";
 import { AuthLayout } from "../features/auth/AuthLayout.tsx";
 import { LinkPage } from "../features/auth/LinkPage.tsx";
@@ -24,6 +31,7 @@ import { guardSignedIn, guardSignedOut } from "./guard.ts";
 import type { KeptWork } from "./keep.ts";
 import { NotFoundPage } from "./NotFound.tsx";
 import { RootError, RouteError } from "./RouteError.tsx";
+import { askOnEntering, readAhead, stopReadingAhead } from "./readAhead.ts";
 import { parseExactJson } from "./search.ts";
 import type { Session } from "./session.ts";
 import { AdminLayout } from "./shell/AdminLayout.tsx";
@@ -102,7 +110,10 @@ const resetRoute = createRoute({
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
-  beforeLoad: ({ context, location }) => guardSignedIn(context, location.href),
+  beforeLoad: ({ context, location, cause }) => {
+    if (cause !== "preload") stopReadingAhead(context.queryClient);
+    return guardSignedIn(context, location.href);
+  },
   component: Shell,
   errorComponent: RootError,
   pendingComponent: ShellPending,
@@ -178,6 +189,8 @@ const questionRoute = createRoute({
     q: draftSearch(search.q),
     "~values": parameterValuesSchema.safeParse(search["~values"]).data,
   }),
+  loader: ({ params, ...opening }) =>
+    askOnEntering(opening, apiQuery(questionRoutes.get, { params: { id: params.id } })),
   component: lazyRouteComponent(
     () => import("../features/questions/index.tsx"),
     "SavedQuestionPage",
@@ -211,6 +224,8 @@ const dashboardRoute = createRoute({
       ? { "~values": parameterValuesSchema.safeParse(search["~values"]).data }
       : {}),
   }),
+  loader: ({ params, ...opening }) =>
+    readAhead(opening, apiQuery(dashboardRoutes.get, { params: { id: params.id } })),
   component: lazyRouteComponent(() => import("../features/dashboards/index.tsx"), "DashboardPage"),
 });
 
@@ -218,6 +233,8 @@ const dashboardRoute = createRoute({
 const draftRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "drafts/$id",
+  validateSearch: (search: Record<string, unknown> & SearchSchemaInput) =>
+    dashboardSearchValues(search),
   component: lazyRouteComponent(() => import("../features/drafts/DraftPage.tsx"), "DraftPage"),
 });
 
@@ -262,9 +279,17 @@ const adminNewDatasourceRoute = createRoute({
   component: lazyRouteComponent(datasources, "NewDatasourcePage"),
 });
 
+/**
+ * A page that holds what was typed, chosen, or asked for of one thing starts
+ * again for another: the router would otherwise keep it from one address of
+ * the route to the next.
+ */
+const ofOneThing = ({ params }: { params: { id: string } }) => params.id;
+
 const adminDatasourceRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "datasources/$id",
+  remountDeps: ofOneThing,
   component: lazyRouteComponent(datasources, "DatasourcePage"),
 });
 
@@ -308,6 +333,7 @@ const adminPeopleRoute = createRoute({
 const adminPersonRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "people/$id",
+  remountDeps: ofOneThing,
   component: lazyRouteComponent(people, "PersonPage"),
 });
 
@@ -320,6 +346,7 @@ const adminGroupsRoute = createRoute({
 const adminGroupRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "groups/$id",
+  remountDeps: ofOneThing,
   component: lazyRouteComponent(groups, "GroupPage"),
 });
 
@@ -372,6 +399,7 @@ const adminNewSignInProviderRoute = createRoute({
 const adminSignInProviderRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "sign-in/$id",
+  remountDeps: ofOneThing,
   validateSearch: (search: { "trial-failed"?: string } & SearchSchemaInput) => ({
     // Why a trial came back without the provider's answer; anything else is no answer.
     "trial-failed": signInFailureOf(search["trial-failed"]),

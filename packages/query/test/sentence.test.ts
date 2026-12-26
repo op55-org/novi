@@ -1,7 +1,14 @@
-import type { Stage, StructuredQuery } from "@novi/core";
+import type { NamedExpr, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { drills, resolve, type SentencePart, sentence } from "../src/index.ts";
+import {
+  describe as describeColumns,
+  drills,
+  resolve,
+  type SentenceOptions,
+  type SentencePart,
+  sentence,
+} from "../src/index.ts";
 import { MISSING_QUESTION, metadata, ordersQuery, sampleQuestions } from "./fixtures.ts";
 
 const text = (query: StructuredQuery) =>
@@ -208,6 +215,43 @@ describe("the sentence of the rest of the builder", () => {
         }),
       ),
     ).toBe("Sum of Total from Orders by Created at: Month , then Average of Sum of Total");
+  });
+
+  it("says a grouping by time is automatic, and what it came to once there is an answer", () => {
+    const summary: Stage = {
+      breakouts: [{ name: "at", expr: call("time-bucket", [col("created_at")], { unit: "auto" }) }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    };
+    const query = ordersQuery(summary);
+    const more = ordersQuery(summary, { filters: [call(">", [col("count"), lit(5)])] });
+    const answer = describeColumns(query, metadata).map((column) =>
+      column.name === "at" ? { ...column, unit: "week" as const } : column,
+    );
+    const said = (of: StructuredQuery, options?: SentenceOptions) =>
+      sentence(of, metadata, options)
+        .map((part) => part.text)
+        .join(" ");
+    expect(said(query)).toBe("Count from Orders by Created at: Automatic");
+    expect(said(query, { answer })).toBe("Count from Orders by Created at: Automatic (Week)");
+    // The rows a later step keeps are weeks once they are known to be.
+    expect(said(more)).toBe(
+      "Count from Orders by Created at: Automatic , keeping rows where Count is more than 5",
+    );
+    expect(said(more, { answer })).toBe(
+      "Count from Orders by Created at: Automatic (Week) , keeping weeks where Count is more than 5",
+    );
+    // A question's name says neither: it stays when the period shown changes.
+    const grouping = sentence(query, metadata, { answer }).find((part) => part.kind === "grouping");
+    expect(grouping?.name).toBe("Created at");
+    // One that a person named keeps its name, and says its unit beside it.
+    const named = ordersQuery({
+      ...summary,
+      breakouts: [{ ...(summary.breakouts?.[0] as NamedExpr), displayName: "When" }],
+    });
+    expect(said(named, { answer })).toBe("Count from Orders by When: Automatic (Week)");
+    expect(
+      sentence(named, metadata, { answer }).find((part) => part.kind === "grouping")?.name,
+    ).toBe("When");
   });
 
   it("writes words between parts only where the parts on both sides say something", () => {

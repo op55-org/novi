@@ -33,6 +33,8 @@ export interface GoalAxis {
    * each place's whole (a stack to 100%): it shows those, and no more.
    */
   shares?: readonly [number, number] | undefined;
+  /** Whether the chart writes values on its marks as it is drawn now, which a small one may not. */
+  values?: boolean;
 }
 
 /** What a chart draws of its goal, and says of it: nothing of one it does not draw. */
@@ -82,7 +84,7 @@ export function reaching(
  */
 export function goalOf(
   input: Pick<BuildInput<unknown>, "context" | "fields" | "result">,
-  settings: GoalSettings & { labels?: boolean },
+  settings: GoalSettings,
   axis: GoalAxis,
   measures: ReadonlyMap<string, string>,
   issues: IssueList,
@@ -116,7 +118,7 @@ export function goalOf(
   const words = say("{goal}: {value}", { goal: name, value: text });
   // Among several measures it is written whose it is, where there is room: with its value, which
   // is left out among the values written on the marks.
-  const whole = settings.labels === true ? name : words;
+  const whole = axis.values ? name : words;
   const fits =
     !isSmall(input.context) && estimateText(whole, LABEL_FONT) <= input.context.width / 2;
   const longest = name !== title && label !== "" && fits ? whole : label;
@@ -126,7 +128,7 @@ export function goalOf(
   // Novi's own, described by the goal's words. Its label keeps off nothing, so it is left out among
   // values. A rule that took a description would do for both.
   const ruled = text === written && longest === name;
-  const shown = ruled || settings.labels !== true ? longest : "";
+  const shown = ruled || !axis.values ? longest : "";
   const line: DrawnLine = { id: GOAL, label: shown, words };
   const moved: SettingIssue[] =
     settings.goalMoved === null

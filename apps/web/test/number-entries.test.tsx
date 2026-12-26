@@ -1,3 +1,4 @@
+import type { Json } from "@novi/core";
 import { setLimit } from "@novi/query";
 import type { StoredSettings } from "@novi/viz";
 import * as fixtures from "@novi/viz/fixtures";
@@ -39,9 +40,9 @@ const NO_PART = "Type a whole number, like 1000.";
 const ENTRIES: Entry[] = [
   { typed: "600K", stands: "before", says: ANY },
   { typed: "$600,000", stands: "before", says: ANY },
-  { typed: "1e3", stands: 1000 },
+  { typed: "1e3", stands: 1000, whole: { stands: "before", says: WHOLE_ONLY } },
   { typed: "-", stands: "before", says: ANY },
-  { typed: "1.", stands: 1 },
+  { typed: "1.", stands: 1, whole: { stands: "before", says: NO_PART } },
   { typed: ".5", stands: 0.5, whole: { stands: "before", says: NO_PART } },
   { typed: "", stands: null },
   { typed: "1 000", pasted: true, stands: "before", says: ANY },
@@ -72,40 +73,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const RESULTS = {
+  line: fixtures.revenueByMonth,
+  pie: fixtures.revenueByCategory,
+  gauge: fixtures.totalRevenue,
+};
+
+/** The settings of a chart, and what is stored of them; `change` sets some from elsewhere on the page. */
+function open(start: StoredSettings, type: keyof typeof RESULTS = "line") {
+  const result = RESULTS[type]();
+  let change = (_: StoredSettings) => {};
+  function Panel() {
+    const [settings, setSettings] = useState(start);
+    change = (some) => setSettings((now) => ({ ...now, ...some }));
+    return (
+      <>
+        <VisualizationSettings
+          result={result}
+          type={type}
+          settings={settings}
+          onChange={(next) => setSettings(next)}
+        />
+        <output data-testid="stored">{JSON.stringify(settings)}</output>
+      </>
+    );
+  }
+  renderWithRegistry(<Panel />);
+  return {
+    stored: () => JSON.parse(screen.getByTestId("stored").textContent ?? "") as StoredSettings,
+    change: (some: StoredSettings) => act(() => change(some)),
+  };
+}
+
 describe("a chart's goal", () => {
   useBoxes();
-
-  const RESULTS = {
-    line: fixtures.revenueByMonth,
-    pie: fixtures.revenueByCategory,
-    gauge: fixtures.totalRevenue,
-  };
-
-  /** The settings of a chart, and what is stored of them; `change` sets some from elsewhere on the page. */
-  function open(start: StoredSettings, type: keyof typeof RESULTS = "line") {
-    const result = RESULTS[type]();
-    let change = (_: StoredSettings) => {};
-    function Panel() {
-      const [settings, setSettings] = useState(start);
-      change = (some) => setSettings((now) => ({ ...now, ...some }));
-      return (
-        <>
-          <VisualizationSettings
-            result={result}
-            type={type}
-            settings={settings}
-            onChange={(next) => setSettings(next)}
-          />
-          <output data-testid="stored">{JSON.stringify(settings)}</output>
-        </>
-      );
-    }
-    renderWithRegistry(<Panel />);
-    return {
-      stored: () => JSON.parse(screen.getByTestId("stored").textContent ?? "") as StoredSettings,
-      change: (some: StoredSettings) => act(() => change(some)),
-    };
-  }
 
   it.each(ENTRIES)("$typed", async (entry) => {
     const user = userEvent.setup();
@@ -185,6 +186,84 @@ describe("a chart's goal", () => {
   });
 });
 
+describe("an undo in a setting that holds several values", () => {
+  useBoxes();
+  const KEYS = [
+    ["dropped", "{Escape}"],
+    ["spoiled", "K"],
+  ];
+  const USD = { style: "currency", currency: "USD" };
+  const written = (display: Json): StoredSettings => ({ columns: { avg_total: { display } } });
+
+  /** Opens the format of the column the settings above are for. */
+  async function openFormat(user: ReturnType<typeof userEvent.setup>) {
+    const columns = await screen.findByRole("list", { name: "Column names and formats" });
+    await user.click(within(columns).getByRole("button", { name: /^Average of Total/ }));
+  }
+
+  it.each(KEYS)("keeps a band changed since where another's end is %s", async (_, key) => {
+    const user = userEvent.setup();
+    const { stored, change } = open({ bands: [{ to: 10 }, { to: 20 }] }, "gauge");
+    const first = await screen.findByRole("spinbutton", { name: "Band 1 ends at" });
+    await enter(user, first, { typed: "5", stands: 5 });
+    change({ bands: [{ to: 5, color: "#e0464f" }, { to: 30 }] });
+    await user.keyboard(key);
+    expect(stored()).toEqual({ bands: [{ to: 10, color: "#e0464f" }, { to: 30 }] });
+  });
+
+  it.each(KEYS)("gives the bands back as they were stored where one is %s", async (_, key) => {
+    const user = userEvent.setup();
+    const start: StoredSettings = { bands: [{ to: 10, note: "kept" }, { to: null }] };
+    const { stored } = open(start, "gauge");
+    const first = await screen.findByRole("spinbutton", { name: "Band 1 ends at" });
+    await enter(user, first, { typed: "5", stands: 5 });
+    expect(stored()).toEqual({ bands: [{ to: 5 }, { to: 0 }] });
+    await user.keyboard(key);
+    expect(stored()).toEqual(start);
+  });
+
+  it.each(KEYS)("keeps what else of a format changed where its decimals are %s", async (_, key) => {
+    const user = userEvent.setup();
+    const { stored, change } = open(written({ format: USD }));
+    await openFormat(user);
+    const decimals = screen.getByRole("spinbutton", { name: "Decimal places" });
+    await enter(user, decimals, { typed: "1", stands: 1 });
+    const digits = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+    expect(stored()).toEqual(written({ format: { ...USD, ...digits } }));
+    change(written({ format: { ...USD, ...digits, useGrouping: false }, missing: "none" }));
+    await user.keyboard(key);
+    expect(stored()).toEqual(written({ format: { ...USD, useGrouping: false }, missing: "none" }));
+  });
+
+  it("leaves a plain number format a format where its decimals are dropped", async () => {
+    const user = userEvent.setup();
+    const { stored } = open(written({ format: {} }));
+    await openFormat(user);
+    await enter(user, screen.getByRole("spinbutton", { name: "Decimal places" }), {
+      typed: "1",
+      stands: 1,
+    });
+    await user.keyboard("{Escape}");
+    expect(stored()).toEqual(written({ format: {} }));
+  });
+
+  it.each(KEYS)("keeps a color by value changed since where a step is %s", async (_, key) => {
+    const user = userEvent.setup();
+    const step = (value: number, color: string) => ({ value, color });
+    const { stored, change } = open(
+      written({ thresholds: { steps: [step(1, "#109e7f"), step(2, "#e0464f")] } }),
+    );
+    await openFormat(user);
+    const first = screen.getByRole("spinbutton", { name: "Step 1 starts at" });
+    await enter(user, first, { typed: "0", stands: 0 });
+    change(written({ thresholds: { steps: [step(0, "#109e7f"), step(3, "#e0464f")] } }));
+    await user.keyboard(key);
+    expect(stored()).toEqual(
+      written({ thresholds: { steps: [step(1, "#109e7f"), step(3, "#e0464f")] } }),
+    );
+  });
+});
+
 describe("how long runs are kept", () => {
   it.each(WHOLE)("$typed", async (entry) => {
     const user = userEvent.setup();
@@ -247,8 +326,13 @@ describe("a form with an entry that is no number", () => {
 
 describe("a question's row limit", () => {
   const start = () => setLimit(ordersQuery(), 0, 25).query;
+  // A limit has a number, or is taken out of the question.
+  const needed = WHOLE.map(
+    (entry): Entry =>
+      entry.stands === null ? { ...entry, stands: "before", says: "A number is needed." } : entry,
+  );
 
-  it.each(WHOLE)("$typed", async (entry) => {
+  it.each(needed)("$typed", async (entry) => {
     const user = userEvent.setup();
     const view = renderSentence(start());
     const popover = await openLimit(user);

@@ -72,11 +72,21 @@ export function requiredMetadata(query: Query, metadata?: MetadataProvider): Req
   for (const stage of query.stages) for (const join of stage.joins ?? []) addSource(join.source);
 
   const first = query.stages[0];
-  if (metadata && first && query.source.type === "table") {
+  if (metadata && first) {
     for (const path of viaPaths(first)) {
-      let table = metadata.table({ schema: query.source.schema, table: query.source.table });
-      for (const key of path) {
-        const reference = table?.columns.find((column) => column.name === key)?.foreignKey;
+      // A saved output may rename the field whose link the edit follows.
+      // Discover its target before checking whether the key fits.
+      const source = query.source;
+      const origin =
+        source.type === "question"
+          ? metadata.question(source.questionId)?.columns.find((c) => c.name === path[0])?.field
+          : undefined;
+      if (source.type === "question" && (!origin || origin.datasourceId !== undefined)) continue;
+      let table =
+        source.type === "table" ? metadata.table(source) : origin && metadata.table(origin);
+      for (const [index, key] of path.entries()) {
+        const name = index === 0 && origin ? origin.column : key;
+        const reference = table?.columns.find((column) => column.name === name)?.foreignKey;
         if (!reference) break;
         addTable({ schema: reference.schema, table: reference.table });
         table = metadata.table({ schema: reference.schema, table: reference.table });
@@ -173,7 +183,9 @@ function viaPaths(stage: Stage): string[][] {
   });
   return paths;
 }
-function visitStage(stage: Stage, each: (node: Expr) => void) {
+
+/** Calls `each` with every expression a step holds, and every one within them. */
+export function visitStage(stage: Stage, each: (node: Expr) => void): void {
   const visit = (expr: Expr) => walkExpr(expr, each);
   for (const join of stage.joins ?? []) visit(join.on);
   for (const part of [

@@ -177,6 +177,26 @@ describe("a value with a name every object answers to", () => {
   }
 });
 
+describe("a pivot too wide for its grid, shown as a table", () => {
+  it.each(NAMES)("draws a column called %s as wide as any other", async (name) => {
+    const widths = async (called: string) => {
+      const result = fixtures.makeResult(
+        [
+          { name: called, displayName: "Team", baseType: "string" },
+          { name: "region", displayName: "Region", baseType: "string" },
+          { name: "count", displayName: "Count", baseType: "integer", kind: "aggregation" },
+        ],
+        Array.from({ length: 1100 }, (_, index) => ["A", `R${index}`, 1]),
+      );
+      const { drawing } = await draw("pivot", result, { rows: called, pivot: "region" });
+      if (drawing.kind !== "grid") throw new Error("Not a table");
+      render(drawing, result);
+      return drawing.columns.map(({ width }) => width);
+    };
+    expect(await widths(name)).toEqual(await widths("team"));
+  });
+});
+
 /** Sales of five teams with these names, by month: each month a row for each. */
 function teams() {
   const months = [0, 1, 2].map((month) => Date.UTC(2025, month, 1));

@@ -5,7 +5,7 @@
   max-width: 420px;
 }
 
-/* Days kept, with "Keep everything" beside them. */
+/* A number, with what stands beside it: "Keep everything", a unit. */
 .settings-form__kept {
   display: flex;
   align-items: center;
@@ -14,6 +14,10 @@
 
 .settings-form__kept > .ui-number {
   width: 8rem;
+}
+
+.settings-form__kept > .ui-input--trigger {
+  width: 10rem;
 }
 
 /* What the server is held to, read-only. */

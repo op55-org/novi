@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { errorBodySchema } from "../errors.ts";
 import { idSchema } from "../ids.ts";
 import { nameCharacterProblem } from "../names.ts";
+import { tagIssue } from "../parameter-input.ts";
 import { querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
@@ -99,6 +101,19 @@ export const visualizationInputSchema = visualizationSchema.superRefine(
   },
 );
 
+/**
+ * A query as a save sends it: each variable's default one its runs can use
+ * (`tagIssue`). Read as stored (`querySchema`), so one saved with another
+ * can be opened and mended.
+ */
+export const queryInputSchema = querySchema.superRefine((query, context) => {
+  if (query.type !== "native") return;
+  for (const [index, tag] of query.tags.entries()) {
+    const issue = tagIssue(tag);
+    if (issue) context.addIssue({ code: "custom", ...issue, path: ["tags", index, ...issue.path] });
+  }
+});
+
 export const AUTO_VISUALIZATION: Visualization = { type: "auto", settings: {} };
 
 /** The columns a question returns, as `describe()` gave them when it was saved. */
@@ -196,6 +211,19 @@ export const questionDependentsSchema = z.strictObject({
 });
 export type QuestionDependents = z.infer<typeof questionDependentsSchema>;
 
+/** How many questions one request may read. */
+export const QUESTIONS_PER_READ = 100;
+
+/**
+ * One of several questions read together: what reading it alone answers,
+ * the question or the error it is refused with.
+ */
+export const questionReadSchema = z.union([
+  z.strictObject({ question: questionSchema }),
+  z.strictObject({ id: idSchema, error: errorBodySchema.shape.error }),
+]);
+export type QuestionRead = z.infer<typeof questionReadSchema>;
+
 export const questionRoutes = {
   create: defineRoute({
     method: "POST",
@@ -206,10 +234,12 @@ export const questionRoutes = {
         description: descriptionSchema.optional(),
         collectionId: idSchema.optional(),
         dashboardId: idSchema.optional(),
-        query: querySchema,
+        query: queryInputSchema,
         visualization: visualizationInputSchema.optional(),
         /** The agent's draft the page opened this from, which saving it finishes (`draftRoutes`). */
         draftId: idSchema.optional(),
+        /** The question this is saved as a copy of, and the revision of it the client read. */
+        copyOf: z.strictObject({ id: idSchema, ...revisionBody }).optional(),
       })
       .refine((body) => (body.collectionId === undefined) !== (body.dashboardId === undefined), {
         message: "A question goes in a collection or on a dashboard: give one of the two.",
@@ -217,7 +247,7 @@ export const questionRoutes = {
       }),
     response: questionSchema,
     summary:
-      "Saves a new question in a collection. Needs `edit` there and `query` on the data it reads (`native` for SQL). A question that belongs to a dashboard is made by the dashboard's save; one given `dashboardId` is refused. With `draftId`, finishes the person's own draft of that id, if it is still open; one another save finished already as another question refuses the save with `conflict` (`details.draftSaved`, and `details.savedAs` where the person may see it); any other id changes nothing.",
+      "Saves a new question in a collection. Needs `edit` there and `query` on the data it reads (`native` for SQL). A question that belongs to a dashboard is made by the dashboard's save; one given `dashboardId` is refused. With `draftId`, finishes the person's own draft of that id, if it is still open; one another save finished already as another question refuses the save with `conflict` (`details.draftSaved`, and `details.savedAs` where the person may see it); any other id changes nothing. With `copyOf`, a column that the chart of that SQL question lost stays missing in the copy's; an id of no question the person may see changes nothing.",
   }),
   get: defineRoute({
     method: "GET",
@@ -225,6 +255,14 @@ export const questionRoutes = {
     params: idParamsSchema,
     response: questionSchema,
     summary: "One question. Needs `view` on its collection and on every table it reads.",
+  }),
+  read: defineRoute({
+    method: "POST",
+    path: "/api/v1/questions/read",
+    body: z.strictObject({ ids: z.array(idSchema).min(1).max(QUESTIONS_PER_READ) }),
+    response: z.strictObject({ questions: z.array(questionReadSchema) }),
+    summary:
+      "Several questions, in the order asked, each decided as reading it alone is: the question, or the error that would refuse it. Adds none of them to the person's recent items; reading one alone does.",
   }),
   update: defineRoute({
     method: "PATCH",
@@ -235,7 +273,7 @@ export const questionRoutes = {
       revision: z.number().int().min(1),
       name: entityNameSchema.optional(),
       description: descriptionSchema.optional(),
-      query: querySchema.optional(),
+      query: queryInputSchema.optional(),
       visualization: visualizationInputSchema.optional(),
       /** The agent's draft the page opened these changes from, which saving them finishes. */
       draftId: idSchema.optional(),

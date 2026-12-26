@@ -22,6 +22,7 @@ export {
   type DialogProps,
 } from "./Dialog.tsx";
 export { Entries, type EntriesProps, type Entry } from "./Entries.tsx";
+export { useEscape } from "./escape.ts";
 export { Field, FieldSet, useFieldControl, useFieldLabel } from "./Field.tsx";
 export { AdvancedOptions, Form } from "./Form.tsx";
 export { FloatingContainer, useFloatingContainer } from "./floating.tsx";
@@ -46,7 +47,7 @@ export { useListPlace } from "./listPlace.ts";
 export { Markdown } from "./Markdown.tsx";
 export { ContextMenu, Menu, type MenuEntry, useItemsLoading } from "./Menu.tsx";
 export { Notice } from "./Notice.tsx";
-export { NumberField } from "./NumberField.tsx";
+export { holdsUnreadNumber, NumberField } from "./NumberField.tsx";
 export { PageHeader } from "./PageHeader.tsx";
 export { PasswordField } from "./PasswordField.tsx";
 export { Phrase, PhraseAdd, type PhraseEditorApi, Sentence } from "./Phrase.tsx";
@@ -58,7 +59,7 @@ export {
   PopoverTrigger,
 } from "./Popover.tsx";
 export { RadioGroup } from "./RadioGroup.tsx";
-export { useReturnFocus } from "./returnFocus.ts";
+export { movedOn, useReturnFocus } from "./returnFocus.ts";
 export { SegmentedControl } from "./SegmentedControl.tsx";
 export { Select, type SelectOption } from "./Select.tsx";
 export { Loading, Skeleton, SkeletonText, useDelay } from "./Skeleton.tsx";
@@ -76,3 +77,5 @@ export {
   useToast,
 } from "./Toast.tsx";
 export { Tooltip, TooltipProvider } from "./Tooltip.tsx";
+export { useValueFocus } from "./valueFocus.ts";
+export { wholeOnHover } from "./wholeOnHover.ts";

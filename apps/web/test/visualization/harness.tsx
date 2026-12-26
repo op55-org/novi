@@ -3,9 +3,9 @@ import {
   createVisualizationRegistry,
   type VisualizationRegistry,
 } from "@novi/viz";
-import { render } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, expect, vi } from "vitest";
 import {
   SignedInProvider,
   VisualizationRegistryProvider,
@@ -72,4 +72,19 @@ export function useConsoleRecorder(): { messages: string[] } {
     }
   });
   return recorded;
+}
+
+/**
+ * Hovers a cell laid out too narrow for its words, then changes them twice
+ * under the pointer, as a grid does that draws another row in a cell it
+ * has: the title the hover gave stays for neither.
+ */
+export async function titleGoesWithTheWords(cell: HTMLElement): Promise<void> {
+  const words = cell.textContent;
+  fireEvent.pointerOver(cell);
+  expect(cell.title).toBe(words);
+  for (const next of ["Returns from first-time customers", "Few"]) {
+    cell.textContent = next;
+    await waitFor(() => expect(cell.hasAttribute("title")).toBe(false));
+  }
 }

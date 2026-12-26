@@ -13,6 +13,7 @@ import {
 import { requiredMetadata } from "@novi/query";
 import { type QueryClient, queryOptions, useQueries, useQueryClient } from "@tanstack/react-query";
 import { apiKey, call } from "./api.ts";
+import { abortReason, GatheredReads } from "./gather.ts";
 
 /**
  * Tables with their fields, one entry for each table in the page's cache,
@@ -65,8 +66,7 @@ export function tableQuery(queryClient: QueryClient, address: TableAddress) {
     queryFn: async ({ signal }) => {
       let table: TableMetadata | null;
       try {
-        table = await readsOf(queryClient).read(
-          address.datasourceId,
+        table = await readsOf(queryClient, address.datasourceId).read(
           { schema: address.schema, name: address.table },
           signal,
         );
@@ -89,6 +89,45 @@ export function holdTable(queryClient: QueryClient, table: TableMetadata): void 
   void queryClient.cancelQueries({ queryKey: key, exact: true });
   queryClient.setQueryData<TableMetadata | null>(key, table);
   checkChoice(queryClient, table);
+}
+
+/**
+ * Asks the server for one table by itself, for a caller who acts on how it
+ * is now: neither an answer held, nor one already on its way for someone
+ * else. Null where it is not there for the person. The answer is the
+ * caller's alone; `holdAsked` gives it to the page.
+ */
+export async function askTable(
+  address: TableAddress,
+  signal: AbortSignal,
+): Promise<TableMetadata | null> {
+  const tables = [{ schema: address.schema, name: address.table }];
+  try {
+    const answer = await call(
+      metadataRoutes.tableFields,
+      { params: { id: address.datasourceId }, body: { tables } },
+      { signal },
+    );
+    const id = addressId(address);
+    return answer.tables.find((table) => addressId(addressOf(table)) === id) ?? null;
+  } catch (error) {
+    if (signal.aborted || !refused(error)) throw error;
+    return null;
+  }
+}
+
+/** Puts what `askTable` gave into the table's entry, over any read on its way since before. */
+export function holdAsked(
+  queryClient: QueryClient,
+  address: TableAddress,
+  table: TableMetadata | null,
+): void {
+  if (table) {
+    holdTable(queryClient, table);
+    return;
+  }
+  withdrawTable(queryClient, address);
+  absent(queryClient, tableKey(address));
 }
 
 /**
@@ -377,7 +416,7 @@ export function savedTable(
       );
     },
   });
-  const { fields: _, accessKey: _accessKey, ...summary } = table;
+  const { fields: _, large: _large, accessKey: _accessKey, ...summary } = table;
   client.setQueriesData<TableList>({ queryKey }, (part) => {
     if (!part?.tables.some((row) => row.id === table.id)) return undefined;
     return { ...part, tables: part.tables.map((row) => (row.id === table.id ? summary : row)) };
@@ -482,115 +521,36 @@ function waitersOf(queryClient: QueryClient): Map<string, number> {
   return found;
 }
 
-function abortReason(signal: AbortSignal | undefined): unknown {
-  return signal?.reason ?? new DOMException("The read was stopped.", "AbortError");
-}
+/** Each cache's reads by data source, so tests and pages with caches of their own read apart. */
+const reads = new WeakMap<
+  QueryClient,
+  Map<string, GatheredReads<TableName, TableMetadata | null>>
+>();
 
-/** One table asked for, until its answer comes. */
-interface Waiter {
-  name: TableName;
-  resolve: (table: TableMetadata | null) => void;
-  reject: (error: unknown) => void;
-  /** Its reader left: it is not answered, and a request it alone waits for is stopped. */
-  gone: boolean;
-  onGone?: () => void;
-}
-
-/**
- * Gathers the tables asked for in one moment into requests of at most
- * `TABLES_PER_READ` for each data source. A request whose every waiter
- * left is stopped.
- */
-class TableReads {
-  #queued = new Map<string, Waiter[]>();
-  #scheduled = false;
-
-  read(datasourceId: string, name: TableName, signal?: AbortSignal): Promise<TableMetadata | null> {
-    return new Promise((resolve, reject) => {
-      if (signal?.aborted) {
-        reject(abortReason(signal));
-        return;
-      }
-      const waiter: Waiter = { name, resolve, reject, gone: false };
-      signal?.addEventListener(
-        "abort",
-        () => {
-          waiter.gone = true;
-          reject(abortReason(signal));
-          waiter.onGone?.();
-        },
-        { once: true },
-      );
-      const queue = this.#queued.get(datasourceId) ?? [];
-      queue.push(waiter);
-      this.#queued.set(datasourceId, queue);
-      if (!this.#scheduled) {
-        this.#scheduled = true;
-        // Every table a render asks for is asked for before this runs.
-        setTimeout(() => this.#flush(), 0);
-      }
-    });
-  }
-
-  #flush(): void {
-    this.#scheduled = false;
-    const queued = this.#queued;
-    this.#queued = new Map();
-    for (const [datasourceId, waiters] of queued) {
-      const live = waiters.filter((waiter) => !waiter.gone);
-      const byName = new Map<string, Waiter[]>();
-      for (const waiter of live) {
-        const id = JSON.stringify([waiter.name.schema, waiter.name.name]);
-        byName.set(id, [...(byName.get(id) ?? []), waiter]);
-      }
-      const names = [...byName.keys()];
-      for (let start = 0; start < names.length; start += TABLES_PER_READ) {
-        this.#request(
-          datasourceId,
-          names.slice(start, start + TABLES_PER_READ).map((id) => byName.get(id) ?? []),
-        );
-      }
-    }
-  }
-
-  /** One request for the tables `groups` wait for, each group the waiters of one table. */
-  #request(datasourceId: string, groups: Waiter[][]): void {
-    const controller = new AbortController();
-    const waiters = groups.flat();
-    const leave = () => {
-      if (waiters.every((waiter) => waiter.gone)) controller.abort();
-    };
-    for (const waiter of waiters) waiter.onGone = leave;
-    const names = groups.flatMap((group) => (group[0] ? [group[0].name] : []));
-    call(
-      metadataRoutes.tableFields,
-      { params: { id: datasourceId }, body: { tables: names } },
-      { signal: controller.signal },
-    ).then(
-      (answer) => {
-        const found = new Map(
-          answer.tables.map((table) => [JSON.stringify([table.schema, table.name]), table]),
-        );
-        for (const waiter of waiters) {
-          if (waiter.gone) continue;
-          waiter.resolve(found.get(JSON.stringify([waiter.name.schema, waiter.name.name])) ?? null);
-        }
-      },
-      (error: unknown) => {
-        for (const waiter of waiters) if (!waiter.gone) waiter.reject(error);
-      },
-    );
-  }
-}
-
-/** Each cache's reads, so tests and pages with caches of their own read apart. */
-const reads = new WeakMap<QueryClient, TableReads>();
-
-function readsOf(queryClient: QueryClient): TableReads {
-  let found = reads.get(queryClient);
+/** The reads of one data source's tables, those asked for in one moment sent together. */
+function readsOf(
+  queryClient: QueryClient,
+  datasourceId: string,
+): GatheredReads<TableName, TableMetadata | null> {
+  const bySource = reads.get(queryClient) ?? new Map();
+  reads.set(queryClient, bySource);
+  let found = bySource.get(datasourceId);
   if (!found) {
-    found = new TableReads();
-    reads.set(queryClient, found);
+    const keyOf = (name: TableName) => JSON.stringify([name.schema, name.name]);
+    found = new GatheredReads<TableName, TableMetadata | null>({
+      most: TABLES_PER_READ,
+      keyOf,
+      ask: async (names, signal) => {
+        const answer = await call(
+          metadataRoutes.tableFields,
+          { params: { id: datasourceId }, body: { tables: names } },
+          { signal },
+        );
+        const byName = new Map(answer.tables.map((table) => [keyOf(table), table]));
+        return (name) => byName.get(keyOf(name)) ?? null;
+      },
+    });
+    bySource.set(datasourceId, found);
   }
   return found;
 }

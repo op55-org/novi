@@ -66,7 +66,7 @@ import {
   seriesSection,
   titleSection,
 } from "../settings.ts";
-import { type ResultStats, statsOf } from "../stats.ts";
+import { oneRowAValue, type ResultStats, statsOf } from "../stats.ts";
 import {
   axisGrouping,
   barsAlong,
@@ -196,7 +196,7 @@ export function resolveCartesian(
               return nested.outer.name;
             }
             // Split only where the x groupings repeat: one row per x needs no series.
-            if (statsOf(stats, x).distinct >= stats.rowCount) return null;
+            if (oneRowAValue(stats, x)) return null;
             // Where they repeat, a split however many values it has: drawn
             // unsplit, a line zigzags through every row at each x and bars
             // overlap. Past the palette, colors repeat; the picker ranks such
@@ -211,7 +211,7 @@ export function resolveCartesian(
   const xColumn = columnNamed(columns, x);
   const timeX = xColumn !== undefined && isTemporal(xColumn);
   const several = series !== null || yDrawn.length > 1;
-  const stacking = series !== null && x !== null && statsOf(stats, x).distinct < stats.rowCount;
+  const stacking = series !== null && x !== null && !oneRowAValue(stats, x);
 
   const stackOptions: readonly Stack[] = ["none", "stacked", "normalized"];
   // A stack adds its parts up: only measures that add up stack.
@@ -321,7 +321,9 @@ export function resolveCartesian(
   const rowsPerSeries =
     series === null
       ? stats.rowCount
-      : stats.rowCount / Math.max(1, statsOf(stats, series).distinct);
+      : oneRowAValue(stats, series)
+        ? 1
+        : stats.rowCount / Math.max(1, statsOf(stats, series).distinct);
   // Dots at each value where they read: up to two dozen values a series; on
   // an area only for one series, or series of one value each, which an area
   // draws as its dot alone. The edges of several areas show their values.
@@ -1303,7 +1305,10 @@ export function buildCartesian(
       : kind === "combo"
         ? yNames.filter((name) => settings.seriesSettings[name]?.display !== "bar")
         : [];
-  if (settings.labels && valued.length > 0 && !isSmall(context)) {
+  const written = settings.labels && valued.length > 0 && !isSmall(context);
+  // Bars write theirs at any size.
+  const writtenOnBars = settings.labels && valued.length < yNames.length;
+  if (written) {
     const fields = [...dimensions, ...yNames];
     const groups: { rows: HercegTable; at: string | { data: number }; id: string }[] = [];
     if (filled) {
@@ -1360,11 +1365,18 @@ export function buildCartesian(
 
   // The goal's name keeps off the values written beside it, a combined
   // chart's bars' and lines' among them.
-  const goal = goalOf(input, settings, goalAxis, measureNames(yNames, measureName), issues, {
-    place: { attachment: "start" },
-    overlap: "move",
-    ...(kind === "combo" ? { overlapGroup: VALUES } : {}),
-  });
+  const goal = goalOf(
+    input,
+    settings,
+    { ...goalAxis, values: written || writtenOnBars },
+    measureNames(yNames, measureName),
+    issues,
+    {
+      place: { attachment: "start" },
+      overlap: "move",
+      ...(kind === "combo" ? { overlapGroup: VALUES } : {}),
+    },
+  );
   if (goal) drawn.marks.push(goal.mark);
 
   let domain: [number, number] | undefined;

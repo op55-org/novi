@@ -79,7 +79,7 @@ export async function questionTrash(
 /** The dashboards these questions belong to, by id, as `executor` sees them. */
 export async function ownerDashboards(
   executor: Executor,
-  rows: readonly Pick<QuestionPlaceRow, "dashboardId">[],
+  rows: readonly Partial<Pick<QuestionPlaceRow, "dashboardId">>[],
   lock = false,
 ): Promise<Map<string, OwnerDashboard>> {
   const ids = [...new Set(rows.flatMap((row) => (row.dashboardId ? [row.dashboardId] : [])))];
@@ -97,6 +97,12 @@ export async function ownerDashboards(
   for (const owner of lock ? await select.for("share") : await select) owners.set(owner.id, owner);
   return owners;
 }
+
+/** The collection that decides a question's access: its own, or its dashboard's; null for none. */
+export const questionPlace = (
+  row: Partial<Pick<QuestionPlaceRow, "collectionId" | "dashboardId">>,
+  owners: ReadonlyMap<string, OwnerDashboard>,
+): string | null => row.collectionId ?? owners.get(row.dashboardId ?? "")?.collectionId ?? null;
 
 /** The facts that decide what the subject may do to a collection; refuses one that does not exist. */
 export async function collectionFacts(

@@ -147,6 +147,19 @@ export function lex(text: string, syntax: NativeSyntax): Lexed {
       i = end;
       continue;
     }
+    // `r'...'` strings, where nothing escapes: the first quote ends one.
+    if (
+      (char === "R" || char === "r") &&
+      syntax.rawStrings === true &&
+      stringOf(next) !== undefined
+    ) {
+      const close = text.indexOf(next, i + 2);
+      if (close < 0) unterminated = true;
+      const end = close < 0 ? n : close + 1;
+      push("string", text.slice(i, end));
+      i = end;
+      continue;
+    }
     // Strings; a prefix such as N'...' or X'...' is a word before one.
     const string = stringOf(char);
     if (string !== undefined) {

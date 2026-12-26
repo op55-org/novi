@@ -11,7 +11,7 @@ import {
 } from "./columns.ts";
 import type { Suitability } from "./contracts.ts";
 import { ownValue } from "./records.ts";
-import { type ResultStats, statsOf } from "./stats.ts";
+import { DISTINCT_CAP, oneRowAValue, type ResultStats, statsOf } from "./stats.ts";
 
 /**
  * What visualizations' fits are written with: a result's shape, and the
@@ -87,12 +87,8 @@ export function nestedNames(
     [a, b],
     [b, a],
   ] as const) {
-    const own = statsOf(stats, inner.name);
-    if (
-      !own.distinctCapped &&
-      own.distinct === stats.rowCount &&
-      statsOf(stats, outer.name).distinct < own.distinct
-    ) {
+    // A value for each row is the most a grouping has: one without has fewer.
+    if (oneRowAValue(stats, inner.name) && !oneRowAValue(stats, outer.name)) {
       return { inner, outer };
     }
   }
@@ -101,9 +97,8 @@ export function nestedNames(
 
 /** The reason given where a result has no number to measure. */
 export const NEEDS_NUMBER = "Needs a number to measure.";
-/** The reason given where a result has no grouping to draw a number along. */
-export const NEEDS_GROUPING =
-  "Needs a grouping, such as a date or a category, and a number to measure.";
+/** The reason given where a result has a number and no grouping to draw it along. */
+export const NEEDS_GROUPING = "Needs a grouping, such as a date or a category.";
 
 /**
  * The reason given where a visualization adds a measure up (a part of a
@@ -181,19 +176,17 @@ export function barsAlong(x: VizColumn): string | undefined {
 }
 
 /**
- * Whether each row has a place of its own along `x`: no two rows share a
- * value. Rows with none share the empty group's place along names; along
- * times and numbers they are not drawn (and are counted), so take none.
+ * Whether each row has a place of its own along `x`, however many places
+ * there are: no two rows share a value. Rows with none share the empty
+ * group's place along names; along times and numbers they are not drawn
+ * (and are counted), so take none.
  */
 export function onePerPlace(stats: ResultStats, x: VizColumn): boolean {
   // Statistics made without rows know nothing of the values: as grouped.
   if (ownValue(stats.columns, x.name) === undefined) return true;
   const own = statsOf(stats, x.name);
-  const missing = Math.round(own.missing * stats.rowCount);
   const named = family(x) === "string" || family(x) === "boolean";
-  return (
-    !own.distinctCapped && own.distinct + (named ? Math.min(missing, 1) : missing) >= stats.rowCount
-  );
+  return own.unique && (!named || Math.round(own.missing * stats.rowCount) <= 1);
 }
 
 /**

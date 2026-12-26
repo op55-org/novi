@@ -21,13 +21,18 @@ function groupNames(audience: Extract<CollectionAudience, { kind: "groups" }>): 
 
 /**
  * In a word or two, beside a collection's name in a picker or the tree:
- * "Only you", "Everyone", "Sales and Finance", "Administrators".
+ * "You and admins", "Everyone", "Sales and Finance", "Administrators".
+ * Administrators can open every collection; they are named where the
+ * words would otherwise say that they cannot, and shortly for a person's
+ * own items, whose words are to fit in the sidebar whole.
  */
 export function audienceWords(collection: Audienced, me: Me): string {
   const audience = collection.audience;
   switch (audience.kind) {
     case "personal":
-      return collection.personalOwnerId === me.user.id ? t("Only you") : t("Only its owner");
+      return collection.personalOwnerId === me.user.id
+        ? t("You and admins")
+        : t("Its owner and admins");
     case "everyone":
       return t("Everyone");
     case "groups":
@@ -36,17 +41,24 @@ export function audienceWords(collection: Audienced, me: Me): string {
 }
 
 /**
- * Who can open it as the start of a sentence: "Only you", "Everyone",
- * "People in Sales and Finance", "Only administrators".
+ * Who can open it as the start of a sentence: "Only you and
+ * administrators", "Everyone", "People in Sales and Finance", "Only
+ * administrators".
  */
 export function audienceSubject(collection: Audienced, me: Me): string {
   const audience = collection.audience;
-  if (audience.kind === "groups") {
-    return audience.groups.length === 0
-      ? t("Only administrators")
-      : t("People in {groups}", { groups: groupNames(audience) });
+  switch (audience.kind) {
+    case "personal":
+      return collection.personalOwnerId === me.user.id
+        ? t("Only you and administrators")
+        : t("Only its owner and administrators");
+    case "everyone":
+      return t("Everyone");
+    case "groups":
+      return audience.groups.length === 0
+        ? t("Only administrators")
+        : t("People in {groups}", { groups: groupNames(audience) });
   }
-  return audienceWords(collection, me);
 }
 
 /**

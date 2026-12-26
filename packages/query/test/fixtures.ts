@@ -65,6 +65,7 @@ export const orders: RelationInfo = {
         min: 3,
         max: 487,
         sampledAt: "2026-01-01T00:00:00Z",
+        complete: true,
       },
     }),
     column("quantity", "integer", { semanticType: "quantity" }),

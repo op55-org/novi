@@ -339,7 +339,11 @@ async function checkPivot(
           labels.length,
           keys.length,
           labels.length,
-          ...keys.map((key) => labels.filter((label) => label === key).length),
+          // The records under each heading, then the measure, which counts them.
+          ...keys.flatMap((key) => {
+            const members = labels.filter((label) => label === key).length;
+            return [members, members];
+          }),
           labels.length,
         ],
       ]);
@@ -465,10 +469,9 @@ forEachEngine(({ engines, descriptor: d, it }) => {
 
           const on = comparison(request.text);
           if (a.base === "float") expect.soft(on, name).toContain(`) AND (${r} >`);
-          if (d.keys.binaryStorage && ["float", "date", "datetime"].includes(a.base))
-            expect.soft(on, name).toContain(sql);
+          if (d.keys.binaryStorage && a.group !== "text") expect.soft(on, name).toContain(sql);
           else if (on?.startsWith("((") && a.group !== "text" && !d.keys.binaryStorage) {
-            expect.soft(on.startsWith(`((${sql}) AND `), name).toBe(true);
+            expect.soft(on.replace(/^\(+/, "((").startsWith(`((${sql}) AND `), name).toBe(true);
           } else expect.soft(on, name).toBe(sql);
           const expected = Array.from({ length: 5 }, (_, at) => {
             const v = a.values[at];
@@ -558,7 +561,13 @@ forEachEngine(({ engines, descriptor: d, it }) => {
               source: source(id),
             };
             const outer = resolve(query, over);
-            const changed = id === "twice" && !!d.keys.changedGroups?.includes(a.type);
+            const changed =
+              id === "twice" &&
+              !!d.keys.changedGroups?.some((type) =>
+                typeof type === "string"
+                  ? type === a.type
+                  : type[0] === a.base && type[1] === a.type,
+              );
             expect(
               scope(query, 0, "fields", over).some((g) => g.via?.[0] === "alias"),
               name,
