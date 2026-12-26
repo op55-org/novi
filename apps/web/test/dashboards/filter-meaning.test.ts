@@ -170,7 +170,8 @@ describe("a fixed list", () => {
     const field = { schema: null, table: "orders", column: "c" };
     const column = { name: "c", displayName: "C", baseType: "string", field } as ResultColumn;
     const entry = typeof value === "object" ? { column: "c", ...value } : { column: "c", value };
-    return clickFilters([entry as never], [column], [{ parameter: p, field }], String, String);
+    const wired = [{ parameter: p, field }];
+    return clickFilters([entry as never], [column], wired, String, String, "UTC");
   };
   it("is set by a click on a chart only to what it holds", () => {
     const status = parameter("Status", "text", { values: list("Paid") });

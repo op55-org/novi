@@ -284,13 +284,11 @@ function Answer({
         signal,
         onEvent: (event) => {
           if (event.type === "result") answer = event.result;
-          if (event.type === "error")
-            throw new NoviError(
-              ["rate-limited", "invalid-query"].includes(event.error.code)
-                ? event.error.code
-                : "unavailable",
-              event.error.message,
-            );
+          if (event.type === "error") {
+            const { code, message } = event.error;
+            const told = code === "rate-limited" || code === "invalid-query";
+            throw new NoviError(told ? code : "unavailable", message);
+          }
         },
       });
       if (!answer) throw new Error("The answer did not arrive.");
