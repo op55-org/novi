@@ -1410,7 +1410,7 @@ describe("a visitor", () => {
     await waitFor(() => expect(cards.count()).toBe(1));
     cards.end();
     expect(screen.queryByRole("button", { name: /^Total/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: /^Region/ }));
+    // The filter that was opened is still open, on the new copy's values.
     await screen.findByText("North");
     expect(wire.callsTo("POST", /values$/).at(-1)?.body).toMatchObject({
       publicationId: state.page.publicationId,

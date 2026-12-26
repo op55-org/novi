@@ -469,6 +469,7 @@ async function walk(viewport) {
   });
   await view.getByRole("tab", { name: "Notes" }).click();
   await view.getByRole("link", { name: "More" }).waitFor();
+  await heading(latest);
   await measure(view, "links");
   const updated = view.waitForResponse(
     (r) =>
