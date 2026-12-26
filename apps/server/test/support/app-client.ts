@@ -10,7 +10,12 @@ import type { NoviApp } from "../../src/app.ts";
 import { type AppSecrets, newAppSecrets } from "../../src/identity/app-tokens.ts";
 import { newToken } from "../../src/platform/tokens.ts";
 import { appFetch, initializeMessage } from "./agents.ts";
-import { createTestServer, type TestClient, type TestServerOptions } from "./server.ts";
+import {
+  createTestServer,
+  type TestClient,
+  type TestServer,
+  type TestServerOptions,
+} from "./server.ts";
 
 /**
  * An app that connects by signing in, a step at a time: what it sends to
@@ -284,3 +289,29 @@ export function madeUpRefreshToken(): string {
 export const ways = (documents: boolean, registration: boolean): Pick<AgentSettings, "apps"> => ({
   apps: { documents, registration },
 });
+
+/** A tool called with `token`, as a client that began in 2025 calls it. */
+export function callOf(
+  novi: TestServer,
+  token: string,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<Response> {
+  return Promise.resolve(
+    novi.app.request(RESOURCE, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-11-25",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    }),
+  );
+}
