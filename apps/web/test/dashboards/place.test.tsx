@@ -89,7 +89,7 @@ describe("the page's menu", () => {
     const dialog = within(await screen.findByRole("dialog", { name: "Copy “Shop overview”" }));
     // Its field says where the copy goes, and who can open that, before it is made.
     const where = dialog.getByRole("button", { name: /Where it goes/ });
-    await waitFor(() => expect(where.textContent).toBe("My items, Only you"));
+    await waitFor(() => expect(where.textContent).toBe("My items, You and admins"));
     await user.click(dialog.getByRole("button", { name: "Make a copy" }));
     await waitFor(() => expect(sent(api, "copy")).toMatchObject([{ collectionId: MINE }]));
   });

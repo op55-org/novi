@@ -665,7 +665,7 @@ describe("the collection picker", () => {
 
       for (const each of recover) each();
       await user.click(within(dialog).getByRole("button", { name: "Retry" }));
-      await waitFor(() => expect(picker.textContent).toBe("My items, Only you"));
+      await waitFor(() => expect(picker.textContent).toBe("My items, You and admins"));
       await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "{Enter}");
       await waitFor(() => expect(api.callsTo("POST", route)).toHaveLength(1));
       expect(api.callsTo("POST", route)[0]?.body).toMatchObject({

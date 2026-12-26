@@ -174,7 +174,7 @@ describe("where a question goes, when a read of the collections fails", () => {
     recover();
     await user.click(retry);
     await pickCollection(user, ["My items"]);
-    expect(place(dialog).textContent).toBe("My items, Only you");
+    expect(place(dialog).textContent).toBe("My items, You and admins");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.created).toHaveLength(1));
     expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);
@@ -186,7 +186,7 @@ describe("where a question goes, when a read of the collections fails", () => {
     api.wire.failWhile("GET", ITS_OWN, REFUSED);
     openQuestion(api, IN_SALES);
     const dialog = await toSave(user);
-    await waitFor(() => expect(place(dialog).textContent).toBe("My items, Only you"));
+    await waitFor(() => expect(place(dialog).textContent).toBe("My items, You and admins"));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.created).toHaveLength(1));
     expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);
@@ -209,7 +209,7 @@ describe("where a question goes, when a read of the collections fails", () => {
 
     listAgain();
     await user.click(within(dialog).getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(place(dialog).textContent).toBe("My items, Only you"));
+    await waitFor(() => expect(place(dialog).textContent).toBe("My items, You and admins"));
     expect(within(dialog).queryByText("Choose where the question goes.")).toBeNull();
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "{Enter}");
     await waitFor(() => expect(api.created).toHaveLength(1));
