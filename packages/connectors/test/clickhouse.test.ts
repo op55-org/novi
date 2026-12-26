@@ -17,6 +17,7 @@ import {
 } from "../src/index.ts";
 import { admin, fixture, PASSWORD, port, server, settings } from "./engines/clickhouse.ts";
 import { contextFor } from "./support/languages.ts";
+import { runIds } from "./support/run-id.ts";
 import { until } from "./support/waiting.ts";
 
 /**
@@ -37,8 +38,7 @@ if (server.url === null) {
     let user: string;
     let drop: () => Promise<void>;
     let connection: Connection;
-    let runs = 0;
-    const runId = () => `0193a000-0000-7000-8000-${String(++runs).padStart(12, "f")}`;
+    const runId = runIds();
     const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
     const run = (on: Connection, text: string, id = runId(), reportRead?: ReadReport) =>
       on.run(

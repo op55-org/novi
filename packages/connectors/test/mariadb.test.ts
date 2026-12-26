@@ -19,6 +19,7 @@ import {
 } from "./engines/mysql-family.ts";
 import { contextFor } from "./support/languages.ts";
 import { RecordingRoom } from "./support/room.ts";
+import { runIds } from "./support/run-id.ts";
 import { soon, until } from "./support/waiting.ts";
 
 /**
@@ -31,8 +32,7 @@ import { soon, until } from "./support/waiting.ts";
  */
 
 const signal = () => new AbortController().signal;
-let runs = 0;
-const runId = () => `0193b000-0000-7000-8000-${String(++runs).padStart(12, "0")}`;
+const runId = runIds();
 const limits = { maxRows: 100_000, maxBytes: 100_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
 
 /** A statement's rows, collected, with its columns by name. */
@@ -582,28 +582,27 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       const admin = await administer(target);
       const open = async () => {
         const [rows] = await admin.query(
-          "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE USER = ?",
+          "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = ?",
           [base.user],
         );
-        return Number((rows as { n: unknown }[])[0]?.n);
+        return (rows as { ID: unknown }[]).map(({ ID }) => Number(ID));
       };
       const before = await open();
-      await admin.query("SET GLOBAL wait_timeout = 1");
-      let source: Connection | undefined;
+      const source = await target
+        .driver()
+        .connect(settings(target, base.database, base.user), context());
       try {
-        source = await target
-          .driver()
-          .connect(settings(target, base.database, base.user), context());
         expect((await rowsOf(source, "SELECT 1 AS one")).column("one").values).toEqual([1]);
-        await until(async () => (await open()) <= before, "the server closes the idle connection");
-      } finally {
-        await admin.query("SET GLOBAL wait_timeout = DEFAULT");
-        await admin.end();
-      }
-      try {
+        // By its id: the time an idle connection is given is the whole server's to set, and other
+        // files' connections are idle on it.
+        const own = (await open()).filter((id) => !before.includes(id));
+        expect(own).toHaveLength(1);
+        await admin.query(`KILL ${own[0]}`);
+        await until(async () => !(await open()).includes(own[0] ?? 0), "the connection is closed");
         expect((await rowsOf(source, "SELECT 2 AS two")).column("two").values).toEqual([2]);
       } finally {
         await source.close();
+        await admin.end();
       }
     });
 
