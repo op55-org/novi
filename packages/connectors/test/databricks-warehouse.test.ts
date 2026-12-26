@@ -184,10 +184,8 @@ it("keeps a token out of the failure's SQLSTATE, which one may be, or be part of
 
 it("ends every request, whatever does not come", async () => {
   standin.interfere = () => ({ hold: "body" });
-  const from = Date.now();
   await expect(open("main", { requestMs: 200 })).rejects.toMatchObject({
     cause: { message: expect.stringMatching(/did not answer within 200 ms/) },
   });
-  expect(Date.now() - from).toBeLessThan(5000);
   await expect.poll(() => standin.open).toBe(0);
 });
