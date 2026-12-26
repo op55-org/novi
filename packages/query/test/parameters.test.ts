@@ -249,8 +249,8 @@ describe("parameterFilter", () => {
         "2026-03-08",
       ]),
     ).toEqual(call("in", [at, lit("2026-03-01", "date"), lit("2026-03-08", "date")]));
-    // Before, an instant made an empty range and the question silently returned no rows.
-    for (const value of ["2026-01-15T10:00:00Z", "soon", 20260115, "2026-02-30"]) {
+    // An instant would make an empty range, and the question would silently return no rows.
+    for (const value of ["soon", 20260115, "2026-02-30"]) {
       expect(parameterFilter(parameter({ type: "date" }), at, value)).toHaveProperty("error");
     }
     expect(parameterFilter(parameter({ type: "date" }), at, "2026-01-15T10:00:00Z")).toEqual({

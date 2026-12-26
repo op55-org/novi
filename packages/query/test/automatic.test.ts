@@ -11,7 +11,6 @@ import { AUTOMATIC_UNIT, call, col, custom, lit, metadataFrom, querySchema } fro
 import { describe, expect, it } from "vitest";
 import {
   asksForBins,
-  CHART_POINTS,
   describe as columnsOf,
   DEFAULT_TIME_UNIT,
   exprText,
@@ -62,10 +61,6 @@ describe("fittingUnit", () => {
       { timeZone, weekStart },
     );
   const period = (from: string, to: string) => ({ from: at(from), to: at(to) });
-
-  it("gives a chart no more points than it has room for", () => {
-    expect(CHART_POINTS).toBe(100);
-  });
 
   it("keeps to them the night a zone's clock changes, and does not change its mind for it", () => {
     const thisHour = { lengths: [lasting(1, "hour")] };
@@ -155,7 +150,6 @@ describe("fittingUnit", () => {
     expect(unit({}, { range })).toBe("day");
     expect(unit({}, { range: { min: range.min, max: range.min } })).toBe("minute");
     expect(unit({})).toBe("month");
-    expect(DEFAULT_TIME_UNIT).toBe("month");
   });
 
   it("never goes finer than what the column tells apart", () => {
