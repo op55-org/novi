@@ -655,6 +655,8 @@ describe("with the server's own limits", () => {
       // A run of the whole answer, not a window of a table's reading.
       expect(row?.readingId).toBeNull();
       expect(row).toMatchObject({ publicLinkId: null, publicationId: null });
+      // Only a download's file is cut.
+      expect(row?.cut).toBeNull();
       expect(Object.keys(row ?? {}).sort()).toEqual(
         [
           "publicLinkId",
@@ -668,6 +670,7 @@ describe("with the server's own limits", () => {
           "rowsRead",
           "cacheHit",
           "context",
+          "cut",
           "dashboardId",
           "datasourceId",
           "durationMs",
