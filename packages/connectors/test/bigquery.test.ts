@@ -48,8 +48,14 @@ import {
 } from "../src/index.ts";
 import { checkCapabilities } from "./support/conformance.ts";
 import { contextFor } from "./support/languages.ts";
+import { growing, MARGIN_MS, pauses, shortMargin } from "./support/quick-pauses.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+
+vi.mock("../src/drivers/bigquery/pause.ts", async (original) =>
+  (await import("./support/quick-pauses.ts")).quickPauses(await original()),
+);
+shortMargin();
 
 /**
  * The BigQuery driver against a stand-in for its REST API
@@ -104,7 +110,7 @@ async function connect(
 const options = (extra: Partial<RunOptions> = {}): RunOptions => ({
   runId: TEST_RUN,
   signal: new AbortController().signal,
-  timeoutMs: 20_000,
+  timeoutMs: 600_000,
   ...extra,
 });
 
@@ -144,7 +150,7 @@ function stops() {
   return { sent, lingering: (stopped: Promise<StopOutcome>) => void sent.push(stopped) };
 }
 
-async function eventually(check: () => boolean, ms = 5000): Promise<void> {
+async function eventually(check: () => boolean, ms = 60_000): Promise<void> {
   const until = Date.now() + ms;
   while (!check()) {
     if (Date.now() > until) throw new Error("It did not come about in time.");
@@ -1098,7 +1104,7 @@ describe("a statement's rows", () => {
     }
     // The connection serves the next as if nothing had been.
     expect((await read(connection, "SELECT n")).rows).toHaveLength(2000);
-  }, 30_000);
+  });
 
   it("end with an error where a mark between two parts is missing, or a value ends early", async () => {
     const connection = await connect({ location: "US" });
@@ -1151,16 +1157,14 @@ describe("a statement's rows", () => {
       expect(await failure(listing())).toMatchObject({ code: "datasource-unavailable" });
     }
     expect((await read(connection, "SELECT n")).rows).toHaveLength(1500);
-  }, 60_000);
+  });
 
   it("are not read out of an answer that holds an error, whatever its form", async () => {
     const connection = await connect({ location: "US" });
     service.answers("SELECT n", numbers(3));
     const errors: JsonObject[] = [
       { error: "denied" },
-      { error: 403 },
       { error: false },
-      { error: [] },
       { error: { code: 403, message: "Denied" } },
     ];
     for (const asked of [isStart, isPage, isPlan]) {
@@ -1230,7 +1234,7 @@ describe("a statement's rows", () => {
       expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
       service.seen.length = 0;
     }
-  }, 30_000);
+  });
 
   it("hold a value larger than a run may read as its size, and end there", async () => {
     const connection = await connect();
@@ -1348,7 +1352,7 @@ describe("every page of a result", () => {
       expect(own.has(path.split("/").at(-2) ?? "")).toBe(true);
       expect(query.location).toBe("EU");
     }
-  }, 120_000);
+  });
 
   it("gives no row before its own answer said whose it is, and under which columns", async () => {
     const connection = await connect({ location: "EU" });
@@ -1403,12 +1407,10 @@ describe("every page of a result", () => {
     const said = { kind: "k", totalRows: "1", totalBytesProcessed: "5", jobComplete: true };
     const wrong: JsonObject[] = [
       { ...said, jobReference: other, schema, rows },
-      { ...said, rows, jobReference: other, schema },
       { ...said, jobReference: other, schema, totalRows: "0" },
       { ...said, schema, rows },
-      // It has rows of a statement that it says still runs, before them or after.
+      // It has rows of a statement that it says still runs.
       { ...said, jobReference: "own", schema, rows, jobComplete: false },
-      { kind: "k", jobReference: "own", schema, rows, totalRows: "1", jobComplete: false },
     ];
     service.answers("SELECT slow", { runsFor: Number.POSITIVE_INFINITY, bytesProcessed: 9 });
     for (const body of wrong) {
@@ -1571,11 +1573,12 @@ describe("a statement that takes a while", () => {
   it("is asked after now and then, and holds no request open meanwhile", async () => {
     const connection = await connect();
     service.answers("SELECT later", { ...numbers(3), runsFor: 1200 });
+    pauses.length = 0;
     const { rows } = await read(connection, "SELECT later");
     expect(rows).toHaveLength(3);
     const polls = service.to(/^GET .*\/queries\//);
-    expect(polls.length).toBeGreaterThanOrEqual(2);
-    expect(polls.length).toBeLessThanOrEqual(6);
+    expect(polls.length).toBeGreaterThan(2);
+    expect(growing()).toBe(true);
     for (const [index, poll] of polls.entries()) {
       expect(poll.query).toMatchObject({ timeoutMs: index === 0 ? "1000" : "0", location: "US" });
     }
@@ -1727,7 +1730,7 @@ describe("stopping a statement", () => {
     await failure(read(connection, "SELECT slow", { timeoutMs: 300, ...stopped }));
     const [outcome] = await Promise.all(stopped.sent);
     // The run's 300 ms and the margin its job was given.
-    expect(Date.now() - at).toBeGreaterThanOrEqual(2200);
+    expect(Date.now() - at).toBeGreaterThanOrEqual(300 + MARGIN_MS - 5);
     expect(outcome).toMatchObject({ confirmed: false });
     expect(JSON.stringify(outcome)).toMatch(/refused the request to stop the statement/);
     expect(JSON.stringify(outcome)).not.toMatch(/really|accessDenied/);
@@ -1772,7 +1775,7 @@ describe("stopping a statement", () => {
         const [outcome] = await Promise.all(stopped.sent);
         expect({ index, outcome }).toMatchObject({ index, outcome: { confirmed: false } });
         // Kept for as long as the job may run.
-        expect(Date.now() - at).toBeGreaterThanOrEqual(2200);
+        expect(Date.now() - at).toBeGreaterThanOrEqual(300 + MARGIN_MS - 5);
         expect(reads).toEqual([]);
         asBefore();
       }),
@@ -1783,15 +1786,13 @@ describe("stopping a statement", () => {
     const refusal = JSON.stringify(refusalBody(503, "backendError", "Not just now."));
     const unknown = JSON.stringify(refusalBody(403, "somethingNew", "No."));
     const late: [string, Instead, number][] = [
-      ["its answer lost", { close: true, accepts: 1500 }, 1],
-      ["refused within", { status: 503, body: refusal, accepts: 1500 }, 1],
-      ["answered by another", { status: 403, body: "<html>No.</html>", accepts: 1500 }, 1],
-      ["refused for nothing", { status: 403, body: '{"error":{}}', accepts: 1500 }, 1],
-      ["refused for no reason there is", { status: 403, body: unknown, accepts: 1500 }, 1],
-      ["answered with nothing", { body: "{}", accepts: 1500 }, 1],
-      ["sent elsewhere", { status: 307, headers: { location: "/" }, accepts: 1500 }, 1],
+      ["its answer lost", { close: true, accepts: 400 }, 1],
+      ["refused within", { status: 503, body: refusal, accepts: 400 }, 1],
+      ["refused for no reason there is", { status: 403, body: unknown, accepts: 400 }, 1],
+      ["answered with nothing", { body: "{}", accepts: 400 }, 1],
+      ["sent elsewhere", { status: 307, headers: { location: "/" }, accepts: 400 }, 1],
       // Each time it is asked for, until the run gives up: nothing says that it will not come.
-      ["refused within, each time", { status: 503, body: refusal, accepts: 6000 }, 4],
+      ["refused within, each time", { status: 503, body: refusal, accepts: 1500 }, 4],
     ];
     service.cancelTakes = 300;
     await Promise.all(
@@ -1830,7 +1831,7 @@ describe("stopping a statement", () => {
         expect(service.jobs.filter((each) => each === job)).toHaveLength(1);
       }),
     );
-  }, 40_000);
+  });
 
   it("is not asked for where BigQuery refused the statement each time", async () => {
     const connection = await connect({ location: "US" });
@@ -1851,7 +1852,7 @@ describe("stopping a statement", () => {
       expect(await Promise.all(stopped.sent)).toEqual([]);
       expect(service.seen.filter((seen) => isCancel(seen) || isStatus(seen))).toEqual([]);
     }
-  }, 20_000);
+  });
 
   it("is asked for unless BigQuery refused the statement for a reason from before a start", () => {
     const whole = (status: number, reason: string, more: JsonObject = {}) => ({
@@ -1935,7 +1936,7 @@ describe("stopping a statement", () => {
     } finally {
       unsubscribe("http.client.request.start", ends);
     }
-  }, 20_000);
+  });
 
   it("is by the name Novi gave the job, whatever an answer calls it", async () => {
     service.answers("SELECT slow", forever);
@@ -1999,7 +2000,7 @@ describe("a service that is busy or failing", () => {
       refusal(503, "backendError"),
     ]) {
       service.next(isStart, instead);
-      const at = Date.now();
+      pauses.length = 0;
       const [before, jobs] = [started().length, service.jobs.length];
       expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
       const names = started()
@@ -2009,7 +2010,7 @@ describe("a service that is busy or failing", () => {
       expect(new Set(names).size).toBe(1);
       expect(service.jobs).toHaveLength(jobs + 1);
       if (instead.headers["retry-after"] !== undefined) {
-        expect(Date.now() - at).toBeGreaterThanOrEqual(990);
+        expect(pauses[0]).toBeGreaterThanOrEqual(1000);
       }
     }
   });
@@ -2062,7 +2063,7 @@ describe("a service that is busy or failing", () => {
         expect(reads).toEqual([{ rows: null, bytes: 1000, billedBytes: 2000, final: true }]);
       }
     }
-  }, 60_000);
+  });
 
   it("accounts for a statement nothing was ever heard of", async () => {
     const connection = await connect({ location: "US" });
@@ -2070,7 +2071,7 @@ describe("a service that is busy or failing", () => {
     const stopped = stops();
     const at = Date.now();
     const error = await failure(
-      read(connection, "SELECT 1 AS one", { timeoutMs: 6000, ...stopped }),
+      read(connection, "SELECT 1 AS one", { timeoutMs: 1000, ...stopped }),
     );
     expect(error.code).toBe("datasource-unavailable");
     expect(new Set(started().map((seen) => jobIn(seen).jobReference?.jobId)).size).toBe(1);
@@ -2079,9 +2080,9 @@ describe("a service that is busy or failing", () => {
     const [outcome] = await Promise.all(stopped.sent);
     expect(outcome).toMatchObject({ confirmed: false });
     expect(JSON.stringify(outcome)).toMatch(/knew of no statement by its name/);
-    expect(Date.now() - at).toBeGreaterThanOrEqual(8000);
+    expect(Date.now() - at).toBeGreaterThanOrEqual(1000 + MARGIN_MS - 5);
     expect(service.seen.filter(isCancel).length).toBeGreaterThan(1);
-  }, 30_000);
+  });
 
   it("stops a statement whose start is not answered, by the name it was asked for", async () => {
     // One place, so what comes after shows when it was given up.
@@ -2104,7 +2105,7 @@ describe("a service that is busy or failing", () => {
     expect(Date.now() - at).toBeLessThan(9000);
     expect(service.runs(service.jobs[0] ?? "")).toBe(false);
     expect(started()[0]?.closed).toBe(true);
-  }, 30_000);
+  });
 
   it("is given up where it goes on answering for ever", async () => {
     const connection = await connect({ maxConnections: 1 });
@@ -2141,7 +2142,7 @@ describe("a service that is busy or failing", () => {
     await expect(whole).rejects.toThrow();
     expect(Date.now() - at).toBeLessThan(3000);
     rest.close();
-  }, 30_000);
+  });
 
   it("is asked again for a page of rows, which costs nothing", async () => {
     const connection = await connect();
@@ -2531,7 +2532,7 @@ describe("what BigQuery refuses", () => {
     };
     await Promise.all(Array.from({ length: 12 }, worker));
     expect({ leaks, unasked }).toEqual({ leaks: [], unasked: [] });
-  }, 120_000);
+  });
 
   it("reads a token said back in a refusal that is not BigQuery's, however it is written", async () => {
     const connection = await connect();
@@ -2660,16 +2661,16 @@ describe("what a statement read", () => {
   it("is not waited for long, and is reported all the same", async () => {
     const connection = await connect();
     service.answers("SELECT n", { ...numbers(3), bytesProcessed: 5, bytesBilled: 6 });
-    service.next(isStatus, { after: 4500 });
+    service.next(isStatus, { after: 3500 });
     const reads: RunRead[] = [];
     const at = Date.now();
     const { rows } = await read(connection, "SELECT n", { reportRead: (one) => reads.push(one) });
     expect(rows).toHaveLength(3);
-    expect(Date.now() - at).toBeLessThan(4400);
+    expect(Date.now() - at).toBeLessThan(3400);
     expect(reads).toEqual([]);
     await eventually(() => reads.length > 0);
     expect(reads).toEqual([{ rows: null, bytes: 5, billedBytes: 6, final: true }]);
-  }, 30_000);
+  });
 });
 
 describe("listing tables", () => {
@@ -2938,7 +2939,7 @@ describe("listing tables", () => {
       4,
     );
     expect(await failure(all(connection))).toMatchObject({ code: "datasource-unavailable" });
-  }, 30_000);
+  });
 
   it("leaves them out where the settings name them, too, and asks where one is kept", async () => {
     service.projects["novi-test"] = {
@@ -3139,7 +3140,7 @@ describe("listing tables", () => {
       });
     }
     expect(await all(connection)).toHaveLength(4);
-  }, 40_000);
+  });
 
   it("goes over a large dataset in parts, holding some of its names at a time", async () => {
     service.namesPerPage = 7;

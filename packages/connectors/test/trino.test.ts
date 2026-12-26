@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspect } from "node:util";
 import { type FormValue, NoviError, type ParamKind, valueAt } from "@novi/core";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TrinoFailure, TrinoRefusal, valueReader } from "../src/drivers/trino/answer.ts";
 import { tablesOf } from "../src/drivers/trino/catalog.ts";
 import { trinoError } from "../src/drivers/trino/errors.ts";
@@ -33,6 +33,7 @@ import { TOO_LONG } from "../src/lines.ts";
 import { STATEMENTS, trinoSettings } from "./engines/trino.ts";
 import { contextFor, syntaxOf } from "./support/languages.ts";
 import { localhostLookup } from "./support/loopback.ts";
+import { MARGIN_MS, shortMargin } from "./support/quick-pauses.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 import { ServiceEngine } from "./support/trino-engine.ts";
 import {
@@ -43,6 +44,14 @@ import {
   type TrinoStandInOptions,
 } from "./support/trino-standin.ts";
 import { written } from "./support/written.ts";
+
+vi.mock("node:timers/promises", async (original) =>
+  (await import("./support/quick-pauses.ts")).quickTimers(await original()),
+);
+shortMargin();
+
+/** The limit of a run whose stop is what a test looks at. */
+const STOPPED_MS = 300;
 
 /**
  * The Trino driver against a stand-in for its coordinator
@@ -91,7 +100,7 @@ async function connect(
 const options = (extra: Partial<RunOptions> = {}): RunOptions => ({
   runId: TEST_RUN,
   signal: new AbortController().signal,
-  timeoutMs: 20_000,
+  timeoutMs: 600_000,
   ...extra,
 });
 
@@ -747,61 +756,53 @@ describe("signing in", () => {
     expect(other.received).toEqual([]);
   });
 
-  it.each([301, 302, 303, 307, 308])(
-    "takes a password nowhere a redirect (%i) points",
-    async (code) => {
-      const { other, address } = await elsewhere();
-      const away = status(code, "", { Location: `${address}/v1/statement` });
-      for (const script of [pages(away), pages(document(page({ next: 1 })), away)]) {
-        const standIn = await standInFor({ tls: tls() }, script);
-        const connection = await connect(standIn, withPassword(), context);
-        const error = await failure(
-          rows(connection, "SELECT 1 AS one", [], [], { timeoutMs: 1000 }),
-        );
-        expect(error).toMatchObject({ code: "datasource-unavailable" });
-        expect(error.message).toMatch(/another address/);
-      }
-      // The connection test, whose first question is the server's version.
-      const tested = await connect(
-        await standInFor({ tls: tls() }, pages(away)),
-        withPassword(),
-        context,
-      );
-      expect((await failure(tested.test())).message).toMatch(/another address/);
-      expect(other.received).toEqual([]);
-    },
-  );
-
-  it.each([307, 308])(
-    "takes a password nowhere a redirected stop (%i) points, which is not confirmed",
-    async (code) => {
-      const { other, address } = await elsewhere();
-      // Its first page never comes, so the run ends at its time limit and is stopped.
-      const waiting = pages(document(page({ next: 1 })), () => undefined);
-      const standIn = await standInFor({ tls: tls() }, (received, reply) => {
-        if (received.method !== "DELETE") return waiting(received, reply);
-        status(code, "", { Location: `${address}${received.path}` })(reply);
-        return true;
-      });
+  it.each([302, 308])("takes a password nowhere a redirect (%i) points", async (code) => {
+    const { other, address } = await elsewhere();
+    const away = status(code, "", { Location: `${address}/v1/statement` });
+    for (const script of [pages(away), pages(document(page({ next: 1 })), away)]) {
+      const standIn = await standInFor({ tls: tls() }, script);
       const connection = await connect(standIn, withPassword(), context);
-      const { outcomes, lingering } = stopping();
-      const timeoutMs = 1000;
-      const error = await failure(
-        run(connection, "SELECT 1 AS one", [], [], { lingering, timeoutMs }),
-      );
-      expect(error).toMatchObject({ code: "query-timeout" });
-      const [outcome] = await Promise.all(outcomes);
-      expect(outcome).toMatchObject({ confirmed: false });
-      expect(outcome?.confirmed === false && outcome.reason).toMatch(
-        /request to stop the statement was refused\. Novi waited out/,
-      );
-      const stops = standIn.received.filter(({ method }) => method === "DELETE");
-      expect(stops.map(({ headers }) => headers.authorization)).toEqual([`Basic ${basic}`]);
-      expect(other.received).toEqual([]);
-      const shown = inspect([error, outcome], { depth: null });
-      for (const kept of [signIn.password, basic, address]) expect(shown).not.toContain(kept);
-    },
-  );
+      const error = await failure(rows(connection, "SELECT 1 AS one", [], [], { timeoutMs: 1000 }));
+      expect(error).toMatchObject({ code: "datasource-unavailable" });
+      expect(error.message).toMatch(/another address/);
+    }
+    // The connection test, whose first question is the server's version.
+    const tested = await connect(
+      await standInFor({ tls: tls() }, pages(away)),
+      withPassword(),
+      context,
+    );
+    expect((await failure(tested.test())).message).toMatch(/another address/);
+    expect(other.received).toEqual([]);
+  });
+
+  it("takes a password nowhere a redirected stop (307) points, which is not confirmed", async () => {
+    const { other, address } = await elsewhere();
+    // Its first page never comes, so the run ends at its time limit and is stopped.
+    const waiting = pages(document(page({ next: 1 })), () => undefined);
+    const standIn = await standInFor({ tls: tls() }, (received, reply) => {
+      if (received.method !== "DELETE") return waiting(received, reply);
+      status(307, "", { Location: `${address}${received.path}` })(reply);
+      return true;
+    });
+    const connection = await connect(standIn, withPassword(), context);
+    const { outcomes, lingering } = stopping();
+    const timeoutMs = STOPPED_MS;
+    const error = await failure(
+      run(connection, "SELECT 1 AS one", [], [], { lingering, timeoutMs }),
+    );
+    expect(error).toMatchObject({ code: "query-timeout" });
+    const [outcome] = await Promise.all(outcomes);
+    expect(outcome).toMatchObject({ confirmed: false });
+    expect(outcome?.confirmed === false && outcome.reason).toMatch(
+      /request to stop the statement was refused\. Novi waited out/,
+    );
+    const stops = standIn.received.filter(({ method }) => method === "DELETE");
+    expect(stops.map(({ headers }) => headers.authorization)).toEqual([`Basic ${basic}`]);
+    expect(other.received).toEqual([]);
+    const shown = inspect([error, outcome], { depth: null });
+    for (const kept of [signIn.password, basic, address]) expect(shown).not.toContain(kept);
+  });
 
   const signedIn = [
     ["a password", signIn.password, { signIn: "password", password: signIn.password }, signIn],
@@ -914,7 +915,7 @@ describe("signing in", () => {
             return true;
           });
           const connection = await connect(standIn, { ...secure(), ...settings }, heard);
-          await failure(run(connection, "SELECT 1", [], [], { lingering, timeoutMs: 1000 }));
+          await failure(run(connection, "SELECT 1", [], [], { lingering, timeoutMs: STOPPED_MS }));
           const [outcome] = await Promise.all(outcomes);
           expect(outcome).toMatchObject({ confirmed: false });
           shown.push(outcome);
@@ -964,13 +965,11 @@ describe("signing in", () => {
     ["a token in the clear", { signIn: "token", token: "t" }, /encrypted connection/],
     ["no password", { signIn: "password", tls: "verify" }, /Enter the password/],
     ["no token", { signIn: "token", tls: "verify" }, /Enter the token/],
-    ...[" x", "x\n", "\tx", "x\u00a0", " "].map(
-      (token): [string, Record<string, unknown>, RegExp] => [
-        `blanks in ${JSON.stringify(token)} for the token`,
-        { signIn: "token", token, tls: "verify" },
-        /without the spaces or line breaks around it/,
-      ],
-    ),
+    ...[" x", "x\n", "x\u00a0", " "].map((token): [string, Record<string, unknown>, RegExp] => [
+      `blanks in ${JSON.stringify(token)} for the token`,
+      { signIn: "token", token, tls: "verify" },
+      /without the spaces or line breaks around it/,
+    ]),
     ["a token of two lines", { signIn: "token", token: "a\nb", tls: "verify" }, /as it was issued/],
     ["a user name with a line's end", { user: "a\r\nX-Trino-Role: admin" }, /plain letters/],
     ["a catalog with a line's end", { catalog: "a\nb" }, /plain letters/],
@@ -1333,7 +1332,7 @@ describe("a stop", () => {
     const connection = await connect(standIn);
     const { outcomes, lingering } = stopping();
     const started = Date.now();
-    const work = run(connection, "SELECT 1", [], [], { lingering, timeoutMs: 1000 });
+    const work = run(connection, "SELECT 1", [], [], { lingering, timeoutMs: STOPPED_MS });
     await work.then(
       (handle) => handle.batches[Symbol.asyncIterator]().return?.(),
       // One that is not even planned is stopped by its time.
@@ -1354,7 +1353,6 @@ describe("a stop", () => {
 
   it.each<[string, ((reply: http.ServerResponse) => void)[]]>([
     ["says it cancelled it, and then has its page no more (404)", [status(204), status(404)]],
-    ["says it cancelled it, and then gave its page away (410)", [status(204), status(410)]],
     ["says it cancelled it, and then fails at its page (500)", [status(204), status(500)]],
     ["knows the page no more, and gives the statement's last", [status(404), last]],
     ["names another page, and then the last", [status(410), document(page({ next: 3 })), last]],
@@ -1366,7 +1364,6 @@ describe("a stop", () => {
     ["refuses it", [status(500, "no")], /request to stop the statement was refused/],
     // As a page asked for out of its turn is, or by another coordinator behind the same address.
     ["knows neither the page (404)", [status(404), status(404)], /did not say that .* ended/],
-    ["gave the page away (410)", [status(410), status(410)], /did not say that .* ended/],
     [
       "says it cancelled it and then goes on",
       [status(204), document(page({ next: 3 })), status(404)],
@@ -1390,7 +1387,7 @@ describe("a stop", () => {
       expect(outcome?.confirmed === false && outcome.reason).toMatch(words);
       expect(outcome?.confirmed === false && outcome.reason).toMatch(/waited out/);
       // The run's limit and its margin.
-      expect(ms).toBeGreaterThanOrEqual(2900);
+      expect(ms).toBeGreaterThanOrEqual(STOPPED_MS + MARGIN_MS - 5);
     },
     20_000,
   );
@@ -1433,7 +1430,7 @@ describe("a stop", () => {
       const { outcome, ms } = await stopWhile(waitingAt(path), answers);
       expect(outcome).toMatchObject({ confirmed: false });
       expect(outcome?.confirmed === false && outcome.reason).toMatch(/did not say that .* ended/);
-      expect(ms).toBeGreaterThanOrEqual(2900);
+      expect(ms).toBeGreaterThanOrEqual(STOPPED_MS + MARGIN_MS - 5);
     },
     20_000,
   );

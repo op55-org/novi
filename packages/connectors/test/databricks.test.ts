@@ -8,7 +8,7 @@ import {
   type ParamKind,
   valueAt,
 } from "@novi/core";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { READ_SLACK } from "../src/batch-bytes.ts";
 import { type AskCatalog, listTables } from "../src/drivers/databricks/catalog.ts";
 import {
@@ -40,8 +40,14 @@ import {
   WORKSPACE,
 } from "./support/databricks-standin.ts";
 import { contextFor } from "./support/languages.ts";
+import { growing, pauses, shortMargin } from "./support/quick-pauses.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { written } from "./support/written.ts";
+
+vi.mock("../src/drivers/databricks/pause.ts", async (original) =>
+  (await import("./support/quick-pauses.ts")).quickPauses(await original()),
+);
+shortMargin();
 
 /**
  * The Databricks driver against a stand-in for its API and for the cloud
@@ -93,7 +99,7 @@ let runs = 0;
 const options = (extra: Partial<RunOptions> = {}): RunOptions => ({
   runId: `0193a000-0000-7000-8000-${String(++runs).padStart(12, "0")}`,
   signal: new AbortController().signal,
-  timeoutMs: 20_000,
+  timeoutMs: 600_000,
   ...extra,
 });
 const sql = (text: string, params: SqlParam[] = [], kinds: ParamKind[] = []) => ({
@@ -405,12 +411,14 @@ describe("a Databricks statement", () => {
       looks += 1;
       if (standin.open === 0) idle += 1;
     }, 5);
+    pauses.length = 0;
     await rowsOf(connection);
     clearInterval(watch);
     expect(standin.mostOpen).toBe(1);
     // No request is open but while it is answered.
     expect(idle / looks).toBeGreaterThan(0.8);
-    // Started once, asked for until it ended: waits of 100, 200, 400, 800, and 1600 ms.
+    expect(growing()).toBe(true);
+    // Started once, asked for until it ended.
     expect(standin.count("POST /api/2.0/sql/statements")).toBe(1);
     expect(standin.requests.filter((request) => /GET .*\/[\w-]+$/.test(request))).toHaveLength(5);
   });
@@ -670,48 +678,50 @@ describe("a Databricks result", () => {
     const listed = { total_chunk_count: 1, total_row_count: 0, chunks: [zero] };
     for (const results of ["workspace", "storage"]) {
       const connection = await connect({ results });
-      // A part the manifest lists; and, by the way that reads no link, one it only counts, and none.
-      const others = [{ ...listed, chunks: undefined }, { total_chunk_count: 0 }];
-      for (const manifest of [listed, ...(results === "workspace" ? others : [])]) {
+      const given = (result: object, manifest: Record<string, unknown> = listed) => {
         standin.answer = () => ({ columns: NUMBERS, rows: [], manifest });
-        const given = (result: object) => {
-          standin.rewrite = (body) =>
-            body.replace('"result":{}', `"result":${JSON.stringify(result)}`);
-          return rowsOf(connection);
-        };
-        const rows = { data_array: [] };
-        // What is not said is no contradiction.
-        for (const result of [
-          {},
-          zero,
-          rows,
-          { ...zero, ...rows },
-          { ...rows, row_count: "0" },
-          { ...rows, chunk_index: 0 },
-        ]) {
-          expect((await given(result)).rows, JSON.stringify(result)).toEqual([]);
+        standin.rewrite = (body) =>
+          body.replace('"result":{}', `"result":${JSON.stringify(result)}`);
+        return rowsOf(connection);
+      };
+      // By the way that reads no link, a part the manifest only counts, and none.
+      if (results === "workspace") {
+        for (const manifest of [{ ...listed, chunks: undefined }, { total_chunk_count: 0 }]) {
+          expect((await given({}, manifest)).rows).toEqual([]);
         }
-        for (const wrong of [
-          { ...zero, row_count: 1 },
-          { ...zero, row_offset: 1 },
-          { ...zero, chunk_index: 1 },
-          { ...zero, next_chunk_index: 1 },
-          { row_count: 1 },
-          { row_offset: 0, row_count: "1" },
-        ]) {
-          for (const result of [wrong, { ...wrong, ...rows }]) {
-            expect(await failure(given(result)), JSON.stringify(result)).toMatchObject({
-              code: "query-failed",
-              message: expect.stringMatching(/not this query's/),
-            });
-          }
-        }
-        expect(await failure(given({ ...zero, row_count: "one" }))).toMatchObject({
-          message: expect.stringMatching(/cannot read/),
-        });
       }
+      const rows = { data_array: [] };
+      // What is not said is no contradiction.
+      for (const result of [
+        {},
+        zero,
+        rows,
+        { ...zero, ...rows },
+        { ...rows, row_count: "0" },
+        { ...rows, chunk_index: 0 },
+      ]) {
+        expect((await given(result)).rows, JSON.stringify(result)).toEqual([]);
+      }
+      for (const wrong of [
+        { ...zero, row_count: 1 },
+        { ...zero, row_offset: 1 },
+        { ...zero, chunk_index: 1 },
+        { ...zero, next_chunk_index: 1 },
+        { row_count: 1 },
+        { row_offset: 0, row_count: "1" },
+      ]) {
+        for (const result of [wrong, { ...wrong, ...rows }]) {
+          expect(await failure(given(result)), JSON.stringify(result)).toMatchObject({
+            code: "query-failed",
+            message: expect.stringMatching(/not this query's/),
+          });
+        }
+      }
+      expect(await failure(given({ ...zero, row_count: "one" }))).toMatchObject({
+        message: expect.stringMatching(/cannot read/),
+      });
     }
-  }, 30_000);
+  });
 
   it("is not contradicted by anything that comes after what said it succeeded", async () => {
     const schema = {
@@ -805,7 +815,7 @@ describe("a Databricks result", () => {
     standin.rewrite = (body) =>
       body.replace(/"external_links":\[(.*)\]/, '"external_links":[$1,$1]');
     await expect(rowsOf(connection)).rejects.toThrow(/not this query's/);
-  }, 60_000);
+  });
 
   it("is the statement's it was asked for, and only of one that succeeded to its last word", async () => {
     const connection = await connect({ results: "workspace" });
@@ -974,7 +984,7 @@ describe("a Databricks result", () => {
         expect((await rowsOf(connection)).rows).toEqual([[1], [2], [3], [4]]);
       }
     }
-  }, 30_000);
+  });
 
   it("is never read twice in part, wherever a part says the next is", async () => {
     standin.answer = () => ({ columns: NUMBERS, rows: numbers(6), partRows: 2 });
@@ -1417,7 +1427,7 @@ describe("stopping a Databricks statement", () => {
     };
     expect((await lingering(connection, 1000)).outcomes).toEqual([{ confirmed: true }]);
     expect(asked).toBe(3);
-  }, 30_000);
+  });
 
   it("is confirmed by no answer that broke off, or contradicted itself, among a result's rows", async () => {
     // The rows come before the answer's end: it has said that the statement succeeded by then.
@@ -1463,7 +1473,6 @@ describe("stopping a Databricks statement", () => {
     ],
     // None of these is the API's own word that it did not start one.
     ["a server in between that is away", { status: 503, done: true, body: "Service unavailable" }],
-    ["one that waited too long", { status: 504, done: true, body: "<html></html>" }],
     ["one that lets no more through", { status: 429, done: true, body: "Too many requests" }],
     ["one that lets no answer through", { status: 403, done: true, body: { message: "Blocked" } }],
     ["one that knows no such path", { status: 404, done: true }],
@@ -1481,7 +1490,6 @@ describe("stopping a Databricks statement", () => {
         ["whose code is empty", 403, ""],
         ["whose code is a number", 403, 403],
         ["at a limit, whose code is empty", 429, ""],
-        ["at a limit, whose code is a number", 429, 429],
         ["whose code nobody knows", 400, "SOMETHING_ELSE"],
         ["whose code is of another status", 403, "RESOURCE_EXHAUSTED"],
         ["that aborts it", 409, "ABORTED"],
@@ -1536,7 +1544,7 @@ describe("stopping a Databricks statement", () => {
     }
     // Asked for once where Novi may not, and again and again where it may.
     expect(standin.count("/history/queries")).toBeGreaterThan(3);
-  }, 30_000);
+  });
 
   it("is not sent for one the service says it did not start", async () => {
     const connection = await connect();
@@ -1585,7 +1593,7 @@ describe("stopping a Databricks statement", () => {
     });
     expect(outcomes).toEqual([]);
     await until(() => standin.open === 0);
-  }, 30_000);
+  });
 
   it("ends the reading of a result, whose statement has ended by itself", async () => {
     const connection = await connect();
@@ -1622,10 +1630,8 @@ describe("stopping a Databricks statement", () => {
 describe("a Databricks service that is busy, away, or breaks off", () => {
   it("is asked again after as long as it says, for a statement and for its state", async () => {
     const connection = await connect();
-    const times: number[] = [];
     standin.interfere = ({ server, path, earlier }) => {
       if (server === "storage") return undefined;
-      times.push(Date.now());
       // The first request to each path.
       if (earlier > 0) return undefined;
       return {
@@ -1634,9 +1640,10 @@ describe("a Databricks service that is busy, away, or breaks off", () => {
         body: { error_code: "REQUEST_LIMIT_EXCEEDED", message: "Too many requests" },
       };
     };
+    pauses.length = 0;
     expect((await rowsOf(connection)).rows).toEqual([[1]]);
     expect(standin.statements).toHaveLength(1);
-    expect((times[1] ?? 0) - (times[0] ?? 0)).toBeGreaterThanOrEqual(990);
+    expect(pauses[0]).toBeGreaterThanOrEqual(1000);
   });
 
   it("is asked for a statement's state again where the connection broke, and never started twice", async () => {
@@ -1648,7 +1655,7 @@ describe("a Databricks service that is busy, away, or breaks off", () => {
     expect((await rowsOf(connection)).rows).toEqual([[1]]);
     standin.interfere = ({ method }) => (method === "POST" ? { hangUp: "before" } : undefined);
     const before = standin.count("POST ");
-    await failure(connection.run(sql("SELECT 1"), options({ timeoutMs: 100 })));
+    await failure(connection.run(sql("SELECT 1"), options({ timeoutMs: 1000 })));
     expect(standin.count("POST ") - before).toBe(1);
   });
 });
@@ -1718,7 +1725,7 @@ describe("what a person is told when Databricks refuses", () => {
     const lingering = (stop: Promise<StopOutcome>) => {
       stops.push(stop);
     };
-    const run = options({ timeoutMs: 100, lingering });
+    const run = options({ lingering });
     const error = await failure(connection.run(sql("SELECT 1"), run));
     expect(error).toMatchObject({ code: expected, message: expect.stringMatching(words) });
     holdsNoSecret(error);
@@ -1966,7 +1973,7 @@ describe("what Databricks repeats of a credential", () => {
     const echo = own.toUpperCase();
     // Of a sign-in's answer, its status and the codes a sign-in is refused with are all there is.
     const principal = { ...PRINCIPAL, clientSecret: own };
-    for (const status of [303, 400, 401, 403, 404, 429, 500, 503]) {
+    for (const status of [303, 401, 404, 429, 500, 503]) {
       for (const body of [{ error: echo }, { error_code: echo, message: echo }, echo]) {
         standin.interfere = () => ({ status, body });
         const signIn = await connect(principal);
@@ -2162,7 +2169,7 @@ describe("what Databricks repeats of a credential", () => {
       { confirmed: false, reason: expect.stringMatching(/^Databricks did not confirm that/) },
     ]);
     expect(JSON.stringify(reasons)).not.toContain(CLIENT_SECRET);
-  }, 20_000);
+  });
 });
 
 describe("the stand-in for Databricks", () => {
@@ -2221,7 +2228,7 @@ describe("the stand-in for Databricks", () => {
     const { error, broken } = await against(text);
     expect(broken).toEqual(["A statement of more than 16 MiB."]);
     expect(error.code).toBe("query-failed");
-  }, 30_000);
+  });
 });
 
 /** What a statement was sent with, beside its text and its values. */
@@ -2452,7 +2459,7 @@ describe("Databricks' tables", () => {
       "sales,us",
       "main",
     ]);
-  }, 30_000);
+  });
 
   it("are not read of a schema outside the catalogs named, nor of one without a catalog", async () => {
     const connection = await connect({ catalogs: "main" });

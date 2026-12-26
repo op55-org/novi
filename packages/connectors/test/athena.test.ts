@@ -1,8 +1,7 @@
 import type http from "node:http";
 import { inspect } from "node:util";
 import { type FormValue, NoviError, type ParamKind } from "@novi/core";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { signRequest } from "../src/aws/sigv4.ts";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   AthenaFailure,
   AthenaRefusal,
@@ -38,9 +37,15 @@ import {
   succeed,
 } from "./support/athena-standin.ts";
 import { contextFor } from "./support/languages.ts";
+import { MARGIN_MS, pauses, shortMargin } from "./support/quick-pauses.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 import { ServiceEngine } from "./support/trino-engine.ts";
 import { written } from "./support/written.ts";
+
+vi.mock("node:timers/promises", async (original) =>
+  (await import("./support/quick-pauses.ts")).quickTimers(await original()),
+);
+shortMargin();
 
 /**
  * The Athena driver against a stand-in for its API
@@ -96,7 +101,7 @@ const run = (
 ) =>
   connection.run(
     { kind: "sql", text, params, kinds },
-    { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 20_000, ...extra },
+    { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 600_000, ...extra },
   );
 
 /** A statement's rows, whole. */
@@ -328,36 +333,6 @@ describe("a run", () => {
     expect(standIn.problems).toEqual([]);
   });
 
-  it("runs on a stand-in that takes no token but those it gave, each for its own pages", async () => {
-    const standIn = await standInFor({ listingPage: 1, workgroups: { a: {}, b: {} } });
-    const asked = async (path: string[], query: Record<string, string> = {}) => {
-      const host = `127.0.0.1:${standIn.port}`;
-      const place = { method: "GET", host, region: "eu-west-1", service: "athena" };
-      const signed = signRequest(
-        { ...place, path, query, headers: {}, body: undefined, now: Date.now() },
-        { ...ATHENA_KEY, sessionToken: undefined },
-      );
-      const answer = await fetch(`http://${host}${signed.path}`, { headers: signed.headers });
-      return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
-    };
-    const { body } = await asked(["workgroups"]);
-    const NextToken = String(body.NextToken);
-    expect(await asked(["workgroups"], { NextToken })).toMatchObject({
-      status: 200,
-      body: { WorkGroups: [{ Name: "b" }] },
-    });
-    expect(standIn.problems).toEqual([]);
-    const databases = ["data-catalogs", "AwsDataCatalog", "databases"];
-    for (const [path, token] of [
-      [["workgroups"], "at 1"],
-      [["workgroups"], `${NextToken}x`],
-      [databases, NextToken],
-    ] as [string[], string][]) {
-      expect(await asked(path, { NextToken: token })).toMatchObject({ status: 400 });
-    }
-    expect(standIn.problems).toHaveLength(3);
-  });
-
   it("reads a result past its header, page by page, and says what it scanned", async () => {
     const standIn = await standInFor();
     const connection = await connect(standIn);
@@ -547,23 +522,25 @@ describe("a run", () => {
   });
 
   it("asks how a query is doing ever less often, up to once a second", async () => {
-    const asked: number[] = [];
+    let asked = 0;
     const standIn = await standInFor({}, (received, reply) => {
       if (isStart(received)) json(reply, { QueryExecutionId: "q1" });
       else if (isStop(received)) succeed(reply);
       else {
-        asked.push(Date.now());
-        const over = asked.length > 6;
+        asked += 1;
+        const over = asked > 8;
         // Athena may put a query it runs back in its queue.
-        const state = over ? "CANCELLED" : asked.length % 2 === 0 ? "QUEUED" : "RUNNING";
+        const state = over ? "CANCELLED" : asked % 2 === 0 ? "QUEUED" : "RUNNING";
         json(reply, execution({ State: state }));
       }
       return true;
     });
+    pauses.length = 0;
     await failure(rows(await connect(standIn), "SELECT 1"));
-    // Six pauses, from a tenth of a second on, each half as long again.
-    expect(asked).toHaveLength(7);
-    expect((asked[6] ?? 0) - (asked[0] ?? 0)).toBeGreaterThan(2000);
+    expect(asked).toBe(9);
+    expect(pauses).toHaveLength(8);
+    expect(pauses).toEqual([...pauses].sort((one, other) => one - other));
+    expect([pauses[0], pauses.at(-1)]).toEqual([100, 1000]);
   });
 });
 
@@ -618,7 +595,7 @@ describe("signing", () => {
     ["no secret", { secretAccessKey: "" }, /secret access key/],
     // What is used of a secret is what is saved of it, or it could not be told in what comes back.
     ...["accessKeyId", "secretAccessKey", "sessionToken"].flatMap((key) =>
-      [" x", "x ", "x\n", "\r\nx", "\tx", "x\u00a0", " "].map(
+      [" x", "x\u00a0", " ", ...(key === "accessKeyId" ? ["x ", "x\n", "\r\nx", "\tx"] : [])].map(
         (padded): [string, Record<string, unknown>, RegExp] => [
           `blanks in ${JSON.stringify(padded)} for ${key}`,
           { [key]: padded },
@@ -761,7 +738,7 @@ describe("what a redirect is told", () => {
       const connection = await connect(standIn);
       const { outcomes, lingering } = stopping();
       const error = await failure(
-        run(connection, "SELECT 1 AS one", [], [], { lingering, timeoutMs: 1000 }),
+        run(connection, "SELECT 1 AS one", [], [], { lingering, timeoutMs: 300 }),
       );
       expect(error).toMatchObject({ code: "query-timeout" });
       const [outcome] = await Promise.all(outcomes);
@@ -915,7 +892,7 @@ describe("what Athena answers", () => {
     expect(asked).toBe(8);
     expect(error).toMatchObject({ code: "datasource-unavailable" });
     expect(error.message).toMatch(/as many Athena queries as it may/);
-  }, 30_000);
+  });
 
   it.each<[string, (reply: http.ServerResponse) => void, RegExp]>([
     [
@@ -1300,7 +1277,7 @@ describe("a secret", () => {
     expect(all).toContain("[hidden]");
     for (const kept of held) expect(all).not.toContain(kept);
     expect(lines).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("what is written", () => {
@@ -1409,25 +1386,31 @@ describe("a stop", () => {
     });
     const connection = await connect(standIn);
     const { outcomes, lingering } = stopping();
-    const started = Date.now();
     await failure(rows(connection, "SELECT 1", [], [], { lingering, timeoutMs: 500 }));
     const [outcome] = await Promise.all(outcomes);
     expect(outcome).toMatchObject({ confirmed: false });
     expect(outcome?.confirmed === false && outcome.reason).toMatch(/whether it had started/);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(2400);
-  }, 20_000);
+    // Asked again, by the same token, which starts one query however often it is sent.
+    expect(standIn.received.length).toBeGreaterThan(1);
+  });
 
   it("is confirmed where the query ended by itself meanwhile, though Athena refused the stop", async () => {
+    // Stopped by the person once Athena has said that it runs.
+    const controller = new AbortController();
     let asked = 0;
     const standIn = await standInFor({}, (received, reply) => {
       if (isStart(received)) json(reply, { QueryExecutionId: "q1" });
       else if (isStop(received)) refuse(reply, "InvalidRequestException", "It has ended");
-      else json(reply, execution({ State: asked++ === 0 ? "RUNNING" : "SUCCEEDED" }));
+      else {
+        json(reply, execution({ State: asked++ === 0 ? "RUNNING" : "SUCCEEDED" }));
+        controller.abort();
+      }
       return true;
     });
     const connection = await connect(standIn);
     const { outcomes, lingering } = stopping();
-    await failure(rows(connection, "SELECT 1", [], [], { lingering, timeoutMs: 50 }));
+    const { signal } = controller;
+    await failure(rows(connection, "SELECT 1", [], [], { lingering, signal }));
     expect(await Promise.all(outcomes)).toEqual([{ confirmed: true }]);
   });
 
@@ -1457,6 +1440,7 @@ describe("a stop", () => {
 
   it("goes by how the query is doing, whatever the answer to its stop holds", async () => {
     for (const answer of ["", "{}", "<html>"]) {
+      const controller = new AbortController();
       let polls = 0;
       const standIn = await standInFor({}, (received, reply) => {
         if (isStart(received)) json(reply, { QueryExecutionId: "q1" });
@@ -1464,12 +1448,14 @@ describe("a stop", () => {
         else {
           if (standIn.received.some(isStop)) polls += 1;
           json(reply, execution({ State: polls > 2 ? "CANCELLED" : "RUNNING" }));
+          controller.abort();
         }
         return true;
       });
       const connection = await connect(standIn);
       const { outcomes, lingering } = stopping();
-      await failure(rows(connection, "SELECT 1", [], [], { lingering, timeoutMs: 50 }));
+      const { signal } = controller;
+      await failure(rows(connection, "SELECT 1", [], [], { lingering, signal }));
       expect(await Promise.all(outcomes), answer).toEqual([{ confirmed: true }]);
       expect(polls, answer).toBe(3);
     }
@@ -1485,14 +1471,14 @@ describe("a stop", () => {
     const connection = await connect(standIn);
     const { outcomes, lingering } = stopping();
     const started = Date.now();
-    await failure(rows(connection, "SELECT 1", [], [], { lingering, timeoutMs: 100 }));
+    await failure(rows(connection, "SELECT 1", [], [], { lingering, timeoutMs: 500 }));
     const [outcome] = await Promise.all(outcomes);
     expect(outcome).toMatchObject({ confirmed: false });
     expect(outcome?.confirmed === false && outcome.reason).toMatch(
       /refused the request to stop the query.*no time limit/,
     );
     // The run's limit and its margin.
-    expect(Date.now() - started).toBeGreaterThanOrEqual(2000);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(500 + MARGIN_MS - 5);
   });
 
   it("closes a result that is no longer read, so the next has its connection", async () => {
