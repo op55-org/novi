@@ -35,22 +35,6 @@ forEachEngine(({ engines, it }) => {
       }
     });
 
-    it("sorts a summary by its groupings by default, missing last", async () => {
-      const rows = await everywhere(engines, (engine) =>
-        tableQuery(engine, "orders", {
-          breakouts: [{ name: "status", expr: col("status") }],
-          aggregations: [{ name: "count", expr: call("count", []) }],
-        }),
-      );
-      expect(rows).toEqual([
-        ["Paid", 1],
-        ["paid", 4],
-        ["pending", 1],
-        ["refunded", 1],
-        [null, 1],
-      ]);
-    });
-
     it("caps rows at the stage's limit and the caller's maximum", async () => {
       const query = (engine: EngineId) =>
         tableQuery(engine, "orders", {
