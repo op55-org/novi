@@ -94,6 +94,8 @@ export interface StartOptions {
   signInProviders?: readonly SignInProvider[] | undefined;
   /** The folder of the built web app to serve; Novi's own when absent. */
   webDist?: URL | undefined;
+  /** How often the server looks for background work that is due, in milliseconds; every five seconds when absent. */
+  jobPollMs?: number | undefined;
 }
 
 /**
@@ -411,7 +413,7 @@ async function runServer(config: Config, logger: Logger, options: StartOptions):
     throw error;
   }
   logger.info(`Novi is listening on ${address}; people open ${config.site.origin}.`);
-  novi.services.jobs.start();
+  novi.services.jobs.start(options.jobPollMs);
 
   let stopping = false;
   const stop = async (signal: NodeJS.Signals) => {
