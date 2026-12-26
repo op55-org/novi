@@ -10,7 +10,12 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import type { StopStep } from "../platform/stopping.ts";
-import { applicationDatabaseError, CommitUnknown, isConnectionLost } from "./errors.ts";
+import {
+  applicationDatabaseError,
+  CommitUnknown,
+  isConnectionLost,
+  isUnreachable,
+} from "./errors.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
 import { fillQuestionDepths, fillQuestionReads } from "./question-reads.ts";
 import * as schema from "./schema.ts";
@@ -62,11 +67,12 @@ export interface DatabaseHandle {
  * Whether a server may serve its database, and when not, why, for its
  * operator. `needs` is set when a newer release has upgraded the database:
  * the release it names (null when it does not say), so the server can tell
- * the people it refuses what to ask for.
+ * the people it refuses what to ask for. `unreachable` is set when the
+ * database gave no answer, which says nothing of its schema.
  */
 export type Readiness =
   | { ok: true }
-  | { ok: false; reason: string; needs?: { release: string | null } };
+  | { ok: false; reason: string; needs?: { release: string | null }; unreachable?: true };
 
 /** Thrown when the database's schema is not one this release may use; the message says what to do. */
 export class SchemaError extends Error {
@@ -199,7 +205,11 @@ async function schemaState(db: Database): Promise<Readiness> {
   try {
     found = await inspectSchema(db);
   } catch (error) {
-    return { ok: false, reason: `The database could not be read: ${databaseFailure(error)}` };
+    return {
+      ok: false,
+      reason: `The database could not be read: ${databaseFailure(error)}`,
+      ...(isUnreachable(error) ? { unreachable: true as const } : {}),
+    };
   }
   switch (found.state) {
     case "current":
@@ -536,6 +546,27 @@ function markErrors(pool: pg.Pool): void {
 }
 
 /**
+ * The database over `pool`, whose transactions give their connection back
+ * however they end. Drizzle's own over a pool takes one and does not give
+ * it back when `begin` itself fails, as it does when the database went away
+ * just before: the pool would have one place fewer for good, and closing it
+ * would never end.
+ */
+function pooled(pool: pg.Pool): Database {
+  const db = drizzleNodePg({ client: pool, schema }) as unknown as Database;
+  const transaction: Database["transaction"] = async (work, config) => {
+    const client = await pool.connect();
+    try {
+      const own = drizzleNodePg({ client, schema }) as unknown as Database;
+      return await own.transaction(work, config);
+    } finally {
+      client.release();
+    }
+  };
+  return Object.assign(db, { transaction });
+}
+
+/**
  * Connects to PostgreSQL. Migrations run on one connection holding an
  * advisory lock, so servers starting at once apply them one at a time; the
  * second finds nothing left to do. Losing an idle connection is logged to
@@ -563,10 +594,10 @@ export async function openPostgresDatabase(
     queryMs: DATABASE_LIMITS.heartbeatMs,
     logger: options.logger,
   });
-  const db = fenced(drizzleNodePg({ client: pool, schema }) as unknown as Database);
+  const db = fenced(pooled(pool));
   return {
     db,
-    heartbeat: drizzleNodePg({ client: heartbeatPool, schema }) as unknown as Database,
+    heartbeat: pooled(heartbeatPool),
     mode: "postgres",
     async migrate() {
       const connection = await pool.connect();

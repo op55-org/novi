@@ -1,4 +1,4 @@
-import { type Json, type ResultColumn, viewGroups } from "@novi/core";
+import { columnHint, type Json, type ResultColumn, viewGroups } from "@novi/core";
 import {
   accepts,
   type ColumnControl,
@@ -246,8 +246,9 @@ export function MemberSetting({ control, path, current, context }: ControlProps<
     value: name,
     label:
       context.series.find((series) => (series.settingKey ?? series.key) === name)?.label ??
-      context.result.columns.find((column) => column.name === name)?.displayName ??
-      name,
+      context.labels.get(name) ??
+      columnHint(name) ??
+      t("Missing column"),
   }));
   return (
     <SettingRow {...rowProps(control, path, context)}>
@@ -283,7 +284,10 @@ export function ColumnSetting({ control, path, current, context }: ControlProps<
   const columns = offeredColumns(control, panelState(context));
   const options = [
     ...(control.min === 0 ? [{ value: NONE, label: t("None") }] : []),
-    ...columns.map((column) => ({ value: column.name, label: column.displayName })),
+    ...columns.map((column) => ({
+      value: column.name,
+      label: context.labels.get(column.name) ?? column.displayName,
+    })),
   ];
   const choose = (value: string) => context.set(path, value === NONE ? null : value);
   const value = chosen === null ? (control.min === 0 ? NONE : null) : chosen;
@@ -360,8 +364,7 @@ export function ColumnListSetting({
     (name): name is string => typeof name === "string",
   );
   const columns = offeredColumns(control, panelState(context));
-  const byName = new Map(context.result.columns.map((column) => [column.name, column]));
-  const chosen = names.filter((name) => byName.has(name));
+  const chosen = names.filter((name) => context.labels.has(name));
   const rest = columns.filter((column) => !chosen.includes(column.name));
   const put = (next: string[]) => context.set(path, next satisfies Json);
   const move = (from: number, to: number) => {
@@ -379,7 +382,7 @@ export function ColumnListSetting({
           {chosen.length > 0 ? (
             <ol className="viz-columns__list">
               {chosen.map((name, index) => {
-                const label = byName.get(name)?.displayName ?? name;
+                const label = context.labels.get(name) ?? t("Missing column");
                 // What cannot act is not shown: no order for one column, no way out below the least.
                 return (
                   <li key={name} className="viz-columns__item">
@@ -420,7 +423,10 @@ export function ColumnListSetting({
           {rest.length > 0 && chosen.length < control.max ? (
             <AddColumn
               label={row.label}
-              options={rest.map((column) => ({ value: column.name, label: column.displayName }))}
+              options={rest.map((column) => ({
+                value: column.name,
+                label: context.labels.get(column.name) ?? column.displayName,
+              }))}
               onAdd={(name) => put([...chosen, name])}
             />
           ) : null}

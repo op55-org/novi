@@ -69,9 +69,11 @@ export function toRelationInfo(
       .sort((a, b) => a.position - b.position)
       .map((field) => ({
         name: field.name,
+        ...(field.storedAs === undefined ? {} : { storedAs: field.storedAs }),
         displayName: field.displayName,
         baseType: field.baseType,
         databaseType: field.databaseType,
+        ...(field.exactGrouping ? { exactGrouping: field.exactGrouping } : {}),
         semanticType: field.semanticType,
         temporalStorage: field.temporalStorage,
         primaryKey: field.primaryKey,
@@ -113,9 +115,10 @@ export const sourceQuestionSchema = z.strictObject({
   /** Whether it is written in SQL. */
   native: z.boolean(),
   /**
-   * Whether the columns it returns are known. A question written in SQL
-   * has none known until it is run after its SQL last changed, and a
-   * question built on it is refused until then.
+   * Whether a question built on it can read its columns. A question written
+   * in SQL has none known until it is run after its SQL last changed. One
+   * that has used up its column names withholds them until it is saved as a
+   * new question. A question built on it is refused until then.
    */
   columnsKnown: z.boolean(),
 });
@@ -217,7 +220,9 @@ export const metadataRoutes = {
     access: "admin",
     params: idParamsSchema,
     body: z.strictObject({
-      expected: fieldStateSchema,
+      expected: z.object(fieldStateSchema.shape, {
+        error: "Send expected with the field as returned by GET /api/v1/tables/:id.",
+      }),
       displayName: placeNameSchema("The field's name").optional(),
       description: descriptionSchema.optional(),
       semanticType: semanticTypeSchema.nullable().optional(),
@@ -231,6 +236,6 @@ export const metadataRoutes = {
     }),
     response: fieldSchema,
     summary:
-      "Changes what Novi says about a field, or puts properties back to what sync found. A sync never overwrites these edits.",
+      "Send the field from GET /api/v1/tables/:id as expected. Changes the field or restores properties from sync. If the field has changed, a 409 includes its current values in details.current.",
   }),
 };

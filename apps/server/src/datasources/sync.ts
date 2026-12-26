@@ -8,6 +8,7 @@ import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
 import { finishPublishedFiles } from "../uploads/copy.ts";
+import { uploadedFields } from "./field.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
@@ -112,6 +113,8 @@ const notReadIn = (round: number) =>
  * read. Run in the page's transaction after `holdRound`: the source's row,
  * which every change to its tables and fields holds first
  * (`holdSource`), keeps what it reads here as it is until it commits.
+ * Columns of `uploaded` files are shown under their own names, and keep
+ * their fields when only the case of their letters changes.
  */
 async function applyPage(
   tx: Executor,
@@ -119,7 +122,7 @@ async function applyPage(
   datasourceId: string,
   round: number,
   page: readonly IntrospectedTable[],
-  literalNames: boolean,
+  uploaded: boolean,
 ): Promise<{ read: number; changed: boolean }> {
   if (page.length === 0) return { read: 0, changed: false };
   const names = [...new Set(page.map((table) => table.name))];
@@ -212,7 +215,8 @@ async function applyPage(
   const kept: string[] = [];
   const updates: (() => Promise<unknown>)[] = [];
   for (const { tableId, table } of toRead) {
-    if (applyColumns(tx, now, tableId, table, byTable.get(tableId) ?? [], inserts, kept, updates)) {
+    const rows = byTable.get(tableId) ?? [];
+    if (applyColumns(tx, now, tableId, table, rows, uploaded, inserts, kept, updates)) {
       changed = true;
     }
   }
@@ -233,7 +237,7 @@ async function applyPage(
     )
     .returning({ id: fields.id });
   if (gone.length > 0) changed = true;
-  if (literalNames) for (const field of inserts) field.displayName = field.name;
+  if (uploaded) for (const field of inserts) field.displayName = field.name;
   for (let i = 0; i < inserts.length; i += INSERT_ROWS)
     await tx.insert(fields).values(inserts.slice(i, i + INSERT_ROWS));
   return { read: toRead.length, changed };
@@ -250,11 +254,13 @@ function applyColumns(
   tableId: string,
   table: IntrospectedTable,
   existing: readonly FieldRow[],
+  uploaded: boolean,
   inserts: (typeof fields.$inferInsert)[],
   kept: string[],
   pending: (() => Promise<unknown>)[],
 ): boolean {
   const byName = new Map(existing.map((row) => [row.name, row]));
+  const held = uploaded ? uploadedFields(existing) : (name: string) => byName.get(name);
   const keys = new Map(table.foreignKeys.map((fk) => [fk.column, fk]));
   let changed = false;
 
@@ -276,12 +282,14 @@ function applyColumns(
       primaryKey: column.primaryKey || column.declaredPrimaryKey,
       foreignKey: reference !== undefined,
     });
+    const prior = held(column.name);
     const found = {
+      ...(prior && prior.name !== column.name ? { storedAs: column.name } : {}),
+      ...(column.exactGrouping ? { exactGrouping: column.exactGrouping } : {}),
       description: column.description,
       temporalStorage: column.temporalStorage,
       foreignKey: reference ? { ...reference.references, enforced: reference.enforced } : null,
     };
-    const prior = byName.get(column.name);
     if (!prior) {
       changed = true;
       inserts.push(newField(now, tableId, column, inferred, foreignKey, found));
@@ -297,6 +305,7 @@ function applyColumns(
       declaredPrimaryKey: column.declaredPrimaryKey,
       position: column.position,
       active: true,
+      ...(uploaded && !edited<FieldEdit>(own, "displayName") ? { displayName: column.name } : {}),
       ...(edited<FieldEdit>(own, "temporalStorage")
         ? {}
         : { temporalStorage: column.temporalStorage }),
@@ -313,6 +322,7 @@ function applyColumns(
     if (differs.length === 0) continue;
     const shape = new Set([
       "active",
+      "displayName",
       "databaseType",
       "baseType",
       "position",
@@ -322,7 +332,12 @@ function applyColumns(
       "temporalStorage",
       "foreignKey",
     ]);
-    if (differs.some(([key]) => shape.has(key))) changed = true;
+    if (
+      prior.found.exactGrouping !== found.exactGrouping ||
+      prior.found.storedAs !== found.storedAs ||
+      differs.some(([key]) => shape.has(key))
+    )
+      changed = true;
     pending.push(() =>
       tx
         .update(fields)

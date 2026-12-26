@@ -1,6 +1,7 @@
-import { BASE_TYPES, call, col, lit, metadataFrom } from "@novi/core";
+import { BASE_TYPES, call, col, lit, metadataFrom, type QueryColumn } from "@novi/core";
 import { expect, it } from "vitest";
 import {
+  addJoin,
   joinCondition,
   joinSides,
   outputColumns,
@@ -115,7 +116,12 @@ it("loads a joined question's stored types before offering matches", () => {
 
 it("checks SQL output types and transferred saved columns in scope and resolution", () => {
   const known = [
-    { baseType: "integer" as const, pattern: "bigint|int8", group: "whole" },
+    {
+      baseType: "integer" as const,
+      pattern: "bigint|int8",
+      group: "whole",
+      keepsKeyOnTransfer: true,
+    },
     { baseType: "float" as const, pattern: "float8", group: "double" },
   ];
   const id = column("ref", "integer", { databaseType: "bigint" });
@@ -207,4 +213,149 @@ it("distinguishes a calculated column from an alias of an unclassified number", 
     if (calculated) expect(result.diagnostics).toEqual([]);
     else expect(result.diagnostics[0]?.message).toMatch(/exactly/);
   }
+});
+
+it("suggests exactly the usable local links after a join to another source", () => {
+  const elsewhere = "0193a000-0000-7000-8000-000000000002";
+  const source = { type: "table", schema: "public", table: "products" } as const;
+  for (const [base, type, kept] of [
+    ["integer", "int8", true],
+    ["float", "float8", false],
+    ["decimal", "numeric", false],
+    ["datetime", "timestamp", false],
+    ["string", "uuid", true],
+    ["string", "text", false],
+    ["boolean", "looseflag", false],
+  ] as const) {
+    const id = column("id", "integer", { databaseType: "int8" });
+    const metadata = {
+      ...metadataFrom(
+        [
+          {
+            ...orders,
+            columns: [
+              id,
+              column("k", base, {
+                databaseType: type,
+                foreignKey: { schema: "public", table: "products", column: "code" },
+              }),
+            ],
+          },
+          { ...products, columns: [column("code", base, { databaseType: type })] },
+        ],
+        {},
+        { [elsewhere]: { name: "Another", tables: [{ ...products, columns: [id] }] } },
+      ),
+      keyTypes: [
+        { baseType: "integer" as const, pattern: "int8", group: "whole", keepsKeyOnTransfer: true },
+        { baseType: base, pattern: type, group: type, keepsKeyOnTransfer: kept },
+      ],
+    };
+    const ctx = { metadata };
+    for (const other of [false, true]) {
+      const query = ordersQuery({
+        joins: other
+          ? [
+              {
+                source: { ...source, datasourceId: elsewhere },
+                strategy: "left",
+                alias: "f",
+                on: call("=", [col("id"), col("id", { join: "f" })]),
+              },
+            ]
+          : [],
+      });
+      const sides = joinSides(query, 0, { source }, ctx);
+      const left = sides?.left[0]?.columns.find((c) => c.name === "k"),
+        right = sides?.right[0];
+      if (!left || !right) throw Error(type);
+      const fits = !other || kept;
+      expect.soft(sides?.fits(left, right), type).toBe(fits);
+      expect.soft(!!joinCondition(query, 0, source, ctx), type).toBe(fits);
+      const manual = addJoin(
+        query,
+        0,
+        {
+          source,
+          strategy: "left",
+          on: (alias) => call("=", [col("k"), col("code", { join: alias })]),
+        },
+        ctx,
+      );
+      expect.soft(resolve(manual.query, metadata).diagnostics.length === 0, type).toBe(fits);
+      const result = addJoin(query, 0, { source, strategy: "left" }, ctx);
+      expect.soft(!!result.refused, type).toBe(!fits);
+      expect.soft(resolve(result.query, metadata).diagnostics, type).toEqual([]);
+    }
+  }
+});
+
+it("compares how two loaded times are written only where both sides hold one", () => {
+  type Form = NonNullable<QueryColumn["keyForm"]>;
+  const seconds = { storage: "epoch-seconds" } as const;
+  const other = "stored time formats differ";
+  const unread = "could not be loaded in one exact format";
+  const cases: [Form | undefined, Form | undefined, string | null][] = [
+    [{ spelling: " 00:00:00" }, { spelling: " 00:00:00" }, null],
+    [{ spelling: " 00:00:00" }, { spelling: "" }, other],
+    // A type with one spelling alone says none.
+    [{ spelling: " 00:00:00" }, undefined, other],
+    [{ spelling: "" }, undefined, null],
+    // Nothing was seen on one side, or on either.
+    [{ spelling: " 00:00:00" }, { empty: true }, null],
+    [{ empty: true }, { empty: true }, null],
+    [{ empty: true }, undefined, null],
+    // An empty side answers for its spelling alone.
+    [{ lost: true }, { empty: true }, unread],
+  ];
+  const known = [{ baseType: "date" as const, pattern: "DATE", group: "day" }];
+  const input = (keyForm: Form | undefined, extra: Partial<QueryColumn> = {}) => ({
+    name: "Days",
+    columns: [
+      {
+        name: "day",
+        displayName: "Day",
+        kind: "raw" as const,
+        role: "dimension" as const,
+        baseType: "date" as const,
+        databaseType: "DATE",
+        ...(keyForm ? { keyForm } : {}),
+        ...extra,
+      },
+    ],
+  });
+  const answer = (left: ReturnType<typeof input>, right: ReturnType<typeof input>) =>
+    resolve(
+      {
+        ...ordersQuery({
+          joins: [
+            {
+              alias: "r",
+              source: { type: "question", questionId: "right" },
+              strategy: "left",
+              on: call("=", [col("day"), col("day", { join: "r" })]),
+            },
+          ],
+        }),
+        source: { type: "question", questionId: "left" },
+      },
+      { ...metadataFrom([], { left, right }), keyTypes: known },
+    ).diagnostics.map((d) => d.message);
+  for (const [a, b, refusal] of cases)
+    for (const [left, right] of [
+      [a, b],
+      [b, a],
+    ]) {
+      const said = answer(input(left), input(right));
+      const key = JSON.stringify([left, right]);
+      if (refusal === null) expect.soft(said, key).toEqual([]);
+      else expect.soft(said, key).toEqual([expect.stringContaining(refusal)]);
+    }
+  // Counts of seconds and of milliseconds differ whatever either side holds.
+  expect(
+    answer(
+      input({ ...seconds, empty: true }, { keyReading: "epoch-seconds" }),
+      input({ storage: "epoch-ms" }, { keyReading: "epoch-ms" }),
+    ),
+  ).toEqual([expect.stringMatching(/stores seconds and the right stores milliseconds/)]);
 });

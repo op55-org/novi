@@ -498,6 +498,32 @@ describe("a rename and Save changes of one question", () => {
     });
   });
 
+  it("says that Save changes may still finish once it is with the server", async () => {
+    const { api, counted } = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    const held = api.wire.hold("PATCH", updates);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    void app.router.navigate({ to: "/" });
+    const asked = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    expect(asked.textContent).toContain("The save you sent may still finish.");
+    await user.click(within(asked).getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/"));
+
+    held.end();
+    // It was made, and is said to have been on the page they went to.
+    expect(await screen.findByText(toastSaying("Saved “Order count”"))).toBeTruthy();
+    expect(api.questions.get(ID)).toMatchObject({
+      revision: 2,
+      query: { ...counted, stages: [{ ...counted.stages[0], limit: 10 }] },
+    });
+    expect(app.router.state.location.pathname).toBe("/");
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/question/${ID}`));
+  });
+
   it("go in turn the other way: the rename waits for the save and goes on top of it", async () => {
     const { api } = shop();
     openQuestion(api, `/question/${ID}`);
@@ -568,6 +594,35 @@ describe("a rename and Save changes of one question", () => {
     expect(api.updates).toHaveLength(1);
     expect(api.updates[0]).toMatchObject({ revision: 2 });
     expect(api.questions.get(ID)).toMatchObject({ collectionId: OTHER_COLLECTION_ID, revision: 3 });
+  });
+});
+
+describe("a copy of a question", () => {
+  useBoxes(1200, 800);
+
+  it("says which question it is of, at the revision the draft was started from", async () => {
+    const { api, counted } = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    api.saveAsSomeoneElse(ID, { query: theirQuery(counted) });
+    await reload(app, api);
+    await user.click(await screen.findByRole("button", { name: "Save as new" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save as a new question" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]).toMatchObject({ copyOf: { id: ID, revision: 1 } });
+  });
+
+  it("is of none where the question is new", async () => {
+    const { api } = shop();
+    openQuestion(api, withDraft("/question/new", draftOf(ordersQuery())));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save question" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]).not.toHaveProperty("copyOf");
   });
 });
 

@@ -1,8 +1,9 @@
 import { type DatasourceSummary, datasourceRoutes } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, RefreshCw, Settings2, Table2 } from "lucide-react";
 import { call } from "../../../api/index.ts";
+import { useSaveMutation } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   Badge,
@@ -71,7 +72,9 @@ function DatasourceTable({ sources }: { sources: DatasourceSummary[] }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const sync = useMutation({
+  const sync = useSaveMutation({
+    // The list is one screen, whichever source is synced: each press names its own.
+    target: null,
     mutationFn: (source: DatasourceSummary) =>
       call(datasourceRoutes.sync, { params: { id: source.id } }),
     onSuccess: async (_, source) => {

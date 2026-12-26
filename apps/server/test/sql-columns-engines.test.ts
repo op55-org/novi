@@ -1,8 +1,11 @@
 import {
+  type CardInput,
   call,
   col,
+  dashboardRoutes,
   type JoinSource,
   type NativeQuery,
+  newId,
   pivotColumns,
   publicLinkRoutes,
   type Query,
@@ -20,11 +23,12 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { questions } from "../src/db/schema.ts";
+import { questions, rateLimits } from "../src/db/schema.ts";
 import { type Activity, activityWorld, aliasTables } from "./support/activity.ts";
 import { answer, makeLink, refuseRepeatedLink } from "./support/public-links.ts";
 import { rawRequest, runEvents, runResult } from "./support/sample-world.ts";
 import { smtpServer } from "./support/smtp.ts";
+import { confirmed } from "./support/subscribing.ts";
 
 let relay: Awaited<ReturnType<typeof smtpServer>> | undefined;
 let world: Awaited<ReturnType<typeof activityWorld>>;
@@ -160,7 +164,7 @@ async function published(id: string, expire = true) {
   };
 }
 
-async function reports(datasourceId: string, change: Change) {
+async function reports(datasourceId: string, change: Change, refusesMixed: boolean) {
   const query = native(datasourceId, change.text ?? select);
   const id = await save("Activity", query);
   const limits = world.server.services.pipeline.limits;
@@ -215,8 +219,15 @@ async function reports(datasourceId: string, change: Change) {
     });
   const first = await win(null, null);
   const start = first.find((e) => e.type === "window");
-  if (!start?.next) throw Error(JSON.stringify(failure(first) ?? "Expected a second window"));
-  const next = () => win(start.next, start.reading.token);
+  if (refusesMixed) {
+    expect(failure(first)).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/distinct names/i),
+    });
+  } else if (!start?.next)
+    throw Error(JSON.stringify(failure(first) ?? "Expected a second window"));
+  // Where an initial window is impossible, retry the same sealed columns.
+  const next = () => win(start?.next ?? null, start?.reading.token ?? null);
   const repeated = original.columns.filter((c) => c.reportedName === "orders").length > 1;
   if (repeated) await refuseRepeatedLink(world.admin, builder);
   const visitor = repeated ? null : await published(builder);
@@ -311,7 +322,12 @@ it("keeps the ClickHouse names seen at review across a refresh and a shared answ
   expect(current.columns.map((c) => c.reportedName)).toEqual(["returns", "rid", "orders"]);
   world.server.clock.advance(61_000);
   expect.soft(await reviewed()).toBe("This question cannot be shown.");
-  const later = await published(builder, false);
+  expect(failure(await run(builder))?.code).toBe("invalid-query");
+  const key = current.columns.find((c) => c.reportedName === "orders")?.name;
+  if (!key) throw Error("Missing current orders");
+  expect(key).not.toBe("orders");
+  const chosen = await save("Current sum", built(id, sql, sum(key)));
+  const later = await published(chosen, false);
   expect(await later()).toMatchObject({ data: [[300]] });
   expect(await later()).toMatchObject({ data: [[300]], fromCache: true });
   expect(await reviewed()).toBe("This question cannot be shown.");
@@ -409,27 +425,27 @@ async function reportFor(id: string, header = false) {
     });
   }
   const { messages } = relay;
-  const subscription = await admin.ok(subscriptionRoutes.save, {
-    body: {
-      edit: null,
-      spec: {
-        version: 1,
-        item: { kind: "question", id },
-        people: [(await admin.me()).user.id],
-        groups: [],
-        parameters: {},
-        schedule: { frequency: "daily", hour: 7, minute: 5 },
-        tabId: null,
-        csv: true,
-        channel: channel.id,
-      },
-    },
-  });
+  const subscription = await admin.ok(
+    subscriptionRoutes.save,
+    await confirmed(admin, null, {
+      version: 1,
+      item: { kind: "question", id },
+      people: [(await admin.me()).user.id],
+      groups: [],
+      parameters: {},
+      schedule: { frequency: "daily", hour: 7, minute: 5 },
+      tabId: null,
+      csv: true,
+      channel: channel.id,
+    }),
+  );
   return async () => {
     // A sync that is due runs first. Beside the report it can raise the
     // source's metadata generation, and the report is then read again.
     await server.services.jobs.runDue();
     const before = messages.length;
+    // The engines share one world, whose administrator sends more by hand than an hour allows.
+    await server.services.db.delete(rateLimits);
     await admin.ok(subscriptionRoutes.change, {
       params: { id: subscription.id },
       body: { action: "send", revision: 1 },
@@ -605,15 +621,20 @@ for (const engine of ["sqlite", "postgres"]) {
       await edit("SELECT *, 150 AS qty FROM activity");
       await replace({ rid, qty: orders });
       const second = await refresh();
-      const saved = await world.admin.ok(questionRoutes.get, { params });
+      const [saved] = await world.server.services.db
+        .select({ stored: questions.resultColumns })
+        .from(questions)
+        .where(eq(questions.id, sql));
+      if (!saved || Array.isArray(saved.stored) || saved.stored.version === 1)
+        throw Error("Missing reservations");
       expect(second.columns).toHaveLength(3);
-      const columns = saved.resultColumns.map((c, i) => ({
+      const columns = saved.stored.columns.map((c, i) => ({
         ...c,
         name: ["rid", "qty", "qty_2"][i] ?? "",
       }));
       await world.server.services.db
         .update(questions)
-        .set({ resultColumns: columns })
+        .set({ resultColumns: { ...saved.stored, columns } })
         .where(eq(questions.id, sql));
       const other = await save("Second quantity", built(id, sql, sum("qty_2")));
       expect(result(await run(other))?.data).toEqual([[300]]);
@@ -835,7 +856,11 @@ for (const engine of [
           return;
         }
         await replace(change.before ?? base);
-        const report = await reports(id, change);
+        const report = await reports(
+          id,
+          change,
+          engine === "mariadb" && (name === "firstOfTwo" || name === "unique"),
+        );
         const direct =
           name === "text" || name === "mixed"
             ? await save(
@@ -853,9 +878,10 @@ for (const engine of [
         try {
           for (const [index, path] of paths.entries()) {
             if ((engine === "upload") !== (path === "upload")) continue;
-            const verdict = (
-              engine === "clickhouse" && name === "dotted" ? refuse : verdicts[name]
-            )[index];
+            const unreadable =
+              (engine === "clickhouse" && name === "dotted") ||
+              (engine === "mariadb" && (name === "unusedRepeat" || name === "suffix"));
+            const verdict = (unreadable ? refuse : verdicts[name])[index];
             spy.mockClear();
             const read = report.read[path];
             if (!read) {
@@ -939,7 +965,7 @@ for (const engine of [
             } else if (name === "decimal") {
               expect(result(await run(report.builder))?.data).toEqual([[301]]);
               expect(await report.visitor?.()).toMatchObject({ data: [[301]] });
-            } else if (name === "suffix") {
+            } else if (name === "suffix" && engine !== "mariadb") {
               expect(result(await run(report.builder))?.data).toEqual([[300]]);
               expect(await report.visitor?.()).toMatchObject({ data: [[300]] });
             } else {
@@ -958,6 +984,137 @@ for (const engine of [
         }
       }, 60_000);
     }
+    if (engine === "postgres" || engine === "clickhouse") {
+      it("uses two descriptions per distinct card over a single named SQL column", async (ctx) => {
+        const source = world.sources.get(engine);
+        if (!source) return ctx.skip();
+        const { id, replace } = source;
+        await replace(base);
+        const sql = await save("Activity", native(id, select));
+        await runResult(world.admin, runRoutes.question, ask(sql));
+        const board = await world.admin.ok(dashboardRoutes.create, {
+          body: { collectionId: ROOT_COLLECTION_ID, name: "Sales" },
+        });
+        const cards: CardInput[] = [];
+        for (let i = 0; i < 20; i++) {
+          const questionId = await save(
+            "Orders",
+            built(id, sql, {
+              ...sum("orders"),
+              filters: [call(">", [col("rid"), { type: "literal", value: -i }])],
+            }),
+          );
+          cards.push({
+            id: newId(),
+            kind: "question" as const,
+            questionId,
+            tabId: null,
+            x: 0,
+            y: 4 * i,
+            w: 4,
+            h: 4,
+          });
+        }
+        await world.admin.ok(dashboardRoutes.save, {
+          params: { id: board.id },
+          body: {
+            name: "Sales",
+            revision: board.revision,
+            description: null,
+            tabs: [],
+            parameters: [],
+            cards,
+          },
+        });
+        await withActivityStatements(id, async (sent) => {
+          const events = await runEvents(world.admin, runRoutes.dashboard, {
+            params: { id: board.id },
+            body: { cardIds: cards.map((c) => c.id), fresh: true },
+          });
+          expect(events.filter((e) => e.type === "error")).toEqual([]);
+          expect(events.filter((e) => e.type === "result").map((e) => e.result.data)).toEqual(
+            Array.from({ length: 20 }, () => [[300]]),
+          );
+          const calls = sent();
+          expect(calls.filter((text) => text.startsWith("WITH "))).toHaveLength(20);
+          expect(calls.filter((text) => !text.startsWith("WITH "))).toHaveLength(40);
+        });
+      }, 60_000);
+    }
+    it("reads a unique measure by name beside used and unused repeats", async (ctx) => {
+      const source = world.sources.get(engine);
+      if (!source) return ctx.skip();
+      const { id, replace } = source;
+      const suffix = engine === "sqlite" ? "orders:1" : engine === "duckdb" ? "orders_1" : null;
+      for (const mode of ["mixed", "unused", "suffix"]) {
+        if (mode === "suffix" && !suffix) continue;
+        const label = mode === "suffix" && suffix ? suffix : "orders";
+        const first = { rid, [label]: orders, returns };
+        const moved = { rid, returns, [label]: orders };
+        await replace(first);
+        const sql = await save(
+          "Activity",
+          native(id, "SELECT *, rid AS category, rid AS category FROM activity"),
+        );
+        const own = await run(sql);
+        if (engine === "influxdb") {
+          expect(failure(own)?.code).toBe("query-failed");
+          return;
+        }
+        const category = result(own)?.columns.find((c) => c.reportedName === "category")?.name;
+        if (!category) throw Error("Missing category");
+        const mixed = mode === "mixed";
+        const aggregates = [
+          { name: "sales", displayName: "Sales", expr: call("sum", [col(label)]) },
+        ];
+        if (mixed)
+          aggregates.push({
+            name: "other",
+            displayName: "Other",
+            expr: call("sum", [col(category)]),
+          });
+        const report = await save("Totals", built(id, sql, { aggregations: aggregates }));
+        const lease = await world.server.services.connections.lease(id);
+        const real = lease.connection.run.bind(lease.connection);
+        let step = 0;
+        const spy = vi.spyOn(lease.connection, "run").mockImplementation(async (req, opts) => {
+          step++;
+          // An upload replaces the connection as well as the table.
+          if (engine !== "upload") {
+            if (step === 2) await replace(moved);
+            if (step === 3) await replace(first);
+          }
+          return real(req, opts);
+        });
+        try {
+          const events = await run(report);
+          const calls = spy.mock.calls.map(([req]) => String(req.text));
+          step = 0;
+          const file = await rawRequest(world.server, world.admin, runRoutes.downloadQuestion, {
+            params: { id: report },
+            body: { revision: 1, format: "csv" },
+          });
+          const csv = await file.text();
+          if (engine === "mariadb") {
+            expect.soft(failure(events)?.message, mode).toMatch(/distinct names/i);
+            expect.soft(calls, mode).toHaveLength(1);
+            expect.soft(file.status).toBe(422);
+            expect.soft(csv).toMatch(/distinct names/i);
+          } else {
+            expect
+              .soft(result(events)?.data ?? failure(events), mode)
+              .toEqual(mixed ? [[300], [3]] : [[300]]);
+            expect.soft(file.status).toBe(200);
+            expect.soft(csv, mode).toBe(mixed ? "Sales,Other\r\n300,3\r\n" : "Sales\r\n300\r\n");
+            expect.soft(calls).toHaveLength(3);
+            expect.soft(calls[1], mode).toContain(world.quote(engine, label));
+          }
+        } finally {
+          spy.mockRestore();
+          lease.release();
+        }
+      }
+    }, 60_000);
     if (engine === "upload") return;
     if (engine === "postgres" || engine === "pglite") {
       it("keeps an integer when its database type widens from int4 to int8", async (ctx) => {

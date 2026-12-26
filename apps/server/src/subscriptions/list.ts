@@ -14,6 +14,7 @@ import { inIds } from "../db/arrays.ts";
 import { after, cursorSeal, judgedPart, type KeyPart } from "../db/pages.ts";
 import {
   dashboards,
+  dashboardTabs,
   deliveries,
   memberships,
   questions,
@@ -84,6 +85,7 @@ async function listOnce(
         id: s.id,
         revision: s.revision,
         item: targetItem,
+        tab: dashboardTabs.name,
         schedule: sql`${s.spec}->'schedule'`.mapWith((value) => scheduleSchema.parse(value)),
         channel: sql<string>`${s.spec}->>'channel'`,
         owner: { id: users.id, name: users.name },
@@ -96,6 +98,13 @@ async function listOnce(
       })
       .from(s)
       .innerJoin(users, eq(users.id, s.ownerId))
+      .leftJoin(
+        dashboardTabs,
+        and(
+          eq(dashboardTabs.dashboardId, id),
+          sql`${dashboardTabs.id}=(${s.spec}->>'tabId')::uuid`,
+        ),
+      )
       .leftJoin(
         subscriptionStops,
         and(
@@ -145,6 +154,7 @@ async function listOnce(
               ...row,
               manage,
               name: item?.name ?? "Unavailable item",
+              tab: item ? row.tab : null,
               editable: manage && !!item && !item.archived,
             };
       });
@@ -171,13 +181,14 @@ async function listOnce(
   const latest = new Map(receipts.map((r) => [r.id, r]));
   const pauses = await pauseReasons(db, [...managed, ...mine]);
   const subscriptions = page.items.map((row): SubscriptionRow => {
-    const { id, revision, item, name, owner, schedule, manage, editable } = row;
+    const { id, revision, item, name, tab, owner, schedule, manage, editable } = row;
     const receipt = latest.get(id);
     return {
       id,
       revision,
       item,
       name,
+      tab,
       owner,
       schedule,
       manage,

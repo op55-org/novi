@@ -85,7 +85,8 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
 | `NOVI_DB_PASSWORD` | The password of Novi's own database. Letters and digits (`openssl rand -hex 24`). |
 | `NOVI_SECRET_KEY` | The key that encrypts data source passwords (`openssl rand -base64 32`). Keep a copy somewhere safe. |
 | `NOVI_ALLOWED_HOSTS` | Optional: the only hosts data sources may connect to. |
-| `NOVI_TRUSTED_PROXIES` | Optional: the proxy in front of Novi. |
+| `NOVI_TRUSTED_PROXIES` | Optional: the [proxy in front of Novi](#behind-a-proxy). |
+| `NOVI_SIGN_IN_PROXIES` | Optional: a [proxy that signs people in](#behind-a-proxy-that-signs-people-in), and nothing else. |
 | `NOVI_PUBLISH` | Where Novi is published: `127.0.0.1:3000` by default, for a proxy on the same machine. |
 
 - `NOVI_SITE_URL` must be exactly what is in the browser's address bar.
@@ -260,7 +261,7 @@ that address only:
 | An email relay | Any host | Yes | Yes | SMTP can be unprotected only on this machine |
 | A database data source | Any host | Yes | Yes | (not HTTP) |
 | A synced source's service (Azure DevOps, DynamoDB) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
-| A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` |
+| A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true`. A directory (LDAP) can be unencrypted anywhere, where an administrator chooses so. |
 
 A public address is one IANA's special-purpose registries do not mark
 "not globally reachable": private networks, this machine, documentation,
@@ -518,6 +519,11 @@ its type or collation at the source. Have an administrator sync the data
 model, check the links and run the questions again before relying on
 their answers. **Run fresh** alone uses the types from the last sync.
 A changed type can make a lookup miss, fail or return another row.
+After a change to a folding collation, a question can attribute a
+combined count to one label until the next sync. SQLite refuses a fresh
+match that depends on the grouped column's order when the file's schema
+version changes, even for an unrelated change. Replacing the file can
+leave that version unchanged.
 
 For an indexed lookup by text, index the target column in the order
 used for matching.
@@ -549,6 +555,14 @@ A key comparison uses BINARY even on numeric columns, which can hold
 text. A NOCASE or RTRIM index cannot serve that comparison. Integer and
 real values match only when numerically equal. Text and numbers are
 distinct.
+
+SQLite keeps a value of another kind than its column's declared type, such
+as text or a fraction in an `INTEGER` column. In a SQL question, and in a
+question built on one, such a value in a number's column refuses the run,
+because the rows, a file and SQLite's own sums can each read it
+differently, and the SQL can convert it. In a question on tables and views
+alone, and for a flag, a date or a time anywhere, a value that cannot be
+read as its column's type is shown as missing, and the result says so.
 
 ### DuckDB
 
@@ -1085,8 +1099,13 @@ build questions separately on **Uploaded files**. See
 [how a file becomes a table](architecture.md#uploaded-files).
 
 Check who can see the rows before replacing or appending. Anyone with
-a listed public link may see new rows. Check the names before replacing
-a file. Approval follows the name.
+a listed public link may see results from the file. Check the names before replacing
+a file. Approval follows the name. Reordering the file alone keeps the
+table's column order, including for SQL that reads columns by position.
+Changing only the case of a heading, `qty` to `QTY`, renames the column.
+Builder questions and their links go on. Check SQL that names its outputs
+by the column. SQL must spell an accented name as the file now does: `coût`
+does not find `COÛT`.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches
@@ -1094,17 +1113,22 @@ a file. Approval follows the name.
   use them under a different name, and a filter can offer them as choices
   even on a page that shows only IDs. If the question still needs
   another missing column, the values can appear when it returns.
-- A minimum, maximum, branch or fallback can show a field’s values.
+- A calculation can reveal part or all of a field. A sum over one row
+  can show the original number. A text change can keep a name readable.
   A count, condition, match or sort can use a field without showing it.
   For example, counting trips by city can show the city and use the
   trip number only for the count.
 - Check possible SQL uses too. A file preview can only promise privacy
   when no approved output or filter can show those values.
-- Removing columns can leave a link with fewer columns or prevent a
-  question from answering at all. Check the affected questions and
+- Removing an input can stop a question even if that field never appeared
+  in its output. For example, a count of cities needs the city column.
+  A link can also lose columns from its results. Check the affected questions and
   filters before removing a table, too.
 
-Link managers see address references and output names. Other senders
+Link managers can expand every output a changed column reaches, by
+address, with what a calculation does: a sum and a count both called
+`units` are two lines, and so are a sum of every row and a sum of one
+city's. A self-join can show a field under both names. Other senders
 see counts and the file’s column names. The audience notice tells them
 an administrator can identify the links.
 
@@ -1115,7 +1139,8 @@ the file, its audience is a possibility. Any column change can stop SQL
 from answering. Even an added column can make a name ambiguous in a
 join, change one side of a union, or repeat an approved name when
 `SELECT *` expands alongside an alias. File previews flag matching and
-removed names without running SQL. Use **Show all** to check the names you
+removed names without running SQL. A list shows up to six names or a
+count. Use **Show all** to check the names you
 can see. For long lists, use **Next** and **Previous** to read 20 at a
 time. Check the SQL in **Share**. If a reader changes, preview the file
 again before confirming.
@@ -1534,14 +1559,22 @@ a sync of a large table spends read units: choose a small one first.
 
 ## Single sign-on
 
-People can sign in through an OpenID Connect provider (Okta, Microsoft
-Entra ID, Google, Keycloak, Auth0, and any other that follows the
-standard). [Architecture: Sign-in](architecture.md#sign-in) says what Novi
-checks and who gets in.
+People can sign in with an account they have elsewhere:
+
+| Through | For |
+| --- | --- |
+| [OpenID Connect](#setting-up-a-provider) | Okta, Microsoft Entra ID, Google, Keycloak, Auth0, and any other that follows the standard |
+| [A directory (LDAP)](#a-directory-ldap) | Active Directory, OpenLDAP, FreeIPA, 389 Directory Server: people type their name and password on Novi's own page |
+| [A proxy header](#behind-a-proxy-that-signs-people-in) | A proxy in front of Novi that has already signed people in |
+
+Where OpenID Connect is to be had, choose it: people's passwords then
+never pass through Novi, and the provider's own second step protects them.
+[Architecture: Sign-in](architecture.md#sign-in) says what Novi checks and
+who gets in.
 
 ### Setting up a provider
 
-1. In Novi: **Admin → Sign-in → Add a provider**. Copy the **callback
+1. In Novi: **Admin → Sign-in → Add a provider → OpenID Connect**. Copy the **callback
    address** at the top (`<NOVI_SITE_URL>/auth/oidc/callback`; later
    providers get `oidc-2` and on).
 2. At the provider: register a web application (a confidential client,
@@ -1567,6 +1600,205 @@ checks and who gets in.
 
 Signing out of Novi does not sign anyone out of the provider.
 
+### A directory (LDAP)
+
+1. In the directory: make an account for Novi that can only read people
+   (the attributes below) and groups, with a password that does not
+   expire unnoticed. Novi finds people as this account; it needs no right
+   to anyone's password.
+2. In Novi: **Admin → Sign-in → Add a provider → LDAP**, with a name
+   people will recognize and the settings below. **Check** connects,
+   signs in as Novi's account, and looks for someone who could sign in.
+3. **Who gets an account** is as for
+   [every provider](#setting-up-a-provider). A directory does not say
+   whether an address is verified, so for "people with a verified address
+   at these domains", and to join the accounts people have here, turn on
+   **Addresses at these domains are the provider's own**. That trusts
+   whoever can change the address of an entry in the directory: where
+   people can change their own, leave it off.
+4. **Try it** with a name and a password: Novi shows the claims, the
+   groups among them, and what it would do. Map groups from there: a
+   group is its whole distinguished name
+   (`cn=analysts,ou=groups,dc=example,dc=com`).
+5. **Turn on**. The sign-in page asks for a name and a password under the
+   provider's name.
+
+| Setting | Holds |
+| --- | --- |
+| Server | The host's name, as its certificate has it. One server; for several, a name that leads to whichever is up, and that each one's certificate holds. |
+| Connection security | **TLS from the start** (port 636), or **Require STARTTLS** (port 389, encrypted before anything is sent). **Not encrypted** lets anyone on the network between read everyone's password. |
+| CA certificate | Under Advanced options: the certificate of the authority that signed the server's, when it is your own. Empty trusts the usual public ones. |
+| Find people as | Novi's account and its password. **No one (anonymous)** only where the directory lets anyone search. |
+| Search base | Where people are. Only entries under it can sign in. |
+| People sign in with | The attributes a typed name may be the value of, up to five. Each name must be one person's: a name two entries have signs neither in. |
+| Identified by | The id that stays a person's when their name or address changes. It does not change while anyone signs in through the provider. |
+| Only entries matching | Under Advanced options: a filter that narrows who can sign in, such as `(objectClass=person)`. |
+| Name attribute, Email attribute | Under Advanced options: `cn` and `mail` unless yours are others. |
+| Wrong passwords in a row | Under Advanced options: 4. See [below](#wrong-passwords). |
+| Read groups from | **The person's entry** (`memberOf`), or **Groups that list the person**, found under a search base of their own. **Include the groups those groups are in** follows them up. A person in more than 1,000 is refused: narrow the search base. |
+
+| Directory | People sign in with | Identified by | Groups |
+| --- | --- | --- | --- |
+| Active Directory | `sAMAccountName, userPrincipalName` | `objectGUID` | `memberOf`, which holds neither a person's primary group (Domain Users) nor the groups their groups are in: turn on the nested ones if you map those. Another domain of the forest is another provider. |
+| OpenLDAP | `uid` | `entryUUID` | `memberOf` where the server keeps it (its memberof overlay); otherwise the groups that list the person, by `member`, `uniqueMember`, or `memberUid`. |
+| FreeIPA | `uid` | `ipaUniqueID` | `memberOf`, which holds nested groups already. |
+| 389 Directory Server | `uid` | `nsUniqueId` | `memberOf` where its MemberOf plug-in is on; otherwise the groups that list the person. |
+
+These are the directories' documented attributes; **Check** and **Try it**
+say what yours gives.
+
+#### Wrong passwords
+
+A directory usually locks an account after some wrong passwords in a row,
+everywhere the account is used. So that nobody can lock people out of it
+from Novi's sign-in page, Novi stops first: after **Wrong passwords in a
+row** for one person, however their name was typed, it sends none of
+theirs on until 30 minutes have gone by without one. Until then their right
+password is answered as a wrong one. The activity log notes it, for
+someone who has an account here.
+
+- Set it below the directory's own number, by one or two, since people
+  also mistype elsewhere.
+- Have the directory forget wrong passwords within 30 minutes (Active
+  Directory's "Reset account lockout counter after"). One that keeps them
+  longer, or until a right one, can still be filled a few at a time by
+  someone who comes back every half hour.
+- The number is each provider's own. The 30 minutes are the same for all.
+
+Someone the directory itself has locked reads the same answer as after a
+wrong password, for as long as it keeps them locked: it asks them to wait
+half an hour, and then to ask an administrator. Look at their account in
+the directory, and unlock it there. What follows depends on how the
+directory answers for a locked account:
+
+| Its answer | **Try it** says | Once unlocked, the right password |
+| --- | --- | --- |
+| Says that the account is locked, or refuses it by a rule (389 Directory Server; OpenLDAP's ppolicy overlay with `ppolicy_use_lockout`) | The directory refused them without judging the password | Signs them in at once: Novi counted nothing meanwhile. |
+| The same as for a wrong password (Active Directory; OpenLDAP without that setting) | The directory did not take the password | Signs them in at once, unless their tries used up **Wrong passwords in a row**. Then it does 30 minutes after the last one Novi sent on. |
+
+#### Passwords to change
+
+Novi signs no one in with a password the directory says must be changed
+first, one an administrator has just reset or one that has expired, and
+tells them to change it in the directory. It hears so from directories
+that answer the password policy control (OpenLDAP's ppolicy overlay, 389
+Directory Server). Active Directory refuses such a password as it does a
+wrong one, so there the sign-in page says that the name or the password is
+not right.
+
+The same goes for the account Novi finds people as: give it a password
+that does not expire, or renew it in both places in time.
+
+#### When it does not work
+
+The sign-in page says only that the name or the password is not right.
+**Check** and **Try it** say why:
+
+| What it says is about | Look at |
+| --- | --- |
+| The certificate | The server's name, which must be one the certificate has; your own authority's certificate under Advanced options. |
+| No answer with TLS | The port, and which of the two kinds of encryption the directory takes there. |
+| Passwords over an encrypted connection only | Connection security. |
+| A host Novi may not connect to | `NOVI_ALLOWED_HOSTS`, which must hold the directory's host too. |
+| Another server it sends Novi to | A referral, which Novi does not follow: enter that server. |
+| An id Novi's account cannot read | "Identified by", and what Novi's account may read. |
+
+A directory that is down stops sign-in through it and nothing else.
+People already signed in go on; keep an administrator with a password, or
+the [recovery command](#locked-out).
+
+### Behind a proxy that signs people in
+
+A proxy that signs people in itself, and names each one in a header of the
+requests it passes on, can sign them in to Novi. **All of this must be true
+of your network first, or anyone can sign in as anyone:**
+
+1. **The proxy removes each header you name in Novi from every request it
+   receives** (the person's, and those with their email, name, and groups),
+   on every path, before it adds its own. Novi cannot see whether it does.
+   (nginx's
+   [`proxy_set_header`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
+   replaces what a visitor sent, where it applies: a `location` with
+   directives of its own does not inherit them.) Where anything on the way
+   takes a dash and an underscore in a header's name for the same, both
+   spellings must go: Novi takes them for two headers, and reads the one
+   named.
+2. **`NOVI_SIGN_IN_PROXIES` lists that proxy's own addresses and nothing
+   else**, separated by commas. Novi believes the header from every one of
+   them: another program on that machine, another container on that
+   network, or a load balancer that passes on what it is sent could name
+   anyone. A small network can be listed where the proxies have it to
+   themselves (`10.0.4.0/28`); one wider than a `/24`, or a `/64` for
+   IPv6, stops the server at start. In Docker, give the proxy's container
+   an address of its own.
+3. **The address Novi sees is the proxy's.** Something in between that
+   makes connections from the proxy's address, such as a gateway every
+   container's traffic comes through, makes everyone the proxy.
+4. **The connection from the proxy to Novi is one nobody else can read or
+   write to.**
+5. **Novi's port is open to the proxy alone.** A request that comes
+   another way is not believed, but it does reach Novi.
+
+`NOVI_SIGN_IN_PROXIES` and [`NOVI_TRUSTED_PROXIES`](#behind-a-proxy) say
+different things, and neither stands in for the other:
+
+| Setting | Novi takes the word of an address on it for |
+| --- | --- |
+| `NOVI_SIGN_IN_PROXIES` | Who a person is |
+| `NOVI_TRUSTED_PROXIES` | Which address a person comes from (`X-Forwarded-For`), and nothing more |
+
+A proxy that signs people in usually belongs on both: on the first alone,
+everyone behind it shares its address in the sign-in limits and the
+activity log.
+
+**Emptying `NOVI_SIGN_IN_PROXIES` shuts out everyone who comes in only
+through the proxy, administrators among them.** Once the server has
+started with it empty, their sessions end and their
+[tokens](#when-a-token-stops) are refused, until it lists the proxy again.
+Novi refuses a change made on its own pages that would leave no
+administrator who can sign in; this one it cannot refuse.
+
+- **Before you empty it**, see that an administrator can sign in another
+  way: through another provider, or with a password while
+  [single sign-on is not required](#requiring-single-sign-on).
+- **If no administrator can**, list the proxy again and restart, or make a
+  link with the [recovery command](#locked-out). It signs its person in as
+  an administrator, to turn on another provider or stop requiring single
+  sign-on.
+
+With addresses on the list, but not the proxy's, no one comes in through
+it either, and their sessions end too. Novi cannot tell: it goes on
+counting the provider as their way in, so their tokens work, and the
+recovery command makes no one an administrator. Run it for someone who is
+one.
+
+Then:
+
+1. Have the proxy send the person's name or address in a header of its
+   own (`X-Acme-User`, say): once, as one name without blanks or commas,
+   on **every** request of theirs, those under `/api/` included. The name
+   must stay the person's, and never become someone else's.
+2. In Novi: **Admin → Sign-in → Add a provider → Proxy header**, with the
+   header's name; and, where the proxy sends them, the headers with the
+   person's email, full name, and groups (one header, separated by commas
+   unless you choose otherwise). Nothing is filled in for you.
+3. **Who gets an account** is as for
+   [every provider](#setting-up-a-provider). The proxy does not say
+   whether an address is verified: **Addresses at these domains are the
+   provider's own** takes them as so.
+4. Open Novi through the proxy and **Try it**: it reads the request you
+   make and shows who the proxy says you are. Then **Turn on**.
+
+| | |
+| --- | --- |
+| Signing in | By opening Novi. There is nothing to press. |
+| Without `NOVI_SIGN_IN_PROXIES` | It cannot be turned on. One that is on signs no one in, and Novi does not count it as anyone's way in. |
+| How long | While each request names the same person, and at most "Sign in again after". A request that names someone else, or no one, ends the session: someone the proxy no longer lets in is out at once. |
+| Signing out | Of Novi, in that browser, until they press "Continue with" the provider. It does not sign them out of the proxy: on a shared computer, sign out there. |
+| Other ways in | Go on beside it: passwords, other providers. Leave them reachable for an administrator, or keep to the [recovery command](#locked-out). |
+| Agents | Use [their tokens](#agents) as ever; the header stands in for none. A proxy that asks everyone to sign in must let requests to `/mcp` with a bearer token through. |
+| Public links, and unsubscribing | Are for people who may not sign in: the proxy must let `/public`, `/assets/`, `/api/v1/public/`, and `/unsubscribe` through for them to work. |
+
 ### What an administrator relies on
 
 - **Removing someone at the provider takes effect at their next sign-in
@@ -1587,10 +1819,13 @@ Signing out of Novi does not sign anyone out of the provider.
   sign in, and says what to do first; so do deactivating someone, taking
   them out of Administrators, and requiring single sign-on.
 - A provider's **issuer and client ID** do not change while anyone signs
-  in through it: the same subject at another issuer is someone else. For
-  another issuer, or another app registration, add a new provider and
-  connect people there (joining by verified address does it at their
-  first sign-in).
+  in through it: the same subject at another issuer is someone else. Nor
+  do a directory's **Identified by** and a proxy's header with the
+  person's name. For another one, add a new provider and connect people
+  there (joining by verified address does it at their first sign-in).
+- **Changing where a stored secret goes asks for it again**: the client
+  secret when the issuer changes, the password of Novi's account when a
+  directory's server, port, security, or CA certificate does.
 - An address the provider gave **unverified** is shown so on the People
   screen. It is a label, not the account's: an invitation for that
   address, or someone signing in with it verified, gets an account of
@@ -1599,12 +1834,13 @@ Signing out of Novi does not sign anyone out of the provider.
 
 ### What the server must reach
 
-Novi's server, not the browser, reads the provider's discovery document,
-its keys, and its token and user information endpoints.
+Novi's server, not the browser, reads an OpenID Connect provider's
+discovery document, its keys, and its token and user information
+endpoints, and connects to a directory.
 
 | Setting | Effect |
 | --- | --- |
-| `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere). **Check** names a host the rules refuse. |
+| `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere; a directory's). **Check** names a host the rules refuse. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at `localhost` or a loopback address over plain `http`, for trying a provider on the same machine; a name that resolves to a loopback address is refused. Anywhere else the issuer is `https`. |
 
 A provider that redirects its discovery document elsewhere is refused:
@@ -1696,7 +1932,8 @@ choose any active person or group. Membership is read at sending time,
 once per active person even if groups overlap. Remove unavailable
 recipients when editing. If a tab is gone, choose another tab or the
 whole dashboard when no tabs remain. Review each unavailable filter
-before removing it. The report can include more rows without it.
+before removing it. The report can include more rows without it. Saving
+asks once when a filter that had a value is left without one.
 
 An address entered by an administrator reserves it for account sign-in
 and recovery. Reports and test messages also require use of that address
@@ -1706,8 +1943,9 @@ establishes account use. It does not prove who controls the mailbox.
 A provider's unverified address alone is insufficient. A replacement address waits
 for fresh evidence. Saving a changed address ends an outstanding
 invitation. Choose **New invitation link** on that person's page to
-issue one for the new address. A password reset or recovery link alone
-does not confirm a replacement address.
+issue one for the new address. Someone who has a password signs in again.
+The page keeps the one that applies in view after saving. A password
+reset or recovery link alone does not confirm a replacement address.
 
 When upgrading, have people with existing accounts sign in again.
 Invitation records do not store the address at issuance. If an address
@@ -1719,8 +1957,10 @@ them. Edits between recipients can appear in later copies. The relay
 and mailbox receive the recipient's address, item name and filter values, the
 owner's name, card text, inline chart pictures, table excerpts, links
 and any requested CSV. The CSV can contain all the rows they may
-download. A file over a limit is omitted with a note. Charts with labels
-outside the packaged fonts travel as text tables. Wide tables show an
+download. A file over a limit is omitted with a note. A chart whose text
+is outside the packaged fonts travels as a table that says so, with the
+chart's title, description and columns. A card and its chart both keep
+their names, and a name they share is said once. Wide tables show an
 excerpt. Pivots repeat the row label beside each set of measures and
 keep the totals. Open the item in Novi to see omitted rows or values.
 No remote image or tracking request is needed to open the message. A forwarded copy
@@ -1728,6 +1968,7 @@ includes the data and the link to stop receiving. Losing access later
 cannot recall a copy. Opening the item in Novi requires sign-in.
 
 Use **Account → Subscriptions** for results, changes and **Send now**.
+A row names the dashboard's tab as its report does.
 Administrators can manage everyone's schedules under **Admin →
 Subscriptions**. **Stop** ends the subscription for everyone.
 **Stop receiving** affects just that person's copy, including through a
@@ -1746,21 +1987,54 @@ never in a gap. For daily, weekly and monthly schedules a skipped clock
 time moves to the first real minute after the gap. A repeated time runs
 once. A day beyond the end of the month falls on its last day.
 
+Every time promised is sent once or recorded in Activity as not sent.
+After an outage, one report or one record stands for all the times missed
+together. When the item or its owner pauses delivery, Activity names the
+first time passed over. Times that pass while a subscription is paused are
+promised to nobody. A pause or a stop records a time that was already due
+as skipped.
+
+An edit that keeps the schedule keeps the time promised, even one that
+came due a moment before: it goes at the next 30-second check, as last
+saved. A new schedule first sends what was already due under the old one.
+The editor says when a report is due and goes with the saved changes. If
+that or the next time changes before you save, nothing is saved: the editor
+shows what is so now, and you save again. A second edit before that report
+starts gives it up, and Activity says so.
+
 Saving a different report time zone settles any time already due in the
 old zone. The next time is the first in the new zone after the save.
 A time crossed before the next 30-second check still counts, including
 when another zone change or a sending in progress crosses it.
 
+The save moves every schedule before it answers. With 50,000
+subscriptions on PostgreSQL it took from four to fifteen seconds,
+measured on a busy machine, whether or not a thousand of them were due.
+Until it ends:
+
+| What | Meanwhile |
+| --- | --- |
+| Creating a subscription | Waits for the save. |
+| Changing one, **Send now**, handing over its next copy and recording the end of its sending | Waits once the save has reached it. The save goes through them 500 at a time. |
+| Times that come due | The save queues them, or the first check after it does. |
+| Lists, questions and dashboards | Go on. |
+
+The embedded database does one thing at a time, so there the whole server
+waits. If any part of the save fails, nothing is changed. The settings
+page keeps what was entered and shows the error, and reports keep the old
+zone and their times. Save again.
+
 | Limit | What to do |
 | --- | --- |
 | 25 subscriptions per owner | Stop an unused schedule first. |
+| 10 reports an hour sent by hand per person | Wait as long as **Send now** says. Schedules go on. |
 | 100 distinct recipients per subscription | Choose fewer people or smaller groups. |
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
-| 120 outgoing attempts per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
+| 120 places per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
 | 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
 | 5 seconds per drawing | A slow drawing ends its worker. The other parts can still go with a notice. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
-| 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces the rest. Check the relay’s own message limit. |
+| 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces it and says when the rest is left out too. Check the relay’s own message limit. |
 | 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |
 
 If no server runs at a due time, Novi catches up once when the most
@@ -1771,6 +2045,11 @@ server polled while the sending ran. Waiting for a worker uses the
 six-hour grace period. Two sendings can run on each server beside other
 background work. A sending rotates the starting recipient and waits
 for room in the next minute, within its 15 minutes.
+
+The minute counts places, not messages. A copy takes its place before
+its report is read, so a long reading holds one, and a relay sees at most
+as many messages as places were taken. A copy that is not handed to the
+relay gives its place back.
 
 Allow for up to two drawing workers per server, each with a 192 MiB
 JavaScript old-generation limit, beside the server heap. Native drawing
@@ -1786,28 +2065,47 @@ or stagger reports.
 
 An inactive owner or an item in the trash or gone pauses delivery until
 the cause ends. Five consecutive sendings that reach nobody because of
-a broken definition, a failed query or chart, a delivery fault or a
-timeout pause the subscription. Follow the advice beside the result and
-choose **Resume**. An unanswered handoff can count even if it arrived.
+a broken definition, a failed query or chart, an audience over the
+limit, a delivery fault or a timeout pause the subscription. Follow the
+advice beside the result and choose **Resume**. An unanswered handoff can
+count even if it arrived.
 
-A stop, an unconfirmed destination or lack of access never counts as a
-failure. Owners see the same totals for all three. Totals count active
+Account shows an owner the totals and what they can mend. Admin and
+Activity give administrators the whole result. A report that reached
+everyone is **Sent**, with its counts in Activity:
+
+| Result in Admin | What happened | What to do | Counts toward the pause |
+| --- | --- | --- | --- |
+| Could not open the item | The person may not see it, or none of its questions. | Nothing, or give them access. | No |
+| Stopped receiving | They used their link or Account. | Nothing. Only they can undo it. | No |
+| No confirmed destination | Their address has not been used to sign in. | [Confirm it](#choose-what-leaves-novi). | No |
+| The item or access to it changed while being prepared | Three readings each met a change before they were handed over. What was read is discarded. | Send again once the edits are done. | No |
+| Novi’s database was busy | The handoff met other changes to the same rows in each of three tries. Nothing went to the relay. | Send again. If it repeats, look at the load on Novi’s own database. | No |
+| More than 100 recipients | Its groups grew. Whoever got a copy before that is counted first. Nobody else is read for, and no total is given. | The owner chooses a smaller group before the next one. | Only when nobody got a copy |
+| No longer matches the item, a question could not run, a chart could not be drawn | Every fault met is named, whichever card had it. | Follow the advice beside the result. | Yes |
+| Not reached | The relay refused the message. | Check the relay and the address. | Yes |
+| Not confirmed | The relay never answered, or the server was lost with the message on its way. It may have arrived. | Ask the reader before sending again. | Yes |
+| Sending stopped before it finished | Three tries were cut short, by a lost server or by Novi’s own database. | Send again only if the result says to. Otherwise some have their copy, and would get another. | Only when nobody got a copy |
+
+Owners see the same totals for a stop, an unconfirmed destination and lack
+of access, and nothing that tells them apart. Totals count active
 people once, so they can reveal a group's size or how much two groups
-overlap. Only Admin separates items people could not open, people who
-stopped, unconfirmed destinations, refusals, unconfirmed handoffs
-and deliveries that ran out of time. Activity records counts for the
+overlap. Activity records counts for the
 original item and requester even if the subscription changed or ended.
 
 **Sent** means the relay accepted the message. If its final reply never
-arrives, Novi retries once with the same Message-ID. An unconfirmed
+arrives, Novi retries once with the same Message-ID, which allows one
+possible duplicate to reduce the chance of missing a report. An unconfirmed
 message may have arrived. Sending again manually may produce duplicates.
 Novi reuses one connection for the sending while the relay keeps it open.
 
-A server that takes over a job skips completed deliveries. If the first
-server stopped after the relay accepted a message but before it recorded
-that fact, the successor uses the same Message-ID for the retry. If the
-retry is interrupted too, the result stays unconfirmed. Novi allows one
-possible duplicate to reduce the chance of missing a report.
+Once the relay answers, Novi records it before it goes on to the next
+reader, and keeps trying while its own database cannot take the write.
+
+A server that takes over a job goes on with the readers who have no copy,
+and with a copy the first server recorded as not taken or not answered. A
+copy that was on its way when the first server was lost may have arrived.
+It is not sent again, and the result says it was not confirmed.
 
 ## Public links
 
@@ -1827,10 +2125,12 @@ and messages.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
    even when taking over a link without changes. Check each filter’s kind,
-   comparison, defaults and affected cards. Check whether a value is
+   comparison, defaults and where it applies on each card. A SQL field
+   filter needs the same comparison as the dashboard filter. Check whether a value is
    required or several are allowed, and read the fixed choices or the
-   fields that supply them. Matching field names include the source and,
-   if needed, the card. For SQL, check the text and each variable’s field, type,
+   fields that supply them. Look for the calculation or join path beside a
+   field and the source or card when names match. A card that could be
+   taken for another is marked with its place on the dashboard. For SQL, check the text and each variable’s field, type,
    comparison and default. Check every value used for the review before
    confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
@@ -1946,7 +2246,7 @@ last used, and revokes any of them.
 Under **Advanced options**: one data source, one collection (and what it
 holds), and how long it lasts. Making it asks for the person's password;
 someone who signs in only through a provider must have signed in within
-the last 10 minutes, and is sent through the provider and back if not. The
+the last 10 minutes, and signs in through it again if not. The
 token is shown once, with the server's address; copy it then. **Revoke**
 ends it at the agent's next request.
 
@@ -1958,7 +2258,7 @@ sign in at all.
 | What happens to its person | Their tokens |
 | --- | --- |
 | Deactivated | Revoked, and stay so if they are reactivated. |
-| No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
+| No way left to sign in: no password, and no identity at a provider that works (turned off, deleted, **Disconnect**, or a proxy while [`NOVI_SIGN_IN_PROXIES` is empty](#behind-a-proxy-that-signs-people-in)) | Refused while that lasts. |
 | **Disconnect from** a provider, on their page | Revoked, and stay so when they sign in again. |
 | An administrator ends their sessions: **Sign out everywhere** on their page, or turning off or deleting the provider a session began through | Refused until they sign in again. |
 | They sign out everywhere themselves, change their password, or set one from a reset or invitation link | Revoked, unless they uncheck **Revoke your tokens for agents too**. The audit event says how many were revoked and how many were left live. |
@@ -2001,7 +2301,9 @@ terminates TLS in front of it.
   have no prefix.
 - Set `NOVI_TRUSTED_PROXIES` to the proxy's address, so sign-in limits
   count each person's own address and not the proxy's. Keep it narrow:
-  anything at a trusted address can claim to be any address.
+  anything at a trusted address can claim to be any address. It signs no
+  one in: a proxy that does is listed
+  [by itself](#behind-a-proxy-that-signs-people-in).
 - Publish Novi's own port only where the proxy can reach it, so nothing
   goes around the proxy.
 - Limit open connections per client address at the proxy. Novi sets no
@@ -2063,6 +2365,9 @@ includes neither the job's contents nor a statement or its values.
 
 ## New versions
 
+After upgrading, sync each data source to restore links through grouped
+text fields that need evidence of the column’s collation.
+
 **Check links after upgrading.** The stored links and questions stay as
 saved. Novi checks each link when it is read. In **Administration → Data
 model**, open each source, clear the search and schema filter, and go
@@ -2088,7 +2393,15 @@ until they are replaced.
 | commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
 1. Back up ([Backups](#backups)).
-2. Start the new image in place of the old one. It brings its database up
+2. Drain running requests and stop every server of the older version before starting a migration
+   or a server of the new version. This includes upgrades that change
+   only a saved document, such as the output names reserved by a question.
+   The column reservation migration rewrites what each question remembers
+   of its columns, including an empty array and the names alone kept for
+   SQL awaiting its first run, so a run still holding the older form
+   cannot replace it. Allow room for the updated rows and database log.
+   Results kept under different value checking rules are cache misses.
+3. Start the new image in place of the old one. It brings its database up
    to date at startup; when several servers start together, one does it
    and the others wait.
 
@@ -2143,10 +2456,10 @@ other link and password sign-in: it signs the person in once, to fix the
 provider or stop requiring single sign-on.
 
 When no active administrator can sign in (none has a password they may
-use, nor an identity at a provider that is on), the command also makes
-its person an administrator, says so, and records it in the audit log.
-Run it for the person who should fix things, whoever they are; their
-password is set when they open the link.
+use, nor an identity at a provider that is on and that this server can
+use), the command also makes its person an administrator, says so, and
+records it in the audit log. Run it for the person who should fix things,
+whoever they are; their password is set when they open the link.
 
 ```sh
 # PostgreSQL mode: beside the running server

@@ -71,6 +71,42 @@ describe("a dialog the person walked away from", () => {
     await tab.page().findByRole("heading", { name: "Second" });
   });
 
+  it.each([
+    [
+      "a refusal",
+      () => refuse(409, "conflict", "That collection is in the trash."),
+      "That collection is in the trash.",
+    ],
+    [
+      "a server that broke, which may have made it",
+      () => refuse(500, "internal", "Something went wrong in Novi."),
+      "Something went wrong in Novi. It may have been saved all the same.",
+    ],
+  ])("says once why what it asked for was not made, after %s", async (_, answer, why) => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const made = api.wire.hold("POST", /^\/api\/v1\/collections$/);
+    api.wire.interrupt("POST", /^\/api\/v1\/collections$/, answer);
+
+    const dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
+    await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
+    await waitFor(() => expect(made.count()).toBe(1));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    made.end();
+
+    expect(await screen.findByText("Novi could not create “First”")).toBeTruthy();
+    expect(screen.getByText(why)).toBeTruthy();
+    await settle();
+    expect(document.querySelectorAll(".ui-toast")).toHaveLength(1);
+    // The form is not opened again, and the page has not moved.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(tab.path()).toBe(`/collection/${sales}`);
+  });
+
   it("does not act either when it was closed while what it changed was read again", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();

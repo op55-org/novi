@@ -1,14 +1,11 @@
 import {
-  type DateRange,
-  dateRangeSchema,
   type Parameter,
   type ParameterType,
   type ParameterValue,
   type ParameterValues,
   parameterValuesSchema,
-  TIME_UNITS,
 } from "@novi/core";
-import { hasValue, numberLiteral } from "@novi/query";
+import { hasValue, parameterValue, parameterValuesFor } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 
 /**
@@ -18,8 +15,8 @@ import { t } from "../../i18n/index.ts";
  *
  * | In the address | Means |
  * | --- | --- |
- * | absent | The filter's default (none: not filtered) |
- * | empty text | Cleared, though it has a default |
+ * | absent | The filter's default; with none, a card's SQL may have its own |
+ * | empty text | Cleared, whatever has a default |
  * | a value | That value: text, a number, a list of either, true or false, a day, or a range (below) |
  *
  * A number is kept as the text it was written as wherever a double would
@@ -34,7 +31,9 @@ import { t } from "../../i18n/index.ts";
 
 /**
  * Keys of the address the page itself keeps: the tab shown, the
- * auto-refresh interval, a question being placed, and a card expanded.
+ * auto-refresh interval, a saved question to add (`add`, from a link), the
+ * question built for the dashboard on its way back (`built`, which this
+ * tab keeps and no link can bring), and a card expanded.
  * Each starts with `~`, which a filter's slug never holds (`[a-z0-9_-]`,
  * `parameterSchema`), so what the page keeps never meets a filter's value,
  * whatever a filter is called.
@@ -43,6 +42,7 @@ export const PAGE_KEYS = {
   tab: "~tab",
   refresh: "~refresh",
   add: "~add",
+  built: "~built",
   expand: "~expand",
 } as const;
 
@@ -98,96 +98,16 @@ export function withPageValue(
   return next;
 }
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
+export { numberValue } from "@novi/core";
 
-/** A range of dates as the address writes it. */
-export function encodeRange(range: DateRange): string {
-  if (range.type === "relative") {
-    return `${range.direction}-${range.amount}-${range.unit}${range.includeCurrent ? "-incl" : ""}`;
-  }
-  return `${range.from ?? ""}~${range.to ?? ""}`;
-}
-
-/** A range of dates from the address; undefined when the text is not one. */
-export function decodeRange(text: string): DateRange | undefined {
-  const relative = /^(last|next|current)-(\d{1,5})-([a-z]+?)(-incl)?$/.exec(text);
-  if (relative) {
-    const parsed = dateRangeSchema.safeParse({
-      type: "relative",
-      direction: relative[1],
-      amount: Number(relative[2]),
-      unit: TIME_UNITS.find((unit) => unit === relative[3]),
-      includeCurrent: relative[4] !== undefined,
-    });
-    return parsed.success ? parsed.data : undefined;
-  }
-  const at = text.indexOf("~");
-  if (at === -1) return undefined;
-  const from = text.slice(0, at) || null;
-  const to = text.slice(at + 1) || null;
-  if (from === null && to === null) return undefined;
-  const parsed = dateRangeSchema.safeParse({ type: "absolute", from, to });
-  return parsed.success ? parsed.data : undefined;
-}
-
-/**
- * A number given as a number, or as text that is one: the number, or the
- * text as written (trimmed); undefined for anything else. Text is never
- * read through a double, so no digit is lost.
- */
-export function numberValue(item: unknown): string | number | undefined {
-  if (typeof item === "number") return Number.isFinite(item) ? item : undefined;
-  if (typeof item !== "string") return undefined;
-  const text = item.trim();
-  return numberLiteral(text) === undefined ? undefined : text;
-}
-
-/** A value as the address holds it; undefined when the filter is at its default. */
+/** A value as the address holds it. */
 export function encodeValue(parameter: Parameter, value: ParameterValue): unknown {
-  if (!hasValue(value)) return "";
-  if (parameter.type === "date-range") {
-    const range = dateRangeSchema.safeParse(value);
-    return range.success ? encodeRange(range.data) : "";
-  }
-  if (parameter.type === "number") {
-    // A number a double holds exactly is written as one; any other stays its text.
-    const plain = (item: unknown) => {
-      const literal = typeof item === "string" ? numberLiteral(item.trim()) : undefined;
-      return literal !== undefined && literal.as === undefined ? literal.value : item;
-    };
-    return Array.isArray(value) ? value.map(plain) : plain(value);
-  }
-  return value;
+  return parameterValuesFor(parameter).write(value);
 }
 
-/** A value of the address read for its filter; undefined when it is not one. */
+/** A value read for its filter, undefined when it does not fit. */
 export function decodeValue(parameter: Parameter, raw: unknown): ParameterValue | undefined {
-  if (raw === "" || raw === null) return null;
-  const list = Array.isArray(raw) ? raw : [raw];
-  switch (parameter.type) {
-    case "text": {
-      const texts = list.filter(
-        (item): item is string | number => typeof item === "string" || typeof item === "number",
-      );
-      if (texts.length !== list.length) return undefined;
-      const values = texts.map(String);
-      return Array.isArray(raw) ? values : values[0];
-    }
-    case "number": {
-      const numbers = list.map(numberValue);
-      if (numbers.some((item) => item === undefined)) return undefined;
-      const kept = numbers as (string | number)[];
-      return Array.isArray(raw) ? kept : kept[0];
-    }
-    case "boolean":
-      if (raw === true || raw === "true") return true;
-      if (raw === false || raw === "false") return false;
-      return undefined;
-    case "date":
-      return typeof raw === "string" && DAY.test(raw) ? raw : undefined;
-    case "date-range":
-      return typeof raw === "string" ? decodeRange(raw) : undefined;
-  }
+  return parameterValuesFor(parameter).read(raw);
 }
 
 /** The values the address sets, by parameter id: only filters it names. */
@@ -208,8 +128,8 @@ export function readValues(
 }
 
 /**
- * The address's search with a filter set: its value, or its default
- * (`undefined`, which leaves it out).
+ * The address's search with a filter set: its value, null for one cleared,
+ * or its default (`undefined`, which alone leaves it out).
  */
 export function writeValue(
   search: Readonly<Record<string, unknown>>,
@@ -222,9 +142,8 @@ export function writeValue(
     delete report[parameter.id];
     next["~values"] = report;
   }
-  if (value === undefined || (!hasValue(value) && !hasValue(parameter.default ?? null))) {
-    delete next[parameter.slug];
-  } else next[parameter.slug] = encodeValue(parameter, value);
+  if (value === undefined) delete next[parameter.slug];
+  else next[parameter.slug] = encodeValue(parameter, value);
   return next;
 }
 
@@ -240,15 +159,11 @@ export function resetValues(
 }
 
 /** The value a filter has now: the one set, or its default. */
-export function currentValue(parameter: Parameter, values: ParameterValues): ParameterValue {
-  return Object.hasOwn(values, parameter.id)
-    ? (values[parameter.id] ?? null)
-    : (parameter.default ?? null);
-}
+export { parameterValue as currentValue } from "@novi/query";
 
 /** Whether a required filter is waiting for a value. */
 export function needsValue(parameter: Parameter, values: ParameterValues): boolean {
-  return parameter.required === true && !hasValue(currentValue(parameter, values));
+  return parameter.required === true && !hasValue(parameterValue(parameter, values));
 }
 
 /** The kinds of filter "Add a filter" offers, in its order. */

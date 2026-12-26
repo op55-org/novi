@@ -19,15 +19,16 @@
 // It exits with 1 when a walkthrough fails, after running the rest, and
 // prints where the failed one's log is. The servers it starts are stopped
 // when it ends, however it ends.
+//
+// A walkthrough that needs Novi started its own way (other settings, or
+// started again on the data it has) runs servers of its own beside the one
+// it is given, by apps/web/scripts/servers.mjs.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  buildWebApp,
-  freePort,
-  ROOT,
-  run,
+  ADMIN,
   running,
   SERVER,
   START_TIMEOUT_MS,
@@ -35,18 +36,15 @@ import {
   startServer,
   stopAll,
   stopWhenEnding,
-  tail,
-  WEB,
-} from "./served-app.mjs";
-
-const ADMIN = { email: "ada@example.com", password: "walkthrough-admin", name: "Ada Admin" };
+} from "../apps/web/scripts/servers.mjs";
+import { buildWebApp, ROOT, run, tail, WEB } from "./served-app.mjs";
 
 /**
  * The walkthroughs in the order they run on one installation. `needs` names
  * those whose work one builds on; `prepare` is run first, signed in as the
  * administrator, and the variables it prints are given to the steps;
  * `serve` is a program started before that and kept running until the
- * walkthrough ends (the sign-in walkthrough's test provider), given the
+ * walkthrough ends (the sign-in walkthroughs' test provider and directory), given the
  * server's address, whose printed variables are given to the preparation
  * and the steps once it prints `ready`, or which prints `skip` and why when what it
  * serves is not on this machine (a database server's binary), so the
@@ -77,7 +75,7 @@ const WALKTHROUGHS = [
   {
     name: "dashboard-phone",
     script: "dashboard-phone.steps",
-    sizes: "phone",
+    sizes: "phone,small",
     viewportOnly: true,
     needs: ["dashboard"],
   },
@@ -234,6 +232,14 @@ const WALKTHROUGHS = [
     serve: { cwd: SERVER, script: "test/support/oidc-serve.ts" },
     prepare: { script: "sign-in-prepare.mjs" },
   },
+  {
+    name: "sign-in-directory",
+    script: "sign-in-directory.steps",
+    sizes: "laptop,phone",
+    viewportOnly: true,
+    serve: { cwd: SERVER, script: "test/support/ldap-serve.ts" },
+  },
+  { name: "sign-in-proxy", script: "sign-in-proxy.mjs" },
   ...["laptop", "phone"].map((size) => ({
     name: size === "laptop" ? "history" : "history-phone",
     script: "history.steps",
@@ -300,6 +306,14 @@ const WALKTHROUGHS = [
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
   },
+  // It adds sign-in providers too, which the sign-in walkthrough expects none of.
+  ...["desktop", "phone"].map((size) => ({
+    name: size === "desktop" ? "leaving" : "leaving-phone",
+    script: "leaving.steps",
+    sizes: size,
+    viewportOnly: true,
+    prepare: { script: "leaving-prepare.mjs", dataDir: true },
+  })),
 ];
 
 function parseArgs(argv) {
@@ -353,33 +367,6 @@ function chosen(only) {
     if (names.has(each.name)) for (const needed of each.needs ?? []) names.add(needed);
   }
   return WALKTHROUGHS.filter((each) => names.has(each.name));
-}
-
-/** The server the walkthroughs walk, on an empty data directory. */
-async function serve(dataDir, log) {
-  const server = await startServer({
-    dataDir,
-    log,
-    port: Number(process.env.NOVI_WALKTHROUGH_PORT) || (await freePort()),
-    env: {
-      // The street map walkthrough's tile stand-in takes the first free port from 3186 to 3189.
-      NOVI_BASE_MAP_LOOPBACK_HTTP: [3186, 3187, 3188, 3189]
-        .flatMap((tiles) => [`127.0.0.1:${tiles}`, `localhost:${tiles}`])
-        .join(","),
-      // The sign-in walkthrough's test provider listens on a loopback address over plain http.
-      NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
-      // So do the synced-source walkthroughs' stand-ins (Azure DevOps, DynamoDB), on ports from 3241 to 3249.
-      NOVI_SYNC_LOOPBACK_HTTP: Array.from(
-        { length: 9 },
-        (_, index) => `127.0.0.1:${3241 + index}`,
-      ).join(","),
-    },
-  });
-  if (server.token === null) {
-    await server.stop();
-    throw new Error(`The server logged no setup link. Its log is ${log}.`);
-  }
-  return server;
 }
 
 /**
@@ -449,7 +436,12 @@ async function installation(theme, walkthroughs, options) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const dataDir = join(out, "data");
-  const server = await serve(dataDir, join(out, "server.log"));
+  const serverLog = join(out, "server.log");
+  const server = await startServer(dataDir, serverLog);
+  if (server.token === null) {
+    await server.stop();
+    throw new Error(`The server logged no setup link. Its log is ${serverLog}.`);
+  }
   const session = {
     NOVI_WALKTHROUGH_THEME: theme,
     NOVI_SCREENSHOT_EMAIL: ADMIN.email,
@@ -458,7 +450,7 @@ async function installation(theme, walkthroughs, options) {
   const outcomes = [];
   try {
     // Where no walkthrough does it through the page.
-    if (!walkthroughs.some((each) => each.setsUp)) await setUp(server.base, server.token, ADMIN);
+    if (!walkthroughs.some((each) => each.setsUp)) await setUp(server.base, server.token);
     const failed = new Set();
     for (const each of walkthroughs) {
       const log = join(out, `${each.name}.log`);
@@ -588,7 +580,15 @@ async function installation(theme, walkthroughs, options) {
   return outcomes;
 }
 
+/** The commit the pictures are of, and how many files differ from it. */
+function commit() {
+  const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8" }).stdout ?? "";
+  const changed = git("status", "--porcelain").split("\n").filter(Boolean).length;
+  return `Commit ${git("rev-parse", "HEAD").trim() || "unknown"}, ${changed} files changed.`;
+}
+
 async function main() {
+  console.log(commit());
   const options = parseArgs(process.argv.slice(2));
   const walkthroughs = chosen(options.only);
   if (options.build) {

@@ -120,6 +120,17 @@
   margin-top: var(--space-7);
 }
 
+.signin-trial__form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.signin-trial__typed {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 420px;
+}
+
 .signin-trial__start {
   display: flex;
   flex-wrap: wrap;
@@ -170,4 +181,22 @@
   border-radius: var(--radius-chip);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* -- Touch ----------------------------------------------------------------- */
+
+@media (pointer: coarse) {
+  .signin-page,
+  .signin-form,
+  .signin-trial,
+  .ui-page-header:has(+ :is(.signin-page, .signin-form)) {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+
+  /* The line of its label stays level with the box, also over a description. */
+  .signin-page .ui-choice,
+  .signin-form .ui-choice {
+    padding-block: 12px;
+  }
 }

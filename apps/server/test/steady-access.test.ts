@@ -177,6 +177,7 @@ for (const { on, there, open } of DATABASES) {
         id,
         ownerId: (await world.admin.me()).user.id,
         zone: "UTC",
+        settledAt: clock.now(),
         nextAt: new Date(clock.now().getTime() + 86_400_000),
         spec: {
           version: 1,

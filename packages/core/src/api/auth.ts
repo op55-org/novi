@@ -11,7 +11,13 @@ import {
   okSchema,
   userAttributesSchema,
 } from "./common.ts";
-import { MAX_RETURN_PATH, redirectSchema } from "./sign-in.ts";
+import {
+  MAX_RETURN_PATH,
+  MAX_TYPED_NAME,
+  MAX_TYPED_PASSWORD,
+  providerShapeSchema,
+  redirectSchema,
+} from "./sign-in.ts";
 
 /**
  * Health, setup, sign-in, and the signed-in person.
@@ -51,6 +57,14 @@ export const healthRoutes = {
 export const groupSummarySchema = z.strictObject({ id: idSchema, name: z.string() });
 export type GroupSummary = z.infer<typeof groupSummarySchema>;
 
+/** A provider someone signs in through, as they see it. */
+const ownProviderSchema = z.strictObject({
+  id: idSchema,
+  name: z.string(),
+  /** What signing in through it again asks; null when this server has no such kind any more. */
+  shape: providerShapeSchema.nullable(),
+});
+
 /** Who is signed in, and what they may do in the app's chrome. */
 export const meSchema = z.strictObject({
   user: z.strictObject({
@@ -82,9 +96,9 @@ export const meSchema = z.strictObject({
     /** Whether they have a password they may sign in with now. */
     password: z.boolean(),
     /** The providers they sign in through. */
-    providers: z.array(z.strictObject({ id: idSchema, name: z.string() })),
+    providers: z.array(ownProviderSchema),
     /** The provider this session began through; null for a password or a one-time link. */
-    sessionProvider: z.strictObject({ id: idSchema, name: z.string() }).nullable(),
+    sessionProvider: ownProviderSchema.nullable(),
   }),
 });
 export type Me = z.infer<typeof meSchema>;
@@ -99,10 +113,20 @@ export const signInMethodSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
   /**
-   * `credentials`: a form posted to `signIn`. `redirect`: the browser goes to
-   * the provider and back.
+   * `credentials`: a form posted to `signIn` (Novi's own email and
+   * password) or, with a `prompt`, to `signInThrough`. `redirect`: the
+   * browser goes to the provider and back. `per-request`: this request says
+   * who it is from, and `continueThrough` signs them in.
    */
-  shape: z.enum(["credentials", "redirect"]),
+  shape: providerShapeSchema,
+  /** What a provider that takes a name and a password calls the name; absent for Novi's own. */
+  prompt: z.strictObject({ name: z.string() }).optional(),
+  /**
+   * On a `per-request` method: the page goes on with it at once
+   * (`continueThrough`), with nothing to press. Absent for someone who
+   * signed out in this browser, who is offered it instead.
+   */
+  arriving: z.literal(true).optional(),
 });
 export type SignInMethod = z.infer<typeof signInMethodSchema>;
 
@@ -111,6 +135,7 @@ export const authStatusSchema = z.strictObject({
   setupRequired: z.boolean(),
   signedIn: z.boolean(),
   siteName: z.string(),
+  /** The provider that says by itself who this request is from, if one does, comes first. */
   methods: z.array(signInMethodSchema),
   /**
    * Who is signed in, as `meRoutes.get` answers them, so a page opens on
@@ -137,7 +162,8 @@ export const authRoutes = {
     path: "/api/v1/auth/status",
     access: "public",
     response: authStatusSchema,
-    summary: "Whether setup is needed, whether a session is active, and the ways to sign in.",
+    summary:
+      "Whether setup is needed, whether a session is active, and the ways to sign in, the provider that says by itself who the request is from among them. Signs no one in and writes nothing.",
   }),
   setup: defineRoute({
     method: "POST",
@@ -179,6 +205,36 @@ export const authRoutes = {
     response: redirectSchema,
     summary:
       "Begins a sign-in through an enabled provider: answers with where to send the browser, and binds the attempt to this browser with a cookie. Limited per address.",
+  }),
+  signInThrough: defineRoute({
+    method: "POST",
+    path: "/api/v1/auth/providers/:id/sign-in",
+    access: "public",
+    params: idParamsSchema,
+    body: z.strictObject({
+      name: z.string().trim().min(1).max(MAX_TYPED_NAME),
+      password: z.string().min(1).max(MAX_TYPED_PASSWORD),
+    }),
+    response: meSchema,
+    summary:
+      "Signs in with a name and password an enabled provider checks, and sets a new session cookie. Limited per name, per person, and per address.",
+  }),
+  continueThrough: defineRoute({
+    method: "POST",
+    path: "/api/v1/auth/providers/:id/continue",
+    access: "public",
+    params: idParamsSchema,
+    body: z.strictObject({
+      /**
+       * Whether the person pressed something to go on. A page that goes on
+       * by itself says false, and someone who signed out in this browser
+       * then stays signed out.
+       */
+      asked: z.boolean(),
+    }),
+    response: meSchema,
+    summary:
+      "Signs in whoever an enabled provider that reads each request says this one is from, and sets a new session cookie. Refused with `conflict` for someone who signed out in this browser and did not ask to go on.",
   }),
   signOut: defineRoute({
     method: "POST",

@@ -1,18 +1,21 @@
-import { type Query, querySchema, type SourceQuestion, SQL_LANGUAGE } from "@novi/core";
+import { querySchema, type SourceQuestion, SQL_LANGUAGE } from "@novi/core";
 import { and, eq, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows, unseenSource } from "../access/checker.ts";
 import { canChangeQuery, queryAccess } from "../access/query-access.ts";
 import { onSteadyAccess } from "../access/steady.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
+import { storedColumnsSchema } from "../db/result-columns.ts";
 import { byBytes, dataSources, questions } from "../db/schema.ts";
 import { queryLanguage } from "../engines.ts";
+import { offersColumns } from "../pipeline/native-names.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 import {
   DEFAULT_PART,
   inReadersTrees,
   placeAllows,
+  type QuestionRow,
   readsAllow,
   trashedCollections,
 } from "./items.ts";
@@ -32,10 +35,9 @@ const COLUMNS = {
   dashboardId: questions.dashboardId,
   name: questions.name,
   description: questions.description,
-  // Read as it is stored and checked per row, so one this version cannot read is left out alone.
+  // Both read as stored and checked per row, so one this version cannot read is left out alone.
   query: sql<unknown>`${questions.query}`,
-  columnCount: sql<number>`case when jsonb_typeof(${questions.resultColumns}) = 'array'
-    then jsonb_array_length(${questions.resultColumns}) else 0 end`,
+  resultColumns: sql<unknown>`${questions.resultColumns}`,
   archivedAt: questions.archivedAt,
 };
 
@@ -46,7 +48,7 @@ type Row = {
   name: string;
   description: string | null;
   query: unknown;
-  columnCount: number;
+  resultColumns: unknown;
   archivedAt: Date | null;
 };
 
@@ -123,37 +125,37 @@ async function questionSourcesOnce(
       if (rows.length > 0) {
         await checker.collectionLevels(rows.flatMap((row) => row.collectionId ?? []));
       }
-      const queries = await Promise.all(
-        rows.map(async (row): Promise<Query | null> => {
+      const read = await Promise.all(
+        rows.map(async (row): Promise<Pick<QuestionRow, "query" | "resultColumns"> | null> => {
           const facts = await questionFacts(checker, row, null);
           if (!contentAllows(facts.level, "view") || isTrashed(facts.trash)) return null;
           const query = querySchema.safeParse(row.query);
-          if (!query.success) {
+          const stored = storedColumnsSchema.safeParse(row.resultColumns);
+          if (!query.success || !stored.success) {
             noteLeftOut(services.logger, "question", row.id);
             return null;
           }
           return query.data.type === "native" &&
             queryLanguage(engine, query.data.language)?.id !== SQL_LANGUAGE
             ? null
-            : query.data;
+            : { query: query.data, resultColumns: stored.data };
         }),
       );
       // Administrators' access reads no table (`queryAccess`).
       if (!checker.isAdmin) {
-        await scopeFor(services, checker).loadTablesOf(queries.filter((query) => query !== null));
+        await scopeFor(services, checker).loadTablesOf(read.flatMap((each) => each?.query ?? []));
       }
       return Promise.all(
         rows.map(async (row, index): Promise<SourceQuestion | null> => {
-          const query = queries[index] ?? null;
-          if (query === null) return null;
-          if (!canChangeQuery(await queryAccess(services, checker, query))) return null;
-          const native = query.type === "native";
+          const own = read[index] ?? null;
+          if (own === null) return null;
+          if (!canChangeQuery(await queryAccess(services, checker, own.query))) return null;
           return {
             id: row.id,
             name: row.name,
             description: row.description,
-            native,
-            columnsKnown: !native || row.columnCount > 0,
+            native: own.query.type === "native",
+            columnsKnown: offersColumns({ id: row.id, ...own }),
           };
         }),
       );

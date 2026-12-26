@@ -15,6 +15,7 @@ import { canonicalDigits } from "../src/exact.ts";
 import { makeResult } from "../src/fixtures.ts";
 import {
   ReadingRefused,
+  ReadingTooLarge,
   remoteCellClick,
   remoteGridModelOptions,
   type TableSource,
@@ -25,6 +26,9 @@ import {
 import { EMPTY, MARK } from "../src/table.ts";
 import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
 import { draw, interactiveContext } from "./helpers.ts";
+
+/** The first value of a column of numbers; a column of category labels has none. */
+const firstNumber = (column: unknown) => (column instanceof Float64Array ? column[0] : undefined);
 
 /**
  * A table that reads on: Herceg's remote grid asks for rows by offset, and
@@ -265,6 +269,14 @@ describe("a table's source", () => {
       source.rows(request({ snapshot: first.snapshot, offset: 5 }), signal()),
     );
     expect(released).toMatchObject({ code: "snapshot-expired" });
+    // A statement too large is told from another the server cannot answer.
+    const large = "This pivot is too large for the database.";
+    server.fail(new NoviError("invalid-query", large, { details: { reading: "too-large" } }));
+    const unfit = await refused(source.rows(request(), signal()));
+    expect(unfit).toBeInstanceOf(ReadingTooLarge);
+    expect(unfit).toMatchObject({ code: "unsupported-query", message: large });
+    server.fail(new NoviError("invalid-query", "No column total."));
+    expect(await refused(source.rows(request(), signal()))).not.toBeInstanceOf(ReadingTooLarge);
     // What asking again may mend is the source being unavailable, in the server's words.
     server.fail(new NoviError("rate-limited", "You already have 4 queries running."));
     const busy = await refused(source.rows(request(), signal()));
@@ -501,7 +513,7 @@ describe("a table's source", () => {
       signal(),
     );
     const sum = ROWS.reduce((all, row) => all + ((row.amount as number | null) ?? 0), 0);
-    expect(totals?.columns.amount?.[0]).toBe(sum);
+    expect(firstNumber(totals?.columns.amount)).toBe(sum);
     expect(states.length).toBe(server.asked.length);
   });
 
@@ -745,7 +757,7 @@ describe("exact numbers read on", () => {
       signal(),
     );
     expect(totals?.digits).toEqual({ key: [keySum(KEY_ROWS)] });
-    expect(totals?.columns.key?.[0]).toBe(Number(keySum(KEY_ROWS)));
+    expect(firstNumber(totals?.columns.key)).toBe(Number(keySum(KEY_ROWS)));
   });
 
   it("are written, totalled, exported, and clicked as their digits, not their doubles", async () => {

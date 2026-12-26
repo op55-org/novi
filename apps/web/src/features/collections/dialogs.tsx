@@ -13,7 +13,13 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
-import { type Conflict, SavingDialog, shortValues, useSubmit } from "../../app/saving.tsx";
+import {
+  type Conflict,
+  SavingDialog,
+  shortValues,
+  useSayEnded,
+  useSubmit,
+} from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -24,7 +30,6 @@ import {
   serverFieldErrors,
   TextArea,
   TextField,
-  useToast,
 } from "../../ui/index.ts";
 import { CollectionPicker } from "./CollectionPicker.tsx";
 import { collectionParam } from "./items.tsx";
@@ -103,7 +108,7 @@ export function NewCollectionDialog({
 }: NewCollectionDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
+  const say = useSayEnded();
   const create = useSubmit();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -147,20 +152,17 @@ export function NewCollectionDialog({
         close();
         onCreated?.(collection);
       },
-      doneAfterLeaving: (collection) => {
+      left: (end) => {
         void invalidateContent(queryClient);
-        toast({
-          tone: "success",
-          title: t("Created “{name}”", { name: collection.name }),
-          action: {
-            label: t("Open"),
-            onAction: () =>
-              void navigate({
-                to: "/collection/$id",
-                params: { id: collectionParam(collection.id) },
-              }),
+        say(
+          {
+            saved: ({ name }) => t("Created “{name}”", { name }),
+            open: ({ id }) =>
+              void navigate({ to: "/collection/$id", params: { id: collectionParam(id) } }),
+            failed: t("Novi could not create “{name}”", { name: body.name }),
           },
-        });
+          end,
+        );
       },
     });
   };
@@ -239,7 +241,7 @@ export function RenameCollectionDialog({
 }: RenameDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
+  const say = useSayEnded();
   const save = useSubmit();
   const [base, setBase] = useState<RenameBase>(() => renameBase(collection));
   const [name, setName] = useState(collection.name);
@@ -313,20 +315,17 @@ export function RenameCollectionDialog({
           close();
           onRenamed?.(saved);
         },
-        doneAfterLeaving: (saved) => {
+        left: (end) => {
           void invalidateContent(queryClient);
-          toast({
-            tone: "success",
-            title: t("Saved “{name}”", { name: saved.name }),
-            action: {
-              label: t("Open"),
-              onAction: () =>
-                void navigate({
-                  to: "/collection/$id",
-                  params: { id: collectionParam(saved.id) },
-                }),
+          say(
+            {
+              saved: ({ name }) => t("Saved “{name}”", { name }),
+              open: ({ id }) =>
+                void navigate({ to: "/collection/$id", params: { id: collectionParam(id) } }),
+              failed: t("Novi could not save “{name}”", { name: base.name }),
             },
-          });
+            end,
+          );
         },
       },
     );
@@ -439,7 +438,7 @@ export function MoveDialog({
 }: MoveDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
+  const say = useSayEnded();
   const move = useSubmit();
   const [target, setTarget] = useState<string | null>(null);
 
@@ -502,17 +501,17 @@ export function MoveDialog({
               close();
               onMoved?.(to);
             },
-            doneAfterLeaving: (to) => {
+            left: (end) => {
               void invalidateContent(queryClient);
-              toast({
-                tone: "success",
-                title: t("Moved “{name}”", { name }),
-                action: {
-                  label: t("Open"),
-                  onAction: () =>
+              say(
+                {
+                  saved: () => t("Moved “{name}”", { name }),
+                  open: (to) =>
                     void navigate({ to: "/collection/$id", params: { id: collectionParam(to) } }),
+                  failed: t("Novi could not move “{name}”", { name }),
                 },
-              });
+                end,
+              );
             },
           });
         }}

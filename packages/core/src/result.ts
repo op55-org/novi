@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { temporalStorageSchema } from "./metadata.ts";
 import { viewWindowEventSchema } from "./reading.ts";
 import {
   type BaseType,
@@ -88,6 +89,25 @@ export const queryColumnSchema = z.object({
   display: fieldDisplaySchema.optional(),
   /** A formula chosen by the author, distinct from a raw output of unknown type. */
   calculated: z.literal(true).optional(),
+  /** Which reading of a transferred time preserves its original key. */
+  keyReading: z.string().optional(),
+  /** Evidence about the stored representation from the source of a loaded input. */
+  keyForm: z
+    .object({
+      storage: temporalStorageSchema.optional(),
+      spelling: z.string().optional(),
+      /** No value was loaded, so none of its spelling is known. */
+      empty: z.literal(true).optional(),
+      lost: z.literal(true).optional(),
+    })
+    .optional(),
+  /** The combining engine groups this loaded column by exact equality. */
+  exactGrouping: z.literal(true).optional(),
+  /**
+   * Set on a SQL question's column of `unknown` type whose values were of more
+   * than one kind. Without it, none was there to read a kind from.
+   */
+  mixed: z.literal(true).optional(),
   /** The type as the database names it, where known. */
   databaseType: z.string().optional(),
 });
@@ -117,7 +137,27 @@ export type ResultColumn = z.infer<typeof resultColumnSchema>;
  */
 export interface ColumnDecoding {
   baseType: BaseType;
+  /** A check of an input key. Its name and position are part of the statement cache key. */
+  transferCheck?: string;
   time?: "instant" | "report-local" | "source-local" | "date" | undefined;
+}
+
+/** A named test on the values handed over by the source, before any conversion. */
+export interface TransferCheck {
+  /** A source can return a lossless reading tied to one spelling. The
+   * spelling must agree throughout a column and across both inputs. */
+  accepts(
+    value: unknown,
+    sourceZone: string,
+  ): boolean | { value: string | number; spelling: string };
+  /**
+   * What the check's own statement adds to each text to carry its evidence:
+   * the most UTF-8 bytes it adds to one, and how to take them off again
+   * before the text is loaded. It is Novi's and not the person's, so it is
+   * never charged to a limit a person set; the driver is given room for it
+   * apart.
+   */
+  marker?: { bytes: number; remove(text: string): string };
 }
 
 export const columnDataSchema = z.union([

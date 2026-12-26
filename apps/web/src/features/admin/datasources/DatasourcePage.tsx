@@ -1,9 +1,10 @@
 import { type CopyState, type DatasourceDetail, datasourceRoutes } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, RefreshCw, Square } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
+import { useSaveMutation } from "../../../app/saving.tsx";
 import { dataAsOf, formatAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -286,7 +287,8 @@ function StartOverDialog({
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const startOver = useMutation({
+  const startOver = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.startCopyOver, { params: { id: detail.id } }),
     onSuccess: async () => {
       onOpenChange(false);
@@ -330,7 +332,8 @@ function StartOverDialog({
 function StopSyncButton({ detail }: { detail: DatasourceDetail }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const stop = useMutation({
+  const stop = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.stopSync, { params: { id: detail.id } }),
     onSuccess: async () => {
       await invalidateDatasources(queryClient);
@@ -359,7 +362,8 @@ function StopSyncButton({ detail }: { detail: DatasourceDetail }) {
 function SyncNowButton({ detail }: { detail: DatasourceDetail }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const sync = useMutation({
+  const sync = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.sync, { params: { id: detail.id } }),
     onSuccess: async () => {
       await invalidateDatasources(queryClient);
@@ -393,7 +397,8 @@ function RemoveDialog({
   const navigate = useNavigate();
   const toast = useToast();
   const [typed, setTyped] = useState("");
-  const remove = useMutation({
+  const remove = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.delete, { params: { id: detail.id } }),
     onSuccess: async () => {
       onOpenChange(false);
