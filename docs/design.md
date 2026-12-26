@@ -401,8 +401,10 @@ chooses light or dark. On a phone the filters open in a sheet, with cards
 in reading order. The grid is as wide as the page and never wider, here
 and wherever else it is put, whatever its cards hold. There is no
 navigation, sign-in prompt, branding, card menu, download, picture command
-or drill. A card that cannot answer says so in one line and offers Retry. A chart failure keeps technical details off the public page. A changed page reloads once and offers
-Reload if it cannot catch up. A closed link replaces everything with
+or drill. A card that cannot answer says so in one line and offers Retry.
+A chart that cannot be drawn says so and what to try, whatever made it
+fail, and nothing of what was thrown. A changed page reloads once and
+offers Reload if it cannot catch up. A closed link replaces everything with
 “This link does not work. Ask whoever sent it for a new one.”
 
 In Share, distinguish access in Novi from an address anyone can use.
@@ -490,6 +492,16 @@ chosen once. Paste several lines or use Shift and Enter between names.
 When a list fails, Retry returns focus to the search. A changed form says
 to reopen it, and a request limit says how long to wait. Names can still
 be typed in each case.
+
+A number field takes a plain number: digits, a point, a sign, an
+exponent, and no more digits than can be kept. Any other entry changes
+nothing, `600K`, `$600,000`, and `1 000` included: the page keeps the value
+from before the edit, not the part of the entry that is a number. The
+entry stays in the field to be mended, also once the field is left, and a
+few words under it say what to type: "Type the number with digits only,
+like 1000." A form around it is not sent until it is mended or dropped.
+Escape drops the edit and leaves open what the field is in; the next
+closes it.
 
 A refusal withdraws the table’s fields and any list offering it, including
 recent choices, until the server answers again. A result kept on screen

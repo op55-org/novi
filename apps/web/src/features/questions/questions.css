@@ -804,3 +804,15 @@ fieldset.question-filter__presets {
   color: var(--ink-2);
   text-align: center;
 }
+
+@media (pointer: coarse) {
+  .question-result__bar,
+  .question-result__panel-header {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+
+  .question-result__bar .ui-segmented__option {
+    min-height: 44px;
+  }
+}
