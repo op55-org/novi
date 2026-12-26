@@ -63,7 +63,7 @@
   |click=role=dialog >> role=button[name="Make group"]|expect=text=already exists|shot=new-taken
 
 # Permissions on data: each group's sentence, changing one, an exception, a row policy, saving.
-/admin/permissions|expect=role=list[name="Groups on Sample data"]|shot=data
+/admin/permissions?source=${NOVI_WALKTHROUGH_SOURCE}|expect=role=list[name="Groups on Sample data"]|shot=data
   |click=role=combobox[name="What Finance may do on Sample data"]|expect=role=option|shot=level
 # A full-page picture resizes a phone's window, which closes a select: open it again from the keyboard.
   |press=Escape|focus=role=combobox[name="What Finance may do on Sample data"]|press=Enter

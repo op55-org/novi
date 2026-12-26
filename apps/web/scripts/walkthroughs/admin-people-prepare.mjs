@@ -212,6 +212,7 @@ async function main() {
 
   console.log(`export NOVI_WALKTHROUGH_MEMBER_EMAIL=${PEOPLE[0].email}`);
   console.log(`export NOVI_WALKTHROUGH_MEMBER_PASSWORD=${PASSWORD}`);
+  console.log(`export NOVI_WALKTHROUGH_SOURCE=${source.id}`);
 }
 
 main().catch((error) => {

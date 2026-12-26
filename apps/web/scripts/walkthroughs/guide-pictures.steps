@@ -48,6 +48,6 @@
   crop=filter::css=.dash__header::css=.dash-drawer
 
 # Who may do what with a data source, one table different for one group.
-/admin/permissions
+/admin/permissions?source=${NOVI_WALKTHROUGH_SOURCE}
   expect=role=list[name="Groups on Sample data"]
   crop=permissions::role=heading[name="Permissions"]::role=button[name="Who can upload files"]::role=list[name="Groups on Sample data"]
