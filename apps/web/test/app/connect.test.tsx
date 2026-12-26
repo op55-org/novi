@@ -589,7 +589,9 @@ describe("an app that is connected already", () => {
       };
     });
     await screen.findByRole("heading", { name: "Let a connected app do more?" });
-    expect(fact("It has now")).toBe("Saves drafts · Only Shop · Only in My items");
+    expect(fact("It has now")).toBe(
+      "Saves drafts · Only Shop · Only in My items, and collections inside",
+    );
     await user.click(screen.getByRole("button", { name: "Advanced options" }));
     expect(screen.getByRole("combobox", { name: "Data sources" }).textContent).toBe("Shop");
     expect(screen.getByLabelText("Collection").textContent).toContain("My items");
