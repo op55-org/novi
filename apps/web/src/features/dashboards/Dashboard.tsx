@@ -1631,9 +1631,10 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
     const question = saved?.kind === "question" && saved.question.available ? saved.question : null;
     if (!question) return;
     // In the order the card's table on screen reads on in, where a person sorted it.
-    const sort = downloadSortOf(cardViews.current.get(cardId), answerOf(runner.snapshot(cardId)));
+    const answer = answerOf(runner.snapshot(cardId));
+    const sort = downloadSortOf(cardViews.current.get(cardId), answer);
     downloads.start(
-      cardId,
+      answer ?? null,
       routeUrl(runRoutes.downloadCard.path, { id: dashboard.id, cardId }),
       {
         format,

@@ -178,7 +178,7 @@ export function ExpandedCard({
               onPicture={setPicture}
             />
           )}
-          <DownloadNotices downloads={started} place={card.id} />
+          <DownloadNotices downloads={started} answer={answer.result} />
         </div>
       </div>
     </Dialog>

@@ -228,7 +228,70 @@ describe("a file a limit cut", () => {
     }
   });
 
-  it("is told of by its own name when it ends after another started from the same place", async () => {
+  it("is not told of under another answer, whose file has the same name", async () => {
+    const api = short();
+    const outcomes = api.wire.hold("GET", OUTCOMES);
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText("42");
+    const user = userEvent.setup();
+    await start(user, "CSV");
+    await waitFor(() => expect(outcomes.count()).toBe(1));
+
+    // The question is changed and answered again, and that answer's file has every row.
+    api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[43]]);
+    const editor = await openLimit(user);
+    await user.click(within(editor).getByRole("button", { name: "10 rows" }));
+    await screen.findByText("43");
+    api.files.limit = 1_000_000;
+    await start(user, "CSV");
+    await waitFor(() => expect(outcomes.count()).toBe(2));
+    outcomes.release(1);
+    outcomes.release(0);
+    const toast = (await screen.findByText(MORE)).closest(".ui-toast");
+    expect(toast?.textContent).toMatch(/Its download started at \d{1,2}:\d{2}.*\. Narrow it/);
+    expect(said()).toEqual([]);
+  });
+
+  it("is told of until its question runs again", async () => {
+    const api = short();
+    let count = 42;
+    api.answer = () => ({
+      ...resultOf([column("count", "Count", "aggregation", "integer")], [[count]]),
+      computedAt: "2026-12-05T10:00:00.000Z",
+      fromCache: true,
+    });
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText("42");
+    const user = userEvent.setup();
+    await start(user, "CSV");
+    await waitFor(() => expect(said()).toEqual([NARROW]));
+    count = 43;
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("43");
+    expect(said()).toEqual([]);
+  });
+
+  it("is told of with when it was started, where its answer was downloaded again since", async () => {
+    const api = short();
+    const outcomes = api.wire.hold("GET", OUTCOMES);
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText("42");
+    const user = userEvent.setup();
+    await start(user, "CSV");
+    await waitFor(() => expect(outcomes.count()).toBe(1));
+    api.files.limit = 1_000_000;
+    await start(user, "CSV");
+    await waitFor(() => expect(outcomes.count()).toBe(2));
+    // The second, which has every row, is answered first, and nothing is said of it.
+    outcomes.release(1);
+    outcomes.release(0);
+    await waitFor(() => expect(said()).toHaveLength(1));
+    expect(said()[0]).toMatch(
+      /^“Order count\.csv” has 2 rows; the answer has more\. Its download started at \d{1,2}:\d{2}/,
+    );
+  });
+
+  it("is told of by its own name when it ends after another started from the same answer", async () => {
     const api = short();
     const outcomes = api.wire.hold("GET", OUTCOMES);
     openQuestion(api, `/question/${ID}`);
@@ -242,7 +305,8 @@ describe("a file a limit cut", () => {
     // The second, which has every row, is answered first, and nothing is said of it.
     outcomes.release(1);
     outcomes.release(0);
-    await waitFor(() => expect(said()).toEqual([NARROW]));
+    await waitFor(() => expect(said()).toHaveLength(1));
+    expect(said()[0]).toContain(MORE);
   });
 
   it("is told of in a toast, by its name, where the page it was started from is left", async () => {

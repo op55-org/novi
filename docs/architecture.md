@@ -3925,8 +3925,12 @@ is what was on screen.
   its line says that, why by the outcome's code, after how many rows, and
   what to do. While the server cannot answer (it is restarting), the page
   asks again for some 15 seconds. If how a file ended cannot be learned,
-  that is said too; of one that broke, that the connection closed. If the
-  place has gone from the page meanwhile, a toast says it.
+  that is said too; of one that broke, that the connection closed. What is
+  said belongs to the answer the download was started from, not to a place
+  on the page: it leaves with that answer (another run's is another
+  answer), and where the answer has gone before the word comes, a toast
+  says it and when the download was started, for a later file may have the
+  same name.
 - A report attaches a whole CSV or none: at any limit the attachment is
   refused, and the message says it could not be attached.
 - A refusal before the file starts answers as any route does. After that a

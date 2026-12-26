@@ -67,6 +67,30 @@ describe("a card's file a limit cut", () => {
     expect(lines(card)).toEqual([]);
   });
 
+  it("is not told of on the card once the card has run again", async () => {
+    const api = shop();
+    api.filesGate.close();
+    openDashboard(api);
+    const user = userEvent.setup();
+    const card = await screen.findByRole("region", { name: "Orders by status" });
+    const choose = async (name: string) => {
+      await user.click(within(card).getByRole("button", { name: "Options for Orders by status" }));
+      await user.click(await screen.findByRole("menuitem", { name }));
+    };
+    await choose("CSV");
+    await waitFor(() => expect(api.callsTo("POST", /\/download$/)).toHaveLength(1));
+    const runs = api.runs.length;
+    await choose("Refresh");
+    await waitFor(() => expect(api.runs.length).toBeGreaterThan(runs));
+    await waitFor(() => expect(card.querySelector(".run-status")).toBeNull());
+    api.filesGate.release();
+    const toast = await screen.findByText(
+      "“Orders by status.csv” has 2 rows; the answer has more.",
+    );
+    expect(toast.closest(".ui-toast")).not.toBeNull();
+    expect(lines(card)).toEqual([]);
+  });
+
   it("is told of in the card opened large, and on the card when that is closed", async () => {
     const api = shop();
     openDashboard(api);
