@@ -27,7 +27,8 @@ import { hashToken } from "../src/platform/tokens.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
-import { buildSampleWorld } from "./support/sample-world.ts";
+import { sampleWorld } from "./support/sample-copies.ts";
+import { PATIENT_DRAWING } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
 import { confirmed } from "./support/subscribing.ts";
 
@@ -68,7 +69,7 @@ it.each([
 );
 
 it("reads dashboard cards per recipient, deduplicates, records denials, stops by bearer and undoes only as the recipient", async () => {
-  const world = await buildSampleWorld();
+  const world = await sampleWorld();
   const relay = await smtpServer();
   try {
     const { server, clients, ids } = world;
@@ -187,10 +188,10 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops by
     relay.close();
     await world.stop();
   }
-}, 60000);
+});
 
 it("protects headers and markup, escapes formula cells, and never attaches a partial download", async () => {
-  const world = await buildSampleWorld();
+  const world = await sampleWorld();
   try {
     const {
       server: { services },
@@ -221,7 +222,7 @@ it("protects headers and markup, escapes formula cells, and never attaches a par
         schedule: { frequency: "daily", hour: 7, minute: 5 },
       };
       const { signal } = new AbortController();
-      const pictures = new Pictures(signal);
+      const pictures = new Pictures(signal, { limits: PATIENT_DRAWING });
       try {
         const { report } = await reportMessage(
           services,
@@ -260,10 +261,10 @@ it("protects headers and markup, escapes formula cells, and never attaches a par
   } finally {
     await world.stop();
   }
-}, 60000);
+});
 
 it("expands groups at delivery, catches up once and distinguishes temporary pauses from repeated failures", async () => {
-  const world = await buildSampleWorld();
+  const world = await sampleWorld();
   const options: { fail?: "sender" } = {};
   const relay = await smtpServer(options);
   try {
@@ -351,10 +352,10 @@ it("expands groups at delivery, catches up once and distinguishes temporary paus
     relay.close();
     await world.stop();
   }
-}, 60000);
+});
 
 it("keeps ownership on an administrator's send, caps a person's schedules, and audits counts alone", async () => {
-  const world = await buildSampleWorld();
+  const world = await sampleWorld();
   const relay = await smtpServer();
   try {
     const {
@@ -419,4 +420,4 @@ it("keeps ownership on an administrator's send, caps a person's schedules, and a
     relay.close();
     await world.stop();
   }
-}, 60000);
+});

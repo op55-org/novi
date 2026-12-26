@@ -38,7 +38,14 @@ import { reportingStop, type StopStep } from "../../src/platform/stopping.ts";
 import { type CountingState, countingState, createCountingDriver } from "./counting-driver.ts";
 import { migratedPglite } from "./embedded.ts";
 import { permissiveContext } from "./fake-driver.ts";
-import { changePerson, makeGroup, ORIGIN, TEST_KEY, TestClient } from "./server.ts";
+import {
+  changePerson,
+  makeGroup,
+  ORIGIN,
+  PATIENT_DRAWING,
+  TEST_KEY,
+  TestClient,
+} from "./server.ts";
 import { AdvisoryLocks, ServerStage, type Stage } from "./stage.ts";
 import { tableIdOf } from "./tables.ts";
 
@@ -526,6 +533,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       secrets: createSecretBox([TEST_KEY]),
       passwords,
       validateResponses: true,
+      drawing: PATIENT_DRAWING,
       cluster: {
         signals: reach.signals,
         heartbeat: database.heartbeat,

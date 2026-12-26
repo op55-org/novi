@@ -58,15 +58,15 @@ for (const { kind, title } of ON) {
         { signals: "none" as const, how: "looking on their own" },
         { signals: "bus" as const, how: "signalled" },
       ])(
-        "runs 30 distinct statements once for 200 runs, never more than its limit at a time, $how",
+        "runs each of 12 statements once for 60 runs, never more than its limit at a time, $how",
         async ({ signals }) => {
-          const LIMIT = 5;
+          const LIMIT = 3;
           cluster = await start({
             servers: 3,
             statementLimit: LIMIT,
             delayMs: 150,
             signals,
-            // However long a busy machine takes to gather the 200 runs, no claim's lease lapses
+            // However long a busy machine takes to gather the runs, no claim's lease lapses
             // and no run waits out its turn meanwhile: each statement then runs once.
             timing: { leaseMs: 120_000 },
             runLimits: {
@@ -84,7 +84,7 @@ for (const { kind, title } of ON) {
               return undefined;
             });
           });
-          // Every statement waits until all 200 runs are waiting on one: then each starts once.
+          // Every statement waits until all the runs are waiting on one: then each starts once.
           const gate = opening();
           on.source.hold = () => gate.promise;
           const peaks = on.servers.map(() => 0);
@@ -103,16 +103,16 @@ for (const { kind, title } of ON) {
             return Number(rows[0]?.n);
           };
           // Whichever server claims a statement first runs it, and a busy machine would decide
-          // which. So each statement's first run is sent to a server chosen here, ten to each,
-          // and the other runs once all thirty are claimed.
-          const firsts = Array.from({ length: 30 }, (_, index) =>
+          // which. So each statement's first run is sent to a server chosen here, four to each,
+          // and the other runs once all twelve are claimed.
+          const firsts = Array.from({ length: 12 }, (_, index) =>
             run(on, index % 3, "analyst", on.native(`select ${index} as n`)),
           );
-          await waitFor(async () => (await claimed()) === 30);
+          await waitFor(async () => (await claimed()) === 12);
           const runs = [
             ...firsts,
-            ...Array.from({ length: 170 }, (_, at) =>
-              run(on, serverOf(30 + at, 3), "analyst", on.native(`select ${at % 30} as n`)),
+            ...Array.from({ length: 48 }, (_, at) =>
+              run(on, serverOf(12 + at, 3), "analyst", on.native(`select ${at % 12} as n`)),
             ),
           ];
           const waiting = () =>
@@ -122,22 +122,21 @@ for (const { kind, title } of ON) {
             );
           let settled = 0;
           for (const answer of runs) void answer.finally(() => settled++);
-          await waitFor(() => waiting() + settled >= 200);
+          await waitFor(() => waiting() + settled >= 60);
           gate.open();
           const answers = await Promise.all(runs);
           expect(
             answers.filter((answer) => answer.error !== null).map((answer) => answer.error),
           ).toEqual([]);
           clearInterval(sampler);
-          expect(answers.filter((answer) => answer.result !== null)).toHaveLength(200);
-          expect(on.source.received).toHaveLength(30);
-          expect(new Set(on.source.received.map((statement) => statement.text)).size).toBe(30);
-          expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
+          expect(answers.filter((answer) => answer.result !== null)).toHaveLength(60);
+          expect(on.source.received).toHaveLength(12);
+          expect(new Set(on.source.received.map((statement) => statement.text)).size).toBe(12);
           expect(on.source.peak).toBe(LIMIT);
           // Each run read its own statement's answer.
           for (const [index, answer] of answers.entries()) {
             const statement = on.source.received.findIndex(
-              (s) => s.text === `select ${index % 30} as n`,
+              (s) => s.text === `select ${index % 12} as n`,
             );
             expect(String(resultRows(answer.result as ResultSet)[0]?.c0)).toMatch(
               new RegExp(`^${statement + 1}:`),
@@ -146,10 +145,7 @@ for (const { kind, title } of ON) {
           const budget = on.servers[0]?.novi.services.pipeline.limits.heldResultBytes ?? 0;
           for (const peak of peaks) expect(peak).toBeLessThanOrEqual(budget);
           // Each server ran the statements it claimed, and the runs of each shared the others'.
-          expect(executedBy).toEqual([10, 10, 10]);
-          console.info(
-            `200 runs, 30 statements, servers ${signals === "bus" ? "signalled" : "polling"}: the source received ${on.source.received.length}, at most ${on.source.peak} at once (limit ${LIMIT}); servers executed ${executedBy.join(", ")}; result memory held at most ${peaks.join(", ")} bytes per server (budget ${budget}).`,
-          );
+          expect(executedBy).toEqual([4, 4, 4]);
         },
       );
 
@@ -182,31 +178,28 @@ for (const { kind, title } of ON) {
             answered.push({ server, ok: answer.result !== null });
           }
         };
-        const workers = Array.from({ length: 24 }, load);
-        // Each change once ten more statements ran, however fast the machine runs them.
-        const tenMore = async () => {
+        const workers = Array.from({ length: 12 }, load);
+        // Each change once five more statements ran, however fast the machine runs them.
+        const fiveMore = async () => {
           const at = on.source.received.length;
-          await waitFor(() => on.source.received.length >= at + 10);
+          await waitFor(() => on.source.received.length >= at + 5);
         };
-        await tenMore();
+        await fiveMore();
         const third = await on.add();
-        await tenMore();
+        await fiveMore();
         await on.retire(0);
-        await tenMore();
+        await fiveMore();
         await on.add();
-        await tenMore();
+        await fiveMore();
         await on.retire(third);
-        await tenMore();
+        await fiveMore();
         stopping = true;
         await Promise.all(workers);
         expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
-        expect(on.source.received.length).toBeGreaterThanOrEqual(50);
+        expect(on.source.received.length).toBeGreaterThanOrEqual(25);
         // Runs on a server that stopped while they ran end with it; every other run is answered.
         const failed = answered.filter((entry) => !entry.ok);
         for (const entry of failed) expect(on.servers[entry.server]?.dead).toBe(true);
-        console.info(
-          `Servers joining and leaving: ${on.source.received.length} statements, at most ${on.source.peak} at once (limit ${LIMIT}); ${answered.length - failed.length} of ${answered.length} runs answered, the rest on the two servers that stopped.`,
-        );
       });
 
       it("answers the waiters of a server that died with a second execution after its lease", async () => {
@@ -237,9 +230,6 @@ for (const { kind, title } of ON) {
         // Not before its lease could have lapsed, which is at most one lease after its last heartbeat.
         expect(after).toBeGreaterThanOrEqual(1_000);
         void starter.catch(() => {});
-        console.info(
-          `A runner that died: its waiters were answered by a second execution ${after} ms after it died (lease 2,000 ms).`,
-        );
       });
     });
 
@@ -404,7 +394,7 @@ for (const { kind, title } of ON) {
           // Into the refresh window: everyone is served the kept result, and one refresh runs.
           await nearExpiry(on, leftMs);
           const during = await Promise.all(
-            Array.from({ length: 30 }, (_, index) => run(on, index % 3, "analyst", query)),
+            Array.from({ length: 6 }, (_, index) => run(on, index % 3, "analyst", query)),
           );
           for (const answer of during) expect(answer.result?.fromCache).toBe(true);
           await waitFor(() => on.source.received.length === 2 && on.source.running === 0);

@@ -1,12 +1,16 @@
 import { subscriptionRoutes as routes, type SubscriptionSpec } from "@novi/core";
 import { it } from "vitest";
-import { buildSampleWorld } from "./sample-world.ts";
+import "./drawing.ts";
+import { sampleWorld } from "./sample-copies.ts";
 import { smtpServer } from "./smtp.ts";
 import { confirmed } from "./subscribing.ts";
 
-/** The sample world with a relay on this machine as its tested channel, and one item to send. */
+/**
+ * A sample world of a test's own (`sample-copies.ts`) with a relay on this
+ * machine as its tested channel, and one item to send.
+ */
 export async function reportWorld() {
-  const world = await buildSampleWorld();
+  const world = await sampleWorld();
   const {
     server,
     clients: { admin, analyst, viewer },
@@ -78,5 +82,5 @@ export function reportTest(name: string, run: (w: ReportWorld) => Promise<void>)
     } finally {
       await w.close();
     }
-  }, 60000);
+  });
 }

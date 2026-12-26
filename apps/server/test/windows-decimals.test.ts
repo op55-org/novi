@@ -98,7 +98,7 @@ async function readOn(query: NativeQuery, view: TableView, limit: number) {
 /** Rows in an order of their own, to compare as the rows held. */
 const held = (rows: readonly unknown[]) => rows.map((row) => JSON.stringify(row)).sort();
 
-describe("a table sorted by exact decimals", { timeout: 120_000 }, () => {
+describe("a table sorted by exact decimals", () => {
   it("reads every row once where a double holds each decimal, however close", async () => {
     const rows: [number, string][] = [
       [1, "0.1"],

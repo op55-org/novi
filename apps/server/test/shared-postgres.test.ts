@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { datasourceRoutes, healthRoutes, runRoutes } from "@novi/core";
 import { eq, SQL, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoviApp } from "../src/app.ts";
 import { type Database, rowsOf } from "../src/db/database.ts";
 import { DATABASE_LIMITS } from "../src/db/limits.ts";
@@ -32,6 +32,7 @@ let cluster: Cluster | null = null;
 /** What gives back each pool a test holds, whether it came to hold it or not. */
 const heldPools: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   try {
     for (const release of heldPools.splice(0)) await release();
   } finally {
@@ -359,13 +360,9 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
         () => on.source.received.some((each) => each.text.includes("'after the freeze'")),
         "the place of the run that waits",
       );
-      const waited = Date.now() - frozenAt;
       expect(rounds() - freed.rounds).toBeLessThanOrEqual(2);
       expect(beats.length - freed.beats).toBeLessThanOrEqual(within(3_000));
       expect((await waiting).error).toBeNull();
-      console.info(
-        `A server frozen holding a source's lock: the others stayed current, and a run waiting for a place there got it ${waited} ms after the freeze (the database ends an idle transaction after ${DATABASE_LIMITS.idleInTransactionMs} ms).`,
-      );
       await waitFor(async () => (await live(on)) === 2);
       // Server 0 kept its claim through the freeze: the statement ran once, for both.
       gate.open();
@@ -453,6 +450,8 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
 
   it("gives up what a server holds while its pool cannot serve, and takes it again after", async () => {
     const timing = { heartbeatMs: 200, leaseMs: 2_000, pollMs: 100, fastPollMs: 50 };
+    // Shorter than the shipped 10 s, which a run asked of the held pool waits out below.
+    vi.spyOn(DATABASE_LIMITS as { connectMs: number }, "connectMs", "get").mockReturnValue(3_000);
     cluster = await startCluster({
       database: "postgres",
       servers: 2,
@@ -470,7 +469,6 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     const membership = on.servers[0]?.novi.services.membership;
     const beats = heartbeatsOf(on, 0);
     try {
-      const heldFrom = Date.now();
       const pool = await holdPool(on, 0);
       const heldAt = beats.length;
       const beatsIn = (ms: number) => Math.ceil(ms / timing.heartbeatMs);
@@ -488,10 +486,6 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       // Within about a lease it gives up its places: server 1's run gets the place.
       const c = run(on, 1, "analyst", on.native("select 'c' as n"));
       await waitFor(() => on.source.received.some((s) => s.text.includes("'c'")));
-      const tookMs = Date.now() - heldFrom;
-      console.info(
-        `A server whose pool was held: another server's run had its place ${tookMs} ms later (a lease is ${timing.leaseMs} ms).`,
-      );
       expect(membership?.current).toBe(false);
       const beforeGivingUp = beats.indexOf("delete", heldAt) - heldAt;
       expect(beforeGivingUp).toBeGreaterThanOrEqual(0);

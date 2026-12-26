@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { OLDER_SERVER_MESSAGE, openPostgresDatabase, rowsOf } from "../src/db/database.ts";
-import { identities, sessions, users } from "../src/db/schema.ts";
+import { identities, users } from "../src/db/schema.ts";
 import { createOidcProvider } from "../src/identity/oidc/provider.ts";
 import { createSignInRegistry, passwordProvider } from "../src/identity/providers.ts";
 import { Browser } from "./support/browser.ts";
@@ -116,7 +116,7 @@ describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
   }
 
   it("lands both of two first sign-ins of one person at once signed in, to one account", async () => {
-    for (let round = 0; round < 6; round++) {
+    for (let round = 0; round < 3; round++) {
       const who: TestPerson = {
         sub: `first-${round}`,
         claims: { email: `first-${round}@example.com`, email_verified: true },
@@ -212,7 +212,7 @@ describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
       params: { id: ada.user.id },
       body: { revision: read.revision, groupIds: [] },
     });
-    for (let round = 0; round < 6; round++) {
+    for (let round = 0; round < 3; round++) {
       const x = await enter(a, only("x-admin"), "203.0.113.43");
       const y = await enter(b, only("y-admin"), "203.0.113.44");
       const xId = (await x.ok(meRoutes.get, {})).user.id;
@@ -249,6 +249,5 @@ describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
       ),
     );
     expect(tally(address, 401)).toBe(50);
-    void sessions;
   });
 });

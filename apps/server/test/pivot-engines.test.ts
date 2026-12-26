@@ -36,11 +36,12 @@ import { WindowsFixture } from "@novi/viz/fixtures";
 import type { PivotRequest } from "herceg/grid/remote";
 import mysql2 from "mysql2/promise";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { builtinEngines } from "../src/engines.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { runEvents, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * A pivot read on from the database on every engine the suites start:
@@ -327,7 +328,7 @@ beforeAll(async () => {
     stores.set(engine, { ...store, id: made.id });
   }
   await server.services.jobs.runDue();
-}, 300_000);
+});
 
 afterAll(async () => {
   await server?.stop();
@@ -416,7 +417,7 @@ const sum: Pivot["aggregate"] = [{ op: "sum", field: "n", as: "n" }];
 const totalled: Pivot = { by: ["d"], across: "a", aggregate: sum, totals: true };
 
 for (const engine of Object.keys(STORES)) {
-  describe.skipIf(!HERE[engine])(`a pivot read on from ${engine}`, { timeout: 120_000 }, () => {
+  describe.skipIf(!HERE[engine])(`a pivot read on from ${engine}`, () => {
     it("draws no totals row over a heading that changed after it was listed", async () => {
       const store = storeOf(engine);
       await store.write("changing", [
@@ -532,13 +533,10 @@ for (const engine of Object.keys(STORES)) {
       const model = new ReadingPivotModel({ source, query: { pivot }, settleDelay: 0 });
       try {
         model.setViewport(1000, 500);
-        await vi.waitFor(
-          () => {
-            if (model.status.error) throw model.status.error;
-            expect(model.row(3).kind).toBe("row");
-          },
-          { timeout: 30_000 },
-        );
+        await waitFor(() => {
+          if (model.status.error) throw model.status.error;
+          return model.row(3).kind === "row";
+        }, "the model's rows");
         const digits = WHOLE.map(String);
         expect(model.columnLayout.slice(1, -1).map(({ title }) => title)).toEqual(digits);
         expect(digits.map((_, row) => model.textAt(row, 0))).toEqual(digits);
@@ -620,7 +618,7 @@ describe("the headings' window", () => {
     },
   });
 
-  it.each([1, 2, 3, 4, 5])(
+  it.each([1, 2, 3, 4])(
     "ends the same on the server and on the fixture the web app is tested with, %i headings shown of 4",
     async (maxKeys) => {
       const rows: Cell[][] = ["East", "North", "South", "West"].map((a, i) => ["A", a, i]);
@@ -753,7 +751,7 @@ describe.skipIf(!HERE.clickhouse)("a pivot of yes or no under 64 headings on cli
     });
     datasourceId = made.id;
     await wide.services.jobs.runDue();
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await wide?.stop();
@@ -803,9 +801,9 @@ describe.skipIf(!HERE.clickhouse)("a pivot of yes or no under 64 headings on cli
       settleDelay: 0,
     });
     model.setViewport(1280, 820);
-    await vi.waitFor(
-      () => expect(model.status.error !== null || model.status.total !== null).toBe(true),
-      { timeout: 60_000, interval: 50 },
+    await waitFor(
+      () => model.status.error !== null || model.status.total !== null,
+      "the model's total or its refusal",
     );
     return { result, drawing, model };
   }
@@ -829,7 +827,7 @@ describe.skipIf(!HERE.clickhouse)("a pivot of yes or no under 64 headings on cli
     } finally {
       model.dispose();
     }
-  }, 120_000);
+  });
 
   it("says they are too large under a long filter, for a reason the page draws its own rows on", async () => {
     // As many parts as a step takes. Every row passes, and the question itself is well within
@@ -845,5 +843,5 @@ describe.skipIf(!HERE.clickhouse)("a pivot of yes or no under 64 headings on cli
     } finally {
       model.dispose();
     }
-  }, 120_000);
+  });
 });

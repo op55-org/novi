@@ -958,7 +958,6 @@ describe("with low limits", () => {
     world = await sampleWorld({
       runLimits: {
         maxResultBytes: 20_000,
-        timeoutMs: 1_500,
         perUser: 1,
         queueWaitMs: 300,
         heartbeatMs: 50,
@@ -967,6 +966,18 @@ describe("with low limits", () => {
     await changeSource(world.clients.admin, world.ids.source, { statementLimit: 2 });
   });
   afterAll(() => world?.stop());
+
+  /** What `work` comes to where a run has a second. */
+  async function inASecond<T>(work: () => Promise<T>): Promise<T> {
+    const { limits } = world.server.services.pipeline;
+    const { timeoutMs } = limits;
+    limits.timeoutMs = 1_000;
+    try {
+      return await work();
+    } finally {
+      limits.timeoutMs = timeoutMs;
+    }
+  }
 
   it("cuts a result at the byte limit and says so", async () => {
     const result = await runResult(world.clients.viewer, runRoutes.question, {
@@ -979,9 +990,11 @@ describe("with low limits", () => {
   });
 
   it("stops a run at the time limit, with heartbeats while it worked", async () => {
-    const events = await runEvents(world.clients.admin, runRoutes.adHoc, {
-      body: { query: world.native(LONG_STEP) },
-    });
+    const events = await inASecond(() =>
+      runEvents(world.clients.admin, runRoutes.adHoc, {
+        body: { query: world.native(LONG_STEP) },
+      }),
+    );
     const rounds = counting(100);
     expect(events.at(-1)).toMatchObject({ type: "error", error: { code: "query-timeout" } });
     expect(events.filter((event) => event.type === "heartbeat").length).toBeGreaterThan(3);
@@ -993,14 +1006,16 @@ describe("with low limits", () => {
   it("holds the whole run to its time limit, not only the database's part", async () => {
     let slow = true;
     world.server.services.pipeline.hooks.add("afterPrepare", async () => {
-      if (slow) await new Promise((resolve) => setTimeout(resolve, 1_700));
+      if (slow) await new Promise((resolve) => setTimeout(resolve, 1_200));
       return undefined;
     });
     try {
-      const error = await runError(world.clients.viewer, runRoutes.question, {
-        params: { id: world.ids.questions.byStatus },
-        body: {},
-      });
+      const error = await inASecond(() =>
+        runError(world.clients.viewer, runRoutes.question, {
+          params: { id: world.ids.questions.byStatus },
+          body: {},
+        }),
+      );
       expect(error.code).toBe("query-timeout");
     } finally {
       slow = false;

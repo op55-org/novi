@@ -80,7 +80,7 @@ beforeAll(async () => {
   undo.push(await profiledOver(world, "customers", "signup_date", "2025-11-01", 30));
   undo.push(await profiled(world, "orders", "total", { min: 0, max: 1000, complete: true }));
   await turnOnAgents(world.clients.admin, { results: "rows" });
-}, 120_000);
+});
 afterAll(async () => {
   for (const back of undo) await back();
   await world?.stop();

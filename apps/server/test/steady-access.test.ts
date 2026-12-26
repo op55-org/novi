@@ -101,7 +101,7 @@ for (const { on, there, open } of DATABASES) {
       world = await buildWorld({ database: opened.database });
       data = await dataGrants();
       content = await contentGrants();
-    }, 120_000);
+    });
     afterEach(async () => {
       staged?.stop();
       staged = null;

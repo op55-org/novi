@@ -70,7 +70,7 @@ beforeAll(async () => {
     await world.server.services.jobs.runDue();
     remote = id;
   }
-}, 120_000);
+});
 afterAll(async () => {
   await world?.stop();
   sqlite?.close();

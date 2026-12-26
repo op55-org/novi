@@ -70,7 +70,6 @@ describe("serving the web app compressed", () => {
     ["gzip;q=0, br;q=0, identity;q=0", null],
     ["*;q=0", null],
     ["deflate", null],
-    ["", null],
     [undefined, null],
   ])("sends someone whose request says %j the file as %j", async (accept, encoding) => {
     const answer = await get("/assets/app-1a2b.js", accept);

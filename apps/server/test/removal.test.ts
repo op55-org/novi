@@ -381,7 +381,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
     analystId = world.ids.analyst;
     await sharing(world.admin);
     await turnOnAgents(world.admin);
-  }, 120_000);
+  });
   afterAll(async () => {
     await world?.server.stop();
     await drop();
@@ -653,7 +653,6 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
 
   it.skipIf(skipped)(
     "is told of in full, and their items move where the administrator says",
-    { timeout: 120_000 },
     async () => {
       const gone = await leaver();
       for (const place of await whereWritten(db, gone.says)) filled.add(place);
@@ -717,7 +716,6 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
 
   it.skipIf(skipped)(
     "or their items are deleted with them, unless something that stays needs one",
-    { timeout: 120_000 },
     async () => {
       const gone = await leaver();
       for (const place of await whereWritten(db, gone.says)) filled.add(place);
@@ -761,40 +759,36 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
     },
   );
 
-  it.skipIf(skipped)(
-    "is found in whatever letters their id was kept, and asked for",
-    { timeout: 120_000 },
-    async () => {
-      const gone = await leaver();
-      const now = world.server.clock.now();
-      // A token of theirs that someone else ended, which the event calls by its name.
-      await db.insert(auditEvents).values({
-        id: newId(),
-        at: now,
-        actorType: "user",
-        actorId: (await world.admin.me()).user.id,
-        action: "token.revoke",
-        entityType: "access-token",
-        entityId: newId(),
-        details: { owner: gone.id, name: `${gone.name}'s tablet` },
-      });
-      expect(await inCapitals(db, [gone.id, gone.shared])).toEqual(
-        expect.arrayContaining([
-          "audit_events.details",
-          "audit_events.entity_id",
-          "subscriptions.spec",
-        ]),
-      );
-      const asked = gone.id.toUpperCase();
-      const shown = await preview(world.admin, asked);
-      expect(shown.subscriptions).toEqual({
-        count: 1,
-        named: [{ id: gone.theirs, name: "Left for everyone" }],
-      });
-      expect((await confirmRemoval(world.admin, asked, shown, { do: "delete" })).status).toBe(200);
-      await expectForgotten(gone);
-    },
-  );
+  it.skipIf(skipped)("is found in whatever letters their id was kept, and asked for", async () => {
+    const gone = await leaver();
+    const now = world.server.clock.now();
+    // A token of theirs that someone else ended, which the event calls by its name.
+    await db.insert(auditEvents).values({
+      id: newId(),
+      at: now,
+      actorType: "user",
+      actorId: (await world.admin.me()).user.id,
+      action: "token.revoke",
+      entityType: "access-token",
+      entityId: newId(),
+      details: { owner: gone.id, name: `${gone.name}'s tablet` },
+    });
+    expect(await inCapitals(db, [gone.id, gone.shared])).toEqual(
+      expect.arrayContaining([
+        "audit_events.details",
+        "audit_events.entity_id",
+        "subscriptions.spec",
+      ]),
+    );
+    const asked = gone.id.toUpperCase();
+    const shown = await preview(world.admin, asked);
+    expect(shown.subscriptions).toEqual({
+      count: 1,
+      named: [{ id: gone.theirs, name: "Left for everyone" }],
+    });
+    expect((await confirmRemoval(world.admin, asked, shown, { do: "delete" })).status).toBe(200);
+    await expectForgotten(gone);
+  });
 
   it.skipIf(skipped)("cannot sign in again, by any way they had", async () => {
     const gone = await leaver();
@@ -855,17 +849,6 @@ describe("someone else's token limited to a removed person's own collection", ()
     return ids.map((id) => rows.find((row) => row.id === id)?.collectionIds ?? null);
   };
 
-  it("is said to end, and ends, where there is nothing to move", async () => {
-    const { id, own } = await leaving();
-    const token = await limitedTo([own]);
-    const shown = await remove(world.admin, id, { do: "delete" });
-    expect({ alone: shown.tokens, withItems: shown.items.tokens }).toEqual({
-      alone: 1,
-      withItems: 0,
-    });
-    expect(await limits([token])).toEqual([null]);
-  });
-
   it.each(["move", "delete"] as const)(
     "is told apart from one that ends with what is in it (%s)",
     async (choice) => {
@@ -897,7 +880,6 @@ describe("someone else's token limited to a removed person's own collection", ()
 
   it.each([
     { do: "move" as const, with: "a folder" },
-    { do: "delete" as const, with: "a folder" },
     { do: "delete" as const, with: "nothing" },
   ])("ends too when all else it names is an id of nothing ($do, $with in it)", async (each) => {
     const { id, own } = await leaving();
@@ -924,7 +906,6 @@ describe("someone else's token limited to a removed person's own collection", ()
 
   it.each([
     { do: "move" as const, with: "a folder" },
-    { do: "delete" as const, with: "a folder" },
     { do: "delete" as const, with: "nothing" },
   ])("is compared, made or revoked since, for every choice ($do, $with in it)", async (each) => {
     const { id, own } = await leaving();

@@ -45,7 +45,7 @@ beforeAll(async () => {
     CREATE VIEW listed AS SELECT name AS label, price FROM things;
     CREATE VIEW parted AS SELECT price FROM things UNION ALL SELECT name FROM things`);
   await sync();
-}, 120_000);
+});
 afterAll(async () => {
   shop?.close();
   await world?.stop();

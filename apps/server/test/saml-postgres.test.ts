@@ -47,7 +47,7 @@ describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
       database: await open("a"),
     });
     other = await world.another(await open("b"));
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await world?.stop();
@@ -147,5 +147,5 @@ describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
         await saving.end();
       }
     }
-  }, 120_000);
+  });
 });

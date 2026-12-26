@@ -3806,7 +3806,7 @@ zone and their times. Save again.
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
 | 120 places per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
 | 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
-| 5 seconds per drawing | A slow drawing ends its worker. The other parts can still go with a notice. |
+| 15 seconds per drawing, and a minute before it for a server that starts drawing | A drawing that passes either ends its worker. The other parts can still go with a notice. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
 | 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces it and says when the rest is left out too. Check the relay’s own message limit. |
 | 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |

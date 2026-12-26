@@ -17,6 +17,7 @@ import { loadUserSubject } from "../src/identity/subject.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { type Answer, type PictureRequest, Pictures } from "../src/subscriptions/pictures.ts";
 import { buildCombinedWorld } from "./support/combined-world.ts";
+import "./support/drawing.ts";
 import { sampleWorld } from "./support/sample-copies.ts";
 import { runResult } from "./support/sample-world.ts";
 import type { TestClient, TestServer } from "./support/server.ts";
@@ -30,7 +31,7 @@ async function read(
   const { services, clock } = server;
   const user = await loadUserSubject(services.db, (await client.me()).user.id, null);
   if (!user) throw new Error();
-  const signal = AbortSignal.timeout(30000);
+  const signal = new AbortController().signal;
   const pictures = new Pictures(signal);
   try {
     const result = await reportMessage(
@@ -207,7 +208,7 @@ it("says which filter a scheduled card could not take, and reads the card withou
   } finally {
     await w.stop();
   }
-}, 60000);
+});
 
 it("keeps the same per-person totals and CSV across two data sources", async () => {
   const w = await buildCombinedWorld();
@@ -249,7 +250,7 @@ it("finishes a matching run for every reader before looking up a shared picture"
   const w = await sampleWorld();
   const { services, clock } = w.server;
   const id = w.ids.questions.byStatus;
-  const signal = AbortSignal.timeout(40000);
+  const signal = new AbortController().signal;
   const sending = newId();
   const answers: Answer[] = [];
   const observations: boolean[] = [];

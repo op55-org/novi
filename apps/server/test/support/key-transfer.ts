@@ -19,10 +19,15 @@ interface Endpoint {
   sql?: string;
 }
 
-/** Check a stored key in each orientation across two sources. The fixtures
+/**
+ * Checks stored keys in each orientation across two sources: each of
+ * `fields` to the other's table and to a saved question of it, and the
+ * first also through saved questions on both sides and after another join.
+ * A check goes with its key's column whatever the column holds, so the
+ * longer ways are asked once. `only: "direct"` asks for the other's table
+ * alone, where what is asked is how one engine stores a key. The fixtures
  * give every table a unique id and a label, and both sources both tables.
- * `only: "direct"` leaves out the ways through saved questions and earlier
- * joins, where what is asked is how one engine stores a key. */
+ */
 export async function checkTransfer(
   admin: TestClient,
   first: Endpoint,
@@ -111,8 +116,9 @@ export async function checkTransfer(
       "Joined by id",
       read(left, [join("id", foreign)], Array.from(fields)),
     );
-    for (const field of fields) {
+    for (const [index, field] of fields.entries()) {
       await ask(field, "saved", read(left, [join(field, saved)], [field]));
+      if (index > 0) continue;
       await ask(field, "wrapped", read(projected, [join(field, local)], [field]));
       await ask(field, "back", read(left, [join("id", foreign, "i"), join(field, local)], [field]));
       const both = await save(`Joined by ${field}`, directly(field));

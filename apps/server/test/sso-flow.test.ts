@@ -194,7 +194,7 @@ describe("two apps of one process", () => {
     } finally {
       await Promise.all(apps.map((app) => app.server.stop()));
     }
-  }, 60_000);
+  });
 });
 
 describe("refusing", () => {

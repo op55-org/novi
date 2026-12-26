@@ -69,7 +69,7 @@ beforeAll(async () => {
       INSERT INTO labels VALUES
         ('foreign', chr(65279) || 'GB'), ('same', chr(65279) || chr(65279) || 'GB');`,
   });
-}, 60_000);
+});
 afterAll(() => world?.stop());
 
 const answer = async (query: StructuredQuery, fresh = false) =>
