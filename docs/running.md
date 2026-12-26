@@ -3838,9 +3838,9 @@ that header. Then ask the log, a few seconds later (the line is written at
 the level `info`, which is the usual one):
 
 ```sh
-now=$(date +%s)
+since=$(date +%s | awk '{ print $1 - 900 }')
 aws logs filter-log-events --log-group-name <LogGroup> \
-  --start-time "$((now - 900))000" \
+  --start-time "${since}000" \
   --filter-pattern '{ $.requestId = "<the id>" }' --query "events[].logStreamName" --output text
 ```
 
