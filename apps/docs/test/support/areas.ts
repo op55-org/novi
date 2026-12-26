@@ -12,7 +12,7 @@ const READING = ["questions", "visualization", "viz"];
 
 export const AREAS: Readonly<Record<string, readonly string[]>> = {
   "guide/README.md": ["auth"],
-  "guide/account/agents.md": ["account"],
+  "guide/account/agents.md": ["account", "connect"],
   "guide/account/signing-in.md": ["account", "auth"],
   "guide/account/your-account.md": ["account"],
   "guide/admin/access-examples.md": [
@@ -70,7 +70,7 @@ export const AREAS: Readonly<Record<string, readonly string[]>> = {
   ],
   "running.md#email-and-subscriptions": ["subscriptions", "server", "admin/people"],
   "running.md#public-links": ["collections", "dashboards", "admin/public-links", "public"],
-  "running.md#agents": ["account", "admin/agents", "admin/people"],
+  "running.md#agents": ["account", "connect", "admin/agents", "admin/people"],
   "running.md#new-versions": ["admin/data-model"],
   "running.md#backups": [
     "account",

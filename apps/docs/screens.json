@@ -91,6 +91,12 @@
     "page": "account/your-account"
   },
   {
+    "name": "connect",
+    "route": "/connect",
+    "page": "account/agents",
+    "anchor": "connect-an-app"
+  },
+  {
     "name": "admin",
     "route": "/admin",
     "page": "admin/first-steps"
