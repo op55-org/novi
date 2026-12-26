@@ -545,6 +545,11 @@ export function QuestionEditor({
       });
     }
   });
+  // A refused window has the tables read again, and until they are no answer is drawn.
+  const undrawn = structured !== null && !metadata;
+  useEffect(() => {
+    if (undrawn) runner.dropRefused();
+  }, [undrawn, runner]);
   // An answer says what it says for the question it answers and no other: one on screen from
   // before a change lends this one neither its zone nor its columns.
   const answered = answersRequest(snapshot, request) ? snapshot.result : undefined;
