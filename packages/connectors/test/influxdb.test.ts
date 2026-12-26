@@ -373,10 +373,11 @@ if (server.url === null || server.token === null) {
     });
 
     it("says a query failed when the server stops sending a result before its end", async () => {
-      // The cast fails on a row far past the first batches, which have been sent by then.
+      // The cast fails on a row far past the first batches, which have been sent by then. A row
+      // sooner fails, on a busy machine, before the answer has begun to arrive.
       const handle = await connection.run(
         sql(
-          "SELECT CAST(CASE WHEN value = 90000 THEN 'x' ELSE CAST(value AS VARCHAR) END AS BIGINT) AS n FROM generate_series(1, 100000)",
+          "SELECT CAST(CASE WHEN value = 900000 THEN 'x' ELSE CAST(value AS VARCHAR) END AS BIGINT) AS n FROM generate_series(1, 1000000)",
         ),
         options(),
       );
@@ -390,7 +391,7 @@ if (server.url === null || server.token === null) {
         code: "query-failed",
         message: expect.stringMatching(/stopped sending this result before its end/),
       });
-      expect(read).toBeLessThan(100_000);
+      expect(read).toBeLessThan(1_000_000);
     });
 
     it("holds a stop it cannot confirm to the run's own time limit, and says why", async () => {
