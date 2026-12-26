@@ -137,8 +137,13 @@ describe("SQL Server's statements", () => {
       ["events", "day", ["CAST(@p1 AS date)", "CAST(@p2 AS date)"], ["2026-01-01", "2026-01-31"]],
       ["events", "at_seconds", ["@p1", "@p2"], [1767243600, 1769835600]],
     ] as const) {
+      // A count can be of a time past the years a datetime2 has, which shows blank.
+      const reads =
+        column === "at_seconds"
+          ? " AND (t0.[at_seconds] >= -62135596800 AND t0.[at_seconds] < 253402300800)"
+          : "";
       expect(whereOf(table, period(col(column)))).toEqual({
-        where: `WHERE ((t0.[${column}] >= ${bound[0]}) AND (t0.[${column}] < ${bound[1]}))`,
+        where: `WHERE ((t0.[${column}] >= ${bound[0]}) AND (t0.[${column}] < ${bound[1]})${reads})`,
         params,
       });
     }

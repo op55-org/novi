@@ -746,10 +746,8 @@ const movedMinutes = (time: Sql, minutes: Sql): Sql => {
 function fromMicroseconds(value: Sql, perUnit: 1_000 | 1_000_000): Sql {
   // A column of any number, read as a decimal: a double too large for one is checked first,
   // against whole numbers, which a double holds as they are.
-  const scale = perUnit / 1_000;
-  const first = raw(String(DATETIME2_RANGE[0] / scale));
-  const past = raw(String((DATETIME2_RANGE[1] + 1) / scale));
-  const held = sql`${value} >= ${first} AND ${value} < ${past}`;
+  const scale = perUnit === 1_000 ? 1 : 1000;
+  const held = countHeld(value, scale);
   const per = raw(String(perUnit));
   const nearest = once(
     sql`(CASE WHEN ${held} THEN CAST(ROUND(CAST(${value} AS decimal(24, 6)) * ${per}, 0) AS bigint) END)`,
@@ -774,6 +772,12 @@ function fromWhole(column: Sql, unit: "second" | "millisecond"): Sql {
   );
   return sql`DATEADD(${raw(unit)}, ${count} % ${day}, DATEADD(day, ${count} / ${day}, ${EPOCH}))`;
 }
+/** Whether a count of seconds or milliseconds since 1970 is a time either of the two gives: a range of the bare column. */
+function countHeld(value: Sql, scale: 1 | 1000): Sql {
+  const [first, last] = DATETIME2_RANGE;
+  return sql`(${value} >= ${raw(String(first / scale))} AND ${value} < ${raw(String((last + 1) / scale))})`;
+}
+
 /** The types of whole numbers. */
 const WHOLE_TYPE = /^(?:tiny|small|big)?int$/i;
 
@@ -1315,6 +1319,12 @@ export const sqlserver: Dialect = {
       text: true,
     },
   ],
+  // Text is told by its reading (`storedPresence`); each other time a column holds is one the
+  // result shows.
+  keyPresent(value, { temporalStorage }) {
+    if (temporalStorage === "epoch-seconds") return countHeld(value, 1000);
+    return temporalStorage === "epoch-ms" ? countHeld(value, 1) : undefined;
+  },
   keyText(left, right, a, b) {
     const read = (value: Sql, type: string) => textRead(value, type).sql;
     const exact = sameText(read(left, a), read(right, b));
