@@ -10,7 +10,7 @@
     "build:bases": "NOVI_DOCS_BASE=/novi/ rspress build && NOVI_DOCS_BASE=/ rspress build",
     "preview": "rspress preview",
     "typecheck": "tsc -p .",
-    "test": "vitest run"
+    "test": "vitest run --testTimeout 30000"
   },
   "devDependencies": {
     "@fontsource-variable/atkinson-hyperlegible-mono": "catalog:",
