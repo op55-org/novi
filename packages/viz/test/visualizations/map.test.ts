@@ -1,6 +1,7 @@
 import type { BaseMap } from "@novi/core";
 import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
+import { MOVABLE_VIEW } from "../../src/charts/common.ts";
 import * as fixtures from "../../src/fixtures.ts";
 import { drawingToSVG, drawPicture } from "../../src/index.ts";
 import { map } from "../../src/visualizations/map/definition.ts";
@@ -234,7 +235,7 @@ describe("the street map", () => {
       if (drawing.kind !== "chart") throw new Error("not a chart");
       const { version: _version, ...basemap } = baseMap;
       expect(drawing.options.basemap).toEqual({ ...basemap, fitMaxZoom: 12 });
-      expect(drawing.options.interaction).toEqual({ zoom: true });
+      expect(drawing.options.interaction).toEqual(MOVABLE_VIEW);
       expect(drawing.options).toMatchObject({
         renderer: "canvas",
         projection: { type: "mercator" },
@@ -259,7 +260,7 @@ describe("the street map", () => {
         { ...interactiveContext(), width, baseMap },
       );
       if (drawing.kind !== "chart") throw new Error("not a chart");
-      expect(drawing.options.interaction).toEqual({ zoom: true });
+      expect(drawing.options.interaction).toEqual(MOVABLE_VIEW);
     },
   );
 

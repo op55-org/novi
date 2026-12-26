@@ -161,7 +161,6 @@ async function applyPage(
         ...(edited<TableEdit>(prior.edited, "mainTime") ? {} : { mainTime: table.mainTime }),
         found: foundOf(table),
       };
-      // Not by `same`: PostgreSQL gives a document back with its keys in an order of its own.
       if (
         Object.entries(next).every(([key, value]) =>
           isDeepStrictEqual(prior[key as keyof TableRow], value),

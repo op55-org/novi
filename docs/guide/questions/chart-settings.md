@@ -96,6 +96,9 @@ choose **Expand** to see them. Zooming out stops at the whole world. With the
 keyboard, focus the map: `+` and `-` zoom, Shift with an arrow pans, and `0`
 goes back to the start.
 
+On a phone, a swipe over the map scrolls the page: tap the map, then use its
+buttons to move and zoom it.
+
 Country outlines stand in for streets:
 
 - When a point lies further than 80° north or south.

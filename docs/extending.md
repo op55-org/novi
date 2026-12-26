@@ -362,7 +362,7 @@ the input:
 
 | `kind` | Is | Drawn by |
 | --- | --- | --- |
-| `chart` | Herceg chart options. Start from `baseOptions(input, settings)` for the theme, zone, locale, fields, and description. | Herceg's React chart; `chartToSVG` for exports |
+| `chart` | Herceg chart options. Start from `baseOptions(input, settings)` for the theme, zone, locale, fields, and description. One whose view zooms or pans takes `MOVABLE_VIEW` as its `interaction`, which leaves a finger's drag to the page. | Herceg's React chart; `chartToSVG` for exports |
 | `grid` | A table of the result's rows | Herceg's grid |
 | `pivot` | A crosstab of two groupings | Herceg's pivot grid |
 | `tile` | A number, a trend, or a progress bar | Novi |
