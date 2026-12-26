@@ -13,6 +13,8 @@
 //
 // Running it again keeps the people, groups, and things it made before.
 
+import { everyItem } from "./every-item.mjs";
+
 const EVERYONE = "00000000-0000-7000-8000-000000000001";
 const ROOT = "00000000-0000-7000-8000-000000000010";
 const PASSWORD = "walkthrough-sharing";
@@ -79,10 +81,10 @@ function counted(datasourceId, name, table, by) {
 
 /** Saves a question in a collection unless one of that name is there already; its id. */
 async function question(send, collectionId, made) {
-  const items = must(
-    await send("GET", `/api/v1/collections/${collectionId}/items`),
-    "Listing a collection",
-  ).items;
+  const items = await everyItem(
+    async (path) => must(await send("GET", path), "Listing a collection"),
+    collectionId,
+  );
   const there = items.find((item) => item.type === "question" && item.name === made.name);
   if (there) return there.id;
   return must(
@@ -183,10 +185,10 @@ async function main() {
     mine,
     counted(sample.id, "Products by category", "products", "category"),
   );
-  const items = must(
-    await admin("GET", `/api/v1/collections/${mine}/items`),
-    "Listing the administrator's items",
-  ).items;
+  const items = await everyItem(
+    async (path) => must(await admin("GET", path), "Listing the administrator's items"),
+    mine,
+  );
   let dashboard = items.find(
     (item) => item.type === "dashboard" && item.name === "Shop review",
   )?.id;

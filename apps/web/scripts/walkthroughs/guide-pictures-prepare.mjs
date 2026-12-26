@@ -13,6 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { everyItem } from "./every-item.mjs";
 
 /**
  * The questions on the dashboard, with the place of each. Those of revenue
@@ -77,7 +78,7 @@ async function main() {
   };
   await send("POST", "/api/v1/auth/sign-in", { email, password });
   const collectionId = (await send("GET", "/api/v1/me")).user.personalCollectionId;
-  const itemsOf = async (id) => (await send("GET", `/api/v1/collections/${id}/items`)).items;
+  const itemsOf = (id) => everyItem((path) => send("GET", path), id);
   const items = await itemsOf(collectionId);
   const copies =
     items.find((item) => item.type === "collection" && item.name === COPIES)?.id ??

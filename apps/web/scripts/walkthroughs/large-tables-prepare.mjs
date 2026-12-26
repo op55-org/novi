@@ -22,6 +22,7 @@
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { everyItem } from "./every-item.mjs";
 
 const SOURCE = "Shop events";
 const QUESTION = "Every event";
@@ -182,10 +183,10 @@ async function main() {
 
   const me = must(await admin("GET", "/api/v1/me"), "Reading who is signed in");
   const collectionId = me.user.personalCollectionId;
-  const items = must(
-    await admin("GET", `/api/v1/collections/${collectionId}/items`),
-    "Listing the collection",
-  ).items;
+  const items = await everyItem(
+    async (path) => must(await admin("GET", path), "Listing the collection"),
+    collectionId,
+  );
   const find = (type, name) =>
     items.find((item) => item.type === type && item.name === name && !item.archived);
   const query = (stage, table) => ({

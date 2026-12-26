@@ -44,7 +44,18 @@ try {
   const { tables } = await send(`datasources/${sample.id}/table-list?limit=100`);
   const orders = tables.find((table) => table.name === "orders");
   assert.ok(orders, "The sample's orders are missing.");
-  await send(`tables/${orders.id}`, { description: words("T") }, "PATCH");
+  // The table as the change starts from: another's change since is refused.
+  const { id, displayName, description, visible, mainTime, edited } = await send(
+    `tables/${orders.id}`,
+  );
+  await send(
+    `tables/${id}`,
+    {
+      expected: { id, displayName, description, visible, mainTime, edited },
+      description: words("T"),
+    },
+    "PATCH",
+  );
   const shelf = await send("collections", {
     name: name("F"),
     description: words("L"),

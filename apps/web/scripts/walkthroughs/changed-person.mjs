@@ -70,9 +70,13 @@ try {
       await route.continue();
     });
     try {
-      const early = waiting.waitForResponse((response) => response.url().endsWith("/auth/status"));
       await waiting.goto("/account", { waitUntil: "commit" });
-      assert.equal((await (await early).json()).me.user.email, ada.email);
+      // What the page asked before the app's code is here. Read from a copy: the answer itself is
+      // left for the app, and until it is read the browser does not say it has all come.
+      const early = await waiting.waitForFunction(async () =>
+        (await window.noviStatus)?.clone().json(),
+      );
+      assert.equal((await early.jsonValue()).me.user.email, ada.email);
 
       await other.goto("/account");
       await other.getByText(ada.email).first().waitFor();

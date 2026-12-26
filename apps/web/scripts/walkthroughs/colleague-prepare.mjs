@@ -11,6 +11,8 @@
 //
 // Running it again keeps the people and the questions it made before.
 
+import { everyItem } from "./every-item.mjs";
+
 const PASSWORD = "walkthrough-colleague";
 const PEOPLE = [
   { key: "COLLEAGUE", email: "casey@example.com", name: "Casey Sales" },
@@ -130,10 +132,10 @@ async function main() {
   const sample = sources.find((source) => source.name === "Sample data") ?? sources[0];
   if (!sample)
     throw new Error("There is no data source: start the server on a new data directory.");
-  const items = must(
-    await casey("GET", `/api/v1/collections/${collectionId}/items`),
-    "Listing Casey's items",
-  ).items;
+  const items = await everyItem(
+    async (path) => must(await casey("GET", path), "Listing Casey's items"),
+    collectionId,
+  );
   for (const question of questions(sample.id)) {
     if (items.some((item) => item.type === "question" && item.name === question.name)) continue;
     must(

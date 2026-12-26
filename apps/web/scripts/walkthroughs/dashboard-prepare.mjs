@@ -10,6 +10,8 @@
 //
 // Running it again reuses the questions it made before.
 
+import { everyItem } from "./every-item.mjs";
+
 function parseArgs(argv) {
   const options = { base: null };
   for (let i = 0; i < argv.length; i++) {
@@ -145,8 +147,10 @@ async function main() {
   if (!sample)
     throw new Error("There is no data source: start the server on a new data directory.");
 
-  const existing = (await send(base, cookie, "GET", `/api/v1/collections/${collectionId}/items`))
-    .json.items;
+  const existing = await everyItem(
+    async (path) => (await send(base, cookie, "GET", path)).json,
+    collectionId,
+  );
   for (const question of questions(sample.id)) {
     if (
       existing.some(
