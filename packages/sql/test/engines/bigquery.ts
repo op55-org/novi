@@ -117,6 +117,10 @@ export const BIGQUERY: EngineDescriptor = {
   schema: DATASET,
   instances: [{ name: "bigquery", open }],
   keys: {
+    blankCalendar:
+      "A DATE, a DATETIME, and a TIMESTAMP end with the year 9999, which a result shows.",
+    // Past that year: no TIMESTAMP is made of such a count.
+    blankEpoch: [300_000_000_000, 300_000_000_000_000],
     catalog: (engine, table) =>
       engine.raw(
         `SELECT column_name, data_type FROM ${quote(DATASET)}.INFORMATION_SCHEMA.COLUMNS WHERE table_name = @p1`,

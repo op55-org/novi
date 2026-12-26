@@ -33,6 +33,10 @@ export interface EngineDescriptor {
   types: ColumnTypes;
   /** Independent expectations for stored-column joins, including the SQL for text. */
   keys: {
+    /** Present counts (seconds, milliseconds) shown as missing, or why none can be stored. */
+    blankEpoch?: [NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
+    /** A day, local time and instant read as missing, or why those cases do not exist. */
+    blankCalendar?: [NonNullable<SqlParam>, NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
     /** The spelling the connector's catalog query reports, by column name. */
     catalog(engine: Engine, table: string): Promise<unknown[][]>;
     /** Extra catalog and result spellings with their independent fixture group. */
