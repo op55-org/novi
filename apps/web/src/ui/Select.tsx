@@ -6,6 +6,7 @@ import { Select as Primitive } from "radix-ui";
 import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   useEffect,
   useRef,
   useState,
@@ -16,6 +17,7 @@ import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { movedOn } from "./returnFocus.ts";
 import { styleNonce } from "./styleNonce.ts";
+import { useHandOn } from "./valueFocus.ts";
 
 export interface SelectOption {
   value: string;
@@ -38,6 +40,12 @@ export interface SelectProps {
    * the chosen option.
    */
   shown?: string | undefined;
+  /**
+   * What holds the control that takes the chosen option's value
+   * (`useValueFocus`). It has the keyboard once a choice has been made and
+   * the list has closed; where it holds none, focus returns to the select.
+   */
+  leadsTo?: RefObject<HTMLElement | null>;
   disabled?: boolean;
   required?: boolean;
   invalid?: boolean;
@@ -55,6 +63,33 @@ function optionAt(target: EventTarget | null) {
 }
 
 /**
+ * Hands the keyboard on as the list leaves the page, in the same turn as the
+ * choice: focus given back a moment later, as Radix does, comes after what is
+ * typed at once. A field cannot take it by itself: it appears while the
+ * closing list still keeps focus within.
+ */
+function HandOn({
+  chosen,
+  button,
+  handOn,
+}: {
+  /** Whether the list closed because an option was chosen from it. */
+  chosen: RefObject<boolean>;
+  button: RefObject<HTMLButtonElement | null>;
+  handOn: ReturnType<typeof useHandOn>;
+}) {
+  useEffect(
+    () => () => {
+      if (!chosen.current) return;
+      chosen.current = false;
+      handOn(button.current);
+    },
+    [chosen, button, handOn],
+  );
+  return null;
+}
+
+/**
  * One choice from a short list that needs no search. For long lists, or
  * lists of tables and columns, use `Combobox`.
  */
@@ -64,6 +99,7 @@ export function Select({
   options,
   placeholder,
   shown,
+  leadsTo,
   disabled,
   required,
   invalid,
@@ -78,8 +114,21 @@ export function Select({
   const container = useFloatingContainer();
   const content = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  // Radix tells of a choice only when it changes the value, but closes the list at each, while
+  // the option takes the key, release, or click. Nothing else closes the list during those.
+  const optionActing = useRef(false);
+  const chosen = useRef(false);
+  const optionActs = () => {
+    optionActing.current = true;
+  };
+  const optionActed = () => {
+    optionActing.current = false;
+  };
+  const button = useRef<HTMLButtonElement>(null);
+  const handOn = useHandOn(leadsTo);
   const change = (next: boolean) => {
     setOpen(next);
+    chosen.current = !next && optionActing.current;
     if (!next) released.current.clear();
   };
   const list = useEscape(() => change(false), content);
@@ -125,8 +174,10 @@ export function Select({
 
   return (
     <Primitive.Root
-      value={value ?? undefined}
+      // Never undefined: Radix would keep a first choice itself, and tell of it only once it is drawn.
+      value={value ?? ""}
       onValueChange={onValueChange}
+      // Kept here, so Radix tells of a close as it happens, not once it has been drawn.
       open={open}
       onOpenChange={change}
       disabled={disabled}
@@ -134,6 +185,7 @@ export function Select({
       name={name}
     >
       <Primitive.Trigger
+        ref={button}
         id={field.id}
         aria-label={ariaLabel}
         aria-describedby={field["aria-describedby"]}
@@ -170,14 +222,28 @@ export function Select({
           onCloseAutoFocus={(event) => {
             if (movedOn()) event.preventDefault();
           }}
+          // The key that chose ends here: what has the keyboard next does not get it too.
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.preventDefault();
+          }}
           position="popper"
           sideOffset={4}
           collisionPadding={8}
         >
+          <HandOn chosen={chosen} button={button} handOn={handOn} />
           <Primitive.ScrollUpButton onPointerDown={focusList} className="ui-select__scroll">
             <ChevronUp size={16} aria-hidden />
           </Primitive.ScrollUpButton>
-          <Primitive.Viewport className="ui-select__viewport" nonce={styleNonce()}>
+          <Primitive.Viewport
+            className="ui-select__viewport"
+            nonce={styleNonce()}
+            onKeyDownCapture={optionActs}
+            onKeyDown={optionActed}
+            onPointerUpCapture={optionActs}
+            onPointerUp={optionActed}
+            onClickCapture={optionActs}
+            onClick={optionActed}
+          >
             {options.map((option) => (
               <Primitive.Item
                 key={option.value}
