@@ -1,5 +1,7 @@
 import { tokenRoutes } from "@novi/core";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { rateLimits } from "../src/db/schema.ts";
 import { makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { CLUSTER_DATABASE, type Cluster, type Person, startCluster } from "./support/cluster.ts";
 
@@ -7,8 +9,9 @@ import { CLUSTER_DATABASE, type Cluster, type Person, startCluster } from "./sup
  * The person's limit on requests a minute, across their tokens, held by
  * two servers on one database: a person with several tokens, or one who
  * makes and revokes tokens in a loop, gets no more requests a minute than
- * their own limit, each token stopping at its own first. On PGlite and on
- * PostgreSQL.
+ * their own limit, each token stopping at its own first; and requests that
+ * arrive at once are counted one at a time, which only a PostgreSQL server
+ * shows, since PGlite runs one statement after another.
  */
 
 /** Requests a minute: low enough that a token alone cannot reach the person's. */
@@ -74,6 +77,17 @@ describe(`a person's request limit on two servers, on ${CLUSTER_DATABASE}`, () =
       answered: 0,
       refusals: Array(3).fill(PERSON_REFUSAL),
     });
+  });
+
+  it("answers exactly the token's limit of the requests that cross it at once", async () => {
+    const { secret } = await makeToken(cluster.client(0, "analyst"), []);
+    expect((await send(secret, 1)).answered).toBe(1);
+    // The minute counted so far lasts until the test ends, however long the requests take.
+    await cluster.db.update(rateLimits).set({ windowStart: sql`now() + interval '1 hour'` });
+    // Each finds the limit not reached before any of the others is counted.
+    const sent = await Promise.all(Array.from({ length: 4 * LIMIT.token }, () => send(secret, 1)));
+    expect(sent.reduce((sum, each) => sum + each.answered, 0)).toBe(LIMIT.token - 1);
+    expect(new Set(sent.flatMap((each) => each.refusals))).toEqual(new Set([TOKEN_REFUSAL]));
   });
 
   it("counts tokens made and revoked in a loop as the person's", async () => {
