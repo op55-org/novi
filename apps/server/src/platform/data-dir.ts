@@ -291,7 +291,16 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
         writtenBy: writer(holder),
         unchangedMs: Math.round(now - watched.since),
       });
-      if (await place(next)) path = next;
+      if (!(await place(next))) continue;
+      // Its holder may have been held up and gone on since the last look. It looks for a newer
+      // lock after it renews its own (`beatOnce`), and this looks at the renewal after placing
+      // the newer one, so at least one of the two sees the other.
+      const since = await readLock(newest.path);
+      if (since !== null && (since.text !== lock.text || since.mtimeMs !== lock.mtimeMs)) {
+        await unlink(next).catch(() => {});
+        throw busy(newest.path, since.content, since.mtimeMs);
+      }
+      path = next;
       continue;
     }
     await new Promise((resolve) => setTimeout(resolve, pollMs));
@@ -329,22 +338,28 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
     }
     return null;
   };
-  /** Checks the lock and rewrites it. */
+  /** Whether the lock is still this process's; where it is not, says so once and stops. */
+  const stillMine = async (): Promise<boolean> => {
+    const reason = await check();
+    if (stopped) return false;
+    if (reason === null) return true;
+    stopped = true;
+    lostReason = reason;
+    lost(reason);
+    return false;
+  };
+  /**
+   * Checks the lock, rewrites it, and checks again: another process may
+   * have taken it between the two, after a wait in which nothing was
+   * written (this process was held up).
+   */
   const beatOnce = async (): Promise<void> => {
     try {
-      if (stopped) return;
-      const reason = await check();
-      if (stopped) return;
-      if (reason !== null) {
-        stopped = true;
-        lostReason = reason;
-        lost(reason);
-        return;
-      }
+      if (stopped || !(await stillMine())) return;
       const began = momentNow();
       mine.beat++;
       await writeWhole(own, mine, "replace", write);
-      confirmed = began;
+      if (await stillMine()) confirmed = began;
     } catch (error) {
       logger.warn("Writing the data directory's heartbeat failed.", { dataDir: dir, error });
     }

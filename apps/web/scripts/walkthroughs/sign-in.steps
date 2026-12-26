@@ -129,7 +129,7 @@
   expect=role=alertdialog >> text=Pat Lee
   shot=15-require
   click=role=alertdialog >> role=button[name="Require single sign-on"]
-  expect=text=/cannot sign in$/
+  expect=text=/^[1-9][0-9]* pe[a-z]+ cannot sign in$/
   shot=16-required
   goto=/account
   click=role=button[name="Sign out"]
@@ -142,7 +142,7 @@
   goto=/admin/sign-in
   click=label:has-text("Require single sign-on")
   click=role=alertdialog >> role=button[name="Stop requiring it"]
-  expect-none=text=/cannot sign in$/
+  expect-none=text=/pe[a-z]+ cannot sign in$/
 
 # Turning the provider off, or deleting it, says first what it does now:
 # who is signed out (Ada herself, who came back through it), what
