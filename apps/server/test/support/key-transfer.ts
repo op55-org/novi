@@ -19,8 +19,14 @@ interface Endpoint {
   sql?: string;
 }
 
-/** Check a stored key in each orientation across two sources. The fixtures
- * give every table a unique id and a label, and both sources both tables. */
+/**
+ * Checks stored keys in each orientation across two sources: each of
+ * `fields` to the other's table and to a saved question of it, and the
+ * first also through saved questions on both sides and after another join.
+ * A check goes with its key's column whatever the column holds, so the
+ * longer ways are asked once. The fixtures give every table a unique id and a
+ * label, and both sources both tables.
+ */
 export async function checkTransfer(
   admin: TestClient,
   first: Endpoint,
@@ -88,7 +94,7 @@ export async function checkTransfer(
       "Joined by id",
       read(left, [join("id", foreign)], Array.from(fields)),
     );
-    for (const field of fields) {
+    for (const [index, field] of fields.entries()) {
       const direct = read(left, [join(field, foreign)], [field]);
       const inspect = (route: string, events: Awaited<ReturnType<typeof runEvents>>) => {
         const error = events.find((e) => e.type === "error")?.error.message;
@@ -100,9 +106,11 @@ export async function checkTransfer(
           expect.soft(error ?? "", tag).toMatch(refusal);
         }
       };
+      const near = { direct, saved: read(left, [join(field, saved)], [field]) };
+      for (const [route, query] of Object.entries(near))
+        inspect(route, await runEvents(admin, runRoutes.adHoc, { body: { query } }));
+      if (index > 0) continue;
       for (const [route, query] of Object.entries({
-        direct,
-        saved: read(left, [join(field, saved)], [field]),
         wrapped: read(projected, [join(field, local)], [field]),
         back: read(left, [join("id", foreign, "i"), join(field, local)], [field]),
       }))

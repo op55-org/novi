@@ -25,7 +25,7 @@ beforeAll(async () => {
       CREATE TABLE torn(id INTEGER, day DATE, z DATETIME);
       INSERT INTO torn VALUES (4,'2024-01-01 00:00:00','2024-01-01 00:00:00'),(5,'2024-01-01','2024-01-01T00:00:00Z');`,
   });
-}, 60000);
+});
 afterAll(() => world?.stop());
 
 it("keeps codes with zero, one and two leading marks apart locally and across sources", async () => {
@@ -71,7 +71,7 @@ it("keeps codes with zero, one and two leading marks apart locally and across so
     ["k"],
     labels,
   );
-}, 60000);
+});
 
 it("matches consistently written days and instants through saved inputs", async () => {
   const a = { datasourceId: world.ids.shop, schema: null, table: "exports" };
@@ -83,7 +83,7 @@ it("matches consistently written days and instants through saved inputs", async 
     ["day", "z", "offset_time", "wall"],
     ["one", "two"],
   );
-}, 60000);
+});
 
 it("refuses a spelling change within an input or across inputs for the same instant", async () => {
   const { admin } = world.clients;
@@ -143,30 +143,26 @@ async function matched(from: string, to: string, key: string) {
   return result ? rowsOf(result) : events.find((event) => event.type === "error")?.error.message;
 }
 
-it.each(["day", "z"])(
-  "joins on %s where one side holds no value of it",
-  async (key) => {
-    // Midnight written after the day is a spelling of its own, and nothing is none.
-    expect(await matched("dated", "dated", key)).toEqual([
-      [1, 1],
+it.each(["day", "z"])("joins on %s where one side holds no value of it", async (key) => {
+  // Midnight written after the day is a spelling of its own, and nothing is none.
+  expect(await matched("dated", "dated", key)).toEqual([
+    [1, 1],
+    [2, null],
+  ]);
+  for (const to of ["none", "blank"])
+    expect.soft(await matched("dated", to, key), to).toEqual([
+      [1, null],
       [2, null],
     ]);
-    for (const to of ["none", "blank"])
-      expect.soft(await matched("dated", to, key), to).toEqual([
-        [1, null],
-        [2, null],
-      ]);
-    expect.soft(await matched("none", "dated", key)).toEqual([]);
-    expect.soft(await matched("blank", "dated", key)).toEqual([[3, null]]);
-    expect.soft(await matched("blank", "none", key)).toEqual([[3, null]]);
-    // An input written in two ways is refused whatever the other holds.
-    for (const other of ["none", "blank"]) {
-      expect.soft(await matched("torn", other, key), other).toMatch(/one exact format/);
-      expect.soft(await matched(other, "torn", key), other).toMatch(/one exact format/);
-    }
-  },
-  60000,
-);
+  expect.soft(await matched("none", "dated", key)).toEqual([]);
+  expect.soft(await matched("blank", "dated", key)).toEqual([[3, null]]);
+  expect.soft(await matched("blank", "none", key)).toEqual([[3, null]]);
+  // An input written in two ways is refused whatever the other holds.
+  for (const other of ["none", "blank"]) {
+    expect.soft(await matched("torn", other, key), other).toMatch(/one exact format/);
+    expect.soft(await matched(other, "torn", key), other).toMatch(/one exact format/);
+  }
+});
 
 it("refuses a visible day lost on loading even if its type promises equality", async () => {
   const { admin } = world.clients;
@@ -186,4 +182,4 @@ it("refuses a visible day lost on loading even if its type promises equality", a
     null,
     /cannot be matched exactly.*(stored|read|load)/i,
   );
-}, 60000);
+});

@@ -199,9 +199,6 @@ describe("Herceg's conformance fixtures against a table that reads on", () => {
     );
     expect(report.failures).toEqual([]);
     expect(report.checked).toBe(32);
-    console.info(
-      `Herceg's conformance: ${report.checked} checked, ${report.notApplicable} not applying, ${report.skipped} skipped.`,
-    );
   });
 });
 
