@@ -3082,20 +3082,20 @@ tried. (Trying it on one machine works over `http` with
 Novi's address or that setting does not allow it, and is offered to nobody.
 
 1. In Novi: **Admin → Sign-in → Add a provider → SAML**. At the top are the
-   two values to register: the **assertion consumer service address**
+   two values to register: the **Assertion consumer service address**
    (`<NOVI_SITE_URL>/auth/saml/callback`; later providers get `saml-2` and
-   on) and the **entity ID**, which is also the address of Novi's own
-   metadata, for a provider that reads one.
+   on) and the **Entity ID, and metadata address**, where Novi's own
+   metadata is, for a provider that reads it.
 2. At the provider: register an application with both, exactly. Have it
-   **sign the assertion** itself, with RSA and SHA-256; signing the
+   sign the assertion itself, with RSA and SHA-256; signing the
    response as well does no harm, and signing the response alone signs
    nobody in. Have it not encrypt the assertion, nor the name ID or an
    attribute in it, and not ask for signed requests, which Novi does not
    send. Have it send the person's name, one email address, and a name ID
    that never changes for a person.
-3. In Novi: a name, and the provider's settings: the address of its
-   **metadata**, the metadata pasted, or its sign-on address, issuer, and
-   signing certificates **as entered here**. **Check**, then **Add
+3. In Novi: a name, and the provider's settings: **Read its metadata at an
+   address**, **Read its metadata, pasted**, or **As entered here** with its
+   sign-on address, issuer, and signing certificates. **Check**, then **Add
    provider**: what the metadata said is now in the form. Where **Check**
    says that the metadata asks for signed requests, have the provider take
    unsigned ones from Novi; the provider can be added meanwhile, and **Try
@@ -3121,28 +3121,28 @@ the field), or read the metadata again once it names both; take the old
 one out after the change. If the provider changed first, sign-ins stop,
 and **Try it** says so.
 
-**Signing out** of Novi ends Novi's session alone. There is no single
+**Signing out of Novi ends Novi's session alone.** There is no single
 logout: signing out at the provider leaves Novi's session until **Sign in
 again after**, or until the instant the provider's answer said its own
 session ends (`SessionNotOnOrAfter`), whichever comes first.
 
-**When it is refused**, the person is told only that Novi could not trust
-the answer. **Try it** says which check it did not pass and what to
+**Why an answer is refused is told to administrators.** The person is told
+only that Novi could not trust it. **Try it** says which check it did not pass and what to
 change, and the server's log names it (`problem`).
 
 ### Common SAML providers
 
 These steps follow each provider's documentation as of December 2026 and
-**have not been followed against the real services**. The names of screens
+have not been followed against the real services. The names of screens
 may differ.
 
 | Provider | Register Novi | Metadata for Novi | Name ID and attributes |
 | --- | --- | --- | --- |
-| Okta | Applications → Create App Integration → SAML 2.0. **Single sign-on URL**: the assertion consumer service address, with "Use this for Recipient URL and Destination URL" on. **Audience URI (SP Entity ID)**: the entity ID. Under Advanced Settings have **Assertion Signature** signed, and leave **Assertion Encryption** off. | The application's **Sign On** tab: **Metadata URL**, or under SAML Signing Certificates the SHA-2 one's **View IdP metadata**. | The name ID is the application username. Attribute statements such as `email` = `user.email` and `displayName` = `user.displayName`; a group attribute statement named `groups` with a filter. |
-| Microsoft Entra ID | An enterprise application → **Single sign-on** → **SAML** → Basic SAML Configuration. **Identifier (Entity ID)** and **Reply URL (ACS URL)** as shown in Novi. Under the SAML signing certificate's advanced settings, **Signing Option** is *Sign SAML assertion* or *Sign SAML response and assertion*, with SHA-256. Leave token encryption unset. | **App Federation Metadata Url**. | The name ID is the user principal name, which can change: under Attributes & Claims set **Unique User Identifier** to `user.objectid`, with the format **Persistent**. A group claim arrives as `http://schemas.microsoft.com/ws/2008/06/identity/claims/groups`, with group object IDs. |
-| Google Workspace | Admin console → Apps → Web and mobile apps → Add app → **Add custom SAML app**. **ACS URL** and **Entity ID** as shown in Novi. Leave **Signed response** off, as it is at first: the assertion is what is signed then. Then turn the app on for the people who may use it. | **Download the IdP metadata** and paste it: there is no address. | The name ID is the primary email by default; choose an attribute that stays the same if you keep one. Add mappings to `email`, `givenName`, and `surname`; under Group membership name the app attribute `groups`. |
-| Keycloak | A client of type SAML whose **client ID** is the entity ID, with the assertion consumer service address under **Valid redirect URIs**. Turn **Client signature required** off (it is on for a new client), **Sign assertions** on (**Sign documents** alone is not enough), and **Encrypt assertions** off. | `https://<host>/realms/<realm>/protocol/saml/descriptor`. | **Name ID format** persistent, with **Force name ID format** on. Mappers for `email` and the name; a group list mapper named `groups` with "Full group path" off. |
-| AD FS | Add a relying party trust, importing its data from Novi's metadata address, or entering the entity ID and the assertion consumer service address (SAML 2.0 WebSSO). The trust's `SamlResponseSignature` (`Set-AdfsRelyingPartyTrust`) is `AssertionOnly` or `MessageAndAssertion`, not `MessageOnly`. Set no encryption certificate. | `https://<host>/FederationMetadata/2007-06/FederationMetadata.xml`. | It sends no name ID until a claim issuance rule does: send an LDAP attribute that never changes for a person (or the primary SID) as **Name ID**, and the email address, name, and groups as claims. |
+| Okta | Applications → Create App Integration → SAML 2.0. "Single sign-on URL": the assertion consumer service address, with "Use this for Recipient URL and Destination URL" on. "Audience URI (SP Entity ID)": the entity ID. Under Advanced Settings have "Assertion Signature" signed, and leave "Assertion Encryption" off. | The application's "Sign On" tab: "Metadata URL", or under SAML Signing Certificates the SHA-2 one's "View IdP metadata". | The name ID is the application username. Attribute statements such as `email` = `user.email` and `displayName` = `user.displayName`; a group attribute statement named `groups` with a filter. |
+| Microsoft Entra ID | An enterprise application → "Single sign-on" → "SAML" → Basic SAML Configuration. "Identifier (Entity ID)" and "Reply URL (ACS URL)" as shown in Novi. Under the SAML signing certificate's advanced settings, "Signing Option" is *Sign SAML assertion* or *Sign SAML response and assertion*, with SHA-256. Leave token encryption unset. | "App Federation Metadata Url". | The name ID is the user principal name, which can change: under Attributes & Claims set "Unique User Identifier" to `user.objectid`, with the format "Persistent". A group claim arrives as `http://schemas.microsoft.com/ws/2008/06/identity/claims/groups`, with group object IDs. |
+| Google Workspace | Admin console → Apps → Web and mobile apps → Add app → "Add custom SAML app". "ACS URL" and "Entity ID" as shown in Novi. Leave "Signed response" off, as it is at first: the assertion is what is signed then. Then turn the app on for the people who may use it. | "Download the IdP metadata" and paste it: there is no address. | The name ID is the primary email by default; choose an attribute that stays the same if you keep one. Add mappings to `email`, `givenName`, and `surname`; under Group membership name the app attribute `groups`. |
+| Keycloak | A client of type SAML whose "client ID" is the entity ID, with the assertion consumer service address under "Valid redirect URIs". Turn "Client signature required" off (it is on for a new client), "Sign assertions" on ("Sign documents" alone is not enough), and "Encrypt assertions" off. | `https://<host>/realms/<realm>/protocol/saml/descriptor`. | "Name ID format" persistent, with "Force name ID format" on. Mappers for `email` and the name; a group list mapper named `groups` with "Full group path" off. |
+| AD FS | Add a relying party trust, importing its data from Novi's metadata address, or entering the entity ID and the assertion consumer service address (SAML 2.0 WebSSO). The trust's `SamlResponseSignature` (`Set-AdfsRelyingPartyTrust`) is `AssertionOnly` or `MessageAndAssertion`, not `MessageOnly`. Set no encryption certificate. | `https://<host>/FederationMetadata/2007-06/FederationMetadata.xml`. | It sends no name ID until a claim issuance rule does: send an LDAP attribute that never changes for a person (or the primary SID) as "Name ID", and the email address, name, and groups as claims. |
 
 An address as the name ID works, with two things to know: someone whose
 address changes is someone new to Novi, and an address given to another

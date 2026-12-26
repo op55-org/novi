@@ -160,7 +160,10 @@ describe("a kind that sends the browser nowhere", () => {
     );
     await user.click(screen.getByRole("button", { name: "Add provider" }));
     expect(await screen.findByText("Novi could not add this provider")).toBeTruthy();
-    expect(screen.getAllByText(words)).toHaveLength(2);
+    // By Check, by the save, and beside the password itself.
+    expect(screen.getAllByText(words)).toHaveLength(3);
+    const password = screen.getByLabelText(/^Account password/);
+    expect(password.getAttribute("aria-invalid")).toBe("true");
     expect(api.providers.size).toBe(0);
   });
 
