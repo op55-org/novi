@@ -46,7 +46,13 @@ const told = (table: TableMetadata): TableMetadata => ({
 
 /** What a list's row holds: a table without its fields. */
 function summary(table: TableMetadata) {
-  const { fields: _fields, large: _large, accessKey: _accessKey, ...rest } = told(table);
+  const {
+    fields: _fields,
+    large: _large,
+    accessKey: _accessKey,
+    unreadReason: _reason,
+    ...rest
+  } = told(table);
   return rest;
 }
 

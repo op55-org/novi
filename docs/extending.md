@@ -1060,6 +1060,20 @@ In short:
 - **Estimates come from the engine's own statistics**: `rowEstimate` is
   null where it keeps none, and never a count. A table made of partitions
   has its partitions' together.
+- **One table that cannot be read does not end the listing.** List it with
+  `unread`, saying why in the engine's words (through `databaseDetails`, as
+  an error's) or your own, and go on: a sync keeps what it has of it. Never
+  list it without columns, which says they were dropped, nor leave it out,
+  which says the table was, nor with some of its columns, where a row of the
+  catalog lacks a name or a type. Reject where the catalog, a schema of it,
+  or the way there fails: before you hold a table to be at fault, see that
+  one that was read still can be.
+- **What a service names is text it supplied.** A table's name is told as it
+  is where it is a table's name. In an error, a warning, or a state, it goes
+  through `engineText` with the connection's secrets, as a message does: a
+  service may echo a key as a name. The server does so for a sync's state with
+  the secrets as they were saved, so use a secret as it was saved: refuse a key
+  or a token with blanks around it, and do not trim it on its way.
 - **No connection is left behind**, and none returns to the pool with
   session state.
 - **Every connection goes through the `ConnectContext`**: `resolveHost`
@@ -1254,7 +1268,10 @@ covers. What most often needs care:
   subquery with any duplicates. Both limitations refuse affected reads
   by name. Use `canPosition` for limits on reading by position. An engine that adds
   a qualifier to the second output of a repeated name needs
-  `unqualifiedName` to recover the possible original spelling.
+  `unqualifiedName` to recover the possible original spelling. One that
+  names an output itself, by a name nothing in the statement can say
+  (Trino's `_col0`), marks such names (`unnamed`): the column is read by
+  its place.
   An engine that keeps the rows of a common table expression named twice
   gives in `again` the words that have it read each time instead.
   The compiler reserves aliases across all the embedded SQL, folding
@@ -1341,7 +1358,8 @@ covers. What most often needs care:
   under a limit) are taken in that order, so a small table with a key
   answers with the same rows each time; elsewhere they are taken in none.
   Cite the engine's documentation in a comment, and give null where
-  every order is a sort of every row read (DuckDB, Redshift, InfluxDB),
+  every order is a sort of every row read (DuckDB, Redshift, Databricks,
+  InfluxDB, Trino, Athena),
   or where the metadata does not say which order is kept (a key of
   several columns, whose order the metadata does not give:
   `singleKeyOrder`). A sort by a stored double the table is kept in order
@@ -1362,6 +1380,9 @@ covers. What most often needs care:
   a whole number past its type, cutting places, clamping a day), leave it
   out, since it matches nothing. `listParam` takes the engine's own name
   of the values' type where the dialect writes it from the column's.
+- **A page of rows** (`limit`, `offset`, `offsetFirst`): how a stage's
+  limit and the rows it passes over are written. Set `offsetFirst` where
+  the engine takes `OFFSET` before `LIMIT` alone (Trino, Athena).
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
   every row; null elsewhere.
@@ -1609,13 +1630,14 @@ hash join instead of a lookup by an ordinary index.
 | MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
 | Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
 | Databricks | Whole numbers, booleans, dates, identical decimals, timestamps of the same zone kind, and `STRING` of the default collation, which compares by bytes. No text of another collation, `CHAR`, or `VARCHAR`, and no floating keys. |
+| Trino, Amazon Athena | Whole numbers, like doubles, booleans, dates, varchar by value, UUID by value, and identical decimals and timestamps. |
 
 For both MariaDB and MySQL a common UTF-8 character set and collation
 let ordinary equality serve the index alongside the byte comparison.
 
-Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite and ClickHouse
-qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL, Redshift, and Databricks declarations need verification against those servers.
+Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse, Trino and
+Athena qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
+MySQL, Redshift, Databricks, Trino and Athena declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -1851,6 +1873,47 @@ What Databricks' documentation taught, none of it run against a warehouse:
 | What does listing cost? | A filter on catalog and schema is used, a `LIMIT` is not | Schemas first, then their tables, columns, and keys by equality on both; names in pages of a fixed size, by their order. Each page is checked before any of it is given on: its rows are of the catalogs and schemas the statement names, each comes after the one before it and after the page before, the last page's too, and what the reference says is never missing is there. Any other answer fails the sync, which keeps what it knew |
 | Are keys enforced? | Never | `declaredPrimaryKey`, foreign keys `enforced: false`, those of one column alone |
 
+What Trino's documentation and source say, beside the others' answers:
+
+| Ask | Trino | Novi |
+| --- | --- | --- |
+| How are values bound? | By no typed parameter: `EXECUTE IMMEDIATE '…' USING` takes an expression for each `?` | One function writes each value as a constant, held by a test of every kind and of text that tries to end one; the statement casts it |
+| Does a cast between times round? | To the digits kept: `23:59:59.9999` becomes the next day | Cut with `DATE_TRUNC` before every cast |
+| What does a zone conversion give at a clock change? | Not documented from a zone (`with_timezone`); from UTC it is a reading | Conversions from UTC only, checked a day before and after |
+| Do narrow whole numbers overflow? | `tinyint + tinyint` is a `tinyint`, and fails past it | Whole-number arithmetic in `bigint` |
+| What does `TRIM` take away? | Every kind of white space | Spaces alone, by a regular expression |
+| What does a pattern's `$` match? | The end, or just before a final line's end | `\A` and `\z` |
+| Is there an exact median? | `approx_percentile` alone | Not offered |
+| Is variance stable? | `var_samp` loses digits far from zero (`VarianceState`, a running mean of doubles) | Not offered |
+| How large a count does `date_add` take? | A `bigint`, which it narrows to 32 bits before version 480, and fails past them | Hours and the rest apart, each within 32 bits |
+| Which text functions take an interval? | None: it is cast to `varchar` | Cast where text is asked for |
+| Which way round are `LIMIT` and `OFFSET`? | `OFFSET` first | `offsetFirst` |
+| Which host does a page's address name? | The one the coordinator knows itself by, which may not be the one Novi reached | Its path alone, on the host the form names |
+| When does a statement start? | Once its first page is asked for, so one posted twice runs once | Requests a load balancer lost are sent again |
+| Can a statement change its own limits? | `WITH SESSION query_max_run_time = … SELECT` | Refused before it is sent |
+| How is a statement stopped? | `DELETE` of its next page: answered 204 once an executing statement is cancelled, but at once for a queued one, which is cancelled when it was created; 404 and 410 say only that the page is not known, be it another coordinator's | Stopped by a page that names no other, or by the 204 for a page Trino's own address says is executing; nothing else confirms it, and until then the run keeps its place |
+| Can a page lead back? | Pages are numbered upwards | One asked for before is refused, and so is one that describes other columns than the first |
+| How long may a statement be? | 1,000,000 characters (`query.max-length`) | Checked on the whole of what is sent |
+| What does a listing say of a table whose metadata cannot be read? | Nothing, as a rule: Iceberg's and Hive's connectors leave its columns out of `information_schema`, as Iceberg's does those of a metastore's tables that are not Iceberg's; what Hive's does not expect fails the statement | Listed as `unread`. A statement that fails for a page of tables is asked again for a table read before, whose failure ends the listing, and then for the page by halves |
+| Where does a listing start? | Anywhere in the order, but each statement about a schema reads all its names; up to a hundred tables are looked up by name | Names five thousand at a time, columns a hundred tables at a time |
+
+What AWS's documentation and its published model of the API say of Amazon
+Athena, whose SQL is the same:
+
+| Ask | Athena | Novi |
+| --- | --- | --- |
+| How are values bound? | `ExecutionParameters`: an expression for each `?`, of 1 to 1,024 characters | Trino's constants; a longer value is refused before it is sent |
+| Can a request be sent twice? | `ClientRequestToken`: the same token starts one query | A token for each run; a start whose answer was lost is sent again |
+| Is there a limit of time, or of what is read, for one query? | For the account and for the workgroup alone | Neither is declared (`limits`); Novi stops the query itself, by what Athena says it scanned |
+| How do rows arrive? | As text, a thousand a page, once the query has succeeded; a missing value has no text | Read a row at a time from each page |
+| Where is the header? | The first row of a `SELECT`'s result, and of no other statement's; `StatementType`, which tells them apart, may be left out | Read past where it is `DML`, refused if it is not the columns' names, and no result read without a `StatementType` |
+| What was scanned? | `DataScannedInBytes`, which may be left out | Missing then, not 0; the limit is checked again on the last word, before any row |
+| Do a page's columns come before its rows? | Not said | Asked for first, with a page of one row |
+| How is a nested value written? | As text that is not JSON (`{a=1, b=[x, y]}`) | Cast to JSON by the dialect; given as text, with the type of one, in a hand-written question |
+| What does a listing say of an Iceberg table? | What AWS Glue keeps: Iceberg's library writes dropped columns among the others, and `timestamptz` as `timestamp` | Its columns are asked of `information_schema`, a page of tables in one query, by halves where it fails; a table Athena gives none of is `unread` |
+| In what order are tables listed? | Not said | `resumesListing` is false |
+| How is a query stopped? | `StopQueryExecution`, answered before the query ends | Asked how it is doing until it says it ended; an answer about another query is refused |
+
 An engine whose SQL cannot write (InfluxDB's query API) loads the tests'
 tables another way: its test engine gives `append`, and suites that load
 a table with `INSERT` give it the rows instead. An engine whose tables
@@ -1864,10 +1927,12 @@ An engine that cannot start here runs the compiler's suites on another
 with stand-ins: Redshift's run on PGlite with SQL functions that imitate
 the Redshift functions PostgreSQL lacks, each linked to the documentation
 of the one it imitates, and a rewrite of the syntax PostgreSQL cannot
-parse (`packages/sql/test/redshift-stand-ins.ts`). Its descriptor
-(`engines/redshift.ts`) marks its engine `standIn`, so suites that measure a planner leave it
-out, and it runs on a real cluster when a URL is given. What only the real
-engine can show goes in the dialect's list of assumptions.
+parse (`packages/sql/test/redshift-stand-ins.ts`). Trino's run on DuckDB
+the same way (`packages/sql/test/engines/trino-stand-ins.ts`). Such an
+engine's descriptor (`engines/redshift.ts`, `engines/trino.ts`) marks it
+`standIn`, so suites that measure a planner leave it out, and it runs on a
+real server when a URL is given. What only the real engine can show goes in
+the dialect's list of assumptions.
 
 ### The tests' descriptors
 
@@ -1959,6 +2024,12 @@ Without one of these, its tests are skipped with a message saying so. MySQL runs
 Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 ([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
 PGlite with stand-ins; its conformance suite is skipped without one.
+Trino's compiler suites run on a server named by `NOVI_TEST_TRINO_URL`
+([Trino](running.md#trino)), and otherwise on DuckDB with stand-ins. Its
+conformance suite runs on a stand-in for its coordinator
+(`support/trino-standin.ts`), which is as strict as the protocol and runs
+statements on DuckDB (`support/trino-engine.ts`). Athena's does the same on
+a stand-in for its API (`support/athena-standin.ts`).
 Databricks runs on a warehouse named by `NOVI_TEST_DATABRICKS_URL`
 ([Connecting Databricks](running.md#databricks)); without one, its suites
 are skipped, its SQL is asserted as text, its driver runs on a
@@ -1997,6 +2068,7 @@ export NOVI_TEST_INFLUXDB=/path/to/influxdb3       # optional: InfluxDB's, from 
 export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
 export NOVI_TEST_DATABRICKS_URL=https://…          # optional: Databricks', on a warehouse
+export NOVI_TEST_TRINO_URL=http://…                # optional: Trino's, on a server
 pnpm --filter @novi/connectors test                # the drivers
 pnpm --filter @novi/sql test                       # the dialects, on every engine
 pnpm --filter @novi/connectors exec vitest run test/clickhouse.test.ts   # one driver
@@ -2005,7 +2077,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift's functions, Databricks' API), and says so in its status until it runs against a server.
+(Redshift's functions, Databricks' API, Trino, Athena), and says so in its status until it runs against a server.
 
 ### The engines' example
 

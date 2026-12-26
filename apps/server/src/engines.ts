@@ -1,5 +1,6 @@
 import {
   amazonDynamoDb,
+  athenaDriver,
   azureDevOpsBoards,
   type Combiner,
   clickhouseDriver,
@@ -15,10 +16,12 @@ import {
   type SyncedKind,
   sqliteDriver,
   syncedDriver,
+  trinoDriver,
   uploadedFiles,
 } from "@novi/connectors";
 import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
+  athena,
   clickhouse,
   type Dialect,
   databricks,
@@ -32,6 +35,7 @@ import {
   redshift,
   sqlite,
   sqlLanguage,
+  trino,
 } from "@novi/sql";
 
 /**
@@ -272,6 +276,8 @@ export function builtinEngines(): EngineDefinition[] {
       dialect: influxdb,
       languages: [sqlLanguage(influxdb), influxql],
     },
+    { driver: trinoDriver(), dialect: trino },
+    { driver: athenaDriver(), dialect: athena },
     ...builtinSyncedKinds().map(syncedEngine),
   ];
 }

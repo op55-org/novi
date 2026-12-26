@@ -24,7 +24,7 @@ layers finished one at a time.
 
 | Area | Planned |
 | --- | --- |
-| Engines | Databricks tried against a real warehouse, with suggestions of its catalogs; BigQuery, Snowflake, Athena, Trino, SQL Server; structured queries on InfluxDB 1 and 2; Prometheus and Elasticsearch as native-only sources. |
+| Engines | Trino, Amazon Athena, and Databricks are written and wait for a server, an account, and a warehouse to run against; Athena signing in with a role; suggestions of Databricks' catalogs. BigQuery, Snowflake, SQL Server; structured queries on InfluxDB 1 and 2; Prometheus and Elasticsearch as native-only sources. |
 | Synced sources | Azure DevOps Boards and Amazon DynamoDB tried against the real services; DynamoDB exports to S3 for tables too large to scan at each sync; Jira; workbook sheets. See [Synced sources](architecture.md#synced-sources). |
 | Large data | Summary tables that answer covered questions without reading the table, first those a warehouse already keeps; scheduled refresh of dashboards; the bytes a run read and a limit on them, where an engine bills by data read. |
 | Agents | Novi as its own authorization server for MCP clients (discovery, authorization code with PKCE, registered clients); an assistant in the app whose model each person connects (signing in with ChatGPT, or a key an administrator sets), with what results may hold chosen per model provider. The tools, drafts, personal tokens, and the endpoint exist. See [Agents](architecture.md#agents). |

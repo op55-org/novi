@@ -150,6 +150,18 @@ export const syncProgressSchema = z.strictObject({
   stoppedBy: z.enum(["time-limit", "stopped", "error", "requested"]),
   /** For a synced source: rows written to its next copy so far. */
   rows: z.number().int().min(0).optional(),
+  /**
+   * The tables found so far that could not be read: how many, and the first
+   * of them, each with the start of why. Absent where there are none.
+   */
+  unread: z
+    .strictObject({
+      tables: z.number().int().min(1),
+      named: z.array(
+        z.strictObject({ schema: z.string().nullable(), name: z.string(), reason: z.string() }),
+      ),
+    })
+    .optional(),
 });
 export type SyncProgress = z.infer<typeof syncProgressSchema>;
 
@@ -161,9 +173,10 @@ export const syncStateSchema = z.strictObject({
   /** When a sync last finished well. */
   lastSyncedAt: instantSchema.nullable(),
   /**
-   * What went wrong the last time, or why an incomplete sync stopped,
-   * written for an administrator; null for anyone else (a driver's words
-   * say where the source is).
+   * What went wrong the last time, why an incomplete sync stopped, or which
+   * tables one that finished (`ok`) could not read, written for an
+   * administrator; null for anyone else (a driver's words say where the
+   * source is).
    */
   lastError: z.string().nullable(),
   /**

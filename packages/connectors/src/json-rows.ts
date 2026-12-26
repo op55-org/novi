@@ -7,14 +7,12 @@ import type { RunRoom } from "./room.ts";
 export interface JsonRowsOptions {
   /**
    * Where the rows are: the keys from the document's object to the array of
-   * them (`["ResultSet", "Rows"]`); none where the document is itself that
-   * array.
+   * them (`["ResultSet", "Rows"]`), each of an object within the one before;
+   * none where the document is itself that array. What an array holds has no
+   * such path, whatever its keys.
    */
   rows: readonly string[];
-  /**
-   * Values read past and left out of the document, `null` in their place:
-   * each the keys to it, an array's place not counted among them.
-   */
+  /** Values read past and left out of the document, `null` in their place: each the keys to it, as those of `rows`. */
   skip?: readonly (readonly string[])[];
   /** The most bytes the document may hold besides its rows and what is skipped. */
   documentBytes: number;
@@ -83,6 +81,10 @@ interface Frame {
 }
 
 const pathOf = (keys: readonly string[]): string => JSON.stringify(keys);
+
+/** The path of the value the document is at inside of `frames`; null within an array, where none is named. */
+const placeIn = (frames: readonly Frame[]): string | null =>
+  frames.some((each) => each.array) ? null : pathOf(frames.map((each) => each.key));
 
 const tooDeep = () => new UnreadableAnswer("An answer holds values nested deeper than Novi reads.");
 
@@ -421,8 +423,8 @@ export class JsonRows {
         }
         if (valued) {
           valued = false;
-          const path = pathOf(frames.filter((each) => !each.array).map((each) => each.key));
-          if (this.#skip.has(path)) {
+          const path = placeIn(frames);
+          if (path !== null && this.#skip.has(path)) {
             this.#keep(piece.subarray(from ?? at, at));
             this.#keep(Buffer.from("null"));
             from = null;

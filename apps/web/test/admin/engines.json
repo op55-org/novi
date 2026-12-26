@@ -1141,6 +1141,301 @@
     ]
   },
   {
+    "id": "trino",
+    "displayName": "Trino",
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "host",
+              "kind": "text",
+              "label": "Host",
+              "placeholder": "trino.example.com",
+              "required": true
+            },
+            {
+              "key": "port",
+              "kind": "number",
+              "label": "Port",
+              "min": 1,
+              "max": 65535,
+              "integer": true,
+              "default": 443
+            },
+            {
+              "key": "signIn",
+              "kind": "choice",
+              "label": "Sign in with",
+              "options": [
+                { "value": "password", "label": "User name and password" },
+                { "value": "token", "label": "Token (JWT)" },
+                { "value": "none", "label": "User name alone" }
+              ],
+              "default": "password"
+            },
+            {
+              "key": "user",
+              "kind": "text",
+              "label": "User name",
+              "placeholder": "novi_reader",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["password", "none"] }
+            },
+            {
+              "key": "password",
+              "kind": "secret",
+              "label": "Password",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["password"] }
+            },
+            {
+              "key": "token",
+              "kind": "secret",
+              "label": "Token",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["token"] }
+            },
+            {
+              "key": "catalog",
+              "kind": "listed",
+              "label": "Catalog",
+              "multiple": false,
+              "required": true,
+              "list": "catalogs",
+              "requires": ["host", "user", "password", "token"]
+            },
+            {
+              "key": "schema",
+              "kind": "listed",
+              "label": "Default schema",
+              "multiple": false,
+              "list": "schemas",
+              "requires": ["host", "user", "password", "token", "catalog"]
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "tls",
+              "kind": "choice",
+              "label": "Encryption (TLS)",
+              "options": [
+                { "value": "verify", "label": "Encrypted and verified" },
+                { "value": "require", "label": "Encrypted, certificate not checked" },
+                { "value": "disable", "label": "Off (trusted networks only)" }
+              ],
+              "default": "verify"
+            },
+            {
+              "key": "caCertificate",
+              "kind": "secret",
+              "multiline": true,
+              "label": "CA certificate (PEM)",
+              "visibleWhen": { "key": "tls", "in": ["verify"] },
+              "advanced": true
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "maxReadGigabytes",
+              "kind": "number",
+              "label": "A query reads at most (GB)",
+              "placeholder": "No limit",
+              "min": 0.001,
+              "max": 1000000
+            },
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Connections at most",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 5,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "schemaChoices": {
+      "list": "schemas",
+      "requires": ["host", "user", "password", "token", "catalog"]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": true,
+      "foreignKeys": false,
+      "cancellation": "confirmed",
+      "readOnly": "none",
+      "binds": true,
+      "limits": { "time": true, "rows": false, "bytes": false, "read": true },
+      "billsByRead": false,
+      "resumesListing": true
+    },
+    "keyTypes": [
+      { "baseType": "integer", "pattern": "tinyint|smallint|integer|int|bigint", "group": "whole" },
+      {
+        "baseType": "decimal",
+        "pattern": "decimal\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "float", "pattern": "double", "group": "double" },
+      {
+        "baseType": "string",
+        "pattern": "varchar(?:\\(\\d+\\))?|string",
+        "group": "text",
+        "text": true
+      },
+      { "baseType": "string", "pattern": "uuid", "group": "uuid" },
+      { "baseType": "boolean", "pattern": "boolean", "group": "flag" },
+      { "baseType": "date", "pattern": "date", "group": "day" },
+      {
+        "baseType": "datetime",
+        "pattern": "timestamptz|timestamp(?:\\(\\d+\\))?(?: with time zone)?",
+        "group": "same",
+        "identical": true
+      }
+    ],
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
+  },
+  {
+    "id": "athena",
+    "displayName": "Amazon Athena",
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "region",
+              "kind": "text",
+              "label": "Region",
+              "placeholder": "eu-west-1",
+              "required": true
+            },
+            { "key": "accessKeyId", "kind": "secret", "label": "Access key ID", "required": true },
+            {
+              "key": "secretAccessKey",
+              "kind": "secret",
+              "label": "Secret access key",
+              "required": true
+            },
+            { "key": "sessionToken", "kind": "secret", "label": "Session token", "advanced": true },
+            {
+              "key": "workgroup",
+              "kind": "listed",
+              "label": "Workgroup",
+              "multiple": false,
+              "required": true,
+              "list": "workgroups",
+              "requires": ["region", "accessKeyId", "secretAccessKey"]
+            },
+            {
+              "key": "catalog",
+              "kind": "listed",
+              "label": "Data catalog",
+              "multiple": false,
+              "required": true,
+              "list": "catalogs",
+              "requires": ["region", "accessKeyId", "secretAccessKey"]
+            },
+            {
+              "key": "schema",
+              "kind": "listed",
+              "label": "Default database",
+              "multiple": false,
+              "list": "databases",
+              "requires": ["region", "accessKeyId", "secretAccessKey", "catalog"]
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "outputLocation",
+              "kind": "text",
+              "label": "Where results are written",
+              "placeholder": "As the workgroup says"
+            },
+            {
+              "key": "maxReadGigabytes",
+              "kind": "number",
+              "label": "A query reads at most (GB)",
+              "placeholder": "No limit",
+              "min": 0.001,
+              "max": 1000000
+            },
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Queries at once",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 10,
+              "advanced": true
+            },
+            {
+              "key": "endpoint",
+              "kind": "text",
+              "label": "Endpoint",
+              "placeholder": "https://athena.eu-west-1.amazonaws.com",
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "schemaChoices": {
+      "list": "databases",
+      "requires": ["region", "accessKeyId", "secretAccessKey", "catalog"]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": true,
+      "foreignKeys": false,
+      "cancellation": "confirmed",
+      "readOnly": "none",
+      "binds": true,
+      "limits": { "time": false, "rows": false, "bytes": false, "read": false },
+      "billsByRead": true,
+      "resumesListing": false
+    },
+    "keyTypes": [
+      { "baseType": "integer", "pattern": "tinyint|smallint|integer|int|bigint", "group": "whole" },
+      {
+        "baseType": "decimal",
+        "pattern": "decimal\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "float", "pattern": "double", "group": "double" },
+      {
+        "baseType": "string",
+        "pattern": "varchar(?:\\(\\d+\\))?|string",
+        "group": "text",
+        "text": true
+      },
+      { "baseType": "string", "pattern": "uuid", "group": "uuid" },
+      { "baseType": "boolean", "pattern": "boolean", "group": "flag" },
+      { "baseType": "date", "pattern": "date", "group": "day" },
+      {
+        "baseType": "datetime",
+        "pattern": "timestamptz|timestamp(?:\\(\\d+\\))?(?: with time zone)?",
+        "group": "same",
+        "identical": true
+      }
+    ],
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
+  },
+  {
     "id": "azure-devops-boards",
     "displayName": "Azure DevOps Boards",
     "form": {

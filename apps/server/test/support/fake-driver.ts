@@ -43,6 +43,8 @@ export interface FakeTable {
   mainTime?: string | null;
   /** The engine's estimate of its rows; none when absent. */
   rowEstimate?: number | null;
+  /** Why the listing could not read the table: it is listed so, and nothing else of it counts. */
+  unread?: string;
 }
 
 export interface FakeState {
@@ -196,6 +198,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             partitionKey: table.partitionKey ?? [],
             sortKey: table.sortKey ?? [],
             mainTime: table.mainTime ?? null,
+            ...(table.unread === undefined ? {} : { unread: table.unread }),
           }));
           const size = state.pageSize ?? Math.max(1, Math.ceil(tables.length / 2));
           for (let start = 0, page = 0; start < tables.length; start += size, page++) {

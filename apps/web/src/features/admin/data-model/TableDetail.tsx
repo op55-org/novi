@@ -3,7 +3,7 @@ import { databaseName, holdsTimes } from "@novi/query";
 import { ArrowLeft } from "lucide-react";
 import { useId } from "react";
 import { t } from "../../../i18n/index.ts";
-import { ButtonLink, Link, Select, Switch } from "../../../ui/index.ts";
+import { ButtonLink, Link, Notice, Select, Switch } from "../../../ui/index.ts";
 import { EditedMark, InlineText, SaveError } from "./controls.tsx";
 import type { TableChange } from "./edits.ts";
 import { FieldItem } from "./FieldItem.tsx";
@@ -151,6 +151,10 @@ export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDeta
           onPutBack={putBack("displayName", of(t("Display name")))}
         />
       </header>
+
+      {table.unread ? (
+        <Notice title={t("The last sync could not read this table")}>{table.unreadReason}</Notice>
+      ) : null}
 
       <div className="dm-property">
         <div className="dm-property__head">

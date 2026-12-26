@@ -6,6 +6,7 @@ import {
   type TableDescription,
 } from "@aws-sdk/client-dynamodb";
 import { type FormSpec, type FormValue, listedRow, listedRows, NoviError } from "@novi/core";
+import { domainOf, REGION } from "../../../aws/regions.ts";
 import type {
   Pull,
   PullRequest,
@@ -18,10 +19,8 @@ import {
   type AwsPlace,
   awsError,
   credentialsFor,
-  domainOf,
   dynamoClient,
   isDynamoEndpoint,
-  REGION,
   ROLE_ARN,
   regionEndpoint,
   SCAN_ANSWER_BYTES,

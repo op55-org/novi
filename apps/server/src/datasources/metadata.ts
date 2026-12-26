@@ -97,6 +97,7 @@ function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean):
     access: { level: access.level, rowsLimited: limited },
     ...(forAdmin && row.uploadedBy ? { canManageUpload: true } : {}),
     ...(forAdmin ? { edited: knownEdits(row.edited, tableEditSchema.options) } : {}),
+    ...(forAdmin && row.found.unread !== undefined ? { unread: true } : {}),
   };
 }
 
@@ -157,6 +158,7 @@ function describeTable(
     }));
   return {
     ...summary,
+    ...(summary.unread ? { unreadReason: row.found.unread } : {}),
     fields,
     large: openingOf(row, fieldRows, access, engine, settings).large,
     accessKey: checker.tableAccessKey(secrets, row.id, access, fields),

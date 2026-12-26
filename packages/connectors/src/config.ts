@@ -33,6 +33,20 @@ export function secretSetting(config: FormValue, key: string): string | undefine
 }
 
 /**
+ * A key or token, which has no blanks of its own: refused with those that
+ * came along as it was copied. What a driver uses of a secret is what is
+ * saved of it, since that is what the server knows to take out of whatever
+ * a service says; so none is trimmed on its way to one. `what` names it.
+ */
+export function tokenSetting(config: FormValue, key: string, what: string): string | undefined {
+  const value = secretSetting(config, key);
+  if (value !== undefined && value !== value.trim()) {
+    throw invalidSetting(`Enter ${what} without the spaces or line breaks around it.`);
+  }
+  return value;
+}
+
+/**
  * Certificates in PEM (a control's `certificates`), trimmed; undefined when
  * absent or empty. Refuses anything else, as the server did before it stored
  * them.

@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import { expect, it } from "vitest";
 import { READ_SLACK } from "../src/batch-bytes.ts";
+import { exactNumbers, isRawNumber, rawNumber } from "../src/exact-json.ts";
 import { JsonRows, UnreadableAnswer } from "../src/json-rows.ts";
 import { NO_ROOM, TOO_LONG } from "../src/lines.ts";
 import { RecordingRoom } from "./support/room.ts";
@@ -66,6 +67,37 @@ it("finds rows inside the document, and objects as rows", async () => {
     expect(await all(rows)).toEqual(['{"Data":[{}]}', '{"Data":[]}']);
     expect(await rows.rest()).toMatchObject({ ResultSet: { More: true }, NextToken: "t" });
   }
+});
+
+it("takes for its rows, and skips, only what is at the path itself, and nothing in a list on the way", async () => {
+  const options = {
+    rows: ["result", "rows"],
+    skip: [["error", "deep"]],
+    documentBytes: 1000,
+  };
+  // Each holds rows by the same keys, with a list around one of the objects.
+  for (const document of [
+    { result: [{ rows: [[1]] }] },
+    { result: [[{ rows: [[1]] }]] },
+    [{ result: { rows: [[1]] } }],
+    { result: { rows: null }, others: [{ result: { rows: [[1]] } }] },
+    { error: [{ deep: [1] }], result: {} },
+  ]) {
+    for (const size of SIZES) {
+      const rows = new JsonRows(pieces(JSON.stringify(document), size), options);
+      expect(await all(rows)).toEqual([]);
+      expect(rows.found).toBe(false);
+      expect(await rows.rest()).toEqual(document);
+    }
+  }
+  // One in a list beside the rows is neither them nor a second list of them.
+  const beside = '{"others":[{"result":{"rows":[[1]]}}],"result":{"rows":[[2]]}}';
+  const rows = new JsonRows(pieces(beside, 5), options);
+  expect(await all(rows)).toEqual(["[2]"]);
+  expect(await rows.rest()).toEqual({
+    others: [{ result: { rows: [[1]] } }],
+    result: { rows: [] },
+  });
 });
 
 it("reads a document without rows, or with none in it", async () => {
@@ -333,6 +365,22 @@ it("drops a row its room cannot take, and says how much of it had arrived", asyn
   expect(await rows.next(READ_SLACK * 4)).toBe(NO_ROOM);
   expect(rows.dropped).toBeGreaterThan(READ_SLACK);
   expect(room.taken).toBe(0);
+});
+
+it("keeps each number as the text it was written as, and writes digits as a number", () => {
+  const [whole, decimal, small, text] = exactNumbers(
+    '[12345678901234567890, 0.10, 1e-7, "1"]',
+  ) as unknown[];
+  for (const [value, written] of [
+    [whole, "12345678901234567890"],
+    [decimal, "0.10"],
+    [small, "1e-7"],
+  ] as const) {
+    expect(isRawNumber(value) && value.rawJSON).toBe(written);
+  }
+  expect(isRawNumber(text)).toBe(false);
+  expect(JSON.stringify([rawNumber("-9007199254740993")])).toBe("[-9007199254740993]");
+  expect(() => rawNumber("1, 2")).toThrow(TypeError);
 });
 
 it("reads a document that is itself the rows, and refuses what is no list of them", async () => {

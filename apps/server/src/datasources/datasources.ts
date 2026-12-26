@@ -26,7 +26,7 @@ import { type EngineDefinition, engineLanguages } from "../engines.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { datasourceSecret } from "./connections.ts";
+import { datasourceSecret, wordsOf } from "./connections.ts";
 import { checkFormValue, secretControlKeys, splitSecrets } from "./forms.ts";
 import { queueSync, syncKey } from "./sync.ts";
 import { copyState, startCopyOver, stopCopySync, syncAgain } from "./synced.ts";
@@ -140,14 +140,36 @@ async function loadSource(services: Pick<Services, "db">, id: string): Promise<S
  * is (a host and port, a file); how far it got names its tables. Those are
  * for administrators: anyone else gets the state alone.
  */
-function syncState(row: SourceRow, administers: boolean): SyncState {
+function syncState(
+  services: Pick<Services, "secrets">,
+  row: SourceRow,
+  administers: boolean,
+): SyncState {
   return {
     status: row.syncStatus,
     startedAt: row.syncStartedAt?.toISOString() ?? null,
     lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
     lastError: administers ? row.lastSyncError : null,
-    progress: administers ? row.syncProgress : null,
+    progress: administers ? toldProgress(services, row) : null,
   };
+}
+
+/**
+ * How far a sync got, as it is told: the place it stands at is kept with
+ * the exact names it goes on from, which the source gave (`wordsOf`).
+ */
+function toldProgress(services: Pick<Services, "secrets">, row: SourceRow): SyncState["progress"] {
+  const progress = row.syncProgress;
+  if (progress === null || progress.through === null) return progress;
+  const { schema, name } = progress.through;
+  try {
+    const said = wordsOf(services.secrets, row);
+    const through = { schema: schema === null ? null : said(schema), name: said(name) };
+    return { ...progress, through };
+  } catch {
+    // Secrets this server cannot open: whether the names hold one is not known.
+    return { ...progress, through: null };
+  }
 }
 
 /** How many active tables each source has, for administrators' summaries. */
@@ -165,7 +187,7 @@ async function tableCounts(
 }
 
 async function summarize(
-  services: Pick<Services, "engines" | "pipeline">,
+  services: Pick<Services, "engines" | "pipeline" | "secrets">,
   checker: AccessChecker,
   row: SourceRow,
   counts: ReadonlyMap<string, number>,
@@ -186,7 +208,7 @@ async function summarize(
       canQuery: checker.isAdmin || grants.some((grant) => grant.level === "query"),
       canWriteNative: source.native,
     },
-    sync: syncState(row, checker.isAdmin),
+    sync: syncState(services, row, checker.isAdmin),
     capabilities: driver?.capabilities ?? null,
     keyTypes: engine?.dialect?.keyTypes ?? [],
     ...(engine?.dialect
@@ -251,7 +273,7 @@ export async function describeDatasource(
 
 /** The sources the subject may use: any grant above `none` (administrators: all). */
 export async function listDatasources(
-  services: Pick<Services, "engines" | "db" | "pipeline">,
+  services: Pick<Services, "engines" | "db" | "pipeline" | "secrets">,
   checker: AccessChecker,
 ): Promise<DatasourceSummary[]> {
   const rows = await services.db.select().from(dataSources).orderBy(asc(dataSources.name));
