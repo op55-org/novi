@@ -137,6 +137,7 @@ export const DATABRICKS: EngineDescriptor = {
     numbers: "whole",
     text: (left, right) => `${left} = ${right}`,
     other: { binary: "BINARY", json: "VARIANT" },
+    refused: ["BINARY"],
   },
   types: {
     integer: "INT",

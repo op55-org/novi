@@ -84,6 +84,8 @@ async function open(): Promise<Engine> {
     dialect: snowflake,
     descriptor: SNOWFLAKE,
     standIn: address === "" ? STAND_IN : undefined,
+    renamesRepeated:
+      address === "" ? "DuckDB, standing in, names the second x of a subquery x_1" : undefined,
     oneCase: address === "" ? "DuckDB, standing in, ignores the case of quoted names" : undefined,
     inProcess: address === "",
     async create(table, columns, rows) {

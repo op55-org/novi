@@ -241,6 +241,7 @@ export const TRINO: EngineDescriptor = {
     ],
     doubles: true,
     numbers: "whole",
+    text: (left, right) => `${left} = ${right}`,
   },
   types: {
     integer: "integer",
