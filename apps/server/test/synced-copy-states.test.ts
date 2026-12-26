@@ -42,6 +42,7 @@ import { killOn } from "./support/engine-host.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
+import { opening, waitFor } from "./support/waiting.ts";
 
 /**
  * What becomes of a synced source's copy when things go wrong, through the
@@ -408,9 +409,27 @@ describe("a pass that reads for a while", () => {
     const id = await addLedger();
     await runJobs();
     service.rows = [{ id: 4, amount: 40 }];
-    // The service takes a few of the pass's progress ticks to answer.
-    service.hold = new Promise<void>((resolve) => setTimeout(resolve, 3_500));
-    expect(await pass(id)).toBe("published");
+    // The service answers once the pass has written twice, a second apart, where it has got.
+    const answered = opening();
+    const reached = opening();
+    service.hold = answered.promise;
+    service.holding = reached.open;
+    const passing = pass(id);
+    await reached.promise;
+    /** The write the source's row is as of: each of the pass's is another. */
+    const written = async () =>
+      (
+        await server.services.db
+          .select({ by: sql<string>`xmin::text` })
+          .from(dataSources)
+          .where(eq(dataSources.id, id))
+      )[0]?.by;
+    for (let writes = 0; writes < 2; writes++) {
+      const before = await written();
+      await waitFor(async () => (await written()) !== before, "the pass's next progress");
+    }
+    answered.open();
+    expect(await passing).toBe("published");
     expect(await total(id)).toBe(40);
     // Its log line says how many rows it wrote, in a field the log's redaction leaves be.
     const published = server.logs.lines.filter(
@@ -638,7 +657,19 @@ describe("a wait the service asks for", () => {
       const id = await addLedger();
       await runJobs();
       service.wait = asked;
-      expect(await pass(id)).toBe("unfinished");
+      // The pass leaves the wait to a later one: its timers are held, so one that waited itself,
+      // however briefly, would not end.
+      let outcome: unknown;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        void pass(id).then((ended) => {
+          outcome = ended;
+        });
+        await waitFor(() => outcome !== undefined, "the pass's end without its wait");
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(outcome).toBe("unfinished");
       const after = await detail(id);
       expect(after.sync.status).toBe("incomplete");
       expect(after.copy?.lastRun?.outcome).toBe("waiting");
@@ -723,11 +754,11 @@ describe("a failure after a sync begins", () => {
 describe("a connection test that takes its time", () => {
   it("is answered after the bound on a request's arrival has passed, on a real socket", async () => {
     const id = await addLedger();
-    service.testMs = 1_500;
+    service.testMs = 2_500;
     // The shipped bounds (15 s, 30 s) shortened: they bound a request's arrival, not its answer.
     const http = createHttpServer(server.app.fetch, {
-      headersTimeout: 400,
-      requestTimeout: 600,
+      headersTimeout: 1_000,
+      requestTimeout: 1_500,
       connectionsCheckingInterval: 50,
     });
     await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
@@ -740,7 +771,7 @@ describe("a connection test that takes its time", () => {
       });
       expect(await response.json()).toEqual({ version: "ledger 1" });
       expect(response.status).toBe(200);
-      expect(Date.now() - started).toBeGreaterThanOrEqual(1_400);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(2_400);
     } finally {
       await new Promise((resolve) => http.close(resolve));
     }

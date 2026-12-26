@@ -17,7 +17,8 @@ import { loadUserSubject } from "../src/identity/subject.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { type Answer, type PictureRequest, Pictures } from "../src/subscriptions/pictures.ts";
 import { buildCombinedWorld } from "./support/combined-world.ts";
-import { buildSampleWorld, runResult } from "./support/sample-world.ts";
+import { sampleWorld } from "./support/sample-copies.ts";
+import { runResult } from "./support/sample-world.ts";
 import type { TestClient, TestServer } from "./support/server.ts";
 
 async function read(
@@ -80,17 +81,17 @@ async function compare(server: TestServer, client: TestClient, id: string) {
 }
 
 it("reads the same rows and CSV as opening a question, including saved and SQL inputs", async () => {
-  const w = await buildSampleWorld();
+  const w = await sampleWorld();
   try {
     for (const name of ["byStatus", "onByStatus", "onNative"] as const)
       await compare(w.server, w.clients.viewer, w.ids.questions[name]);
   } finally {
     await w.stop();
   }
-}, 60000);
+});
 
 it("binds a saved dashboard value to its SQL variable for the recipient", async () => {
-  const w = await buildSampleWorld();
+  const w = await sampleWorld();
   try {
     const { admin, viewer } = w.clients;
     const collectionId = w.ids.shared;
@@ -138,10 +139,10 @@ it("binds a saved dashboard value to its SQL variable for the recipient", async 
   } finally {
     await w.stop();
   }
-}, 60000);
+});
 
 it("says which filter a scheduled card could not take, and reads the card without a value", async () => {
-  const w = await buildSampleWorld();
+  const w = await sampleWorld();
   try {
     const { admin, viewer } = w.clients;
     const collectionId = w.ids.shared;
@@ -242,10 +243,10 @@ it("keeps the same per-person totals and CSV across two data sources", async () 
   } finally {
     await w.stop();
   }
-}, 60000);
+});
 
 it("finishes a matching run for every reader before looking up a shared picture", async () => {
-  const w = await buildSampleWorld();
+  const w = await sampleWorld();
   const { services, clock } = w.server;
   const id = w.ids.questions.byStatus;
   const signal = AbortSignal.timeout(40000);
@@ -308,4 +309,4 @@ it("finishes a matching run for every reader before looking up a shared picture"
     await pictures.close();
     await w.stop();
   }
-}, 60000);
+});

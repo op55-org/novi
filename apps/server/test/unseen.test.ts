@@ -340,7 +340,7 @@ describe("something a person may not see", () => {
           }),
       },
     ];
-  }, 60_000);
+  });
   afterAll(() => world.server.stop());
 
   it("answers every route as for an id that names nothing, whatever is sent", async () => {

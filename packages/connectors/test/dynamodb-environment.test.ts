@@ -174,7 +174,7 @@ function steady(request: Sent): Sent {
 const signedWith = (request: Sent) =>
   /Credential=([^,]+)/.exec(request.headers.authorization ?? "")?.[1]?.replace(/\/\d{8}\//, "/…/");
 
-describe("The DynamoDB kind's requests", { timeout: 120_000 }, () => {
+describe("The DynamoDB kind's requests", () => {
   it.each([
     ["keys", "an access key", {}],
     ["server", "the server's own credentials", SERVER_KEYS],

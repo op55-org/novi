@@ -1,5 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { meRoutes } from "@novi/core";
-import { count, eq } from "drizzle-orm";
+import { count, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentUsage, auditEvents, rateLimits } from "../src/db/schema.ts";
 import { makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
@@ -9,14 +10,17 @@ import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster
  * One token flooding the endpoint, as the security review did: tool calls
  * once its budget is spent, lists of tools, and batches, many at a time.
  * Past its requests a minute every request is refused before anything else
- * is done for it; a batch is refused whole; a spent budget's refusals are
- * recorded once; and another person's request meanwhile waits about as
- * long as it does on a quiet server. On PGlite and on PostgreSQL.
+ * is done for it, on three reads and no write; a batch is refused whole; a
+ * spent budget's refusals are recorded once; and other people are answered
+ * meanwhile. On PGlite, where a server's statements are seen, and on
+ * PostgreSQL.
  */
 
 /** Requests a minute for the token, and its person, in these tests. */
 const LIMIT = { token: 40, person: 80 };
 const BUDGET = { calls: 5, statements: 10, rows: 1_000, bytes: 10_000_000, bytesRead: null };
+/** Requests in the flood. */
+const FLOOD = 480;
 
 const call = (id: number) => ({
   jsonrpc: "2.0",
@@ -26,8 +30,8 @@ const call = (id: number) => ({
 });
 const list = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/list" });
 
-const median = (values: readonly number[]) =>
-  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+/** The table a statement reads first, or the statement where it does anything but read. */
+const readsOf = (text: string) => /^select .*? from "(\w+)"/s.exec(text)?.[1] ?? text;
 
 for (const kind of CLUSTER_DATABASES) {
   describe(`one token flooding the endpoint, on ${kind}`, () => {
@@ -39,7 +43,7 @@ for (const kind of CLUSTER_DATABASES) {
         requestsPerMinute: LIMIT,
         tokenBudget: BUDGET,
       });
-    }, 120_000);
+    });
 
     afterAll(() => cluster?.stop());
 
@@ -58,14 +62,7 @@ for (const kind of CLUSTER_DATABASES) {
       };
     };
 
-    /** Another person's page data, timed. */
-    const other = async () => {
-      const started = performance.now();
-      await cluster.client(0, "admin").ok(meRoutes.get, {});
-      return performance.now() - started;
-    };
-
-    it("refuses past its limit before any work, counts nothing more, and leaves others their speed", async () => {
+    it("refuses past its limit before any work, counts nothing more, and answers others meanwhile", async () => {
       const token = await makeToken(cluster.client(0, "analyst"), []);
       const novi = cluster.servers[0]?.novi;
       if (!novi) throw new Error("The cluster has no server.");
@@ -87,10 +84,10 @@ for (const kind of CLUSTER_DATABASES) {
       }
       const before = await rows();
       expect(before.audited - start.audited).toBe(BUDGET.calls + 1);
-      const quiet: number[] = [];
-      for (let index = 0; index < 10; index++) quiet.push(await other());
+      // The minute counted so far lasts until the test ends, however long the flood takes.
+      await cluster.db.update(rateLimits).set({ windowStart: sql`now() + interval '1 hour'` });
 
-      // 16 at a time, 480 requests: single calls, single lists, and batches of 100 lists.
+      // 16 at a time: single calls, single lists, and batches of 100 lists.
       const statuses = new Map<string, number>();
       const kinds = {
         call: () => call(1),
@@ -99,24 +96,28 @@ for (const kind of CLUSTER_DATABASES) {
       };
       const names = Object.keys(kinds) as (keyof typeof kinds)[];
       let sent = 0;
+      let answered = 0;
       let flooding = true;
       const worker = async () => {
-        while (sent < 480) {
+        while (sent < FLOOD) {
           const name = names[sent % names.length] ?? "call";
           sent++;
           const answer = await send(kinds[name]());
           await answer.arrayBuffer();
+          answered++;
           const key = `${name} ${answer.status}`;
           statuses.set(key, (statuses.get(key) ?? 0) + 1);
         }
       };
       const total = (status: number) =>
         names.reduce((sum, name) => sum + (statuses.get(`${name} ${status}`) ?? 0), 0);
-      const meanwhile: number[] = [];
+      // Another person asks all the while, one request after another. How far the flood had come at
+      // each of their answers, in its own answers and not in time, which a busy machine stretches.
+      const cameAt: number[] = [];
       const watcher = (async () => {
         while (flooding) {
-          meanwhile.push(await other());
-          await new Promise((resolve) => setTimeout(resolve, 5));
+          await cluster.client(0, "admin").ok(meRoutes.get, {});
+          cameAt.push(answered);
         }
       })();
       await Promise.all(Array.from({ length: 16 }, worker));
@@ -126,7 +127,7 @@ for (const kind of CLUSTER_DATABASES) {
 
       // Counted: the six calls before, and the first requests of the flood up to the limit.
       const counted = LIMIT.token - (BUDGET.calls + 1);
-      expect(total(429)).toBe(480 - counted);
+      expect(total(429)).toBe(FLOOD - counted);
       // Of those counted, each batch is refused whole; the rest are answered.
       expect(total(200) + total(400)).toBe(counted);
       expect(statuses.get("batch 200")).toBeUndefined();
@@ -137,9 +138,35 @@ for (const kind of CLUSTER_DATABASES) {
       expect(after.calls).toBe(before.calls);
       // The token's and person's counters for the minute, and the note of the first refusal.
       expect(after.limits - before.limits).toBeLessThanOrEqual(3);
-      // Another person's request: within a small multiple of its quiet time. Held loosely, as a
-      // busy machine slows both: without the limit, batches alone held it for seconds.
-      expect(median(meanwhile)).toBeLessThan(Math.max(20 * median(quiet), median(quiet) + 150));
-    }, 120_000);
+      // Others were answered during every quarter of the flood, not once it was over.
+      const quarter = FLOOD / 4;
+      const during = [0, 1, 2, 3].map(
+        (n) => cameAt.filter((at) => at > n * quarter && at < (n + 1) * quarter).length,
+      );
+      expect(
+        during.filter((answers) => answers === 0),
+        `the others' answers in each quarter: ${during}`,
+      ).toEqual([]);
+
+      // What refusing one costs, of each kind: whether agents may connect is read, its token, and
+      // the token's count, and that is all.
+      // Its own statements alone: the server's heartbeats and other work of its own go on meanwhile.
+      if (kind === "pglite") {
+        const request = new AsyncLocalStorage<string[]>();
+        cluster.servers[0]?.stage.hold((text) => {
+          request.getStore()?.push(text);
+          return false;
+        });
+        for (const name of names) {
+          const statements: string[] = [];
+          const answer = await request.run(statements, () => send(kinds[name]()));
+          expect({ name, status: answer.status }).toEqual({ name, status: 429 });
+          expect({ name, sent: statements.map(readsOf) }).toEqual({
+            name,
+            sent: ["settings", "access_tokens", "rate_limits"],
+          });
+        }
+      }
+    });
   });
 }

@@ -1,7 +1,7 @@
 import type { ColumnInfo, Expr, RelationInfo, StructuredQuery, TemporalStorage } from "@novi/core";
 import { col } from "@novi/core";
 import type { ColumnTypes } from "./engines/descriptor.ts";
-import { DATASOURCE } from "./fixtures.ts";
+import { DATASOURCE, describedColumn } from "./fixtures.ts";
 
 /** Tables of times stored in each way, for the tests of filters on stored times. */
 
@@ -34,19 +34,7 @@ export const column = (
   baseType: ColumnInfo["baseType"],
   storage: TemporalStorage | null,
   databaseType: string | null,
-): ColumnInfo => ({
-  name,
-  displayName: name,
-  baseType,
-  databaseType,
-  semanticType: null,
-  temporalStorage: storage,
-  primaryKey: false,
-  foreignKey: null,
-  visibility: "visible",
-  display: null,
-  fingerprint: null,
-});
+): ColumnInfo => describedColumn(name, baseType, databaseType, storage, false);
 
 /** `times`: an id, and a column for each way of storing a time, of the engine's `types`. */
 export const timesRelation = (schema: string | null, types: ColumnTypes): RelationInfo => ({

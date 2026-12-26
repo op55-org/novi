@@ -114,7 +114,7 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
         groupIds: [],
       });
       agent = await connect(server, (await makeToken(analyst, ALL)).secret);
-    }, 120_000);
+    });
 
     afterAll(async () => {
       await agent?.close();

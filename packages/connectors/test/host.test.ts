@@ -50,7 +50,7 @@ async function untilEngine(ready: () => boolean) {
   expect(ready()).toBe(true);
 }
 
-describe("a hosted driver", { timeout: 15000 }, () => {
+describe("a hosted driver", () => {
   it("shares one process per key and keeps unkeyed runs apart from them", async () => {
     const connection = await registration().connect(
       {},

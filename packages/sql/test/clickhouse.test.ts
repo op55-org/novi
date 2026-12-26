@@ -283,7 +283,7 @@ forEachEngine(
             granules: 1,
           });
         }
-      }, 60_000);
+      });
     });
   },
   { of: [CLICKHOUSE] },

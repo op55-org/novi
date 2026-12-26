@@ -35,8 +35,10 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: "happy-dom",
       setupFiles: ["./test/setup.ts"],
-      // Longer than the wait in test/setup.ts, so a slow wait fails as itself.
-      testTimeout: 20_000,
+      // For a test that hangs: no busy machine reaches it, and no test needs one of its own.
+      // Far longer than the wait in test/setup.ts, so a wait for what never comes fails as itself.
+      testTimeout: 300_000,
+      hookTimeout: 300_000,
       include: ["test/**/*.test.{ts,tsx}"],
     },
   };

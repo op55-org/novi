@@ -123,7 +123,7 @@ forEachEngine(({ engines, descriptor, it }) => {
         [0, 1, 2, 3].map((row) => [row + 1, ...types.map((column) => column.values[row] ?? null)]),
       );
     }
-  }, 60_000);
+  });
 
   for (const column of types) {
     for (const through of ["table", "native question"] as const) {

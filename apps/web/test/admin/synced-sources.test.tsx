@@ -87,11 +87,11 @@ describe("a data source Novi copies", () => {
     expect(api.callsTo("POST", /\/sync\/stop$/)).toHaveLength(1);
 
     // The server's next answer: stopped, as asked; not an error.
-    expect(await screen.findByText("Sync stopped", {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByText("Sync stopped")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(document.querySelector(".ui-notice[data-tone='danger']")).toBeNull();
     expect(await screen.findByRole("button", { name: "Sync now" })).toBeTruthy();
-  }, 20_000);
+  });
 
   it("says that a sync waits for a server to begin it, and follows it until it ends", async () => {
     const api = new FakeNovi();
@@ -188,7 +188,7 @@ describe("a data source Novi copies", () => {
     expect(api.callsTo("POST", /\/copy\/start-over$/)).toHaveLength(1);
     expect(await screen.findByText("Making the copy of “Boards” again")).toBeTruthy();
     expect(await screen.findByRole("button", { name: /Stop sync|Syncing/ })).toBeTruthy();
-  }, 15_000);
+  });
 
   it("is not offered a copy to start over when it is a database", async () => {
     const user = userEvent.setup();

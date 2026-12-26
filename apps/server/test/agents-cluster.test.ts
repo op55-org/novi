@@ -48,7 +48,7 @@ for (const kind of CLUSTER_DATABASES) {
         tokenBudget: { calls: 4, statements: 2, rows: 1_000, bytes: 10_000_000, bytesRead: null },
         personBudget: { calls: 6, statements: 3, rows: 1_000, bytes: 10_000_000, bytesRead: null },
       });
-    }, 120_000);
+    });
 
     afterAll(async () => {
       for (const client of opened) await client.close().catch(() => undefined);

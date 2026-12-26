@@ -23,6 +23,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
 import { HOOK_POINTS, type HookPoint, type RunHook } from "../src/pipeline/pipeline.ts";
+import { statementSent } from "./support/engine-host.ts";
+import { sampleWorld } from "./support/sample-copies.ts";
 import {
   buildSampleWorld,
   rawRequest,
@@ -33,6 +35,7 @@ import {
 } from "./support/sample-world.ts";
 import { changeSource } from "./support/server.ts";
 import { readField, tablesWithFields } from "./support/tables.ts";
+import { counting, waitFor } from "./support/waiting.ts";
 
 /**
  * Runs through the real pipeline: dashboards, limits, cancellation, time
@@ -43,19 +46,18 @@ import { readField, tablesWithFields } from "./support/tables.ts";
 const ENDLESS =
   "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c WHERE x % 5000000 = 0";
 
-/** One step of several seconds: SQLite does not return to JavaScript until the count is done. */
+/** One step of hours: SQLite does not return to JavaScript until the count is done. */
 const LONG_STEP =
-  "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 40000000) SELECT count(*) AS n FROM c";
+  "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT count(*) AS n FROM c";
+
+/**
+ * Rounds of 100 ms a stopped SQLite run has to give back its places. Its
+ * process is ended, not asked: in one long step it could not answer. So this
+ * is short of the two seconds a process that is asked is given.
+ */
+const ENDED_AT_ONCE = 15;
 
 type Row = Record<string, string | number | null>;
-
-async function waitFor(check: () => Promise<boolean>, ms = 10_000): Promise<void> {
-  const until = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > until) throw new Error("Timed out waiting.");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 
 const byKey = (events: RunEvent[], key: string) =>
   events.filter((event) => "key" in event && event.key === key);
@@ -63,8 +65,8 @@ const byKey = (events: RunEvent[], key: string) =>
 describe("with the server's own limits", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld();
-  }, 120_000);
+    world = await sampleWorld();
+  });
   afterAll(() => world?.stop());
   const sql = (text: string, ...params: (string | number)[]) =>
     world.sample.prepare(text).all(...params) as Row[];
@@ -278,7 +280,7 @@ describe("with the server's own limits", () => {
       const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       const first = new TextDecoder().decode((await reader.read()).value);
       expect(JSON.parse(first.split("\n")[0] ?? "")).toMatchObject({ type: "started" });
-      const stopped = Date.now();
+      const rounds = counting(100);
       await reader.cancel();
       await waitFor(async () => {
         const rows = await world.server.services.db
@@ -292,7 +294,7 @@ describe("with the server's own limits", () => {
           );
         return rows.length > 0;
       });
-      expect(Date.now() - stopped).toBeLessThan(5000);
+      expect(rounds()).toBeLessThan(50);
       // The place is given back once the stopped host has exited.
       await waitFor(
         async () => world.server.services.pipeline.gate.running(`user:${adminId}`) === 0,
@@ -307,15 +309,18 @@ describe("with the server's own limits", () => {
   });
 
   describe("a stopped SQLite run", () => {
-    it("gives back its places within the stop grace, even in one long step", async () => {
+    it("gives back its places though its one step would go on for hours", async () => {
       const adminId = (await world.clients.admin.me()).user.id;
+      const underWay = statementSent("sqlite/engine.ts");
       const response = await rawRequest(world.server, world.clients.admin, runRoutes.adHoc, {
         body: { query: world.native(LONG_STEP) },
       });
       const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       const first = new TextDecoder().decode((await reader.read()).value);
       const runId = (JSON.parse(first.split("\n")[0] ?? "") as { runId: string }).runId;
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // SQLite takes its first step as it is sent the statement, and answers nothing until it has.
+      await underWay;
+      const rounds = counting(100);
       await reader.cancel();
       await waitFor(async () => {
         const [row] = await world.server.services.db
@@ -325,12 +330,13 @@ describe("with the server's own limits", () => {
         return row?.errorCode === "query-cancelled";
       });
       const { gate, stops } = world.server.services.pipeline;
-      await waitFor(async () => gate.running(`user:${adminId}`) === 0, 2000);
+      await waitFor(async () => gate.running(`user:${adminId}`) === 0);
+      expect(rounds()).toBeLessThan(ENDED_AT_ONCE);
       expect(gate.running(`source:${world.ids.source}`)).toBe(0);
       expect(stops.open).toBe(0);
       expect(stops.sent).toBeGreaterThan(0);
       expect(stops.unconfirmed).toBe(0);
-    }, 90_000);
+    });
   });
 
   describe("time zones", () => {
@@ -848,12 +854,13 @@ describe("with the server's own limits", () => {
 describe("the cache", () => {
   let world: SampleWorld;
   beforeAll(async () => {
+    // Its own sample file: a test here changes its tables.
     world = await buildSampleWorld();
     await world.server.services.db
       .update(dataSources)
       .set({ cacheTtlSeconds: 60 })
       .where(eq(dataSources.id, world.ids.source));
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   const run = (who: keyof SampleWorld["clients"], id = world.ids.questions.byStatus) =>
@@ -948,7 +955,7 @@ describe("the cache", () => {
 describe("with low limits", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld({
+    world = await sampleWorld({
       runLimits: {
         maxResultBytes: 20_000,
         timeoutMs: 1_500,
@@ -958,7 +965,7 @@ describe("with low limits", () => {
       },
     });
     await changeSource(world.clients.admin, world.ids.source, { statementLimit: 2 });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("cuts a result at the byte limit and says so", async () => {
@@ -975,10 +982,12 @@ describe("with low limits", () => {
     const events = await runEvents(world.clients.admin, runRoutes.adHoc, {
       body: { query: world.native(LONG_STEP) },
     });
+    const rounds = counting(100);
     expect(events.at(-1)).toMatchObject({ type: "error", error: { code: "query-timeout" } });
     expect(events.filter((event) => event.type === "heartbeat").length).toBeGreaterThan(3);
     const { gate } = world.server.services.pipeline;
-    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0, 2000);
+    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0);
+    expect(rounds()).toBeLessThan(ENDED_AT_ONCE);
   });
 
   it("holds the whole run to its time limit, not only the database's part", async () => {
@@ -1026,7 +1035,7 @@ describe("with low limits", () => {
   it("refuses when the data source has no place, with why", async () => {
     // Runs stopped by earlier tests keep their places until their hosts exit.
     const gate = world.server.services.pipeline.gate;
-    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0, 30_000);
+    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0);
     const open = [];
     // Two different statements: identical ones would share one execution.
     for (const [who, text] of [

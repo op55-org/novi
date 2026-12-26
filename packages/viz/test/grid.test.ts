@@ -6,26 +6,13 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
   clickedValues,
-  type Drawing,
-  type GridDrawing,
   gridCellClick,
   gridModelOptions,
-  type PivotDrawing,
   pivotCellClick,
   pivotModelOptions,
   toHercegTable,
 } from "../src/index.ts";
-import { draw } from "./helpers.ts";
-
-function grid(drawing: Drawing): GridDrawing {
-  if (drawing.kind !== "grid") throw new Error(`drew a ${drawing.kind}, not a grid`);
-  return drawing;
-}
-
-function pivot(drawing: Drawing): PivotDrawing {
-  if (drawing.kind !== "pivot") throw new Error(`drew a ${drawing.kind}, not a pivot`);
-  return drawing;
-}
+import { draw, gridOf, pivotOf } from "./helpers.ts";
 
 describe("grid models of drawings", () => {
   it("distinguishes years on either side of year one in the result's time zone", async () => {
@@ -39,7 +26,7 @@ describe("grid models of drawings", () => {
         [-62135596800000, Date.parse("2026-01-01")],
       ],
     );
-    const { fields } = grid((await draw("table", dates)).drawing);
+    const { fields } = gridOf((await draw("table", dates)).drawing);
     const write = (field: string, value: number) =>
       displayOf(fields, { field, kind: "time" }, { timeZone: "UTC", locale: "en-US" }).text(value);
     expect(write("stamp", -62135650740000)).toContain("1 BC");
@@ -50,13 +37,13 @@ describe("grid models of drawings", () => {
   it("keeps a page's view, so its sort survives new columns and fields", async () => {
     const result = fixtures.revenueByMonth();
     const table = toHercegTable(result);
-    const first = grid((await draw("table", result)).drawing);
+    const first = gridOf((await draw("table", result)).drawing);
     const options = gridModelOptions(first, table);
     const model = createGridModel(options);
     model.setSort([{ field: "sum_total", order: "descending" }]);
     const sorted = model.rowAt(0);
 
-    const next = grid((await draw("table", result, { totals: true, hidden: ["count"] })).drawing);
+    const next = gridOf((await draw("table", result, { totals: true, hidden: ["count"] })).drawing);
     const again = gridModelOptions(next, table, model.data);
     expect(again.data).toBe(model.data);
     model.setColumns(again.columns);
@@ -91,7 +78,7 @@ describe("grid models of drawings", () => {
         [2.5, "South", "B", 4],
       ],
     );
-    const drawing = grid((await draw("table", result, { totals: true })).drawing);
+    const drawing = gridOf((await draw("table", result, { totals: true })).drawing);
     const options = gridModelOptions(drawing, toHercegTable(result));
     expect(options.totalsLabel).toEqual({ column: ["region", "team"] });
     const model = createGridModel(options);
@@ -125,7 +112,7 @@ describe("grid models of drawings", () => {
 
   it("reads a grid's cell click as the result's row and column, however it is sorted", async () => {
     const result = fixtures.revenueByMonth();
-    const drawing = grid((await draw("table", result)).drawing);
+    const drawing = gridOf((await draw("table", result)).drawing);
     const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
     model.setSort([{ field: "sum_total", order: "descending" }]);
     const click = gridCellClick(model, { rowIndex: 0, column: "sum_total" });
@@ -142,7 +129,7 @@ describe("grid models of drawings", () => {
 
   it("reads a pivot's cell click by the column the pivot generated", async () => {
     const result = fixtures.revenueByCategoryAndStatus();
-    const drawing = pivot(
+    const drawing = pivotOf(
       (
         await draw("pivot", result, {
           rows: "product__category",

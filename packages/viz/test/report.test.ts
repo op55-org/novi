@@ -109,6 +109,6 @@ describe("what Herceg leaves out of a drawing", () => {
         }
       }
       expect([...faults]).toEqual([]);
-    }, 120_000);
+    });
   }
 });

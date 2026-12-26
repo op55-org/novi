@@ -11,6 +11,7 @@ import {
   type SampleWorld,
 } from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * Downloads: every row of a question, a card, or a query, written from the
@@ -20,20 +21,12 @@ import type { TestClient } from "./support/server.ts";
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld();
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 type Row = Record<string, string | number | null>;
 const sql = (text: string, ...params: (string | number)[]) =>
   world.sample.prepare(text).all(...params) as Row[];
-
-async function waitFor(check: () => boolean | Promise<boolean>, ms = 10_000): Promise<void> {
-  const until = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > until) throw new Error("Timed out waiting.");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 
 /** The CSV's lines without the byte order mark, the last empty one dropped. */
 const csvLines = (text: string) => text.replace(/^﻿/, "").split("\r\n").slice(0, -1);
@@ -256,7 +249,7 @@ describe("a download", () => {
   it("cancels its statement and gives back its place when the client goes", async () => {
     const pipeline = world.server.services.pipeline;
     // An earlier download may still be giving back its place.
-    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0, 30_000);
+    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0);
     const query = world.native(
       "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c",
     );
@@ -273,7 +266,7 @@ describe("a download", () => {
     await reader.read();
     expect(pipeline.gate.running(`source:${world.ids.source}`)).toBe(1);
     await reader.cancel();
-    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0, 30_000);
+    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0);
     await waitFor(async () =>
       (await downloads()).some((run) => run.errorCode === "query-cancelled"),
     );

@@ -14,8 +14,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
 import { type MemoryHold, MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
 import { bytePieces, eventLine, PIECE_BYTES, QUEUE_BYTES } from "../src/pipeline/stream.ts";
+import { sampleWorld } from "./support/sample-copies.ts";
 import {
-  buildSampleWorld,
   rawRequest,
   rawRunEvents,
   runError,
@@ -23,6 +23,7 @@ import {
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * How runs reach their clients: identical statements shared across
@@ -57,14 +58,6 @@ async function firstGrant(
   }
 }
 
-async function waitFor(check: () => Promise<boolean> | boolean, ms = 10_000): Promise<void> {
-  const until = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > until) throw new Error("Timed out waiting.");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
 /** A stream's events read by hand, as they come, until `until` says stop. */
 async function readUntil(
   response: Response,
@@ -91,15 +84,13 @@ async function readUntil(
 describe("identical statements, with one place per person", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld({
+    world = await sampleWorld({
       runLimits: { perUser: 1, queueWaitMs: 300, heartbeatMs: 50, maxWaiters: 25 },
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
-  it("run once for twenty runs sent at once, none waiting for a place", {
-    timeout: 60_000,
-  }, async () => {
+  it("run once for twenty runs sent at once, none waiting for a place", async () => {
     let executions = 0;
     let counting = true;
     world.server.services.pipeline.hooks.add("afterExecute", (view) => {
@@ -143,7 +134,7 @@ describe("identical statements, with one place per person", () => {
     expect(pipeline.gate.running(`source:${world.ids.source}`)).toBe(1);
     await two.reader.cancel();
     await waitFor(() => pipeline.executions.size === 0);
-    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0, 30_000);
+    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0);
   });
 
   it("refuse waiters past the bound on one execution", async () => {
@@ -168,7 +159,7 @@ describe("identical statements, with one place per person", () => {
 
   it("say in heartbeats whether a run waits for a place or runs", async () => {
     const pipeline = world.server.services.pipeline;
-    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0, 30_000);
+    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0);
     const holding = await rawRequest(world.server, world.clients.analyst, runRoutes.adHoc, {
       body: { query: world.native(`${ENDLESS} AND x > 4`) },
     });
@@ -199,8 +190,8 @@ describe("identical statements, with one place per person", () => {
 describe("a client that does not read", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld({ runLimits: { stallMs: 500, heartbeatMs: 50 } });
-  }, 120_000);
+    world = await sampleWorld({ runLimits: { stallMs: 500, heartbeatMs: 50 } });
+  });
   afterAll(() => world?.stop());
 
   it("has its runs cancelled, and every result it held given back", async () => {
@@ -241,7 +232,7 @@ describe("a client that does not read", () => {
     const reader = (response.body as ReadableStream<Uint8Array>).getReader();
     await reader.read();
     // Nothing more is read. Within the stall limit the work stops and lets go.
-    await waitFor(() => pipeline.memory.held === 0 && pipeline.executions.size === 0, 5_000);
+    await waitFor(() => pipeline.memory.held === 0 && pipeline.executions.size === 0);
     await new Promise((resolve) => setTimeout(resolve, 300));
     const recorded = await world.server.services.db
       .select()
@@ -301,7 +292,7 @@ describe("a client that does not read", () => {
 describe("the bound on results the server holds", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld({
+    world = await sampleWorld({
       runLimits: {
         maxResultBytes: 400_000,
         heldResultBytes: 400_000,
@@ -309,7 +300,7 @@ describe("the bound on results the server holds", () => {
         stallMs: 10_000,
       },
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("refuses a run while the results held leave no room for its first grant", async () => {
@@ -724,12 +715,12 @@ describe("the bound on results the server holds", () => {
 describe("a fresh run", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld();
+    world = await sampleWorld();
     await world.server.services.db
       .update(dataSources)
       .set({ cacheTtlSeconds: 600 })
       .where(eq(dataSources.id, world.ids.source));
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("skips the cache, replaces its entry, and is authorized as any run", async () => {

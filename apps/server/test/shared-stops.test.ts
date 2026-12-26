@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { open, opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { open, run } from "./support/cluster-runs.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A statement stopped on an engine with no time limit of its own, which
@@ -52,9 +53,7 @@ async function withStops(
 
 for (const database of CLUSTER_DATABASES) {
   describe(`a stop waited out on an engine with no time limit, two servers on ${database}`, () => {
-    it("keeps its place until the stop settles: another server's run waits for it", {
-      timeout: 60_000,
-    }, async () => {
+    it("keeps its place until the stop settles: another server's run waits for it", async () => {
       const { on, openStops } = await withStops(database, {
         timeoutMs: 3_000,
         queueWaitMs: 60_000,
@@ -76,9 +75,7 @@ for (const database of CLUSTER_DATABASES) {
       expect(on.servers[0]?.novi.services.pipeline.stops.unconfirmed).toBe(1);
     });
 
-    it("counts a wait for that place as the run's own: past its time for a turn it is refused as busy", {
-      timeout: 60_000,
-    }, async () => {
+    it("counts a wait for that place as the run's own: past its time for a turn it is refused as busy", async () => {
       const { on } = await withStops(database, { timeoutMs: 20_000, queueWaitMs: 1_000 });
       const reader = await open(on, 0, "analyst", on.native("select 'stopped' as n"));
       await waitFor(() => on.source.running === 1);
@@ -91,9 +88,7 @@ for (const database of CLUSTER_DATABASES) {
       expect(on.source.received).toHaveLength(1);
     });
 
-    it("gives the place back when its server stops, saying so, and a run waiting on it takes the statement over", {
-      timeout: 60_000,
-    }, async () => {
+    it("gives the place back when its server stops, saying so, and a run waiting on it takes the statement over", async () => {
       const { on, openStops } = await withStops(database, {
         timeoutMs: 20_000,
         queueWaitMs: 30_000,

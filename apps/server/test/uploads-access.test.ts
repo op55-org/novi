@@ -192,7 +192,7 @@ it("applies upload authority, draft privacy and management rules to every route"
     await server.stop();
     await rm(folder, { recursive: true, force: true });
   }
-}, 60000);
+});
 
 // The routes take a web session alone. The decision also meets a person
 // narrowed to an agent or to a public link's visitor, each acting for them.

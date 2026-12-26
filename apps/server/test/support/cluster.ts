@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import {
   attr,
   authRoutes,
@@ -36,6 +36,7 @@ import { createPasswordHasher } from "../../src/platform/passwords.ts";
 import { createSecretBox } from "../../src/platform/secret-box.ts";
 import { reportingStop, type StopStep } from "../../src/platform/stopping.ts";
 import { type CountingState, countingState, createCountingDriver } from "./counting-driver.ts";
+import { migratedPglite } from "./embedded.ts";
 import { permissiveContext } from "./fake-driver.ts";
 import { changePerson, makeGroup, ORIGIN, TEST_KEY, TestClient } from "./server.ts";
 import { AdvisoryLocks, ServerStage, type Stage } from "./stage.ts";
@@ -265,7 +266,7 @@ export async function pgliteDatabase(
   signals: "bus" | "none",
   transactions: "serial" | "interleaved",
 ): Promise<ClusterDatabase> {
-  const pglite = await PGlite.create();
+  const pglite = await migratedPglite();
   const bus = signals === "bus" ? signalBus() : () => noSignals;
   const locks = transactions === "interleaved" ? new AdvisoryLocks() : null;
   return {
@@ -315,8 +316,8 @@ async function postgresDatabase(
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
   const name = `novi_test_${randomBytes(6).toString("hex")}`;
-  // The name is made here of letters and digits; quoted as an identifier all the same.
-  await admin.query(`create database "${name}"`);
+  // The names are made here of letters and digits; quoted as identifiers all the same.
+  await admin.query(`create database "${name}" template "${inject("template").postgres}"`);
   if (defaultIsolation !== undefined) {
     // One of three fixed words, checked here: a setting's value cannot be a bound parameter.
     if (!["read committed", "repeatable read", "serializable"].includes(defaultIsolation)) {

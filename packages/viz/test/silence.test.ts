@@ -143,6 +143,6 @@ describe("a stored value is used or said", () => {
         }
       }
       expect([...faults]).toEqual([]);
-    }, 60_000);
+    });
   }
 });

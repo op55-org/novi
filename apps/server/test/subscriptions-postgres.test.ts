@@ -6,10 +6,10 @@ import { rateLimits, sendings, subscriptions } from "../src/db/schema.ts";
 import type { Services } from "../src/services.ts";
 import * as calendar from "../src/subscriptions/schedule.ts";
 import { ON_POSTGRES, POSTGRES_URL } from "./support/cluster.ts";
-import { opening } from "./support/cluster-runs.ts";
 import { manualClock } from "./support/server.ts";
 import { confirmed } from "./support/subscribing.ts";
 import { type TwoServers, twoServers } from "./support/two-servers.ts";
+import { opening } from "./support/waiting.ts";
 
 // Two servers' transactions overlap only on a real PostgreSQL. A daily 09:01 is due a minute
 // after the clock starts.

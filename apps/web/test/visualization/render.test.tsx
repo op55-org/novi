@@ -46,7 +46,7 @@ describe("every visualization", () => {
           />
         </div>,
       );
-      await waitFor(() => expect(onRender).toHaveBeenCalled(), { timeout: 4000 });
+      await waitFor(() => expect(onRender).toHaveBeenCalled());
       expect(onRender.mock.calls[0]?.[0].type).toBe(type);
       expect(screen.queryByText("Novi could not draw this visualization")).toBeNull();
       expect(console.messages).toEqual([]);

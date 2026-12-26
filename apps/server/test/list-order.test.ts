@@ -265,7 +265,7 @@ describe("what a part reads", () => {
       );
     }
     await counted.client.query("analyze");
-  }, 120_000);
+  });
   afterAll(() => world.server.stop());
 
   it("reads what an administrator's part needs, not a batch", async () => {

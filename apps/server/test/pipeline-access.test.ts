@@ -31,7 +31,7 @@ import type { TestClient } from "./support/server.ts";
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld();
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** `ok`, or the code of the run's error; for a dashboard, of one card's (or the whole dashboard's). */
@@ -457,11 +457,12 @@ describe("questions built on questions", () => {
       ...world.table("orders"),
       stages: [{ fields: [col("id"), col("total")] }],
     });
-    const started = performance.now();
+    const before = process.cpuUsage();
     for (let level = 1; level <= 5; level++)
       previous = await save(`Doubled ${level}`, doubled(previous));
-    // Five levels hold 63 bodies of questions; deciding them stayed quick.
-    expect(performance.now() - started).toBeLessThan(10_000);
+    // Five levels hold 63 bodies of questions; deciding them took little of the processor.
+    const used = process.cpuUsage(before);
+    expect((used.user + used.system) / 1000).toBeLessThan(10_000);
     const error = await runError(world.clients.analyst, runRoutes.adHoc, {
       body: { query: doubled(previous) },
     });

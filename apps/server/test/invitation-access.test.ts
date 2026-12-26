@@ -25,7 +25,7 @@ let world: World;
 
 beforeAll(async () => {
   world = await buildWorld();
-}, 120_000);
+});
 afterAll(() => world.server.stop());
 
 /** Sets Everyone's grant on the root, keeping every other grant. */

@@ -1,6 +1,6 @@
 import { NoviError } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database, Readiness } from "../src/db/database.ts";
 import { jobs } from "../src/db/schema.ts";
 import { createJobQueue, type JobHandler, WouldRepeat } from "../src/jobs/queue.ts";
@@ -8,6 +8,7 @@ import type { Clock } from "../src/platform/clock.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
+import { inRounds, settled, waitFor } from "./support/waiting.ts";
 
 /**
  * Job leases: two queues over one database stand for two servers. A claim
@@ -145,7 +146,10 @@ describe("job leases", () => {
 
   it("renews a running job's lease, so another server does not take it", async () => {
     const name = kind();
-    const first = queue({ leaseMs: SHORT_LEASE_MS, renewMs: 50 });
+    // Renewed thirty times before it would run out, so late renewals of a busy machine reach it too.
+    const leaseMs = 1_500;
+    const renewMs = leaseMs / 30;
+    const first = queue({ leaseMs, renewMs });
     const second = queue();
     const working = blocking();
     first.register(name, working.handler);
@@ -155,21 +159,25 @@ describe("job leases", () => {
     const id = await server.services.jobs.enqueue(server.services.db, { kind: name });
     const running = first.runNext();
     await working.started;
-    const [claimed] = await server.services.db
-      .select({ at: sql<string>`now()::text` })
-      .from(jobs)
-      .where(eq(jobs.id, id ?? ""));
-
-    // Renewed again and again: long after the lease the claim took, it still reaches ahead.
-    while (true) {
-      const [renewed] = await server.services.db
+    const lease = async () => {
+      const [read] = await server.services.db
         .select({
-          past: sql<boolean>`${jobs.leaseExpiresAt} > ${claimed?.at}::timestamptz + make_interval(secs => ${(3 * SHORT_LEASE_MS) / 1000})`,
+          at: sql<number>`(extract(epoch from now()) * 1000)::float8`,
+          until: sql<number>`(extract(epoch from ${jobs.leaseExpiresAt}) * 1000)::float8`,
         })
         .from(jobs)
         .where(eq(jobs.id, id ?? ""));
-      if (renewed?.past) break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (!read) throw new Error("The job is gone.");
+      return read;
+    };
+
+    // Renewed again and again, each renewal written: at least five times, and until the database's
+    // clock is a whole lease past the end of the one the claim took.
+    const claimed = await lease();
+    let last = claimed;
+    for (let renewals = 0; renewals < 5 || last.at <= claimed.until + leaseMs; renewals++) {
+      const { until } = last;
+      last = await inRounds(lease, (now) => now.until > until, `renewal ${renewals + 1}`);
     }
     expect(await second.runNext()).toBe(false);
     expect(await row(id)).toMatchObject({ status: "running", attempts: 1 });
@@ -378,7 +386,7 @@ describe.skipIf(!hasPostgres)(`claims ${ON_REAL_SESSIONS}`, () => {
     } finally {
       await database.drop();
     }
-  }, 120_000);
+  });
 });
 
 describe("deadlines", () => {
@@ -476,9 +484,22 @@ describe("deadlines", () => {
       kind: name,
       maxAttempts: 1,
     });
-    const started = Date.now();
-    expect(await runner.runNext()).toBe(true);
-    expect(Date.now() - started).toBeLessThan(5_000);
+    // The handler never ends. Its limit stops it, and the grace ends its run, each when it is due.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const running = runner.runNext();
+    try {
+      const signal = await stuck.started;
+      await vi.advanceTimersByTimeAsync(49);
+      expect(signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(49);
+      expect(await settled(running)).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await running).toBe(true);
     expect(await row(id)).toMatchObject({
       status: "failed",
       lastError: "It ran past its time limit of 1 second.",
@@ -512,7 +533,7 @@ it("a kind with its own limit runs beside the default queue and leaves its other
   const running = q.runDue();
   try {
     await held.started;
-    await expect.poll(() => other, { timeout: 1500 }).toBe(true);
+    await waitFor(() => other, "the other kind's job");
     expect(peak).toBe(1);
   } finally {
     held.release();

@@ -1,8 +1,8 @@
-import { createServer } from "node:net";
 import pg from "pg";
 import { redshiftDriver } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine } from "../support/conformance.ts";
 import { contextFor } from "../support/languages.ts";
+import { closedPort } from "../support/loopback.ts";
 
 /**
  * Redshift's part in the drivers' tests: the conformance suite on a cluster
@@ -18,18 +18,6 @@ export const DIALECT_SETTINGS = {
   enable_numeric_rounding: "on",
   enable_case_sensitive_identifier: "true",
 };
-
-/** A local port with nothing listening on it. */
-function closedPort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 1;
-      server.close(() => resolve(port));
-    });
-  });
-}
 
 export const REDSHIFT: ConformanceDescriptor = {
   id: "redshift",

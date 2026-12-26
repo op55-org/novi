@@ -205,7 +205,7 @@ describe("a sync in passes", () => {
     const active = (await shown(id)).filter((name) => !name.endsWith("(gone)"));
     expect(active).toHaveLength(10_002);
     server.fake.tables = [];
-  }, 120_000);
+  });
 });
 
 describe("choosing schemas", () => {

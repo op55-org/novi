@@ -48,6 +48,17 @@ export const withResources: VizContext = {
 
 export const registry = createVisualizationRegistry(builtinVisualizations());
 
+/** The drawing as the kind the test expects, failing it for any other. */
+function drawnAs<K extends Drawing["kind"]>(kind: K) {
+  return (drawing: Drawing): Extract<Drawing, { kind: K }> => {
+    if (drawing.kind !== kind) throw new Error(`drew a ${drawing.kind}, not a ${kind}`);
+    return drawing as Extract<Drawing, { kind: K }>;
+  };
+}
+export const chartOf = drawnAs("chart");
+export const gridOf = drawnAs("grid");
+export const pivotOf = drawnAs("pivot");
+
 /** Every fixture that makes a result from nothing, by its name. */
 export function fixtureResults(): { name: string; result: ResultSet }[] {
   const helpers = new Set<string>(["makeResult", "random", "periods"]);

@@ -94,7 +94,7 @@ beforeAll(async () => {
       },
     })
   ).id;
-}, 120_000);
+});
 afterAll(() => world.server.stop());
 
 type Kind = "question" | "dashboard";
@@ -335,7 +335,7 @@ describe("of a dashboard's cards, what the person asking sees", () => {
         cards: [card(ids.ordersQuestion, 0), card(payroll, 6), card(ids.salariesQuestion, 12)],
       },
     });
-  }, 120_000);
+  });
   afterAll(() => other.server.stop());
 
   it("speaks of the cards the dashboard shows them as available, and counts only those", async () => {

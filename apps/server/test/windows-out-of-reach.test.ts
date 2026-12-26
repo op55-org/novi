@@ -76,7 +76,7 @@ const window = (window: ViewWindow, reading: string | null): Promise<RunEvent[]>
     body: { query, columns, view: BY_H, window, reading },
   });
 
-describe("a window DuckDB cannot reach for want of memory", { timeout: 120_000 }, () => {
+describe("a window DuckDB cannot reach for want of memory", () => {
   it("is the reading's own refusal, in its words and none of the engine's", async () => {
     const first = await window(
       { part: "rows", parent: [], after: null, skip: 0, limit: 512 },

@@ -215,7 +215,7 @@ describe("sign-in limits", () => {
     expect(events).toHaveLength(1);
     expect(events[0]?.ipAddress).toMatch(/^198\.51\./);
     expect(events[0]?.details).toMatchObject({ address: events[0]?.ipAddress });
-  }, 120_000);
+  });
 
   it("let a success give back its own attempt, never the failures of others", async () => {
     const { email } = await person();

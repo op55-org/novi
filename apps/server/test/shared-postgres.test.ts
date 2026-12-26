@@ -16,8 +16,10 @@ import {
   POSTGRES_URL,
   startCluster,
 } from "./support/cluster.ts";
-import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { rebalanceBegins, run } from "./support/cluster-runs.ts";
 import { TestClient } from "./support/server.ts";
+import { sqlStateOf } from "./support/sql-state.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * What only a PostgreSQL server shows: each server with pools of its own,
@@ -27,39 +29,102 @@ import { TestClient } from "./support/server.ts";
  */
 
 let cluster: Cluster | null = null;
+/** What gives back each pool a test holds, whether it came to hold it or not. */
+const heldPools: (() => Promise<void>)[] = [];
 afterEach(async () => {
-  await cluster?.stop();
-  cluster = null;
+  try {
+    for (const release of heldPools.splice(0)) await release();
+  } finally {
+    await cluster?.stop();
+    cluster = null;
+  }
 });
+
+/** How long a statement holding a pool lasts where nothing ends it before, in seconds. */
+const HELD_AT_MOST = 300;
 
 /**
  * Holds every connection of `server`'s pool (four in the cluster) in a
- * statement for `seconds`. Resolves once the database runs all four, with
- * what resolves when they are given back.
+ * statement, until it is told to release them, or the test ends. Resolves
+ * once the database runs all four. Releasing cancels each and waits for it
+ * to end, and does nothing the second time.
  */
-async function holdPool(
-  on: Cluster,
-  server: number,
-  seconds: number,
-): Promise<{ released: Promise<unknown> }> {
+async function holdPool(on: Cluster, server: number): Promise<{ release(): Promise<void> }> {
   const db = on.servers[server]?.database.db;
   const name = on.servers[server]?.name;
   if (!db || !name) throw new Error("No such server.");
-  const released = Promise.all(
+  const holders = sql`from pg_stat_activity
+    where datname = current_database() and application_name = ${name}
+      and query like 'select pg_sleep%' and state = 'active'`;
+  let ended = false;
+  let joined = false;
+  const holding = Promise.all(
     Array.from({ length: 4 }, () =>
-      db.transaction((tx) => tx.execute(sql`select pg_sleep(${seconds})`)).catch(() => null),
+      db
+        .transaction(async (tx) => {
+          await tx.execute(
+            sql`select set_config('statement_timeout', ${`${HELD_AT_MOST}s`}, true)`,
+          );
+          // One that had its connection only once the test was done with it holds nothing.
+          if (!ended) await tx.execute(sql`select pg_sleep(${HELD_AT_MOST})`);
+        })
+        .catch(() => null),
     ),
-  );
-  await waitFor(async () => {
-    const rows = rowsOf(
-      await on.db.execute(
-        sql`select count(*)::int as n from pg_stat_activity
-            where application_name = ${name} and query like 'select pg_sleep%'`,
-      ),
-    );
-    return Number(rows[0]?.n) === 4;
+  ).then(() => {
+    joined = true;
   });
-  return { released };
+  const release = async () => {
+    ended = true;
+    // Asked again in each round: one may begin its statement after the others were cancelled.
+    await waitFor(async () => {
+      if (!joined) await on.db.execute(sql`select pg_cancel_backend(pid) ${holders}`);
+      return joined;
+    }, "the end of what held the pool");
+    await holding;
+  };
+  heldPools.push(release);
+  await waitFor(async () => {
+    const rows = rowsOf(await on.db.execute(sql`select count(*)::int as n ${holders}`));
+    return Number(rows[0]?.n) === 4;
+  }, "the pool is held");
+  return { release };
+}
+
+/**
+ * What `server`'s heartbeat does from now on, on its own connection, in
+ * order: `renew` its row, or `delete` it, giving up what it holds (a server
+ * that joins again renews first, finds no row, and deletes what is left).
+ * Heartbeats are at least `heartbeatMs` apart on any machine, so what comes
+ * within a time comes within so many of them.
+ */
+function heartbeatsOf(on: Cluster, server: number): ("renew" | "delete")[] {
+  const done: ("renew" | "delete")[] = [];
+  const heartbeat = on.servers[server]?.database.heartbeat;
+  if (!heartbeat) throw new Error("No heartbeat of its own.");
+  const { update, delete: remove } = heartbeat;
+  heartbeat.update = ((...args: Parameters<typeof update>) => {
+    done.push("renew");
+    return update.apply(heartbeat, args);
+  }) as typeof update;
+  heartbeat.delete = ((...args: Parameters<typeof remove>) => {
+    done.push("delete");
+    return remove.apply(heartbeat, args);
+  }) as typeof remove;
+  return done;
+}
+
+/** Counts the rounds in which `server` divides its sources' places from now on, each a transaction. */
+function roundsOf(on: Cluster, server: number): () => number {
+  const db = on.servers[server]?.database.db as unknown as {
+    transaction: (...args: unknown[]) => Promise<unknown>;
+  };
+  const original = db.transaction;
+  let rounds = 0;
+  db.transaction = (...args) => {
+    if (rebalanceBegins("begin", new Error().stack ?? "")) rounds++;
+    return original.apply(db, args);
+  };
+  return () => rounds;
 }
 
 /** How many servers have a current row, by the database's clock. */
@@ -70,16 +135,21 @@ async function live(on: Cluster): Promise<number> {
   return Number(rows[0]?.n ?? 0);
 }
 
+/** When `server`'s last heartbeat renewed its row, by the database's clock. */
+async function seenAt(on: Cluster, server: number): Promise<number> {
+  const id = on.servers[server]?.novi.services.membership?.id as string;
+  const [row] = await on.db.select({ at: servers.seenAt }).from(servers).where(eq(servers.id, id));
+  return row?.at.getTime() ?? 0;
+}
+
 describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
-  it("outlives the database ending a server's idle and listening connections", {
-    timeout: 60_000,
-  }, async () => {
+  it("outlives the database ending a server's idle and listening connections", async () => {
     cluster = await startCluster({
       database: "postgres",
       servers: 2,
       statementLimit: 2,
       delayMs: 20,
-      timing: { heartbeatMs: 200, leaseMs: 3_000, pollMs: 200, fastPollMs: 50 },
+      timing: { heartbeatMs: 200, leaseMs: 30_000, pollMs: 200, fastPollMs: 50 },
     });
     const on = cluster;
     expect((await run(on, 0, "analyst", on.native("select 1 as n"))).error).toBeNull();
@@ -91,16 +161,22 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
           where datname = current_database() and application_name like ${`${name}%`}
           and state <> 'active' and pid <> pg_backend_pid()`,
     );
-    await sleep(1_500);
+    // Its heartbeat goes on, on a new connection: two beats, one of which began after the end.
+    for (let beats = 0; beats < 2; beats++) {
+      const seen = await seenAt(on, 0);
+      await waitFor(async () => (await seenAt(on, 0)) > seen, "the server's next heartbeat");
+    }
     expect(await live(on)).toBe(2);
     expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
     // It runs, and hears the other server's signals again.
     expect((await run(on, 0, "analyst", on.native("select 2 as n"))).error).toBeNull();
-    const listening = await on.db.execute(
-      sql`select count(*)::int as n from pg_stat_activity
-          where datname = current_database() and application_name = ${`${name}-listen`}`,
-    );
-    expect(Number(rowsOf(listening)[0]?.n)).toBe(1);
+    await waitFor(async () => {
+      const listening = await on.db.execute(
+        sql`select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and application_name = ${`${name}-listen`}`,
+      );
+      return Number(rowsOf(listening)[0]?.n) === 1;
+    }, "the server to listen again");
     const shared = await Promise.all([
       run(on, 0, "analyst", on.native("select 'shared' as n")),
       run(on, 1, "analyst", on.native("select 'shared' as n")),
@@ -108,15 +184,13 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     for (const answer of shared) expect(answer.error).toBeNull();
   });
 
-  it("outlives the database ending a connection in the middle of a transaction", {
-    timeout: 60_000,
-  }, async () => {
+  it("outlives the database ending a connection in the middle of a transaction", async () => {
     cluster = await startCluster({
       database: "postgres",
       servers: 1,
       statementLimit: 2,
       delayMs: 10,
-      timing: { heartbeatMs: 200, leaseMs: 5_000, pollMs: 100, fastPollMs: 50 },
+      timing: { heartbeatMs: 200, leaseMs: 30_000, pollMs: 100, fastPollMs: 50 },
     });
     const on = cluster;
     const server = on.servers[0];
@@ -158,9 +232,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     ).toBe(true);
   });
 
-  it("changes a source's cache lifetime while a write replaces one of its entries", {
-    timeout: 60_000,
-  }, async () => {
+  it("changes a source's cache lifetime while a write replaces one of its entries", async () => {
     const { on, server, query, held, change, cachedEntries } =
       await lifetimeAgainstAWrite("before its insert");
     // The entry is there first, so the write replaces it.
@@ -171,7 +243,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       await held.reached;
       // An administrator changes the source's cache lifetime meanwhile, and waits for the write.
       const changing = change();
-      await waitFor(async () => (await lockWaiters(on, server)) >= 1, 60_000);
+      await waitFor(async () => (await lockWaiters(on, server)) >= 1);
       held.release();
       // Neither waits for the other for good: both are done, and the change removed the entry.
       expect((await write).error).toBeNull();
@@ -189,9 +261,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     expect(await cachedEntries()).toBe(0);
   });
 
-  it("keeps no result a write made under the old lifetime, though it commits after the change began", {
-    timeout: 60_000,
-  }, async () => {
+  it("keeps no result a write made under the old lifetime, though it commits after the change began", async () => {
     const { on, server, held, change, cachedEntries } =
       await lifetimeAgainstAWrite("after its insert");
     // The first entry of its statement: written under the lifetime of 600 seconds, not committed.
@@ -205,7 +275,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
         settled = true;
       });
       // The change either waits for the write, or is done before it commits.
-      await waitFor(async () => settled || (await lockWaiters(on, server)) >= 1, 60_000);
+      await waitFor(async () => settled || (await lockWaiters(on, server)) >= 1);
       held.release();
       expect((await write).error).toBeNull();
       changed = await changing;
@@ -218,9 +288,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     expect(await cachedEntries()).toBe(0);
   });
 
-  it("waits out a server frozen inside a rebalance until the database ends its session", {
-    timeout: 60_000,
-  }, async () => {
+  it("waits out a server frozen inside a rebalance until the database ends its session", async () => {
     // A lease shorter than the freeze: the claim of a statement running meanwhile is renewed
     // only because a round waiting for the frozen lock gives up after a while.
     const timing = { heartbeatMs: 200, leaseMs: 4_000, pollMs: 200, fastPollMs: 50 };
@@ -261,6 +329,9 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       });
       child.kill("SIGSTOP");
       const frozenAt = Date.now();
+      const rounds = roundsOf(on, 0);
+      const beats = heartbeatsOf(on, 0);
+      const within = (ms: number) => Math.ceil(ms / timing.heartbeatMs);
       // Server 0 wants a place it does not hold: its rebalance cannot have the lock.
       const waiting = run(on, 0, "analyst", on.native("select 'after the freeze' as n"));
       const samples: number[] = [];
@@ -271,13 +342,27 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       // Both servers stayed up meanwhile, and nothing ran on a place nobody could divide.
       expect(Math.min(...samples)).toBe(2);
       expect(on.source.running).toBe(1);
-      // The database ends the frozen session, and the lock with it.
-      const answer = await waiting;
-      const waited = Date.now() - frozenAt;
-      expect(answer.error).toBeNull();
-      expect(waited).toBeLessThan(
-        DATABASE_LIMITS.idleInTransactionMs + SHARES_LOCK_TIMEOUT_MS + 3_000,
+      // The database ends the frozen session when it has been idle that long, and the lock with it.
+      await waitFor(async () => {
+        const left = rowsOf(
+          await on.db.execute(
+            sql`select count(*)::int as n from pg_stat_activity
+                where datname = current_database() and application_name = 'novi-frozen'`,
+          ),
+        );
+        return Number(left[0]?.n) === 0;
+      }, "the end of the frozen session");
+      expect(beats.length).toBeLessThanOrEqual(within(DATABASE_LIMITS.idleInTransactionMs + 3_000));
+      // The round that waits for the lock then has it, or the one after it.
+      const freed = { rounds: rounds(), beats: beats.length };
+      await waitFor(
+        () => on.source.received.some((each) => each.text.includes("'after the freeze'")),
+        "the place of the run that waits",
       );
+      const waited = Date.now() - frozenAt;
+      expect(rounds() - freed.rounds).toBeLessThanOrEqual(2);
+      expect(beats.length - freed.beats).toBeLessThanOrEqual(within(3_000));
+      expect((await waiting).error).toBeNull();
       console.info(
         `A server frozen holding a source's lock: the others stayed current, and a run waiting for a place there got it ${waited} ms after the freeze (the database ends an idle transaction after ${DATABASE_LIMITS.idleInTransactionMs} ms).`,
       );
@@ -292,9 +377,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     }
   });
 
-  it("divides places by what is committed, on a database whose default isolation is repeatable read", {
-    timeout: 60_000,
-  }, async () => {
+  it("divides places by what is committed, on a database whose default isolation is repeatable read", async () => {
     cluster = await startCluster({
       database: "postgres",
       defaultIsolation: "repeatable read",
@@ -346,7 +429,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
           ),
         );
         return Number(waiting[0]?.n) === 2;
-      }, 60_000);
+      });
       letGo.open();
       await holding;
       // One round takes the place; the other, after it, reads that it is taken. Once both
@@ -368,9 +451,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     expect(on.source.peak).toBe(1);
   });
 
-  it("gives up what a server holds while its pool cannot serve, and takes it again after", {
-    timeout: 90_000,
-  }, async () => {
+  it("gives up what a server holds while its pool cannot serve, and takes it again after", async () => {
     const timing = { heartbeatMs: 200, leaseMs: 2_000, pollMs: 100, fastPollMs: 50 };
     cluster = await startCluster({
       database: "postgres",
@@ -387,9 +468,12 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     const a = run(on, 0, "analyst", on.native("select 'a' as n"));
     await waitFor(() => on.source.running === 1);
     const membership = on.servers[0]?.novi.services.membership;
+    const beats = heartbeatsOf(on, 0);
     try {
       const heldFrom = Date.now();
-      const held = await holdPool(on, 0, 20);
+      const pool = await holdPool(on, 0);
+      const heldAt = beats.length;
+      const beatsIn = (ms: number) => Math.ceil(ms / timing.heartbeatMs);
       // It cannot serve: not ready, within the bound readiness waits (asked as a load balancer
       // asks, without a session).
       const ready = await new TestClient(on.servers[0]?.novi as NoviApp).call(
@@ -397,14 +481,21 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
         {},
       );
       expect(ready.status).toBe(503);
+      expect(ready.body).toMatchObject({
+        error: { message: expect.stringContaining("did not answer this server within 2 seconds") },
+      });
+      expect(beats.length - heldAt).toBeLessThanOrEqual(beatsIn(2 * 2_000));
       // Within about a lease it gives up its places: server 1's run gets the place.
       const c = run(on, 1, "analyst", on.native("select 'c' as n"));
-      await waitFor(() => on.source.received.some((s) => s.text.includes("'c'")), 20_000);
+      await waitFor(() => on.source.received.some((s) => s.text.includes("'c'")));
       const tookMs = Date.now() - heldFrom;
       console.info(
         `A server whose pool was held: another server's run had its place ${tookMs} ms later (a lease is ${timing.leaseMs} ms).`,
       );
       expect(membership?.current).toBe(false);
+      const beforeGivingUp = beats.indexOf("delete", heldAt) - heldAt;
+      expect(beforeGivingUp).toBeGreaterThanOrEqual(0);
+      expect(beforeGivingUp).toBeLessThanOrEqual(timing.leaseMs / timing.heartbeatMs + 2);
       expect((await c).error).toBeNull();
       // It says why, as an operator can act on it.
       expect(
@@ -415,17 +506,26 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
         ),
       ).toBe(true);
       // A run asked of it meanwhile is told to try again, not that the server failed.
+      const askedAt = beats.length;
       const asked = await on
         .client(0, "analyst")
         .call(runRoutes.adHoc, { body: { query: on.native("select 'b' as n") } });
-      expect(Date.now() - heldFrom).toBeLessThan(20_000);
       expect(asked.status).toBe(503);
       expect(asked.body).toMatchObject({
         error: { code: "unavailable", message: expect.stringContaining("Try again") },
       });
-      await held.released;
+      // Once it has waited as long as opening a connection may take, and not much longer.
+      expect(beats.length - askedAt).toBeLessThanOrEqual(beatsIn(2 * DATABASE_LIMITS.connectMs));
+      // Nor did all of it together take longer than those waits do.
+      expect(beats.length - heldAt).toBeLessThanOrEqual(beatsIn(20_000));
+      await pool.release();
+      const answersAt = beats.length;
       // Its pool answers again: it rejoins, is ready, and its run ends.
-      await waitFor(() => membership?.current === true, 20_000);
+      await waitFor(() => membership?.current === true);
+      // The heartbeat after the first statement its pool answers: a few pass before one does.
+      expect(beats.slice(answersAt).filter((beat) => beat === "delete").length).toBeLessThanOrEqual(
+        20,
+      );
       expect(on.servers[0]?.logs.lines.map((line) => line.msg)).toContain(
         "This server's connections to the application database answer again; it joined the other servers again.",
       );
@@ -437,31 +537,22 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     }
   });
 
-  it("keeps a server current while its pool is busy, by a heartbeat on a connection of its own", {
-    timeout: 60_000,
-  }, async () => {
+  it("keeps a server current while its pool is busy, by a heartbeat on a connection of its own", async () => {
     cluster = await startCluster({
       database: "postgres",
       servers: 2,
       statementLimit: 2,
       delayMs: 10,
-      timing: { heartbeatMs: 200, leaseMs: 5_000, pollMs: 100, fastPollMs: 50 },
+      timing: { heartbeatMs: 200, leaseMs: 30_000, pollMs: 100, fastPollMs: 50 },
     });
     const on = cluster;
-    const id = on.servers[0]?.novi.services.membership?.id as string;
-    const seen = async () =>
-      (
-        await on.db.select({ at: servers.seenAt }).from(servers).where(eq(servers.id, id))
-      )[0]?.at.getTime() ?? 0;
-    // Its pool is busy for two seconds, less than a lease.
-    const held = await holdPool(on, 0, 2);
+    // Its pool is busy for a while, less than a lease.
+    const pool = await holdPool(on, 0);
     await sleep(300);
-    const early = await seen();
-    await sleep(1_200);
-    const late = await seen();
-    await held.released;
-    // Its heartbeat renewed its row meanwhile, and it stayed current.
-    expect(late).toBeGreaterThan(early);
+    const early = await seenAt(on, 0);
+    // Its heartbeat renews its row meanwhile, and it stays current.
+    await waitFor(async () => (await seenAt(on, 0)) > early, "a heartbeat while the pool is busy");
+    await pool.release();
     expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
   });
 });
@@ -581,14 +672,4 @@ async function lifetimeAgainstAWrite(at: "before its insert" | "after its insert
       return Number(left?.n);
     },
   };
-}
-
-/** The SQLSTATE of an error or of what it wraps (Drizzle wraps the driver's in `cause`). */
-function sqlStateOf(error: unknown): string | undefined {
-  for (let current = error, depth = 0; current && depth < 4; depth++) {
-    if (typeof current !== "object") return undefined;
-    if ("code" in current && typeof current.code === "string") return current.code;
-    current = "cause" in current ? current.cause : undefined;
-  }
-  return undefined;
 }

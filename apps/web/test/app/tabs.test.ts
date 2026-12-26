@@ -1,3 +1,4 @@
+import { waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserTabs, type TabMessage } from "../../src/app/tabs.ts";
 
@@ -14,7 +15,7 @@ describe("tabs of one browser", () => {
     one.listen((message) => heardByOne.push(message));
     two.listen((message) => heardByTwo.push(message));
     one.post({ kind: "signed-in", person: "p1" });
-    await vi.waitFor(() => expect(heardByTwo).toEqual([{ kind: "signed-in", person: "p1" }]));
+    await waitFor(() => expect(heardByTwo).toEqual([{ kind: "signed-in", person: "p1" }]));
     expect(heardByOne).toEqual([]);
     one.close();
     two.close();

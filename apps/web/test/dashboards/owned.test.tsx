@@ -101,9 +101,7 @@ describe("a question built for the dashboard", () => {
         },
       }),
     );
-    await user.click(
-      await screen.findByRole("button", { name: "Add to dashboard" }, { timeout: 5000 }),
-    );
+    await user.click(await screen.findByRole("button", { name: "Add to dashboard" }));
     const dialog = await screen.findByRole("dialog", { name: "Add to dashboard" });
     await user.clear(within(dialog).getByRole("textbox", { name: "Name" }));
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Every order");
@@ -153,9 +151,7 @@ describe("a question built for the dashboard", () => {
         },
       }),
     );
-    await user.click(
-      await screen.findByRole("button", { name: "Add to dashboard" }, { timeout: 5000 }),
-    );
+    await user.click(await screen.findByRole("button", { name: "Add to dashboard" }));
     const dialog = await screen.findByRole("dialog", { name: "Add to dashboard" });
     await user.clear(within(dialog).getByRole("textbox", { name: "Name" }));
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Every order");
@@ -182,9 +178,7 @@ describe("one of the dashboard's own questions", () => {
       dashboard: DASHBOARD_ID,
       owned: OWNED,
     });
-    await user.click(
-      await screen.findByRole("button", { name: "Apply to dashboard" }, { timeout: 5000 }),
-    );
+    await user.click(await screen.findByRole("button", { name: "Apply to dashboard" }));
     const dialog = await screen.findByRole("dialog", { name: "Apply to dashboard" });
     const name = within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
     // It starts as the draft has it.

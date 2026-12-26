@@ -466,9 +466,8 @@ describe("a read in the background that fails", () => {
 
     // The server is back: the line goes, and the typing is still there to save.
     recover();
-    await waitFor(
-      () => expect(screen.queryByText("Novi could not read this page again.")).toBeNull(),
-      { timeout: 8000 },
+    await waitFor(() =>
+      expect(screen.queryByText("Novi could not read this page again.")).toBeNull(),
     );
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
       "value",

@@ -11,11 +11,9 @@ export default defineConfig({
       "../../scripts/influxdb-files-test-server.mjs",
       "../../scripts/postgres-test-server.mjs",
     ],
-    // Each file opens every engine here before its tests, the servers among them, and makes
-    // its tables in each: on a busy machine that outlasts the default of ten seconds.
-    hookTimeout: 60_000,
-    // A case runs on each of them, servers and stand-ins alike.
-    testTimeout: 30_000,
+    // For a test that hangs: no busy machine reaches it, and no test needs one of its own.
+    testTimeout: 300_000,
+    hookTimeout: 300_000,
     // The usual report, and how many cases ran on each engine.
     reporters: ["default", "../../scripts/engine-cases-reporter.mjs"],
   },

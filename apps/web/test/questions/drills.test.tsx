@@ -6,6 +6,7 @@ import { resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+import { answerChart } from "./shop.tsx";
 
 /**
  * What a click on an answer offers on the question page: the rows a bin of
@@ -67,15 +68,6 @@ async function cell(text: string) {
   });
 }
 
-async function chart() {
-  const answer = await screen.findByRole("region", { name: "Answer" });
-  return waitFor(() => {
-    const found = answer.querySelector<HTMLElement>("[role=figure]");
-    if (!found) throw new Error("The chart is not drawn yet.");
-    return found;
-  });
-}
-
 describe("a click on an answer of rows", () => {
   useBoxes(1200, 800);
 
@@ -83,7 +75,7 @@ describe("a click on an answer of rows", () => {
     const api = totals();
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    (await chart()).focus();
+    (await answerChart()).focus();
     await user.keyboard("{ArrowRight}{Enter}");
     const menu = await screen.findByRole("menu", { name: "Explore this value" });
     await user.click(within(menu).getByRole("menuitem", { name: "See these Orders" }));
@@ -103,7 +95,7 @@ describe("a click on an answer of rows", () => {
   it("opened from the keyboard, gives the focus back to the chart on Escape", async () => {
     openQuestion(totals(), `/question/${ID}`);
     const user = userEvent.setup();
-    const figure = await chart();
+    const figure = await answerChart();
     figure.focus();
     await user.keyboard("{ArrowRight}{Enter}");
     await screen.findByRole("menu", { name: "Explore this value" });

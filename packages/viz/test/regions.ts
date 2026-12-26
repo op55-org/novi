@@ -6,9 +6,8 @@ import { countryOf } from "../src/maps/countries.ts";
 import { fieldOf, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { apart, COLOR_SLACK, rampAt, rgb } from "./cells.ts";
-import { readDrawing } from "./drawn.ts";
+import { decoded, readDrawing } from "./drawn.ts";
 import { rowSum } from "./numbers.ts";
-import { decoded } from "./omissions.ts";
 import { type DataMark, keyOf, type Naming, rowValue } from "./placed.ts";
 
 /**

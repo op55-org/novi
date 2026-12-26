@@ -1,5 +1,6 @@
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import { type DatabaseHandle, embeddedDatabase } from "../../src/db/database.ts";
+import { migratedPglite } from "./embedded.ts";
 
 /**
  * An in-memory application database that counts what a piece of work
@@ -26,7 +27,7 @@ export interface CountedDatabase {
 }
 
 export async function openCountedDatabase(): Promise<CountedDatabase> {
-  const client = await PGlite.create();
+  const client = await migratedPglite();
   let counting: Counted | null = null;
   const count = (text: string, params: unknown[], rows: number) => {
     if (!counting) return;

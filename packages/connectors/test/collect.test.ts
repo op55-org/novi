@@ -16,6 +16,7 @@ import {
   type RunHandle,
 } from "../src/index.ts";
 import { RecordingRoom } from "./support/room.ts";
+import { processorMs } from "./support/waiting.ts";
 
 const NY = "America/New_York";
 const utc = (text: string) => Date.parse(text);
@@ -308,11 +309,13 @@ describe("SQLite's own test of whether a number reads", () => {
 describe("long text in a number column", () => {
   it("is read in time in proportion to its length, and not as a number when too long", async () => {
     const digits = "9".repeat(30_000);
-    const started = performance.now();
-    const floats = await one("float", [`${digits}x`, `1${"0".repeat(30_000)}1`, digits]);
-    const decimals = await one("decimal", [`0.${"0".repeat(300)}1${"0".repeat(60)}`]);
-    const integers = await one("integer", [`${digits}x`, digits]);
-    expect(performance.now() - started).toBeLessThan(500);
+    const read = async () => ({
+      floats: await one("float", [`${digits}x`, `1${"0".repeat(30_000)}1`, digits]),
+      decimals: await one("decimal", [`0.${"0".repeat(300)}1${"0".repeat(60)}`]),
+      integers: await one("integer", [`${digits}x`, digits]),
+    });
+    expect(await processorMs(read)).toBeLessThan(500);
+    const { floats, decimals, integers } = await read();
     expect(floats.data).toEqual([null, null, null]);
     expect([floats.lossy, floats.nonFinite]).toEqual([true, true]);
     expect(integers.data).toEqual([null, null]);

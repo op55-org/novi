@@ -24,7 +24,7 @@ for (const kind of CLUSTER_DATABASES) {
     beforeAll(async () => {
       cluster = await startCluster({ servers: 2, database: kind, statementLimit: 4 });
       await turnOnAgents(cluster.client(0, "admin"), { requestsPerMinute: LIMIT });
-    }, 120_000);
+    });
 
     afterAll(() => cluster?.stop());
 

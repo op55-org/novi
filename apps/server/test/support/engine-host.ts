@@ -28,6 +28,24 @@ export async function killOn<T>(entry: string, pull: number, work: () => Promise
   }
 }
 
+/**
+ * Resolves as the process of the engine whose entry file ends in `entry` is
+ * sent its next statement. A stop sent later comes after it on the same
+ * pipe, so it finds the process at work on that statement.
+ */
+export function statementSent(entry: string): Promise<void> {
+  const requests = channel("novi.engine.request");
+  return new Promise((resolve) => {
+    const watch = (event: unknown) => {
+      const { method, entry: from } = event as { method: string; entry: string };
+      if (method !== "run" || !from.endsWith(entry)) return;
+      requests.unsubscribe(watch);
+      resolve();
+    };
+    requests.subscribe(watch);
+  });
+}
+
 /** The starter's deadline may arrive before the driver runs out of time. */
 export async function expectEngineWait(server: TestServer, client: TestClient, query: Query) {
   const { services } = server;

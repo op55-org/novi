@@ -1,19 +1,16 @@
-import type { StructuredQuery, TableMetadata } from "@novi/core";
+import type { TableMetadata } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { newQuestionSearch } from "../../src/features/questions/start.ts";
-import { column, resultOf } from "../dashboards/harness.tsx";
 import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
-import { DATASOURCE, openLimit, ordersQuery } from "./fixtures.tsx";
 import {
   COLLECTION_ID,
-  FakeQuestionApi,
+  type FakeQuestionApi,
   OTHER_COLLECTION_ID,
   openQuestion,
-  savedQuestion,
 } from "./harness.tsx";
+import { countedShop, limitTo, ORDERS } from "./shop.tsx";
 
 /**
  * What the server refuses, refused through the page: the access the page
@@ -29,18 +26,6 @@ afterEach(() => {
 });
 
 const ID = "0193b000-0000-7000-8000-00000000b301";
-const ORDERS = `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { schema: null, name: "orders" }))}`;
-
-function shop() {
-  const api = new FakeQuestionApi();
-  const counted: StructuredQuery = {
-    ...ordersQuery(),
-    stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }],
-  };
-  api.questions.set(ID, savedQuestion(ID, "Order count", counted));
-  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[42]]);
-  return api;
-}
 
 /** The person's edit access to the question is taken away after the page read it. */
 function loseEdit(api: FakeQuestionApi) {
@@ -56,19 +41,14 @@ function loseCollection(api: FakeQuestionApi, id: string) {
   );
 }
 
-async function addLimit(user: ReturnType<typeof userEvent.setup>) {
-  const editor = await openLimit(user);
-  await user.click(within(editor).getByRole("button", { name: "10 rows" }));
-}
-
 describe("a change the server refuses", () => {
   useBoxes(1200, 800);
 
   it("of a question the person may no longer edit: Save changes says so, and nothing is saved", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    await addLimit(user);
+    await limitTo(user, 10);
     loseEdit(api);
     await user.click(await screen.findByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Novi could not save your changes")).toBeDefined();
@@ -83,7 +63,7 @@ describe("a change the server refuses", () => {
   });
 
   it("of the name of a question the person may no longer edit: the field says so under it", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     const title = (await screen.findByRole("textbox", {
@@ -102,10 +82,10 @@ describe("a change the server refuses", () => {
   });
 
   it("of a query the person may no longer build on: Save changes says what access is missing", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    await addLimit(user);
+    await limitTo(user, 10);
     const stored = api.questions.get(ID);
     if (!stored) throw new Error("No question.");
     api.questions.set(ID, { ...stored, canEditQuery: false });
@@ -119,13 +99,13 @@ describe("a change the server refuses", () => {
   });
 
   it("of a new question in a collection the person may no longer add to: its dialog says so", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     api.tables = api.tables.map(
       (table): TableMetadata => ({ ...table, access: { ...table.access, level: "query" } }),
     );
     openQuestion(api, ORDERS);
     const user = userEvent.setup();
-    await addLimit(user);
+    await limitTo(user, 10);
     await user.click(screen.getByRole("button", { name: "Save" }));
     const dialog = await screen.findByRole("dialog", { name: "Save question" });
     loseCollection(api, COLLECTION_ID);
@@ -140,7 +120,7 @@ describe("a change the server refuses", () => {
   });
 
   it("of a move to a collection the person may no longer add to: its dialog says so", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "More" }));

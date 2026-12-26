@@ -24,11 +24,6 @@ interface Placed {
 
 const placedColumns = new WeakMap<ResultSet, Map<string, Placed | null>>();
 
-/** Whether a column of a result holds numbers carried as digits. */
-export function digitsColumn(result: ResultSet, name: string): boolean {
-  return placedColumn(result, name) !== undefined;
-}
-
 /** A number written as digits as an exact count of units of 10^-`scale`; undefined for no number. */
 function units(text: string, scale: number): bigint | undefined {
   const match = /^\s*([+-]?)(\d+)(?:\.(\d*))?\s*$/.exec(text);

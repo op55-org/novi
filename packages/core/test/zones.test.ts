@@ -53,13 +53,40 @@ interface Change {
   after: number;
 }
 
-/** The zone's changes from 1970 to 2040: its offset each day, and each change found to the millisecond. */
+/** The date of each UTC day from the one before 1970 to the one after 2040, as two digits. */
+const DATES: string[] = [];
+for (let day = FROM - DAY; day <= TO + DAY; day += DAY) {
+  DATES.push(String(new Date(day).getUTCDate()).padStart(2, "0"));
+}
+
+/**
+ * The zone's changes from 1970 to 2040: what its clock shows at each UTC
+ * midnight, and each change found to the millisecond between two that
+ * differ. One short text a day, its time and whether its date is that UTC
+ * day's or the one beside it, is another wherever the offset is another;
+ * `offset` read every day instead takes most of a minute over every zone.
+ */
 function changesOf(zone: string): Change[] {
+  const format = new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone,
+    hourCycle: "h23",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
   const changes: Change[] = [];
-  let before = offset(FROM, zone);
-  for (let day = FROM + DAY; day <= TO; day += DAY) {
-    const after = offset(day, zone);
-    if (after === before) continue;
+  let shown = "";
+  for (let index = 1, day = FROM; day <= TO; index++, day += DAY) {
+    // "31, 19:00:00"
+    const text = format.format(day);
+    const beside = [0, 1, -1].find((days) => text.startsWith(`${DATES[index + days]}, `));
+    if (beside === undefined) throw new Error(`${zone} shows "${text}" on day ${DATES[index]}.`);
+    const now = `${text.slice(4)} ${beside}`;
+    const same = shown === "" || shown === now;
+    shown = now;
+    if (same) continue;
+    const before = offset(day - DAY, zone);
     let low = day - DAY;
     let high = day;
     while (high - low > 1) {
@@ -67,8 +94,7 @@ function changesOf(zone: string): Change[] {
       if (offset(middle, zone) === before) low = middle;
       else high = middle;
     }
-    changes.push({ at: high, before, after });
-    before = after;
+    changes.push({ at: high, before, after: offset(day, zone) });
   }
   return changes;
 }

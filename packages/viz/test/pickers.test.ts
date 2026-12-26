@@ -173,7 +173,7 @@ describe("a picker offers only what its chart takes", () => {
         }
       }
       expect(faults).toEqual([]);
-    }, 60_000);
+    });
   }
 });
 

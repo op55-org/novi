@@ -138,7 +138,7 @@ beforeEach(async () => {
 });
 afterEach(() => standIn.stop());
 
-describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
+describe("Amazon DynamoDB", () => {
   it("copies each table with its key, its columns found in its items, and every number exact", async () => {
     const harness = harnessFor();
     expect(await harness.pass()).toMatchObject({ finished: true, rows: 3 });

@@ -42,7 +42,7 @@ INSERT INTO ${q(HOSTILE)} VALUES
 let world: CombinedWorld;
 beforeAll(async () => {
   world = await buildCombinedWorld({ shopSql: SQL });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** Orders of Shop joined to both tables in `source`. */

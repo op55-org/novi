@@ -16,8 +16,9 @@ import {
   type StoredSettings,
   seriesColors,
 } from "../src/index.ts";
+import { decoded } from "./drawn.ts";
 import { draw, itemClick, registry, render, staticContext } from "./helpers.ts";
-import { decoded, reported } from "./omissions.ts";
+import { reported } from "./omissions.ts";
 import { asSegments } from "./spans.ts";
 
 /**

@@ -89,7 +89,7 @@ describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
       params: { id: providerId },
       body: { enabled: true },
     });
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await idp?.close();

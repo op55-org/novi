@@ -89,7 +89,7 @@ beforeAll(async () => {
       reached();
     });
   });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** Runs `HELD` as the analyst and stops it in its turn; `held` resolves with its events once let go. */

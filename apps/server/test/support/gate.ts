@@ -1,5 +1,5 @@
-import { PGlite } from "@electric-sql/pglite";
 import { type DatabaseHandle, embeddedDatabase } from "../../src/db/database.ts";
+import { migratedPglite } from "./embedded.ts";
 
 /**
  * An in-memory database whose statements and transactions can be held at
@@ -51,7 +51,7 @@ interface Waiting {
 }
 
 export async function openGatedDatabase(): Promise<{ database: DatabaseHandle; gate: Gate }> {
-  const client = await PGlite.create();
+  const client = await migratedPglite();
   const waiting: Waiting[] = [];
   const givingUp: GiveUp[] = [];
   const records: string[][][] = [];

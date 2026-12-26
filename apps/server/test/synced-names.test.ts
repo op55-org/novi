@@ -7,10 +7,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { syncCopy } from "../src/datasources/synced.ts";
 import { syncedEngine } from "../src/engines.ts";
-import { waitFor } from "./support/cluster-runs.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 import { tablesWithFields } from "./support/tables.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * A service whose tables have names Novi's own database cannot hold: its

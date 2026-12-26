@@ -165,6 +165,11 @@ These hold on every screen; each was a real defect found in review.
 - Access tests are tables of who, what, and the expected answer, including
   the cases that must be refused.
 - A bug fix comes with the test that would have caught it.
+- A suite fails for a fault, never for a busy machine. How long a test may
+  take is said once, in its package's Vitest configuration: a limit only a
+  test that hangs reaches. A test gives itself none, waits for what it
+  expects and not for a time it takes to be enough, and asserts how often
+  something was done, not how long it took.
 - This machine has no Docker and no database servers. Tests use embedded
   engines (SQLite, DuckDB, PGlite), and a server engine's own binaries
   where it has them, started by the tests on a port of their own:
@@ -201,7 +206,8 @@ These hold on every screen; each was a real defect found in review.
   back for room run at most twice, and what its run learned read by the
   server that takes it over from one killed. It also checks subscription
   handoffs through process stops, a crossed due time, unanswered relay
-  acceptance and the shared minute limit. Run it after a change to how servers
+  acceptance and the shared minute limit. `--only <names>` runs some of its checks
+  and `--lanes <n>` that many at the same time. Run it after a change to how servers
   share a source's limit, statements, results, a synced source's copy,
   a question over several data sources, or what a result holds in memory.
 - The web app is checked as it is served, not only in the dev server, which
@@ -209,7 +215,7 @@ These hold on every screen; each was a real defect found in review.
   `pnpm walkthroughs` builds it, starts the server on an empty data
   directory, and runs every walkthrough in `apps/web/scripts/walkthroughs/`
   with `--strict` on that new installation (`--themes light,dark` for
-  both; `--only <names>` for some). A walkthrough added there is added to
+  both, and `--together` for both at once; `--only <names>` for some). A walkthrough added there is added to
   the list in `scripts/walkthroughs.mjs`.
 
 ## Documentation

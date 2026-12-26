@@ -10,16 +10,18 @@ const ENGINES = [
 
 export default defineConfig({
   test: {
-    // Each test file starts its own in-memory PGlite and migrates it. Real servers started for
-    // the run, when their programs are here (each script says where it looks for them): a
-    // PostgreSQL server, for the tests of several servers and of real sessions, and an
-    // InfluxDB 3 Core, for the agents' run of a question in InfluxQL.
+    // Real servers started for the run, when their programs are here (each script says where it
+    // looks for them): a PostgreSQL server, for the tests of several servers and of real
+    // sessions, and an InfluxDB 3 Core, for the agents' run of a question in InfluxQL. Then the
+    // migrated databases each test file's own are copied from.
     globalSetup: [
       "../../scripts/postgres-test-server.mjs",
       "../../scripts/influxdb-test-server.mjs",
+      "./test/support/template.ts",
     ],
-    testTimeout: 30_000,
-    hookTimeout: 60_000,
+    // For a test that hangs: no busy machine reaches it, and no test needs one of its own.
+    testTimeout: 300_000,
+    hookTimeout: 300_000,
     projects: [
       {
         extends: true,

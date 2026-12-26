@@ -15,10 +15,10 @@ import { loadUserSubject, systemSubject } from "../src/identity/subject.ts";
 import { runQuery } from "../src/pipeline/run.ts";
 import { scopeFor } from "../src/pipeline/scope.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
-import { inRounds } from "./support/held.ts";
+import { nearExpiry, run } from "./support/cluster-runs.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { TestClient } from "./support/server.ts";
+import { inRounds, opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * Whose a shared execution is, and what its claim may do: a run refused
@@ -30,13 +30,13 @@ import { TestClient } from "./support/server.ts";
 
 let cluster: Cluster | null = null;
 afterEach(async () => {
+  vi.restoreAllMocks();
   await cluster?.stop();
   cluster = null;
 });
 
 it.each(CLUSTER_DATABASES)(
   "keeps a visitor and a local joiner in step through a remote run and a local read (%s)",
-  { timeout: 60_000 },
   async (database) => {
     const heartbeatMs = 60_001;
     const on = await startCluster({
@@ -142,7 +142,6 @@ it.each(CLUSTER_DATABASES)(
 
 it.each(CLUSTER_DATABASES)(
   "reports waiting for room to read another server's finished result (%s)",
-  { timeout: 60_000 },
   async (database) => {
     cluster = await startCluster({
       database,
@@ -214,9 +213,6 @@ it.each(CLUSTER_DATABASES)(
 
 it.each(CLUSTER_DATABASES)(
   "reports a queue on the other server independently of whether its clock is paused (%s)",
-  {
-    timeout: 60_000,
-  },
   async (database) => {
     cluster = await startCluster({ database, servers: 2, statementLimit: 2 });
     const [here, there] = cluster.servers.map((server) => server.novi.services.pipeline.claims);
@@ -252,9 +248,6 @@ it.each(CLUSTER_DATABASES)(
 
 it.each(CLUSTER_DATABASES)(
   "preserves engine failures for another server reviewing SQL (%s)",
-  {
-    timeout: 60_000,
-  },
   async (database) => {
     cluster = await startCluster({ database, servers: 2, statementLimit: 2 });
     const [here, there] = cluster.servers.map((server) => server.novi.services.pipeline.claims);
@@ -279,9 +272,7 @@ it.each(CLUSTER_DATABASES)(
 );
 
 describe("a run refused for a reason of its own", () => {
-  it("is refused alone; the runs sharing its statement are answered", {
-    timeout: 60_000,
-  }, async () => {
+  it("is refused alone; the runs sharing its statement are answered", async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 5,
@@ -296,7 +287,8 @@ describe("a run refused for a reason of its own", () => {
     await waitFor(() => on.source.running === 1);
     // The analyst asks for a card everyone looks at: it waits for the analyst's place.
     const theirs = run(on, 0, "analyst", on.native("select 'popular card' as n"));
-    await sleep(100);
+    const here0 = on.servers[0]?.novi.services.pipeline.executions;
+    await waitFor(() => here0?.waiters === 2, "the analyst's second run waits");
     // An administrator, with every place of their own free, asks for it on both servers.
     const adminHere = run(on, 0, "admin", on.native("select 'popular card' as n"));
     const adminThere = run(on, 1, "admin", on.native("select 'popular card' as n"));
@@ -313,20 +305,18 @@ describe("a run refused for a reason of its own", () => {
 });
 
 describe("a refresh in the background", () => {
-  it("fails nobody who joined it when another server computes the statement", {
-    timeout: 60_000,
-  }, async () => {
+  it("fails nobody who joined it when another server computes the statement", async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 5,
       delayMs: 10,
-      cacheTtlSeconds: 2,
+      cacheTtlSeconds: 600,
     });
     const on = cluster;
     const query = on.native("select 'busy card' as n");
     expect((await run(on, 0, "analyst", query)).error).toBeNull();
-    // Into the entry's last second, where a read starts a refresh.
-    await sleep(1_150);
+    // Into the entry's last minute, where a read starts a refresh.
+    await nearExpiry(on);
     // Server 1 computes it again (someone pressed Refresh there), slowly.
     const elsewhere = opening();
     on.source.hold = () => elsewhere.promise;
@@ -364,12 +354,12 @@ describe("a refresh in the background", () => {
     expect(logged).toEqual([]);
   });
 
-  it("takes the class of work of the run that found the entry", { timeout: 30_000 }, async () => {
+  it("takes the class of work of the run that found the entry", async () => {
     cluster = await startCluster({
       servers: 1,
       statementLimit: 5,
       delayMs: 10,
-      cacheTtlSeconds: 2,
+      cacheTtlSeconds: 600,
     });
     const on = cluster;
     const services = on.servers[0]?.novi.services;
@@ -388,7 +378,7 @@ describe("a refresh in the background", () => {
       source: { type: "query" as const, query: on.native("select 'sample' as n") },
     };
     await runQuery(env(), spec);
-    await sleep(1_150);
+    await nearExpiry(on);
     const held = opening();
     on.source.hold = () => held.promise;
     // Served the kept sample; its refresh runs as maintenance, not as a question.
@@ -403,9 +393,7 @@ describe("a refresh in the background", () => {
 });
 
 describe("a claim won after a lookup that missed", () => {
-  it("serves what another server kept meanwhile instead of running again", {
-    timeout: 30_000,
-  }, async () => {
+  it("serves what another server kept meanwhile instead of running again", async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 5,
@@ -440,9 +428,7 @@ describe("a claim won after a lookup that missed", () => {
 });
 
 describe("a claim whose lease lapses while its server is up", () => {
-  it("is taken over, and its runner's late result is kept nowhere", {
-    timeout: 30_000,
-  }, async () => {
+  it("is taken over, and its runner's late result is kept nowhere", async () => {
     cluster = await startCluster({
       servers: 3,
       statementLimit: 5,
@@ -467,7 +453,7 @@ describe("a claim whose lease lapses while its server is up", () => {
     await renewals?.reached;
     const waiter = run(on, 1, "admin", query);
     // Its lease lapses: server 1 claims the statement, runs it, and keeps the result.
-    await waitFor(() => on.source.received.length === 2, 10_000);
+    await waitFor(() => on.source.received.length === 2);
     expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
     expect((await waiter).error).toBeNull();
     const kept = async () =>
@@ -492,9 +478,7 @@ describe("a claim whose lease lapses while its server is up", () => {
 });
 
 describe("a claim's deadline", () => {
-  it("moves with the run's, so its lease outlives the deadline it claimed with", {
-    timeout: 30_000,
-  }, async () => {
+  it("moves with the run's, so its lease outlives the deadline it claimed with", async () => {
     cluster = await startCluster({ servers: 2, statementLimit: 5 });
     const on = cluster;
     const claims0 = on.servers[0]?.novi.services.pipeline.claims;
@@ -505,10 +489,10 @@ describe("a claim's deadline", () => {
     if (claim === null) throw new Error("Not claimed.");
     // Its run waited for a place past its first deadline, then runs with the time it has left.
     await sleep(800);
-    await claim.running(Date.now() + 10_000);
+    await claim.running(Date.now() + 120_000);
     // Well past the first deadline and a lease (2 seconds here), it holds the claim.
     await sleep(3_000);
-    expect(await claims1.claim(key, on.datasourceId, Date.now() + 10_000)).toBeNull();
+    expect(await claims1.claim(key, on.datasourceId, Date.now() + 120_000)).toBeNull();
     const [row] = await on.db
       .select({ live: sql<boolean>`${sharedExecutions.leaseExpiresAt} > now()` })
       .from(sharedExecutions)
@@ -519,7 +503,7 @@ describe("a claim's deadline", () => {
 });
 
 describe("a server that loses the application database while it runs a claimed statement", () => {
-  it("logs what failed by its operation and code alone", { timeout: 60_000 }, async () => {
+  it("logs what failed by its operation and code alone", async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 5,
@@ -557,9 +541,7 @@ describe("a server that loses the application database while it runs a claimed s
 });
 
 describe("a statement a server claims again", () => {
-  it("stays its own while its earlier claim of the statement ends late", {
-    timeout: 30_000,
-  }, async () => {
+  it("stays its own while its earlier claim of the statement ends late", async () => {
     cluster = await startCluster({ servers: 1, statementLimit: 2 });
     const on = cluster;
     const claims = on.servers[0]?.novi.services.pipeline.claims;
@@ -585,9 +567,7 @@ describe("what a claim's runs learned", () => {
       .select({ status: sharedExecutions.status, reserved: sharedExecutions.reserved })
       .from(sharedExecutions);
 
-  it("is read by the server that claims the statement next, until a claim ends with an outcome", {
-    timeout: 30_000,
-  }, async () => {
+  it("is read by the server that claims the statement next, until a claim ends with an outcome", async () => {
     cluster = await startCluster({ servers: 2, statementLimit: 2 });
     const on = cluster;
     const claims0 = on.servers[0]?.novi.services.pipeline.claims;
@@ -641,9 +621,7 @@ describe("what a claim's runs learned", () => {
     expect(await rows(on)).toEqual([]);
   });
 
-  it("is read from a claim whose lease lapsed, and kept by a server that stops", {
-    timeout: 30_000,
-  }, async () => {
+  it("is read from a claim whose lease lapsed, and kept by a server that stops", async () => {
     cluster = await startCluster({ servers: 2, statementLimit: 2 });
     const on = cluster;
     const claims0 = on.servers[0]?.novi.services.pipeline.claims;
@@ -669,7 +647,6 @@ describe("what a claim's runs learned", () => {
 describe("a run that waited on another server's statement longer than a run waits for its turn", () => {
   it.each([{ how: "stops" as const }, { how: "dies" as const }])(
     "takes the statement over when its runner $how",
-    { timeout: 120_000 },
     async ({ how }) => {
       const QUEUE_WAIT = 1_500;
       cluster = await startCluster({
@@ -695,7 +672,7 @@ describe("a run that waited on another server's statement longer than a run wait
       else await on.kill(0);
       // It claims the statement and runs it itself, or is answered first if it was refused.
       const first = await Promise.race([
-        waitFor(() => on.source.received.length === 2, 60_000).then(() => "ran" as const),
+        waitFor(() => on.source.received.length === 2).then(() => "ran" as const),
         waiter.then(() => "answered" as const),
       ]);
       opened = true;

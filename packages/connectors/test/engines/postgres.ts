@@ -1,12 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { createServer } from "node:net";
 import type { FormValue } from "@novi/core";
 import pg from "pg";
 import { inject } from "vitest";
 import { postgresDriver, runLabel } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine, Lacking } from "../support/conformance.ts";
 import { contextFor } from "../support/languages.ts";
-import { localhostLookup } from "../support/loopback.ts";
+import { closedPort, localhostLookup } from "../support/loopback.ts";
 import { startPglite } from "../support/pglite.ts";
 
 /**
@@ -64,18 +63,6 @@ INSERT INTO types_demo VALUES
    '2024-03-10 12:30:00', '2024-03-10 12:30:00+00', '13:45:30', '{"a": 1}', '\\x0102', 'héllo'),
   (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 `;
-
-/** A local port with nothing listening on it. */
-function closedPort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 1;
-      server.close(() => resolve(port));
-    });
-  });
-}
 
 /** The password of every reader the tests make. */
 export const PASSWORD = "secret-password";

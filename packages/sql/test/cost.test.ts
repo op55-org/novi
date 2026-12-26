@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
-import type { ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery } from "@novi/core";
+import type { Expr, RelationInfo, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -24,7 +24,7 @@ import {
   forEachEngine,
   insertNumbers,
 } from "./engines.ts";
-import { DATASOURCE, nativeTable } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, nativeTable } from "./fixtures.ts";
 import { type PlanShape, planShape } from "./plans.ts";
 
 /**
@@ -87,6 +87,12 @@ const NOISE = { cpu: 1.3, wall: 1.75 };
 const TEXT_BUDGET = 30;
 /** Interleaved pairs of a budgeted question, after a warm run of each. */
 const PAIRS = 11;
+/**
+ * Processor time, in milliseconds, that a statement's runs add up to before
+ * they are divided, so that a short one is told from what else this process
+ * does (collecting its garbage, say).
+ */
+const LEAST_MS = 25;
 /** Pairs of a reported question. */
 const REPORTED_PAIRS = 5;
 /** Pairs of a budgeted moved time, whose ratios are far above the noise and whose runs take seconds. */
@@ -241,24 +247,6 @@ async function createKept(engine: Engine): Promise<void> {
 
 /** The test tables as the engine's driver reports them. */
 function relations(descriptor: EngineDescriptor): RelationInfo[] {
-  const column = (
-    name: string,
-    baseType: ColumnInfo["baseType"],
-    databaseType: string,
-    temporalStorage: ColumnInfo["temporalStorage"] = null,
-  ): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType,
-    semanticType: null,
-    temporalStorage,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
   const { types, schema } = descriptor;
   const ordered = !isLacking(descriptor.orderedTable);
   const keyless = descriptor.differences.keyless !== undefined;
@@ -268,28 +256,31 @@ function relations(descriptor: EngineDescriptor): RelationInfo[] {
       name: "facts",
       displayName: "Facts",
       columns: [
-        column("id", "integer", types.integer),
-        column("x", "float", types.double),
-        column("i", "integer", types.integer),
-        column("d", "date", types.date, "date"),
-        column("at", "datetime", types.commonInstant, "instant"),
-        column("t", "string", types.shortText),
-        column("lt", "datetime", types.local, "local"),
+        describedColumn("id", "integer", types.integer),
+        describedColumn("x", "float", types.double),
+        describedColumn("i", "integer", types.integer),
+        describedColumn("d", "date", types.date, "date"),
+        describedColumn("at", "datetime", types.commonInstant, "instant"),
+        describedColumn("t", "string", types.shortText),
+        describedColumn("lt", "datetime", types.local, "local"),
       ],
     },
     {
       schema,
       name: "keys",
       displayName: "Keys",
-      columns: [column("k", "integer", types.integer), column("w", "float", types.double)],
+      columns: [
+        describedColumn("k", "integer", types.integer),
+        describedColumn("w", "float", types.double),
+      ],
     },
     {
       schema,
       name: "kept",
       displayName: "Kept",
       columns: [
-        { ...column("x", "float", types.double), primaryKey: ordered && !keyless },
-        column("i", "integer", types.integer),
+        describedColumn("x", "float", types.double, null, ordered && !keyless),
+        describedColumn("i", "integer", types.integer),
       ],
       sortKey: ordered && keyless ? ["x"] : [],
     },
@@ -643,23 +634,35 @@ const quantile = (values: readonly number[], p: number): number => {
   return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] as number;
 };
 
+/** The processor time, in milliseconds, that this process has used. */
+const ownMs = (): number => {
+  const used = process.cpuUsage();
+  return (used.user + used.system) / 1000;
+};
+
 /**
  * Milliseconds `request` takes on `engine`: of this process's processor
- * time where the engine runs in it; else by the clock, the fastest of up to
- * three runs within 100 ms, since a run of a few milliseconds on a server
- * is mostly waiting to be scheduled.
+ * time where the engine runs in it, over as many runs as add up to
+ * `LEAST_MS`; else by the clock, the fastest of the runs that begin within
+ * 20 ms, or of up to three within 100 ms, since a run of a few
+ * milliseconds on a server is mostly waiting to be scheduled.
  */
 async function once(engine: Engine, request: Request): Promise<number> {
   const run = () => engine.raw(request.text, request.params, request.kinds);
   if (engine.inProcess) {
-    const before = process.cpuUsage();
-    await run();
-    const used = process.cpuUsage(before);
-    return (used.user + used.system) / 1000;
+    const before = ownMs();
+    let used = 0;
+    let runs = 0;
+    while (used < LEAST_MS) {
+      await run();
+      runs++;
+      used = ownMs() - before;
+    }
+    return used / runs;
   }
   let fastest = Number.POSITIVE_INFINITY;
   let spent = 0;
-  for (let runs = 0; runs < 3 && (runs === 0 || spent < 100); runs++) {
+  for (let runs = 0; runs === 0 || spent < (runs < 3 ? 100 : 20); runs++) {
     const started = performance.now();
     await run();
     const took = performance.now() - started;

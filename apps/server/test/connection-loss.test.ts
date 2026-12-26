@@ -1,10 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { healthRoutes, routeUrl } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { freePort } from "./support/ports.ts";
 import {
   type FreshDatabase,
   freshDatabase,
@@ -14,6 +15,7 @@ import {
   testSession,
   watch,
 } from "./support/postgres.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * The application database ending a connection (an administrator, a
@@ -31,22 +33,6 @@ const KEY = Buffer.alloc(32, 5).toString("base64");
 /** The PostgreSQL advisory lock migrations take (`database.ts`). */
 const MIGRATION_LOCK = 7_366_840_111;
 
-/** A port of the run's own range (3251 to 3259) nothing listens on now. */
-async function ownPort(): Promise<number> {
-  for (let port = 3251; port <= 3259; port++) {
-    const probe = createServer();
-    const free = await new Promise<boolean>((resolve) => {
-      probe.once("error", () => resolve(false));
-      probe.listen(port, "127.0.0.1", () => resolve(true));
-    });
-    if (free) {
-      await new Promise<void>((resolve) => probe.close(() => resolve()));
-      return port;
-    }
-  }
-  throw new Error("No free port from 3251 to 3259.");
-}
-
 interface Running {
   child: ChildProcess;
   origin: string;
@@ -59,7 +45,7 @@ interface Running {
 }
 
 async function startServer(url: string): Promise<Running> {
-  const port = await ownPort();
+  const port = await freePort();
   // Its files (the sample data source's) go to a folder of its own.
   const dataDir = await mkdtemp(join(tmpdir(), "novi-lost-"));
   const child = spawn(process.execPath, [MAIN, "serve"], {
@@ -185,7 +171,8 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     server = await startServer(database.url);
     const link = await server.printed(/setupUrl/);
     const token = (JSON.parse(link) as { setupUrl: string }).setupUrl.split("#token=")[1];
-    await server.printed(/is listening/);
+    // In its own words: of a port that is taken it says that another process is listening on it.
+    await server.printed(/Novi is listening on /);
     call = browser(server.origin);
     const setup = await call("POST", "/api/v1/setup", {
       token,
@@ -198,7 +185,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     const sources = listed.body.datasources as { id: string }[];
     sourceId = sources[0]?.id ?? "";
     expect(sourceId).not.toBe("");
-  }, 120_000);
+  });
 
   afterAll(async () => {
     if (server && server.child.exitCode === null) {
@@ -215,6 +202,32 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     const asked = await call("GET", `/api/v1/datasources/${sourceId}`);
     expect(asked.status).toBe(200);
     return asked.body;
+  };
+
+  /** How many idle connections the server has said an administrator ended (`57P01`). */
+  const lostIdle = () =>
+    server
+      .output()
+      .split("\n")
+      .filter((line) => line.includes("A connection to the application database was lost"))
+      .filter((line) => line.includes('"57P01"')).length;
+
+  /**
+   * Waits until the server has seen the connections of `pids` end. What it says of one is no
+   * sign: where a statement of its own was ended, the pool closes the connection as the
+   * statement fails, and nothing is said of its loss.
+   */
+  const seenEnded = async (pids: unknown[]) => {
+    await waitFor(async () => {
+      await session.query("select pg_stat_clear_snapshot()");
+      const left = await session.query("select 1 from pg_stat_activity where pid = any($1)", [
+        pids,
+      ]);
+      return left.length === 0;
+    }, "the end of the connections");
+    // Saying it is up asks nothing of the database, and is said after what its sockets had to say.
+    const live = await fetch(`${server.origin}${routeUrl(healthRoutes.live.path)}`);
+    expect(live.status).toBe(200);
   };
 
   it("fails a change whose transaction lost its connection, says try again, and answers the next", async () => {
@@ -249,7 +262,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     expect(server.output()).toMatch(/A request could not finish/);
     expect(server.output()).not.toMatch(/Renamed while lost/);
     expect(server.output()).not.toMatch(/"params"/);
-  }, 60_000);
+  });
 
   it("says it cannot tell when the connection was lost as the change committed", async () => {
     await quiet(session);
@@ -285,18 +298,20 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     } finally {
       await session.query("drop trigger hold_commit on data_sources; drop function hold_commit();");
     }
-  }, 60_000);
+  });
 
   it("drops connections lost while idle in the pool, and answers the next request", async () => {
     await answers();
     await session.query("select pg_stat_clear_snapshot()");
+    // An administrator's end is said once for each, before that the connection closed.
+    const saidBefore = lostIdle();
     const idle = await session.query(
       "select pg_terminate_backend(pid) as ended from pg_stat_activity where datname = current_database() and application_name = 'novi' and state = 'idle'",
     );
     expect(idle.length).toBeGreaterThan(0);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await waitFor(() => lostIdle() >= saidBefore + idle.length, "the idle connections' loss");
     for (let round = 0; round < 3; round++) await answers();
-  }, 60_000);
+  });
 
   it("goes on when its heartbeat's and its listener's connections are ended", async () => {
     await session.query("select pg_stat_clear_snapshot()");
@@ -306,26 +321,42 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     // The heartbeat's connection is there between beats unless the pool closed it idle.
     expect(ended.map((row) => row.name)).toContain("novi-listen");
     await server.printed(/Listening for other servers' signals stopped/);
-    // Its heartbeat runs every few seconds: let one pass on a new connection.
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    // Its heartbeat goes on, on a new connection: two beats, one of which began after the end.
+    const beat = async () =>
+      (await session.query("select seen_at::text as at from servers"))[0]?.at;
+    for (let beats = 0; beats < 2; beats++) {
+      const seen = await beat();
+      await waitFor(async () => (await beat()) !== seen, "the server's next heartbeat");
+    }
     await answers();
-  }, 60_000);
+  });
 
   it("goes on while every connection it has is ended again and again under requests and syncs", async () => {
     await call("POST", `/api/v1/datasources/${sourceId}/sync`);
     const asked: Promise<{ status: number }>[] = [];
-    const until = Date.now() + 3_000;
-    while (Date.now() < until) {
+    const pids: unknown[] = [];
+    const endAll = async () => {
+      const ended = await session.query(
+        "select pid, pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name like 'novi%'",
+      );
+      pids.push(...ended.map((row) => row.pid));
+    };
+    for (let round = 0; round < 30; round++) {
       asked.push(call("GET", `/api/v1/datasources/${sourceId}`));
       asked.push(call("GET", "/api/v1/datasources"));
-      await session.query(
-        "select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name like 'novi%'",
-      );
+      await endAll();
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     // Each was answered: as it should have been, or told to try again.
     for (const answer of await Promise.all(asked)) expect([200, 503]).toContain(answer.status);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // It goes on. Ended once more with nothing asked, so that no request on its way is the one told
+    // to try again: once it has seen the last of them go, each is answered, the first too.
+    await waitFor(
+      async () => (await call("GET", `/api/v1/datasources/${sourceId}`)).status === 200,
+      "an answer, on a connection to end",
+    );
+    await endAll();
+    await seenEnded(pids);
     for (let round = 0; round < 3; round++) await answers();
     expect(server.output()).not.toMatch(/Unhandled|triggerUncaughtException/);
     const levels = server
@@ -334,18 +365,19 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
       .filter((line) => line.startsWith("{"))
       .map((line) => JSON.parse(line) as { level: string; msg: string });
     expect(levels.filter((line) => line.level === "error").map((line) => line.msg)).toEqual([]);
-  }, 60_000);
+  });
 
   it("goes on when a sync's page loses its connection", async () => {
     await session.query("begin");
     await session.query("select 1 from data_sources where id = $1 for update", [sourceId]);
     const asked = await call("POST", `/api/v1/datasources/${sourceId}/sync`);
     expect(asked.status).toBe(200);
-    await end(session, await waitingBackend(session, "novi"));
+    const page = await waitingBackend(session, "novi");
+    await end(session, page);
     await session.query("rollback");
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await seenEnded([page]);
     await answers();
-  }, 60_000);
+  });
 
   it.each([
     {
@@ -385,7 +417,6 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
       await answers();
       expect(said().filter((line) => line.level === "error")).toEqual([]);
     },
-    60_000,
   );
 });
 
@@ -415,6 +446,6 @@ describe.skipIf(!hasPostgres)(
         await session.end();
         await database.drop();
       }
-    }, 60_000);
+    });
   },
 );

@@ -22,6 +22,7 @@ import { MAX_DEPTH, writeDepths } from "../src/db/question-reads.ts";
 import { questions } from "../src/db/schema.ts";
 import { loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
+import { mulberry32 } from "./support/random.ts";
 import { insertCollections } from "./support/rows.ts";
 import { makeGroup } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -38,14 +39,7 @@ import { buildWorld, type World } from "./support/world.ts";
 
 /** A small generator of numbers, the same every run for one seed. */
 function random(seed: number) {
-  let state = seed >>> 0;
-  const next = () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const next = mulberry32(seed);
   return {
     below: (n: number) => Math.floor(next() * n),
     pick: <T>(values: readonly T[]): T => values[Math.floor(next() * values.length)] as T,
@@ -253,7 +247,7 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
       await writeDepths(db, id);
       made.push({ id, depth: below === null ? 0 : below.depth + 1, follows });
     }
-  }, 300_000);
+  });
 
   afterAll(async () => {
     await world.server.stop();

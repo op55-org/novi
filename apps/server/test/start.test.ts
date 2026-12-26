@@ -12,6 +12,7 @@ import { databaseFailure, openPostgresDatabase, RELEASE } from "../src/db/databa
 import { openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { POSTGRES_URL } from "./support/cluster.ts";
+import { freePort } from "./support/ports.ts";
 import { hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 
 /**
@@ -39,16 +40,6 @@ async function scratch(within = tmpdir()): Promise<string> {
   return dir;
 }
 
-/** A port nothing listens on now. */
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  if (address === null || typeof address === "string") throw new Error("No port.");
-  return address.port;
-}
-
 /** This process's environment without settings of Novi's: a server starts with those its test gives. */
 const OUTSIDE = Object.fromEntries(
   Object.entries(process.env).filter(([name]) => !name.startsWith("NOVI_")),
@@ -73,7 +64,7 @@ async function run(
     output += chunk.toString();
   });
   // A server that starts never exits by itself: stop it, so the test fails without leaving it behind.
-  const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+  const timer = setTimeout(() => child.kill("SIGKILL"), 240_000);
   const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
   clearTimeout(timer);
   return { code, output };
@@ -111,7 +102,7 @@ describe("starting on PostgreSQL", () => {
     );
     expect(output).not.toContain("not-for-logs");
     expect(output).not.toContain("postgres://");
-  }, 60_000);
+  });
 
   it("does not take the rest of a password with a slash in it for the database's name", async () => {
     const port = await freePort();
@@ -159,7 +150,7 @@ describe.skipIf(!hasPostgres)(`starting ${ON_REAL_SESSIONS}`, () => {
     expect(failure(output)).toBe(
       `Novi could not start: connecting to the database at ${url.host}/novi_no_such_database failed: there is no such database. Create it, or check its name in NOVI_DATABASE_URL. Nothing was changed.`,
     );
-  }, 60_000);
+  });
 });
 
 describe("what a database's refusal says", () => {
@@ -202,7 +193,7 @@ describe("starting embedded", () => {
     expect(failure(output)).toBe(
       `Novi could not start: opening its data directory ${dir} failed: the user Novi runs as may not write there. Give that user the directory, or set NOVI_DATA_DIR to one it may write. Novi stopped before opening its database.`,
     );
-  }, 60_000);
+  });
 
   it("says the port is taken, and gives up the data directory", async () => {
     const dir = join(await scratch(), "data");
@@ -220,7 +211,7 @@ describe("starting embedded", () => {
     } finally {
       await new Promise<void>((resolve) => taken.close(() => resolve()));
     }
-  }, 60_000);
+  });
 
   it.each(["reports@west", "region=west", "a-folder-as-long-as-a-key-might-be"])(
     "starts again on relative folders called %s, and names their settings instead",
@@ -458,5 +449,5 @@ describe("starting embedded", () => {
       await client.close();
       await again.release();
     }
-  }, 60_000);
+  });
 });

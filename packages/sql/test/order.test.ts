@@ -5,7 +5,7 @@ import { beforeAll, describe, expect } from "vitest";
 import { compile } from "../src/index.ts";
 import { type EngineDescriptor, storedNonFinite } from "./engines/descriptor.ts";
 import { type Engine, expectAgreed, forEachEngine, run, tidy, type Value } from "./engines.ts";
-import { DATASOURCE, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, schemaOf } from "./fixtures.ts";
 import { limitsWhole, limitText } from "./row-limit.ts";
 
 /**
@@ -21,23 +21,8 @@ import { limitsWhole, limitText } from "./row-limit.ts";
  * hashed them, picks other rows.
  */
 
-const column = (
-  name: string,
-  baseType: ColumnInfo["baseType"],
-  primaryKey = false,
-): ColumnInfo => ({
-  name,
-  displayName: name,
-  baseType,
-  databaseType: null,
-  semanticType: null,
-  temporalStorage: baseType === "date" ? "date" : null,
-  primaryKey,
-  foreignKey: null,
-  visibility: "visible",
-  display: null,
-  fingerprint: null,
-});
+const column = (name: string, baseType: ColumnInfo["baseType"], primaryKey = false): ColumnInfo =>
+  describedColumn(name, baseType, null, baseType === "date" ? "date" : null, primaryKey);
 
 /**
  * `keyed`: rows told apart by `id`. `loose`: no key, and rows that differ

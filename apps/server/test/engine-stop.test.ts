@@ -2,7 +2,6 @@ import { channel } from "node:diagnostics_channel";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as tick } from "node:timers/promises";
 import { duckdbDriver, HostGroup } from "@novi/connectors";
 import {
   datasourceRoutes,
@@ -26,16 +25,7 @@ import { scopeFor } from "../src/pipeline/scope.ts";
 import { sharing } from "./support/public-links.ts";
 import { rawRequest, runResult } from "./support/sample-world.ts";
 import { createTestServer } from "./support/server.ts";
-
-// The watchdog and the client's timers are controlled by the test. Let
-// the real engine and database answer between checks of their progress.
-async function until(ready: () => boolean) {
-  for (let round = 0; round < 3000; round++) {
-    if (ready()) return;
-    await tick(5);
-  }
-  throw new Error("The run never reached the expected state.");
-}
+import { waitFor } from "./support/waiting.ts";
 
 const endings = [
   "oversize value",
@@ -54,7 +44,6 @@ const endings = [
 
 it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit }))))(
   "keeps the starter through a DuckDB stop ($ending, exit $exit)",
-  { timeout: 60_000 },
   async ({ ending, exit }) => {
     const folder = mkdtempSync(join(tmpdir(), "novi-stop-"));
     const settings = { dataFiles: join(folder, "numbers.csv"), memoryLimitMb: 128 };
@@ -219,7 +208,7 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
           expect(file.status).toBe(200);
           if (ending === "client leaves") await file.body?.cancel();
           else if (ending === "stall" || ending === "time limit") {
-            await until(() =>
+            await waitFor(() =>
               timers.mock.calls.some(([, ms]) => ms === services.pipeline.limits.stallMs),
             );
             vi.advanceTimersByTime(ending === "stall" ? 1000 : 30_000);
@@ -233,7 +222,7 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
             );
           }
         }
-        await until(() => pid !== undefined);
+        await waitFor(() => pid !== undefined);
         const call = acquire.mock.calls.find(([, , run]) => run);
         if (!call || !pid) throw new Error("Missing stop.");
         const [pool, , run, , owner] = call;
@@ -256,7 +245,7 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
             body: { settings: { ...settings, maxConnections: 3 }, settingsVersion },
           });
           later = again();
-          await until(() => acquire.mock.calls.length >= 2);
+          await waitFor(() => acquire.mock.calls.length >= 2);
           expect.soft(acquire.mock.calls[1]?.[4]).toBe(owner);
           const other = await runResult(neighbour, runRoutes.adHoc, {
             body: { query: query("SELECT 3 AS n"), fresh: true },
@@ -277,7 +266,7 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
           expect(next).toBeDefined();
           expect(next?.key !== undefined).toBe(exit);
         }
-        await until(() => slot.stops === 0 && stops.open === 0 && gate.running(key) === 0);
+        await waitFor(() => slot.stops === 0 && stops.open === 0 && gate.running(key) === 0);
         expect(pool.context.engineOwner?.(run)).toBeUndefined();
         expect([slot.stops, slot.runs.size, slot.busy, gate.running(`user:${person}`)]).toEqual([
           0,

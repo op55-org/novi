@@ -171,13 +171,23 @@ export interface DrawingRead {
   hidden?: (side: AxisSide, log: boolean) => ((pixel: number) => number) | undefined;
 }
 
-const attribute = (attributes: string, name: string): string | undefined =>
-  new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1];
+/** What reads each attribute, made once: a drawing has thousands of shapes, each read by a dozen. */
+const ATTRIBUTES = new Map<string, RegExp>();
+
+const attribute = (attributes: string, name: string): string | undefined => {
+  let pattern = ATTRIBUTES.get(name);
+  if (pattern === undefined) {
+    pattern = new RegExp(`(?:^|\\s)${name}="([^"]*)"`);
+    ATTRIBUTES.set(name, pattern);
+  }
+  return pattern.exec(attributes)?.[1];
+};
 
 const number = (attributes: string, name: string): number =>
   Number(attribute(attributes, name) ?? Number.NaN);
 
-const decoded = (text: string): string =>
+/** Text of an SVG text node, its entities read back. */
+export const decoded = (text: string): string =>
   text
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
@@ -459,13 +469,17 @@ interface Subpath {
 /** The subpaths of a path's data, with absolute points. */
 function subpaths(d: string): Subpath[] {
   const out: Subpath[] = [];
-  const tokens = [...d.matchAll(/([MLHVCSQTAZmlhvcsqtaz])|(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)/g)];
+  const tokens = d.match(/[MLHVCSQTAZmlhvcsqtaz]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/g) ?? [];
+  const isCommand = (token: string | undefined) => token !== undefined && /^[A-Za-z]$/.test(token);
   let at: [number, number] = [0, 0];
   let current: Subpath | undefined;
   let command = "";
   let index = 0;
-  const next = (): number => Number(tokens[index++]?.[2] ?? Number.NaN);
-  const isNumber = () => tokens[index]?.[2] !== undefined;
+  const next = (): number => {
+    const token = tokens[index++];
+    return token === undefined || isCommand(token) ? Number.NaN : Number(token);
+  };
+  const isNumber = () => index < tokens.length && !isCommand(tokens[index]);
   const lineTo = (point: [number, number]) => {
     if (!current) return;
     const [x, y] = at;
@@ -475,8 +489,8 @@ function subpaths(d: string): Subpath[] {
   };
   while (index < tokens.length) {
     const token = tokens[index];
-    if (token?.[1] !== undefined) {
-      command = token[1];
+    if (token !== undefined && isCommand(token)) {
+      command = token;
       index++;
       if (command === "Z" || command === "z") {
         if (current?.points[0]) {

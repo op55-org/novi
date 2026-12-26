@@ -14,7 +14,14 @@ import { type RelativeOptions, resolve, resolveRelativeTimes } from "@novi/query
 import { beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 import { type Engine, expectAgreed, forEachEngine, run, type Value } from "./engines.ts";
-import { DATASOURCE, descriptorOf, type EngineId, relations, schemaOf } from "./fixtures.ts";
+import {
+  DATASOURCE,
+  describedColumn,
+  descriptorOf,
+  type EngineId,
+  relations,
+  schemaOf,
+} from "./fixtures.ts";
 
 /**
  * Clock changes (R2, R3): instants around both of New York's changes, Lord
@@ -65,19 +72,7 @@ function clockRelation(engine: EngineId): RelationInfo {
     baseType: ColumnInfo["baseType"],
     storage: ColumnInfo["temporalStorage"],
     databaseType: string,
-  ): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType,
-    semanticType: null,
-    temporalStorage: storage,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
+  ): ColumnInfo => describedColumn(name, baseType, databaseType, storage);
   return {
     schema: schemaOf(engine),
     name: "clock",
@@ -347,7 +342,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 60_000);
+    });
 
     it("add units on the report zone's clock as core does", async () => {
       for (const zone of ZONES) {
@@ -429,7 +424,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 60_000);
+    });
   });
 
   describe("relative periods near clock changes", () => {

@@ -76,6 +76,31 @@ export function typeOf(descriptor: EngineDescriptor, kind: ColumnKind): string {
   return kind === "money" ? decimalType(descriptor, 10, 2) : descriptor.types[kind];
 }
 
+/**
+ * A column of a relation a test describes, as an engine's driver reports
+ * it; `databaseType` is null where the type is not known. The one named
+ * `id` is the primary key, unless `primaryKey` says otherwise.
+ */
+export const describedColumn = (
+  name: string,
+  baseType: BaseType,
+  databaseType: string | null,
+  temporalStorage: TemporalStorage | null = null,
+  primaryKey = name === "id",
+): ColumnInfo => ({
+  name,
+  displayName: name,
+  baseType,
+  databaseType,
+  semanticType: null,
+  temporalStorage,
+  primaryKey,
+  foreignKey: null,
+  visibility: "visible",
+  display: null,
+  fingerprint: null,
+});
+
 const fk = (table: string) => ({ foreignKey: { schema: "", table, column: "id" } });
 
 export interface TableSpec {
