@@ -5,6 +5,7 @@ import { DEFAULT_COPY_LIMIT_GB } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { builtinChannels, createChannelRegistry } from "../src/channels/registry.ts";
 import { loadConfig, settingNames, unknownSettings } from "../src/config.ts";
+import { createHttpServer } from "../src/start.ts";
 import { composeFile, interpolate } from "./support/compose.ts";
 import { guideCommands } from "./support/guide.ts";
 import { smtpServer } from "./support/smtp.ts";
@@ -256,6 +257,15 @@ describe("the AWS template", () => {
     if (!Array.isArray(value)) yield value;
     for (const each of Object.values(value)) yield* within(each);
   }
+
+  it("has the load balancer end an idle connection before Novi does, which would be a 502", async () => {
+    const attributes = items(properties("LoadBalancer"), "LoadBalancerAttributes") as Fields[];
+    const idle = attributes.find((each) => each.Key === "idle_timeout.timeout_seconds")?.Value;
+    const server = createHttpServer(async () => new Response());
+    expect("keepAliveTimeout" in server && server.keepAliveTimeout).toBeGreaterThan(
+      Number(idle) * 1000,
+    );
+  });
 
   it("refers only to parameters, resources, conditions, and mappings it has", () => {
     const parameters = fields(template, "Parameters");

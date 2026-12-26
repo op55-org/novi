@@ -198,6 +198,14 @@ export const HTTP_TIMING = {
   connectionsCheckingInterval: 1_000,
 } as const;
 
+/**
+ * How long an idle connection is kept: longer than a proxy keeps it (two
+ * minutes at the load balancer of `deploy/aws`), so the proxy closes it and
+ * not Novi. A server that closes first can do so just as the proxy sends the
+ * next request on it, which the person is told as a 502.
+ */
+export const KEEP_ALIVE_MS = 130_000;
+
 /** How long Node waits for a request to arrive, and how often it checks. */
 export type HttpTiming = { [K in keyof typeof HTTP_TIMING]: number };
 
@@ -208,7 +216,7 @@ export function createHttpServer(
 ): ServerType {
   const finish = createRemainderHandler();
   return createAdaptorServer({
-    serverOptions: { ...timing },
+    serverOptions: { ...timing, keepAliveTimeout: KEEP_ALIVE_MS },
     // Novi bounds unfinished input here instead of racing the adapter's own cleanup.
     autoCleanupIncoming: false,
     async fetch(request, env) {

@@ -4242,6 +4242,10 @@ terminates TLS in front of it.
 - Do not buffer responses under `/api/`. A running question answers as a
   stream, a line at a time. Novi sends a line every few seconds while a
   database works, so an idle timeout of a minute or more is enough.
+- Keep the proxy's idle timeout on its connections to Novi at two minutes
+  or less. Novi closes an idle connection after 130 seconds: a proxy that
+  keeps one longer can send a request on it as Novi closes it, and
+  answers that request with 502.
 
 | Path | Answers |
 | --- | --- |
