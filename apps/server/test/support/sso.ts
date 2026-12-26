@@ -7,6 +7,7 @@ import {
   type SignInProvider,
   signInProviderRoutes,
 } from "@novi/core";
+import type { NoviApp } from "../../src/app.ts";
 import type { DatabaseHandle } from "../../src/db/database.ts";
 import type { EngineDefinition } from "../../src/engines.ts";
 import { createOidcProvider, type OidcOptions } from "../../src/identity/oidc/provider.ts";
@@ -161,7 +162,7 @@ export async function ssoWorld(
 }
 
 /** A client of the person a browser signed in, for helpers that take one. */
-export function clientOf(server: TestServer, browser: Browser): TestClient {
+export function clientOf(server: Pick<NoviApp, "app">, browser: Browser): TestClient {
   const client = new TestClient(server);
   const name = browser.cookies("novi_session")[0];
   const cookie = name === undefined ? undefined : browser.jar.get(name);

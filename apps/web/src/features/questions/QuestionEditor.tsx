@@ -492,7 +492,7 @@ export function QuestionEditor({
   const problems = useMemo(
     () =>
       structured && metadata
-        ? resolve(structured, metadata.provider, { supports: metadata.supports }).diagnostics
+        ? resolve(structured, metadata.provider, metadata.calls).diagnostics
         : native && language
           ? templateTags(native.text, language.syntax).diagnostics
           : [],
@@ -570,7 +570,7 @@ export function QuestionEditor({
   const parts = useMemo(
     () =>
       structured && metadata && timeZone
-        ? sentence(structured, metadata.provider, { supports: metadata.supports, timeZone })
+        ? sentence(structured, metadata.provider, { ...metadata.calls, timeZone })
         : [],
     [structured, metadata, timeZone],
   );

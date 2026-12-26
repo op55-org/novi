@@ -17,6 +17,7 @@ import { BodyTooLarge, bodyText, checkBodyLength } from "../http/body.ts";
 import type { AppEnv } from "../http/router.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
+import { callPart } from "../services/parts.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
 import type { SignedIn } from "./accounts.ts";
 import {
@@ -28,6 +29,7 @@ import {
 import {
   type ExternalIdentity,
   type ProviderAnswer,
+  type ProviderConfig,
   type RedirectProvider,
   type SignInAttempt,
   SignInError,
@@ -47,6 +49,7 @@ import {
   configOf,
   findProvider,
   type ProviderRow,
+  providerCall,
   publishedMetadata,
   secretsLost,
 } from "./sign-in-providers.ts";
@@ -109,6 +112,10 @@ export const ANSWER_LIMIT_BYTES = 512 * 1024;
 
 const NO_FORM: ProviderAnswer["form"] = new Map();
 
+/** Said when a provider's own part of Novi fails without a reason. */
+const NOT_THROUGH =
+  "Novi could not sign anyone in through this provider. If it goes on, ask whoever runs Novi to look at its log.";
+
 const sealedVerifier = (id: string) => ({ entity: "sign-in-transaction", id, field: "verifier" });
 const sealedAnswer = (id: string) => ({ entity: "sign-in-transaction", id, field: "answer" });
 
@@ -167,13 +174,18 @@ export async function beginAttempt(
   const verifier = newToken();
   const binding = newToken();
   const id = newId(services.clock.now().getTime());
+  const config = configOf(services, row);
+  const attempt: SignInAttempt = { state, nonce, verifier };
+  const call = providerCall(
+    implementation,
+    [...Object.values(config.secrets), ...Object.values(attempt)],
+    NOT_THROUGH,
+  );
   let redirectUrl: string;
   try {
-    ({ redirectUrl } = await implementation.begin(services, configOf(services, row), {
-      state,
-      nonce,
-      verifier,
-    }));
+    ({ redirectUrl } = await callPart(services, call, () =>
+      implementation.begin(services, config, attempt),
+    ));
   } catch (error) {
     const failure = error instanceof SignInError ? error.failure : "unreachable";
     services.logger.info("A sign-in through a provider could not begin.", {
@@ -251,6 +263,29 @@ async function consume(
   if (found.consumedAt !== null) return "used";
   if (found.expired) return "expired";
   return "other-browser";
+}
+
+/**
+ * Who the provider says came back, from its implementation. What the
+ * callback was sent is as sealed as the provider's secrets are: a code or
+ * an assertion in it is worth a sign-in until it is used.
+ */
+function completed(
+  services: Services,
+  implementation: RedirectProvider,
+  config: ProviderConfig,
+  answer: ProviderAnswer,
+  attempt: SignInAttempt | null,
+): Promise<ExternalIdentity> {
+  const sealed = [
+    ...Object.values(config.secrets),
+    ...answer.url.searchParams.values(),
+    ...answer.form.values(),
+    ...(attempt === null ? [] : Object.values(attempt)),
+  ];
+  return callPart(services, providerCall(implementation, sealed, NOT_THROUGH), () =>
+    implementation.complete(services, config, answer, attempt),
+  );
 }
 
 /** Where a failed sign-in sends the browser: the sign-in page, which says what happened. */
@@ -473,8 +508,9 @@ async function finish(
   const failTo = (failure: SignInFailure) => failedAt(failure, provider.id, returnTo);
   let signedIn: SignedIn | Refused;
   try {
-    const said = await implementation.complete(
+    const said = await completed(
       services,
+      implementation,
       configOf(services, provider),
       arrival.answer,
       attempt,
@@ -585,12 +621,12 @@ export async function completeTrial(
   });
   let identity: ExternalIdentity;
   try {
-    const config = configOf(services, row);
-    const said = await implementation.complete(
+    const said = await completed(
       services,
-      config,
+      implementation,
+      configOf(services, row),
       {
-        url: new URL(`${config.addresses.callback}?${params}`),
+        url: new URL(`${addressesOf(services, row.slug).callback}?${params}`),
         form: openForm(services, attempt),
         at: attempt.consumedAt,
       },

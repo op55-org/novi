@@ -4,8 +4,16 @@ import { configured } from "../channels/settings.ts";
 import { momentaryFailure } from "../db/errors.ts";
 import { deliveries, sendings, subscriptionStops, subscriptions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
+import { callPart } from "../services/parts.ts";
 import type { Services } from "../services.ts";
-import { contended, current, mayGoAgain, type Reader, sendCopies } from "./copy.ts";
+import {
+  type CallChannel,
+  contended,
+  current,
+  mayGoAgain,
+  type Reader,
+  sendCopies,
+} from "./copy.ts";
 import { pauseReason, recipients } from "./items.ts";
 import { Pictures } from "./pictures.ts";
 import { dueSubscriptions, finishSending, nothingUnsent } from "./schedule.ts";
@@ -101,9 +109,12 @@ export function registerReports(services: Services) {
             });
           else if (!prior) unsent.stopped++;
         }
-        const { channel, value } = await configured(services, row.spec.channel);
-        const session = channel.open(value, signal);
-        const pictures = new Pictures(signal);
+        const { channel, value, call } = await configured(services, row.spec.channel);
+        const part: CallChannel = (run, tokens = []) =>
+          callPart(services, { ...call, secrets: [...call.secrets, ...tokens] }, run);
+        const handed: string[] = [];
+        const session = part(() => channel.open(value, signal));
+        const pictures = new Pictures(signal, services.visualizations);
         try {
           await sendCopies(
             {
@@ -114,6 +125,8 @@ export function registerReports(services: Services) {
               ownerName: owner.name,
               startedAt,
               channel,
+              part,
+              handed,
               session,
               pictures,
               unsent,
@@ -121,8 +134,11 @@ export function registerReports(services: Services) {
             readers,
           );
         } finally {
-          session.close();
-          await pictures.close();
+          try {
+            part(() => session.close(), handed);
+          } finally {
+            await pictures.close();
+          }
         }
       }
       try {

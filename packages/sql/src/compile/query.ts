@@ -135,21 +135,13 @@ export const MAX_TABLE_READS = 256;
  */
 export const MAX_MERGED_SIZE = 1_000_000;
 
-/** How each aggregate that merges is merged over groups of groups (`groupedAsStored`). */
-const MERGES: Readonly<Record<string, string>> = {
-  count: "SUM",
-  sum: "SUM",
-  min: "MIN",
-  max: "MAX",
-};
-
 /** How each output of a step after its groupings is merged so; undefined where one of them is not. */
 function mergesOf(stage: ResolvedStage): string[] | undefined {
   const merges: string[] = [];
   for (const { expr } of stage.outputs.slice(stage.breakouts.length)) {
-    const merge = expr.kind === "call" ? MERGES[expr.fn.name] : undefined;
+    const merge = expr.kind === "call" ? expr.fn.mergedBy : undefined;
     if (merge === undefined) return undefined;
-    merges.push(merge);
+    merges.push(merge.toUpperCase());
   }
   return merges;
 }
@@ -403,9 +395,6 @@ function columnsUsed(expr: ResolvedExpr, into: Map<string, ScopeColumn>): void {
   }
 }
 
-/** The aggregates that no value of a column makes fail. */
-const NEVER_FAIL = new Set(["count", "min", "max"]);
-
 /** Whether an expression reads a column, or one that `test` holds for. */
 function readsColumn(expr: ResolvedExpr, test: (column: ScopeColumn) => boolean = () => true) {
   const used = new Map<string, ScopeColumn>();
@@ -416,24 +405,22 @@ function readsColumn(expr: ResolvedExpr, test: (column: ScopeColumn) => boolean 
 const isTimeColumn = (column: ScopeColumn): boolean => isTemporal(column.baseType);
 
 /**
- * Whether an expression takes what it reads as it is: a column, the count,
- * the least or the greatest of one that is no time, or, in a filter,
- * conditions that each compare one column with constants. Anything else
- * computes with it, and can fail on a value.
+ * Whether an expression takes what it reads as it is: a column, an
+ * aggregate that never fails (`FunctionDef.neverFails`: the count, the
+ * least or the greatest) of one that is no time, or, in a filter, conditions
+ * that each compare one column with constants. Anything else computes with
+ * it, and can fail on a value.
  */
 function takesAsIs(expr: ResolvedExpr, filter = false): boolean {
   if (expr.kind === "custom") return takesAsIs(expr.definition, filter);
   if (expr.kind !== "call" || !readsColumn(expr)) return true;
-  const { name, category } = expr.fn;
-  if (NEVER_FAIL.has(name)) return !readsColumn(expr, isTimeColumn) && expr.args.every(isColumn);
+  const { kind, neverFails, conditionArguments } = expr.fn;
+  if (!neverFails) return false;
+  if (kind === "aggregate") return !readsColumn(expr, isTimeColumn) && expr.args.every(isColumn);
   if (!filter) return false;
-  if (category === "logic") return expr.args.every((arg) => takesAsIs(arg, true));
+  if (conditionArguments === "all") return expr.args.every((arg) => takesAsIs(arg, true));
   const reading = expr.args.filter((arg) => readsColumn(arg));
-  return (
-    (category === "comparison" || name === "time-range") &&
-    reading.length === 1 &&
-    reading.every(isColumn)
-  );
+  return reading.length === 1 && reading.every(isColumn);
 }
 
 /** Whether an expression is a column itself, named or not. */
@@ -2174,12 +2161,12 @@ export class QueryCompiler {
    * `Compiled.present`: a time no result shows), grouped first by
    * the stored column, which an index or a sort key serves, and then by the
    * column as read in a select around it, which checks each group once and
-   * merges those that are missing. Only where each other output is a count,
-   * a sum, a smallest, or a largest, which merge, and where the engine
-   * groups by position; undefined otherwise. The filters go into the inner
-   * select. A grouping that is read once more by the column it came from
-   * (`readByColumn`: a later join's key) hands that column on through both
-   * selects.
+   * merges those that are missing. Only where each other output is an
+   * aggregate that merges (`FunctionDef.mergedBy`: a count, a sum, a
+   * smallest, or a largest), and where the engine groups by position;
+   * undefined otherwise. The filters go into the inner select. A grouping
+   * that is read once more by the column it came from (`readByColumn`: a
+   * later join's key) hands that column on through both selects.
    */
   private groupedAsStored(
     stage: ResolvedStage,

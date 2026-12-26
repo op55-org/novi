@@ -1,7 +1,12 @@
-import { type Dashboard, readDashboardInput, readDashboardOutput } from "@novi/core";
+import {
+  type Dashboard,
+  type OwnedQuestion,
+  readDashboardInput,
+  readDashboardOutput,
+} from "@novi/core";
 import { getDashboard } from "../../content/dashboards.ts";
 import { appLink } from "../answers.ts";
-import { defineTool } from "../registry.ts";
+import { defineTool, type ToolContext } from "../registry.ts";
 
 /** One dashboard: its filters, tabs, cards, and the questions that belong to it. */
 export const readDashboard = defineTool({
@@ -12,6 +17,7 @@ export const readDashboard = defineTool({
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  whole: true,
   input: readDashboardInput,
   output: readDashboardOutput,
   async handler(context, input) {
@@ -22,20 +28,57 @@ export const readDashboard = defineTool({
       input.dashboardId,
       { remember: false },
     );
-    return {
+    return withinCall(context, dashboardContent(dashboard), (content, leftOut) => ({
       data: {
         dashboard: {
           id: dashboard.id,
-          ...dashboardContent(dashboard),
+          ...content,
           collectionId: dashboard.collectionId,
           revision: dashboard.revision,
         },
       },
       link: appLink(context.site, `/dashboard/${dashboard.id}`),
-      note: "",
-    };
+      note: leftOut && `${leftOut} Read each with read_question.`,
+    }));
   },
 });
+
+/** A question that belongs to a dashboard, as a tool lists it; null for what is left out of its document. */
+type OwnQuestion = Pick<OwnedQuestion, "id" | "name" | "description"> & {
+  query: OwnedQuestion["query"] | null;
+  visualization: string;
+  drawing: OwnedQuestion["visualization"] | null;
+  revision: number;
+};
+
+type DashboardContent = ReturnType<typeof dashboardContent>;
+
+/**
+ * A dashboard's answer, made by `answer` of its content. Its cards always
+ * fit in one. The questions that belong to it are saved a part at a time
+ * where they take more than one save may send, and then so are they read:
+ * they are listed without their documents, and `leftOut` says so.
+ */
+export function withinCall<Answer>(
+  { room }: Pick<ToolContext, "room">,
+  content: DashboardContent,
+  answer: (content: DashboardContent, leftOut: string) => Answer,
+): Answer {
+  const whole = answer(content, "");
+  if (room.takenBy(whole) <= room.bytes) return whole;
+  const questions = content.questions.map(
+    (question): OwnQuestion => ({
+      ...question,
+      description: null,
+      query: null,
+      drawing: null,
+    }),
+  );
+  return answer(
+    { ...content, questions },
+    "The questions that belong to this dashboard are too large for one answer: their descriptions, queries and drawings are left out.",
+  );
+}
 
 /** Content common to a dashboard and one version of it, under the same disclosure rules. */
 export function dashboardContent(
@@ -78,14 +121,16 @@ export function dashboardContent(
     })),
     tabs: dashboard.tabs,
     cards,
-    questions: dashboard.questions.map((question) => ({
-      id: question.id,
-      name: question.name,
-      description: question.description,
-      query: question.query,
-      visualization: question.visualization.type,
-      drawing: question.visualization,
-      revision: question.revision ?? 1,
-    })),
+    questions: dashboard.questions.map(
+      (question): OwnQuestion => ({
+        id: question.id,
+        name: question.name,
+        description: question.description,
+        query: question.query,
+        visualization: question.visualization.type,
+        drawing: question.visualization,
+        revision: question.revision ?? 1,
+      }),
+    ),
   };
 }

@@ -256,7 +256,7 @@ export function sessionNeeds(engine: EngineDefinition): SessionNeeds {
  * lists them, after the databases. This is the one list a kind joins:
  * adding one is its folder and a line here.
  */
-function builtinSyncedKinds(): SyncedKind[] {
+export function builtinSyncedKinds(): SyncedKind[] {
   return [azureDevOpsBoards(), amazonDynamoDb(), uploadedFiles()];
 }
 
@@ -265,25 +265,26 @@ function builtinSyncedKinds(): SyncedKind[] {
  * sources last. This is the one list an engine joins: adding one is its
  * driver folder, its dialect file, and a line here.
  */
-export function builtinEngines(): EngineDefinition[] {
-  return [
-    { driver: postgresDriver(), dialect: postgres },
-    { driver: mysqlDriver(), dialect: mysql },
-    { driver: mariadbDriver(), dialect: mariadb },
-    { driver: sqliteDriver(), dialect: sqlite },
-    { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
-    { driver: clickhouseDriver(), dialect: clickhouse },
-    { driver: redshiftDriver(), dialect: redshift },
-    { driver: databricksDriver(), dialect: databricks },
-    {
-      driver: influxdbDriver(),
-      dialect: influxdb,
-      languages: [sqlLanguage(influxdb), influxql],
-    },
-    { driver: sqlserverDriver(), dialect: sqlserver },
-    { driver: snowflakeDriver(), dialect: snowflake },
-    { driver: trinoDriver(), dialect: trino },
-    { driver: athenaDriver(), dialect: athena },
-    ...builtinSyncedKinds().map(syncedEngine),
-  ];
-}
+const BUILTIN: readonly EngineDefinition[] = [
+  { driver: postgresDriver(), dialect: postgres },
+  { driver: mysqlDriver(), dialect: mysql },
+  { driver: mariadbDriver(), dialect: mariadb },
+  { driver: sqliteDriver(), dialect: sqlite },
+  { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
+  { driver: clickhouseDriver(), dialect: clickhouse },
+  { driver: redshiftDriver(), dialect: redshift },
+  { driver: databricksDriver(), dialect: databricks },
+  {
+    driver: influxdbDriver(),
+    dialect: influxdb,
+    languages: [sqlLanguage(influxdb), influxql],
+  },
+  { driver: sqlserverDriver(), dialect: sqlserver },
+  { driver: snowflakeDriver(), dialect: snowflake },
+  { driver: trinoDriver(), dialect: trino },
+  { driver: athenaDriver(), dialect: athena },
+  ...builtinSyncedKinds().map(syncedEngine),
+];
+
+/** Novi's engines, for a registry to hold: the same ones each time. */
+export const builtinEngines = (): EngineDefinition[] => [...BUILTIN];

@@ -1,8 +1,8 @@
-import { isNoviError, type NoviError, type Question } from "@novi/core";
+import { isNoviError, type NoviError } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
-import { questionQuery } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
+import { fetchQuestions } from "./metadata.ts";
 
 /**
  * Saved questions as data beside tables: the ones a person may build on,
@@ -21,13 +21,16 @@ export function useSettled<T>(value: T, delay = 250): T {
 }
 
 /**
- * Reads a saved question, as the page's metadata will (the same cache), so
- * an edit that makes the question read it is checked against its columns.
+ * Reads a saved question and those it is built on, as the page's metadata
+ * will (the same cache), so an edit that makes the question read it is
+ * checked against its columns, and against the engine it runs on.
  */
-export function useReadQuestion(): (id: string) => Promise<Question> {
+export function useReadQuestion(): (id: string) => Promise<void> {
   const queryClient = useQueryClient();
   return useCallback(
-    (id: string) => queryClient.fetchQuery(questionQuery(queryClient, id)),
+    async (id: string) => {
+      await fetchQuestions(queryClient, [id]);
+    },
     [queryClient],
   );
 }

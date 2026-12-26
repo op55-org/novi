@@ -1,4 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
+import { secretsOf } from "@novi/connectors";
 import {
   type ChannelSettings,
   type FormValue,
@@ -19,6 +20,7 @@ import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import { takeAttempt } from "../identity/rate-limit.ts";
 import { audit } from "../services/audit.ts";
+import { callPart, type PartCall } from "../services/parts.ts";
 import type { Services } from "../services.ts";
 import type { Channel } from "./registry.ts";
 
@@ -110,7 +112,25 @@ function open(
   return value;
 }
 
-/** The tested configuration is read on each sending, without a per-server copy. */
+/** How a channel is called with `value`, its settings with their secrets opened. */
+const callOf = (channel: Channel, value: FormValue, failed: string): PartCall => ({
+  failed,
+  secrets: secretsOf(channel.form, value),
+  about: { channel: channel.id },
+});
+
+/** Settings as the channel reads them, or its refusal of them. */
+const checked = (services: Services, channel: Channel, value: FormValue) =>
+  callPart(
+    services,
+    callOf(channel, value, "These settings could not be checked. Look them over and try again."),
+    () => channel.check(value),
+  );
+
+/**
+ * The tested configuration, read on each sending without a per-server copy,
+ * and how the channel is called with it (`callPart`).
+ */
 export async function configured(services: Services, id: string) {
   const channel = services.channels.get(id);
   const saved = channel && (await savedChannel(services, services.db, channel));
@@ -118,7 +138,8 @@ export async function configured(services: Services, id: string) {
     throw new NoviError("invalid-request", "Ask an administrator to set up delivery in Admin.");
   if (saved.state === "unreadable") throw saved.error;
   refuseLostSecrets(channel.form, saved.row.settings.value, saved.secrets);
-  return { channel, value: channel.check(open(services, channel, saved.row)) };
+  const value = checked(services, channel, open(services, channel, saved.row));
+  return { channel, value, call: callOf(channel, value, "Delivery failed.") };
 }
 
 /** Tests and reports count against the same installation-wide minute. */
@@ -172,20 +193,27 @@ export function registerChannels(router: Router, services: Services) {
       );
     if ((before?.revision ?? 0) !== revision) throw conflict();
     if (saved.state === "saved") refuseLostSecrets(channel.form, body.value, saved.secrets);
-    const checked = channel.check(
+    const settings = checked(
+      services,
+      channel,
       before ? open(services, channel, before, body.value) : body.value,
     );
-    const value = { ...checked },
+    const value = { ...settings },
       secrets: Record<string, string> = {};
     for (const field of secretKeys(channel.form)) {
-      const secret = checked[field];
+      const secret = settings[field];
       delete value[field];
       if (typeof secret === "string" && secret)
         secrets[field] = services.secrets.seal(secret, binding(id)(field));
     }
     await messagePlace(services);
     try {
-      await channel.test(checked, person, c.req.raw.signal);
+      const call = callOf(
+        channel,
+        settings,
+        "The test could not be sent. Check the settings and try again. If it goes on, ask whoever runs Novi to look at its log.",
+      );
+      await callPart(services, call, () => channel.test(settings, person, c.req.raw.signal));
     } catch (error) {
       services.logger.warn("A delivery test failed.", {
         kind: error instanceof NoviError ? (error.details?.kind ?? error.code) : "channel",

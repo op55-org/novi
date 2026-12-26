@@ -1,4 +1,5 @@
 import { attr, call, col, EVERYONE_GROUP_ID, lit, ROOT_COLLECTION_ID } from "@novi/core";
+import { builtinFunctions } from "@novi/query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -113,6 +114,75 @@ describe("data permissions", () => {
     ).toBeTruthy();
     expect(level.textContent).toBe("can build questions");
     expect(customers).toBeTruthy();
+  });
+
+  it("offers a row policy only the conditions the data source can compute", async () => {
+    const user = userEvent.setup();
+    const { api, source } = warehouse();
+    source.functions = builtinFunctions()
+      .list()
+      .map((def) => def.name)
+      .filter((name) => name !== "contains");
+    openApp("/admin/permissions", api);
+    await user.click(
+      await screen.findByRole("button", { name: "Limit the rows of Support on Customers" }),
+    );
+    const editor = await screen.findByRole("dialog", { name: "Limit rows" });
+    await user.click(within(editor).getByRole("combobox", { name: "Column" }));
+    await user.click(await screen.findByRole("option", { name: "Country" }));
+    await user.click(within(editor).getByRole("combobox", { name: "Condition" }));
+    expect(await screen.findByRole("option", { name: "starts with" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "contains" })).toBeNull();
+  });
+
+  it("marks a stored condition the data source cannot compute, and saves its mend with the change one came to make", async () => {
+    const user = userEvent.setup();
+    const { api, source, support, customers } = warehouse();
+    source.functions = builtinFunctions()
+      .list()
+      .map((def) => def.name)
+      .filter((name) => name !== "contains");
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    // As it was saved when the source's engine, or the build, had the function.
+    held.grants = held.grants.map((grant) =>
+      grant.groupId === support.id
+        ? { ...grant, rowPolicy: call("contains", [col("country"), lit("land")]) }
+        : grant,
+    );
+    openApp("/admin/permissions", api);
+    const marked = await screen.findByRole("button", {
+      name: /^Rows of Support on Customers: Country contains .*, has a problem$/,
+    });
+    const why = screen.getByText("This data source cannot compute Contains.");
+    expect(marked.getAttribute("aria-describedby")?.split(" ")).toContain(why.id);
+
+    // What one came for: refused with the policy as it is, in words that say whose and which.
+    await choose(user, "What Analysts may do on Warehouse", "can build questions");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    let review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    expect((await within(review).findByRole("alert")).textContent).toContain(
+      "The row policy of Support on Customers cannot be saved: This data source cannot compute Contains. Change that condition or remove it, then save again.",
+    );
+    await user.click(within(review).getByRole("button", { name: "Cancel" }));
+
+    // Changed to one it can compute, both are saved at once.
+    await user.click(marked);
+    const editor = await screen.findByRole("dialog", { name: "Row condition" });
+    await user.click(within(editor).getByRole("combobox", { name: "Condition" }));
+    await user.click(await screen.findByRole("option", { name: "starts with" }));
+    await user.click(within(editor).getByRole("button", { name: "Update" }));
+    expect(screen.queryByText("This data source cannot compute Contains.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    review = await screen.findByRole("dialog", { name: "Save 2 changes?" });
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.dataGrants.get(source.id)?.revision).toBe(held.revision + 1));
+    const saved = grantsSent(api).find(
+      (grant) =>
+        grant.scope.kind === "table" && grant.scope.tableId === customers && grant.rowPolicy,
+    );
+    expect(saved?.rowPolicy).toMatchObject({ fn: "starts-with" });
   });
 
   it.each([

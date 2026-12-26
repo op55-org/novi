@@ -230,7 +230,7 @@ describe("a fraction in a column declared whole", () => {
       const result = await answer(onTable(table));
       const shown = ["3", ...numbers];
       expect((await plotted(result)).tooltips).toEqual(shown);
-      const mailed = await draw({
+      const mailed = await draw(registry, {
         title: "Figures",
         result,
         choice: { type: "table", settings: {} },

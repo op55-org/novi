@@ -27,8 +27,9 @@
 // it is given, by apps/web/scripts/servers.mjs.
 
 import { spawn, spawnSync } from "node:child_process";
-import { createWriteStream, mkdirSync, rmSync } from "node:fs";
+import { createWriteStream, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   ADMIN,
   running,
@@ -41,6 +42,9 @@ import {
 } from "../apps/web/scripts/servers.mjs";
 import { buildWebApp, ROOT, run, tail, WEB } from "./served-app.mjs";
 
+/** Where an engine or a kind of synced source lists the walkthroughs of its own, a file for each. */
+const SOURCES = join(WEB, "scripts/walkthroughs/sources");
+
 /**
  * The walkthroughs in the order they run on one installation. `needs` names
  * those whose work one builds on; `prepare` is run first, signed in as the
@@ -52,7 +56,8 @@ import { buildWebApp, ROOT, run, tail, WEB } from "./served-app.mjs";
  * serves is not on this machine (a database server's binary), so the
  * walkthrough is skipped as that engine's tests are; `setsUp` marks the
  * one that creates the administrator through the setup page (it signs in
- * by itself and takes no session).
+ * by itself and takes no session). A walkthrough of one engine or one kind
+ * of synced source is listed in a file of its own (`withSources`).
  */
 const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
@@ -187,37 +192,10 @@ const WALKTHROUGHS = [
     prepare: { script: "admin-data-prepare.mjs", dataDir: true },
   },
   {
-    name: "admin-influxdb",
-    script: "admin-influxdb.steps",
-    sizes: "desktop",
-    serve: { cwd: ROOT, script: "scripts/influxdb-walkthrough-serve.mjs" },
-  },
-  {
-    name: "influxdb-sql",
-    script: "influxdb-sql.steps",
-    sizes: "desktop",
-    viewportOnly: true,
-    serve: { cwd: ROOT, script: "scripts/influxdb-walkthrough-serve.mjs" },
-    prepare: { script: "influxdb-sql-prepare.mjs" },
-  },
-  {
     name: "admin-people",
     script: "admin-people.steps",
     sizes: "desktop",
     prepare: { script: "admin-people-prepare.mjs" },
-  },
-  {
-    name: "synced-source",
-    script: "synced-source.steps",
-    sizes: "desktop,phone",
-    serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/analytics-serve.ts" },
-  },
-  {
-    name: "dynamodb-source",
-    script: "dynamodb-source.steps",
-    viewportOnly: true,
-    sizes: "desktop,phone",
-    serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/dynamodb-serve.ts" },
   },
   {
     name: "agents",
@@ -367,6 +345,12 @@ const WALKTHROUGHS = [
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
   },
+  // On a server of its own: the build it serves, with parts Novi does not have.
+  {
+    name: "own-build",
+    script: "own-build.mjs",
+    serve: { cwd: SERVER, script: "test/support/own-build-serve.ts" },
+  },
   {
     name: "time-and-place-charts",
     script: "time-and-place-charts.mjs",
@@ -391,6 +375,36 @@ const WALKTHROUGHS = [
   { name: "long-text", script: "long-text.mjs" },
 ];
 
+/**
+ * The walkthroughs with those of each source put in. A file in `SOURCES`
+ * has a list of entries like these as its default export, each naming the
+ * walkthrough it runs right after (`after`), and the folder of what it
+ * serves from the repository's root. Files are read in the order of their
+ * names, so what runs after one walkthrough keeps one order.
+ */
+async function withSources(shared) {
+  const following = new Map(shared.map((each) => [each.name, []]));
+  const names = new Set(following.keys());
+  for (const file of readdirSync(SOURCES).sort()) {
+    if (!file.endsWith(".mjs")) continue;
+    const { default: own } = await import(pathToFileURL(join(SOURCES, file)).href);
+    for (const { after, ...each } of own) {
+      const place = following.get(after);
+      if (place === undefined) {
+        throw new Error(`${file}: "${each.name}" runs after "${after}", which is not in the list.`);
+      }
+      if (names.has(each.name)) {
+        throw new Error(`${file}: there is another walkthrough "${each.name}".`);
+      }
+      names.add(each.name);
+      place.push(each);
+    }
+  }
+  return shared.flatMap((each) => [each, ...following.get(each.name)]);
+}
+
+const ALL = await withSources(WALKTHROUGHS);
+
 function parseArgs(argv) {
   const options = {
     build: true,
@@ -412,7 +426,7 @@ function parseArgs(argv) {
       else if (arg === "--only") {
         options.only = list(
           value,
-          WALKTHROUGHS.map((each) => each.name),
+          ALL.map((each) => each.name),
           "walkthrough",
         );
       } else if (arg === "--out") options.out = resolve(value);
@@ -440,12 +454,12 @@ function list(value, known, what) {
 
 /** The walkthroughs to run: those asked for and what they need, in their order. */
 function chosen(only) {
-  if (only === null) return WALKTHROUGHS;
+  if (only === null) return ALL;
   const names = new Set(only);
-  for (const each of WALKTHROUGHS) {
+  for (const each of ALL) {
     if (names.has(each.name)) for (const needed of each.needs ?? []) names.add(needed);
   }
-  return WALKTHROUGHS.filter((each) => names.has(each.name));
+  return ALL.filter((each) => names.has(each.name));
 }
 
 /**
@@ -455,7 +469,7 @@ function chosen(only) {
  */
 function startServing(serve, base, env, log) {
   const child = spawn(process.execPath, [serve.script, "--base", base], {
-    cwd: serve.cwd,
+    cwd: resolve(ROOT, serve.cwd),
     env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });

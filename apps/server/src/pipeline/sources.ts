@@ -117,7 +117,9 @@ export interface GraphOptions {
   rootScope: TableScope;
   /**
    * Functions, and what each data source's dialect supports: a query is
-   * resolved with the options of its own data source.
+   * resolved with the options of its own data source. What a query reads
+   * does not depend on them (a call's arguments are resolved whatever it
+   * calls), so deciding access may leave them out.
    */
   resolve: (source: { id: string; engine: string }) => ResolveOptions;
   /** Called before each question is loaded; throws to stop (a run cancelled or out of time). */

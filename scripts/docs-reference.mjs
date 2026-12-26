@@ -239,7 +239,7 @@ const STOPPING = {
 async function engines() {
   const { engineLanguages } = await from("apps/server/src/engines.ts");
   const { BUILTIN_FUNCTIONS, builtinFunctions } = await from("packages/query/src/index.ts");
-  const { formulaName } = await from("packages/query/src/formula-words.ts");
+  const { formulaName } = await from("packages/query/src/index.ts");
   const { supportedFunctions } = await from("packages/sql/src/index.ts");
   const all = await engineRegistry();
   const every = (minutes) =>

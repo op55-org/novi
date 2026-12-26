@@ -6,6 +6,7 @@ import {
   type Diagnostic,
   groupingsFor,
   isAutomatic,
+  type ListingOptions,
   type MeasureChoice,
   measureExpr,
   measuresFor,
@@ -43,7 +44,7 @@ import { readOpening } from "../opening.ts";
 import { isWithheld, sourceFailure, useReadQuestion } from "../sources.ts";
 import { builtFor } from "../start.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
-import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
+import { columnChoices, entryOf, useListing, useSentenceEnvironment } from "./environment.tsx";
 import { MeasureFormula } from "./formulas.tsx";
 
 /**
@@ -146,12 +147,12 @@ const FORMULA = "\u0000formula";
 export function simpleMeasure(
   query: StructuredQuery,
   at: PartRef | undefined,
-  supports: ReadonlySet<string> | undefined,
+  options: ListingOptions,
 ): boolean {
   if (!at) return true;
   const expr = (partAt(query, at) as NamedExpr | undefined)?.expr;
   if (expr?.type !== "call" || expr.options !== undefined) return false;
-  const choice = measuresFor(undefined, { supports }).find((measure) => measure.fn === expr.fn);
+  const choice = measuresFor(undefined, options).find((measure) => measure.fn === expr.fn);
   if (!choice) return false;
   if (!choice.needsColumn) return expr.args.length === 0;
   const [arg, ...rest] = expr.args;
@@ -171,10 +172,10 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
   const current = at ? (partAt(env.query, at) as NamedExpr | undefined) : undefined;
   const currentCall = current?.expr.type === "call" ? current.expr : undefined;
   const [summary, setSummary] = useState<MeasureChoice | null>(null);
-  const supports = env.metadata.supports;
-  const measures = useMemo(() => measuresFor(undefined, { supports }), [supports]);
+  const listing = useListing(stage);
+  const measures = useMemo(() => measuresFor(undefined, listing), [listing]);
   // A measure the list does not make ("Sum of Total / Count") is changed as its formula.
-  const [formula, setFormula] = useState(() => !simpleMeasure(env.query, at, supports));
+  const [formula, setFormula] = useState(() => !simpleMeasure(env.query, at, listing));
 
   const commit = (expr: Expr) => {
     env.apply((query) =>
@@ -191,7 +192,7 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
         stage={stage}
         at={at}
         close={close}
-        onBack={simpleMeasure(env.query, at, supports) ? () => setFormula(false) : undefined}
+        onBack={simpleMeasure(env.query, at, listing) ? () => setFormula(false) : undefined}
       />
     );
   }
@@ -231,7 +232,7 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
   }
 
   const fits = (entry: ScopeEntry) =>
-    measuresFor(entry.baseType, { supports }).some((measure) => measure.fn === summary.fn);
+    measuresFor(entry.baseType, listing).some((measure) => measure.fn === summary.fn);
   const choices = columnChoices(groups, {
     include: (entry) => entry.ref.type !== "output" && fits(entry),
     selected: (entry) => currentCall?.fn === summary.fn && sameExpr(currentCall.args[0], entry.ref),
@@ -267,6 +268,7 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
  */
 export function GroupingEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
+  const listing = useListing(stage);
   const groups = useMemo(
     () => scope(env.query, stage, "breakouts", env.metadata.provider, env.context),
     [env.query, stage, env.metadata, env.context],
@@ -290,7 +292,7 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
     if (!ref) return [];
     return groupingsFor(
       { ref, baseType: entry.baseType, semanticType: entry.semanticType },
-      { supports: env.metadata.supports },
+      listing,
     );
   };
   const [column, setColumn] = useState<ScopeEntry | null>(() =>

@@ -27,7 +27,6 @@ import { unitsTaken, withUnitsTaken } from "./automatic.ts";
 import { rawRole } from "./columns.ts";
 import { hasErrors } from "./diagnostics.ts";
 import { bucketUnit, humanize } from "./display.ts";
-import { builtinFunctions } from "./functions/index.ts";
 import type { FunctionRegistry } from "./functions/registry.ts";
 import { UNIT_WORDS } from "./functions/time.ts";
 import { isAutomatic } from "./held.ts";
@@ -259,12 +258,11 @@ export function drills(
     const filters = clickedGroups(query, clicksIn, grouping, dimensions, measures, timeZone);
     if (filters === undefined) return result;
 
-    const functions = options?.functions ?? builtinFunctions();
     const counted = countedWhere(
       measures.flatMap(({ output }) =>
         summariesRead(query, resolved, resolved.stages.length - 1, output, grouping),
       ),
-      functions,
+      resolved.functions,
     );
     const underlying: StructuredQuery = {
       ...query,
@@ -864,7 +862,7 @@ function countedWhere(summaries: readonly Expr[], functions: FunctionRegistry): 
       expr.args.forEach(visit);
       return;
     }
-    const when = expr.args[known.params.findIndex(({ name }) => name === "condition")];
+    const when = known.rowsWhere === undefined ? undefined : expr.args[known.rowsWhere];
     if (when === undefined) everyRow = true;
     else found.set(JSON.stringify(when), when);
   };

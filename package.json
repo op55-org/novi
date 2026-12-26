@@ -16,7 +16,7 @@
     "format": "biome check --write .",
     "test": "pnpm fixtures:check && pnpm -r test",
     "vendor:herceg": "node scripts/vendor-herceg.mjs",
-    "boundaries": "node scripts/check-boundaries.mjs",
+    "boundaries": "node scripts/check-boundaries.mjs && node scripts/check-function-names.mjs",
     "fixtures": "node scripts/engine-fixtures.mjs",
     "fixtures:check": "node scripts/engine-fixtures.mjs --check",
     "docs:dev": "pnpm --filter @novi/docs dev",

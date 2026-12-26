@@ -11,6 +11,7 @@ import type {
   ParameterValues,
   Query,
   Question,
+  QuestionInfo,
   ResultSet,
   RunEvent,
   SqlStatement,
@@ -30,12 +31,15 @@ import {
   viewSortSchema,
 } from "@novi/core";
 import {
+  builtinFunctions,
   compareVersions,
   extraStatement,
   hasErrors,
   hasValue,
+  isCombined,
   lex,
   outputColumns,
+  type PlanQuestion,
   requiredMetadata,
   resolve,
   resolvedSentence,
@@ -49,7 +53,7 @@ import { z } from "zod";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { KeptWork } from "../../src/app/keep.ts";
 import { draftAddress, type QuestionDraft } from "../../src/features/questions/draft.ts";
-import { questionInfo, questionMetadata } from "../../src/features/questions/metadata.ts";
+import { type QuestionMetadata, questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { FakeFiles, LIMITS } from "../files.ts";
@@ -82,7 +86,8 @@ import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
  * the collection it goes to, and is checked against the revision, which
  * someone else can move on in between (`saveAsSomeoneElse`); a run is
  * refused when it reads what the person may not run, or uses a function
- * the data source's engine lacks.
+ * the engine that computes it lacks: the data source's, or the one that
+ * combines data sources, through whatever saved questions it reads.
  * Every change it accepts acts when it arrives and can be answered late,
  * failed, and answered out of order (`wire.hold`, `wire.interrupt`,
  * `wire.failWhile`); runs stream and can answer late (`runsGate`). It
@@ -195,6 +200,8 @@ export class FakeQuestionApi {
   dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
   datasource: DatasourceSummary = datasource;
+  /** The functions this server's questions may call. */
+  functions = builtinFunctions();
   /** Other data sources the person may use, each with its tables; none of their questions. */
   others: { source: DatasourceSummary; tables: TableMetadata[] }[] = [];
   collections: CollectionNode[] = [
@@ -299,9 +306,7 @@ export class FakeQuestionApi {
     const sentence = (q: Pick<Question, "query">) =>
       q.query.type === "native"
         ? null
-        : resolvedSentence(
-            resolve(q.query, questionMetadata(this.datasource, this.tables, {}).provider),
-          );
+        : resolvedSentence(resolve(q.query, this.known(this.everyTable()).provider));
     const snapshot = (q: Question) => ({ ...q, version: 1 as const });
     if (version === undefined) {
       const page = partOf(versions, call.query, `history-${this.person?.user.id}-${id}`, {
@@ -529,6 +534,39 @@ export class FakeQuestionApi {
     return this.wire.fetch(input, init);
   });
 
+  /** The tables of the data source and of the others. */
+  private everyTable(): TableMetadata[] {
+    return [...this.tables, ...this.others.flatMap((other) => other.tables)];
+  }
+
+  /**
+   * What the server knows of a query on `tables`. Of each saved question it
+   * knows whether it is combined as the server does: the questions it is
+   * built on first, each resolved on every table there is, then planned.
+   */
+  private known(tables: readonly TableMetadata[]): QuestionMetadata {
+    const listed = [this.datasource, ...this.others.map((other) => other.source)];
+    const infos: Record<string, QuestionInfo> = {};
+    const planned = new Map<string, PlanQuestion>();
+    const visit = (id: string) => {
+      const saved = this.questions.get(id);
+      if (!saved || planned.has(id)) return;
+      const { name, datasourceId, resultColumns: columns, query } = saved;
+      infos[id] = { name, columns, datasourceId };
+      planned.set(id, { datasourceId, name, resolved: null });
+      if (query.type === "native") return;
+      for (const input of requiredMetadata(query).questions) visit(input);
+      const own = listed.find((source) => source.id === datasourceId);
+      const { provider } = questionMetadata(own, this.everyTable(), infos, listed, this.functions);
+      const resolved = resolve(query, provider);
+      planned.set(id, { datasourceId, name, resolved });
+      const combined = isCombined({ datasourceId, root: resolved, questions: planned });
+      infos[id] = { name, columns, datasourceId, combined };
+    };
+    for (const id of this.questions.keys()) visit(id);
+    return questionMetadata(this.datasource, tables, infos, listed, this.functions);
+  }
+
   /**
    * Why the server would refuse a run before it starts: a question it does
    * not know, data the person may not run this way (`view` for a question as
@@ -554,13 +592,8 @@ export class FakeQuestionApi {
     const query = querySchema.parse(sent);
     if (query.type === "native") return this.nativeRefusal(query, run.parameters ?? {}, !!saved);
     // As the server judges it: every table it reads, of its data source and of the others it joins.
-    const visible = (tables: readonly TableMetadata[]) =>
-      tables.filter((table) => table.active && table.access.level !== "none");
-    const known = questionMetadata(
-      this.datasource,
-      [...visible(this.tables), ...this.others.flatMap((other) => visible(other.tables))],
-      Object.fromEntries([...this.questions].map(([id, q]) => [id, questionInfo(q)])),
-      [this.datasource, ...this.others.map((other) => other.source)],
+    const known = this.known(
+      this.everyTable().filter((table) => table.active && table.access.level !== "none"),
     );
     const reads = requiredMetadata(query, known.provider);
     const levels = [
@@ -586,7 +619,7 @@ export class FakeQuestionApi {
           : "You do not have access to the data this reads. Ask an administrator for access.",
       );
     }
-    const diagnostics = resolve(query, known.provider, { supports: known.supports }).diagnostics;
+    const diagnostics = resolve(query, known.provider, known.calls).diagnostics;
     if (hasErrors(diagnostics)) {
       return refuse(
         400,
@@ -1193,7 +1226,7 @@ export class FakeQuestionApi {
     if (refused) return refused;
     // As the server: a built question's columns are stored with it, for questions built on it;
     // a SQL question's once a run of it as saved, with no values, has answered.
-    const known = questionMetadata(this.datasource, this.tables, {});
+    const known = this.known(this.everyTable());
     const question: Question = {
       ...savedQuestion(newQuestionId(), String(body.name), query),
       resultColumns:
@@ -1246,6 +1279,7 @@ export function openQuestion(
     }),
     retry: false,
     visualizations: registry,
+    functions: api.functions,
   });
   onTestFinished(() => app.close());
   const view = render(<NoviApp app={app} />);

@@ -13,6 +13,7 @@ import {
 } from "@novi/query";
 import type { Dialect } from "../dialect.ts";
 import { writerFor } from "../functions.ts";
+import { makesNonFinite } from "./expr.ts";
 
 /**
  * A step's aggregates computed once. A step that groups is written as two
@@ -39,22 +40,6 @@ export interface Groups {
   /** Whether the step around computes anything from the inner one's columns, rather than pass them on. */
   computes: boolean;
 }
-
-/**
- * The aggregates whose result over doubles may be an infinity or not a
- * number, made missing around them: a median's or a percentile's step
- * between two values can leave the range (`quantileOf`).
- */
-const DOUBLE_AGGREGATES = new Set([
-  "sum",
-  "avg",
-  "variance",
-  "stddev",
-  "min",
-  "max",
-  "median",
-  "percentile",
-]);
 
 /** A key two expressions share exactly when they compute the same. */
 function keyOf(expr: ResolvedExpr): string {
@@ -134,8 +119,14 @@ export function splitGroups(
       atomIndex.set(key, index);
       columns.push(scopeColumn(`a${index}`, call.type, breakouts + index));
     } else wraps = true;
-    const double = DOUBLE_AGGREGATES.has(call.fn.name) && call.args[0]?.type === "float";
-    if (double && (output === undefined || bounded(output))) wraps = true;
+    // A double it gives may be an infinity or not a number, made missing around it.
+    const mayNotBeFinite =
+      call.type === "float" &&
+      makesNonFinite(
+        call.fn,
+        call.args.some((arg) => arg.type === "float"),
+      );
+    if (mayNotBeFinite && (output === undefined || bounded(output))) wraps = true;
     return reference(breakouts + index, call);
   };
 

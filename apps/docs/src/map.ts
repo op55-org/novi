@@ -198,10 +198,12 @@ export const GROUPS: PageGroup<PageSource | PartsSource>[] = [
     closed: true,
     pages: [
       { path: "extend", file: "extending.md", opening: true, label: "Overview" },
+      extending("extend/own-build", "A build of one's own"),
       extending("extend/stored-document", "Changing a stored document"),
       extending("extend/chart-type", "Adding a chart type"),
       extending("extend/data-source-engine", "Adding a data source engine"),
       extending("extend/synced-source", "Adding a synced source"),
+      extending("extend/function", "Adding a function"),
       extending("extend/sign-in-provider", "Adding a sign-in provider"),
       extending("extend/channel", "Adding a channel"),
       extending("extend/agent-tool", "Adding a tool for agents"),

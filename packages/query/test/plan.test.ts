@@ -1,6 +1,7 @@
 import type {
   Expr,
   Join,
+  Query,
   QueryColumn,
   QuestionInfo,
   RelationInfo,
@@ -11,6 +12,7 @@ import type {
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
+  combinedQuestions,
   drills,
   isCombined,
   listingQuery,
@@ -102,6 +104,11 @@ function world(saved: Readonly<Record<string, Saved>> = {}) {
       combined: isCombined({ datasourceId: question.datasourceId, root: resolved, questions }),
     };
   }
+  // What is told of the questions as they are saved is what is planned of them, in every world.
+  const told = combinedQuestions(
+    new Map(Object.entries(saved).map(([id, question]) => [id, question.query])),
+  );
+  for (const [id, info] of Object.entries(infos)) expect(told.has(id), id).toBe(info.combined);
   const graph = (root: StructuredQuery): PlanGraph => {
     const resolved = resolve(root, provider(root.datasourceId));
     expect(errorsOf(resolved.diagnostics)).toEqual([]);
@@ -473,6 +480,83 @@ describe("plan", () => {
  * each rule is shown on data: where a filter moves, moving it answers
  * alike; where it does not, there are rows on which moving it would not.
  */
+describe("which saved questions are combined", () => {
+  const ofQuestion = (questionId: string): StructuredQuery["source"] => ({
+    type: "question",
+    questionId,
+  });
+  /** A join of a saved question on the count of rows each has. */
+  const joining = (questionId: string): Join => ({
+    alias: "j",
+    strategy: "left",
+    source: { type: "question", questionId },
+    on: call("=", [col("n"), col("n", { join: "j" })]),
+  });
+  const counted: Stage = { aggregations: [{ name: "n", expr: call("count", []) }] };
+  const campaignsTable = { type: "table", schema: "ads", table: "campaigns" } as const;
+  const saved: Record<string, Saved> = {
+    shop: { datasourceId: SHOP, name: "Shop", query: query(SHOP, ordersTable, counted) },
+    onShop: { datasourceId: SHOP, name: "On it", query: query(SHOP, ofQuestion("shop"), counted) },
+    ads: {
+      datasourceId: MARKETING,
+      name: "Ads",
+      query: query(MARKETING, campaignsTable, counted),
+    },
+    joined: {
+      datasourceId: SHOP,
+      name: "Joined",
+      query: query(SHOP, ordersTable, { joins: [campaignsOf()], ...counted }),
+    },
+    onJoined: {
+      datasourceId: SHOP,
+      name: "On the joined one",
+      query: query(SHOP, ofQuestion("joined"), counted),
+    },
+    onThat: {
+      datasourceId: SHOP,
+      name: "On that one",
+      query: query(SHOP, ofQuestion("onJoined"), counted),
+    },
+    joinsAds: {
+      datasourceId: SHOP,
+      name: "Joins another source's question",
+      query: query(SHOP, ofQuestion("shop"), {}, { joins: [joining("ads")] }),
+    },
+    joinsThat: {
+      datasourceId: SHOP,
+      name: "Joins one that is combined below",
+      query: query(SHOP, ofQuestion("shop"), { joins: [joining("onThat")] }),
+    },
+    joinsShop: {
+      datasourceId: SHOP,
+      name: "Joins its own source's question",
+      query: query(SHOP, ofQuestion("shop"), { joins: [joining("onShop")] }),
+    },
+  };
+  const COMBINED = ["joined", "onJoined", "onThat", "joinsAds", "joinsThat"];
+
+  it("is told of them as saved, through questions built on each other, in any order", () => {
+    // `world` holds that planning answers the same of each once resolved.
+    world(saved);
+    const queries = Object.entries(saved).map(([id, each]) => [id, each.query] as const);
+    expect([...combinedQuestions(new Map(queries))]).toEqual(COMBINED);
+    expect([...combinedQuestions(new Map(queries.toReversed()))]).toEqual(COMBINED.toReversed());
+  });
+
+  it("is never of one written in SQL, and is told of questions built on each other in a circle", () => {
+    const circle = new Map<string, Query>([
+      ["a", query(SHOP, ofQuestion("b"), counted)],
+      ["b", query(SHOP, ofQuestion("a"), counted)],
+      [
+        "sql",
+        { type: "native", version: 1, datasourceId: SHOP, language: "sql", text: "", tags: [] },
+      ],
+      ["on-sql", query(SHOP, ofQuestion("sql"), counted)],
+    ]);
+    expect([...combinedQuestions(circle)]).toEqual([]);
+  });
+});
+
 describe("which filters move", () => {
   type Row = Record<string, string | number | null>;
   const left: Row[] = [

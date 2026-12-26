@@ -1,4 +1,4 @@
-import type { BaseType, Expr } from "@novi/core";
+import type { Expr } from "@novi/core";
 import {
   addFilter,
   buildFilter,
@@ -7,6 +7,7 @@ import {
   type FilterInput,
   type FilterReading,
   familyOf,
+  featuredFirst,
   type OperatorChoice,
   operatorsFor,
   partAt,
@@ -33,6 +34,7 @@ import {
   columnChoices,
   entryOf,
   Refusal,
+  useListing,
   useScope,
   useSentenceEnvironment,
 } from "./environment.tsx";
@@ -45,10 +47,11 @@ import {
  */
 export function FilterEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
+  const listing = useListing(stage);
   const groups = useScope(stage, "filters");
   const reading = useMemo(
-    () => (at ? readFilter(env.query, at, env.metadata.provider) : undefined),
-    [at, env.query, env.metadata],
+    () => (at ? readFilter(env.query, at, env.metadata.provider, env.context) : undefined),
+    [at, env.query, env.metadata, env.context],
   );
   const readColumn =
     reading?.kind === "operator"
@@ -76,8 +79,7 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
   if (column === null) {
     const choices = columnChoices(groups, {
       include: (entry) =>
-        entry.ref.type !== "output" &&
-        operatorsFor(entry.baseType, { supports: env.metadata.supports }).length > 0,
+        entry.ref.type !== "output" && operatorsFor(entry.baseType, listing).length > 0,
     });
     return (
       <ChoiceList
@@ -96,7 +98,6 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
   // show (matching case, say) stays as it was.
   const editing = readColumn === column && reading?.kind === "operator";
   const original = editing && at ? (partAt(env.query, at) as Expr | undefined) : undefined;
-  const listing = { supports: env.metadata.supports };
   const build: ColumnFilterProps["build"] = (target, operator, input) =>
     original
       ? editFilter(original, target, operator, input, listing)
@@ -108,6 +109,7 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
       <ColumnFilter
         key={JSON.stringify(column.ref)}
         column={column}
+        operators={operatorsFor(column.baseType, listing)}
         reading={editing ? reading : undefined}
         applyLabel={at ? t("Update filter") : t("Add filter")}
         onApply={commit}
@@ -121,6 +123,8 @@ type OperatorReading = Extract<FilterReading, { kind: "operator" }>;
 
 interface ColumnFilterProps {
   column: ScopeEntry;
+  /** The operators offered for it, in the registry's order. */
+  operators: readonly OperatorChoice[];
   reading: OperatorReading | undefined;
   applyLabel: string;
   onApply: (expr: Expr) => void;
@@ -128,41 +132,11 @@ interface ColumnFilterProps {
   build: (column: FilterColumn, operator: string, input: FilterInput) => Expr | { error: string };
 }
 
-/** The operators offered first for a type, in order; the rest follow in the library's order. */
-const FEATURED: Record<string, readonly string[]> = {
-  string: ["in", "not-in", "contains", "starts-with", "ends-with"],
-  number: ["between", ">=", "<=", "="],
-  boolean: ["="],
-};
-
-/** A column's operators, the featured ones first. */
-function orderedOperators(
-  type: BaseType,
-  supports: ReadonlySet<string> | undefined,
-): OperatorChoice[] {
-  const choices = operatorsFor(type, { supports });
-  const featured = FEATURED[familyOf(type)] ?? [];
-  const rank = (fn: string) => {
-    const index = featured.indexOf(fn);
-    return index === -1 ? featured.length : index;
-  };
-  return choices
-    .map((choice, index) => ({ choice, index }))
-    .sort((a, b) => rank(a.choice.fn) - rank(b.choice.fn) || a.index - b.index)
-    .map(({ choice }) => choice);
-}
-
 function ColumnFilter(props: ColumnFilterProps) {
-  const env = useSentenceEnvironment();
   const family = familyOf(props.column.baseType);
   if (family === "temporal") return <TimeFilter {...props} />;
   if (family === "boolean") return <BooleanFilter {...props} />;
-  return (
-    <OperatorForm
-      {...props}
-      operators={orderedOperators(props.column.baseType, env.metadata.supports)}
-    />
-  );
+  return <OperatorForm {...props} operators={featuredFirst(props.operators)} />;
 }
 
 /** Keeps what was entered when the operator changes to one with the same editor; starts afresh otherwise. */
@@ -191,7 +165,7 @@ function OperatorForm({
   onApply,
   build,
   operators,
-}: ColumnFilterProps & { operators: readonly OperatorChoice[] }) {
+}: ColumnFilterProps) {
   const env = useSentenceEnvironment();
   const initial =
     reading && operators.some((choice) => choice.fn === reading.operator) ? reading : undefined;
@@ -275,15 +249,14 @@ function OperatorForm({
 
 /** True or false: two choices, applied at once; missing values one step away. */
 function BooleanFilter(props: ColumnFilterProps) {
-  const env = useSentenceEnvironment();
+  const { operators } = props;
   const [more, setMore] = useState(
     props.reading !== undefined &&
       !(props.reading.operator === "=" && props.reading.input.editor === "one"),
   );
   const ref = props.column.ref.type === "output" ? null : props.column.ref;
-  const operators = operatorsFor(props.column.baseType, { supports: env.metadata.supports });
   if (more || !ref || !operators.some((choice) => choice.fn === "=")) {
-    return <OperatorForm {...props} operators={operators} />;
+    return <OperatorForm {...props} />;
   }
   const current = props.reading?.input.editor === "one" ? props.reading.input.value : undefined;
   const choose = (value: boolean) => {
@@ -341,10 +314,9 @@ type TimeMode = "quick" | "more";
  * before, after, missing) one step away.
  */
 function TimeFilter(props: ColumnFilterProps) {
-  const { column, reading, onApply, applyLabel, build } = props;
+  const { column, operators, reading, onApply, applyLabel, build } = props;
   const env = useSentenceEnvironment();
   const ref = column.ref.type === "output" ? null : column.ref;
-  const operators = operatorsFor(column.baseType, { supports: env.metadata.supports });
   const relative = operators.find((choice) => choice.editor === "relative");
   const between = operators.find((choice) => choice.fn === "between");
   const atLeast = operators.find((choice) => choice.fn === ">=");
@@ -379,7 +351,7 @@ function TimeFilter(props: ColumnFilterProps) {
   const [error, setError] = useState<string | null>(null);
 
   if (mode === "more" || !ref) {
-    return <OperatorForm {...props} operators={operators} />;
+    return <OperatorForm {...props} />;
   }
   const typed = { ref, baseType: column.baseType };
   const apply = (built: Expr | { error: string }) => {

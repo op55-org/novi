@@ -4,6 +4,12 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "exports": {
+    "./app": "./src/app/start.tsx",
+    "./assets/*": "./public/*",
+    "./no-eval": "./src/noEval.ts",
+    "./public": "./src/features/public/start.tsx"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",

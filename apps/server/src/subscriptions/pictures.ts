@@ -3,6 +3,7 @@ import { serialize } from "node:v8";
 import { Worker } from "node:worker_threads";
 import { REPORT_LIMITS, type ResultSet, type Visualization } from "@novi/core";
 import { fontCoverage } from "./fonts.ts";
+import { BUILTIN_VISUALIZATIONS } from "./visualizations.ts";
 
 /** An authorized answer and all presentation inputs. No markup crosses into the worker. */
 export interface PictureRequest {
@@ -28,14 +29,24 @@ export type Answer =
       notes: string[];
     };
 
+/** What the drawing thread is started with: plain values, since it shares no objects. */
+export interface DrawingSetup {
+  /** The characters the fonts hold (`fontCoverage`). */
+  coverage: Uint8Array;
+  /** The address of the module that lists the visualizations (`visualizations.ts`). */
+  visualizations: string;
+}
+
 /** One lazy worker and bounded cache for a single sequential sending. */
 export class Pictures {
   #worker: Worker | undefined;
   #cache = new Map<string, Answer>();
   #bytes = 0;
   #signal: AbortSignal;
-  constructor(signal: AbortSignal) {
+  #visualizations: URL;
+  constructor(signal: AbortSignal, visualizations = BUILTIN_VISUALIZATIONS) {
     this.#signal = signal;
+    this.#visualizations = visualizations;
   }
   /** Called after authorization and the run, even for a cache hit. */
   async answer(input: PictureRequest): Promise<Answer> {
@@ -46,9 +57,13 @@ export class Pictures {
       .digest("hex");
     const known = this.#cache.get(key);
     if (known) return known;
+    const setup: DrawingSetup = {
+      coverage: fontCoverage(),
+      visualizations: this.#visualizations.href,
+    };
     this.#worker ??= new Worker(new URL("./drawing-thread.ts", import.meta.url), {
       execArgv: [],
-      workerData: fontCoverage(),
+      workerData: setup,
       resourceLimits: { maxOldGenerationSizeMb: 192 },
     });
     const worker = this.#worker;

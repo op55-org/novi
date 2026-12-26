@@ -8,12 +8,19 @@ import {
   type Query,
   type Question,
   type QuestionInfo,
-  questionRoutes,
   type StructuredQuery,
   type TableMetadata,
   toRelationInfo,
 } from "@novi/core";
-import { type EditContext, requiredMetadata, type SourceTableRef, tablesToRead } from "@novi/query";
+import {
+  builtinFunctions,
+  combinedQuestions,
+  type EditContext,
+  type FunctionRegistry,
+  requiredMetadata,
+  type SourceTableRef,
+  tablesToRead,
+} from "@novi/query";
 import { type QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
@@ -30,6 +37,7 @@ import {
   tableKey,
   useTables,
 } from "../../api/index.ts";
+import { useFunctions } from "../../functions.tsx";
 
 /**
  * What the query library needs to know about a question's data, from the
@@ -49,12 +57,19 @@ export interface QuestionMetadata {
   ): Field | undefined;
   /** A table of the question's data source. */
   table(ref: { schema: string | null; table: string }): TableMetadata | undefined;
+  /** The functions questions may call: what every call of the query library about it is given. */
+  functions: FunctionRegistry;
   /**
-   * The functions the data source's engine can run, as its description
-   * says; undefined when it does not say. What the builder offers and
-   * accepts, and what it checks a question against.
+   * What the query library offers, accepts, and checks the question's
+   * calls by: `functions`, and those of them its data source's engine can
+   * run, and the one that combines data sources, as the source's
+   * description says; one it does not say is undefined.
    */
-  supports: ReadonlySet<string> | undefined;
+  calls: {
+    functions: FunctionRegistry;
+    supports: ReadonlySet<string> | undefined;
+    combines: ReadonlySet<string> | undefined;
+  };
   /**
    * Whether the person may build on the query's data: `query` on every
    * table it reads, as the API says. Someone with `view` alone sees saved
@@ -96,14 +111,16 @@ function otherSources(
 /**
  * Builds the page's metadata from the API's answers: `tables` of the
  * question's data source and of others (each says its own), the saved
- * questions it reads (each saying its data source), and `listed`, the data
- * sources the person may use, which name the others.
+ * questions it reads (each saying its data source), `listed`, the data
+ * sources the person may use, which name the others, and the functions the
+ * app knows (`useFunctions`).
  */
 export function questionMetadata(
   datasource: DatasourceSummary | undefined,
   tables: readonly TableMetadata[],
   questions: Readonly<Record<string, QuestionInfo>>,
   listed: readonly { id: string; name: string }[] = [],
+  functions: FunctionRegistry = builtinFunctions(),
 ): QuestionMetadata {
   const own = datasource?.id;
   // Without its data source, every table is taken for the question's own, as it reads them.
@@ -132,12 +149,18 @@ export function questionMetadata(
   }
   const table = (ref: { schema: string | null; table: string }) =>
     byTable.get(nameKey(ref.schema, ref.table));
+  const named = (names: readonly string[] | undefined) => (names ? new Set(names) : undefined);
   return {
     provider,
     datasource,
     tables,
     table,
-    supports: datasource?.functions ? new Set(datasource.functions) : undefined,
+    functions,
+    calls: {
+      functions,
+      supports: named(datasource?.functions),
+      combines: named(datasource?.combines),
+    },
     field: (origin) => {
       // A field names its data source only where it is not the question's own.
       const at =
@@ -346,39 +369,90 @@ export function withTables(
 /**
  * `context` knowing, beside its own, the saved questions the page has read:
  * a question just chosen as the data, or to join, is known to the edit that
- * reads it and to the plan of the tables that question would read.
+ * reads it and to the plan of the tables that question would read. Whether
+ * it reads several data sources is told by the questions it is built on,
+ * so those are read before it is chosen (`fetchQuestions`).
  */
 export function withReadQuestions(queryClient: QueryClient, context: EditContext): EditContext {
   const before = context.metadata;
+  const read = (id: string) => {
+    const state = queryClient.getQueryState(questionQuery(queryClient, id).queryKey);
+    return state?.status === "success" ? state.data : undefined;
+  };
   return {
     ...context,
     metadata: {
       keyTypes: before.keyTypes,
       table: (ref) => before.table(ref),
-      question: (id) => {
-        const known = before.question(id);
-        if (known) return known;
-        const read = queryClient.getQueryState(
-          apiQuery(questionRoutes.get, { params: { id } }).queryKey,
-        );
-        return read?.status === "success" && read.data ? questionInfo(read.data) : undefined;
-      },
+      question: (id) =>
+        before.question(id) ??
+        questionInfos(inputsOf(queryClient, [id]).flatMap((each) => read(each) ?? []))[id],
       source: (id) => before.source?.(id),
     },
   };
 }
 
-/** What the query library knows of a saved question the page has read: its data source and what it asks too. */
-export function questionInfo(
-  question: Pick<Question, "name" | "resultColumns" | "datasourceId" | "query">,
-): QuestionInfo {
-  return {
-    name: question.name,
-    columns: question.resultColumns,
-    datasourceId: question.datasourceId,
-    query: question.query,
-    remembered: true,
-  };
+/**
+ * What the query library knows of saved questions the page has read, by
+ * id: the data source of each too, what it asks, and whether it reads
+ * several (`combinedQuestions`), which is told by the questions it is built on: so
+ * `questions` holds those as well, at any depth.
+ */
+export function questionInfos(
+  questions: readonly Pick<Question, "id" | "name" | "resultColumns" | "datasourceId" | "query">[],
+): Record<string, QuestionInfo> {
+  const combined = combinedQuestions(
+    new Map(questions.map((question) => [question.id, question.query])),
+  );
+  return Object.fromEntries(
+    questions.map((question) => [
+      question.id,
+      {
+        name: question.name,
+        columns: question.resultColumns,
+        datasourceId: question.datasourceId,
+        combined: combined.has(question.id),
+        query: question.query,
+        remembered: true,
+      },
+    ]),
+  );
+}
+
+/**
+ * Reads the saved questions `ids` and every one they are built on, each
+ * once, through the page's cache. Rejects when one cannot be had.
+ */
+export async function fetchQuestions(
+  queryClient: QueryClient,
+  ids: readonly string[],
+): Promise<Question[]> {
+  const asked = new Set(ids);
+  const found: Question[] = [];
+  let next = [...asked];
+  while (next.length > 0) {
+    const read = await Promise.all(
+      next.map((id) => queryClient.fetchQuery(questionQuery(queryClient, id))),
+    );
+    found.push(...read);
+    const inputs = new Set(read.flatMap(({ query }) => requiredMetadata(query).questions));
+    next = [...inputs].filter((id) => !asked.has(id));
+    for (const id of next) asked.add(id);
+  }
+  return found;
+}
+
+/**
+ * The saved questions `direct` names and every one they are built on, by
+ * id, each once even in a cycle: as far as the cache knows what each reads.
+ */
+function inputsOf(client: QueryClient, direct: readonly string[]): string[] {
+  const ids = new Set(direct);
+  for (const id of ids) {
+    const saved = client.getQueryData(questionQuery(client, id).queryKey);
+    if (saved) for (const input of requiredMetadata(saved.query).questions) ids.add(input);
+  }
+  return [...ids];
 }
 
 /**
@@ -410,16 +484,6 @@ function readAgain(
     retrying: read.isFetching,
     retry: () => void read.refetch({ cancelRefetch: false }),
   };
-}
-
-/** Follow saved inputs as far as the cache knows, once per id even in a cycle. */
-function inputsOf(client: QueryClient, query: Query) {
-  const ids = new Set(requiredMetadata(query).questions);
-  for (const id of ids) {
-    const saved = client.getQueryData(apiQuery(questionRoutes.get, { params: { id } }).queryKey);
-    if (saved) for (const input of requiredMetadata(saved.query).questions) ids.add(input);
-  }
-  return [...ids];
 }
 
 /**
@@ -455,8 +519,11 @@ export function useMetadataReadings(
   queries: ReadonlyMap<string, Query>,
 ): ReadonlyMap<string, MetadataReading> {
   const client = useQueryClient();
+  const functions = useFunctions();
   const datasources = useDatasources();
-  const dependencies = new Map([...queries].map(([key, query]) => [key, inputsOf(client, query)]));
+  const dependencies = new Map(
+    [...queries].map(([key, query]) => [key, inputsOf(client, requiredMetadata(query).questions)]),
+  );
   const ids = [...new Set([...dependencies.values()].flat())].sort();
   const questions = useQueries({
     queries: ids.map((id) => questionQuery(client, id)),
@@ -465,11 +532,10 @@ export function useMetadataReadings(
   const revisions = questions
     .map((entry) => (entry.data ? `${entry.data.id}@${entry.data.revision}` : ""))
     .join(",");
-  const sources = useMemo(() => {
-    const found: Record<string, QuestionInfo> = {};
-    for (const entry of questions) if (entry.data) found[entry.data.id] = questionInfo(entry.data);
-    return found;
-  }, [revisions]);
+  const sources = useMemo(
+    () => questionInfos(questions.flatMap((entry) => (entry.data ? [entry.data] : []))),
+    [revisions],
+  );
   const plans = new Map<string, TablePlan>();
   const named = new Map<string, TableAddress>();
   const inputs = new Map<string, Map<string, string>>();
@@ -530,10 +596,10 @@ export function useMetadataReadings(
     for (const [key, plan] of plans) {
       if (dependencies.get(key)?.some((id) => !sources[id]) || plan.missing.length) continue;
       const datasource = listed.find((source) => source.id === queries.get(key)?.datasourceId);
-      result.set(key, questionMetadata(datasource, plan.held, sources, listed));
+      result.set(key, questionMetadata(datasource, plan.held, sources, listed, functions));
     }
     return result;
-  }, [queries, sources, entriesKey, datasources.data]);
+  }, [queries, sources, entriesKey, datasources.data, functions]);
 
   const readings = new Map<string, MetadataReading>();
   for (const key of queries.keys()) {

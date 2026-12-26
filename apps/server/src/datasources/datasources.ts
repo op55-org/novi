@@ -239,6 +239,7 @@ async function summarize(
 ): Promise<DatasourceSummary> {
   const engine = services.engines.get(row.engine);
   const driver = engine?.driver;
+  const combining = services.engines.combining();
   const source = await checker.sourceAccess(row.id);
   const grants = checker.isAdmin ? [] : await checker.dataGrants(row.id);
   return {
@@ -260,6 +261,9 @@ async function summarize(
     ...(engine?.dialect
       ? {
           functions: [...services.pipeline.supported(engine.dialect)].sort(),
+          ...(combining
+            ? { combines: [...services.pipeline.supported(combining.dialect)].sort() }
+            : {}),
           joinStrategies: JOIN_STRATEGIES.filter((strategy) =>
             engine.dialect?.joinStrategies.has(strategy),
           ),
@@ -662,7 +666,8 @@ export interface TestOptions {
 /**
  * Runs a connection test, connecting included, within a time limit from
  * the start: a database that never answers, at connecting or at testing,
- * is reported as unreachable when the limit passes. Surprises become an
+ * is reported as unreachable when the limit passes. What the driver threw
+ * holds none of its secrets by here (`connectDriver`). Surprises become an
  * actionable error; nothing is left to reject unobserved.
  */
 async function runTest(

@@ -14,11 +14,13 @@ import {
   routeUrl,
   userRoutes,
 } from "@novi/core";
+import type { FunctionRegistry } from "@novi/query";
 import { postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
 import type { ToolRegistry } from "../../src/agents/registry.ts";
 import { type AppDependencies, createApp, type NoviApp } from "../../src/app.ts";
+import type { ChannelRegistry } from "../../src/channels/registry.ts";
 import { loadConfig } from "../../src/config.ts";
 import type { DatabaseHandle } from "../../src/db/database.ts";
 import { collections, dashboards, questions } from "../../src/db/schema.ts";
@@ -101,10 +103,14 @@ export interface TestServerOptions {
   passwords?: PasswordHasher;
   /** The sign-in providers; the built-in ones when absent. */
   signIn?: SignInRegistry;
+  /** The channels reports go out by; Novi's own when absent. */
+  channels?: ChannelRegistry;
   /** The tools agents may call; Novi's own when absent. */
   tools?: ToolRegistry;
   /** Where the documents apps are identified by may be read; public addresses alone when absent. */
   appDocuments?: AppDependencies["appDocuments"];
+  /** The functions questions may call; Novi's own when absent. */
+  functions?: FunctionRegistry;
   /** The clock; one of its own, set by hand, when absent. */
   clock?: ManualClock;
 }
@@ -143,8 +149,10 @@ async function serverOver(
     webDist: options.webDist ?? null,
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.signIn ? { signIn: options.signIn } : {}),
+    ...(options.channels ? { channels: options.channels } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
     ...(options.appDocuments ? { appDocuments: options.appDocuments } : {}),
+    ...(options.functions ? { functions: options.functions } : {}),
   });
 
   const server: TestServer = {

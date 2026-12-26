@@ -391,8 +391,6 @@ export function pairText(
     : timePairText(from, to, options.unit, options.timeZone);
 }
 
-const INFIX = new Set(["+", "-", "*", "/", "and", "or", "=", "!=", "<", "<=", ">", ">="]);
-
 /** The words for an expression: "Sum of Total", "Created at: Month", "Total + Tax". */
 export function exprText(expr: ResolvedExpr, options: TextOptions = { quote: true }): string {
   const other = options.part?.(expr);
@@ -418,9 +416,7 @@ export function exprText(expr: ResolvedExpr, options: TextOptions = { quote: tru
 function callText(call: ResolvedCall, options: TextOptions): string {
   const args = call.args.map((arg) => {
     const text = exprText(arg, options);
-    return INFIX.has(call.fn.name) && arg.kind === "call" && INFIX.has(arg.fn.name)
-      ? `(${text})`
-      : text;
+    return call.fn.infix && arg.kind === "call" && arg.fn.infix ? `(${text})` : text;
   });
   if (call.fn.operator?.values === "two") {
     args.splice(1, 2, ...(pairText(call.args[1], call.args[2], options) ?? args.slice(1, 3)));

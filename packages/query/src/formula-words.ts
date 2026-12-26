@@ -1,4 +1,6 @@
+import type { BaseType } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
+import { formulaName } from "./functions/formula-name.ts";
 import type { FunctionDef, FunctionRegistry, ParamType } from "./functions/registry.ts";
 import { arity, paramAt } from "./functions/registry.ts";
 import type { ResolvedExpr } from "./resolved.ts";
@@ -15,21 +17,6 @@ import { familyOf } from "./types.ts";
  * they are.
  */
 
-/**
- * A function's name in formulas: its registry name in camel case
- * (`count-distinct` is `countDistinct`), or for an operator its display
- * name (`+` is `add`), used where it is not written between its arguments.
- */
-export function formulaName(def: Pick<FunctionDef, "name" | "displayName">): string {
-  const base = /^[A-Za-z][A-Za-z0-9-]*$/.test(def.name) ? def.name : def.displayName;
-  const words = base.split(/[^A-Za-z0-9]+/).filter((word) => word !== "");
-  return words
-    .map((word, index) =>
-      index === 0 ? word.toLowerCase() : word[0]?.toUpperCase() + word.slice(1).toLowerCase(),
-    )
-    .join("");
-}
-
 /** What a formula's diagnostic is said with. */
 export interface FormulaSaid {
   /** The formula as written. */
@@ -43,6 +30,8 @@ export interface FormulaSaid {
   operators: ReadonlySet<string>;
   /** Whether the formula is a summary's or a column of one's own's. */
   clause: "custom" | "aggregations";
+  /** Whether it is computed where data sources are combined (`stepEngine`). */
+  combined: boolean;
 }
 
 /** The message for a diagnostic of a formula, or the resolver's own where it needs no other. */
@@ -83,7 +72,9 @@ export function formulaWords(diagnostic: Diagnostic, said: FormulaSaid): string 
       break;
     case "unsupported-function":
       if (node?.kind === "call") {
-        return `This data source's database cannot work out ${fnWords(node.fn, said)}: write the formula without it.`;
+        return said.combined
+          ? `${fnWords(node.fn, said)} cannot be worked out where data sources are combined: write the formula without it.`
+          : `This data source's database cannot work out ${fnWords(node.fn, said)}: write the formula without it.`;
       }
       break;
     case "invalid-option": {
@@ -120,8 +111,11 @@ function quoted(written: string): string {
 
 /** What a parameter of a type needs, and what to write for it. */
 function needOf(type: ParamType, written: string, arg: ResolvedExpr, said: FormulaSaid) {
-  const cast = (name: string) => {
-    const def = said.functions.get(name);
+  /** The value written through the function that reads any value as one of a type. */
+  const cast = (type: BaseType) => {
+    const def = said.functions
+      .list()
+      .find((each) => each.category === "cast" && each.returns === type);
     return def ? `${formulaName(def)}(${written})` : undefined;
   };
   switch (type) {
@@ -135,14 +129,14 @@ function needOf(type: ParamType, written: string, arg: ResolvedExpr, said: Formu
             : "write a number, such as 10, or a column of numbers",
         };
       }
-      const asNumber = familyOf(arg.type) === "string" ? cast("to-number") : undefined;
+      const asNumber = familyOf(arg.type) === "string" ? cast("float") : undefined;
       return {
         need: "a number",
         write: `write a number, such as 10, or a column of numbers${asNumber ? `, or ${asNumber} for the number its text holds` : ""}`,
       };
     }
     case "string": {
-      const asText = cast("to-text");
+      const asText = cast("string");
       return {
         need: "text",
         write: `write text in quotation marks, such as "paid"${asText ? `, or ${asText}` : ""}`,

@@ -393,7 +393,8 @@ export const VIEW_MILLISECOND = "novi-view-millisecond";
 
 /**
  * The functions only a window's query calls, which no question names:
- * resolved through `windowResolveOptions`, written by `@novi/sql`.
+ * resolved through `windowResolveOptions`, written by `@novi/sql`. Text
+ * they take is a place the server wrote, alike on every engine.
  */
 export const PLACE_FUNCTIONS: readonly FunctionDef[] = [
   {
@@ -440,6 +441,7 @@ export const PLACE_FUNCTIONS: readonly FunctionDef[] = [
     options: z.strictObject({ operator: z.enum(["<", "<=", "=", ">=", ">"]) }),
     returns: "boolean",
     missing: "never",
+    textRules: () => [],
   },
   {
     name: PLACE_MISSING,
@@ -460,6 +462,7 @@ export const PLACE_FUNCTIONS: readonly FunctionDef[] = [
     params: [{ name: "text", type: "string" }],
     returns: "string",
     missing: "any",
+    textRules: () => [],
   },
   {
     name: PLACE_BYTES_TEXT,
@@ -470,6 +473,7 @@ export const PLACE_FUNCTIONS: readonly FunctionDef[] = [
     params: [{ name: "text", type: "string" }],
     returns: "string",
     missing: "any",
+    textRules: () => [],
   },
   {
     name: PLACE_BYTES_COMPARE,
@@ -484,6 +488,7 @@ export const PLACE_FUNCTIONS: readonly FunctionDef[] = [
     options: z.strictObject({ operator: z.enum(["<", "<=", "=", ">=", ">"]) }),
     returns: "boolean",
     missing: "never",
+    textRules: () => [],
   },
 ];
 

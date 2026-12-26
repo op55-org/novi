@@ -85,6 +85,7 @@ import {
 import { useKeepOnEnd } from "../../app/session.ts";
 import { ofSameThing } from "../../app/shell/keyboard.ts";
 import { Page } from "../../app/shell/Page.tsx";
+import { useFunctions } from "../../functions.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
@@ -307,6 +308,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   const queryClient = useQueryClient();
   const toast = useToast();
   const registry = useVisualizationRegistry();
+  const functions = useFunctions();
   const phone = useMediaQuery(PHONE);
   const search = useSearch({ strict: false }) as DashboardSearch;
 
@@ -843,8 +845,8 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
         [...missing].map(async (id) => {
           const local = latestQuestions.current.local.get(id);
           const entry = await (local
-            ? withMetadata(queryClient, local)
-            : fetchCardQuestion(queryClient, id)
+            ? withMetadata(queryClient, local, functions)
+            : fetchCardQuestion(queryClient, id, functions)
           ).catch(() => null);
           read.set(id, entry);
         }),
@@ -942,7 +944,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
     if (choice.kind === "own") return readOwned(choice.returned, choice.tabId, signal);
     const questions = choice.kind === "add" ? choice.questions : [choice.question];
     const answers = await Promise.allSettled(
-      questions.map((question) => fetchCardQuestion(queryClient, question.id)),
+      questions.map((question) => fetchCardQuestion(queryClient, question.id, functions)),
     );
     signal.throwIfAborted();
     const read = answers.flatMap((answer) =>
@@ -1013,6 +1015,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
     const entry = await withMetadata(
       queryClient,
       draftQuestion(asOwned(), dashboard, returned.resultColumns),
+      functions,
     );
     signal.throwIfAborted();
     if (entry.failed !== undefined) throw entry.failed;
@@ -1503,7 +1506,11 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
       canDrill(query, {
         clicked: values,
         metadata: entry.metadata.provider,
-        options: { timeZone: answered?.timeZone, answer: columns },
+        options: {
+          functions: entry.metadata.functions,
+          timeZone: answered?.timeZone,
+          answer: columns,
+        },
       })
     )
       return true;
@@ -1557,6 +1564,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
       );
       if (applied.query.type === "structured" && applied.diagnostics.length === 0) {
         found = drills(applied.query, event.values, entry.metadata.provider, {
+          functions: entry.metadata.functions,
           timeZone: answered?.timeZone,
           answer: answered?.columns,
         });

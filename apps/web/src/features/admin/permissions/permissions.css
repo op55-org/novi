@@ -179,6 +179,18 @@
   color: var(--ink);
 }
 
+/* A condition the source cannot compute, marked as a question marks a part, and why. */
+.perm-policy .perm-policy__wrong {
+  text-decoration-color: var(--danger);
+  text-decoration-style: wavy;
+  text-decoration-thickness: 2px;
+}
+
+.perm-policy__problem {
+  color: var(--danger);
+  font: var(--text-small);
+}
+
 /* A row policy whose table is on its way holds a line of the policy's height. */
 .perm-policy.ui-skeleton {
   display: block;

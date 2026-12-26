@@ -3,11 +3,13 @@ import {
   buildFilter,
   columnType,
   type FilterInput,
+  type FunctionRegistry,
   familyOf,
   operatorsFor,
   readFilterExpr,
 } from "@novi/query";
 import { type FormEvent, type RefObject, useId, useState } from "react";
+import { useFunctions } from "../../../functions.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, Select, TextField, useValueFocus } from "../../../ui/index.ts";
 import { emptyInput, FilterInputEditor, useReportZone } from "../../filters/index.ts";
@@ -15,7 +17,7 @@ import { emptyInput, FilterInputEditor, useReportZone } from "../../filters/inde
 /**
  * One condition of a row policy: a column of the table, then how it is
  * compared. The operators are the ones `operatorsFor` offers for the
- * column's type, built and read back with `buildFilter` and
+ * column's type on the data source, built and read back with `buildFilter` and
  * `readFilterExpr`, with the value lists and the controls of time the
  * question page's filters use. A row policy may also compare a column with
  * a person's attribute, which the server puts in its place.
@@ -45,6 +47,7 @@ type Reading =
 function readCondition(
   condition: Expr,
   relation: RelationInfo,
+  functions: FunctionRegistry,
 ): { column: string; reading: Reading } | undefined {
   const attribute = readAttributeCondition(condition);
   if (attribute) {
@@ -58,7 +61,7 @@ function readCondition(
   if (subject?.type !== "column") return undefined;
   const column = relation.columns.find((each) => each.name === subject.name);
   if (!column) return undefined;
-  const read = readFilterExpr(condition, columnType(column));
+  const read = readFilterExpr(condition, columnType(column), { functions });
   return read.kind === "operator"
     ? {
         column: subject.name,
@@ -76,6 +79,8 @@ export interface ConditionEditorProps {
   relation: RelationInfo;
   /** The table's fields, for their values. */
   fields: readonly Field[];
+  /** The functions the table's data source can compute, which run its policies; undefined when not known. */
+  supports: ReadonlySet<string> | undefined;
   /** Attribute names people have, offered when comparing with one. */
   attributes: readonly string[];
   /** The condition being changed; absent for a new one. */
@@ -87,7 +92,8 @@ export interface ConditionEditorProps {
 /** A column, then the comparison for it. */
 export function ConditionEditor(props: ConditionEditorProps) {
   const { relation, condition } = props;
-  const read = condition ? readCondition(condition, relation) : undefined;
+  const functions = useFunctions();
+  const read = condition ? readCondition(condition, relation, functions) : undefined;
   const [column, setColumn] = useState<string | null>(read?.column ?? null);
   const part = useValueFocus<HTMLDivElement>();
   if (condition && !read) {
@@ -123,6 +129,7 @@ export function ConditionEditor(props: ConditionEditorProps) {
 function Comparison({
   relation,
   fields,
+  supports,
   attributes,
   applyLabel,
   onApply,
@@ -140,7 +147,8 @@ function Comparison({
   const info = relation.columns.find((each) => each.name === column);
   const type = info ? columnType(info) : "unknown";
   const family = familyOf(type);
-  const operators = operatorsFor(type);
+  const listing = { functions: useFunctions(), supports };
+  const operators = operatorsFor(type, listing);
   const comparesAttributes = family !== "temporal" && family !== "boolean";
   const [operator, setOperator] = useState(
     reading?.kind === "attribute"
@@ -165,7 +173,7 @@ function Comparison({
           args: [ref, { type: "attribute", name: attribute.trim() }],
         }
     : input
-      ? buildFilter({ ref, baseType: type }, operator, input)
+      ? buildFilter({ ref, baseType: type }, operator, input, listing)
       : null;
   const error = built && "error" in built ? built.error : null;
   const submit = (event: FormEvent) => {

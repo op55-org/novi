@@ -3,15 +3,19 @@ import type {
   CustomExpr,
   Expr,
   Join,
+  JoinSource,
   NamedExpr,
   OrderBy,
+  Query,
+  QuestionInfo,
   Stage,
   StructuredQuery,
   TextDeparture,
 } from "@novi/core";
-import { mapExpr } from "@novi/core";
+import { mapExpr, TEXT_DEPARTURES } from "@novi/core";
 import { joinedName } from "./names.ts";
 import {
+  type ResolvedCall,
   type ResolvedExpr,
   type ResolvedJoin,
   type ResolvedQuery,
@@ -188,6 +192,60 @@ export function isCombined(graph: PlanGraph): boolean {
 }
 
 /**
+ * Whether reading a saved question makes a question of `own` combined: one
+ * of another data source, or one that is combined itself.
+ */
+export function combinesWith(
+  read: Pick<QuestionInfo, "datasourceId" | "combined">,
+  own: string,
+): boolean {
+  return read.combined === true || (read.datasourceId !== undefined && read.datasourceId !== own);
+}
+
+/**
+ * Which of `saved`, by id, read more than one data source at any depth: as
+ * `isCombined` answers of each once resolved, told from the questions as
+ * they are saved. It is what a metadata provider says of a question
+ * (`QuestionInfo.combined`) where the tables under it are not at hand. A
+ * question is told by those of its own questions that are in `saved`, so
+ * the caller gives every one it is built on, at any depth.
+ */
+export function combinedQuestions(saved: ReadonlyMap<string, Query>): ReadonlySet<string> {
+  const told = new Map<string, boolean>();
+  const isTold = (id: string): boolean => {
+    const known = told.get(id);
+    if (known !== undefined) return known;
+    // A question that reads itself is refused before it runs; false stops the loop here.
+    told.set(id, false);
+    const query = saved.get(id);
+    const combined =
+      query?.type === "structured" &&
+      sourcesOf(query).some((source) => {
+        if (source.type === "table") return source.datasourceId !== undefined;
+        const read = saved.get(source.questionId);
+        return (
+          read !== undefined &&
+          combinesWith(
+            { datasourceId: read.datasourceId, combined: isTold(source.questionId) },
+            query.datasourceId,
+          )
+        );
+      });
+    told.set(id, combined);
+    return combined;
+  };
+  return new Set([...saved.keys()].filter(isTold));
+}
+
+/** What a question reads directly: its source, and what each join does. */
+function sourcesOf(query: StructuredQuery): JoinSource[] {
+  return [
+    query.source,
+    ...query.stages.flatMap((stage) => (stage.joins ?? []).map((join) => join.source)),
+  ];
+}
+
+/**
  * A filter's choices: the distinct values of one column in the rows of a
  * question's last step, before that step summarizes.
  */
@@ -259,31 +317,20 @@ interface InputDraft {
 
 const RANK: Readonly<Record<ColumnUse, number>> = { passed: 0, floored: 1, exact: 2 };
 
-/** Functions whose arguments a time floored to a microsecond answers alike. */
-const FLOORED = new Set(["time-bucket", "time-part", "min", "max"]);
-/** Functions that ask only whether a value is missing. */
-const NULLNESS = new Set(["is-null", "not-null", "is-empty", "not-empty", "count"]);
-/** Comparisons: alike after flooring against constants, which are whole milliseconds. */
-const COMPARISONS = new Set(["=", "!=", "<", "<=", ">", ">=", "between", "in", "not-in"]);
-/** Comparisons whose answer on text depends on the order of text. */
-const ORDERING = new Set(["<", "<=", ">", ">=", "between"]);
-/** Functions whose answer on text depends on text being equal character for character. */
-const EQUALITY = new Set([
-  "=",
-  "!=",
-  "in",
-  "not-in",
-  "is-empty",
-  "not-empty",
-  "contains",
-  "starts-with",
-  "ends-with",
-  "length",
-  "replace",
-  "trim",
-  "substring",
-]);
-const TEXT_MATCH = new Set(["contains", "starts-with", "ends-with"]);
+/** How a call uses the columns it reads, as its function declares (`FunctionDef.timeDetail`). */
+function columnUseOf(call: ResolvedCall): ColumnUse {
+  switch (call.fn.timeDetail) {
+    case "presence":
+      return "passed";
+    case "microsecond":
+      return "floored";
+    case "constants":
+      // Constants are whole milliseconds, so a floored time compares with them alike.
+      return call.args.filter((arg) => arg.kind !== "literal").length <= 1 ? "floored" : "exact";
+    default:
+      return "exact";
+  }
+}
 
 class Planner {
   readonly graph: PlanGraph;
@@ -314,7 +361,11 @@ class Planner {
     if (relation.type !== "question") return false;
     const question = this.graph.questions.get(relation.questionId);
     if (question === undefined) return relation.datasource !== undefined;
-    return question.datasourceId !== own || this.questionCombined(relation.questionId);
+    const { datasourceId } = question;
+    return combinesWith(
+      { datasourceId, combined: this.questionCombined(relation.questionId) },
+      own,
+    );
   }
 
   questionCombined(id: string): boolean {
@@ -770,13 +821,7 @@ class Planner {
           mark(traceOf(expr.column), "exact");
           return;
         case "call": {
-          const name = expr.fn.name;
-          const literalsBeside = expr.args.filter((arg) => arg.kind !== "literal").length <= 1;
-          const columnUse: ColumnUse = NULLNESS.has(name)
-            ? "passed"
-            : FLOORED.has(name) || (COMPARISONS.has(name) && literalsBeside)
-              ? "floored"
-              : "exact";
+          const columnUse = columnUseOf(expr);
           for (const arg of expr.args) {
             if (arg.kind === "column") mark(traceOf(arg.column), columnUse, !!expr.keyPair);
             else visit(arg);
@@ -809,7 +854,8 @@ class Planner {
       top(order.expr, "exact");
     }
 
-    // What each output is: a column passed on, or the least or greatest of one.
+    // What each output is: a column passed on, or one of its values (the least or greatest of it),
+    // which an aggregate may give where a floored time is all it asks for.
     const outputs = stage.outputs.map((output): readonly Traced[] => {
       // An identity custom column can name another identity. It still
       // compares the original input and needs that column's proof.
@@ -818,7 +864,8 @@ class Planner {
       if (expr.kind === "column") return traceOf(expr.column);
       if (
         expr.kind === "call" &&
-        (expr.fn.name === "min" || expr.fn.name === "max") &&
+        expr.fn.kind === "aggregate" &&
+        expr.fn.timeDetail === "microsecond" &&
         expr.args[0]?.kind === "column"
       ) {
         return traceOf(expr.args[0].column);
@@ -895,17 +942,10 @@ function filterColumns(filter: ResolvedExpr): ScopeColumn[] | undefined {
   return movable ? columns : undefined;
 }
 
-/** What a call's answer on text depends on beyond the shared rules. */
-function dependsOn(call: Extract<ResolvedExpr, { kind: "call" }>): TextDeparture[] {
-  const name = call.fn.name;
-  const text = call.args.some((arg) => arg.type === "string");
-  const out: TextDeparture[] = [];
-  if (name === "lower" || name === "upper") out.push("case");
-  if (!text) return out;
-  if (ORDERING.has(name)) out.push("text-order");
-  if (EQUALITY.has(name)) out.push("text-equality");
-  if (TEXT_MATCH.has(name) && call.options.caseSensitive !== true) out.push("case");
-  return out;
+/** The shared rules for text a call's answer depends on: all of them where it reads text and does not say. */
+function dependsOn(call: ResolvedCall): readonly TextDeparture[] {
+  if (call.fn.textRules !== undefined) return call.fn.textRules(call);
+  return call.args.some((arg) => arg.type === "string") ? TEXT_DEPARTURES : [];
 }
 
 /** A filter of a joined input as its own query reads it: its columns without the join. */

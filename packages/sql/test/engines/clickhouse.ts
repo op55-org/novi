@@ -13,6 +13,13 @@ import {
   type Lacking,
 } from "./descriptor.ts";
 
+declare module "vitest" {
+  export interface ProvidedContext {
+    /** The ClickHouse server of the run (`scripts/clickhouse-test-server.mjs`), or why there is none. */
+    clickhouse: { url: string | null; reason: string | null };
+  }
+}
+
 /** A value as ClickHouse reads a query parameter: its text, with backslash escapes. */
 function parameter(value: SqlParam): string {
   if (value === null) return "\\N";

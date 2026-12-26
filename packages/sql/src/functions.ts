@@ -44,10 +44,14 @@ export function writerFor(def: FunctionDef, dialect: Dialect): FunctionWriter | 
   return undefined;
 }
 
-/** Adds a function with its writers to a registry. A name already taken is a programming error. */
+const written = (fn: SqlFunction): WrittenDef => ({
+  ...fn.definition,
+  writers: { ...(fn.writers ?? {}) },
+});
+
+/** Adds a function with its writers to a registry. A name another function has is a programming error. */
 export function registerFunction(registry: FunctionRegistry, fn: SqlFunction): void {
-  const definition: WrittenDef = { ...fn.definition, writers: { ...(fn.writers ?? {}) } };
-  registry.register(definition);
+  registry.register(written(fn));
 }
 
 /**
@@ -56,8 +60,7 @@ export function registerFunction(registry: FunctionRegistry, fn: SqlFunction): v
  * `supportedFunctions`.
  */
 export function createFunctions(extensions: readonly SqlFunction[] = []): FunctionRegistry {
-  const registry = createFunctionRegistry([]);
-  for (const definition of BUILTIN_FUNCTIONS) registerFunction(registry, { definition });
-  for (const extension of extensions) registerFunction(registry, extension);
+  const registry = createFunctionRegistry(BUILTIN_FUNCTIONS);
+  for (const extension of new Set(extensions)) registerFunction(registry, extension);
   return registry;
 }

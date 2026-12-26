@@ -3,11 +3,9 @@ import type { VizResources } from "@novi/viz";
 import { useEffect, useMemo, useState } from "react";
 import { call } from "../api/index.ts";
 import { VizResourcesContext } from "../features/visualization/registry.tsx";
-import { createNoviApp, NoviApp } from "./create.tsx";
+import { NoviApp, type NoviAppInstance } from "./create.tsx";
 import { useMediaQuery } from "./media.ts";
 import { useThemePreference } from "./theme.ts";
-
-const app = createNoviApp();
 
 /** Take the same snapshot the server used to make this document's image policy. */
 function pageResources(): VizResources {
@@ -20,8 +18,8 @@ function pageResources(): VizResources {
   }
 }
 
-/** The app this page runs. */
-export function App() {
+/** The app this page runs, with what the page's document gave it. */
+export function App({ app }: { app: NoviAppInstance }) {
   const [{ baseMap }, setResources] = useState(pageResources);
   const [preference] = useThemePreference();
   const dark = useMediaQuery("(prefers-color-scheme: dark)");

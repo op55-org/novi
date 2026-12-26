@@ -69,6 +69,9 @@ type Receipt = typeof deliveries.$inferSelect;
 export const mayGoAgain = ({ outcome, finishedAt, retryTokenHash }: Receipt) =>
   outcome !== null && !finishedAt && !retryTokenHash;
 
+/** Calls the channel (`callPart`); `tokens` are the unsubscribe tokens it may quote, sealed as its own values are. */
+export type CallChannel = <T>(run: () => T, tokens?: readonly string[]) => T;
+
 /** What every copy of one sending shares. */
 export interface CopyContext {
   services: Services;
@@ -79,6 +82,9 @@ export interface CopyContext {
   ownerName: string;
   startedAt: Date;
   channel: Channel;
+  part: CallChannel;
+  /** The unsubscribe tokens the channel was given, which closing it may quote. */
+  handed: string[];
   session: Sending;
   pictures: Pictures;
   /** Counts who gets no copy, and why. */
@@ -142,7 +148,8 @@ async function sendCopy(
   place: Attempt,
   attachments: Map<string, Buffer>,
 ): Promise<"changed" | "busy" | "ended" | "unanswered" | null> {
-  const { services, run, signal, row, channel, session, pictures, unsent } = context;
+  const { services, run, signal, row, channel, part, session, pictures, unsent } = context;
+  const { budget } = session;
   const { db, logger } = services;
   const { uncertain } = reader;
   const again = reader.deliveryId !== null;
@@ -154,7 +161,7 @@ async function sendCopy(
   try {
     const subject = await loadUserSubject(db, reader.personId, null);
     const authorized = subject && (await deliveryPerson(db, subject));
-    if (!subject || !authorized || !channel.destination(authorized)) {
+    if (!subject || !authorized || !part(() => channel.destination(authorized))) {
       count("unconfirmed");
       return null;
     }
@@ -168,7 +175,11 @@ async function sendCopy(
       signal,
       pictures,
       attachments,
-      session.budget,
+      budget &&
+        ((origin) => {
+          const fits = part(() => budget(origin));
+          return (each) => part(() => fits(each));
+        }),
     );
     if (reading.kind === "denied") {
       count("denied");
@@ -205,20 +216,26 @@ async function sendCopy(
     try {
       signal.throwIfAborted();
       offered = true;
-      await session.send(handoff.target, {
-        id,
-        report: reading.report,
-        token,
-        origin: services.config.site.origin,
-      });
+      context.handed.push(token);
+      await part(
+        () =>
+          session.send(handoff.target, {
+            id,
+            report: reading.report,
+            token,
+            origin: services.config.site.origin,
+          }),
+        [token],
+      );
     } catch (error) {
       const kind = error instanceof NoviError ? (error.details?.kind ?? error.code) : "channel";
       const unanswered = offered && kind === "unknown";
       outcome = unanswered ? "unknown" : unsentAs;
       if (run.signal.aborted) {
         // The next attempt sends again what is known not to have been taken. An answer that was
-        // still awaited, or an error the channel has no words for, tells nothing.
-        if (!offered || (error instanceof NoviError && !unanswered))
+        // still awaited, or an error the channel has no words for (`callPart`), tells nothing.
+        const said = error instanceof NoviError && error.code !== "internal";
+        if (!offered || (said && !unanswered))
           await writeReceipt(context, { id, again }, outcome, false);
         throw run.signal.reason;
       }
@@ -246,7 +263,7 @@ async function sendCopy(
 
 /** Everything decided about one reader is decided again here, under the handoff's own snapshot. */
 function handOver(
-  { services, run, row, channel }: CopyContext,
+  { services, run, row, channel, part }: CopyContext,
   subject: UserSubject,
   access: ReportAccess,
   { id, token, again }: { id: string; token: string; again: boolean },
@@ -270,7 +287,7 @@ function handOver(
       if (!(await recipients(tx, active.spec, row.id, subject.userId)).length)
         return "stopped" as const;
       const fresh = await deliveryPerson(tx, subject);
-      const target = fresh && channel.destination(fresh);
+      const target = fresh && part(() => channel.destination(fresh));
       if (!target) return "unconfirmed" as const;
       if (!(await sameReportAccess(tx, subject, row.spec.item, access))) return "changed" as const;
       if (!again)

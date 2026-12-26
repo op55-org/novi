@@ -77,7 +77,11 @@ forEachDialect(({ id, dialect }) => {
       ]);
       const cube = cubeFor([id]);
       const functions = createFunctions([cube]);
-      expect(() => registerFunction(functions, cube)).toThrow('"cube" is already registered');
+      expect(() => registerFunction(functions, cube)).toThrow(
+        "The function “cube” (Cube) cannot be added: “Cube” has that name already.",
+      );
+      // The very same one in the list twice is one.
+      expect(createFunctions([cube, cube]).list()).toHaveLength(functions.list().length);
     });
   });
 });

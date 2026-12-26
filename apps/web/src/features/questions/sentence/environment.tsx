@@ -2,6 +2,8 @@ import { type BaseType, type QueryColumn, type StructuredQuery, typeFamily } fro
 import {
   type EditContext,
   type EditResult,
+  type ListingOptions,
+  listingAt,
   type ScopeEntry,
   type ScopeGroup,
   type ScopePoint,
@@ -92,6 +94,12 @@ export function Refusal({ id, children }: { id?: string; children: ReactNode }) 
       {children}
     </p>
   );
+}
+
+/** What a part's editor lists operators, summaries, and groupings with at a step of the question. */
+export function useListing(stage: number): ListingOptions {
+  const { query, context } = useSentenceEnvironment();
+  return useMemo(() => listingAt(query, stage, context), [query, stage, context]);
 }
 
 /** An icon for a column: a key, a link to another table, or its type. */

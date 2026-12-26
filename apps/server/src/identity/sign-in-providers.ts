@@ -40,6 +40,7 @@ import {
 } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
+import { callPart, type PartCall } from "../services/parts.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { administratorsWhoCanSignIn, assertAdministratorRemains } from "./administrators.ts";
@@ -358,6 +359,16 @@ async function checkGroupMappings(
   }
 }
 
+const UNCHECKED =
+  "These settings could not be checked. Look them over and try again. If it goes on, ask whoever runs Novi to look at its log.";
+
+/** How a provider's implementation is called (`callPart`) with `secrets`: its own, and what is as sealed as they are. */
+export const providerCall = (
+  implementation: ConfiguredProvider,
+  secrets: readonly string[],
+  failed: string,
+): PartCall => ({ failed, secrets, about: { signInProvider: implementation.type } });
+
 /** A provider's settings and secrets. */
 interface Settled {
   settings: FormValue;
@@ -412,7 +423,10 @@ async function readForm(
     if (secret === null) delete secrets[key];
     else secrets[key] = secret;
   }
-  const { settings, doubt } = await implementation.normalize(services, split.settings, secrets);
+  const call = providerCall(implementation, Object.values(secrets), UNCHECKED);
+  const { settings, doubt } = await callPart(services, call, () =>
+    implementation.normalize(services, split.settings, secrets),
+  );
   const kept = Object.keys(saved.secrets).filter(
     (key) => secrets[key] !== undefined && split.secrets[key] === undefined,
   );
@@ -935,5 +949,8 @@ export async function checkProvider(
   }
   const problem = implementation.cannotUse?.(services, form.settings) ?? form.doubt;
   if (problem) return { ok: false, problem };
-  return implementation.check(services, form.settings, form.secrets);
+  const call = providerCall(implementation, Object.values(form.secrets), UNCHECKED);
+  return callPart(services, call, () =>
+    implementation.check(services, form.settings, form.secrets),
+  );
 }

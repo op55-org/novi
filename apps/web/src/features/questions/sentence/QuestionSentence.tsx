@@ -170,7 +170,7 @@ export function QuestionSentence({
   problemId,
 }: QuestionSentenceProps) {
   const parts = useMemo(
-    () => sentence(query, metadata.provider, { supports: metadata.supports, timeZone, answer }),
+    () => sentence(query, metadata.provider, { ...metadata.calls, timeZone, answer }),
     [query, metadata, timeZone, answer],
   );
   const root = useRef<HTMLDivElement>(null);
@@ -184,11 +184,11 @@ export function QuestionSentence({
   const environment = useMemo<SentenceEnvironment | null>(() => {
     if (!onEdit) return null;
     // What is offered and accepted is what the person may build on, so a choice never makes a
-    // draft they may not run; and what the data source can run.
+    // draft they may not run; and what the engine that runs each part of it can compute.
     const context: EditContext = {
       metadata: metadata.provider,
       buildableOnly: true,
-      supports: metadata.supports,
+      ...metadata.calls,
       asOpened,
       timeZone,
       weekStart,

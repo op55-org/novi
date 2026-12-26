@@ -10,6 +10,7 @@ import {
   createSyncedKindRegistry,
   duckdbDriver,
   errorWithoutSecrets,
+  holdsSecret,
   MAX_SERVICE_TEXT,
   MIN_REMOVED_SECRET,
   roundSettings,
@@ -292,7 +293,7 @@ describe("a kind's errors", () => {
     const refused = await testing(
       () =>
         new NoviError("datasource-unavailable", `The service said: ${echo}`, {
-          details: { said: echo, nested: [{ again: echo }] },
+          details: { said: echo, [echo]: 1, nested: [{ again: echo, [echo]: "named" }] },
         }),
     );
     expect(isNoviError(refused) && refused.code).toBe("datasource-unavailable");
@@ -318,6 +319,9 @@ describe("a kind's errors", () => {
     expect(Array.from(long.message).length).toBe(1000);
   });
 
+  /** As a form's writer writes a value. */
+  const formField = (value: string) => new URLSearchParams({ value }).toString().slice(6);
+
   /** Every form an honest echo of `secret` takes, by name. */
   function echoForms(secret: string): Record<string, string> {
     const base64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
@@ -325,7 +329,15 @@ describe("a kind's errors", () => {
       "as sent": secret,
       "encoded for a URL": encodeURIComponent(secret),
       "encoded for a URL twice": encodeURIComponent(encodeURIComponent(secret)),
-      "in a form field": encodeURIComponent(secret).replaceAll("%20", "+"),
+      "in a form field": formField(secret),
+      "in a form field, in lower case": formField(secret).replace(/%[0-9A-F]{2}/g, (byte) =>
+        byte.toLowerCase(),
+      ),
+      "in a form field, encoded for a URL": encodeURIComponent(formField(secret)),
+      "encoded for a URL by a strict writer": encodeURIComponent(secret).replace(
+        /[!'()*]/g,
+        (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+      ),
       "escaped for JSON": JSON.stringify(secret).slice(1, -1),
       "escaped for JSON, slashes too": JSON.stringify(secret).slice(1, -1).replaceAll("/", "\\/"),
       "escaped for JSON, all but letters and digits": secret.replace(
@@ -345,7 +357,7 @@ describe("a kind's errors", () => {
     };
   }
 
-  const secret = "pat-Abc+/123=xyz 0123456789";
+  const secret = "pat-Abc+/123=xyz 01'(~*!)é 789";
   it.each(Object.entries(echoForms(secret)))(
     "take a secret out of a service's words %s",
     (_form, echoed) => {
@@ -359,6 +371,43 @@ describe("a kind's errors", () => {
       expect(kept).not.toContain(Buffer.from(secret).toString("base64").slice(4, 16));
     },
   );
+
+  it.each(Object.entries(echoForms(secret)))(
+    "take a secret saved with blanks and line ends around it out as used without them, %s",
+    (_form, echoed) => {
+      for (const saved of [` ${secret}`, `${secret}\n`, `\t${secret} \r\n`]) {
+        const words = `The service said: ${echoed} (request 4711).`;
+        const kept = withoutSecrets(words, [saved]);
+        expect(kept).toContain("[hidden]");
+        expect(kept).toContain("(request 4711).");
+        expect(kept).not.toContain(echoed);
+        expect(kept).not.toContain("123=xyz");
+        expect(kept).not.toContain(Buffer.from(secret).toString("base64").slice(4, 16));
+        expect(holdsSecret(words, [saved])).toBe(true);
+      }
+    },
+  );
+
+  it("take a secret out as it is saved too, with what is around it", () => {
+    const saved = ` ${secret}\n`;
+    for (const echoed of [saved, encodeURIComponent(saved), JSON.stringify(saved).slice(1, -1)]) {
+      expect(withoutSecrets(`Refused:${echoed}.`, [saved])).toBe("Refused:[hidden].");
+    }
+  });
+
+  it("keep none of a service's words where a secret is too short without the blanks around it", () => {
+    const saved = "abc1234\n";
+    expect(saved.length).toBe(MIN_REMOVED_SECRET);
+    expect(withoutSecrets("Login failed for password abc1234.", [saved])).not.toContain("abc1234");
+  });
+
+  it("take each of many secrets out in every form, whichever comes first", () => {
+    const many = Array.from({ length: 40 }, (_, at) => `key-${100 + at}-z`);
+    for (const each of many) {
+      const echoed = Buffer.from(each, "utf8").toString("base64");
+      expect(withoutSecrets(`Refused ${echoed}.`, many)).toBe("Refused [hidden].");
+    }
+  });
 
   it("leave no part of a secret that crosses the end of what is kept", () => {
     const at = MAX_SERVICE_TEXT - 6;
@@ -399,7 +448,7 @@ describe("a kind's errors", () => {
           test: async (signal) => {
             const answer = await context.fetch("https://feed.example/sign-in", { signal });
             throw new NoviError("datasource-unavailable", `The service said: ${answer.text}`, {
-              details: { said: answer.text, retryAfterSeconds: 30 },
+              details: { said: answer.text, retryAfterSeconds: 30, "tries for abc": 2 },
             });
           },
           tables: async () => [],

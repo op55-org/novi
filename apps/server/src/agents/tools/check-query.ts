@@ -31,6 +31,7 @@ A query written by hand is {"type":"native","version":1,"datasourceId":"<id>","l
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  askForLess: "Check a `query` that answers with fewer columns.",
   input: checkQueryInput,
   output: checkQueryOutput,
   composes: (input) => [input.query],

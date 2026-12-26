@@ -56,6 +56,7 @@ function renderCondition(onApply: (condition: Expr) => void, condition?: Expr): 
       <ConditionEditor
         relation={toRelationInfo(orders)}
         fields={orders.fields}
+        supports={undefined}
         attributes={[]}
         applyLabel="Apply"
         onApply={onApply}

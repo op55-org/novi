@@ -684,7 +684,10 @@ columns, custom columns, literals, and calls of functions from a registry.
 Each function declares its kind (scalar or aggregate; window functions are
 not supported), its arguments, the type of its result, when its result is
 missing, and either each dialect's SQL or an expansion into other
-functions, so a new dialect implements a small core. Time bucketing,
+functions, so a new dialect implements a small core. What else shared code
+needs to know of one (whether totals of it mean anything, whether it can
+make an infinity, whether a repeated row changes it) it declares too, and
+none is known by its name ([Adding a function](extending.md#adding-a-function)). Time bucketing,
 binning, and relative dates are ordinary functions, and a custom metric
 such as `sum(total) / count-distinct(user_id)` needs no special case.
 
@@ -1751,6 +1754,7 @@ every edit on generated queries broken in each of these ways.
 | `resolve(query, metadata)` | The query with every reference bound and typed, and diagnostics. The compiler, `describe`, and everything below are built on it. |
 | `describe(query, metadata)` | The columns the query returns (see [Results](#results)). |
 | `scope(query, stage, point, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. Each carries the field its values come from, custom columns that are a field unchanged, truncated, or binned included. Nothing for a stage or index out of range. With `buildableOnly`, the columns of tables the metadata says the person may not build on (`buildable: false`) are left out. |
+| `listingAt(query, stage, context)` | The functions that may be offered at a step: those of the engine that runs it, which is the data source's until the question joins another data source's rows or reads a saved question that does, at any depth, and the combining engine's from there on (`stepEngine`). The builder lists operators, summaries, groupings, and a formula's functions with it. |
 | `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. Each operator says which editor its values need: none, one value, two, a list, a date, a range of dates, or a period relative to now. |
 | `measuresFor(type)`, `groupingsFor(column)` | The summaries the builder offers ("Count of rows", then sum, average, minimum, maximum, distinct values, then the rest that take one column), and the ways to group by a column: a unit of time (preferring to leave it to Novi), bins, or its values. |
 | `fittingUnit(held, known, calendar)`, `heldPeriod(place, of, output, metadata, calendar)`, `unitNow(query, at, expr, metadata)` | The unit an automatic grouping takes, what the filters hold its column to, and the unit a grouping would take in a question as it stands, or nothing where not all that decides it is at hand ([Automatic units and bins](#structured-queries)). `resolve` applies them: the server's run and the web app's sentence get one answer. |
@@ -1796,9 +1800,9 @@ Count count those rows more than once." A summary is changed when an
 aggregate a repeated row changes (count, sum, average, median, percentile,
 standard deviation, variance, and the `-if` and share forms) counts rows
 or reads a column that is not the join's own; minimum, maximum, and
-distinct counts are not. A summary whose aggregate the library cannot
-place (one a plugin adds) is not named, and the warning says other
-summaries may be changed too. A join is taken to match at most one row
+distinct counts are not. Each aggregate declares which
+(`FunctionDef.changedByRepeats`); a summary by one that does not is not
+named, and the warning says other summaries may be changed too. A join is taken to match at most one row
 when its condition equates the joined table's single-column primary key
 (or a saved question's one grouping) with something. A lookup through a
 foreign key matches one row for each row of its target that holds the
@@ -1920,10 +1924,10 @@ before resuming reads.
 A dialect covers: identifier quoting and escaping; placeholder style and
 parameter casts (an `exact` number is bound as text and cast to an exact
 type); each registry function it supports (and a `supports` list the
-builder reads: a data source's description carries it as `functions`, and
-the builder offers and accepts only those, while a question that uses
-another says which function the data source cannot run); the joins it
-can make (`joinStrategies`, carried the same way: MySQL and MariaDB have
+builder reads: a data source's description carries it as `functions`,
+beside the combining engine's as `combines`, and the builder offers and
+accepts only those, while a question that uses another says which function
+the data source cannot run); the joins it can make (`joinStrategies`, carried the same way: MySQL and MariaDB have
 no full join, so the builder does not offer "Every row of both"); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
@@ -3138,7 +3142,7 @@ asks its questions there.
   | A round | A day by the application database's clock, or a pass that wrote nothing and ended no pull: it ends "Sync did not finish", its working copy is discarded, and the next sync begins again |
   | The working copy | The source's largest copy (`copy_limit_gb`, 20 GB unless an administrator sets another) and the disk's free space (stops when less than 2 GB or 5% of the disk is free, whichever is more), checked between batches |
   | A wait the service asks for | At most a day; a wait Novi cannot read is a minute |
-  | An error kept, logged, or shown | The form's secrets, and the values the kind holds as secret (`heldSecret`), taken out as an honest echo writes them: as sent, URL-encoded once or twice or as a form field, escaped for JSON by any writer, and in base64 whole or inside a longer text; at most 1,000 characters. A secret shorter than 8 characters cannot be found safely: for that source none of the service's words are kept, and errors say what Novi did and the last status it got |
+  | An error kept, logged, or shown | The form's secrets, and the values the kind holds as secret (`heldSecret`), taken out as an honest echo writes them, with or without the blanks and line ends around them: as sent, URL-encoded once or twice or as a form field, escaped for JSON by any writer, and in base64 whole or inside a longer text; at most 1,000 characters. A secret shorter than 8 characters cannot be found safely: for that source none of the service's words are kept, and errors say what Novi did and the last status it got |
 
   A kind's own reading is bounded too: Azure DevOps Boards asks for pages
   of at most 1,000 items, counts a page's items before reading it, and
@@ -4476,6 +4480,13 @@ show the filter moved exactly where the rows answer alike.
   (from the split on) against the combining engine's
   (`ResolveOptions.combines`), with its own words ("… cannot be computed
   where data sources are combined").
+  A question built on a combined one is combined from its start, and one
+  that joins it from that join on, however many saved questions are
+  between (`QuestionInfo.combined`). The server knows it of a question
+  once planned (`isCombined`); the browser, which holds the saved
+  questions and not every table under them, is told the same of them as
+  they are saved (`combinedQuestions`), so it reads a saved question with
+  every one it is built on.
 - **Time.** Every input runs in the question's report zone and week
   start, each reading times stored without a zone in its own source's
   zone. The rest reads such times in one zone: where it computes with such
@@ -7805,7 +7816,13 @@ and by the admin screens to explain):
   limits their rows with their attributes, as a run would, and says where
   one cannot be applied and their runs are refused.
 - A row policy is checked like any expression on its table before it is
-  applied; one that does not resolve to a condition refuses the run.
+  applied; one that does not resolve to a condition refuses the run. One
+  with a function its data source's engine cannot compute is refused as it
+  is saved, by the group and the table it is for, and the permissions page
+  does not offer the function. One stored so (the engine or the build had
+  the function when it was saved) is marked on that page with the function
+  that is missing, and holds back a save of the source's grants until its
+  condition is changed or removed in that save.
 - Whole-source access, which native queries need, is what one group gives
   on the source itself, lowered by that group's narrower grants and
   policies.
@@ -8069,7 +8086,9 @@ files can be reused after the download statement is authorized and
 compiled, up to one attachment budget in the job's memory.
 
 The server uses the visualization registry's static light drawing and
-notices. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
+notices. A drawing worker shares no objects with the server, so it is
+given the address of the module that lists the server's visualizations
+and makes its registry from that. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
 fonts and system fonts disabled. The server reads the two fonts' Unicode
 character maps once. A glyph outside their coverage, visible or in a
 label of a column the chart shows, selects a text table so the reader's
@@ -8319,7 +8338,7 @@ checker decides as for the person, then narrows:
 | `read_history`, `read_version` | `content:read` | metadata | A question or dashboard's changes, a part at a time, or one revision. Change labels contain names. The two query texts or sentences, filter defaults, chart settings and free text are content. Neither tool runs data or publishes changes. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time, each with whether it counts as [large](#opening-a-large-table), as its person's page is told, and the main time column a question can use. |
-| `describe_table` | `content:read` | metadata | The same of one table, with its fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
+| `describe_table` | `content:read` | metadata | The same of one table, with its fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages; in parts where the fields are more than one answer holds. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. To keep a drawing, pass it as `visualization`. A measure’s `axis` takes `left`, `right` or `own`. |
@@ -8445,7 +8464,7 @@ Off by default; when turned on, names and structure only.
 | Results may hold | Left out |
 | --- | --- |
 | Names and structure | Rows, `run_query`, and what the rule below leaves out. Search reads names only. Database error text. |
-| Rows | Nothing more than the limits: rows per answer (100 by default, at most 2,000), 64 KB of rows per answer, and the budgets. |
+| Rows | Nothing more than the limits: rows per answer (100 by default, at most 2,000), 64 KB of rows per answer, however many reads it is made from, and the budgets. |
 
 Every field of every tool's answer is marked, in its contract
 (`core/src/agent-tools.ts`), with what it holds, and one function
@@ -8465,6 +8484,25 @@ nullable).
 | Novi's own | Notes, links into the app, cursors | Kept |
 
 What was left out is named in the result's note.
+
+An answer past 512 KB (`ANSWER_BYTES_PER_CALL`) is refused, in words that
+name only ways that tool has to answer with less (`askForLess`: a smaller
+`limit`), or say that it has none. A tool that answers with one whole
+thing kept in Novi, of which there is no smaller part to ask for, declares
+`whole` and has 5 MB (`WHOLE_BYTES_PER_CALL`): what one save may send, with
+what the answer says beside it. So whatever a person can save, an agent
+with their rights can read: a question, a dashboard, a version of either, a
+page of their history. What may still be larger is read in parts:
+
+| Larger than one answer | How it is read |
+| --- | --- |
+| A dashboard whose own questions take more than one save may send, which only a client that saves them a part at a time can make | With its cards and those questions' names, and each question on its own |
+| A table of very many or much described fields | `describe_table` gives as many as fit, with how many there are and where the next part begins (`part`) |
+
+A tool sizes a part by the answer as it is sent, without what results may
+not hold (`context.room`). A refusal past the same bound is told in fewer
+words, with its code. The bytes sent, answered or refused, are the bytes
+the budgets count.
 
 Once a result has left for an outside client, Novi no longer controls it;
 making a token says so.
@@ -8805,7 +8843,7 @@ another question too.
 | Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a [content security policy](#content-security-policy). |
 | Password guessing, and limits turned on a victim | [Limits](#limits) by account and address, by account, and by address (IPv6 by /64), kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, refused attempts counted nowhere; callbacks counted only once they match an attempt of their browser; forwarded addresses trusted only from configured proxies. |
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
-| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. Where a source is, and what its driver said of reaching it (a sync's failure and progress, a run that could not reach it, a connection test), only for administrators: anyone else gets the state alone. |
+| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text. A part given secrets (a channel, a sign-in provider, a driver) may quote them in what it throws: they are taken out, as those of [synced sources](#synced-sources) are, before it is answered, logged, or kept (`services/parts.ts`). A driver is connected in one place (`connectDriver`, `datasources/driver-words.ts`), whose connection passes on nothing the driver says but through that: what it throws as it connects, is tested, lists tables, runs, gives rows, or closes, why a stop was not confirmed, what a person waiting reads. A pool holds no other kind of connection, by its type, and `driver-words.test.ts` holds every engine in the list to it; database error text only for people with native access. Where a source is, and what its driver said of reaching it (a sync's failure and progress, a run that could not reach it, a connection test), only for administrators: anyone else gets the state alone. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
 | An agent doing more than its person may | Decided as the person at each call, then narrowed by the token ([Who an agent is](#who-an-agent-is)); a test checks for every person and question of a sample that an agent's runs answer as the person's own or are refused. |
 | Text in data steering an agent | Others' text only under `data`; drafts instead of saves; publishing a separate scope, of the token's own drafts, at the revision read; scopes and limits; budgets; nothing that administers. |
@@ -9523,19 +9561,23 @@ proxy in front, new versions, backups, and AWS.
 
 | To add | Implement | Register with |
 | --- | --- | --- |
-| A database engine | A driver, and a dialect if it speaks SQL ([Adding a data source engine](extending.md#adding-a-data-source-engine)) | The server's engine registry: one entry in `builtinEngines()`, or `startNovi({ engines })` for a build's own |
-| A function in the expression language | One `SqlFunction`: its definition (arguments, result type, `missing` rule) and each dialect's SQL, or an expansion into other functions | `registerFunction`, or `createFunctions([...])` for a registry of the built-in functions and yours; the built-in set is registered the same way. A dialect without SQL for it does not offer it. Window functions are not supported. |
-| A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry |
-| A sign-in method | A provider of one of the three shapes; a redirect kind brings its settings form and four operations ([Adding a sign-in provider](extending.md#adding-a-sign-in-provider)); a per-request shape's routes are planned | The provider registry: one entry in `builtinSignInProviders()` |
+| A database engine | A driver, and a dialect if it speaks SQL ([Adding a data source engine](extending.md#adding-a-data-source-engine)) | The server's engine registry: one entry in `builtinEngines()` |
+| A function in the expression language | One `SqlFunction`: its definition (how it is called, typed, and named, and what shared code needs to know of it) and each dialect's SQL, or an expansion into other functions ([Adding a function](extending.md#adding-a-function)) | The function registry: its group's list and the dialects' `functions`, or `createFunctions([...])` for a registry of Novi's functions and a build's own. A dialect without SQL for it does not offer it. Window functions are not supported. |
+| A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry: one entry in `BUILTIN` |
+| A sign-in method | A provider of one of the three shapes; a redirect kind brings its settings form and four operations ([Adding a sign-in provider](extending.md#adding-a-sign-in-provider)); the other two shapes' routes are planned | The provider registry: one entry in `builtinSignInProviders()` |
 | A delivery channel | A form, validator and sender ([Adding a channel](extending.md#adding-a-channel)) | One entry in `builtinChannels()` |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
-| A tool for agents | A name, schemas, a scope, what its results hold, and a handler ([Adding a tool for agents](extending.md#adding-a-tool-for-agents)) | The tool registry: one entry in `builtinTools()`, or `createApp({ tools })` for a build's own |
+| A tool for agents | A name, schemas, a scope, what its results hold, and a handler ([Adding a tool for agents](extending.md#adding-a-tool-for-agents)) | The tool registry: one entry in `builtinTools()` |
 | A model provider for the assistant (planned) | How it is connected and how its model is called | The model provider registry |
 
 Registries are objects passed to what needs them; built-in parts use the
-same calls. Extensions are trusted code compiled into a build (a chart
-needs code in the browser as well as the server). Loading them from
+same calls. A build with engines, functions, visualizations, sign-in
+methods, channels, or tools of its own gives them to `startNovi`, beside
+Novi's ([A build of one's own](extending.md#a-build-of-ones-own)); a hook
+or an API area is added in Novi's source. Extensions are trusted code
+compiled into a build (a chart or a function needs code in the browser as
+well as the server). Loading them from
 packages named in configuration is on the [roadmap](roadmap.md).
 
 ## Testing

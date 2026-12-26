@@ -1,3 +1,4 @@
+import { builtinFunctions, type FunctionRegistry } from "@novi/query";
 import {
   builtinVisualizations,
   createVisualizationRegistry,
@@ -12,6 +13,7 @@ import { forgetRecentTables } from "../features/questions/recent.ts";
 // The provider's own module, not the feature's index: what draws is loaded by the pages that draw.
 import { VisualizationRegistryProvider } from "../features/visualization/registry.tsx";
 import { SignedInProvider } from "../features/visualization/signedIn.tsx";
+import { FunctionRegistryProvider } from "../functions.tsx";
 import { createToaster, ToastProvider, TooltipProvider } from "../ui/index.ts";
 import { KeptWork } from "./keep.ts";
 import { createAppRouter } from "./router.tsx";
@@ -24,7 +26,9 @@ export interface NoviAppOptions {
   /** Whether a failed read is tried again; tests turn it off so a failure shows at once. */
   retry?: boolean;
   /** The visualizations offered; the built-in ones by default. */
-  visualizations?: VisualizationRegistry;
+  visualizations?: VisualizationRegistry | undefined;
+  /** The functions questions may call, as the server knows them too; Novi's own by default. */
+  functions?: FunctionRegistry | undefined;
   /** How this tab hears the others; the browser's channel by default. */
   tabs?: TabChannel;
 }
@@ -33,6 +37,7 @@ export interface NoviAppOptions {
 export interface NoviAppInstance {
   session: Session;
   visualizations: VisualizationRegistry;
+  functions: FunctionRegistry;
   toaster: ReturnType<typeof createToaster>;
   /** The current session's cache. */
   queryClient: () => ReturnType<typeof createQueryClient>;
@@ -87,6 +92,7 @@ export function createNoviApp(options: NoviAppOptions = {}): NoviAppInstance {
   return {
     session,
     visualizations,
+    functions: options.functions ?? builtinFunctions(),
     toaster,
     queryClient: () => session.view().queryClient,
     router: () => session.view().router,
@@ -100,25 +106,28 @@ export function createNoviApp(options: NoviAppOptions = {}): NoviAppInstance {
 }
 
 /**
- * The app: its visualizations, tooltips, toasts, and the current session's
- * cache and router, drawn anew each time the page starts clean.
+ * The app: its visualizations and functions, tooltips, toasts, and the
+ * current session's cache and router, drawn anew each time the page starts
+ * clean.
  */
 export function NoviApp({ app }: { app: NoviAppInstance }) {
   const view = useSyncExternalStore(app.session.subscribe, app.session.view);
   return (
     <SignedInProvider signedIn>
       <VisualizationRegistryProvider registry={app.visualizations}>
-        <TooltipProvider>
-          <ToastProvider toaster={app.toaster}>
-            {view.leaving ? (
-              <Leaving onLeft={app.session.left} />
-            ) : (
-              <QueryClientProvider key={view.epoch} client={view.queryClient}>
-                <RouterProvider router={view.router} />
-              </QueryClientProvider>
-            )}
-          </ToastProvider>
-        </TooltipProvider>
+        <FunctionRegistryProvider registry={app.functions}>
+          <TooltipProvider>
+            <ToastProvider toaster={app.toaster}>
+              {view.leaving ? (
+                <Leaving onLeft={app.session.left} />
+              ) : (
+                <QueryClientProvider key={view.epoch} client={view.queryClient}>
+                  <RouterProvider router={view.router} />
+                </QueryClientProvider>
+              )}
+            </ToastProvider>
+          </TooltipProvider>
+        </FunctionRegistryProvider>
       </VisualizationRegistryProvider>
     </SignedInProvider>
   );

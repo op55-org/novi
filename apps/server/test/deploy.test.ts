@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { DEFAULT_COPY_LIMIT_GB } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { builtinChannels } from "../src/channels/registry.ts";
+import { builtinChannels, createChannelRegistry } from "../src/channels/registry.ts";
 import { loadConfig, settingNames, unknownSettings } from "../src/config.ts";
 import { composeFile, interpolate } from "./support/compose.ts";
 import { guideCommands } from "./support/guide.ts";
@@ -186,7 +186,7 @@ describe("the compose file", () => {
       );
       const relay = await smtpServer();
       try {
-        const smtp = builtinChannels(allowedHosts).get("smtp");
+        const smtp = createChannelRegistry(builtinChannels({ allowedHosts })).get("smtp");
         const person = { userId: "ada", name: "Ada", address: "ada@example.com" };
         for (const host of ["127.0.0.1", "localhost"]) {
           const value = { host, port: relay.port, security: "plain", from: "novi@example.com" };

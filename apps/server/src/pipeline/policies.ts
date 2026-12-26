@@ -208,6 +208,22 @@ function applyAttributes(
 }
 
 /**
+ * What a row policy of a data source with `engine` is checked with: the
+ * functions that engine can compute, since a table's rows are limited where
+ * they are read, whatever they are combined with after.
+ */
+export function policyOptions(
+  services: Pick<Services, "engines" | "pipeline">,
+  engine: string,
+): ResolveOptions {
+  const dialect = services.engines.get(engine)?.dialect;
+  return {
+    functions: services.pipeline.functions,
+    ...(dialect ? { supports: services.pipeline.supported(dialect) } : {}),
+  };
+}
+
+/**
  * Which of these tables' row policies cannot be applied for a person with
  * `attributes`, and why: by table id, what a run of theirs that reads the
  * table is refused with. A table whose policies can be applied is left
@@ -229,10 +245,7 @@ export async function policyProblems(
     .where(eq(dataSources.id, datasourceId));
   if (!source) return problems;
   const dialect = engineOf(services.engines, source.engine).dialect;
-  const options: ResolveOptions = {
-    functions: services.pipeline.functions,
-    ...(dialect ? { supports: services.pipeline.supported(dialect) } : {}),
-  };
+  const options = policyOptions(services, source.engine);
   const relations =
     proposed ??
     (await loadRelations(

@@ -6,16 +6,16 @@ import {
   type Query,
   type QueryColumn,
   type Question,
-  type QuestionInfo,
   type StructuredQuery,
 } from "@novi/core";
-import { requiredMetadata } from "@novi/query";
+import { type FunctionRegistry, requiredMetadata } from "@novi/query";
 import { type QueryClient, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { apiQuery, questionQuery } from "../../api/index.ts";
 import {
+  fetchQuestions,
   type QuestionMetadata,
-  questionInfo,
+  questionInfos,
   questionMetadata,
   readQuestionTables,
   useMetadataReadings,
@@ -120,41 +120,40 @@ export function useCardQuestions(
 /**
  * One question with its metadata, through the queries the page caches:
  * for a question about to be placed on the dashboard, which is not among
- * its cards yet. Rejects when the question cannot be had; `failed` says
- * why its metadata could not be (it is then undefined, and nothing can be
- * read from it).
+ * its cards yet; `functions` are the app's (`useFunctions`). Rejects when
+ * the question cannot be had; `failed` says why its metadata could not be
+ * (it is then undefined, and nothing can be read from it).
  */
 export async function fetchCardQuestion(
   queryClient: QueryClient,
   id: string,
+  functions: FunctionRegistry,
 ): Promise<CardQuestion & { failed?: unknown }> {
   const question = await queryClient.fetchQuery(questionQuery(queryClient, id));
-  return withMetadata(queryClient, question);
+  return withMetadata(queryClient, question, functions);
 }
 
 /** A question with the metadata of its data source, read through the page's cache. */
 export async function withMetadata(
   queryClient: QueryClient,
   question: Question,
+  functions: FunctionRegistry,
 ): Promise<CardQuestion & { failed?: unknown }> {
   if (question.query.type !== "structured") return { question, metadata: undefined };
   const query = question.query;
-  const sourceIds = [...new Set(requiredMetadata(query).questions)];
   try {
-    const [datasources, sources] = await Promise.all([
+    const [datasources, inputs] = await Promise.all([
       queryClient.fetchQuery(apiQuery(datasourceRoutes.list)),
-      Promise.all(
-        sourceIds.map((sourceId) => queryClient.fetchQuery(questionQuery(queryClient, sourceId))),
-      ),
+      fetchQuestions(queryClient, requiredMetadata(query).questions),
     ]);
-    const columns: Record<string, QuestionInfo> = {};
-    for (const source of sources) {
-      if (source) columns[source.id] = questionInfo(source);
-    }
-    const plan = await readQuestionTables(queryClient, query, (id) => columns[id]);
+    const sources = questionInfos(inputs);
+    const plan = await readQuestionTables(queryClient, query, (id) => sources[id]);
     const listed = datasources.datasources;
     const datasource = listed.find((entry) => entry.id === question.datasourceId);
-    return { question, metadata: questionMetadata(datasource, plan.held, columns, listed) };
+    return {
+      question,
+      metadata: questionMetadata(datasource, plan.held, sources, listed, functions),
+    };
   } catch (failed) {
     return { question, metadata: undefined, failed };
   }

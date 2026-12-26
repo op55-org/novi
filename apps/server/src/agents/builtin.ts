@@ -15,8 +15,8 @@ import { runQuery } from "./tools/run-query.ts";
 
 /**
  * Novi's own tools, in the order clients list them: finding and reading
- * first, then queries, then drafts and publishing. A build adds its own by
- * passing a registry to `createApp`, or registering on this one.
+ * first, then queries, then drafts and publishing; the same ones each time.
+ * A build adds its own by giving `startNovi` these and more.
  */
 export function builtinTools(): AnyTool[] {
   return [

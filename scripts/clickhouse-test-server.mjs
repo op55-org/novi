@@ -1,11 +1,10 @@
-// A real ClickHouse server for the tests of the packages that run SQL on it
-// (`packages/sql`, `packages/connectors`): their Vitest configurations name
-// this file as a global setup. It starts `clickhouse server` from the binary
-// in NOVI_TEST_CLICKHOUSE (or tmp/engines/clickhouse of this checkout, or of
-// the main checkout when this one is a worktree of it) on ports of its own,
-// with its data and configuration in a temporary directory, hands the tests
-// its address, and stops it by its process id and deletes the directory
-// when they end.
+// A real ClickHouse server for the tests that run SQL on it (`startedFor`),
+// started by engine-test-servers.mjs. It starts `clickhouse server` from the
+// binary in NOVI_TEST_CLICKHOUSE (or tmp/engines/clickhouse of this
+// checkout, or of the main checkout when this one is a worktree of it) on
+// ports of its own, with its data and configuration in a temporary
+// directory, hands the tests its address, and stops it by its process id and
+// deletes the directory when they end.
 //
 // Without the binary, tests are given the reason instead and skip.
 import { execFileSync, spawn } from "node:child_process";
@@ -141,7 +140,10 @@ async function start(binary) {
 
 let running;
 
-/** Vitest's global setup: provides `clickhouse` to the tests. */
+/** The drivers' and the compiler's tests, and the server's that put engines side by side. */
+export const startedFor = ["packages/sql", "packages/connectors", "apps/server:engines"];
+
+/** Starts it, and provides `clickhouse` to the tests. */
 export async function setup(project) {
   const binary = process.env.NOVI_TEST_CLICKHOUSE || defaultBinary();
   if (!existsSync(binary)) {

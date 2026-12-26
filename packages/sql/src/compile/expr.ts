@@ -4,9 +4,11 @@ import {
   type DiagnosticCode,
   expandCall,
   expansionBuilder,
+  type FunctionDef,
   type FunctionRegistry,
   type JoinColumn,
   keyMatch,
+  type NonFiniteRule,
   type ResolvedCall,
   type ResolvedExpr,
   type ScopeColumn,
@@ -180,82 +182,60 @@ export interface ColumnReader {
 export type Use = "value" | "condition";
 
 /**
- * The functions whose double result can leave a double's range from finite
- * arguments: on an engine whose arithmetic gives infinity there
- * (`Dialect.overflow`), their result may be one (`Compiled.nonFinite`).
+ * What a function does with doubles that are not finite, as it declares
+ * (`FunctionDef.nonFinite`). One that does not say is given finite values
+ * alone, and its own result is taken for one that may not be.
  */
-const OVERFLOWS = new Set(["+", "-", "*", "/", "power", "exp", "to-number"]);
-
-/**
- * The aggregates of doubles whose result may be an infinity or not a
- * number: a running total past the range, or a value that is one. Their
- * result is made missing where it is used, once for each group.
- */
-const AGGREGATES_CARRYING = new Set(["sum", "avg", "variance", "stddev", "min", "max"]);
-
-/**
- * Aggregates of finite values whose result may still not be finite: a
- * median's or a percentile's step between two values near the largest
- * double, of opposite signs (`quantileOf`).
- */
-const AGGREGATES_STEPPING = new Set(["median", "percentile"]);
-
-/**
- * Where a function reads a double as it is, an infinity or not a number
- * included: arithmetic, which carries such a value on to its result (or
- * makes one of it), a division, whose writer makes a divisor that is not
- * finite missing (`Dialect.divide`), and the aggregates that carry it on or
- * count it. Every other use (a comparison, a function that would make one
- * finite, a text, a choice between values) reads it through
- * `Dialect.finite` first.
- */
-function readsAsIs(call: ResolvedCall): boolean {
-  switch (call.fn.name) {
-    case "+":
-    case "-":
-    case "*":
-    case "abs":
-    case "floor":
-    case "ceil":
-    case "to-number":
-    case "count":
-    case "count-distinct":
-    case "approx-distinct":
-      return true;
-    case "/":
-      return true;
-    default:
-      return AGGREGATES_CARRYING.has(call.fn.name);
-  }
+export function nonFiniteRule(fn: FunctionDef): NonFiniteRule {
+  return fn.nonFinite ?? { reads: false, makes: true };
 }
 
 /**
- * The functions, beside those that ask only whether a value is there
- * (`FunctionDef.presence`), that are given a value that reads as blank as
- * missing (`readable`): those that tell a missing value from another, and a
- * choice between values. What a choice gives is of no one column, so no
- * test of a column can be made of it later.
+ * Whether a double `fn` gives may be an infinity or not a number by itself
+ * (`NonFiniteRule.makes`), given whether there is a double among its
+ * arguments: the one reading of the rule for every step a query is written in.
  */
-const TAKES_READABLE = new Set(["case", "coalesce", "count-distinct", "approx-distinct"]);
+export function makesNonFinite(fn: FunctionDef, ofDoubles: boolean): boolean {
+  const { makes } = nonFiniteRule(fn);
+  return makes === "of-doubles" ? ofDoubles : makes;
+}
 
-/** Whether a call takes a value that reads as blank as missing. A comparison tests it itself, beside its bounds. */
-const takesReadable = (call: ResolvedCall): boolean =>
-  call.fn.presence === true || TAKES_READABLE.has(call.fn.name);
+/**
+ * Whether the double a call computes may be an infinity or not a number
+ * (`Compiled.nonFinite`): a scalar's that carries on an argument that may
+ * be one, or that can leave a double's range on an engine whose arithmetic
+ * gives infinity there (`Dialect.overflow`); an aggregate's whose total or
+ * step can (`quantileOf`), or that carries a row's on. It is made missing
+ * where it is used, an aggregate's once for each group.
+ */
+function mayNotBeFinite(call: ResolvedCall, args: readonly Compiled[], dialect: Dialect): boolean {
+  const { reads, carries } = nonFiniteRule(call.fn);
+  const makes = makesNonFinite(
+    call.fn,
+    args.some((arg) => arg.type === "float" || arg.nonFinite === true),
+  );
+  if (call.fn.kind === "aggregate") return makes;
+  if (makes && dialect.overflow === "infinity") return true;
+  return (
+    reads && args.some((arg, index) => arg.nonFinite === true && (carries?.includes(index) ?? true))
+  );
+}
 
-/** How a function's arguments are used, by position. */
+/**
+ * Whether a call is given a value that reads as blank as missing
+ * (`readable`): every one that does not say it takes such a time as it is
+ * kept (`FunctionDef.takesBlankTimes`). One that tells a missing value from
+ * another must be, and so must a choice between values: what it gives is of
+ * no one column, so no test of a column can be made of it later.
+ */
+const takesReadable = (call: ResolvedCall): boolean => call.fn.takesBlankTimes !== true;
+
+/** How a function uses an argument, by its position. */
 function argumentUse(call: ResolvedCall, index: number): Use {
-  switch (call.fn.name) {
-    case "and":
-    case "or":
-    case "not":
-      return "condition";
-    case "case": {
-      const otherwise = call.args.length % 2 === 1 && index === call.args.length - 1;
-      return index % 2 === 0 && !otherwise ? "condition" : "value";
-    }
-    default:
-      return "value";
-  }
+  const { conditionArguments } = call.fn;
+  const conditions =
+    typeof conditionArguments === "function" ? conditionArguments(call) : conditionArguments;
+  return conditions === "all" || conditions?.includes(index) ? "condition" : "value";
 }
 
 /**
@@ -427,6 +407,8 @@ export class ExprCompiler {
           : (placeWriter(call.fn) ?? writerFor(call.fn, dialect));
     let compiled: Compiled;
     if (writer) {
+      // Read as they are only by a function that carries a value that is not finite on, or counts it.
+      const { reads } = nonFiniteRule(call.fn);
       const args = call.args.map((arg, index) => {
         // From the column out: that the value is of one kind, that it reads, that it is
         // finite. The first is asked of the value as the SQL question gave it, and refuses
@@ -434,7 +416,7 @@ export class ExprCompiler {
         const kept = this.compile(arg, argumentUse(call, index));
         const value = call.fn.presence ? kept : this.ofOneKind(kept);
         const read = takesReadable(call) ? readable(value) : value;
-        return readsAsIs(call) ? read : bounded(read, dialect);
+        return reads ? read : bounded(read, dialect);
       });
       const context: CallContext = {
         call,
@@ -450,18 +432,12 @@ export class ExprCompiler {
         },
       };
       compiled = writer(context);
-      if (compiled.type === "float" && compiled.nonFinite === undefined) {
-        // A divisor that is not finite makes the quotient missing (`Dialect.divide`).
-        const carriers = call.fn.name === "/" ? args.slice(0, 1) : args;
-        const carried =
-          readsAsIs(call) &&
-          call.fn.kind !== "aggregate" &&
-          carriers.some((arg) => arg.nonFinite === true);
-        const overflows = dialect.overflow === "infinity" && OVERFLOWS.has(call.fn.name);
-        const aggregate =
-          (AGGREGATES_CARRYING.has(call.fn.name) || AGGREGATES_STEPPING.has(call.fn.name)) &&
-          (args[0]?.type === "float" || args[0]?.nonFinite === true);
-        if (carried || overflows || aggregate) compiled = { ...compiled, nonFinite: true };
+      if (
+        compiled.type === "float" &&
+        compiled.nonFinite === undefined &&
+        mayNotBeFinite(call, args, dialect)
+      ) {
+        compiled = { ...compiled, nonFinite: true };
       }
       if (this.observe !== undefined) compiled = this.observe(call, context.args, compiled);
     } else {

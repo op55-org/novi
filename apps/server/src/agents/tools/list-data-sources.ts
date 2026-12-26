@@ -25,6 +25,7 @@ export const listDataSources = defineTool({
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  askForLess: "Ask for fewer with a smaller `limit`.",
   input: listDataSourcesInput,
   output: listDataSourcesOutput,
   async handler(context, input) {

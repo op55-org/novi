@@ -65,8 +65,8 @@ export interface VisualizationRegistry {
 }
 
 /**
- * A registry holding `definitions`, which a page or a test can add to
- * with `register`.
+ * A registry holding `definitions`, each once however often it is given,
+ * which a page or a test can add to with `register`.
  */
 export function createVisualizationRegistry(
   definitions: Iterable<VisualizationDefinition> = [],
@@ -88,10 +88,11 @@ export function createVisualizationRegistry(
           'The id "auto" means "choose for me" and cannot name a visualization.',
         );
       }
-      if (byId.has(definition.id)) {
+      const other = byId.get(definition.id);
+      if (other !== undefined) {
         throw new NoviError(
           "conflict",
-          `A visualization with the id "${definition.id}" is already registered.`,
+          `A visualization with the id "${definition.id}" is already registered: “${other.name}”. Give “${definition.name}” another.`,
         );
       }
       byId.set(definition.id, definition);
@@ -156,6 +157,6 @@ export function createVisualizationRegistry(
       return pending;
     },
   };
-  for (const definition of definitions) registry.register(definition);
+  for (const definition of new Set(definitions)) registry.register(definition);
   return registry;
 }

@@ -324,6 +324,13 @@ export const datasourceSummarySchema = z.strictObject({
    */
   functions: z.array(z.string()).optional(),
   /**
+   * The functions the engine that combines data sources can run, by name:
+   * the builder offers and accepts only these from where a question of
+   * this data source joins another's rows. Absent where `functions` is,
+   * or where this server combines no data sources.
+   */
+  combines: z.array(z.string()).optional(),
+  /**
    * The languages its questions may be written in by hand, the first the
    * one a new question starts in. Absent when its engine is not available
    * on this server.

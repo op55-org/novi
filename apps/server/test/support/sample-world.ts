@@ -29,9 +29,11 @@ import {
   runRoutes,
   type StructuredQuery,
 } from "@novi/core";
+import type { FunctionRegistry } from "@novi/query";
 import { sqlite } from "@novi/sql";
 import { expect } from "vitest";
 import type { ToolRegistry } from "../../src/agents/registry.ts";
+import type { ChannelRegistry } from "../../src/channels/registry.ts";
 import type { EngineDefinition } from "../../src/engines.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
 import {
@@ -129,7 +131,9 @@ export const CLOCK_START = new Date("2026-03-02T09:00:00Z");
 export async function buildSampleWorld(
   options: {
     runLimits?: Partial<RunLimits>;
+    channels?: ChannelRegistry;
     tools?: ToolRegistry;
+    functions?: FunctionRegistry;
     engines?: EngineDefinition[];
     env?: Record<string, string>;
   } = {},
@@ -141,8 +145,10 @@ export async function buildSampleWorld(
   const server = await createTestServer({
     engines: options.engines ?? [{ driver: sqliteDriver(), dialect: sqlite }],
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
+    ...(options.channels ? { channels: options.channels } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
     ...(options.env ? { env: options.env } : {}),
+    ...(options.functions ? { functions: options.functions } : {}),
   });
   const admin = await server.setupAdmin();
 

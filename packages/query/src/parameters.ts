@@ -452,6 +452,8 @@ const KIND_WORDS: Record<Exclude<ParameterType, "date-range">, string> = {
  *   `PARAMETER_COMPARISONS`.
  * - Several values are "is one of" for `equals`, "is none of" for
  *   `not-equals`, and any of them for `contains` and `starts-with`.
+ * - Every operator it uses is Novi's own, which every registry of functions
+ *   holds, so it is not given one.
  */
 export function parameterFilter(
   parameter: ParameterKind,

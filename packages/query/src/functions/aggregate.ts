@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { argAt, define, numericResult, param } from "./define.ts";
+import { argAt, define, NON_FINITE, numericResult, param } from "./define.ts";
 import type { FunctionDef } from "./registry.ts";
 
 /** Aggregates: summaries over the rows of each group (or of the whole stage). */
@@ -17,8 +17,14 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     description: "The number of rows; given a value, the number of rows where it is present.",
     params: [param("value", "any", { optional: true })],
     returns: "integer",
+    neverFails: true,
     missing: "never",
     additive: true,
+    mergedBy: "sum",
+    changedByRepeats: true,
+    ofRows: "Count of rows",
+    nonFinite: NON_FINITE.carrying,
+    timeDetail: "presence",
     format: ([a]) => (a === undefined ? "Count" : `Count of ${a}`),
   }),
   aggregate({
@@ -29,6 +35,9 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     params: [param("value", "any")],
     returns: "integer",
     missing: "never",
+    changedByRepeats: false,
+    listedAt: 5,
+    nonFinite: NON_FINITE.carrying,
     format: ([a]) => `Distinct values of ${a}`,
   }),
   aggregate({
@@ -37,6 +46,11 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     params: [param("value", "number")],
     returns: numericResult,
     additive: true,
+    mergedBy: "sum",
+    changedByRepeats: true,
+    keepsMeaning: true,
+    listedAt: 1,
+    nonFinite: NON_FINITE.totalling,
     format: ([a]) => `Sum of ${a}`,
   }),
   aggregate({
@@ -44,6 +58,10 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     displayName: "Average",
     params: [param("value", "number")],
     returns: "float",
+    changedByRepeats: true,
+    keepsMeaning: true,
+    listedAt: 2,
+    nonFinite: NON_FINITE.totalling,
     format: ([a]) => `Average of ${a}`,
   }),
   aggregate({
@@ -51,6 +69,14 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     displayName: "Minimum",
     params: [param("value", "ordered")],
     returns: "same",
+    takesBlankTimes: true,
+    neverFails: true,
+    mergedBy: "min",
+    changedByRepeats: false,
+    keepsMeaning: true,
+    listedAt: 3,
+    nonFinite: NON_FINITE.totalling,
+    timeDetail: "microsecond",
     format: ([a]) => `Minimum of ${a}`,
   }),
   aggregate({
@@ -58,6 +84,14 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     displayName: "Maximum",
     params: [param("value", "ordered")],
     returns: "same",
+    takesBlankTimes: true,
+    neverFails: true,
+    mergedBy: "max",
+    changedByRepeats: false,
+    keepsMeaning: true,
+    listedAt: 4,
+    nonFinite: NON_FINITE.totalling,
+    timeDetail: "microsecond",
     format: ([a]) => `Maximum of ${a}`,
   }),
   aggregate({
@@ -66,6 +100,9 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     description: "The middle value, interpolated between the two middle ones.",
     params: [param("value", "number")],
     returns: "float",
+    changedByRepeats: true,
+    keepsMeaning: true,
+    nonFinite: NON_FINITE.stepping,
     format: ([a]) => `Median of ${a}`,
   }),
   aggregate({
@@ -75,6 +112,9 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     params: [param("value", "number")],
     options: z.strictObject({ p: z.number().min(0).max(1) }),
     returns: "float",
+    changedByRepeats: true,
+    keepsMeaning: true,
+    nonFinite: NON_FINITE.stepping,
     format: ([a], opts) => `${Math.round(Number(opts.p) * 100)}th percentile of ${a}`,
   }),
   aggregate({
@@ -83,6 +123,8 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     description: "The sample variance; missing with fewer than two values.",
     params: [param("value", "number")],
     returns: "float",
+    changedByRepeats: true,
+    nonFinite: NON_FINITE.totalling,
     missing: "described",
     format: ([a]) => `Variance of ${a}`,
   }),
@@ -92,6 +134,8 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     description: "The sample standard deviation; missing with fewer than two values.",
     params: [param("value", "number")],
     returns: "float",
+    changedByRepeats: true,
+    nonFinite: NON_FINITE.totalling,
     missing: "described",
     format: ([a]) => `Standard deviation of ${a}`,
   }),
@@ -107,6 +151,8 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     expandsTo: ["count", "case"],
     missing: "never",
     additive: true,
+    changedByRepeats: true,
+    rowsWhere: 0,
     format: ([a]) => `Count where ${a}`,
   }),
   aggregate({
@@ -121,6 +167,9 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
       build.call("sum", [build.call("case", [argAt(call, 1), argAt(call, 0)])]),
     expandsTo: ["sum", "case"],
     additive: true,
+    changedByRepeats: true,
+    keepsMeaning: true,
+    rowsWhere: 1,
     format: ([a, condition]) => `Sum of ${a} where ${condition}`,
   }),
   aggregate({
@@ -135,6 +184,8 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     expand: (call, build) =>
       build.call("/", [build.call("count-if", [argAt(call, 0)]), build.call("count", [])]),
     expandsTo: ["/", "count-if", "count"],
+    changedByRepeats: true,
+    rowsWhere: 0,
     format: ([a]) => `Share where ${a}`,
   }),
   aggregate({
@@ -146,6 +197,8 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     params: [param("value", "any")],
     returns: "integer",
     missing: "never",
+    changedByRepeats: false,
+    nonFinite: NON_FINITE.carrying,
     format: ([a]) => `Approximate distinct values of ${a}`,
   }),
 ];

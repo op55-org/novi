@@ -12,6 +12,8 @@ export const readHistory = defineTool({
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  whole: true,
+  askForLess: "Ask for fewer revisions with a smaller `limit`.",
   input: readHistoryInput,
   output: readHistoryOutput,
   async handler(context, input) {

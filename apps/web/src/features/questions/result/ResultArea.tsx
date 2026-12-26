@@ -62,7 +62,8 @@ import type { QuestionMetadata } from "../metadata.ts";
 import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
 
 /** What the library needs of the answer clicked: the zone its times were cut in, and its columns. */
-const drillOptions = (result: ResultSet | null) => ({
+const drillOptions = (result: ResultSet | null, { functions }: QuestionMetadata) => ({
+  functions,
   timeZone: result?.timeZone,
   answer: result?.columns,
 });
@@ -177,7 +178,7 @@ export function ResultArea({
     const { query: asked, result: given } = latestAnswer.current;
     if (!drill || !known || asked?.type !== "structured") return;
     // A bucket is filtered as the zone the answer was cut in reads it, by the unit it was cut in.
-    const found = drills(asked, event.values, known.provider, drillOptions(given));
+    const found = drills(asked, event.values, known.provider, drillOptions(given, known));
     const returnTo = menuReturn(event.cause);
     const opened: MenuState = { drills: found, anchor: event.anchor, returnTo };
     setMenu(opened);
@@ -196,7 +197,7 @@ export function ResultArea({
       canDrill(asked, {
         clicked: values,
         metadata: known.provider,
-        options: drillOptions(given),
+        options: drillOptions(given, known),
       })
     );
   }, []);
@@ -226,7 +227,10 @@ export function ResultArea({
   // SQL says its own order, which the headers cannot change.
   const drawn = current || answered === undefined ? query : answered;
   const sorted = useMemo(
-    () => (drawn.type === "structured" && metadata ? resultSort(drawn, metadata.provider) : []),
+    () =>
+      drawn.type === "structured" && metadata
+        ? resultSort(drawn, metadata.provider, { functions: metadata.functions })
+        : [],
     [drawn, metadata],
   );
   const truncated = result?.truncated === true;
@@ -267,7 +271,10 @@ export function ResultArea({
             const known = latest.current.metadata;
             if (known) {
               latest.current.onEdit?.((edited) =>
-                sortByColumns(edited, next, { metadata: known.provider }),
+                sortByColumns(edited, next, {
+                  metadata: known.provider,
+                  functions: known.functions,
+                }),
               );
             }
           },
@@ -287,7 +294,12 @@ export function ResultArea({
       period && current && onEdit && metadata ? (
         <Button
           onClick={() =>
-            onEdit((edited) => removePart(edited, period.ref, { metadata: metadata.provider }))
+            onEdit((edited) =>
+              removePart(edited, period.ref, {
+                metadata: metadata.provider,
+                functions: metadata.functions,
+              }),
+            )
           }
         >
           {t("Show all dates")}
@@ -301,7 +313,9 @@ export function ResultArea({
       period === undefined &&
       query.type === "structured" &&
       metadata &&
-      sentence(query, metadata.provider).some((part) => part.kind === "filter") ? (
+      sentence(query, metadata.provider, { functions: metadata.functions }).some(
+        (part) => part.kind === "filter",
+      ) ? (
         <EmptyFilters
           query={query}
           metadata={metadata}
@@ -540,7 +554,8 @@ function EmptyFilters({
   /** The zone the answer was given in: the report's, where its days start. */
   timeZone: string | undefined;
 }) {
-  const filters = sentence(query, metadata.provider, { timeZone }).filter(
+  const { provider, functions } = metadata;
+  const filters = sentence(query, provider, { functions, timeZone }).filter(
     (part) => part.kind === "filter",
   );
   return (
@@ -560,7 +575,7 @@ function EmptyFilters({
                   aria-label={t("Remove the filter {filter}", { filter: part.text })}
                   onClick={() =>
                     onEdit((current) =>
-                      removePart(current, ref, { metadata: metadata.provider, timeZone }),
+                      removePart(current, ref, { metadata: provider, functions, timeZone }),
                     )
                   }
                 >

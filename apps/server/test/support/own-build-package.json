@@ -1,0 +1,22 @@
+{
+  "name": "ours",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "start": "node main.ts"
+  },
+  "dependencies": {
+    "@novi/connectors": "link:../Novi/packages/connectors",
+    "@novi/core": "link:../Novi/packages/core",
+    "@novi/query": "link:../Novi/packages/query",
+    "@novi/server": "link:../Novi/apps/server",
+    "@novi/sql": "link:../Novi/packages/sql",
+    "@novi/viz": "link:../Novi/packages/viz",
+    "@novi/web": "link:../Novi/apps/web",
+    "@vitejs/plugin-react": "link:../Novi/apps/web/node_modules/@vitejs/plugin-react",
+    "herceg": "link:../Novi/apps/web/node_modules/herceg",
+    "vite": "link:../Novi/apps/web/node_modules/vite",
+    "zod": "link:../Novi/apps/web/node_modules/zod"
+  }
+}

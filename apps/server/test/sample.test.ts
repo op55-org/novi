@@ -86,6 +86,8 @@ describe("the sample data source", () => {
       expect(sample.functions).toContain("count");
       expect(sample.functions).not.toContain("median");
       expect(sample.functions).not.toContain("approx-distinct");
+      // And what the engine that combines it with other sources can, which has a median.
+      expect(sample.combines).toEqual(expect.arrayContaining(["count", "median"]));
       // Its one language, SQL, with how it writes strings, names, and comments, from its dialect:
       // the editor reads tags with it.
       expect(sample.languages).toEqual([

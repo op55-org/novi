@@ -1,4 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
+import { keepsServiceWords } from "@novi/connectors";
 import {
   canSendPassword,
   isStorable,
@@ -9,6 +10,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { identities } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
+import { withoutItsSecrets } from "../services/parts.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
 import { noteSignInsPaused, type SignedIn } from "./accounts.ts";
 import { GUESSES, takeGuess } from "./guesses.ts";
@@ -107,6 +109,7 @@ async function check(
     );
     throw notSetUp(row.name);
   }
+  const config = configOf(services, row);
   const started = performance.now();
   const name = JSON.stringify([row.id, countedName(typed.name)]);
   const address = addressKey(request.ipAddress);
@@ -145,9 +148,16 @@ async function check(
     },
   };
   try {
-    const said = await kind.authenticate(services, configOf(services, row), typed, guess);
+    const said = await kind.authenticate(services, config, typed, guess);
     return { identity: believable(said), giveBack };
-  } catch (error) {
+  } catch (thrown) {
+    // The password typed is as sealed as the provider's own secrets are. A short one is in
+    // ordinary words by chance: a `SignInError`'s, which the kind wrote, are not lost to it.
+    const byChance = thrown instanceof SignInError && !keepsServiceWords([typed.password]);
+    const error = withoutItsSecrets(thrown, {
+      failed: "Novi could not check the name and password with this provider.",
+      secrets: [...Object.values(config.secrets), ...(byChance ? [] : [typed.password])],
+    });
     if (error instanceof SignInError && error.failure === "refused") {
       const took = performance.now() - started;
       const rounds = Math.max(1, Math.ceil(took / kind.refusalTakesMs));

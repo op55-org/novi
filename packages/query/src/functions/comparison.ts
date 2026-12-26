@@ -1,7 +1,7 @@
 import { typeRefusal } from "../type-words.ts";
 import { familyOf } from "../types.ts";
-import { argAt, define, param } from "./define.ts";
-import type { CallInfo, FunctionDef } from "./registry.ts";
+import { argAt, define, onText, param } from "./define.ts";
+import type { CallInfo, FunctionDef, OperatorInfo } from "./registry.ts";
 
 /** Comparisons and tests for missing values: the filter operators of every column type. */
 
@@ -23,6 +23,7 @@ function comparison(
   symbol: string,
   label: string,
   temporalLabel: string,
+  listedAt?: OperatorInfo["listedAt"],
 ): FunctionDef {
   return define({
     name,
@@ -33,8 +34,13 @@ function comparison(
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
-    operator: { families: ORDERED_FAMILIES, label, temporalLabel, values: "one" },
+    neverFails: true,
+    takesBlankTimes: true,
+    operator: { families: ORDERED_FAMILIES, label, temporalLabel, values: "one", listedAt },
+    textRules: onText("text-order"),
+    timeDetail: "constants",
     format: ([a, b]) => `${a} ${symbol} ${b}`,
+    infix: true,
   });
 }
 
@@ -49,9 +55,20 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
+    takesBlankTimes: true,
     check: comparable("Is"),
-    operator: { families: ALL_FAMILIES, label: "is", temporalLabel: "is on", values: "one" },
+    operator: {
+      families: ALL_FAMILIES,
+      label: "is",
+      temporalLabel: "is on",
+      values: "one",
+      listedAt: { number: 4, boolean: 1 },
+    },
+    textRules: onText("text-equality"),
+    timeDetail: "constants",
     format: ([a, b]) => `${a} = ${b}`,
+    infix: true,
   }),
   define({
     name: "!=",
@@ -63,6 +80,8 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
+    takesBlankTimes: true,
     check: comparable("Is not"),
     operator: {
       families: ALL_FAMILIES,
@@ -70,12 +89,15 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
       temporalLabel: "is not on",
       values: "one",
     },
+    textRules: onText("text-equality"),
+    timeDetail: "constants",
     format: ([a, b]) => `${a} ≠ ${b}`,
+    infix: true,
   }),
   comparison("<", "Less than", "<", "is less than", "is before"),
-  comparison("<=", "At most", "≤", "is at most", "is on or before"),
+  comparison("<=", "At most", "≤", "is at most", "is on or before", { number: 3 }),
   comparison(">", "Greater than", ">", "is more than", "is after"),
-  comparison(">=", "At least", "≥", "is at least", "is on or after"),
+  comparison(">=", "At least", "≥", "is at least", "is on or after", { number: 2 }),
   define({
     name: "between",
     category: "comparison",
@@ -86,12 +108,21 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
-    operator: { families: ORDERED_FAMILIES, label: "is between", values: "two" },
+    neverFails: true,
+    takesBlankTimes: true,
+    operator: {
+      families: ORDERED_FAMILIES,
+      label: "is between",
+      values: "two",
+      listedAt: { number: 1 },
+    },
     expand: (call, build) => {
       const [value, low, high] = [argAt(call, 0), argAt(call, 1), argAt(call, 2)];
       return build.call("and", [build.call(">=", [value, low]), build.call("<=", [value, high])]);
     },
     expandsTo: ["and", ">=", "<="],
+    textRules: onText("text-order"),
+    timeDetail: "constants",
     format: ([a, low, high]) => `${a} between ${low} and ${high}`,
   }),
   define({
@@ -104,8 +135,17 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
+    takesBlankTimes: true,
     check: comparable("Is one of"),
-    operator: { families: ALL_FAMILIES, label: "is one of", values: "list" },
+    operator: {
+      families: ALL_FAMILIES,
+      label: "is one of",
+      values: "list",
+      listedAt: { string: 1 },
+    },
+    textRules: onText("text-equality"),
+    timeDetail: "constants",
     format: ([a, ...values]) => `${a} in (${values.join(", ")})`,
   }),
   define({
@@ -118,10 +158,19 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
+    takesBlankTimes: true,
     check: comparable("Is none of"),
-    operator: { families: ALL_FAMILIES, label: "is none of", values: "list" },
+    operator: {
+      families: ALL_FAMILIES,
+      label: "is none of",
+      values: "list",
+      listedAt: { string: 2 },
+    },
     expand: (call, build) => build.call("not", [build.call("in", call.args)]),
     expandsTo: ["not", "in"],
+    textRules: onText("text-equality"),
+    timeDetail: "constants",
     format: ([a, ...values]) => `${a} not in (${values.join(", ")})`,
   }),
   define({
@@ -134,7 +183,10 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
     operator: { families: ALL_FAMILIES, label: "is missing", values: "none" },
+    textRules: onText(),
+    timeDetail: "presence",
     format: ([a]) => `${a} is missing`,
   }),
   define({
@@ -147,7 +199,10 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
     operator: { families: ALL_FAMILIES, label: "is not missing", values: "none" },
+    textRules: onText(),
+    timeDetail: "presence",
     format: ([a]) => `${a} is not missing`,
   }),
   define({
@@ -159,6 +214,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
     operator: { families: ["string"], label: "is empty", values: "none" },
     expand: (call, build) => {
       const value = argAt(call, 0);
@@ -168,6 +224,8 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
       ]);
     },
     expandsTo: ["or", "is-null", "="],
+    textRules: onText("text-equality"),
+    timeDetail: "presence",
     format: ([a]) => `${a} is empty`,
   }),
   define({
@@ -179,6 +237,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
     operator: { families: ["string"], label: "is not empty", values: "none" },
     expand: (call, build) => {
       const value = argAt(call, 0);
@@ -188,6 +247,8 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
       ]);
     },
     expandsTo: ["and", "not-null", "!="],
+    textRules: onText("text-equality"),
+    timeDetail: "presence",
     format: ([a]) => `${a} is not empty`,
   }),
 ];
@@ -202,7 +263,10 @@ export const LOGIC_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
+    conditionArguments: "all",
     format: (args) => args.join(" and "),
+    infix: true,
   }),
   define({
     name: "or",
@@ -213,7 +277,10 @@ export const LOGIC_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
+    conditionArguments: "all",
     format: (args) => args.join(" or "),
+    infix: true,
   }),
   define({
     name: "not",
@@ -224,6 +291,8 @@ export const LOGIC_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    neverFails: true,
+    conditionArguments: "all",
     format: ([a]) => `not ${a}`,
   }),
 ];

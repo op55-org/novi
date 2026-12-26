@@ -1,6 +1,7 @@
 import type { QueryColumn, ResultSet, ToolColumn } from "@novi/core";
 import { takesBuiltQuestions } from "@novi/query";
 import { type EngineDefinition, engineLanguages } from "../engines.ts";
+import { BODY_LIMIT_BYTES } from "../http/body.ts";
 
 /**
  * Pieces of tools' answers: columns as tools describe them, rows read out
@@ -9,10 +10,26 @@ import { type EngineDefinition, engineLanguages } from "../engines.ts";
 
 /**
  * The most bytes the rows of one answer take, as JSON. A result past it is
- * cut at the row that would pass it, and the answer says so; together
- * with the row limit, no answer is large.
+ * cut at the row that would pass it, and the answer says so.
  */
 export const ROW_BYTES_PER_CALL = 64 * 1024;
+
+/** The most bytes a whole answer takes, as JSON; a larger one is refused. */
+export const ANSWER_BYTES_PER_CALL = 512 * 1024;
+
+/**
+ * The same for a tool that answers with one whole thing (`whole` of its
+ * definition): what one save may send, so what a person can save an agent
+ * can read, with room for what the answer says beside it.
+ */
+export const WHOLE_BYTES_PER_CALL = BODY_LIMIT_BYTES + 1024 * 1024;
+
+/** What a call may still answer with of rows. The call holds one, and each of its reads takes from it. */
+export interface RowAllowance {
+  rows: number;
+  /** Of `ROW_BYTES_PER_CALL`. */
+  bytes: number;
+}
 
 /**
  * What a data source's engine takes, as the tools that describe a data
@@ -56,7 +73,8 @@ export function toolColumn(column: QueryColumn): ToolColumn {
   };
 }
 
-type Cell = string | number | boolean | null;
+/** A value of a tool's rows. */
+export type Cell = string | number | boolean | null;
 
 /** One cell of a result: times as ISO 8601 text, a dictionary's codes as their text. */
 function cell(result: ResultSet, column: number, row: number): Cell {
@@ -82,7 +100,7 @@ function cell(result: ResultSet, column: number, row: number): Cell {
 export function rowsWithin(
   result: ResultSet,
   maxRows: number,
-  maxBytes: number = ROW_BYTES_PER_CALL,
+  maxBytes: number,
 ): { rows: Cell[][]; bytes: number; cut: boolean } {
   const rows: Cell[][] = [];
   let bytes = 2;

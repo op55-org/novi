@@ -12,7 +12,7 @@ const STRING = `"((?:[^"\\\\]|\\\\.)*)"`;
 const SAID = new RegExp(`\\bt\\(\\s*${STRING}`, "g");
 /** `label: "…"` and the other properties that hold words. */
 const LABELLED = new RegExp(
-  `\\b(?:label|title|name|displayName|adjective|singular|plural)\\s*:\\s*${STRING}`,
+  `\\b(?:label|title|name|displayName|ofRows|adjective|singular|plural)\\s*:\\s*${STRING}`,
   "g",
 );
 /** Letters of its own a sentence needs to be told by, whatever is filled in. */

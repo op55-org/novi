@@ -36,6 +36,7 @@ export const readQuestion = defineTool({
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  whole: true,
   input: readQuestionInput,
   output: readQuestionOutput,
   async handler(context, input) {

@@ -414,6 +414,14 @@ UTF-8. A shortened message says it was cut and gives its original size
 in bytes. Only someone allowed to write native queries on a source may
 see the database's own query error.
 
+What a database or its driver says is shown, logged, and kept with the
+source's own password, keys, and tokens taken out: `[hidden]` stands
+wherever one of them was. So where the password is an ordinary word such
+as `postgres`, a refusal reads "could not connect to database
+[hidden]", though it named the database and not the password. A password
+shorter than 8 characters cannot be told from other words, and a message
+that holds one is not shown at all.
+
 ### Temporary storage for downloads
 
 A download ends at its row limit (`NOVI_DOWNLOAD_MAX_ROWS`) or before a

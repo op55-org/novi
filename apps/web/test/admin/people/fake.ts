@@ -18,6 +18,7 @@ import {
   type InstanceSettings,
   isNoviError,
   type Me,
+  NoviError,
   nameSortKey,
   normalizeEmail,
   permissionRoutes,
@@ -30,7 +31,9 @@ import {
   settingsRoutes,
   type TableMetadata,
   tileAddressIssues,
+  toRelationInfo,
 } from "@novi/core";
+import { uncomputable } from "@novi/query";
 import { vi } from "vitest";
 import { LIMITS } from "../../files.ts";
 import { tableFieldsAnswer, tableListAnswer } from "../../tables.ts";
@@ -273,6 +276,27 @@ export class FakePeopleNovi {
       grants: grants.map((grant) => ({ ...grant, datasourceId: id })),
     });
     return source;
+  }
+
+  /** Refuses a policy with a function its source's engine lacks, as the server does. */
+  private checkPolicies(
+    sourceId: string,
+    grants: readonly DataGrant[],
+    tables: ReadonlyMap<string, TableMetadata>,
+  ): void {
+    const has = this.sources.find((source) => source.id === sourceId)?.functions;
+    const supports = has && new Set(has);
+    for (const { groupId, scope, rowPolicy } of grants) {
+      const table = scope.kind === "table" ? tables.get(scope.tableId) : undefined;
+      if (!table || !rowPolicy) continue;
+      const problem = uncomputable(rowPolicy, toRelationInfo(table), { supports });
+      if (problem !== undefined) {
+        throw new NoviError(
+          "invalid-request",
+          `The row policy of ${this.groups.get(groupId)?.name} on ${table.displayName} cannot be saved: ${problem} Change that condition or remove it, then save again.`,
+        );
+      }
+    }
   }
 
   tableId(sourceId: string, name: string): string {
@@ -925,6 +949,7 @@ export class FakePeopleNovi {
                 ?.fields.filter((field) => field.active)
                 .map((field) => field.name) ?? [],
           );
+          this.checkPolicies(data[1], grants, tables);
         } catch (error) {
           if (!isNoviError(error)) throw error;
           return refuse(error.status, error.code, error.message);

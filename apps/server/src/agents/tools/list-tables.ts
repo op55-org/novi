@@ -11,6 +11,7 @@ export const listTables = defineTool({
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  askForLess: "Ask for fewer with a smaller `limit`.",
   input: listTablesInput,
   output: listTablesOutput,
   async handler(context, input) {

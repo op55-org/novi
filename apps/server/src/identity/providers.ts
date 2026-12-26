@@ -409,14 +409,15 @@ export interface SignInRegistry {
   perRequest(type: string): PerRequestProvider | undefined;
 }
 
-export function createSignInRegistry(): SignInRegistry {
+/** A registry of `providers`; `builtinSignInProviders()` holds Novi's. */
+export function createSignInRegistry(providers: readonly SignInProvider[] = []): SignInRegistry {
   let password: PasswordProvider | undefined;
   const kinds = new Map<string, ConfiguredProvider>();
   const shaped = <S extends ConfiguredProvider["shape"]>(type: string, shape: S) => {
     const kind = kinds.get(type);
     return kind?.shape === shape ? (kind as Extract<ConfiguredProvider, { shape: S }>) : undefined;
   };
-  return {
+  const registry: SignInRegistry = {
     register(provider) {
       if (provider.shape === "password") {
         if (password) throw new Error("Passwords are already registered.");
@@ -434,6 +435,8 @@ export function createSignInRegistry(): SignInRegistry {
     credentials: (type) => shaped(type, "credentials"),
     perRequest: (type) => shaped(type, "per-request"),
   };
+  for (const provider of providers) registry.register(provider);
+  return registry;
 }
 
 /** Email and password, checked against the scrypt hash stored with the person. */

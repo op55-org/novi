@@ -43,6 +43,7 @@ function change(condition: Expr, table = orders) {
       <ConditionEditor
         relation={toRelationInfo(table)}
         fields={table.fields}
+        supports={undefined}
         attributes={[]}
         condition={condition}
         applyLabel="Update"

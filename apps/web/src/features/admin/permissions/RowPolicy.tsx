@@ -1,5 +1,12 @@
 import type { Expr, Field, RelationInfo } from "@novi/core";
-import { filterText, resolveTableExpression } from "@novi/query";
+import {
+  type FunctionRegistry,
+  filterText,
+  resolveTableExpression,
+  uncomputable,
+} from "@novi/query";
+import { useId } from "react";
+import { useFunctions } from "../../../functions.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Phrase, PhraseAdd } from "../../../ui/index.ts";
 import { useReportZone } from "../../filters/index.ts";
@@ -29,7 +36,11 @@ function policyOf(conditions: readonly Expr[]): Expr | undefined {
  * A condition in words: "Region is the person's region", "Status is Paid",
  * its times said on `timeZone`'s clock, the one they are edited on.
  */
-function conditionText(condition: Expr, relation: RelationInfo, timeZone: string): string {
+function conditionText(
+  condition: Expr,
+  relation: RelationInfo,
+  { functions, timeZone }: { functions: FunctionRegistry; timeZone: string },
+): string {
   const attribute = readAttributeCondition(condition);
   if (attribute) {
     const name = attribute.column;
@@ -41,7 +52,7 @@ function conditionText(condition: Expr, relation: RelationInfo, timeZone: string
           attribute: attribute.name,
         });
   }
-  return filterText(resolveTableExpression(condition, relation).expr, timeZone);
+  return filterText(resolveTableExpression(condition, relation, { functions }).expr, timeZone);
 }
 
 export interface RowPolicyProps {
@@ -51,22 +62,34 @@ export interface RowPolicyProps {
   relation: RelationInfo;
   /** The table's fields, for their values. */
   fields: readonly Field[];
+  /** The functions the table's data source can compute; undefined when not known. */
+  supports: ReadonlySet<string> | undefined;
   /** Attribute names people have, offered when comparing with one. */
   attributes: readonly string[];
   onChange: (policy: Expr | undefined) => void;
 }
 
-/** The rows a grant shows: all of them until limited, then the conditions they must meet. */
+/**
+ * The rows a grant shows: all of them until limited, then the conditions
+ * they must meet. A condition the data source cannot compute, which the
+ * server refuses to save, is marked and says why until it is changed or
+ * removed.
+ */
 export function RowPolicy({
   label,
   policy,
   relation,
   fields,
+  supports,
   attributes,
   onChange,
 }: RowPolicyProps) {
+  const functions = useFunctions();
+  const problemId = useId();
   const conditions = conditionsOf(policy);
   const timeZone = useReportZone(undefined);
+  const problems = conditions.map((each) => uncomputable(each, relation, { functions, supports }));
+  const wrong = [...new Set(problems.filter((each) => each !== undefined))].join(" ");
   const replace = (index: number, next: Expr | null) => {
     const list = [...conditions];
     if (next === null) list.splice(index, 1);
@@ -81,6 +104,7 @@ export function RowPolicy({
         <ConditionEditor
           relation={relation}
           fields={fields}
+          supports={supports}
           attributes={attributes}
           applyLabel={t("Limit rows")}
           onApply={(condition) => {
@@ -95,39 +119,56 @@ export function RowPolicy({
   );
   if (conditions.length === 0) return <p className="perm-policy">{add}</p>;
   return (
-    <p className="perm-policy">
-      <span>{t("only rows where")}</span>{" "}
-      {conditions.map((condition, index) => {
-        const text = conditionText(condition, relation, timeZone);
-        return (
-          // By what it holds, not its words, which the report's zone, once known, may change.
-          <span key={`${index}:${JSON.stringify(condition)}`}>
-            {index > 0 ? <span> {t("and")} </span> : null}
-            <Phrase
-              kind={t("Row condition")}
-              label={t("Rows of {what}: {condition}", { what: label, condition: text })}
-              done={false}
-              onRemove={() => replace(index, null)}
-              editor={({ close }) => (
-                <ConditionEditor
-                  relation={relation}
-                  fields={fields}
-                  attributes={attributes}
-                  condition={condition}
-                  applyLabel={t("Update")}
-                  onApply={(next) => {
-                    replace(index, next);
-                    close();
-                  }}
-                />
-              )}
-            >
-              {text}
-            </Phrase>
-          </span>
-        );
-      })}{" "}
-      {add}
-    </p>
+    <>
+      <p className="perm-policy">
+        <span>{t("only rows where")}</span>{" "}
+        {conditions.map((condition, index) => {
+          const text = conditionText(condition, relation, { functions, timeZone });
+          return (
+            // By what it holds, not its words, which the report's zone, once known, may change.
+            <span key={`${index}:${JSON.stringify(condition)}`}>
+              {index > 0 ? <span> {t("and")} </span> : null}
+              <Phrase
+                kind={t("Row condition")}
+                label={
+                  problems[index] === undefined
+                    ? t("Rows of {what}: {condition}", { what: label, condition: text })
+                    : t("Rows of {what}: {condition}, has a problem", {
+                        what: label,
+                        condition: text,
+                      })
+                }
+                className={problems[index] === undefined ? undefined : "perm-policy__wrong"}
+                describedBy={problems[index] === undefined ? undefined : problemId}
+                done={false}
+                onRemove={() => replace(index, null)}
+                editor={({ close }) => (
+                  <ConditionEditor
+                    relation={relation}
+                    fields={fields}
+                    supports={supports}
+                    attributes={attributes}
+                    condition={condition}
+                    applyLabel={t("Update")}
+                    onApply={(next) => {
+                      replace(index, next);
+                      close();
+                    }}
+                  />
+                )}
+              >
+                {text}
+              </Phrase>
+            </span>
+          );
+        })}{" "}
+        {add}
+      </p>
+      {wrong === "" ? null : (
+        <p className="perm-policy__problem" id={problemId}>
+          {wrong}
+        </p>
+      )}
+    </>
   );
 }

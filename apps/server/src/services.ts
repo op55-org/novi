@@ -45,6 +45,8 @@ export interface Services {
   tools: ToolRegistry;
   /** The documents apps that connect by signing in are identified by, read and kept a while. */
   appDocuments: AppDocuments;
+  /** The module that lists the visualizations reports are drawn with (`subscriptions/visualizations.ts`). */
+  visualizations: URL;
   /** Whether the database answers and has this release's schema. */
   ready: () => Promise<Readiness>;
   /** Whether a newer release has upgraded the database, as last looked; requests are refused while so. */

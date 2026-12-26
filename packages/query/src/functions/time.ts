@@ -1,7 +1,7 @@
 import type { Json, TimePart, TimeUnit } from "@novi/core";
 import { AUTOMATIC_UNIT, timeUnitSchema } from "@novi/core";
 import { z } from "zod";
-import { define, firstType, options, param, temporalResult } from "./define.ts";
+import { define, firstType, NON_FINITE, options, param, temporalResult } from "./define.ts";
 import type { CallInfo, FunctionDef } from "./registry.ts";
 
 /**
@@ -98,6 +98,8 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     params: [param("time", "temporal")],
     options: options.unit,
     returns: temporalResult,
+    takesBlankTimes: true,
+    timeDetail: "microsecond",
     format: ([a], opts) => `${a}: ${unitWord(opts.unit)}`,
   }),
   define({
@@ -109,6 +111,9 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     params: [param("time", "temporal")],
     options: options.part,
     returns: "integer",
+    takesBlankTimes: true,
+    timeDetail: "microsecond",
+    readsInstants: true,
     format: ([a], opts) => `${a}: ${PART_WORDS[opts.part as TimePart] ?? "Part"}`,
   }),
   define({
@@ -135,6 +140,8 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
+    takesBlankTimes: true,
+    neverFails: true,
     check: temporalRange,
     operator: { families: ["temporal"], label: "is within", values: "two" },
     format: ([a, from, to]) => `${a} from ${from} up to ${to}`,
@@ -148,6 +155,8 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     params: [param("from", "temporal"), param("to", "temporal")],
     options: options.unit,
     returns: "integer",
+    takesBlankTimes: true,
+    readsInstants: true,
     format: ([a, b], opts) =>
       `${UNIT_WORDS[opts.unit as TimeUnit]?.many ?? "units"} from ${a} to ${b}`,
   }),
@@ -160,7 +169,9 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     params: [param("time", "temporal"), param("amount", "number")],
     options: options.unit,
     returns: temporalResult,
+    takesBlankTimes: true,
     check: wholeAmount,
+    readsInstants: true,
     format: ([a, amount], opts) =>
       `${a} + ${amount} ${UNIT_WORDS[opts.unit as TimeUnit]?.many ?? "units"}`,
   }),
@@ -204,6 +215,7 @@ export const BINNING_FUNCTIONS: FunctionDef[] = [
       if (type === "integer" && whole) return "integer";
       return type === "decimal" ? "decimal" : "float";
     },
+    nonFinite: NON_FINITE.finite,
     // The width is a round number, and the largest value may start a bin of its own.
     format: ([a], opts) =>
       typeof opts.width === "number"

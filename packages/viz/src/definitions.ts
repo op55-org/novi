@@ -80,16 +80,16 @@ export const BUILTIN_IDS: readonly string[] = BUILTIN.map((definition) => defini
 /** The visualization a result's table view draws: the result as its rows. */
 export const TABLE_VISUALIZATION = "table";
 
-/** Fresh definitions of every built-in visualization, for a registry to hold. */
-export function builtinVisualizations(): VisualizationDefinition[] {
-  return BUILTIN.map((definition) => ({
-    ...definition,
-    async load() {
-      const [implementation, { withValueSeries }] = await Promise.all([
-        definition.load(),
-        import("./series.ts"),
-      ]);
-      return withValueSeries(implementation);
-    },
-  }));
-}
+const OFFERED: readonly VisualizationDefinition[] = BUILTIN.map((definition) => ({
+  ...definition,
+  async load() {
+    const [implementation, { withValueSeries }] = await Promise.all([
+      definition.load(),
+      import("./series.ts"),
+    ]);
+    return withValueSeries(implementation);
+  },
+}));
+
+/** Every built-in visualization, for a registry to hold: the same definitions each time. */
+export const builtinVisualizations = (): VisualizationDefinition[] => [...OFFERED];

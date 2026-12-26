@@ -21,6 +21,16 @@ import {
   openFamily,
 } from "./mysql-family.ts";
 
+declare module "vitest" {
+  export interface ProvidedContext {
+    /** The MariaDB server of the run (`scripts/mariadb-test-server.mjs`), or why there is none. */
+    mariadb: {
+      server: { host: string; port: number; user: string; password: string } | null;
+      reason: string | null;
+    };
+  }
+}
+
 /** MariaDB, on the server started for the run (`scripts/mariadb-test-server.mjs`). */
 async function open(): Promise<Engine | Lacking> {
   const started = inject("mariadb");
