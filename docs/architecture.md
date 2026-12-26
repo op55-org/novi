@@ -1824,7 +1824,7 @@ and the blank is in one group with the rows that hold nothing.
 | `is-null`, `not-null`, `coalesce`, a missing value in a list, `count`, `count-distinct`, `approx-distinct` | The value is read as missing where the test fails |
 | A choice between values (`case`) | Each result is read as missing where its own test fails, so what is chosen needs none |
 | A group by the column | Grouped as stored, which an index or a sort key serves, then each group tested once and the blank ones merged; for each row where an aggregate beside it does not merge (an average, a distinct count) |
-| The first groups by the column, alone or beside others, sorted by the groupings in any order, with a limit | Grouped as stored, sorted and limited to one group more, which an index serves without reading on, then each group tested once. The rows are read again only where a blank time was reached too soon |
+| The first groups by the column, alone or beside others, sorted by the groupings in any order, with a limit | Grouped as stored, sorted and limited, which an index serves without reading on, then each group tested once. The rows are read again only where a blank time is among the groups asked for |
 | A group by a bucket of it | For each row |
 | The same column in a step a filter on it already narrows | Not again |
 
@@ -1834,7 +1834,8 @@ values sort last, so a blank time only ever moves a group later: groups
 reached with no blank time among them are the first ones, each whole. So
 are all of them where the limit is not reached, those that are one once
 read merged, and as many as asked for that read in the one time that
-sorts first, where `-infinity` comes before them.
+sorts first, where `-infinity` comes before them: one group more is
+taken there.
 
 Elsewhere what was reached is left and the rows are read again, in two
 parts: the first groups of those whose every such time reads, which an

@@ -352,7 +352,7 @@ export interface CompiledSelect {
         by: OrderKey[];
         /** Whether no two rows tie, its groupings being among what it is sorted by. */
         total: boolean;
-        /** Whether the first of them is a time as it is kept (`AsKept`). */
+        /** Whether the first of them is the only time as it is kept (`AsKept`). */
         timeFirst: boolean;
       }
     | undefined;
@@ -582,6 +582,8 @@ export class QueryCompiler {
    * after that. Where no marked row was reached, what was reached is right.
    * This needs an order by groupings alone, and each later grouping to be
    * of earlier ones: what an aggregate comes to can move a row either way.
+   * Where no rows tie, only as many are reached as are asked for, so a time
+   * that reads as blank just after them changes nothing.
    *
    * The second is the question as it is compiled elsewhere, which may read
    * every row. An answer is of one of the two, so of one reading of a
@@ -629,7 +631,7 @@ export class QueryCompiler {
       ? [unblemished]
       : [sql`COUNT(${mark}) = 0`, sql`${unblemished} AND COUNT(*) <= ${count}`];
     // Missing in the one time that sorts first, a row is after every one that is not marked.
-    if (timeFirst && kept.times === 1) ways.push(sql`COUNT(*) - COUNT(${mark}) >= ${count}`);
+    if (timeFirst) ways.push(sql`COUNT(*) - COUNT(${mark}) >= ${count}`);
     const names = [...new Set([...early.columns, ...by].map((column) => column.alias))].map(raw);
     const columns = join(names, ", ");
     const answered = sql`(SELECT whole FROM ${enough})`;
@@ -1785,12 +1787,16 @@ export class QueryCompiler {
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) {
       throw new Error(`A row limit must be a whole number, not ${limit}.`);
     }
+    const total = stage.grouped || how.groupKeys !== undefined || (alone && inputKey !== undefined);
+    const timeFirst = complete[0]?.time === true && kept?.times === 1;
+    // One more than asked for, where one blank time before the rest leaves enough, or where
+    // rows tie and only the last of them says that all are reached.
+    const spare = kept !== undefined && (timeFirst || !total) ? 1 : 0;
     const limitClause =
       limit === undefined
         ? empty
         : how.sorted
-          ? // One more than asked for, so one blank time before the rest leaves enough.
-            dialect.limit(limit + offset + (kept === undefined ? 0 : 1))
+          ? dialect.limit(limit + offset + spare)
           : offset > 0
             ? sql`${dialect.limit(limit)} ${offsetOf(dialect, offset)}`
             : dialect.limit(limit);
@@ -1841,8 +1847,8 @@ export class QueryCompiler {
       mark: mark === undefined ? undefined : markAlias,
       sorted: sortedBy && {
         by: sortedBy,
-        total: stage.grouped || how.groupKeys !== undefined || (alone && inputKey !== undefined),
-        timeFirst: complete[0]?.time === true,
+        total,
+        timeFirst,
       },
     };
   }
@@ -1853,15 +1859,16 @@ export class QueryCompiler {
    * around them only sorts and limits.
    *
    * The step is grouped by those columns as stored, in its own order, and
-   * limited to one group more than asked for, so an index lets it stop
-   * there. A time that is there and reads as blank (`-infinity`) comes
-   * after where it was once it is read as missing, since missing values
-   * sort last. So those groups are the step's own first ones, each whole,
-   * where
+   * limited to the groups asked for, so an index lets it stop there. A
+   * time that is there and reads as blank (`-infinity`) comes after where
+   * it was once it is read as missing, since missing values sort last. So
+   * those groups are the step's own first ones, each whole, where
    * - none of them holds such a time, or
-   * - every group is among them, those that are one once read merged where
-   *   the aggregates merge, and none being so where one does not, or
-   * - the one such column sorts first and enough of them read in it.
+   * - they are fewer than asked for, so every group is among them, those
+   *   that are one once read merged where the aggregates merge, and none
+   *   being so where one does not, or
+   * - the one such column sorts first and enough of them read in it: one
+   *   more is taken there, for the one that may come before the rest.
    *
    * Elsewhere they are left and the rows are read again, in two parts: the
    * first groups of the rows whose every such time reads, which an index
@@ -1951,7 +1958,10 @@ export class QueryCompiler {
     const most = raw(String(count));
     const merges = mergesOf(stage);
     const by = join([...outputs.slice(0, groupings), ...passed.slice(outputs.length)], ", ");
-    const every = sql`COUNT(*) <= ${most}`;
+    // Missing in the one time that sorts first, a group is after every one that reads.
+    const last = times.length === 1 && times[0] === order[0]?.index;
+    const taken = last ? count + 1 : count;
+    const every = sql`COUNT(*) < ${raw(String(taken))}`;
     const ways = [
       join(
         times.map((index) => sql`COUNT(${name("s", index)}) = COUNT(${outputs[index] as Sql})`),
@@ -1961,8 +1971,6 @@ export class QueryCompiler {
         ? sql`${every} AND NOT EXISTS (SELECT 1 FROM ${reached} GROUP BY ${by} HAVING COUNT(*) > 1)`
         : every,
     ];
-    // Missing in the one time that sorts first, a group is after every one that reads.
-    const last = times.length === 1 && times[0] === order[0]?.index;
     if (last) ways.push(sql`COUNT(${outputs[times[0] as number] as Sql}) >= ${most}`);
     const whole = sql`(SELECT whole FROM ${enough})`;
     const columns = join(passed, ", ");
@@ -1977,7 +1985,7 @@ export class QueryCompiler {
       parts[0] = sql`SELECT ${join(merged, ", ")} FROM ${reached} WHERE ${whole} GROUP BY ${by}`;
     }
     const common = [
-      sql`${reached} AS (SELECT ${join(read, ", ")}\nFROM (${firstOfThem(groups("stored", []), count + 1)}) AS ${stored})`,
+      sql`${reached} AS (SELECT ${join(read, ", ")}\nFROM (${firstOfThem(groups("stored", []), taken)}) AS ${stored})`,
       sql`${enough} AS (SELECT ${join(ways, " OR ")} AS whole FROM ${reached})`,
     ];
     if (natives.length > 0) parts.push(sql`(${groups("read", [sql`NOT ${whole}`])})`);

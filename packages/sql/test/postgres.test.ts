@@ -215,7 +215,9 @@ forEachEngine(
         displayName: name,
         columns: [info("id", "integer", "integer"), info("k", "integer", "integer"), ...columns],
       });
-      const metadata = metadataFrom([...Object.keys(tables), "beside", "tied", "many"].map(table));
+      const metadata = metadataFrom(
+        [...Object.keys(tables), "beside", "tied", "many", "edge"].map(table),
+      );
       const kept = [
         ["id", "integer"],
         ["k", "integer"],
@@ -552,9 +554,9 @@ forEachEngine(
             ["those missing", [counted(["k", AT]), { filters: [call("is-null", [col(AT)])] }]],
             ["the time left out", [counted(["k", AT]), { fields: [col("k"), col("n")] }]],
             ["by the time again", [counted([AT, "k"]), again(AT)]],
+            ["by its month", [counted([AT, "k"]), again("month", month)]],
             ["by the time again, some", [counted([AT, "k"]), { ...again(AT), filters: [more(1)] }]],
             ["by the other key", [counted(["k", AT]), again("k")]],
-            ["by its month", [counted([AT, "k"]), again("month", month)]],
             ["by one of two", [counted([AT, UNTIL]), again(AT)]],
             // The first is blank in its second time alone, so it stays before the other.
             [
@@ -638,6 +640,25 @@ forEachEngine(
       });
 
       it("stops reading at its limit, by an index of its keys", async () => {
+        for (const engine of engines) {
+          // Two rows of each time, and one that shows blank just after the first two groups.
+          const edge = nativeTable(engine, "edge");
+          await engine.raw(
+            `CREATE TABLE ${edge} AS SELECT n AS id, n AS k, ${types
+              .map(
+                ([type]) =>
+                  `CAST(TIMESTAMP '2024-01-01' + n * INTERVAL '1 day' AS ${type}) AS a_${type}`,
+              )
+              .join(", ")} FROM generate_series(1, 2048) AS n, generate_series(1, 2)`,
+            [],
+          );
+          await engine.raw(
+            `INSERT INTO ${edge} VALUES (0, 3, '-infinity', '-infinity', '-infinity')`,
+            [],
+          );
+          await engine.raw(`CREATE INDEX ON ${edge} (k, a_timestamptz)`, []);
+          await engine.raw(`ANALYZE ${edge}`, []);
+        }
         interface Node {
           "Node Type": string;
           "Relation Name"?: string;
@@ -646,10 +667,10 @@ forEachEngine(
           Plans?: Node[];
         }
         const scans = (node: Node): Node[] => [
-          ...(node["Relation Name"] === "many" && node["Actual Loops"] > 0 ? [node] : []),
+          ...(node["Relation Name"] !== undefined && node["Actual Loops"] > 0 ? [node] : []),
           ...(node.Plans ?? []).flatMap(scans),
         ];
-        const forms: [string, Stage | Stage[], (typeof sources)[number][]][] = [
+        const forms: [string, Stage | Stage[], (typeof sources)[number][], string?][] = [
           ...types.map(([type]): (typeof forms)[number] => [type, by(`a_${type}`), ["a table"]]),
           ["one key", by(AT), ["a saved question", "a question in SQL"]],
           ["a second key", keyed([AT, "k"], undefined), [...sources]],
@@ -671,12 +692,19 @@ forEachEngine(
             [keyed([AT, "k"], undefined, "ratio"), { filters: [call(">", [col("r"), lit(0)])] }],
             [...sources],
           ],
+          ["a blank one past the limit", counted(["k", AT]), [...sources], "edge"],
+          [
+            "a blank one past the limit, then filtered",
+            [counted(["k", AT]), { filters: [more(1)] }],
+            [...sources],
+            "edge",
+          ],
         ];
         for (const engine of engines) {
-          for (const [form, stage, over] of forms) {
+          for (const [form, stage, over, name = "many"] of forms) {
             for (const source of over) {
               const label = `${engine.name}, ${form}, over ${source}`;
-              const { text, params } = askOver(source, "many", stage, { maxRows: 2 }).request;
+              const { text, params } = askOver(source, name, stage, { maxRows: 2 }).request;
               const [answer] = await engine.raw(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, params);
               const plan = answer?.[0];
               const [explained] = (typeof plan === "string" ? JSON.parse(plan) : plan) as [
@@ -810,7 +838,7 @@ forEachDialect(
           "GROUP BY 1",
           "ORDER BY k0 ASC NULLS LAST",
           "LIMIT 6) AS g1),",
-          "g3 AS (SELECT COUNT(s0) = COUNT(k0) OR COUNT(*) <= 5 OR COUNT(k0) >= 5 AS whole FROM g2),",
+          "g3 AS (SELECT COUNT(s0) = COUNT(k0) OR COUNT(*) < 6 OR COUNT(k0) >= 5 AS whole FROM g2),",
           'g4 AS (SELECT t0."created_at" AS k0, COUNT(*) AS k1',
           from,
           `WHERE NOT ${blank} AND NOT (SELECT whole FROM g3)`,
