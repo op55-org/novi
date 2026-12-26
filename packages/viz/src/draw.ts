@@ -76,20 +76,27 @@ export interface Drawn {
   readingDrawing?: Drawing;
 }
 
+/** What a choice comes to for a result, loaded: what `drawWith` draws. */
+export interface ChosenVisualization {
+  /** The visualization's id: the one chosen, or the automatic one. */
+  type: string;
+  implementation: VisualizationImplementation;
+  /** The stored settings, brought up to the implementation's version. */
+  settings: StoredSettings;
+  stats: ResultStats;
+}
+
 /**
- * A result drawn as a question's visualization: the one-call path for the
- * web app and exports. Chooses a visualization for "auto" (the registry's
- * `automatic`), brings the stored settings up from the version they were
- * stored at (refusing a newer one: `upgradeSettings`), resolves them
- * against the result, makes the field rules and the Herceg table, and
- * builds.
+ * The first half of `drawVisualization`, for a caller that tells loading
+ * from drawing: chooses a visualization for "auto" (the registry's
+ * `automatic`), loads it, and brings the stored settings up from the
+ * version they were stored at (refusing a newer one: `upgradeSettings`).
  */
-export async function drawVisualization(
+export async function loadChosen(
   registry: VisualizationRegistry,
   result: ResultSet,
   choice: VisualizationChoice,
-  context: VizContext,
-): Promise<Drawn> {
+): Promise<ChosenVisualization> {
   const stats = resultStats(result);
   const type = choice.type === "auto" ? registry.automatic(result.columns, stats) : choice.type;
   if (type === undefined) {
@@ -97,6 +104,22 @@ export async function drawVisualization(
   }
   const implementation = await registry.load(type);
   const settings = upgradeSettings(implementation, choice.settings, choice.version);
+  return { type, implementation, settings, stats };
+}
+
+/**
+ * A result drawn as a question's visualization: the one-call path for the
+ * web app and exports. Chooses and loads the visualization
+ * (`loadChosen`), resolves its settings against the result, makes the
+ * field rules and the Herceg table, and builds.
+ */
+export async function drawVisualization(
+  registry: VisualizationRegistry,
+  result: ResultSet,
+  choice: VisualizationChoice,
+  context: VizContext,
+): Promise<Drawn> {
+  const { type, implementation, settings, stats } = await loadChosen(registry, result, choice);
   return drawWith(implementation, type, result, settings, context, stats);
 }
 

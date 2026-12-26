@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { ResultSet, Visualization } from "@novi/core";
 import {
@@ -22,7 +24,7 @@ import {
   Pictures,
 } from "../src/subscriptions/pictures.ts";
 import { PATIENT_DRAWING } from "./support/server.ts";
-import { waitFor } from "./support/waiting.ts";
+import { opening, waitFor } from "./support/waiting.ts";
 
 const pictures = new Pictures(new AbortController().signal, { limits: PATIENT_DRAWING });
 afterAll(() => pictures.close());
@@ -318,31 +320,51 @@ it.each([
   expect(message.text).not.toContain(url);
 });
 
-/** A bar chart to draw, on a thread whose charts are those of a module beside the tests. */
-async function threadOf(module: string, limits: DrawingLimits) {
+/**
+ * A thread whose charts are those of a module beside the tests, and what it may be asked to draw.
+ * `counts` settles once a limit is being counted: `startMs` as a part is asked for, `drawingMs` as
+ * the thread begins it.
+ */
+async function threadOf(module: string, { startMs, drawingMs }: DrawingLimits = DRAWING_LIMITS) {
   const visualizations = new URL(module, new URL("./support/", import.meta.url));
   const signal = new AbortController().signal;
   const input = { title: "Sales", locale: "en", result: await exampleOf("bar") };
+  const counts = { startMs: opening(), drawingMs: opening() };
+  const limits: DrawingLimits = {
+    get startMs() {
+      counts.startMs.open();
+      return startMs;
+    },
+    get drawingMs() {
+      counts.drawingMs.open();
+      return drawingMs;
+    },
+  };
   return {
     pictures: new Pictures(signal, { visualizations, limits }),
-    bar: { ...input, choice: { type: "bar", settings: {} } },
-    endless: { ...input, choice: { type: "endless", settings: {} } },
+    counts: { startMs: counts.startMs.promise, drawingMs: counts.drawingMs.promise },
+    part: (type: string) => ({ ...input, choice: { type, settings: {} } }),
   };
 }
 
-it("draws the first chart however long the thread takes to load the charts", async () => {
+it.each([
+  { what: "the charts", each: "", type: "bar" },
+  { what: "the chart asked for", each: "&each", type: "bar" },
+  { what: "the chart chosen for the result", each: "&each", type: "auto" },
+])("draws the first chart however long the thread takes to load $what", async ({ each, type }) => {
   const folder = await mkdtemp(join(tmpdir(), "novi-charts-"));
-  const loads = join(folder, "loads");
-  const { pictures, bar } = await threadOf(
-    `./held-visualizations.ts?until=${encodeURIComponent(loads)}`,
-    DRAWING_LIMITS,
-  );
+  const [held, until] = [join(folder, "held"), join(folder, "until")];
+  const asked = new URLSearchParams({ held, until });
+  const { pictures, part } = await threadOf(`./held-visualizations.ts?${asked}${each}`);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    const drawn = pictures.answer(bar);
+    const drawn = pictures.answer(part(type));
+    await waitFor(() => existsSync(held), "the load");
+    // What the thread said before it loads is read by now.
+    await pause(20);
     // Longer than a drawing may take, and within what a start may.
     vi.advanceTimersByTime(DRAWING_LIMITS.startMs - 1);
-    await writeFile(loads, "");
+    await writeFile(until, "");
     expect((await drawn).kind).toBe("picture");
   } finally {
     vi.useRealTimers();
@@ -351,30 +373,27 @@ it("draws the first chart however long the thread takes to load the charts", asy
   }
 });
 
-/** Lets `ms` pass at a time until `drawing` is given up. */
-async function givenUp(drawing: Promise<Answer>, ms: number) {
-  let said: string | undefined;
-  drawing.catch((error: Error) => {
-    said = error.message;
-  });
-  await waitFor(() => {
-    vi.advanceTimersByTime(ms);
-    return said !== undefined;
-  }, "the thread's end");
-  return said;
+/** Sees `drawing` given up once `ms` are over from when its limit began to count, and not before. */
+async function givenUp(drawing: Promise<Answer>, counts: Promise<void>, ms: number) {
+  const ended = expect(drawing).rejects.toThrow(/drawing/i);
+  await counts;
+  vi.advanceTimersByTime(ms - 1);
+  expect(vi.getTimerCount()).toBe(1);
+  vi.advanceTimersByTime(1);
+  expect(vi.getTimerCount()).toBe(0);
+  await ended;
 }
 /** Longer than a test lasts, as a timer counts. */
 const NEVER = 2 ** 31 - 1;
 
 it("ends a drawing that never ends, and starts another thread for the next part", async () => {
-  const { pictures, bar, endless } = await threadOf("./endless-visualizations.ts", {
-    startMs: NEVER,
-    drawingMs: DRAWING_LIMITS.drawingMs,
-  });
+  const { drawingMs } = DRAWING_LIMITS;
+  const limits = { startMs: NEVER, drawingMs };
+  const { pictures, counts, part } = await threadOf("./endless-visualizations.ts", limits);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    expect(await givenUp(pictures.answer(endless), DRAWING_LIMITS.drawingMs)).toMatch(/drawing/i);
-    expect((await pictures.answer(bar)).kind).toBe("picture");
+    await givenUp(pictures.answer(part("endless")), counts.drawingMs, drawingMs);
+    expect((await pictures.answer(part("bar"))).kind).toBe("picture");
   } finally {
     vi.useRealTimers();
     await pictures.close();
@@ -382,13 +401,12 @@ it("ends a drawing that never ends, and starts another thread for the next part"
 });
 
 it("ends a thread that never comes to draw", async () => {
-  const { pictures, bar } = await threadOf("./held-visualizations.ts?until=never", {
-    startMs: DRAWING_LIMITS.startMs,
-    drawingMs: NEVER,
-  });
+  const { startMs } = DRAWING_LIMITS;
+  const limits = { startMs, drawingMs: NEVER };
+  const { pictures, counts, part } = await threadOf("./held-visualizations.ts?until=never", limits);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    expect(await givenUp(pictures.answer(bar), DRAWING_LIMITS.startMs)).toMatch(/drawing/i);
+    await givenUp(pictures.answer(part("bar")), counts.startMs, startMs);
   } finally {
     vi.useRealTimers();
     await pictures.close();

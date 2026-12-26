@@ -101,12 +101,14 @@ export type {
 export { GROUPS, VISUALIZATION_GROUPS } from "./contracts.ts";
 export { BUILTIN_IDS, builtinVisualizations, TABLE_VISUALIZATION } from "./definitions.ts";
 export {
+  type ChosenVisualization,
   chartToSVG,
   type Drawn,
   drawingToSVG,
   drawsAsImage,
   drawVisualization,
   drawWith,
+  loadChosen,
   resolveSettings,
   type StaleSetting,
   staleSettings,
