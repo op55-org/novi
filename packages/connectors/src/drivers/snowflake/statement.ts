@@ -148,8 +148,7 @@ export class Statement {
       });
     } catch (error) {
       // Refused by Snowflake, and never taken before: nothing runs. Else it may.
-      this.#ended =
-        error instanceof ServerError && !error.sentBefore && saysUnrun(error.answer);
+      this.#ended = error instanceof ServerError && !error.sentBefore && saysUnrun(error.answer);
       throw error;
     } finally {
       this.#deadline = Date.now() + this.#seconds * 1000;

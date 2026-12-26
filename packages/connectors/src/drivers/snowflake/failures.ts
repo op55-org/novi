@@ -263,7 +263,8 @@ export const saysUnrun = (answer: Status): boolean =>
   (answer.whole &&
     answer.code !== null &&
     API_CODE.test(answer.code) &&
-    (answer.status === 503 || (answer.status >= 400 && answer.status < 500 && answer.status !== 408)));
+    (answer.status === 503 ||
+      (answer.status >= 400 && answer.status < 500 && answer.status !== 408)));
 
 /**
  * Whether an answer is Snowflake's word that the statement `handle` is

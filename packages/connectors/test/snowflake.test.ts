@@ -2559,7 +2559,10 @@ describe("listing Snowflake's tables", () => {
         ["a schema", { ...SALES, schemas: [within], tables: [] }],
         ["a table", { ...SALES, tables: [table("SALES", within)] }],
         // Which a sync that goes on later would go on from.
-        ["a table that cannot be read", { ...SALES, tables: [table("SALES", within, { columns: [] })] }],
+        [
+          "a table that cannot be read",
+          { ...SALES, tables: [table("SALES", within, { columns: [] })] },
+        ],
         ["a table's comment", odd({ comment: within })],
         ["a table's clustering", odd({ clustering: `LINEAR("${within}")` })],
         ["a column", odd({ columns: [{ ...column, name: within }] })],
@@ -2570,17 +2573,23 @@ describe("listing Snowflake's tables", () => {
           odd({ foreignKeys: [{ columns: ["ID"], schema: "SALES", table: within, to: ["ID"] }] }),
         ],
       ];
-      for (const [what, catalog] of cases) {
-        const connection = await connect(await service({}, catalog), settings);
-        const given: IntrospectedTable[] = [];
-        const error = await failure(
-          (async () => {
-            for await (const page of connection.introspect()) given.push(...page);
-          })(),
-        );
-        expect({ what, given, message: error.message }).toEqual({ what, given: [], message: REPEATS });
-        expect(holding(said(error), secrets), what).toEqual([]);
-      }
+      await Promise.all(
+        cases.map(async ([what, catalog]) => {
+          const connection = await connect(await service({}, catalog), settings);
+          const given: IntrospectedTable[] = [];
+          const error = await failure(
+            (async () => {
+              for await (const page of connection.introspect()) given.push(...page);
+            })(),
+          );
+          expect({ what, given, message: error.message }).toEqual({
+            what,
+            given: [],
+            message: REPEATS,
+          });
+          expect(holding(said(error), secrets), what).toEqual([]);
+        }),
+      );
     }
     // Digits a count is written with are no secret, though the passphrase's are the same.
     const counted = lockedWith("2345");
@@ -2635,7 +2644,10 @@ describe("listing Snowflake's tables", () => {
             heldSecret: () => undefined,
           },
         );
-      const versioned = await standIn({ ...SEEN, rewrite: (text) => text.replace("9.40.1", JSON.stringify(secret).slice(1, -1)) });
+      const versioned = await standIn({
+        ...SEEN,
+        rewrite: (text) => text.replace("9.40.1", JSON.stringify(secret).slice(1, -1)),
+      });
       for (const work of [
         () => run(connection, "SELECT 1"),
         choices,

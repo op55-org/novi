@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import type { FormValue, ParamKind } from "@novi/core";
 import { Api, hostOf } from "../../src/drivers/snowflake/api.ts";
+import { Secrets } from "../../src/drivers/snowflake/secrets.ts";
 import { readPrivateKey, Tokens } from "../../src/drivers/snowflake/sign-in.ts";
 import { Statement } from "../../src/drivers/snowflake/statement.ts";
 import { type Connection, collect, snowflakeDriver } from "../../src/index.ts";
@@ -275,6 +276,7 @@ function administrator(address: string): (text: string) => Promise<void> {
   const settings = accountSettings(address) as Record<string, string>;
   const { account = "", user = "", privateKey = "", warehouse, database = "", role } = settings;
   const host = hostOf(account);
+  const tokens = new Tokens({ account, user, key: readPrivateKey(privateKey, undefined) });
   const api = new Api(
     {
       host,
@@ -282,9 +284,9 @@ function administrator(address: string): (text: string) => Promise<void> {
       plain: false,
       ca: undefined,
       size: 1,
-      tokens: new Tokens({ account, user, key: readPrivateKey(privateKey, undefined) }),
+      tokens,
       named: { host, where: host, user, role, warehouse },
-      secrets: [],
+      secrets: new Secrets(tokens.mark, privateKey, undefined),
     },
     context(),
   );
