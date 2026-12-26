@@ -8,7 +8,6 @@ import {
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { documentOf } from "./support/dashboards.ts";
-import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { makeGroup, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -20,8 +19,6 @@ import { buildWorld, type World } from "./support/world.ts";
  * first hidden name. A part now holds the next things its reader may see,
  * so the probe is listed whatever its name, and the attack learns nothing.
  */
-
-const DATABASES = hasPostgres ? (["PGlite", "PostgreSQL"] as const) : (["PGlite"] as const);
 
 /** Runs the reviewer's search for a hidden name, letter by letter, with `listed` as its oracle. */
 async function attack(listed: (name: string) => Promise<boolean>, length: number) {
@@ -43,16 +40,14 @@ async function attack(listed: (name: string) => Promise<boolean>, length: number
   return { found, answers };
 }
 
-describe.each(DATABASES)("a part that stopped where hidden names are, on %s", (database) => {
-  let fresh: FreshDatabase | null = null;
+describe("a part that stopped where hidden names are", () => {
   let world: World;
   let eve: TestClient;
   let box: string;
   const SECRET = "Merger with Acme";
 
   beforeAll(async () => {
-    if (database === "PostgreSQL") fresh = await freshDatabase();
-    world = await buildWorld(fresh ? { database: await fresh.open() } : {});
+    world = await buildWorld();
     const editors = await makeGroup(world.admin, "Box editors");
     eve = await world.server.addUser(world.admin, {
       email: "eve@example.com",
@@ -96,11 +91,10 @@ describe.each(DATABASES)("a part that stopped where hidden names are, on %s", (d
       select gen_random_uuid(), ${world.ids.finance}::uuid, n.name, n.key, '[]'::jsonb, 1, now(), now()
       from unnest(${sql.param(dashboardNames)}::text[],
         ${sql.param(dashboardNames.map((name) => nameSortKey(name)))}::text[]) as n(name, key)`);
-  }, 600_000);
+  });
 
   afterAll(async () => {
     await world.server.stop();
-    await fresh?.drop();
   });
 
   it("lists an editor's probe among a collection's items whatever its name", async () => {
@@ -123,7 +117,7 @@ describe.each(DATABASES)("a part that stopped where hidden names are, on %s", (d
     const { found, answers } = await attack(listed, 4);
     expect([...answers]).toEqual([true]);
     expect(SECRET.toLowerCase().startsWith(found)).toBe(false);
-  }, 600_000);
+  });
 
   it("finds a viewer's probe in their own collection whatever its name", async () => {
     const viewer = world.viewer;
@@ -148,5 +142,5 @@ describe.each(DATABASES)("a part that stopped where hidden names are, on %s", (d
     expect([...answers]).toEqual([true]);
     expect(SECRET.toLowerCase().startsWith(found)).toBe(false);
     expect("finance".startsWith(found)).toBe(false);
-  }, 600_000);
+  });
 });

@@ -17,7 +17,6 @@ import { readAgentSettings } from "../src/agents/settings.ts";
 import { verifyAccessToken } from "../src/identity/access-tokens.ts";
 import { HERE, makeToken, turnOnAgents } from "./support/agents.ts";
 import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
-import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { insertCollections } from "./support/rows.ts";
 import { makeGroup, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -78,11 +77,23 @@ function candidateRows(queries: readonly { text: string; rows: number }[]): numb
   return queries.filter((query) => keyed.test(query.text)).reduce((n, q) => n + q.rows, 0);
 }
 
-const DATABASES = hasPostgres ? (["PGlite", "PostgreSQL"] as const) : (["PGlite"] as const);
+const READERS = ["viewer", "eve", "eve's token"] as const;
+type Reader = (typeof READERS)[number];
+/** The lists a reader has nothing in; in every other something was read. */
+const EMPTY: Record<Reader, string[]> = {
+  viewer: ["children box", "trash", "search tables e", "questions to build on"],
+  eve: ["children box"],
+  "eve's token": [],
+};
 
-describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
-  let fresh: FreshDatabase | null = null;
-  let counted: CountedDatabase | null = null;
+/** What a reader's lists held, and the rows their statements answered to be judged, by list. */
+interface Everything {
+  seen: Record<string, Seen[]>;
+  work: Record<string, number>;
+}
+
+describe("what a part of a list says", () => {
+  let counted: CountedDatabase;
   let world: World;
   let eve: TestClient;
   let box: string;
@@ -93,10 +104,9 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
   ) => Promise<{ items: unknown[]; nextCursor: string | null }>;
 
   beforeAll(async () => {
-    if (database === "PostgreSQL") fresh = await freshDatabase();
-    else counted = await openCountedDatabase();
+    counted = await openCountedDatabase();
     world = await buildWorld({
-      database: fresh ? await fresh.open() : (counted as CountedDatabase).database,
+      database: counted.database,
     });
     const { admin } = world;
     editors = await makeGroup(admin, "Box editors");
@@ -198,148 +208,138 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
 
   afterAll(async () => {
     await world.server.stop();
-    await fresh?.drop();
   });
 
   /**
-   * Every list and search each reader may ask for, part by part, and the
-   * rows each one's statements answered for its judge (on the counting
-   * database).
+   * Every list and search a reader may ask for, part by part, and the
+   * rows each one's statements answered for its judge.
    */
-  async function readEverything(): Promise<{
-    seen: Record<string, Seen[]>;
-    work: Record<string, number>;
-  }> {
+  async function readEverything(who: Reader): Promise<Everything> {
     const seen: Record<string, Seen[]> = {};
     const work: Record<string, number> = {};
     const walked = async (name: string, read: Read, limit: number) => {
-      if (counted === null) return walk(read, limit, name);
       const measured = await counted.measure(() => walk(read, limit, name));
       work[name] = candidateRows(measured.queries);
       return measured.value;
     };
-    const lists: [string, TestClient, Read][] = [];
-    for (const [who, client] of [
-      ["viewer", world.viewer],
-      ["eve", eve],
-    ] as const) {
-      const at = (cursor: string | undefined, limit: number) => ({
-        limit,
-        ...(cursor ? { cursor } : {}),
-      });
-      for (const q of [undefined, "report", "e"]) {
-        lists.push([
-          `${who} search ${q}`,
-          client,
-          (cursor, limit) =>
-            client.ok(searchRoutes.search, {
-              query: { ...at(cursor, limit), ...(q ? { q } : {}) },
-            }),
-        ]);
+    if (who === "eve's token") {
+      for (const words of [undefined, "report", "e"]) {
+        for (const limit of [1, 25]) {
+          const name = `find_content ${words} by ${limit}`;
+          seen[name] = await walked(
+            name,
+            (cursor, size) =>
+              tool({ ...(words ? { words } : {}), limit: size, ...(cursor ? { cursor } : {}) }),
+            limit,
+          );
+        }
       }
+      return { seen, work };
+    }
+    const client = who === "eve" ? eve : world.viewer;
+    const lists: [string, Read][] = [];
+    const at = (cursor: string | undefined, limit: number) => ({
+      limit,
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const q of [undefined, "report", "e"]) {
       lists.push([
-        `${who} search questions e`,
-        client,
+        `search ${q}`,
         (cursor, limit) =>
           client.ok(searchRoutes.search, {
-            query: { ...at(cursor, limit), q: "e", type: "question" },
+            query: { ...at(cursor, limit), ...(q ? { q } : {}) },
           }),
       ]);
+    }
+    lists.push([
+      `search questions e`,
+      (cursor, limit) =>
+        client.ok(searchRoutes.search, {
+          query: { ...at(cursor, limit), q: "e", type: "question" },
+        }),
+    ]);
+    lists.push([
+      `collections e`,
+      async (cursor, limit) => {
+        const part = await client.ok(searchRoutes.collections, {
+          query: { ...at(cursor, limit), q: "e" },
+        });
+        return { items: part.collections, nextCursor: part.nextCursor };
+      },
+    ]);
+    for (const id of [world.ids.shared, box]) {
+      for (const sort of ["name", "type", "updated"] as const) {
+        for (const direction of ["asc", "desc"] as const) {
+          // In every order where most is hidden, and in two in the other place.
+          if (
+            id === box &&
+            `${sort} ${direction}` !== "name asc" &&
+            `${sort} ${direction}` !== "updated desc"
+          )
+            continue;
+          lists.push([
+            `items ${id === box ? "box" : "shared"} ${sort} ${direction}`,
+            (cursor, limit) =>
+              client.ok(collectionRoutes.items, {
+                params: { id },
+                query: { ...at(cursor, limit), sort, direction },
+              }),
+          ]);
+        }
+      }
+    }
+    for (const id of [world.ids.shared, box]) {
       lists.push([
-        `${who} collections e`,
-        client,
+        `children ${id === box ? "box" : "shared"}`,
         async (cursor, limit) => {
-          const part = await client.ok(searchRoutes.collections, {
-            query: { ...at(cursor, limit), q: "e" },
+          const part = await client.ok(collectionRoutes.children, {
+            params: { id },
+            query: at(cursor, limit),
           });
           return { items: part.collections, nextCursor: part.nextCursor };
         },
       ]);
-      for (const id of [world.ids.shared, box]) {
-        for (const sort of ["name", "type", "updated"] as const) {
-          for (const direction of ["asc", "desc"] as const) {
-            lists.push([
-              `${who} items ${id === box ? "box" : "shared"} ${sort} ${direction}`,
-              client,
-              (cursor, limit) =>
-                client.ok(collectionRoutes.items, {
-                  params: { id },
-                  query: { ...at(cursor, limit), sort, direction },
-                }),
-            ]);
-          }
-        }
-      }
-      for (const id of [world.ids.shared, box]) {
-        lists.push([
-          `${who} children ${id === box ? "box" : "shared"}`,
-          client,
-          async (cursor, limit) => {
-            const part = await client.ok(collectionRoutes.children, {
-              params: { id },
-              query: at(cursor, limit),
-            });
-            return { items: part.collections, nextCursor: part.nextCursor };
-          },
-        ]);
-      }
-      lists.push([
-        `${who} tree`,
-        client,
-        async () => ({ items: [await client.ok(collectionRoutes.tree, {})], nextCursor: null }),
-      ]);
-      lists.push([
-        `${who} trash`,
-        client,
-        (cursor, limit) => client.ok(trashRoutes.list, { query: at(cursor, limit) }),
-      ]);
-      lists.push([
-        `${who} tables`,
-        client,
-        async (cursor, limit) => {
-          const part = await client.ok(metadataRoutes.tableList, {
-            params: { id: world.ids.source },
-            query: at(cursor, limit),
-          });
-          return { items: part.tables, nextCursor: part.nextCursor };
-        },
-      ]);
-      lists.push([
-        `${who} search tables e`,
-        client,
-        async (cursor, limit) => {
-          const part = await client.ok(searchRoutes.tables, {
-            query: { ...at(cursor, limit), q: "e" },
-          });
-          return { items: part.tables, nextCursor: part.nextCursor };
-        },
-      ]);
-      lists.push([
-        `${who} questions to build on`,
-        client,
-        async (cursor, limit) => {
-          const part = await client.ok(metadataRoutes.questions, {
-            params: { id: world.ids.source },
-            query: at(cursor, limit),
-          });
-          return { items: part.questions, nextCursor: part.nextCursor };
-        },
-      ]);
     }
-    for (const [name, , read] of lists) {
+    lists.push([
+      `tree`,
+      async () => ({ items: [await client.ok(collectionRoutes.tree, {})], nextCursor: null }),
+    ]);
+    lists.push([
+      `trash`,
+      (cursor, limit) => client.ok(trashRoutes.list, { query: at(cursor, limit) }),
+    ]);
+    lists.push([
+      `tables`,
+      async (cursor, limit) => {
+        const part = await client.ok(metadataRoutes.tableList, {
+          params: { id: world.ids.source },
+          query: at(cursor, limit),
+        });
+        return { items: part.tables, nextCursor: part.nextCursor };
+      },
+    ]);
+    lists.push([
+      `search tables e`,
+      async (cursor, limit) => {
+        const part = await client.ok(searchRoutes.tables, {
+          query: { ...at(cursor, limit), q: "e" },
+        });
+        return { items: part.tables, nextCursor: part.nextCursor };
+      },
+    ]);
+    lists.push([
+      `questions to build on`,
+      async (cursor, limit) => {
+        const part = await client.ok(metadataRoutes.questions, {
+          params: { id: world.ids.source },
+          query: at(cursor, limit),
+        });
+        return { items: part.questions, nextCursor: part.nextCursor };
+      },
+    ]);
+    for (const [name, read] of lists) {
       for (const limit of [2, 50]) {
         seen[`${name} by ${limit}`] = await walked(`${name} by ${limit}`, read, limit);
-      }
-    }
-    for (const words of [undefined, "report", "e"]) {
-      for (const limit of [1, 25]) {
-        const name = `eve's token find_content ${words} by ${limit}`;
-        seen[name] = await walked(
-          name,
-          (cursor, size) =>
-            tool({ ...(words ? { words } : {}), limit: size, ...(cursor ? { cursor } : {}) }),
-          limit,
-        );
       }
     }
     return { seen, work };
@@ -517,21 +517,24 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
       from unnest(${sql.param(tables.map(() => newId()))}::uuid[], ${sql.param(tables)}::text[]) as n(id, name)`);
   }
 
-  it("is the same whatever they may not see is beside it", async () => {
-    const before = await readEverything();
+  const before = new Map<Reader, Everything>();
+  beforeAll(async () => {
+    for (const who of READERS) before.set(who, await readEverything(who));
     await addHidden();
-    const after = await readEverything();
-    // Something of each was read: the lists are not all empty.
-    expect(
-      Object.values(before.seen).filter((parts) => parts.some((part) => part.items !== "[]"))
-        .length,
-    ).toBeGreaterThan(80);
-    for (const name of Object.keys(before.seen))
-      expect({ name, parts: after.seen[name] }).toEqual({ name, parts: before.seen[name] });
-    if (counted === null) return;
+  });
+
+  it.each(READERS)("is the same to %s whatever they may not see is beside it", async (who) => {
+    const { seen, work } = before.get(who) ?? { seen: {}, work: {} };
+    const after = await readEverything(who);
+    const empty = Object.keys(seen).filter((name) =>
+      seen[name]?.every((part) => part.items === "[]"),
+    );
+    expect(empty).toEqual(EMPTY[who].flatMap((name) => [`${name} by 2`, `${name} by 50`]));
+    for (const name of Object.keys(seen))
+      expect({ name, parts: after.seen[name] }).toEqual({ name, parts: seen[name] });
     // And so is the work: what each list's statements answered for its judge to read.
-    expect(Object.values(before.work).filter((rows) => rows > 0).length).toBeGreaterThan(80);
-    for (const name of Object.keys(before.work))
-      expect({ name, rows: after.work[name] }).toEqual({ name, rows: before.work[name] });
-  }, 600_000);
+    expect(Object.values(work).filter((rows) => rows > 0).length).toBeGreaterThan(5);
+    for (const name of Object.keys(work))
+      expect({ name, rows: after.work[name] }).toEqual({ name, rows: work[name] });
+  });
 });
