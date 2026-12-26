@@ -128,6 +128,12 @@ function offsetOf(dialect: Dialect, rows: number): Sql {
   return dialect.offset(rows);
 }
 
+/** A limit past the first `offset` rows, in the order the dialect writes the two. */
+function limitAndOffset(dialect: Dialect, limit: number, offset: number): Sql {
+  const [first, second] = [offsetOf(dialect, offset), dialect.limit(limit)];
+  return dialect.offsetFirst === true ? sql`${first} ${second}` : sql`${second} ${first}`;
+}
+
 /** How many saved question bodies one statement may hold, repeats counted. */
 export const MAX_QUESTION_READS = 64;
 /** How many times one statement may read a table, repeats counted. */
@@ -652,9 +658,7 @@ export class QueryCompiler {
           sql`SELECT ${join(outputs, ", ")}`,
           sql`FROM (${body}) AS ${all}`,
           ...(sorted.length === 0 ? [] : [sql`ORDER BY ${join(sorted, ", ")}`]),
-          offset === 0
-            ? dialect.limit(limit)
-            : sql`${dialect.limit(limit)} ${offsetOf(dialect, offset)}`,
+          offset === 0 ? dialect.limit(limit) : limitAndOffset(dialect, limit, offset),
         ],
         "\n",
       ),
@@ -1792,7 +1796,7 @@ export class QueryCompiler {
           ? // One more than asked for, so one blank time before the rest leaves enough.
             dialect.limit(limit + offset + (kept === undefined ? 0 : 1))
           : offset > 0
-            ? sql`${dialect.limit(limit)} ${offsetOf(dialect, offset)}`
+            ? limitAndOffset(dialect, limit, offset)
             : dialect.limit(limit);
     if (limit !== undefined) this.limited += 1;
     writeSelect();

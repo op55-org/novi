@@ -124,6 +124,11 @@ export function DatasourcePage() {
             {t("Check the settings below and test the connection, then sync again.")}
           </Notice>
         ) : null}
+        {detail.sync.status === "ok" && detail.sync.lastError !== null ? (
+          <Notice role="status" title={t("Some tables could not be read")}>
+            {detail.sync.lastError}
+          </Notice>
+        ) : null}
         {engine ? (
           <DatasourceForm
             key={detail.id}

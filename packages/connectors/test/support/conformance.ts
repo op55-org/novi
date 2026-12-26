@@ -191,6 +191,12 @@ export interface Engine {
    */
   failsAfterReading: string | Lacking;
   /**
+   * What the engine counts a statement's read in, where it says it: `rows`
+   * and bytes, or `bytes` alone, as an engine that keeps columns apart and
+   * bills by them does (`RunRead.rows` is then null). `rows` when absent.
+   */
+  readIn?: "rows" | "bytes";
+  /**
    * How far a statement of the run `runId` has got while it runs in the
    * engine, as the engine says apart from the driver (its process list):
    * the rows it has read, or 1 where the engine says only that it runs;
@@ -1524,9 +1530,13 @@ export function describeConformance(
         await notObserved(context, "what a statement read, however it ends", failing);
         return;
       }
+      const inBytes = engine.readIn === "bytes";
+      /** What a statement read, in what its engine counts. */
+      const counted = (read: RunRead | undefined) => (inBytes ? read?.bytes : read?.rows);
       const read = await totals(whole);
-      expect(read?.rows).toBeGreaterThan(0);
+      expect(counted(read)).toBeGreaterThan(0);
       expect(read?.bytes).toBeGreaterThan(0);
+      if (inBytes) expect(read?.rows).toBeNull();
       if (!engine.driver.capabilities.billsByRead) expect(read?.billedBytes).toBeNull();
       // A statement that fails after reading.
       const failed = reads();
@@ -1542,7 +1552,7 @@ export function describeConformance(
         })(),
       );
       expect(error.code).toBe("query-failed");
-      expect((await totals(failed))?.rows).toBeGreaterThan(0);
+      expect(counted(await totals(failed))).toBeGreaterThan(0);
       // A statement cancelled while its rows arrive.
       const controller = new AbortController();
       const cancelled = reads();
@@ -1555,7 +1565,7 @@ export function describeConformance(
           for await (const _ of endlessHandle.batches) controller.abort();
         })(),
       ).rejects.toMatchObject({ code: "query-cancelled" });
-      expect((await totals(cancelled))?.rows).toBeGreaterThan(0);
+      expect(counted(await totals(cancelled))).toBeGreaterThan(0);
     });
 
     it("ends runs in flight when it is closed", async () => {

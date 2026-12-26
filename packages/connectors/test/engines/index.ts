@@ -1,4 +1,5 @@
 import type { ConformanceDescriptor } from "../support/conformance.ts";
+import { ATHENA } from "./athena.ts";
 import { CLICKHOUSE } from "./clickhouse.ts";
 import { DUCKDB } from "./duckdb.ts";
 import { EXAMPLE } from "./example.ts";
@@ -8,6 +9,7 @@ import { MYSQL } from "./mysql.ts";
 import { POSTGRES } from "./postgres.ts";
 import { REDSHIFT } from "./redshift.ts";
 import { SQLITE } from "./sqlite.ts";
+import { TRINO } from "./trino.ts";
 
 /**
  * The live engines the server registers, as the conformance suite runs on
@@ -22,6 +24,8 @@ export const REGISTERED: readonly ConformanceDescriptor[] = [
   MYSQL,
   REDSHIFT,
   INFLUXDB,
+  TRINO,
+  ATHENA,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */

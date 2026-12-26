@@ -1550,7 +1550,9 @@ forEachDialect(({ dialect }) => {
       questions: { [VIEW_SOURCE]: { type: "structured", resolved: question } },
     });
     const text = compiled.request.text;
-    expect(text).toMatch(/LIMIT 51 OFFSET 4\s*$/);
+    expect(text).toMatch(
+      dialect.offsetFirst === true ? /OFFSET 4 LIMIT 51\s*$/ : /LIMIT 51 OFFSET 4\s*$/,
+    );
     // The place's values are bound, never written.
     expect(text).not.toMatch(/1\.5/);
     // Some drivers are given a double as its text.

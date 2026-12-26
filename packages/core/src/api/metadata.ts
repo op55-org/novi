@@ -39,6 +39,13 @@ export const tableMetadataSchema = tableWithFieldsSchema.extend({
   keyIssues: z
     .strictObject({ fields: z.array(idSchema), hidden: z.number().int().nonnegative() })
     .optional(),
+  /**
+   * For administrators: the last sync found the table and could not read it,
+   * so the rest is as it was before.
+   */
+  unread: z.boolean().optional(),
+  /** Why it could not be, in the engine's words, where `unread` is. */
+  unreadReason: z.string().optional(),
   access: z.strictObject({
     level: dataLevelSchema,
     /** Whether row policies limit the rows they see. */
@@ -48,7 +55,11 @@ export const tableMetadataSchema = tableWithFieldsSchema.extend({
 export type TableMetadata = z.infer<typeof tableMetadataSchema>;
 
 /** A table as a list of tables shows it: without its fields. */
-export const tableSummarySchema = tableMetadataSchema.omit({ fields: true, accessKey: true });
+export const tableSummarySchema = tableMetadataSchema.omit({
+  fields: true,
+  accessKey: true,
+  unreadReason: true,
+});
 export type TableSummary = z.infer<typeof tableSummarySchema>;
 
 /**

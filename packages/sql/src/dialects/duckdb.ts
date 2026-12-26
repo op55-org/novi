@@ -4,7 +4,7 @@ import {
   binWriter,
   quantileOf,
   roundDigits,
-  roundLarge,
+  roundShown,
   STANDARD_FUNCTIONS,
   widenedArithmetic,
 } from "../compile/functions.ts";
@@ -266,11 +266,10 @@ const functions: Record<string, FunctionWriter> = {
     };
   },
   round: (context) => {
-    // Exact numbers round halves away from zero. A double is first written
-    // as the shortest decimal that reads back as it, which is how it shows,
-    // and rounded as that decimal (as long as it fits DECIMAL(38, 18)).
+    // Exact numbers round halves away from zero, and a double as the decimal it shows.
     const [value] = context.args as [Compiled];
-    const digits = raw(String(roundDigits(context)));
+    const places = roundDigits(context);
+    const digits = raw(String(places));
     if (value.type === "integer") {
       // In the wider type: a narrow column rounded up past its largest value.
       return wideTagged(() => ({
@@ -281,25 +280,7 @@ const functions: Record<string, FunctionWriter> = {
     if (value.type !== "float") {
       return { sql: sql`ROUND(${value.sql}, ${digits})`, type: context.call.type };
     }
-    // The decimal must hold every digit of the text, or the cast rounds it
-    // first and can carry it across the half (0.000000000049999999999 to
-    // 18 places is 0.000000000050000000). A double's text has at most 17
-    // significant digits: from 0.1 they end within 18 places; below, a
-    // number that rounds to more than zero starts within `places + 1`
-    // places and ends within 28, which 37 places hold.
-    const places = roundDigits(context);
-    const text = sql`CAST(${value.sql} AS VARCHAR)`;
-    const half = raw(`5e${-places - 1}`);
-    // From 1e19 a double is a whole number (`roundLarge`).
-    const large = roundLarge(
-      value.sql,
-      places,
-      sql`CAST(ROUND(CAST(${text} AS DECIMAL(38, 0)), ${digits}) AS DOUBLE)`,
-    );
-    return {
-      sql: sql`(CASE WHEN ABS(${value.sql}) < ${half} THEN CAST(0 AS DOUBLE) WHEN ABS(${value.sql}) < 0.1 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 37)), ${digits}) AS DOUBLE) WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 18)), ${digits}) AS DOUBLE) ELSE ${large} END)`,
-      type: context.call.type,
-    };
+    return { sql: roundShown(value.sql, places), type: context.call.type };
   },
   "approx-distinct": (context) => ({
     sql: sql`APPROX_COUNT_DISTINCT(${(context.args[0] as Compiled).sql})`,

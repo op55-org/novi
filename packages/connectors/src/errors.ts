@@ -63,7 +63,10 @@ export function databaseDetails(
   const details: Record<string, Json> = {
     databaseMessage: engineText(message, options.secrets, options.bytes),
   };
-  if (options.code !== undefined) details.databaseCode = String(options.code);
+  // The engine's own text too, whatever it calls a code.
+  if (options.code !== undefined) {
+    details.databaseCode = engineText(String(options.code), options.secrets);
+  }
   return details;
 }
 

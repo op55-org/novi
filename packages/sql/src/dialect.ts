@@ -798,11 +798,16 @@ export interface Dialect extends RenderTarget {
   /** The row limit clause. `rows` is a checked whole number. */
   limit(rows: number): Sql;
   /**
-   * The clause that skips `rows` rows, written after the limit clause: how
-   * a table is read a window at a time. Null where the engine has none; its
-   * tables then show their first rows only.
+   * The clause that skips `rows` rows, written after the limit clause
+   * unless `offsetFirst`: how a table is read a window at a time. Null
+   * where the engine has none; its tables then show their first rows only.
    */
   offset: ((rows: number) => Sql) | null;
+  /**
+   * Set where the engine's grammar takes the offset clause before the limit
+   * clause and nowhere else (Trino's `OFFSET 20 LIMIT 10`).
+   */
+  offsetFirst?: true | undefined;
   /**
    * Whether the engine's text, as its columns hold it unless they say
    * otherwise, compares equal only when it is the same text (its order is
@@ -908,6 +913,12 @@ export interface NativeColumns {
   again?: string;
   /** An engine may qualify the later of two equally named outputs on its own. */
   unqualifiedName?: (name: string) => string | undefined;
+  /**
+   * Whether a name the driver reports is one the engine shows for an output
+   * that has none, which nothing around the statement can say (Trino's
+   * `_col0`): such an output is read by its place.
+   */
+  unnamed?: (name: string) => boolean;
   /** A subquery with any repeated names needs a column list, even if they are unused. */
   uniqueRequired?: boolean;
   /** Whether a column list can safely rename these outputs by position. */

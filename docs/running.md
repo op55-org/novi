@@ -318,7 +318,7 @@ What each engine's driver holds uncounted, for each statement running:
 | PostgreSQL, Redshift | Waits at the server: the driver reads a row's header and stops reading until it has room | A socket's read, 64 kB |
 | MySQL, MariaDB | Waits at the server, the same way, by its packet's header | A socket's read, 64 kB; a row whose size once parsed passes its packet's (text with many characters to escape) is given room at once or dropped |
 | SQLite, DuckDB, synced sources, the combining step | Stays in the engine's own process while its room is asked for | The message a batch arrives in, while it is read: a batch (4 MB), or one row larger than that, held about twice more beside its rows for that moment (a row of 32 MB took 100 MB of the server's resident memory as it arrived, measured on macOS). What the engine itself holds is in [its own process](#engine-hosts) |
-| ClickHouse, InfluxDB 3 | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
+| ClickHouse, InfluxDB 3, Trino, Amazon Athena | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
 
 Of a message that is not a row (an error, a notice), every engine's
 driver keeps the first 16 kB, however long the engine made it.
@@ -548,9 +548,10 @@ that work alone, from a quarter second up to five seconds.
 
 ### Encryption
 
-PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, and InfluxDB offer the same choices, and
+PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, InfluxDB, and Trino offer the same choices, and
 a new data source starts at "Encrypted and verified". A data source keeps
-the choice it was saved with.
+the choice it was saved with. Amazon Athena is always reached so, and offers
+no other.
 
 | Choice | Means |
 | --- | --- |
@@ -584,10 +585,13 @@ database says the statement has ended.
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
+| Trino | `DELETE` of the statement's next page, then its pages until one says it ended, on two connections kept for stopping, besides "Connections at most". That Trino no longer knows the page (404, 410) does not say so: the question then keeps its place until the statement's own time limit has passed. |
+| Amazon Athena | `StopQueryExecution`, then how the query is doing until Athena says it ended, on connections kept for starting and stopping. Where it does not say so, the question keeps its place until its own time limit has passed. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
 | DuckDB | Interrupts the connection. If the stop is still unconfirmed after two seconds, ends the host and every statement in it. |
 
-A stop the database does not confirm within 5 seconds is logged as "A
+A stop the database does not confirm within 5 seconds (10 for Trino and
+Amazon Athena) is logged as "A
 stopped statement was not confirmed to have ended in its data source.",
 with the run, the data source, why, and how many such stops there have
 been. The question then keeps its place until the statement's own time
@@ -623,7 +627,7 @@ used for matching.
 | DuckDB | An ordinary index on the VARCHAR key with binary ordering. |
 | MariaDB and MySQL | Index the VARCHAR key. Give both columns the same utf8mb4 character set and collation. With different orders, conversion can require a scan. |
 | SQLite | A BINARY index, for example `CREATE INDEX accounts_code ON accounts(code COLLATE BINARY)`. |
-| ClickHouse and InfluxDB | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
+| ClickHouse, InfluxDB, Trino, and Amazon Athena | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
 | Redshift | Text links are unavailable. Use an exact whole-number key. |
 
 ### SQLite
@@ -1179,6 +1183,386 @@ pnpm --filter @novi/server test       # an agent's question in InfluxQL
 Without it, those tests are skipped and say so, and so are the
 walkthroughs that use it: adding an InfluxDB source (`admin-influxdb`),
 and writing InfluxQL in the SQL editor on one (`influxdb-sql`).
+
+### Trino
+
+Trino 418 and later, over its client protocol (`/v1/statement`), and what
+speaks it. Experimental: written from Trino's documentation and source,
+and not yet run against a Trino server.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Host | | The coordinator's name or address, or that of the load balancer in front of it. |
+| Port | 443 | Trino serves plain HTTP on 8080 and HTTPS on the port its `http-server.https.port` names. |
+| Sign in with | User name and password | A password or a token (JWT) goes over an encrypted connection only. "User name alone" is for a server without authentication, which takes any name. |
+| User name | | Whom statements run as. With a token, the user it names. |
+| Password, Token | | Sent with every request, and to no other host, as you enter it: a password with the spaces it has; a token is refused with any around it. |
+| Catalog | | The catalog Novi reads. Each data source reads one; the list offers those the user may see. |
+| Default schema | | Where a table is that a hand-written question names without its schema. |
+| Encryption (TLS), CA certificate (PEM) (advanced) | Encrypted and verified | [Encryption](#encryption). |
+| A query reads at most (GB) | No limit | The most data one statement may read from storage, in gigabytes (10⁹ bytes); below. |
+| Connections at most (advanced) | 5 | How many statements Novi runs on Trino at once. |
+
+Signing in with a client certificate, Kerberos, or a browser (OAuth 2.0)
+is not supported.
+
+**A user that can only read.** Give Novi an account nothing else uses:
+a user may always see and stop its own statements, and whoever writes SQL
+in Novi may ask for whatever the account may read, whichever catalog the
+data source names. Trino has no read-only mode for a session. Novi refuses
+a statement that does not read before it sends it, and the user's own
+rights are what holds beyond that. With
+[file-based access control](https://trino.io/docs/current/security/file-system-access-control.html),
+these rules let `novi_reader` read the catalog `lake` and, of `system`,
+the descriptions of tables alone, write nothing, run statements without
+seeing or stopping anyone else's, and set the two session properties Novi
+bounds a statement with:
+
+```json
+{
+  "catalogs": [
+    { "user": "novi_reader", "catalog": "lake|system", "allow": "read-only" },
+    { "user": "novi_reader", "allow": "none" }
+  ],
+  "tables": [
+    { "user": "novi_reader", "catalog": "lake", "privileges": ["SELECT"] },
+    {
+      "user": "novi_reader",
+      "catalog": "system",
+      "schema": "metadata",
+      "table": "table_comments",
+      "privileges": ["SELECT"]
+    },
+    { "user": "novi_reader", "privileges": [] }
+  ],
+  "queries": [{ "user": "novi_reader", "allow": ["execute"] }],
+  "system_session_properties": [
+    {
+      "user": "novi_reader",
+      "property": "query_max_run_time|query_max_scan_physical_bytes",
+      "allow": true
+    }
+  ]
+}
+```
+
+- Rules are read from the top and the first that matches decides, so put
+  these before broader ones. Once the file has a list of rules, what none
+  of the list allows is refused for everyone: keep the rules for others
+  below these.
+- To give less of `lake`, name its schemas or tables in its rule under
+  `tables`.
+- Leave both rules on `system` out to give none of it: tables are then
+  listed without their descriptions, and nothing else is lost.
+- Give this user no function under `functions`. A catalog's `query`
+  function hands a text to the database behind the catalog, which Novi
+  cannot tell from a read.
+- `access-control.name=read-only` keeps a whole server from writing and
+  nothing from being read: `system.runtime.queries` then shows this user
+  what everyone asked.
+
+These rules are written from Trino's documentation and have not been tried
+on a server. Sign in as the user once, and see that
+`SELECT * FROM system.runtime.queries` is refused.
+
+**Reaching the server.** Novi asks the host the form names and no other:
+of the addresses Trino answers with, it uses the path alone. Where the
+operator limits hosts, add that one to `NOVI_ALLOWED_HOSTS`
+([What data sources may reach](#what-data-sources-may-reach)). A redirect
+is not followed, so enter the address Trino itself answers at.
+
+**Tables.** Sync reads the catalog's `information_schema`: each schema's
+tables, five thousand names at a time, and the columns of a hundred tables
+in one statement, which is as many as Trino looks up by name. A sync that
+stopped goes on after the last table it listed. Descriptions of tables
+come from `system.metadata.table_comments`; without the right to read it,
+tables are listed without them. A table Trino gives no columns of, as it
+does where a connector cannot read the table's metadata, keeps the fields
+Novi has of it, and the data source's page names it. An Iceberg catalog
+also names its metastore's other tables, which it cannot read: Novi says
+so there and does not add them. Read those through a data source of a
+Hive catalog. A Hive table's partition columns are
+recorded as its partition key; Trino does not say an Iceberg or Delta
+table's that way, and tells of no primary or foreign keys. None of these
+statements reads a table's data.
+
+**Times.** `timestamp with time zone` columns hold instants; `timestamp`
+columns hold wall-clock times, read in the data source's zone. Where they
+hold UTC, as in many lakes, set the data source's zone to UTC. Every
+statement runs with its session in UTC, so nothing depends on the
+server's own zone. A time is kept to the millisecond, cut rather than
+rounded; filters compare the column as it is stored. An instant a
+hand-written question gives in a named zone is read by that zone's clock,
+and where the clock shows a reading twice (an hour each autumn), as the
+first: write `… AT TIME ZONE 'UTC'` to tell them apart.
+
+**What a question costs.** Trino runs on a cluster of its own, and a
+question over a large table reads it from storage. "A query reads at
+most" is given to Trino as the statement's
+`query_max_scan_physical_bytes`: Trino fails a statement that reads more,
+and Novi says to filter it. What each statement read is kept with its run.
+A filter on a column the table is partitioned by reads the matching
+partitions alone. A Hive or Delta catalog may refuse a statement without
+one (`query-partition-filter-required`); Novi then says which kind of
+filter to add, and profiling, which reads a sample without one, is
+refused there too.
+
+**Limits and stopping.** Each statement carries a time limit
+(`query_max_run_time`) a little above the question's, waiting in Trino's
+queue included. A stop cancels the statement and counts as done once Trino
+says that it ended ([Stopping queries](#stopping-queries)). A statement whose
+result is not read for five minutes is ended by Trino itself
+(`query.client.timeout`). In `system.runtime.queries` Novi's statements
+have the source `novi`; each run keeps Trino's id for its statement.
+
+**Not offered.** Median and percentile: Trino has only an approximation
+of them (`approx_percentile`), which gives another number than the other
+engines. Variance and standard deviation: Trino's lose digits far from
+zero. A distinct count that says it is approximate uses `approx_distinct`.
+
+**Values.** Trino takes no typed parameters: a statement with values is
+sent as `EXECUTE IMMEDIATE '…' USING …`, each value a constant beside the
+statement and never part of its text ([Security](architecture.md#security)).
+A server older than 418 has no such statement. Trino takes statements of
+up to 1,000,000 characters (`query.max-length`); one that would be sent
+longer, its values included, is refused before it is sent.
+
+**Checking Novi against a server.** The drivers' tests run on a stand-in
+of Novi's own for the coordinator, and the compiler's on DuckDB with
+stand-ins for Trino's functions. With a server whose catalog takes new
+tables (`memory`), named by its address:
+
+```sh
+export NOVI_TEST_TRINO_URL='http://novi@localhost:8080/memory'
+pnpm --filter @novi/sql test          # the compiler's suites, in a schema of their own
+pnpm --filter @novi/connectors exec vitest run test/trino.live.test.ts
+```
+
+The second reads only, and takes `https://user:password@host:port/catalog`
+too, with the text of a private authority's certificate in
+`NOVI_TEST_TRINO_CA`.
+
+### Amazon Athena
+
+Amazon Athena with engine version 3, whose SQL is Trino's, through its API
+with an access key. Experimental: written from AWS's documentation and its
+published model of the API, and not yet run against Athena.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Region | | The region of the workgroup and the catalog: `eu-west-1`. Novi knows Athena's address in AWS's commercial, GovCloud, and China regions; in another partition, set the endpoint. |
+| Access key ID, Secret access key | | The key of an IAM user made for Novi (below). Each is used as you enter it, and refused with a space or line break around it, as is a session token. |
+| Session token (advanced) | | For a session's key (`ASIA…`), which works for some hours only. |
+| Workgroup | | Where Novi's queries run: its engine, limits, and place for results apply. The list offers the account's. A name has letters, digits, periods, hyphens, and underscores. |
+| Data catalog | | What Novi reads. Each data source reads one: `AwsDataCatalog`, the AWS Glue Data Catalog of the account and region, or one registered in Athena. Iceberg tables are read like any other. |
+| Default database | | Where a table is that a hand-written question names without its database. |
+| Where results are written | As the workgroup says | An address in Amazon S3 (`s3://my-bucket/novi/`), for a workgroup that names none. A workgroup that enforces its own settings uses its own. |
+| A query reads at most (GB) | No limit | Novi stops a query once Athena says it scanned more, in gigabytes (10⁹ bytes); below. |
+| Queries at once (advanced) | 10 | How many queries each of Novi's servers has at Athena at once. A new data source runs 10 in all: an account may run 20 at once in most regions, shared by all its users. |
+| Endpoint (advanced) | The region's | An address of Athena's API other than `https://athena.<region>.amazonaws.com`: a VPC endpoint's or a FIPS one. It must be `https`. |
+
+Signing in with a role (this server's, or one assumed) and with IAM
+Identity Center is not supported.
+
+**S3 Tables.** Each table bucket that AWS Glue knows is a catalog named
+`s3tablescatalog/<bucket>`. Athena does not list those: type the name
+under "Data catalog", or register the bucket as a data source in Athena
+and choose it by the name you gave it.
+
+**A key that can only read.** Give Novi an IAM user nothing else uses, a
+workgroup of its own, and a bucket of its own for results, or a prefix of
+one: the key can read every query of its workgroup and every result kept
+where its own are, whoever asked. Whoever writes SQL in Novi may ask for
+whatever the key may read, whichever catalog the data source names. Athena
+has no read-only mode. Novi refuses a statement that does not read before
+it sends it, and the key's permissions are what holds beyond that. Give
+the user this policy and no other access, with your region, account,
+workgroup, databases, and buckets:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListCatalogs",
+      "Effect": "Allow",
+      "Action": [
+        "athena:ListWorkGroups",
+        "athena:ListDataCatalogs",
+        "athena:ListDatabases",
+        "athena:ListTableMetadata"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "RunQueries",
+      "Effect": "Allow",
+      "Action": [
+        "athena:GetWorkGroup",
+        "athena:StartQueryExecution",
+        "athena:GetQueryExecution",
+        "athena:GetQueryResults",
+        "athena:StopQueryExecution"
+      ],
+      "Resource": "arn:aws:athena:eu-west-1:123456789012:workgroup/novi"
+    },
+    {
+      "Sid": "ReadCatalog",
+      "Effect": "Allow",
+      "Action": [
+        "glue:GetCatalog",
+        "glue:GetDatabase",
+        "glue:GetDatabases",
+        "glue:GetTable",
+        "glue:GetTables",
+        "glue:GetPartition",
+        "glue:GetPartitions",
+        "glue:BatchGetPartition"
+      ],
+      "Resource": [
+        "arn:aws:glue:eu-west-1:123456789012:catalog",
+        "arn:aws:glue:eu-west-1:123456789012:database/sales",
+        "arn:aws:glue:eu-west-1:123456789012:table/sales/*"
+      ]
+    },
+    {
+      "Sid": "ReadFiles",
+      "Effect": "Allow",
+      "Action": ["s3:GetBucketLocation", "s3:ListBucket", "s3:GetObject"],
+      "Resource": ["arn:aws:s3:::my-lake", "arn:aws:s3:::my-lake/*"]
+    },
+    {
+      "Sid": "WriteResults",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketLocation",
+        "s3:ListBucket",
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListBucketMultipartUploads",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": ["arn:aws:s3:::my-novi-results", "arn:aws:s3:::my-novi-results/*"]
+    }
+  ]
+}
+```
+
+For a prefix of a bucket others use, end the second of those with it
+(`arn:aws:s3:::my-results/novi/*`), and set the workgroup's result location
+to `s3://my-results/novi/`.
+
+| Where | Also needs |
+| --- | --- |
+| The workgroup keeps its own results ("Athena managed") | Nothing of `WriteResults`. |
+| S3 Tables | `s3tables:GetTableBucket`, `ListNamespaces`, `GetNamespace`, `ListTables`, `GetTable`, and `GetTableData` on the bucket and its tables, and `glue:GetCatalog` and the other actions of `ReadCatalog` on the bucket's catalog. |
+| Data governed by AWS Lake Formation | `lakeformation:GetDataAccess`, and in Lake Formation `DESCRIBE` on the databases and `SELECT` on the tables. |
+| Files or results encrypted with a key of AWS KMS | `kms:Decrypt` on the files' key, and `kms:GenerateDataKey` too on the results'. |
+| A catalog other than `AwsDataCatalog` that is registered in Athena | `athena:GetDataCatalog` on that catalog alone: `arn:aws:athena:eu-west-1:123456789012:datacatalog/<name>`. |
+| Such a catalog behind a function (a federated one) | Also `lambda:InvokeFunction` on its connector's function, and what the function reads. |
+
+The policy and this table are written from AWS's documentation and have
+not been tried on an account.
+
+**Reaching Athena.** Novi asks one host, `athena.<region>.amazonaws.com`
+(`.amazonaws.com.cn` in China) or the endpoint you set, over `https` on
+its own port. Where the operator limits hosts, add it to
+`NOVI_ALLOWED_HOSTS`
+([What data sources may reach](#what-data-sources-may-reach)). Novi reads
+results through Athena's API and never asks Amazon S3 or AWS Glue itself.
+No redirect is followed. The clock of Novi's server must be right to
+within five minutes, or AWS refuses what it signs.
+
+**Tables.** Sync reads the catalog through Athena's own listing, fifty
+tables at a time, which starts no query. An Iceberg table's columns are
+then asked of Athena itself, with one query on `information_schema` for a
+page of them: what AWS Glue keeps of such a table can still name columns
+that were dropped, and calls an instant `timestamp`. A table whose own
+columns Athena cannot read (its metadata file is gone, or the key may not
+read its files), or one the catalog does not describe as AWS says it does,
+keeps the fields Novi has of it, the sync goes on with the others, and the
+data source's page names it and says why. A table's
+partition columns are recorded as its partition key; an Iceberg table's
+partitions are not told that way. A database the key may not read is left
+out.
+Athena tells of no primary or foreign keys. A sync that stopped lists from
+the start again.
+
+**Times.** `timestamp` columns hold wall-clock times to the millisecond,
+read in the data source's zone. Where they hold UTC, as in most lakes, set
+the data source's zone to UTC. `timestamp with time zone` columns, which
+Iceberg tables may have, hold instants. Athena runs every query in UTC.
+
+**What a question costs.** Athena bills by what a query scans, rounded up
+to the megabyte and ten megabytes at least; a failed query is free and a
+stopped one is billed for what it had scanned
+([pricing](https://aws.amazon.com/athena/pricing/)). So:
+
+- **Set the workgroup's own limit** (its per-query data usage control).
+  It is the only one Athena enforces: Athena itself stops a query past it,
+  and it holds for everyone who uses the workgroup. It can be no lower
+  than 10 MB.
+- "A query reads at most" is Novi's limit on top, and a best effort.
+  Athena takes no limit with a query, so Novi asks how much it has scanned
+  each time it asks how the query is doing, once a second or more often,
+  and stops it once it is past. A query can scan any amount between two
+  such questions, and that is billed. One found past the limit only as it
+  ends gives no rows, and is billed too.
+- Partition large tables, and filter by the partition column: a query then
+  scans the matching partitions alone. A table with `injected` partition
+  projection is refused without a filter on each such column, and Novi
+  then says which kind of filter to add.
+- Profiling reads data, so it starts turned off. Testing the connection
+  runs one query that reads no table, and a sync one for each page with an
+  Iceberg table in it, and a few more where one of them cannot be read.
+- What each run scanned is kept with it, and what Novi works out from it
+  that AWS bills, by the published rule: an estimate, the bill is AWS's.
+  On capacity you reserved, which is billed by the hour, the second is
+  empty, and both are where Athena does not say what a query scanned.
+
+Athena keeps every result in the results' bucket, and Novi deletes none:
+give the bucket a lifecycle rule that deletes them after some days, or let
+the workgroup keep its results itself, which Athena deletes after a day.
+
+**Limits and stopping.** Athena takes no time limit with a query: Novi
+stops one at the question's own ([Stopping queries](#stopping-queries)),
+and the account's "DML query timeout" (30 minutes unless raised) ends one
+that Novi lost track of. Queries wait in Athena's queue when the account
+has as many as it may; that wait counts. A stop counts as done once Athena
+says that the query ended, which it does not do at once. Athena gives a result
+a thousand rows at a time, each page after the one before, so a download
+of a great many rows is slow whatever the query took.
+
+**Not offered.** Median, percentile, variance, and standard deviation, as
+with [Trino](#trino). A distinct count that says it is approximate uses
+`approx_distinct`.
+
+**Values.** Values travel beside the statement as Athena's execution
+parameters, each a constant and never part of its text
+([Security](architecture.md#security)). One holds up to 1,024
+characters: a question that filters by a longer text is refused. A
+statement holds up to 262,144 bytes, and a longer one is refused before it
+is sent. In a hand-written question, Athena
+writes an array, a map, or a row as text that is not JSON; `CAST(… AS
+json)` gives JSON, which is what Novi's own questions ask for.
+
+**Checking Novi against an account.** The drivers' tests run on a stand-in
+of Novi's own for the API. With an account, the key and workgroup above:
+
+```sh
+export NOVI_TEST_ATHENA_REGION='eu-west-1'
+export NOVI_TEST_ATHENA_ACCESS_KEY_ID='AKIA…'
+export NOVI_TEST_ATHENA_SECRET_ACCESS_KEY='…'
+export NOVI_TEST_ATHENA_WORKGROUP='novi'
+pnpm --filter @novi/connectors exec vitest run test/athena.live.test.ts
+```
+
+`NOVI_TEST_ATHENA_SESSION_TOKEN` goes with a session's key,
+`NOVI_TEST_ATHENA_CATALOG` names another catalog to list, and
+`NOVI_TEST_ATHENA_OUTPUT` where results are written if the workgroup does
+not say. It runs about twenty queries that read no table, each billed as
+the least Athena bills.
 
 ### Uploaded files
 

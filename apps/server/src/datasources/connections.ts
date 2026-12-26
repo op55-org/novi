@@ -5,6 +5,7 @@ import {
   type Connection,
   createServiceFetch,
   type Driver,
+  engineText,
   type LoopbackPlace,
   parseDeclaration,
   type SyncedContext,
@@ -125,6 +126,22 @@ export const datasourceSecret = (id: string, field: string) => ({
   id,
   field,
 });
+
+/**
+ * Text a data source had a part in (why a table could not be read, and the
+ * names it gives its tables), as a sync's state holds and tells it: without
+ * the source's saved secrets, which a service may echo in any of it, and
+ * bounded, as a driver's own errors are (`engineText`).
+ */
+export function wordsOf(
+  secrets: Pick<SecretBox, "open">,
+  source: { id: string; secrets: Readonly<Record<string, string>> },
+): (text: string) => string {
+  const saved = Object.entries(source.secrets).map(([key, sealed]) =>
+    secrets.open(sealed, datasourceSecret(source.id, key)),
+  );
+  return (text) => engineText(text, saved);
+}
 
 /** The folder a synced source keeps its copies in, under the sync folder. */
 export const copyFolder = (syncFolder: string, datasourceId: string) =>

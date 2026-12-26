@@ -270,6 +270,62 @@
     "nativeTimes": [{ "pattern": "^Timestamp\\b", "flags": "", "time": "instant" }]
   },
   {
+    "id": "trino",
+    "dialect": "trino",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": false,
+          "dollarQuotes": true,
+          "identifierCase": "insensitive",
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "executableComments": false,
+          "placeholders": { "question": true, "dollarNumber": false, "named": [] }
+        }
+      }
+    ],
+    "nativeTimes": [
+      { "pattern": "^timestamp(?:\\(\\d+\\))? with time zone$", "flags": "i", "time": "instant" },
+      { "pattern": "^timestamp(?:\\(\\d+\\))?$", "flags": "i", "time": "source-local" }
+    ]
+  },
+  {
+    "id": "athena",
+    "dialect": "athena",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": false,
+          "dollarQuotes": false,
+          "identifierCase": "insensitive",
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "executableComments": false,
+          "placeholders": { "question": true, "dollarNumber": false, "named": [] }
+        }
+      }
+    ],
+    "nativeTimes": [
+      { "pattern": "^timestamp(?:\\(\\d+\\))? with time zone$", "flags": "i", "time": "instant" },
+      { "pattern": "^timestamp(?:\\(\\d+\\))?$", "flags": "i", "time": "source-local" }
+    ]
+  },
+  {
     "id": "azure-devops-boards",
     "dialect": "duckdb",
     "synced": true,

@@ -12,6 +12,7 @@ export {
   splitList,
 } from "./context.ts";
 export * from "./driver-kit.ts";
+export { athenaDriver } from "./drivers/athena/driver.ts";
 export { clickhouseDriver } from "./drivers/clickhouse/driver.ts";
 export { duckdbCombiner } from "./drivers/duckdb/combine.ts";
 export {
@@ -25,6 +26,7 @@ export { mysqlDriver } from "./drivers/mysql/driver.ts";
 export { postgresDriver } from "./drivers/postgres/driver.ts";
 export { redshiftDriver } from "./drivers/redshift/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
+export { trinoDriver } from "./drivers/trino/driver.ts";
 export { executionFailure, readExecutionFailure } from "./errors.ts";
 export {
   type HoldOptions,
@@ -40,6 +42,7 @@ export {
   plainDecimal,
   transportBytes,
 } from "./keep.ts";
+export { engineText } from "./message.ts";
 export {
   isLoopbackAddress,
   isLoopbackName,
