@@ -94,7 +94,6 @@ it.runIf(hasPostgres)(
       await database.drop();
     }
   },
-  60000,
 );
 
 it.skipIf(!hasPostgres)(
@@ -272,7 +271,6 @@ UPDATE targets SET amount=1::numeric(500,410) WHERE id=4`);
       await database.drop();
     }
   },
-  90000,
 );
 
 // The stored UUID behind the builder's first column and the SQL author's
