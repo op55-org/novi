@@ -289,7 +289,7 @@ forEachEngine(({ engines, descriptor, it: each }) => {
           computed: true,
         });
       }
-    }, 900_000);
+    });
 
     it("is exact or refused when a rounded, floored, absolute, chosen, or negated decimal is multiplied or added", async () => {
       const random = mulberry32(SEED + 1);
@@ -367,6 +367,6 @@ forEachEngine(({ engines, descriptor, it: each }) => {
           computed: true,
         });
       }
-    }, 900_000);
+    });
   });
 });
