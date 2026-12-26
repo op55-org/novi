@@ -1001,8 +1001,8 @@ TO 'serviceAccount:novi-reader@my-project.iam.gserviceaccount.com';
   (`iam.disableServiceAccountKeyCreation`). Signing in without a key, by
   workload identity, is not supported yet.
 
-**What Novi's server must reach**, on port 443, and what an operator who
-limits hosts adds to `NOVI_ALLOWED_HOSTS`
+**What Novi's server must reach.** These hosts, on port 443, are also what an
+operator who limits hosts adds to `NOVI_ALLOWED_HOSTS`
 ([What data sources may reach](#what-data-sources-may-reach)):
 
 | Host | For |
