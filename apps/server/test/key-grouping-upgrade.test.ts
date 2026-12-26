@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { datasourceRoutes } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
+import { type DatabaseHandle, OLDER_SERVER_MESSAGE } from "../src/db/database.ts";
 import { fields } from "../src/db/schema.ts";
 import { freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { createTestServer } from "./support/server.ts";
@@ -13,7 +14,7 @@ const newest = (
   }
 ).entries.at(-1)?.tag;
 
-// Each open captures the last migration its binary understands.
+// The journal a server reads is what its release ships: `prior` is one from before the evidence.
 const release = vi.hoisted(() => ({ prior: false }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -39,6 +40,7 @@ it.runIf(hasPostgres)(
   async () => {
     const database = await freshDatabase();
     const server = await createTestServer({ database: await database.open() });
+    let old: DatabaseHandle | undefined;
     try {
       server.fake.tables.push({
         name: "customers",
@@ -59,11 +61,14 @@ it.runIf(hasPostgres)(
       if (!code) throw Error("No code field after sync");
       const found = { ...code.found, exactGrouping: true as const };
       await server.services.db.update(fields).set({ found }).where(eq(fields.id, code.id));
+      // The server's modules once more: each server reads the journal of its release once.
       release.prior = true;
-      const old = await database.open();
+      vi.resetModules();
+      const { openPostgresDatabase } = await import("../src/db/database.ts");
+      old = await openPostgresDatabase(database.url, { name: "prior-release" });
       await expect.soft(old.migrate()).rejects.toThrow(
         // The one message names what the database has, whichever migration came last.
-        new RegExp(`database was upgraded.*schema ${newest}\\)`, "i"),
+        new RegExp(`database was upgraded.*newest database schema is ${newest};`, "i"),
       );
       release.prior = false;
       await expect
@@ -74,12 +79,13 @@ it.runIf(hasPostgres)(
         )
         .rejects.toMatchObject({
           code: "unavailable",
-          message: expect.stringContaining("older than its database"),
+          message: OLDER_SERVER_MESSAGE,
         });
       const [stored] = await server.services.db.select().from(fields).where(eq(fields.id, code.id));
       expect(stored?.found).toEqual(found);
     } finally {
       release.prior = false;
+      await old?.close();
       await server.stop();
       await database.drop();
     }

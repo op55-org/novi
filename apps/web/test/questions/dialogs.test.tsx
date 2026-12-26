@@ -85,7 +85,8 @@ describe("a new question's save, sent from its dialog", () => {
     await user.click(name);
     // What is typed after it was sent is not what was confirmed.
     await user.keyboard(" too");
-    expect(document.activeElement).toBe(name);
+    expect(document.activeElement).toBe(dialog);
+    expect(name.value).toBe(sent);
     created.end();
     await waitFor(() => expect(tab.app.location().pathname).toMatch(/^\/question\/[0-9a-f-]{36}$/));
     await waitFor(() => expect(dialog.isConnected).toBe(false));

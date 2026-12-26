@@ -23,10 +23,12 @@ import {
   ROOT_COLLECTION_ID,
   SIGN_IN_AGAIN,
   safeReturnPath,
+  settingsForEveryone,
   type TokenPolicy,
   type TrashedItem,
   tokenRoutes,
 } from "@novi/core";
+import { LIMITS } from "../files.ts";
 import { tableSearchAnswer } from "../tables.ts";
 import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 import { FakeReports } from "./report-fake.ts";
@@ -1030,12 +1032,14 @@ export class FakeBrowserNovi {
     }
     if (route === "GET /api/v1/datasources") return ok({ datasources: [] });
     if (route === "GET /api/v1/settings") {
-      return ok({
-        ...DEFAULT_INSTANCE_SETTINGS,
-        trashKeptDays: this.trashKeptDays,
-        revision: 1,
-        limits: { downloadRows: 1_000_000, combineValues: 100_000 },
-      });
+      return ok(
+        settingsForEveryone({
+          ...DEFAULT_INSTANCE_SETTINGS,
+          trashKeptDays: this.trashKeptDays,
+          revision: 1,
+          limits: LIMITS,
+        }),
+      );
     }
     if (route === "GET /api/v1/trash") {
       const collections = [...this.collections.values()]
