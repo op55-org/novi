@@ -22,6 +22,7 @@ import {
   transportBytes,
 } from "@novi/connectors";
 import {
+  asQueryColumn,
   type BaseType,
   baseTypeSchema,
   type ColumnData,
@@ -160,7 +161,14 @@ import {
   nativeNames,
   sqlSignature,
 } from "./native-names.ts";
-import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
+import {
+  type Bound,
+  bindValues,
+  filterOf,
+  mismatchedWire,
+  namingTag,
+  staleWire,
+} from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
 import {
@@ -316,6 +324,8 @@ export interface RunSpec {
    * sources, it reads the inputs the query itself reads (`plan`).
    */
   listing?: Listing | undefined;
+  /** Set where the query's last step lists values to filter by (`CompileOptions.choices`). */
+  choices?: true | undefined;
 }
 
 /** What a run shares with the request it belongs to. */
@@ -1265,7 +1275,7 @@ function basisDigest(context: RunContext): string {
 
 /**
  * The refusal for a graph with errors: the dashboard filter wired to what
- * is gone, the root's diagnostics with their paths, or the first invalid
+ * is gone or of another type now, the root's diagnostics with their paths, or the first invalid
  * question.
  */
 function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
@@ -1282,7 +1292,13 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
   const errors = graphErrors(graph);
   if (!errors) return null;
   const filter = errors.questionId === null ? filterOf(bound, errors.diagnostics) : null;
-  if (filter) return staleWire(filter);
+  if (filter) {
+    const mismatch = errors.diagnostics.find(
+      (diagnostic) =>
+        diagnostic.code === "type-mismatch" && filterOf(bound, [diagnostic]) === filter,
+    );
+    return mismatch ? mismatchedWire(filter, mismatch.message) : staleWire(filter);
+  }
   const missing = errors.diagnostics.find((d) => d.missingColumn);
   if (missing?.missingColumn) {
     const { questionId } = missing.missingColumn;
@@ -1505,6 +1521,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     field,
     questions: nested,
     rowPolicy,
+    choices: context.spec.choices,
   });
   // Rows in no particular order are some rows of a table read whole, whose
   // count stands for what they are some of where no row policy narrows it.
@@ -1616,7 +1633,7 @@ function sealedColumnsOf(
     context.env.services.secrets,
     readerOf(subject.userId),
     statementOf(context),
-    columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
+    columns.map(asQueryColumn),
   );
   return sealed === null ? {} : { sealedColumns: sealed };
 }
@@ -3015,6 +3032,7 @@ function answerWindow(context: RunContext, asOf: number | null): void {
 function withEncoding(column: QueryColumn, collected: CollectedColumn): ResultColumn {
   const out: ResultColumn = { ...column, encoding: collected.encoding };
   if (collected.lossy) out.lossy = true;
+  if (collected.unread) out.unread = true;
   if (collected.nonFinite) out.nonFinite = true;
   return out;
 }
@@ -3377,7 +3395,7 @@ function normalizedView(context: RunContext): NormalizedView {
   const result = need(context.result, "normalize");
   return {
     ...executedView(context),
-    columns: result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
+    columns: result.columns.map(asQueryColumn),
   };
 }
 
@@ -3426,9 +3444,7 @@ async function rememberColumns(context: RunContext): Promise<void> {
     return;
   }
   if (hasTagValues(context)) return;
-  const described = result.columns.map(
-    ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
-  );
+  const described = result.columns.map(asQueryColumn);
   const columns =
     question.query.type === "native"
       ? withReservations(

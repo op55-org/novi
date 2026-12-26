@@ -14,6 +14,7 @@ import {
 import type { CallContext, Compiled, Dialect, TimeOps, TimeSettings } from "../dialect.ts";
 import { writerFor } from "../functions.ts";
 import { numberParam, param, raw, type Sql, sql } from "../sql.ts";
+import { IS_CHOICE, isChoice } from "./choices.ts";
 import { affirmation } from "./functions.ts";
 import { placeWriter } from "./place.ts";
 import { readable } from "./presence.ts";
@@ -396,7 +397,11 @@ export class ExprCompiler {
     );
     if (formula !== undefined) return this.compile(formula, use);
     const writer =
-      call.fn === AS_INSTANT ? asInstant : (placeWriter(call.fn) ?? writerFor(call.fn, dialect));
+      call.fn === AS_INSTANT
+        ? asInstant
+        : call.fn === IS_CHOICE
+          ? isChoice
+          : (placeWriter(call.fn) ?? writerFor(call.fn, dialect));
     let compiled: Compiled;
     if (writer) {
       const args = call.args.map((arg, index) => {

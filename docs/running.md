@@ -678,6 +678,46 @@ differently, and the SQL can convert it. In a question on tables and views
 alone, and for a flag, a date or a time anywhere, a value that cannot be
 read as its column's type is shown as missing, and the result says so.
 
+A blank cell in a table's column of numbers is no such value: it is
+missing. It counts in no average, sum, count or largest value, passes no
+comparison, and sorts last. A column of the table's primary key is read as
+it is stored.
+
+Numbers are read value by value for this, so a grouping or a sort by a
+column of numbers, or its largest value, reads every row where an index
+could have answered. A comparison with a constant on an indexed column
+still uses the index.
+
+A type name that says nothing of its values, such as `STRING`, `UUID` or
+`EURO`, is no declaration. A sync types such a column of a table or a view
+by what its first 10,000 rows hold:
+
+| The rows hold | The column is |
+| --- | --- |
+| Any text that is not blank | Text |
+| Numbers, blank cells | A number |
+| Nothing but binary values | Binary |
+| Nothing | What the last sync made of it; a number at first |
+
+- A column's kind is read from every row's values, those a row policy
+  hides from someone included.
+- A table's rows are read in the order SQLite keeps them, so an index
+  changes nothing. A view is read as it gives its rows.
+- Each table is read by one statement for every 50 such columns, one after
+  another, within 30 seconds in all. They are upkeep: they take one of the
+  data source's statements, never the last. A source limited to one
+  statement at a time is not read.
+- A sync that stops while it reads a table has not recorded it. Taken up
+  again, it reads that table from the start, and goes on after it.
+- A column that cannot be read keeps the type it had, or its
+  declaration's, and the sync's status names the table.
+- Text that comes only after those rows is shown as missing, and the result
+  says that some values could not be read.
+- When a column turns from a number to text, a question or a filter that
+  reads it as a number is refused, and says what the column holds now and
+  what to do. A row policy that does refuses every read of the table by the
+  people it limits.
+
 ### DuckDB
 
 A DuckDB database file, data files, or both. Novi opens everything
@@ -1869,7 +1909,7 @@ to the megabyte and ten megabytes at least; a failed query is free and a
 stopped one is billed for what it had scanned
 ([pricing](https://aws.amazon.com/athena/pricing/)). So:
 
-- **Set the workgroup's own limit** (its per-query data usage control).
+- Set the workgroup's own limit (its per-query data usage control).
   It is the only one Athena enforces: Athena itself stops a query past it,
   and it holds for everyone who uses the workgroup. It can be no lower
   than 10 MB.

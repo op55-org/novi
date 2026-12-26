@@ -97,7 +97,7 @@ describe("a sync that could not read some tables", () => {
     });
     api.seed(source);
     openApp(`/admin/datasources/${source.id}`, api);
-    const title = await screen.findByText("Some tables could not be read");
+    const title = await screen.findByText("Some of this data source could not be read");
     // The engine's words are text, whatever they hold.
     expect(title.closest('[role="status"]')?.textContent).toContain(said);
     expect(screen.getByText(/^Synced/)).toBeTruthy();
@@ -112,7 +112,7 @@ describe("a sync that could not read some tables", () => {
     api.seed(source);
     openApp(`/admin/datasources/${source.id}`, api);
     expect(await screen.findByText(/^Synced/)).toBeTruthy();
-    expect(screen.queryByText("Some tables could not be read")).toBeNull();
+    expect(screen.queryByText("Some of this data source could not be read")).toBeNull();
   });
 });
 

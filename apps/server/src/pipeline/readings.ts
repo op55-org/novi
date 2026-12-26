@@ -719,6 +719,7 @@ export function windowAnswer(
               ...described,
               encoding: column.encoding,
               ...(column.lossy ? { lossy: true } : {}),
+              ...(column.unread ? { unread: true } : {}),
               ...(column.nonFinite ? { nonFinite: true } : {}),
             }
           : column,

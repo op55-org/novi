@@ -125,7 +125,7 @@ export function DatasourcePage() {
           </Notice>
         ) : null}
         {detail.sync.status === "ok" && detail.sync.lastError !== null ? (
-          <Notice role="status" title={t("Some tables could not be read")}>
+          <Notice role="status" title={t("Some of this data source could not be read")}>
             {detail.sync.lastError}
           </Notice>
         ) : null}

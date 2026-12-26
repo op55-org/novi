@@ -1,8 +1,17 @@
 import type { TimeUnit } from "@novi/core";
 import { formatLocal, parseIsoText, RESULT_READERS, SQLITE_FUNCTIONS } from "@novi/core";
 import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
-import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
+import type {
+  ClockPart,
+  Compiled,
+  Dialect,
+  FunctionWriter,
+  KindsTable,
+  StoredFacts,
+  StoredRead,
+  StoredText,
+} from "../dialect.ts";
+import { ident, join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   asciiName,
   describeSelect,
@@ -194,6 +203,78 @@ function storedEquality(field: Sql, key: Sql): Sql {
   return sql`((${field} COLLATE BINARY = ${key}) AND (+${field} COLLATE BINARY = +${key}))`;
 }
 
+/**
+ * A column of text whose declared type has not text's affinity (`STRING`,
+ * `UUID`, any other name SQLite does not know): it keeps a number as one, `7`
+ * written as text included. Every use reads the text that is shown. The
+ * stored column cannot answer for it: with a number's affinity it equals
+ * `07`, and with none it does not equal `7`.
+ */
+function storedText(column: Sql, databaseType: string): StoredText | undefined {
+  if (/CHAR|CLOB|TEXT/i.test(databaseType)) return undefined;
+  const text = sql`CASE WHEN TYPEOF(${column}) IN ('integer', 'real') THEN NOVI_NUMBER_TEXT(${column}) ELSE ${column} END`;
+  return { sql: text, column };
+}
+
+/**
+ * A column of numbers. SQLite keeps a blank cell in one as the text it is,
+ * whatever type the column declares, and its operators read that text as a
+ * number: an average counts it as zero, and it sorts above every number. A
+ * blank is missing instead, before anything is computed from it: under
+ * `RTRIM`, which leaves trailing spaces out of a comparison, text of spaces
+ * alone equals the empty text. It is read once for each row, by SQLite's
+ * own function. Any other text is left as it is. Text sorts above every number, so a comparison
+ * with a constant is a range of the stored column, which an index serves.
+ * 9e999 is infinity to SQLite; it stores not a number as missing, and
+ * arithmetic that would make one gives missing.
+ */
+function storedNumber(column: Sql, stored: StoredFacts): StoredRead | undefined {
+  const finite =
+    stored.baseType === "float" ? finiteRead(column, raw("-9e999"), raw("9e999")) : undefined;
+  if (
+    stored.complete ||
+    (!finite && stored.baseType !== "integer" && stored.baseType !== "decimal")
+  )
+    return finite;
+  const present = sql`(${column} <> '' COLLATE RTRIM)`;
+  const read = sql`NULLIF(${column} COLLATE RTRIM, '')`;
+  if (finite) return { ...finite, sql: read };
+  return {
+    sql: read,
+    column,
+    equalsAsStored: true,
+    key: "number",
+    present,
+    absent: sql`(${column} IS NULL OR (${column} >= '' AND ${column} = '' COLLATE RTRIM))`,
+    compare: (operator, constant) => {
+      const compared = sql`(${column} ${raw(operator)} ${constant.sql})`;
+      return operator === ">" || operator === ">=" ? sql`(${compared} AND ${present})` : compared;
+    },
+  };
+}
+
+/** The names a row's own identifier goes by, each only where no column of the table takes it. */
+const ROW_IDS = ["rowid", "_rowid_", "oid"];
+
+/**
+ * What follows a table in `FROM` for its rows to come in an order no index
+ * changes, whichever holds all the columns read: the order the table is
+ * kept in, or its key's where every name of the row's identifier is a
+ * column's. A view has no order but its own.
+ */
+function ownOrder(table: KindsTable): Sql {
+  if (table.kind === "view") return sql``;
+  const taken = new Set(table.columns.map((column) => asciiName(column.name)));
+  const rowId = ROW_IDS.find((name) => !taken.has(name));
+  const key = table.columns.flatMap((column) => (column.primaryKey ? [column.name] : []));
+  const by = table.sortKey.length
+    ? table.sortKey.map(ident)
+    : rowId !== undefined
+      ? [raw(rowId)]
+      : key.map(ident);
+  return by.length ? sql` ORDER BY ${join(by, ", ")}` : sql` NOT INDEXED`;
+}
+
 export const sqlite: Dialect = {
   id: "sqlite",
   displayName: "SQLite",
@@ -343,10 +424,18 @@ export const sqlite: Dialect = {
     output: (value) => value,
   },
   orderKey: nullsLast,
-  // 9e999 is infinity to SQLite. It stores not a number as missing, and
-  // arithmetic that would make one gives missing.
-  storedRead: (column, stored) =>
-    stored.baseType === "float" ? finiteRead(column, raw("-9e999"), raw("9e999")) : undefined,
+  storedText,
+  isBytes: (column) => sql`(TYPEOF(${column}) = 'blob')`,
+  readKinds(table, columns, rows) {
+    // The greatest of its values' ranks is what the column holds. The whole of a text says
+    // whether it is blank.
+    const kinds = columns.map((name) => {
+      const column = ident(name);
+      return sql`CASE MAX(CASE TYPEOF(${column}) WHEN 'null' THEN 0 WHEN 'blob' THEN 1 WHEN 'text' THEN CASE WHEN TRIM(${column}) = '' THEN 0 ELSE 3 END ELSE 2 END) WHEN 3 THEN 'text' WHEN 2 THEN 'number' WHEN 1 THEN 'binary' END`;
+    });
+    return sql`SELECT ${join(kinds, ", ")} FROM (SELECT ${join(columns.map(ident), ", ")} FROM ${ident(table.name)}${ownOrder(table)} LIMIT ${raw(String(rows))})`;
+  },
+  storedRead: storedNumber,
   finite: (value) => sql`NULLIF(NULLIF(${value}, 9e999), -9e999)`,
   overflow: "infinity",
   divide: (a, b) => {

@@ -19,6 +19,8 @@ for each, and the account to give it, is under
 | Amazon Redshift | SQL | As each question runs |
 | Databricks | SQL | As each question runs |
 | InfluxDB | SQL and InfluxQL | As each question runs |
+| Trino | SQL | As each question runs |
+| Amazon Athena | SQL | As each question runs |
 | Azure DevOps Boards | SQL | A copy, every hour unless set, at most every 15 minutes |
 | Amazon DynamoDB | SQL | A copy, every hour unless set, at most every 15 minutes |
 | Uploaded files | SQL | A copy, made when a file is saved |
@@ -40,6 +42,8 @@ join.
 | Amazon Redshift | `variance` and `stddev` | Yes | From the database's keys, or set in the data model |
 | Databricks | `variance` and `stddev` | Yes | From the database's keys, or set in the data model |
 | InfluxDB | `variance` and `stddev` | Yes | Set in the data model |
+| Trino | `median`, `percentile`, `variance` and `stddev` | Yes | Set in the data model |
+| Amazon Athena | `median`, `percentile`, `variance` and `stddev` | Yes | Set in the data model |
 | Azure DevOps Boards | None | Yes | From the database's keys, or set in the data model |
 | Amazon DynamoDB | None | Yes | From the database's keys, or set in the data model |
 | Uploaded files | None | Yes | From the database's keys, or set in the data model |
@@ -57,6 +61,8 @@ join.
 | Amazon Redshift | Each statement runs in a read-only transaction | The engine confirms it |
 | Databricks | Only by the account it is given | The engine confirms it |
 | InfluxDB | Each statement runs in the engine's read-only mode | The connection is closed, and the engine is expected to stop |
+| Trino | Only by the account it is given | The engine confirms it |
+| Amazon Athena | Only by the account it is given | The engine confirms it |
 | Azure DevOps Boards | The connection is opened read-only | The engine confirms it |
 | Amazon DynamoDB | The connection is opened read-only | The engine confirms it |
 | Uploaded files | The connection is opened read-only | The engine confirms it |

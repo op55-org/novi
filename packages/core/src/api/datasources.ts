@@ -176,6 +176,13 @@ export const syncProgressSchema = z.strictObject({
       inSchema: z.boolean(),
     })
     .optional(),
+  /**
+   * Tables read so far with a column whose type is told by its values, and
+   * whose values could not be read: how many, and the names of the first.
+   */
+  untyped: z
+    .strictObject({ count: z.number().int().min(1), first: z.array(z.string()).max(3) })
+    .optional(),
 });
 export type SyncProgress = z.infer<typeof syncProgressSchema>;
 
@@ -187,10 +194,9 @@ export const syncStateSchema = z.strictObject({
   /** When a sync last finished well. */
   lastSyncedAt: instantSchema.nullable(),
   /**
-   * What went wrong the last time, why an incomplete sync stopped, or which
-   * tables one that finished (`ok`) could not read, written for an
-   * administrator; null for anyone else (a driver's words say where the
-   * source is).
+   * What went wrong the last time, why an incomplete sync stopped, or what
+   * one that finished (`ok`) could not read, written for an administrator;
+   * null for anyone else (a driver's words say where the source is).
    */
   lastError: z.string().nullable(),
   /**

@@ -365,6 +365,9 @@ describe("diagnostics", () => {
     const saidOf = (expr: Parameters<typeof call>[1][number]) =>
       said(ordersQuery({ custom: [{ name: "v", expr }] }));
 
+    /** What to do about a table's column, which a sync types. */
+    const corrected = (name: string) => ` Choose another field, or correct ${name} and sync again.`;
+
     /** An argument that fits a parameter of each type. */
     const fits = {
       any: col("total"),
@@ -377,12 +380,21 @@ describe("diagnostics", () => {
     };
     /** One that does not, with what its refusal says after the function's name. */
     const wrong = {
-      number: [col("status"), "needs a number, and Status is text."],
-      string: [col("total"), "needs text, and Total is a number."],
-      boolean: [col("status"), "needs a condition (true or false), and Status is text."],
-      temporal: [col("status"), "needs a date or time, and Status is text."],
-      ordered: [col("payload"), "needs a number, text, or a time, and Payload is JSON."],
-      same: [col("status"), "needs values of one type: Total is a number, and Status is text."],
+      number: [col("status"), `needs a number, and Status is text.${corrected("Status")}`],
+      string: [col("total"), `needs text, and Total is a number.${corrected("Total")}`],
+      boolean: [
+        col("status"),
+        `needs a condition (true or false), and Status is text.${corrected("Status")}`,
+      ],
+      temporal: [col("status"), `needs a date or time, and Status is text.${corrected("Status")}`],
+      ordered: [
+        col("payload"),
+        `needs a number, text, or a time, and Payload is JSON.${corrected("Payload")}`,
+      ],
+      same: [
+        col("status"),
+        "needs values of one type: Total is a number, and Status is text. Choose another field.",
+      ],
     } as const;
     const typed = BUILTIN_FUNCTIONS.flatMap((fn) =>
       fn.params.flatMap(({ name, type }, index) =>
@@ -406,7 +418,7 @@ describe("diagnostics", () => {
 
     it("is named as the sentence names it, through a key and as a column of one's own", () => {
       expect(saidOf(call("sum", [col("category", { via: ["product_id"] })]))).toEqual([
-        "Sum needs a number, and Product → Category is text.",
+        `Sum needs a number, and Product → Category is text.${corrected("Product → Category")}`,
       ]);
       expect(
         said(
@@ -420,12 +432,23 @@ describe("diagnostics", () => {
       ).toEqual(["Multiply needs a number, and Order label is text."]);
     });
 
+    it("is not corrected by a sync where the column is a question's", () => {
+      const sum = ordersQuery({
+        aggregations: [{ name: "n", expr: call("sum", [col("category")]) }],
+      });
+      expect(
+        said({ ...sum, source: { type: "question", questionId: QUESTION } }, metadata),
+      ).toEqual([
+        expect.stringMatching(/^Sum needs a number, and .* is text\. Choose another field\.$/),
+      ]);
+    });
+
     it("is said of a calculation by its function, and of a constant without writing it out", () => {
       expect(saidOf(call("sum", [call("lower", [col("status")])]))).toEqual([
         "Sum needs a number, and Lowercase gives text.",
       ]);
       expect(saidOf(call("=", [col("total"), lit("EMEA")]))).toEqual([
-        "Is needs values of one type: Total is a number, and the value given is text.",
+        "Is needs values of one type: Total is a number, and the value given is text. Use a number there, choose another field, or correct Total and sync again.",
       ]);
       expect(saidOf(call("coalesce", [lit(null), lit(1), lit("x")]))).toEqual([
         "First present needs values of one type: the value given is a number, and another is text.",
@@ -440,13 +463,13 @@ describe("diagnostics", () => {
 
     it("is said the same way by the functions that check their own arguments", () => {
       expect(saidOf(call("=", [col("payload"), col("payload")]))).toEqual([
-        "Is needs a number, text, a time, or a condition, and Payload is JSON.",
+        `Is needs a number, text, a time, or a condition, and Payload is JSON.${corrected("Payload")}`,
       ]);
       expect(saidOf(call("to-number", [col("created_at")]))).toEqual([
-        "As a number needs text or a number, and Created at is a date or time.",
+        `As a number needs text or a number, and Created at is a date or time.${corrected("Created at")}`,
       ]);
       expect(saidOf(call("case", [lit(true), col("total"), col("status")]))).toEqual([
-        "Case needs values of one type: Total is a number, and Status is text.",
+        "Case needs values of one type: Total is a number, and Status is text. Choose another field.",
       ]);
       expect(saidOf(call("case", [col("status"), lit(1)]))).toEqual([
         'Value 1 of a case is where a condition goes, and Status is text: write a comparison there, such as [Status] = "paid".',
@@ -476,9 +499,9 @@ describe("diagnostics", () => {
       ]);
       expect(said(query, metadata)).toEqual([]);
       expect(said(query, retyped)).toEqual([
-        "Greater than needs values of one type: Total is text, and the value given is a number.",
-        "Truncate needs a date or time, and Created at is text.",
-        "Sum needs a number, and Total is text.",
+        "Greater than needs values of one type: Total is text, and the value given is a number. Use text there, choose another field, or correct Total and sync again.",
+        `Truncate needs a date or time, and Created at is text.${corrected("Created at")}`,
+        `Sum needs a number, and Total is text.${corrected("Total")}`,
       ]);
     });
   });

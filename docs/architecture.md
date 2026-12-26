@@ -911,7 +911,10 @@ parameters, measured in interleaved pairs, by processor time where the
 engine runs in the test's process and by the clock where it is a server,
 and is reported with its spread; it fails the test only past 1.5 times by
 processor time and 2 by the clock, far outside the noise measured on a
-loaded machine. SQLite can store unreadable text even between two valid
+loaded machine. SQLite keeps a blank as text among numbers, so each number
+read is compared with the empty text: its aims are 1.4 for a ratio, a
+margin and growth, 1.45 for a weighted average, 1.5 for the join and 1.8
+for a sum for each whole number. SQLite can store unreadable text even between two valid
 days. Its three-day range keeps the index and checks each candidate.
 A day identical to SQLite's `DATE` output passes directly. Other spellings
 go to the result reader, excluding text with a zero byte that would cut
@@ -1018,6 +1021,10 @@ number where `SCALE` says so, and is compared as stored only with that
 check beside it, since a `numeric` past a double's range cannot be
 compared with a double's infinity. So is a date stored as infinite
 (PostgreSQL's and DuckDB's `infinity`), a number where `ISFINITE` says so.
+So is a blank in a SQLite table's column of numbers, which SQLite keeps as
+text and would average as zero; a column of the primary key, and one of a
+SQL question, whose values the statement checks, hold none
+(`StoredFacts.complete`).
 A comparison with a constant
 compares the column as stored, bounded by the infinity on the far side
 (`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
@@ -1458,9 +1465,9 @@ even unused duplicates can prevent the engine from reading the rows.
   kinds, including a fraction alongside a wide integer, travel as text
   of unknown kind. A direct file writes each value by its own kind.
   A builder checks against the kind saved from the SQL question's
-  answer, even when it reads past that answer's limit. A sync still
-  lists a table's `UUID` column as the number SQLite's affinity makes of
-  it, so a question on the table alone shows its text as missing.
+  answer, even when it reads past that answer's limit. A table's column
+  of such a type is typed by a sync, from its values
+  ([what it reads](running.md#sqlite)).
 - A builder that only selects a column of no one kind, groups by it,
   sorts by it, or counts where it is present passes each value as it is,
   text such as `0008` included, on screen and in files. The first use that
@@ -1808,7 +1815,7 @@ Engine requirements the dialects rely on:
 
 | Engine | Needs |
 | --- | --- |
-| SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, `novi_add`, `novi_sub`, `novi_mul`, `novi_neg` (whole-number arithmetic that fails past 64 bits, where SQLite's turns the result into a double), and the aggregates `novi_var_samp` and `novi_stddev_samp`. The driver binds whole-number parameters as integers. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
+| SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_number_text` (a number kept in a column of text, as it is shown), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, `novi_add`, `novi_sub`, `novi_mul`, `novi_neg` (whole-number arithmetic that fails past 64 bits, where SQLite's turns the result into a double), and the aggregates `novi_var_samp` and `novi_stddev_samp`. The driver binds whole-number parameters as integers. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
 | PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables, but for `ß`, which `upper` makes `ẞ` on every database (databases differ on it), and text is ordered by the database's collation: the tests run on a database of PostgreSQL 17's built-in `C.UTF-8` (code point order, Unicode's simple case mappings), where both agree with the other engines; on one of `en_US.UTF-8` text orders as that locale does, and macOS's tables also map titlecase letters and some Greek ones otherwise. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and a table's `character(n)` without its padding (a question in SQL keeps it, as its run shows it, in its windows too); a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
 | MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` tells the products apart by what each answers, not by its version string: probes only one answers (MySQL's `ICU_VERSION()`, `REGEXP_LIKE` with `c`, and `CONVERT_TZ` past 2038, which needs 8.0.28 on 64 bits; MariaDB's dynamic columns and `utf8mb4_nopad_bin`), with the version as a second opinion where it names MariaDB. It refuses the other product's server (naming the engine to choose), a server neither vouches for (saying the version it reported), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name, plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. That is a difference from the other engines, accepted: MySQL's case follows Unicode 9.0 (`utf8mb4_0900_bin`), so a letter given a case later keeps its own (`upper('ა')` is `ა`, where the others give `Ა`); MariaDB's follows Unicode 5.2 (`utf8mb4_unicode_520_ci`), so `contains('Ɦ', 'ɦ')` ignoring case is false there and true elsewhere. `packages/sql/test/engines/mysql-family.ts` lists every such letter of the shared tables (each product's `differences.caseDiffers`), which `text.test.ts` reads. A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as a `DECIMAL` of their own digits up to the product's scale (30, 38) and refused past it. Both servers multiply decimals in nine words of nine digits counted from each operand's declared digits, and where a product needs more words, or more than 65 digits or the product's places, they drop digits without an error (`12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)` is wrong in its whole part). A sum or a difference is computed in words too (the larger whole part's, one for a carry, and the places'), and drops places past nine without an error: `0.9999999999` plus 65 nines loses its last place. A result past 65 digits is given whole, but a select that passes it on keeps the type's largest value instead, without an error (the largest `DECIMAL(65, 30)` doubled in a subquery comes back unchanged). So the dialect works out the digits each product, sum, difference, and total of decimals needs from its operands' declared precision and scale (`dialects/mysql-exact.ts`: a product's whole digits in words and each operand's places in words, a sum's larger whole part, a carry, and its places, at most nine words, 65 digits, and the product's places; a total with 15 more whole digits, for up to 10^15 rows) and refuses before it runs one it cannot compute exactly, naming the columns whose declared digits add up past it (Numbers past what an engine holds): a `DECIMAL(38, 10)` squared, and a `DECIMAL(65, 30)` doubled or totalled, are refused whatever their values. The servers count the digits of the type they declare for a value, which for a computed one (a total, a rounded or floored value, a choice between values) may be more than it can hold, so such a value is cast to the digits the dialect worked out for it before it is multiplied or added. On MariaDB the rule was held against the server for every pair of 116 types (`decimals.test.ts` keeps a generated sample): it never allowed a near number; of the products it refuses, 1,284 of 7,535 were exact for the values tried, and of the sums 2,322 of 3,420. A hand-written question's decimal column has the digits the protocol reports for it; one whose digits are not reported is not computed with; whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step), and so is its bucket. A filter on a bucket or a day that reaches outside the span every server converts (`ZONED_EVERYWHERE`, 1970 to 2038-01-19) keeps the server's range as bounds on the stored column (`TimeDialect.zoneRange`), and a click on such a bucket filters the bucket, so both select exactly the rows whose bucket is shown. A bucket that holds the first instant the servers convert but starts before it (Berlin's 1 January 1970 begins an hour earlier) keeps the first moment core works out for it, so it is shown, moved, compared, filtered on, and clicked as on the other engines. A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change; where the two offsets agree (away from a change) the reading is read with that one and the checks of which reading each candidate shows are skipped; a day before or after past an end of the range is probed at that end, so a reading is missing only where its own instant is outside the range. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTimes`); a `TIMESTAMP` or `DATETIME` of four to six digits of a second is compared with a shown time by its millisecond (`TimeDialect.finerThanMilliseconds`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
 | ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; the choices of a list (`in`, `not-in`) are one `Array` value (`x IN {p1:Array(Int64)}`), so a list of any length is one of the 1,000, and one longer than 128 KiB of text is refused in the person's words; numbers compared with a column of a known number type are written in the column's own type (`Array(UInt64)`, `Array(Decimal(19, 4))`; `Float64` for doubles), so the index serves them and a large identifier is compared exactly, and a choice that is no value of the type (a fraction against whole numbers, a number past the type's range, more places than its scale) is left out, since it matches nothing and ClickHouse would read it as another value (300 as an `Int8` is 44; 1.00005 as a `Decimal(19, 4)` is 1.0000); days and times are lists of `Date32` and `DateTime64(3, 'UTC')` against the stored column, which ClickHouse converts to the column's type exactly or leaves out; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
@@ -1924,9 +1931,9 @@ two readings of the table.
 
 A later join on something grouped reads the column it came from, such as
 the UUID behind its text. That column goes through both groupings beside
-it, and a time's or a number's own only where the value reads (not where a
-time shows blank or a double is not finite), so it never splits the group of
-missing values.
+it, and one that can hold what reads as missing (a time that shows blank, a
+double that is not finite, a blank in a SQLite column of numbers) only where
+its value reads, so it never splits the group of missing values.
 
 The test goes with the value: a later step, a question built on this one,
 a column of one's own, and a bucket keep it. A SQL question's column is
@@ -2546,6 +2553,16 @@ After a source is added, and on a schedule, Novi:
      nothing more, the source waits for a sync, and the next one reads
      every table through the connection as it now is. A pass still running
      after its sync finished records nothing either.
+   - A listing reads no rows. Where a column's type is told only by its
+     values (`typeAssumed`: a SQLite column declared `STRING`), the sync
+     reads them before it records the table, with a statement the dialect
+     declares (`Dialect.readKinds`) that gives kinds and no values. It is a
+     run through the [pipeline](#running-a-query) like a profile's sample:
+     the system's, as maintenance, over the first 10,000 rows, at most 30
+     seconds a table, within the pass's time. Where a statement fails, each
+     column is read by itself. A column that could not be read keeps the
+     type it had, or its declaration's, and the sync says of which tables.
+     A row policy does not change a column's type: it is the table's.
    - The admin screens follow a sync through every pass the server will
      continue, saying how many tables and schemas it has read, until it
      ends; one that stopped and will not go on says why and what to do.
@@ -2572,6 +2589,10 @@ After a source is added, and on a schedule, Novi:
    - Smallest and largest are exact or left out: a number a double cannot
      hold is not rounded. A profile is stamped with when its sample was
      computed (for a cached sample, when it was cached).
+   - A sync that gives a field another type drops its profile, in the
+     transaction that changes the type. What a profile read of a table is
+     kept only while no sync has begun or ended since it read the table's
+     fields; else the next pass reads that table again.
    - Each pass profiles at most 200 tables within 10 minutes, the least
      recently profiled first, so the next pass continues where one
      stopped. A table that fails or runs out of time is skipped.
@@ -3288,6 +3309,10 @@ reads the catalog and closes the connection when the request ends.
 - A field whose profile lists every value of the whole table is answered
   from the profile, searched on the server, with no run, for someone who
   sees every row of the table. Anyone a row policy limits gets a run.
+- Bytes, which a result shows by their size (`<2 bytes>`), are not among
+  the values listed: no filter finds them by it. Where an engine keeps
+  bytes in a column of any type, its dialect tells them apart
+  (`Dialect.isBytes`), so the statement leaves them out.
 - A dashboard filter lists what it says it lists, and nothing else: its
   own list (`list`), nothing for a free-form input (no `values`), and,
   for `targets`, each wired column on the cards the person may see.
@@ -3708,7 +3733,7 @@ classes, and each takes places within the limit:
 | --- | --- | --- |
 | Questions | Everything people see in the app: questions, cards, value lists, refreshes of kept results | The whole limit |
 | Downloads | Files of every row | The limit less the places kept for questions: a quarter of it, at least one (none for a limit of one) |
-| Maintenance | Profiling | One statement, within what downloads may hold; never the last place, so a source limited to one statement is not profiled |
+| Maintenance | Profiling, and a sync's reading of values that tell a column's type | One statement, within what downloads may hold; never the last place, so a source limited to one statement is not profiled |
 
 A run whose class has no room waits while runs of other classes behind it
 go ahead when theirs has. A source at its limit refuses with "This data
@@ -4502,7 +4527,7 @@ chosen per column, never per value:
 
 | Encoding | Values | Used for |
 | --- | --- | --- |
-| `f64` | Numbers or null | Numeric columns. `lossy` marks a column where a value had more digits than a double holds. |
+| `f64` | Numbers or null | Numeric columns. `lossy` marks a column where a value had more digits than a double holds, or could not be read as a number; `unread` beside it marks the second. |
 | `epoch-ms` | Numbers or null | Dates and datetimes, as instants. |
 | `bool` | Booleans or null | |
 | `string` | Strings or null | Text; and whole numbers too large for a double, as digits. |
@@ -5975,9 +6000,10 @@ says how.
   A ratio is rounded to 17 significant digits before placement or formatting.
   A trend compares the amounts, and a goal or a dial end is compared to
   the amount even where the two coincide on screen. A result marked
-  lossy carries a notice naming the approximate column, and one whose
-  column is marked `nonFinite` a notice that some of its values are
-  infinite or cannot be shown and appear as missing, on every
+  lossy carries a notice naming the approximate column, one whose
+  column is marked `unread` a notice that some of its values could not be
+  read and appear as missing, and one marked `nonFinite` a notice that
+  some are infinite or cannot be shown and appear as missing, on every
   visualization. For a bounded
   table or pivot, each group, cell and total of a measure carried as
   digits has its own sum and display mapping (`grid-sums.ts`).

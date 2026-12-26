@@ -25,10 +25,10 @@ Over many rows. Only in a summary's formula. Missing values are left out: the av
 | `avg(value)` | Average. | There are no values |
 | `min(value)` | Minimum. | There are no values |
 | `max(value)` | Maximum. | There are no values |
-| `median(value)` | The middle value, interpolated between the two middle ones. Not on MySQL, MariaDB and SQLite. | There are no values |
-| `percentile(value, p: …)` | The value below which the share `p` (0 to 1) of values fall, interpolated. `p`: 0 to 1. Not on MySQL, MariaDB and SQLite. | There are no values |
-| `variance(value)` | The sample variance; missing with fewer than two values. Not on Amazon Redshift, Databricks and InfluxDB. | As it says |
-| `stddev(value)` | The sample standard deviation; missing with fewer than two values. Not on Amazon Redshift, Databricks and InfluxDB. | As it says |
+| `median(value)` | The middle value, interpolated between the two middle ones. Not on MySQL, MariaDB, SQLite, Trino and Amazon Athena. | There are no values |
+| `percentile(value, p: …)` | The value below which the share `p` (0 to 1) of values fall, interpolated. `p`: 0 to 1. Not on MySQL, MariaDB, SQLite, Trino and Amazon Athena. | There are no values |
+| `variance(value)` | The sample variance; missing with fewer than two values. Not on Amazon Redshift, Databricks, InfluxDB, Trino and Amazon Athena. | As it says |
+| `stddev(value)` | The sample standard deviation; missing with fewer than two values. Not on Amazon Redshift, Databricks, InfluxDB, Trino and Amazon Athena. | As it says |
 | `countIf(condition)` | The number of rows where a condition holds. | Never |
 | `sumIf(value, condition)` | The sum of a value over the rows where a condition holds. | There are no values |
 | `share(condition)` | The share of rows (0 to 1) where a condition holds; missing for a group without rows. | As it says |

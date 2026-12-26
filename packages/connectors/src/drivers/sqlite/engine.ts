@@ -15,7 +15,7 @@ import type {
 import { columnCollations } from "../column-collations.ts";
 import { readSettings } from "./driver.ts";
 import { checkSqliteStatement, wholeText } from "./statement.ts";
-import { declaresKind, sqliteColumnType } from "./types.ts";
+import { declaresKind, saysNothing, sqliteColumnType } from "./types.ts";
 
 const BATCH_SIZE = 2000;
 const BUSY_TIMEOUT_MS = 5000;
@@ -225,7 +225,7 @@ function open(path: string, context: ConnectContext): Connection {
     async *introspect({ after, signal } = {}) {
       try {
         const listed =
-          "SELECT t.name, t.type, s.sql, v.schema_version FROM pragma_table_list AS t CROSS JOIN pragma_schema_version AS v LEFT JOIN sqlite_schema AS s ON s.name = t.name AND s.type = 'table' WHERE t.schema = 'main' AND t.type IN ('table', 'view', 'virtual') AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
+          "SELECT t.name, t.type, s.sql, v.schema_version, t.wr FROM pragma_table_list AS t CROSS JOIN pragma_schema_version AS v LEFT JOIN sqlite_schema AS s ON s.name = t.name AND s.type = 'table' WHERE t.schema = 'main' AND t.type IN ('table', 'view', 'virtual') AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
         const tables = (
           after === undefined
             ? all(`${listed} ORDER BY t.name`)
@@ -235,14 +235,15 @@ function open(path: string, context: ConnectContext): Connection {
           kind: String(row[1]),
           ddl: row[2],
           revision: String(row[3]),
+          keyed: Number(row[4]) === 1,
         }));
 
         const estimates = rowEstimates();
         let page: IntrospectedTable[] = [];
-        for (const { name, kind, ddl, revision } of tables) {
+        for (const { name, kind, ddl, revision, keyed } of tables) {
           if (signal?.aborted) throw stoppedError("cancelled");
           const table = describeTable(name, kind, estimates);
-          if (table) page.push(introspected(table, ddl, revision));
+          if (table) page.push(introspected(table, ddl, revision, keyed));
           if (page.length === PAGE_SIZE) {
             yield page;
             page = [];
@@ -389,7 +390,13 @@ function resultColumns(metadata: StatementColumnMetadata[]): RunColumn[] {
   );
 }
 
-function introspected(table: Table, ddl: unknown, revision: string): IntrospectedTable {
+/** `keyed`: a table without row ids, which SQLite keeps in the order of its primary key. */
+function introspected(
+  table: Table,
+  ddl: unknown,
+  revision: string,
+  keyed: boolean,
+): IntrospectedTable {
   const collations = columnCollations(ddl, { markStartsSpace: true, lastCollationWins: true });
   // SQLite lets a table's primary key hold missing values, several of them, unless each of
   // its columns is declared NOT NULL (as a table without row ids has them); one column
@@ -414,6 +421,9 @@ function introspected(table: Table, ddl: unknown, revision: string): Introspecte
           ? { exactGrouping: revision }
           : {}),
         baseType: type.baseType,
+        ...(table.kind !== "virtual" && saysNothing(column.declaredType)
+          ? { typeAssumed: true as const }
+          : {}),
         temporalStorage: type.temporalStorage,
         nullable: !column.notNull && !(rowId && column.primaryKey > 0),
         primaryKey: column.primaryKey > 0 && enforced,
@@ -435,8 +445,10 @@ function introspected(table: Table, ddl: unknown, revision: string): Introspecte
           ],
     ),
     partitionKey: [],
-    sortKey: [],
-    // SQLite keeps a table by its row id or its primary key, and declares no column a time.
+    sortKey: keyed
+      ? key.toSorted((a, b) => a.primaryKey - b.primaryKey).map((column) => column.name)
+      : [],
+    // SQLite declares no column a time.
     mainTime: null,
   };
 }

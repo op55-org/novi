@@ -15,8 +15,10 @@ import {
 } from "@novi/core";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { accessFor } from "../access/checker.ts";
+import { holdRound } from "../datasources/metadata.ts";
 import type { Executor } from "../db/database.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { systemSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { type RunEnvironment, runQuery } from "./run.ts";
@@ -37,6 +39,10 @@ import { compareValues, distinctValuesQuery, valuesOf } from "./values.ts";
  *   that was the whole table (`complete`); only then do its counts and
  *   range describe the table, and only then, for a field of few distinct
  *   values (`LISTED_VALUES` at most), does it keep them all (`values`).
+ * - **What it read is written only in the sync round it read it in**
+ *   (`dataSources.syncRound`): a sync in between may have found the table
+ *   otherwise, twice even and the same again, so its samples say nothing
+ *   sure of it now. The next pass takes that table first.
  * - Extremes are exact or left out: a number a double cannot hold is not
  *   rounded into one. A fingerprint is stamped with when its sample was
  *   computed, which for a cached sample is when it was cached.
@@ -146,7 +152,9 @@ export async function profileDatasource(
       now: services.clock.now().getTime(),
     };
     try {
-      profiledFields += await profileTable(services, environment, datasourceId, table);
+      const profiled = await profileTable(services, environment, datasourceId, table);
+      if (profiled === null) continue;
+      profiledFields += profiled;
     } catch (error) {
       if (isNoviError(error) && ["datasource-unavailable", "unsupported"].includes(error.code)) {
         services.logger.info("Profiling stopped: the data source cannot run queries now.", {
@@ -175,13 +183,22 @@ export async function profileDatasource(
   });
 }
 
-/** Profiles the fields of one table; returns how many. */
+/**
+ * Profiles the fields of one table; returns how many, or null where a sync
+ * began or ended meanwhile, and what was read after that is left out.
+ */
 async function profileTable(
   services: Services,
   env: RunEnvironment,
   datasourceId: string,
   table: { id: string; schema: string | null; name: string },
-): Promise<number> {
+): Promise<number | null> {
+  // Before the fields, so they are of this round or of one that ends it.
+  const [source] = await services.db
+    .select({ round: dataSources.syncRound })
+    .from(dataSources)
+    .where(eq(dataSources.id, datasourceId));
+  if (!source) return null;
   const fieldRows = await services.db
     .select({ id: fields.id, name: fields.name, baseType: fields.baseType })
     .from(fields)
@@ -198,10 +215,22 @@ async function profileTable(
   for (let start = 0; start < chosen.length; start += COLUMNS_PER_QUERY) {
     const chunk = chosen.slice(start, start + COLUMNS_PER_QUERY);
     const fingerprints = await sample(env, datasourceId, table, chunk);
-    for (const [fieldId, fingerprint] of fingerprints) {
-      await services.db.update(fields).set({ fingerprint }).where(eq(fields.id, fieldId));
-      count++;
-    }
+    const written = await transaction(services.db, async (tx) => {
+      if (!(await holdRound(tx, datasourceId, source.round))) return false;
+      for (const { id, baseType } of chunk) {
+        const fingerprint = fingerprints.get(id);
+        if (!fingerprint) continue;
+        // The round itself, still reading, may have given the field another type and dropped
+        // what was known of its values: a sample of the type before does not bring it back.
+        await tx
+          .update(fields)
+          .set({ fingerprint })
+          .where(and(eq(fields.id, id), eq(fields.baseType, baseType)));
+      }
+      return true;
+    });
+    if (!written) return null;
+    count += fingerprints.size;
   }
   return count;
 }
@@ -309,6 +338,7 @@ async function listValues(
     kind: "profile",
     origin: "composed",
     source: { type: "query", query },
+    choices: true,
     rowLimit: LISTED_VALUES,
     timeoutMs: QUERY_TIMEOUT_MS,
   });

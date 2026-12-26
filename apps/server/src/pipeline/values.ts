@@ -53,6 +53,8 @@ import {
  *   rows: runs ask for one more than they keep, so they know whether there
  *   are more. A list that is complete is sorted afterwards on the server;
  *   one that is not (`truncated`) stays in the order found.
+ * - **Only values a filter finds.** Bytes, which a result shows by their
+ *   size, are not among them, in a column of text either (`choices`).
  * - **Their own limits.** At most `valuesMaxRows` values, within
  *   `valuesTimeoutMs` for the whole request, waiting for a place at the data
  *   source included. A list out of time is not an error: it is incomplete
@@ -169,10 +171,13 @@ export function distinctValuesQuery(
   };
 }
 
-/** The values in a result's first column, without missing ones, in the result's order. */
+/**
+ * The values in a result's first column, without missing ones, in the
+ * result's order. What is shown for bytes is their size, no value of theirs.
+ */
 export function valuesOf(result: ResultSet): FilterValue[] {
   const data = result.data[0];
-  if (data === undefined) return [];
+  if (data === undefined || result.columns[0]?.baseType === "binary") return [];
   const out: FilterValue[] = [];
   for (let row = 0; row < result.rowCount; row++) {
     const value = valueAt(data, row);
@@ -267,7 +272,7 @@ async function fromProfileOf(
  */
 async function listByRunning(
   time: ListingTime,
-  spec: Omit<RunSpec, "rowLimit" | "timeoutMs" | "source">,
+  spec: Omit<RunSpec, "rowLimit" | "timeoutMs" | "source" | "choices">,
   query: StructuredQuery,
   wanted: number,
 ): Promise<Listed> {
@@ -285,6 +290,7 @@ async function listByRunning(
     const result = await runQuery(time.env, {
       ...spec,
       source: { type: "query", query: some },
+      choices: true,
       rowLimit: wanted,
       timeoutMs: Math.max(1, time.until - Date.now()),
     });

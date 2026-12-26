@@ -150,6 +150,17 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
+    source: "Some {column} values could not be read and appear as missing.",
+    where: "beside",
+    type: "table",
+    result: () =>
+      fixtures.makeResult(
+        [{ ...COUNT, baseType: "decimal", lossy: true, unread: true }],
+        [[1.5], [null]],
+      ),
+    settings: {},
+  },
+  {
     source: "Some {column} values are infinite or cannot be shown, and appear as missing.",
     where: "beside",
     type: "table",

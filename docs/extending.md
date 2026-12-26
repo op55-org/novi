@@ -1084,6 +1084,11 @@ In short:
   service may echo a key as a name. The server does so for a sync's state with
   the secrets as they were saved, so use a secret as it was saved: refuse a key
   or a token with blanks around it, and do not trim it on its way.
+- **A listing reads no rows.** Where the engine's catalog can name a type
+  that says nothing of a column's values, the driver sets `typeAssumed` on
+  the column and declares `resumesListing`, and the dialect declares the
+  statement that tells what the values are (`Dialect.readKinds`). The sync
+  runs it through the pipeline, as upkeep, before it records the table.
 - **No connection is left behind**, and none returns to the pool with
   session state.
 - **Every connection goes through the `ConnectContext`**: `resolveHost`
@@ -1346,14 +1351,16 @@ covers. What most often needs care:
   `packages/sql/test/stored-text.test.ts`, which works out every answer
   from the values' text.
 - **Stored values read as something else** (`storedRead`): given a
-  column and its database type, say how it is read, as it is or through
-  an expression, and how a comparison with a constant is written on the
-  column as stored so the engine can still skip data. A double type that
+  column and what is known of it (`StoredFacts`), say how it is read, as
+  it is or through an expression, and how a comparison with a constant is
+  written on the column as stored so the engine can still skip data. A double type that
   can hold infinity or not a number is read with those as missing
   (`finiteRead`); a number offered as true or false is read as "not
   zero"; a time the engine holds that names no day is missing, with
-  `present` saying so on the stored column for filters. Text can be read
-  here too, as the MySQL family does, with `compare` for one value and
+  `present` saying so on the stored column for filters; a blank in a
+  column of numbers is missing where the engine keeps text there, as
+  SQLite does, except in a column that holds none (`complete`). Text can
+  be read here too, as the MySQL family does, with `compare` for one value and
   `key` for joins. The compiler applies it on every path a column is
   read, times included (before `time.read`). Where `present` is given,
   give `absent` too: where the column as read is missing, written as
@@ -1507,7 +1514,8 @@ on every engine, or its default is never wrong, only slower:
 | Member | Left out | What holds it |
 | --- | --- | --- |
 | `storedText` | Text types read as stored | `stored-text.test.ts`, on the engine's `textTypes` |
-| `storedRead` | Every column read as it is | `nonfinite.test.ts` (doubles that are not finite), `typed-vectors.test.ts` (numbers offered as true or false, `flagTypes`) |
+| `storedRead` | Every column read as it is | `nonfinite.test.ts` (doubles that are not finite), `typed-vectors.test.ts` (numbers offered as true or false, `flagTypes`), `sqlite.test.ts` (blanks among numbers) |
+| `isBytes` | A column of text is taken to hold text alone, as on every engine that checks a column's type | `sqlite-types-by-values.test.ts` in `apps/server` (SQLite, which does not) |
 | `double` | No cast to a double | `doubles.test.ts` |
 | `expansions` | Each aggregate as written | `aggregates.test.ts`, `numbers.test.ts` |
 | `time.instantAs` | An instant bound as an instant | `storage.test.ts`, `clock.test.ts`, `zones.test.ts` |

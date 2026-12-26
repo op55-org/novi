@@ -1,4 +1,4 @@
-import { type BaseType, formatLocal, ZONED_EVERYWHERE } from "@novi/core";
+import { formatLocal, ZONED_EVERYWHERE } from "@novi/core";
 import {
   binWriter,
   likePattern,
@@ -12,6 +12,7 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
+  StoredFacts,
   StoredRead,
   TextMatch,
 } from "../dialect.ts";
@@ -502,10 +503,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * zero, and one on a time compares the stored column and checks the day
    * beside it, so indexes still serve both.
    */
-  function storedRead(
-    column: Sql,
-    stored: { baseType: BaseType; databaseType: string | undefined },
-  ): StoredRead | undefined {
+  function storedRead(column: Sql, stored: StoredFacts): StoredRead | undefined {
     const type = stored.databaseType;
     if (stored.baseType === "string")
       return type === undefined ? undefined : textRead(column, type);

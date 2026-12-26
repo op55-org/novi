@@ -80,6 +80,11 @@ export interface CollectedColumn {
    */
   lossy?: true;
   /**
+   * Set beside `lossy` when a value could not be read as the column's type
+   * and became null.
+   */
+  unread?: true;
+  /**
    * Set when a value that is not finite became null: a number that is not one, is infinite, or is
    * past the largest double, an engine's infinite date, and a date or time outside the epoch
    * milliseconds a result holds.
@@ -250,9 +255,14 @@ function makeBuilder(
 
 type Head = Pick<CollectedColumn, "name" | "databaseType" | "baseType">;
 
-function flags(lossy: boolean, nonFinite: boolean): Pick<CollectedColumn, "lossy" | "nonFinite"> {
-  const out: Pick<CollectedColumn, "lossy" | "nonFinite"> = {};
-  if (lossy) out.lossy = true;
+function flags(
+  lossy: boolean,
+  unread: boolean,
+  nonFinite: boolean,
+): Pick<CollectedColumn, "lossy" | "unread" | "nonFinite"> {
+  const out: Pick<CollectedColumn, "lossy" | "unread" | "nonFinite"> = {};
+  if (lossy || unread) out.lossy = true;
+  if (unread) out.unread = true;
   if (nonFinite) out.nonFinite = true;
   return out;
 }
@@ -325,7 +335,7 @@ class InferredBuilder implements Builder {
       encoding: this.#kind ? "f64" : "string",
       data: this.#numbers,
       inferredFrom,
-      ...flags(false, this.#nonFinite),
+      ...flags(false, false, this.#nonFinite),
     };
   }
 }
@@ -342,6 +352,7 @@ class IntegerBuilder implements Builder {
   #numbers: (number | null)[] | null = [];
   #digits: (string | null)[] | null = null;
   #lossy = false;
+  #unread = false;
   #nonFinite = false;
   #head: Head;
   /** Whether one of the values counted (`grow`) makes the column digits. */
@@ -375,7 +386,7 @@ class IntegerBuilder implements Builder {
   add(value: DriverValue): void {
     let read = value === null ? null : readWhole(value);
     if (read === null) {
-      if (value !== null) this.#lossy = true;
+      if (value !== null) this.#unread = true;
     } else if (typeof read === "string") {
       // Past 2^53 a double may already have lost digits on its way here.
       if (typeof value === "number") this.#lossy = true;
@@ -401,14 +412,14 @@ class IntegerBuilder implements Builder {
         ...this.#head,
         encoding: "string",
         data: this.#digits,
-        ...flags(this.#lossy, this.#nonFinite),
+        ...flags(this.#lossy, this.#unread, this.#nonFinite),
       };
     }
     return {
       ...this.#head,
       encoding: "f64",
       data: this.#numbers ?? [],
-      ...flags(this.#lossy, this.#nonFinite),
+      ...flags(this.#lossy, this.#unread, this.#nonFinite),
     };
   }
 }
@@ -467,6 +478,7 @@ function namesPastRange(value: string): boolean {
 class NumberBuilder implements Builder {
   #values: (number | null)[] = [];
   #lossy = false;
+  #unread = false;
   #nonFinite = false;
   #head: Head;
   #decimal: boolean;
@@ -506,7 +518,7 @@ class NumberBuilder implements Builder {
       }
     }
     if (number === null) {
-      this.#lossy = true;
+      this.#unread = true;
       this.#values.push(null);
     } else if (!Number.isFinite(number)) {
       this.#nonFinite = true;
@@ -521,7 +533,7 @@ class NumberBuilder implements Builder {
       ...this.#head,
       encoding: "f64",
       data: this.#values,
-      ...flags(this.#lossy, this.#nonFinite),
+      ...flags(this.#lossy, this.#unread, this.#nonFinite),
     };
   }
 }
@@ -583,7 +595,7 @@ function losesDigits(text: string, value: number): boolean {
 
 class BooleanBuilder implements Builder {
   #values: (boolean | null)[] = [];
-  #lossy = false;
+  #unread = false;
   #head: Head;
 
   constructor(head: Head) {
@@ -592,12 +604,17 @@ class BooleanBuilder implements Builder {
 
   add(value: DriverValue): void {
     const read = value === null ? null : RESULT_READERS.flag(value);
-    if (read === undefined) this.#lossy = true;
+    if (read === undefined) this.#unread = true;
     this.#values.push(read ?? null);
   }
 
   finish(): CollectedColumn {
-    return { ...this.#head, encoding: "bool", data: this.#values, ...flags(this.#lossy, false) };
+    return {
+      ...this.#head,
+      encoding: "bool",
+      data: this.#values,
+      ...flags(false, this.#unread, false),
+    };
   }
 }
 
@@ -610,7 +627,7 @@ const resultClock = { clockStart, zonedParts, zonedToEpoch };
 
 class TimeBuilder implements Builder {
   #values: (number | null)[] = [];
-  #lossy = false;
+  #unread = false;
   #nonFinite = false;
   #head: Head;
   #mode: TimeMode;
@@ -629,7 +646,7 @@ class TimeBuilder implements Builder {
     }
     const epoch = RESULT_READERS.readTime(value, this.#mode, this.#zone, resultClock);
     if (epoch === "bad") {
-      this.#lossy = true;
+      this.#unread = true;
       this.#values.push(null);
     } else if (epoch === "non-finite") {
       // An engine's "infinity" (a row valid for ever) must not cost a person the whole answer.
@@ -645,7 +662,7 @@ class TimeBuilder implements Builder {
       ...this.#head,
       encoding: "epoch-ms",
       data: this.#values,
-      ...flags(this.#lossy, this.#nonFinite),
+      ...flags(false, this.#unread, this.#nonFinite),
     };
   }
 }
