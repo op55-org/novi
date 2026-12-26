@@ -2458,7 +2458,14 @@ describe("what BigQuery refuses", () => {
       fail: (connection) => running(connection, "SELECT 1/0", {}),
       stop: (connection) => running(connection, "SELECT slow", { timeoutMs: 200 }),
     };
-    type Place = { act: string; request: number; path: string[] };
+    type Place = { act: string; asked: string; path: string[] };
+    // What a request asks, not which in turn it is: how often a job is asked after is the clock's.
+    const askedBy = (seen: Seen) =>
+      [
+        seen.method,
+        seen.path.replace(/(\/(?:jobs|queries)\/)[^/]+/, "$1*"),
+        ...("pageToken" in seen.query ? ["a later page"] : []),
+      ].join(" ");
     const textsIn = (value: unknown): string[][] => {
       if (typeof value === "string") return [[]];
       if (typeof value !== "object" || value === null) return [];
@@ -2467,48 +2474,53 @@ describe("what BigQuery refuses", () => {
       );
     };
     // Every text of every answer to each act, as it goes well.
-    const places: Place[] = [];
+    const places = new Map<string, Place>();
     for (const [act, work] of Object.entries(acts)) {
       const { one, connection, end } = await fresh();
-      let request = 0;
       one.alters((body, seen) => {
         if (seen.host === SIGN_IN) return;
         // A row's values are data.
         for (const path of textsIn(body)) {
-          if (path[0] !== "rows") places.push({ act, request, path });
+          const place = { act, asked: askedBy(seen), path };
+          if (path[0] !== "rows") places.set(JSON.stringify(place), place);
         }
-        request += 1;
       });
       await work(connection).catch(() => undefined);
       await end();
     }
-    expect(new Set(places.map(({ act }) => act))).toEqual(new Set(Object.keys(acts)));
-    expect(places.length).toBeGreaterThan(40);
+    expect(new Set([...places.values()].map(({ act }) => act))).toEqual(new Set(Object.keys(acts)));
+    expect(places.size).toBeGreaterThan(40);
     const leaks: (Place & { escaped: boolean })[] = [];
-    const attempt = async (place: Place, escaped: boolean) => {
+    const unasked: typeof leaks = [];
+    const attempt = async (place: Place, escaped: boolean, tries = 5): Promise<void> => {
       const { one, connection, end } = await fresh(escaped);
-      let request = 0;
       let token = "";
+      // The first answer to such a request that has a text there.
       one.alters((body, seen) => {
-        if (seen.host === SIGN_IN) return;
-        if (request++ !== place.request) return;
-        token = seen.headers.authorization?.slice(7) ?? "";
+        if (seen.host === SIGN_IN || token !== "" || askedBy(seen) !== place.asked) return;
         const holder = place.path
           .slice(0, -1)
           .reduce<unknown>((value, key) => (value as Record<string, unknown>)?.[key], body);
         const last = place.path.at(-1) ?? "";
-        if (typeof holder === "object" && holder !== null) {
-          (holder as Record<string, unknown>)[last] = token;
-        }
+        if (typeof holder !== "object" || holder === null) return;
+        const holding = holder as Record<string, unknown>;
+        if (typeof holding[last] !== "string") return;
+        token = seen.headers.authorization?.slice(7) ?? "";
+        holding[last] = token;
       });
       const outcome = await acts[place.act]?.(connection).catch(everythingOf);
       await end();
-      if (token === "" || JSON.stringify(outcome).includes(token)) {
-        leaks.push({ ...place, escaped });
+      if (token !== "") {
+        if (JSON.stringify(outcome).includes(token)) leaks.push({ ...place, escaped });
+      } else if (tries > 1) {
+        // On a busy machine a run can end by its own clock before it asks this.
+        await attempt(place, escaped, tries - 1);
+      } else {
+        unasked.push({ ...place, escaped });
       }
     };
     // Many at once: a stop that is not confirmed waits for its job's own limit.
-    const waiting = places.flatMap((place) => [
+    const waiting = [...places.values()].flatMap((place) => [
       { place, escaped: false },
       { place, escaped: true },
     ]);
@@ -2518,7 +2530,7 @@ describe("what BigQuery refuses", () => {
       }
     };
     await Promise.all(Array.from({ length: 12 }, worker));
-    expect(leaks).toEqual([]);
+    expect({ leaks, unasked }).toEqual({ leaks: [], unasked: [] });
   }, 120_000);
 
   it("reads a token said back in a refusal that is not BigQuery's, however it is written", async () => {
