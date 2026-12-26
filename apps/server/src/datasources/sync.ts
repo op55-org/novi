@@ -1027,16 +1027,20 @@ export const syncKey = (datasourceId: string) => `sync:${datasourceId}`;
 
 /**
  * Queues a sync of one source now, unless one is already waiting or
- * running. Returns the new job's id, or null when one was already there.
+ * running; `sooner` (a person asked, or changed what it failed for) brings
+ * one that waits to be tried again forward to now. Returns the new job's id,
+ * or null when one was already there.
  */
 export async function queueSync(
   services: Pick<Services, "jobs">,
   executor: Executor,
   datasourceId: string,
+  { sooner = false }: { sooner?: boolean } = {},
 ): Promise<string | null> {
   return services.jobs.enqueue(executor, {
     kind: "sync",
     payload: { datasourceId },
     dedupeKey: syncKey(datasourceId),
+    sooner,
   });
 }

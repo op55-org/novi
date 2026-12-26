@@ -9569,7 +9569,9 @@ startup.
   claim that holds it may record how it ended. Jobs therefore run at least once, and each kind has a
   deadline past which it is stopped. A failed job is tried again after 30
   seconds and 2 minutes, unless its handler says another attempt would
-  meet the same failure (`WouldRepeat`): it then fails at once. How each
+  meet the same failure (`WouldRepeat`): it then fails at once. A sync a
+  person asks for, or whose connection they change, does not wait out that
+  pause. How each
   way a run ends is handled is stated once, in `jobs/queue.ts`; for a
   synced source's sync, in `datasources/synced.ts`.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`

@@ -348,10 +348,14 @@ describe("sync", () => {
       lastError: "The database refused the connection: is it running?",
     });
     server.fake.introspectError = undefined;
-    server.clock.advance(60 * 60 * 1000);
-    await server.services.jobs.runDue();
-    const recovered = await admin.ok(datasourceRoutes.get, { params: { id: sourceId } });
-    expect(recovered.sync.status).toBe("ok");
+    const status = async () => {
+      await server.services.jobs.runDue();
+      return (await admin.ok(datasourceRoutes.get, { params: { id: sourceId } })).sync.status;
+    };
+    // It is tried again by itself after a pause, and at once when an administrator asks.
+    expect(await status()).toBe("failed");
+    await admin.ok(datasourceRoutes.sync, { params: { id: sourceId } });
+    expect(await status()).toBe("ok");
   });
 
   it("queues each source again when its interval has passed, and not before", async () => {
