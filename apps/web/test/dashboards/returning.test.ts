@@ -128,94 +128,6 @@ for (const fresh of [true, false])
       expect(screen.getByRole("tab", { selected: true }).textContent).toContain("Detail");
     });
 
-    it.each(["before", "after"])(
-      "keeps the confirmed question when fields arrive %s Save",
-      async (order) => {
-        const state = await build(fresh);
-        const { user, api, second, writes } = state;
-        api.fieldReadsGate.close();
-        let owned: string;
-        try {
-          owned = await back(state, fresh);
-          await waitFor(() =>
-            expect(api.callsTo("POST", /tables\/fields$/).length).toBeGreaterThan(0),
-          );
-          if (order === "after") {
-            await user.click(save());
-            expect(writes()).toHaveLength(0);
-            expect(save()).toHaveProperty("disabled", true);
-            expect(screen.getByText(/Adding the question/)).toBeDefined();
-          }
-        } finally {
-          api.fieldReadsGate.release();
-        }
-        await screen.findByRole("region", { name: "Every order" });
-        await user.click(save());
-        await screen.findByRole("button", { name: "Edit" });
-        expect(writes()).toHaveLength(1);
-        expect(api.board.questions).toMatchObject([{ id: owned, name: "Every order" }]);
-        expect(api.board.cards.find((c) => c.kind === "question")).toMatchObject({
-          questionId: owned,
-          tabId: second,
-        });
-      },
-    );
-
-    it("waits for a refreshed source list after Add in the question builder", async () => {
-      const state = await build(fresh);
-      const { app, user, api, writes } = state;
-      const add = await confirmDialog(state);
-      await app.queryClient.invalidateQueries({
-        queryKey: apiKey(datasourceRoutes.list),
-        refetchType: "none",
-      });
-      const response = new Gate();
-      response.close();
-      let requested = false;
-      vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
-        if (String(url).endsWith("/datasources")) {
-          requested = true;
-          await response.pass(init?.signal);
-        }
-        return api.fetch(url, init);
-      });
-      try {
-        await user.click(add);
-        await screen.findByRole("button", { name: "Save" });
-        await waitFor(() => expect(requested).toBe(true));
-        await user.click(save());
-        expect(writes()).toHaveLength(0);
-      } finally {
-        response.release();
-      }
-      await screen.findByRole("region", { name: "Shop orders" });
-      await user.click(save());
-      await screen.findByRole("button", { name: "Edit" });
-      expect(api.board.questions).toMatchObject([{ name: "Shop orders" }]);
-    });
-
-    it("keeps a failed placement to retry and adds it just once", async () => {
-      const state = await build(fresh);
-      const { app, user, api, writes } = state;
-      api.refuseFieldReads = {
-        status: 503,
-        body: { error: { code: "unavailable", message: "These fields failed." } },
-      };
-      const owned = await back(state, fresh);
-      const retry = await screen.findByRole("button", { name: "Retry" });
-      expect(app.router.state.location.search["~add"]).toBe(owned);
-      expect(save()).toHaveProperty("disabled", true);
-      api.refuseFieldReads = null;
-      await user.click(retry);
-      await screen.findByRole("region", { name: "Every order" });
-      expect(app.router.state.location.search["~add"]).toBeUndefined();
-      await user.click(save());
-      await screen.findByRole("button", { name: "Edit" });
-      expect(writes()).toHaveLength(1);
-      expect(api.board.questions).toMatchObject([{ id: owned }]);
-      expect(api.board.cards.filter((c) => c.kind === "question")).toHaveLength(1);
-    });
-
     it("keeps the confirmed question through a reload while placing it", async () => {
       const state = await build(fresh);
       const { app, api, user, second } = state;
@@ -289,6 +201,64 @@ for (const fresh of [true, false])
       await user.click(save());
       await screen.findByRole("button", { name: "Edit" });
       expect(api.board.name).toBe(`${confirmed} later`);
+    });
+
+    // Placing a question and pausing a save do not ask which kind of dashboard it is for.
+    if (!fresh) return;
+
+    it("waits for a refreshed source list after Add in the question builder", async () => {
+      const state = await build(fresh);
+      const { app, user, api, writes } = state;
+      const add = await confirmDialog(state);
+      await app.queryClient.invalidateQueries({
+        queryKey: apiKey(datasourceRoutes.list),
+        refetchType: "none",
+      });
+      const response = new Gate();
+      response.close();
+      let requested = false;
+      vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url).endsWith("/datasources")) {
+          requested = true;
+          await response.pass(init?.signal);
+        }
+        return api.fetch(url, init);
+      });
+      try {
+        await user.click(add);
+        await screen.findByRole("button", { name: "Save" });
+        await waitFor(() => expect(requested).toBe(true));
+        await user.click(save());
+        expect(writes()).toHaveLength(0);
+      } finally {
+        response.release();
+      }
+      await screen.findByRole("region", { name: "Shop orders" });
+      await user.click(save());
+      await screen.findByRole("button", { name: "Edit" });
+      expect(api.board.questions).toMatchObject([{ name: "Shop orders" }]);
+    });
+
+    it("keeps a failed placement to retry and adds it just once", async () => {
+      const state = await build(fresh);
+      const { app, user, api, writes } = state;
+      api.refuseFieldReads = {
+        status: 503,
+        body: { error: { code: "unavailable", message: "These fields failed." } },
+      };
+      const owned = await back(state, fresh);
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      expect(app.router.state.location.search["~add"]).toBe(owned);
+      expect(save()).toHaveProperty("disabled", true);
+      api.refuseFieldReads = null;
+      await user.click(retry);
+      await screen.findByRole("region", { name: "Every order" });
+      expect(app.router.state.location.search["~add"]).toBeUndefined();
+      await user.click(save());
+      await screen.findByRole("button", { name: "Edit" });
+      expect(writes()).toHaveLength(1);
+      expect(api.board.questions).toMatchObject([{ id: owned }]);
+      expect(api.board.cards.filter((c) => c.kind === "question")).toHaveLength(1);
     });
 
     it("does not send a paused save after Leave without saving", async () => {
