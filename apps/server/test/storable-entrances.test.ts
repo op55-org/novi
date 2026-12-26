@@ -197,6 +197,25 @@ describe("what an agent sends", () => {
     expect(JSON.stringify(server.logs.lines)).not.toContain(MARK);
   });
 
+  it("is refused in a few words, however long the place it names is", async () => {
+    const key = "k".repeat(2_000);
+    for (const clientInfo of [
+      { name: { [key]: NUL }, version: "1" },
+      { name: "Desk agent", version: { [key]: { [key]: HALF } } },
+    ]) {
+      const response = await introduced(clientInfo);
+      expect(response.status).toBe(400);
+      const { error } = (await response.json()) as { error: { code: number; message: string } };
+      expect(error.code).toBe(-32600);
+      const [, path = ""] = /\((params\.clientInfo\..*)\)$/s.exec(error.message) ?? [];
+      const [shown = "", cut = ""] = path.split("… ");
+      expect(shown).toMatch(/^params\.clientInfo\.(name|version)\.k+$/);
+      expect(shown).toHaveLength(1_000);
+      expect(cut).toMatch(/^\(cut, [\d,]+ characters in full\)$/);
+      expect(error.message.length).toBeLessThan(1_300);
+    }
+  });
+
   it("is shown by a name cut between characters, when it can be kept", async () => {
     const [name, version] = [`${"n".repeat(79)}😀`, `${"1".repeat(29)}😀`];
     expect((await introduced({ name, version })).status).toBe(200);

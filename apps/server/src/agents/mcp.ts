@@ -11,6 +11,7 @@ import {
   AGENT_SCOPES,
   type AgentSettings,
   type Json,
+  listedIssues,
   MCP_PROTOCOL_REVISIONS,
   NoviError,
   textProblems,
@@ -220,13 +221,19 @@ function saidClient(body: unknown): { at: string[]; name: unknown; version: unkn
  * The refusal of a client whose name or version Novi's database cannot
  * hold; null for any other. Both are kept with the token, so they are held
  * to the rule every text that comes in is (`textProblems`), and never kept
- * as other text; the rest of a message is judged by the tool it calls.
+ * as other text; the rest of a message is judged by the tool it calls. A
+ * client says both as it likes, also as an object with keys of any length,
+ * so the place is told as every refusal tells one (`listedIssues`).
  */
 function refusedClient(client: { at: string[]; name: unknown; version: unknown }): string | null {
   const said = { name: client.name, version: client.version };
-  const [problem] = textProblems(said);
-  if (problem === undefined) return null;
-  return `The client's ${String(problem.path[0])} cannot be kept with its token. ${problem.message} (${[...client.at, ...problem.path].join(".")})`;
+  const problems = textProblems(said);
+  const [problem] = problems;
+  const [issue] = listedIssues(
+    problems.map(({ path, message }) => ({ path: [...client.at, ...path], message })),
+  );
+  if (problem === undefined || issue === undefined) return null;
+  return `The client's ${String(problem.path[0])} cannot be kept with its token. ${issue.message} (${issue.path})`;
 }
 
 /** The request a 2025 client's `notifications/cancelled` names, or null for any other message. */
