@@ -1,5 +1,6 @@
 import {
   authRoutes,
+  DEFAULT_ADMISSION,
   meRoutes,
   type SignInFailure,
   signInProviderRoutes,
@@ -11,7 +12,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { Browser } from "./support/browser.ts";
 import type { Misbehaviour, TestPerson } from "./support/oidc-provider.ts";
-import { ORIGIN } from "./support/server.ts";
+import { createTestServer, ORIGIN } from "./support/server.ts";
 import { person, type SsoWorld, ssoWorld } from "./support/sso.ts";
 import { elapse } from "./support/time.ts";
 
@@ -148,6 +149,52 @@ describe("signing in", () => {
     // Nothing was sent to the provider to sign out there.
     expect(world.idp.requests.filter((path) => path.includes("logout"))).toEqual([]);
   });
+});
+
+describe("two apps of one process", () => {
+  it("each send people to a provider of the same ID as their own client", async () => {
+    // One database copied for another app: the provider's ID, revision, and issuer are the same.
+    const id = "5f0c7a52-3d53-4b0e-9d5e-0a4f1f3d7c11";
+    const apps = await Promise.all(
+      ["client-of-one", "client-of-another"].map(async (clientId) => {
+        // With the kinds of sign-in every server has, not ones made for this test.
+        const server = await createTestServer({ env: { NOVI_SIGN_IN_LOOPBACK_HTTP: "true" } });
+        const admin = await server.setupAdmin();
+        const made = await admin.ok(signInProviderRoutes.create, {
+          body: {
+            type: "oidc",
+            slug: "oidc",
+            name: "Acme",
+            settings: { issuer: world.idp.issuer, clientId },
+            admission: DEFAULT_ADMISSION,
+            groupMappings: [],
+            attributeMappings: [],
+          },
+        });
+        await server.services.db.execute(
+          sql`update sign_in_providers set id = ${id} where id = ${made.id}`,
+        );
+        const { revision } = await admin.ok(signInProviderRoutes.setEnabled, {
+          params: { id },
+          body: { enabled: true },
+        });
+        return { server, clientId, revision };
+      }),
+    );
+    try {
+      expect(new Set(apps.map((app) => app.revision)).size).toBe(1);
+      // Twice around, so each is asked again once the other's answer is there to be mistaken for its own.
+      for (const { server, clientId } of [...apps, ...apps]) {
+        const { redirectUrl } = await new Browser(server).ok(authRoutes.startProvider, {
+          params: { id },
+          body: {},
+        });
+        expect(new URL(redirectUrl).searchParams.get("client_id")).toBe(clientId);
+      }
+    } finally {
+      await Promise.all(apps.map((app) => app.server.stop()));
+    }
+  }, 60_000);
 });
 
 describe("refusing", () => {

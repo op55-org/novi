@@ -175,8 +175,13 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
   const timeoutMs = options.timeoutMs ?? 10_000;
   const maxBytes = options.maxBytes ?? 1024 * 1024;
   const discoveryTtlMs = options.discoveryTtlMs ?? 5 * 60_000;
-  /** What each provider's issuer published, at its revision. */
-  const discovered = new Map<string, Discovered>();
+  /**
+   * What each provider's issuer published, at its revision, for the app
+   * that asked: it holds that app's client and its way out, and apps of one
+   * process share this kind of provider while their databases may hold a
+   * provider of the same ID.
+   */
+  const discovered = new WeakMap<Services, Map<string, Discovered>>();
 
   const outboundFor = (services: Services): Outbound =>
     createOutbound({
@@ -232,7 +237,9 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
     provider: RedirectProviderConfig,
   ): Promise<client.Configuration> {
     const settings = readSettings(services, provider.settings);
-    const cached = discovered.get(provider.id);
+    const known = discovered.get(services) ?? new Map<string, Discovered>();
+    discovered.set(services, known);
+    const cached = known.get(provider.id);
     const now = Date.now();
     if (
       cached &&
@@ -243,7 +250,7 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
       return cached.config;
     }
     const config = await discover(services, settings, provider.secrets.clientSecret);
-    discovered.set(provider.id, {
+    known.set(provider.id, {
       revision: provider.revision,
       issuer: settings.issuer,
       at: now,
