@@ -11,7 +11,8 @@ import {
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { createDashboardWith, saveDashboard } from "../../content/dashboards.ts";
-import { createQuestion, updateQuestion, type WithinChange } from "../../content/questions.ts";
+import { createQuestion, updateQuestion } from "../../content/questions.ts";
+import type { DraftSave } from "../../content/save.ts";
 import type { Executor } from "../../db/database.ts";
 import { drafts, revisions } from "../../db/schema.ts";
 import { appLink } from "../answers.ts";
@@ -44,27 +45,29 @@ function requireNames(parsed: { success: boolean; error?: z.ZodError }): void {
   );
 }
 
-/** Thrown inside a save's transaction when another save finished the draft first; undoes the save. */
+/** Another save finished the draft while publication was being prepared. */
 class PublishedMeanwhile extends Error {}
 
-/**
- * Finishes the draft with the save `changed` is, in that save's
- * transaction (`finishDraft`), and records the change's description with
- * its revision. Another save that finished it first, another call's or its
- * person's on the page, makes this one undo its save.
- */
-function markPublished(
-  context: ToolContext,
-  row: DraftRow,
-  change: string,
-  done: () => void,
-): WithinChange {
-  return async (tx, changed) => {
-    if (!(await finishDraft(tx, row.id, changed, new Date(context.now)))) {
-      throw new PublishedMeanwhile();
-    }
-    await noteRevision(tx, context, row.kind, changed, change);
-    done();
+/** Take the draft lock in the same order as the page, then mark the revision this publish writes. */
+function markPublished(context: ToolContext, row: DraftRow, change: string): DraftSave {
+  return async (tx) => {
+    const [locked] = await tx
+      .select({ publishedAt: drafts.publishedAt })
+      .from(drafts)
+      .where(
+        and(
+          eq(drafts.id, row.id),
+          eq(drafts.userId, context.subject.userId),
+          eq(drafts.tokenId, context.subject.invocation.tokenId),
+        ),
+      )
+      .for("update");
+    if (!locked) throw noDraft();
+    if (locked.publishedAt !== null) throw new PublishedMeanwhile();
+    return async (tx, changed) => {
+      await finishDraft(tx, row.id, changed, new Date(context.now));
+      await noteRevision(tx, context, row.kind, changed, change);
+    };
   };
 }
 
@@ -167,10 +170,8 @@ export const publishDraft = defineTool({
     // Where it may write, and that it changes nothing it may not see, each save decides in its
     // own transaction through the token's checker; a refusal is told with what to do instead.
     // Whether this call's save is the one that published it; a save undone later never says so.
-    let mine = false;
-    const within = markPublished(context, row, input.change, () => {
-      mine = true;
-    });
+    let mine = true;
+    const draft = markPublished(context, row, input.change);
     const collectionId = input.collectionId ?? row.collectionId ?? subject.personalCollectionId;
     try {
       if (row.kind === "question") {
@@ -187,7 +188,7 @@ export const publishDraft = defineTool({
             .safeParse({ name: fields.name, visualization: fields.visualization }),
         );
         if (row.replacesId === null) {
-          await createQuestion(services, checker, actor, { ...fields, collectionId }, { within });
+          await createQuestion(services, checker, actor, { ...fields, collectionId }, { draft });
         } else {
           await updateQuestion(
             services,
@@ -195,7 +196,7 @@ export const publishDraft = defineTool({
             actor,
             row.replacesId,
             { ...fields, revision: row.replacesRevision ?? 1 },
-            { within },
+            { draft },
           );
         }
       } else {
@@ -217,10 +218,10 @@ export const publishDraft = defineTool({
             actor,
             row.replacesId,
             { ...fields, revision: row.replacesRevision ?? 1 },
-            { within },
+            { draft },
           );
         } else {
-          await publishNewDashboard(context, row, fields, collectionId, within);
+          await publishNewDashboard(context, row, fields, collectionId, draft);
         }
       }
     } catch (error) {
@@ -228,6 +229,7 @@ export const publishDraft = defineTool({
         throw refuse("forbidden", ELSEWHERE, { reason: error.message });
       }
       if (!(error instanceof PublishedMeanwhile)) throw error;
+      mine = false;
     }
     const [published] = await services.db.select().from(drafts).where(eq(drafts.id, row.id));
     if (!published || published.publishedAt === null) {
@@ -248,7 +250,7 @@ async function publishNewDashboard(
   row: DraftRow,
   fields: Omit<Parameters<typeof saveDashboard>[4], "revision">,
   collectionId: string,
-  within: WithinChange,
+  draft: DraftSave,
 ): Promise<void> {
   const { services, checker, actor } = context;
   if (row.publishedId !== null) {
@@ -258,9 +260,9 @@ async function publishNewDashboard(
       actor,
       row.publishedId,
       { ...fields, revision: 1 },
-      { within },
+      { draft },
     );
     return;
   }
-  await createDashboardWith(services, checker, actor, { ...fields, collectionId }, { within });
+  await createDashboardWith(services, checker, actor, { ...fields, collectionId }, { draft });
 }

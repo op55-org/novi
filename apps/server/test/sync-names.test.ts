@@ -116,7 +116,12 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
           table("a", "orders", {
             columns: [
               column("id", { baseType: "integer", primaryKey: true }),
-              column("label", { databaseType, baseType, primaryKey: true }),
+              column("label", {
+                databaseType,
+                baseType,
+                primaryKey: true,
+                exactGrouping: databaseType,
+              }),
             ],
             sortKey: ["label", "id"],
             partitionKey: ["label"],
@@ -131,9 +136,12 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
           databaseType: "",
           primaryKey: true,
         });
+        // What a driver says of how it groups is evidence, or nothing.
+        expect(first.fields.label?.found.exactGrouping).toBeUndefined();
         expect(first.table).toMatchObject({ sortKey: ["label", "id"], partitionKey: ["label"] });
 
         expect(await synced(id, [orders("varchar")])).toMatchObject({ status: "ok" });
+        expect((await fieldsOf(id, "orders")).fields.label?.found.exactGrouping).toBe("varchar");
         // A later one: the words kept before stand, and the field is the same one.
         expect(await synced(id, [orders(bad)])).toMatchObject({ status: "ok", lastError: null });
         const later = await fieldsOf(id, "orders");
@@ -143,6 +151,7 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
           databaseType: "varchar",
           primaryKey: true,
         });
+        expect(later.fields.label?.found.exactGrouping).toBeUndefined();
         expect(later.table?.sortKey).toEqual(["label", "id"]);
         // Of another kind, the words kept before are not this type's.
         await synced(id, [orders(bad, "integer")]);

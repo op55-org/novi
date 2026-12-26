@@ -1,9 +1,9 @@
-import { type Dashboard, dashboardRoutes } from "@novi/core";
+import { type Dashboard, dashboardRoutes, dashboardStartSchema } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { call } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { useSayEnded, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -13,7 +13,6 @@ import {
   Field,
   TextArea,
   TextField,
-  useToast,
 } from "../../ui/index.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
@@ -25,19 +24,38 @@ export interface NewDashboardDialogProps {
   /** The name and description it starts with; none when absent. */
   initial?: { name: string; description: string | null };
   onCreated?: (dashboard: Dashboard) => void;
+  /**
+   * For an agent's draft: what was chosen goes to its editor, which makes
+   * the dashboard with its first save. Nothing is made here.
+   */
+  onStart?: (choice: StartChoice) => void;
+  /** What the dialog and its button say; opening an editor on a new dashboard when absent. */
+  words?: { title: string; confirm: string };
+  /** What a save refused of the choice given, said at its field until it is changed. */
+  refused?: Partial<Record<keyof StartChoice, string>>;
 }
 
-/** Makes an empty dashboard in a collection. */
+/** What a dashboard starts with: its name, what it is about, and the collection it goes in. */
+export interface StartChoice {
+  name: string;
+  description: string | null;
+  collectionId: string;
+}
+
+/** Chooses what a dashboard starts with, and where it goes. Only a blank one is created here. */
 export function NewDashboardDialog({
   open,
   onOpenChange,
   collectionId,
   initial,
   onCreated,
+  onStart,
+  words,
+  refused,
 }: NewDashboardDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
+  const say = useSayEnded();
   const create = useSubmit();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -59,35 +77,51 @@ export function NewDashboardDialog({
     onOpenChange(false);
   };
 
-  const nameError = tried && name.trim() === "" ? t("A name is needed.") : undefined;
+  const choice = dashboardStartSchema.safeParse({ name, description, collectionId: collection });
+  const fieldError = (field: keyof StartChoice) => {
+    const wrong =
+      tried && !choice.success
+        ? choice.error.issues.find((issue) => issue.path[0] === field)?.message
+        : undefined;
+    if (wrong !== undefined) return wrong;
+    const given = {
+      name: initial?.name ?? "",
+      description: initial?.description ?? "",
+      collectionId,
+    };
+    const now = { name, description, collectionId: collection };
+    return now[field] === given[field] ? refused?.[field] : undefined;
+  };
   const collectionError =
-    tried && collection === null ? t("Choose where the dashboard goes.") : undefined;
+    tried && collection === null
+      ? t("Choose where the dashboard goes.")
+      : fieldError("collectionId");
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "" || collection === null) return;
-    const body = {
-      name: name.trim(),
-      description: description.trim() || null,
-      collectionId: collection,
-    };
+    if (!choice.success) return;
+    const body = choice.data;
+    if (onStart) {
+      onStart({ ...body, description: body.description ?? null });
+      return;
+    }
     void create.run(() => call(dashboardRoutes.create, { body }), {
       settle: () => invalidateContent(queryClient),
       done: (dashboard) => {
         close();
         onCreated?.(dashboard);
       },
-      doneAfterLeaving: (dashboard) => {
+      left: (end) => {
         void invalidateContent(queryClient);
-        toast({
-          tone: "success",
-          title: t("Created “{name}”", { name: dashboard.name }),
-          action: {
-            label: t("Open"),
-            onAction: () => void navigate({ to: "/dashboard/$id", params: { id: dashboard.id } }),
+        say(
+          {
+            saved: ({ name }) => t("Created “{name}”", { name }),
+            open: ({ id }) => void navigate({ to: "/dashboard/$id", params: { id } }),
+            failed: t("Novi could not create “{name}”", { name: body.name }),
           },
-        });
+          end,
+        );
       },
     });
   };
@@ -96,18 +130,13 @@ export function NewDashboardDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
-      title={t("New dashboard")}
+      title={words?.title ?? t("New dashboard")}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
-        <Field label={t("Name")} error={nameError} required>
-          <TextField
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            autoFocus
-            maxLength={255}
-          />
+        <Field label={t("Name")} error={fieldError("name")} required>
+          <TextField value={name} onChange={(event) => setName(event.target.value)} autoFocus />
         </Field>
-        <Field label={t("Description")} optional>
+        <Field label={t("Description")} error={fieldError("description")} optional>
           <TextArea
             value={description}
             onChange={(event) => setDescription(event.target.value)}
@@ -121,7 +150,7 @@ export function NewDashboardDialog({
         <DialogFooter>
           <Button onClick={close}>{t("Cancel")}</Button>
           <Button type="submit" variant="primary" loading={create.busy}>
-            {t("Create dashboard")}
+            {words?.confirm ?? (onStart ? t("Open editor") : t("Create dashboard"))}
           </Button>
         </DialogFooter>
       </form>

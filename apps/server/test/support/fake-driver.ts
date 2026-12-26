@@ -21,6 +21,7 @@ import { type FormValue, type NativeSyntax, NoviError, type SessionNeeds } from 
 export interface FakeColumn {
   name: string;
   databaseType?: string;
+  exactGrouping?: IntrospectedColumn["exactGrouping"];
   baseType: IntrospectedColumn["baseType"];
   nullable?: boolean;
   primaryKey?: boolean;
@@ -186,6 +187,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
               nullable: column.nullable ?? true,
               primaryKey: column.primaryKey ?? false,
               declaredPrimaryKey: column.declaredPrimaryKey ?? false,
+              ...(column.exactGrouping ? { exactGrouping: column.exactGrouping } : {}),
               position,
               description: column.description ?? null,
             })),

@@ -51,6 +51,7 @@ describe("configuration", () => {
         NOVI_FILE_ROOTS: "/data/files, ./samples",
         NOVI_ALLOWED_HOSTS: "db.internal, 10.0.0.0/8",
         NOVI_TRUSTED_PROXIES: "10.0.0.1, fd00::/8",
+        NOVI_SIGN_IN_PROXIES: "10.0.0.7, 10.0.1.0/28, fd00::7",
         NOVI_SESSION_IDLE_DAYS: "1",
         NOVI_SESSION_MAX_DAYS: "2",
         NOVI_LOG_LEVEL: "debug",
@@ -66,6 +67,7 @@ describe("configuration", () => {
       fileRoots: ["/data/files", "/srv/novi/samples"],
       allowedHosts: ["db.internal", "10.0.0.0/8"],
       trustedProxies: ["10.0.0.1", "fd00::/8"],
+      signInProxies: ["10.0.0.7", "10.0.1.0/28", "fd00::7"],
       logLevel: "debug",
     });
     expect(config.secretKeys).toEqual([KEY_A, KEY_B]);
@@ -86,6 +88,39 @@ describe("configuration", () => {
     expect(found.join("\n")).toMatch(/NOVI_TRUSTED_PROXIES: "everyone"/);
     expect(found.join("\n")).toMatch(/NOVI_LOG_LEVEL/);
     expect(found.join("\n")).toMatch(/NOVI_SESSION_MAX_DAYS must be at least/);
+  });
+
+  it("lists no proxy to sign people in by itself, whatever others are trusted", () => {
+    expect(loadConfig({ NOVI_TRUSTED_PROXIES: "10.0.0.1" }).signInProxies).toEqual([]);
+  });
+
+  it.each(["10.0.0.7", "10.0.0.0/24", "fd00::7", "fd00:0:0:1::/64", "::ffff:10.0.0.0/120"])(
+    "takes a proxy that signs people in at %s",
+    (entry) => {
+      expect(loadConfig({ NOVI_SIGN_IN_PROXIES: entry }).signInProxies).toEqual([entry]);
+    },
+  );
+
+  it.each([
+    "0.0.0.0/0",
+    "10.0.0.0/8",
+    "172.17.0.0/16",
+    "10.0.0.0/23",
+    "::/0",
+    "fd00::/63",
+    // IPv4 written as IPv6: every address, and a /23.
+    "::ffff:0:0/96",
+    "::ffff:10.0.0.0/119",
+  ])("refuses to have a whole network sign people in: %s", (entry) => {
+    expect(problems({ NOVI_SIGN_IN_PROXIES: `10.0.0.7, ${entry}` })).toEqual([
+      expect.stringMatching(/^NOVI_SIGN_IN_PROXIES: ".+" is too many machines.*own addresses/),
+    ]);
+  });
+
+  it("refuses a proxy that signs people in by a name", () => {
+    expect(problems({ NOVI_SIGN_IN_PROXIES: "auth.internal" })).toEqual([
+      expect.stringMatching(/^NOVI_SIGN_IN_PROXIES: "auth.internal" is not an address/),
+    ]);
   });
 
   it("requires a secret key with PostgreSQL, and never echoes secrets", () => {

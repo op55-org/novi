@@ -164,6 +164,15 @@ const downloadOrderShape = {
  */
 const unsaved = <S extends z.ZodType>(request: S): S => textUse("unsaved", request);
 
+const dashboardRunShape = {
+  /** The question cards to run, such as those in view: the draft's, when it carries one. */
+  cardIds: z.array(idSchema).min(1).max(500),
+  /** The filters' values, by parameter id. */
+  parameters: parameterValuesSchema.optional(),
+  /** Skip the cache and replace its entries (Refresh, auto-refresh). Access is decided as always. */
+  fresh: z.boolean().optional(),
+};
+
 export const runRoutes = {
   question: defineRoute({
     method: "POST",
@@ -188,12 +197,7 @@ export const runRoutes = {
     params: idParamsSchema,
     body: unsaved(
       z.strictObject({
-        /** The question cards to run, such as those in view: the draft's, when it carries one. */
-        cardIds: z.array(idSchema).min(1).max(500),
-        /** The filters' values, by parameter id. */
-        parameters: parameterValuesSchema.optional(),
-        /** Skip the cache and replace its entries (Refresh, auto-refresh). Access is decided as always. */
-        fresh: z.boolean().optional(),
+        ...dashboardRunShape,
         /**
          * The editor's draft: its filters, and its cards as it holds them,
          * run in place of the saved ones. Needs what saving the dashboard
@@ -208,12 +212,29 @@ export const runRoutes = {
     summary:
       "Runs dashboard cards with the dashboard's filters, or the cards of a `draft` with its filters. Needs `view` on the dashboard (`edit`, with a draft); a card whose question the person may not see fails alone with `forbidden`.",
   }),
+  newDashboard: defineRoute({
+    method: "POST",
+    path: "/api/v1/collections/:id/dashboard-run",
+    params: idParamsSchema,
+    body: unsaved(z.strictObject({ ...dashboardRunShape, draft: dashboardDraftRunSchema })),
+    response: runEventSchema,
+    stream: "ndjson",
+    summary:
+      "Runs the draft of a new dashboard. Needs edit access to the collection. Every wire is judged as a new one.",
+  }),
   adHoc: defineRoute({
     method: "POST",
     path: "/api/v1/queries/run",
     body: unsaved(
       z.strictObject({
         query: querySchema,
+        /**
+         * The saved question this query is a draft of. The answer to SQL then
+         * names its columns as the question will once it is saved with this
+         * query, so a chart keeps the columns chosen from the draft. One that
+         * is gone or not the person's to see changes nothing.
+         */
+        draftOf: idSchema.optional(),
         /** Values for a native query's tags, by tag name. A structured query takes none. */
         parameters: parameterValuesSchema.optional(),
         /** Skip the cache and replace its entry. Access is decided as always. */

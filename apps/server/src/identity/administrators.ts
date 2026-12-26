@@ -4,6 +4,8 @@ import { inIds, notInIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { MANUAL_ORIGIN } from "../db/schema.ts";
 import { readSignInRequired } from "../services/settings.ts";
+import type { Services } from "../services.ts";
+import { wayInIds } from "./ways-in.ts";
 
 /** Serializes changes that could leave no administrator; an arbitrary constant. */
 export const ADMIN_LOCK = 7_366_840_113;
@@ -22,9 +24,12 @@ export const ADMIN_LOCK = 7_366_840_113;
  *
  * An administrator who can sign in is active, in Administrators, and has a
  * way in: a password while single sign-on is not required, or an identity
- * at an enabled provider. One whose only way in is what the change ends
- * does not count.
+ * at a provider people can sign in through (`waysIn`). One whose only way
+ * in is what the change ends does not count.
  */
+
+/** What says who can sign in on this server. */
+type Here = Pick<Services, "signIn" | "config">;
 
 /** What a change ends, for one provider: for everyone there, or only for `userId`. */
 export interface Ending {
@@ -64,6 +69,7 @@ function ends(ending: Ending | undefined, part: "signIn" | "memberships", alias:
  * when null), by id, in no order.
  */
 export async function administratorsWhoCanSignIn(
+  services: Here,
   executor: Executor,
   change: Change | null,
 ): Promise<string[]> {
@@ -71,6 +77,7 @@ export async function administratorsWhoCanSignIn(
   const required = change?.requiresSingleSignOn === true || (await readSignInRequired(executor));
   // A password is a way in only while single sign-on is not required.
   const password = required ? sql`false` : sql`"u"."password_hash" is not null`;
+  const providers = await wayInIds(services, executor);
   const result = await executor.execute(sql`
     select "u"."id" from "users" "u"
     where "u"."active"
@@ -85,8 +92,8 @@ export async function administratorsWhoCanSignIn(
         ${password}
         or exists (
           select 1 from "identities" "i"
-          join "sign_in_providers" "p" on "p"."id" = "i"."provider_id"
-          where "i"."user_id" = "u"."id" and "p"."enabled"
+          where "i"."user_id" = "u"."id"
+            and ${inIds(sql.raw(`"i"."provider_id"`), providers)}
             and not coalesce(${ends(provider, "signIn", "i")}, false)))`);
   return rowsOf(result).map((row) => String(row.id));
 }
@@ -100,12 +107,13 @@ export async function administratorsWhoCanSignIn(
  * is the way back.
  */
 export async function wouldStrandAdministrators(
+  services: Here,
   executor: Executor,
   change: Change,
 ): Promise<boolean> {
   await executor.execute(sql`select pg_advisory_xact_lock(${ADMIN_LOCK})`);
-  if ((await administratorsWhoCanSignIn(executor, change)).length > 0) return false;
-  return (await administratorsWhoCanSignIn(executor, null)).length > 0;
+  if ((await administratorsWhoCanSignIn(services, executor, change)).length > 0) return false;
+  return (await administratorsWhoCanSignIn(services, executor, null)).length > 0;
 }
 
 /**
@@ -114,12 +122,13 @@ export async function wouldStrandAdministrators(
  * and `first` what to do before it.
  */
 export async function assertAdministratorRemains(
+  services: Here,
   executor: Executor,
   change: Change,
   doing: string,
   first = "make someone who signs in another way (with a password, or through another provider) an administrator",
 ): Promise<void> {
-  if (await wouldStrandAdministrators(executor, change)) {
+  if (await wouldStrandAdministrators(services, executor, change)) {
     throw new NoviError(
       "conflict",
       `${doing} would leave Novi with no administrator who can sign in. First ${first}.`,

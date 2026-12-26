@@ -17,7 +17,7 @@ import { momentaryFailure } from "./db/errors.ts";
 import { createSchemaWatch } from "./db/schema-watch.ts";
 import type { Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
-import { createAddressResolver, peerAddress } from "./http/client-address.ts";
+import { createAddressList, createAddressResolver, peerAddress } from "./http/client-address.ts";
 import { loggedPath } from "./http/logged-path.ts";
 import { type AppEnv, createRouter } from "./http/router.ts";
 import { crossSiteCheck, securityHeaders } from "./http/security.ts";
@@ -122,12 +122,7 @@ export function createApp(deps: AppDependencies): NoviApp {
   );
   // The built-in providers, where a registry given does not have its own of that kind.
   for (const provider of builtinSignInProviders()) {
-    const present =
-      provider.shape === "credentials"
-        ? signIn.credentials(provider.id)
-        : provider.shape === "redirect"
-          ? signIn.redirect(provider.type)
-          : undefined;
+    const present = provider.shape === "password" ? signIn.password() : signIn.kind(provider.type);
     if (!present) signIn.register(provider);
   }
   const cluster = deps.cluster ?? null;
@@ -203,15 +198,18 @@ export function createApp(deps: AppDependencies): NoviApp {
 
   const app = new Hono<AppEnv>();
   const clientAddress = createAddressResolver(deps.config.trustedProxies);
+  const isSignInProxy = createAddressList(deps.config.signInProxies);
 
   app.use("*", async (c, next) => {
     const started = performance.now();
     const requestId = newId();
+    const peer = peerAddress(c.env);
     c.set("request", {
       requestId,
-      ipAddress: clientAddress(peerAddress(c.env), c.req.header("x-forwarded-for")),
+      ipAddress: clientAddress(peer, c.req.header("x-forwarded-for")),
       userAgent: c.req.header("user-agent") ?? null,
     });
+    c.set("fromSignInProxy", isSignInProxy(peer));
     await next();
     c.res.headers.set("X-Request-Id", requestId);
     if (c.req.path.startsWith("/api/")) c.res.headers.set("Cache-Control", "no-store");

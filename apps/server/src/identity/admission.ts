@@ -254,6 +254,7 @@ export async function planSignIn(
  * without one. Takes the administrators' lock, as every such change does.
  */
 async function keepsAdministrator(
+  services: Services,
   executor: Executor,
   providerId: string,
   userId: string,
@@ -267,14 +268,14 @@ async function keepsAdministrator(
   const fromProvider = held.some((row) => row.origin === providerId);
   const otherwise = held.some((row) => row.origin !== providerId);
   if (!fromProvider || otherwise) return false;
-  return wouldStrandAdministrators(executor, {
+  return wouldStrandAdministrators(services, executor, {
     provider: { providerId, userId, signIn: false, memberships: true },
   });
 }
 
 /** What a trial shows of a plan. */
 export async function describePlan(
-  executor: Executor,
+  services: Services,
   provider: ProviderRules,
   plan: Plan,
 ): Promise<TrialDecision> {
@@ -283,8 +284,9 @@ export async function describePlan(
   const kept =
     account.kind === "created"
       ? false
-      : await executor.transaction(async (tx) =>
+      : await services.db.transaction(async (tx) =>
           keepsAdministrator(
+            services,
             tx,
             provider.id,
             account.user.id,
@@ -408,7 +410,7 @@ export async function applyPlan(
   let remove = [...held].filter((id) => !wanted.has(id));
   if (
     remove.includes(ADMIN_GROUP_ID) &&
-    (await keepsAdministrator(tx, provider.id, userId, wanted))
+    (await keepsAdministrator(services, tx, provider.id, userId, wanted))
   ) {
     remove = remove.filter((id) => id !== ADMIN_GROUP_ID);
     services.logger.warn(

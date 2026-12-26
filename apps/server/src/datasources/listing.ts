@@ -69,7 +69,8 @@ const kept = (text: string | null) => (text !== null && isStorable(text) ? text 
 /**
  * One table as it can be held, and how many of its columns were left out.
  * A type's words are no name: the column is kept, of the kind the driver
- * read, without them.
+ * read, without them. Nor is what a driver says of how a column groups: one
+ * that says it in words that cannot be held has not shown it.
  *
  * Its keys name only columns that are here. A sort or partition key says
  * how the first of its columns order the rows, so it is kept up to one
@@ -91,8 +92,11 @@ export function heldTable(table: IntrospectedTable): HeldTable & { without: numb
     table: {
       ...table,
       description: kept(table.description),
-      columns: columns.map((column) => ({
+      columns: columns.map(({ exactGrouping, ...column }) => ({
         ...column,
+        ...(exactGrouping === true || (exactGrouping && isStorable(exactGrouping))
+          ? { exactGrouping }
+          : {}),
         databaseType: kept(column.databaseType) ?? "",
         description: kept(column.description),
         primaryKey: column.primaryKey && enforced,

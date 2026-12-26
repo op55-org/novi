@@ -56,7 +56,7 @@ function failure(error: unknown, timeout: boolean) {
   const connection =
     "Novi could not connect to the relay or the connection closed. Check the host, port and security.";
   if (timeout || code === "ETIMEDOUT")
-    return problem("timeout", "The relay took too long to answer. Check the port and try again.");
+    return problem("timeout", "The relay took too long to answer. Check the port.");
   else if (error instanceof OutboundError)
     return problem(
       error.problem === "refused" ? "blocked" : "dns",

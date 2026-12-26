@@ -17,6 +17,7 @@ const ALLOWED = {
   "packages/viz": ["@novi/core"],
   "apps/server": ["@novi/core", "@novi/query", "@novi/sql", "@novi/connectors", "@novi/viz"],
   "apps/web": ["@novi/core", "@novi/query", "@novi/viz"],
+  "apps/docs": [],
 };
 
 /** Packages that must run in a browser: no Node built-ins. */

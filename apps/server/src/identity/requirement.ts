@@ -1,7 +1,8 @@
 import { NoviError, type SignInSettings } from "@novi/core";
 import { and, asc, eq, sql } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { byBytes, sessions, signInProviders, users } from "../db/schema.ts";
+import { byBytes, identities, sessions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import {
@@ -14,13 +15,14 @@ import type { Actor, Services } from "../services.ts";
 import { assertAdministratorRemains } from "./administrators.ts";
 import { SIGN_IN_LOCK } from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
+import { wayInIds, waysIn } from "./ways-in.ts";
 
 /**
  * Requiring single sign-on. While it is required, password sign-in,
  * invitation links, and reset links stop for everyone; the server's
  * recovery command still makes a link that works. It is turned on only by
- * an administrator whose session began through an enabled provider, with
- * which they have shown that sign-in works.
+ * an administrator whose session began through a provider people can sign
+ * in through, with which they have shown that sign-in works.
  */
 
 /** How many of the people who could not sign in are named. */
@@ -28,14 +30,12 @@ const STRANDED_SHOWN = 20;
 
 /** Why `subject` cannot require single sign-on now, or null when they can. */
 async function cannotRequire(
+  services: Services,
   executor: Executor,
   subject: UserSubject,
 ): Promise<SignInSettings["cannotRequire"]> {
-  const enabled = await executor
-    .select({ id: signInProviders.id })
-    .from(signInProviders)
-    .where(eq(signInProviders.enabled, true));
-  if (enabled.length === 0) return "no-provider";
+  const ways = await wayInIds(services, executor);
+  if (ways.length === 0) return "no-provider";
   const [session] =
     subject.sessionId === null
       ? []
@@ -43,24 +43,22 @@ async function cannotRequire(
           .select({ method: sessions.method })
           .from(sessions)
           .where(eq(sessions.id, subject.sessionId));
-  if (!session || !enabled.some((provider) => provider.id === session.method)) {
-    return "not-through-provider";
-  }
-  return null;
+  return session && ways.includes(session.method) ? null : "not-through-provider";
 }
 
 /**
  * Active people who could not sign in if single sign-on were required, as
- * far as Novi can tell: they have no identity at an enabled provider, and
- * no enabled provider joins accounts of their address's domain. (A
- * provider that joins them must also say their address is verified, and
- * any claim it requires must hold; Novi cannot know that until they try.)
+ * far as Novi can tell: they have no identity at a provider people can
+ * sign in through, and none of those joins accounts of their address's
+ * domain. (A provider that joins them must also say their address is
+ * verified, and any claim it requires must hold; Novi cannot know that
+ * until they try.)
  */
-async function stranded(executor: Executor): Promise<SignInSettings["stranded"]> {
-  const providers = await executor
-    .select({ admission: signInProviders.admission })
-    .from(signInProviders)
-    .where(eq(signInProviders.enabled, true));
+async function stranded(
+  services: Services,
+  executor: Executor,
+): Promise<SignInSettings["stranded"]> {
+  const providers = await waysIn(services, executor);
   const joining = [
     ...new Set(
       providers
@@ -71,8 +69,12 @@ async function stranded(executor: Executor): Promise<SignInSettings["stranded"]>
   const where = and(
     eq(users.active, true),
     sql`not exists (
-      select 1 from identities i join sign_in_providers p on p.id = i.provider_id
-      where i.user_id = ${users.id} and p.enabled
+      select 1 from ${identities}
+      where ${identities.userId} = ${users.id}
+        and ${inIds(
+          identities.providerId,
+          providers.map((provider) => provider.id),
+        )}
     )`,
     sql`not (lower(split_part(${users.email}, '@', 2)) = any(${sql.param(joining)}::text[]))`,
   );
@@ -89,13 +91,17 @@ async function stranded(executor: Executor): Promise<SignInSettings["stranded"]>
   return { people, total: counted?.total ?? 0 };
 }
 
-async function describe(executor: Executor, subject: UserSubject): Promise<SignInSettings> {
+async function describe(
+  services: Services,
+  executor: Executor,
+  subject: UserSubject,
+): Promise<SignInSettings> {
   const required = await readSignInRequired(executor);
   return {
     required,
     revision: await readCounter(executor, SIGN_IN_SETTINGS_REVISION),
-    cannotRequire: required ? null : await cannotRequire(executor, subject),
-    stranded: await stranded(executor),
+    cannotRequire: required ? null : await cannotRequire(services, executor, subject),
+    stranded: await stranded(services, executor),
   };
 }
 
@@ -103,7 +109,7 @@ export function readSignInSettings(
   services: Services,
   subject: UserSubject,
 ): Promise<SignInSettings> {
-  return services.db.transaction((tx) => describe(tx, subject), {
+  return services.db.transaction((tx) => describe(services, tx, subject), {
     isolationLevel: "repeatable read",
     accessMode: "read only",
   });
@@ -119,11 +125,11 @@ export async function updateSignInSettings(
     await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
     const current = await readSignInRequired(tx);
     if (input.required && !current) {
-      const reason = await cannotRequire(tx, actor.subject);
+      const reason = await cannotRequire(services, tx, actor.subject);
       if (reason === "no-provider") {
         throw new NoviError(
           "conflict",
-          "Enable a sign-in provider before requiring single sign-on.",
+          "Turn on a provider people can sign in through before requiring single sign-on.",
         );
       }
       if (reason === "not-through-provider") {
@@ -134,6 +140,7 @@ export async function updateSignInSettings(
       }
       // No password is a way in once it is required: counted with whatever else changes at once.
       await assertAdministratorRemains(
+        services,
         tx,
         { requiresSingleSignOn: true },
         "Requiring single sign-on",
@@ -151,6 +158,6 @@ export async function updateSignInSettings(
         entityId: null,
       });
     }
-    return describe(tx, actor.subject);
+    return describe(services, tx, actor.subject);
   });
 }

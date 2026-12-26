@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { runRoutes } from "@novi/core";
 import { type Dialect, postgres } from "@novi/sql";
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Database, rowsOf } from "../src/db/database.ts";
 import { type CachedResult, type EntryMeta, expiryOf } from "../src/pipeline/cache.ts";
 import { DatabaseResultStore, TIDY_EVERY_MS, tidyStoredResults } from "../src/pipeline/store.ts";
@@ -22,6 +22,7 @@ let cluster: Cluster | null = null;
 afterEach(async () => {
   await cluster?.stop();
   cluster = null;
+  vi.restoreAllMocks();
 });
 
 const resultOf = (text: string, computedAt = Date.now()): CachedResult =>
@@ -43,6 +44,36 @@ const resultOf = (text: string, computedAt = Date.now()): CachedResult =>
     durationMs: 1,
     computedAt,
   }) as CachedResult;
+
+type Held = Pick<CachedResult["collected"]["columns"][number], "baseType" | "encoding" | "data">;
+
+/** `result` with one column of the values given, whatever they are. */
+const holding = (result: CachedResult, held: Held): CachedResult => ({
+  ...result,
+  collected: {
+    ...result.collected,
+    columns: result.collected.columns.slice(0, 1).map((column) => ({ ...column, ...held })),
+    rowCount: Array.isArray(held.data) ? held.data.length : held.data.codes.length,
+  },
+});
+
+const doubles = (...data: (number | null)[]): Held => ({
+  baseType: "integer",
+  encoding: "f64",
+  data,
+});
+const times = (...data: (number | null)[]): Held => ({
+  baseType: "datetime",
+  encoding: "epoch-ms",
+  data,
+});
+/** Whole numbers one of which is past 2^53. */
+const digits = (...data: (string | null)[]): Held => ({
+  baseType: "integer",
+  encoding: "string",
+  data,
+});
+const LARGE = "9223372036854775807";
 
 const noise = (bytes: number) => randomBytes(bytes).toString("base64");
 
@@ -229,6 +260,86 @@ describe("the shared result store", () => {
     expect(other.storedKey("key of person B")).not.toBe(store.storedKey("key of person B"));
     const kept = await store.write("kept", resultOf("kept"), await metaOf(on));
     expect(kept && (await other.read(kept))).toBeNull();
+  });
+
+  it("does not serve a result that holds a number no result may, and removes it", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
+    const on = cluster;
+    const { store } = storeOn(on);
+    for (const held of [
+      doubles(Number.POSITIVE_INFINITY),
+      doubles(3, Number.NEGATIVE_INFINITY),
+      doubles(Number.NaN),
+      times(Number.POSITIVE_INFINITY),
+      digits("3", "Infinity", LARGE),
+      digits("3", LARGE, "-Infinity"),
+      digits("3", "9".repeat(400)),
+    ]) {
+      const entry = await store.write("numbers", holding(resultOf(""), held), await metaOf(on));
+      expect(entry && (await store.read(entry))).toBeNull();
+      expect(await store.find("numbers")).toBeNull();
+      expect(await count(on)).toBe(0);
+    }
+    // Every number a result may hold, a missing one, and the word as text are served as they were.
+    for (const held of [
+      doubles(Number.MAX_VALUE, null),
+      times(0, null),
+      digits("3", null, `-${LARGE}`, "0.0000001", String(BigInt(Number.MAX_VALUE))),
+      { baseType: "string", encoding: "string", data: ["Infinity", "-Infinity", "9".repeat(400)] },
+    ] as Held[]) {
+      const result = holding(resultOf(""), held);
+      const entry = await store.write("numbers", result, await metaOf(on));
+      expect(entry && (await store.read(entry))).toEqual(result);
+    }
+  });
+
+  it("runs a question again when what is stored for it holds a number no result may", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 5,
+      delayMs: 10,
+      cacheTtlSeconds: 600,
+    });
+    const on = cluster;
+    const write = DatabaseResultStore.prototype.write;
+    const kept = [
+      doubles(3, Number.POSITIVE_INFINITY),
+      digits("3", "Infinity", LARGE),
+      digits("3", LARGE, "-Infinity"),
+    ];
+    for (const [index, held] of kept.entries()) {
+      // What the first server stores holds an infinity, as a release that let one through stored it.
+      vi.spyOn(DatabaseResultStore.prototype, "write").mockImplementationOnce(function (
+        this: DatabaseResultStore,
+        key,
+        result,
+        meta,
+        claim,
+      ) {
+        return write.call(this, key, holding(result, held), meta, claim);
+      });
+      const query = on.native(`select 'large ${index}' as n`);
+      const asked = on.source.received.length;
+      const first = await run(on, 0, "analyst", query);
+      expect(first.result?.fromCache).toBe(false);
+      expect(await count(on, sql`kind = 'cache'`)).toBe(index + 1);
+      // The other server finds it, does not serve it, and asks the source.
+      const again = await run(on, 1, "analyst", query);
+      expect(again).toMatchObject({ error: null, result: { fromCache: false } });
+      expect(again.result?.data).toEqual(first.result?.data);
+      expect(on.source.received).toHaveLength(asked + 2);
+      // What it stored in its place is served, by both.
+      for (const server of [0, 1]) {
+        const after = await run(on, server, "analyst", query);
+        expect(after.result?.fromCache).toBe(true);
+        expect(after.result?.data).toEqual(first.result?.data);
+      }
+      expect(on.source.received).toHaveLength(asked + 2);
+    }
   });
 
   it("times entries by the database's clock, whatever the clock of the server that wrote them", {

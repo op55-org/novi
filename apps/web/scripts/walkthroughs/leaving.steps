@@ -1,0 +1,137 @@
+# Leaving a page while its save is on its way, on the forms of a data source
+# and a sign-in provider and on a new dashboard: the dialog that asks first,
+# and the notice where the person went, which says how the save ended; and
+# what is typed on a new dashboard while its own page loads, which is kept.
+# Prepare it first with leaving-prepare.mjs. A draft is saved once, so it
+# runs at one size after each preparation. The issuer is an address of this
+# machine nothing listens on, which adding a provider does not call.
+#
+# A save is held on its way for 20 seconds, longer than the steps between
+# take on a busy machine; what waits for its end waits up to 30.
+
+# A data source. Before anything is sent, what was typed would be lost;
+# Escape stays.
+/admin/datasources/new?engine=duckdb
+  fill=role=textbox[name="Name" s]::Shop ${NOVI_WALKTHROUGH_SIZE}
+  fill=role=textbox[name=/Data files/]::${LEAVING_FILE}
+  click-if-visible=role=button[name="Open menu"]
+  click=role=link[name="Groups" s]
+  expect=role=alertdialog[name="Leave without saving?"]
+  shot=source-01-not-sent
+  press=Escape
+  expect-none=role=alertdialog
+  wait=300
+  click-if-visible=role=button[name="Close menu"]
+  expect-value=role=textbox[name="Name" s]::Shop ${NOVI_WALKTHROUGH_SIZE}
+# Once it is sent, it may still finish. Leaving by the keyboard.
+  delay=**/api/v1/datasources=20000
+  click=role=button[name="Connect" s]
+  wait=1500
+  shot=source-02-connecting
+  click-if-visible=role=button[name="Open menu"]
+  click=role=link[name="Groups" s]
+  expect=role=alertdialog[name="Leave while saving?"]
+  expect=text=The save you sent may still finish.
+  shot=source-03-asked
+  tab-to=role=alertdialog >> role=button[name="Leave"]
+  press=Enter
+  expect=role=heading[name="Groups" s]
+  shot=source-04-left
+# It is said to have been connected, and Open, reached by F8, goes to it.
+  expect=text=Connected “Shop ${NOVI_WALKTHROUGH_SIZE}”
+  expect=role=heading[name="Groups" s]
+  shot=source-05-told
+  press=F8
+  tab-to=role=button[name="Open" s]
+  shot=source-06-focus
+  press=Enter
+  expect=role=heading[name="Shop ${NOVI_WALKTHROUGH_SIZE}" s]
+  shot=source-07-opened
+
+# A sign-in provider, told the same way.
+/admin/sign-in/new?type=oidc
+  fill=role=textbox[name=/^Name/]::Acme ${NOVI_WALKTHROUGH_SIZE}
+  fill=role=textbox[name=/^Issuer/]::http://127.0.0.1:9
+  fill=role=textbox[name=/^Client ID/]::novi
+  fill=css=input[type="password"]::not-a-secret
+  delay=**/api/v1/sign-in-providers=20000
+  click=role=button[name="Add provider"]
+  wait=500
+  click-if-visible=role=button[name="Open menu"]
+  click=role=link[name="Groups" s]
+  expect=role=alertdialog[name="Leave while saving?"]
+  shot=provider-01-asked
+  click=role=alertdialog >> role=button[name="Leave"]
+  expect=role=heading[name="Groups" s]
+  expect=text=Added Acme ${NOVI_WALKTHROUGH_SIZE}
+  shot=provider-02-told
+  click=role=button[name="Open" s]
+  expect=role=heading[name="Acme ${NOVI_WALKTHROUGH_SIZE}" s]
+  shot=provider-03-opened
+
+# One that is refused: another administrator takes the address this form
+# offers while it is filled in. Why is said where the person went.
+/admin/sign-in/new?type=oidc
+  fill=role=textbox[name=/^Name/]::Second ${NOVI_WALKTHROUGH_SIZE}
+  fill=role=textbox[name=/^Issuer/]::http://127.0.0.1:9
+  fill=role=textbox[name=/^Client ID/]::novi
+  fill=css=input[type="password"]::not-a-secret
+  eval=(async () => { const { kinds: [kind] } = await (await fetch("/api/v1/sign-in-provider-kinds")).json(); const taken = await fetch("/api/v1/sign-in-providers", { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ type: kind.type, slug: kind.slug, name: "Taken ${NOVI_WALKTHROUGH_SIZE}", settings: { issuer: "http://127.0.0.1:9", clientId: "novi", clientSecret: "not-a-secret" } }) }); if (!taken.ok) throw new Error(await taken.text()); })()
+  expect-error=**/api/v1/sign-in-providers
+  delay=**/api/v1/sign-in-providers=20000
+  click=role=button[name="Add provider"]
+  wait=500
+  click-if-visible=role=button[name="Open menu"]
+  click=role=link[name="Groups" s]
+  expect=role=alertdialog[name="Leave while saving?"]
+  click=role=alertdialog >> role=button[name="Leave"]
+  expect=role=heading[name="Groups" s]
+  expect=text=Novi could not add Second ${NOVI_WALKTHROUGH_SIZE}
+  expect=text=Another provider took this address
+  shot=provider-04-refused
+
+# A new dashboard whose first save is made: its own page's code takes a
+# while to load, and what is typed meanwhile is on it, not saved yet.
+/drafts/${LEAVING_DRAFT_KEPT}
+  click=role=dialog[name="New dashboard"] >> role=button[name="Open editor"]
+  expect=role=textbox[name="Name" s]
+  expect=text=By status
+  wait=600
+  shot=dashboard-01-editor
+  delay=**/assets/**=6000
+  click=role=button[name="Save" s]
+  eval=(async () => { while (!location.pathname.startsWith("/dashboard/")) await new Promise((done) => setTimeout(done, 20)); })()
+  fill=role=textbox[name="Name" s]::Shop, January
+  eval=document.activeElement.dataset.before = "yes"
+  shot=dashboard-02-typed
+# The field typed in goes with the page it was on.
+  expect-none=[data-before]
+  expect-value=role=textbox[name="Name" s]::Shop, January
+  expect=text=By status
+  shot=dashboard-03-kept
+  online=**/assets/**
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit" s]
+  expect=role=heading[name="Shop, January" s]
+  shot=dashboard-04-saved
+
+# One left while its first save is on its way is said to have been made.
+/drafts/${LEAVING_DRAFT_LEFT}
+  click=role=dialog[name="New dashboard"] >> role=button[name="Open editor"]
+  expect=role=textbox[name="Name" s]
+  expect=text=By status
+  delay=**/api/v1/dashboards=20000
+  click=role=button[name="Save" s]
+  wait=500
+  click-if-visible=role=button[name="Open menu"]
+  click=role=link[name="Home" s]
+  expect=role=alertdialog[name="Leave while saving?"]
+  shot=dashboard-05-asked
+  click=role=alertdialog >> role=button[name="Leave"]
+  expect-none=role=alertdialog
+  expect=text=Created “Orders today”
+  shot=dashboard-06-told
+  click=role=button[name="Open" s]
+  expect=role=button[name="Edit" s]
+  expect=role=heading[name="Orders today" s]
+  shot=dashboard-07-opened

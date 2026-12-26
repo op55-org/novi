@@ -61,6 +61,7 @@ const NOT_SAVED: Record<string, RegExp> = {
   "publicLinkRoutes.takeOver": REVIEW,
   "runRoutes.question": body(PARAMETERS),
   "runRoutes.dashboard": body(PARAMETERS, DRAFT),
+  "runRoutes.newDashboard": body(PARAMETERS, DRAFT),
   "runRoutes.adHoc": body(PARAMETERS, QUERY),
   "runRoutes.questionWindow": body(PARAMETERS, WINDOW),
   "runRoutes.cardWindow": body(PARAMETERS, WINDOW),

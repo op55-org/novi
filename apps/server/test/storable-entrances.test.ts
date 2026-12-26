@@ -8,6 +8,7 @@ import {
   authRoutes,
   call,
   col,
+  DEFAULT_ADMISSION,
   datasourceRoutes,
   type ErrorBody,
   lit,
@@ -19,6 +20,7 @@ import {
   resultRows,
   runRoutes,
   type StructuredQuery,
+  signInProviderRoutes,
   tokenRoutes,
   visitorRoutes,
 } from "@novi/core";
@@ -30,6 +32,11 @@ import { callTool } from "../src/agents/registry.ts";
 import { readAgentSettings } from "../src/agents/settings.ts";
 import { identities, users } from "../src/db/schema.ts";
 import { verifyAccessToken } from "../src/identity/access-tokens.ts";
+import {
+  createSignInRegistry,
+  type ExternalIdentity,
+  passwordProvider,
+} from "../src/identity/providers.ts";
 import { connect, initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { holding, textPlaces } from "./support/contract-text.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
@@ -293,6 +300,122 @@ describe("what a sign-in provider answers", () => {
     }
     expect(failuresOf(world.server)).toEqual([]);
     expect(JSON.stringify(world.server.logs.lines)).not.toContain("\\u0000");
+  });
+});
+
+describe("who a provider that sends the browser nowhere says someone is", () => {
+  /** Whom both kinds name next, whatever is typed or sent. */
+  let said: ExternalIdentity;
+  let server: TestServer;
+  let admin: TestClient;
+  const saved = new Map<string, { id: string; revision: number }>();
+  const idOf = (type: "desk" | "door") => saved.get(type)?.id ?? "";
+
+  beforeAll(async () => {
+    const kind = {
+      form: { sections: [] },
+      identifies: [],
+      normalize: async () => ({}),
+      check: async () => ({ ok: true as const }),
+    };
+    const signIn = createSignInRegistry();
+    signIn.register(passwordProvider);
+    signIn.register({
+      ...kind,
+      shape: "credentials",
+      type: "desk",
+      displayName: "Desk",
+      nameLabel: "Name",
+      refusalTakesMs: 1,
+      async authenticate(_services, _provider, _typed, guess) {
+        // No guess is left for them, which is noted for their account.
+        expect(await guess.at(said.subject, 0)).toBeNull();
+        return said;
+      },
+    });
+    signIn.register({
+      ...kind,
+      shape: "per-request",
+      type: "door",
+      displayName: "Door",
+      read: () => said,
+    });
+    server = await createTestServer({ signIn });
+    admin = await server.setupAdmin();
+    for (const type of ["desk", "door"]) {
+      const { id } = await admin.ok(signInProviderRoutes.create, {
+        body: {
+          type,
+          slug: type,
+          name: type,
+          settings: {},
+          admission: { ...DEFAULT_ADMISSION, newPeople: "anyone" },
+        },
+      });
+      saved.set(
+        type,
+        await admin.ok(signInProviderRoutes.setEnabled, {
+          params: { id },
+          body: { enabled: true },
+        }),
+      );
+    }
+  }, 60_000);
+  afterAll(() => server?.stop());
+
+  const from = (subject: string, name: string): ExternalIdentity => ({
+    subject,
+    email: "someone@example.com",
+    emailVerified: null,
+    name,
+    claims: {},
+  });
+  const signInBoth = (visitor: TestClient) => [
+    () =>
+      visitor.call(authRoutes.signInThrough, {
+        params: { id: idOf("desk") },
+        body: { name: "someone", password: "their password" },
+      }),
+    () =>
+      visitor.call(authRoutes.continueThrough, {
+        params: { id: idOf("door") },
+        body: { asked: true },
+      }),
+  ];
+
+  it("lets nobody in by an id that cannot be kept, and a trial says the answer is malformed", async () => {
+    const people = async () => server.services.db.select({ id: users.id }).from(users);
+    const before = await people();
+    for (const subject of [NUL, HALF]) {
+      said = from(subject, "Someone");
+      const visitor = server.client();
+      for (const signIn of signInBoth(visitor)) {
+        const { status, body } = await signIn();
+        expect(status).toBe(503);
+        expect(JSON.stringify(body)).not.toContain(MARK);
+      }
+      expect((await visitor.ok(authRoutes.status, {})).signedIn).toBe(false);
+      for (const [type, { id, revision }] of saved) {
+        const typed = type === "desk" ? { name: "someone", password: "their password" } : {};
+        expect(
+          await admin.ok(signInProviderRoutes.tryHere, {
+            params: { id },
+            body: { revision, ...typed },
+          }),
+        ).toEqual({ status: "failed", failure: "invalid-response", problem: "malformed" });
+      }
+    }
+    expect(await people()).toEqual(before);
+    expect(failuresOf(server)).toEqual([]);
+    expect(JSON.stringify(server.logs.lines)).not.toContain(MARK);
+  });
+
+  it("names nobody by a name that cannot be kept", async () => {
+    said = from("an id", "Ann\0a Lee");
+    const [first] = signInBoth(server.client());
+    const { status, body } = (await first?.()) ?? {};
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ user: { name: "someone" } });
   });
 });
 

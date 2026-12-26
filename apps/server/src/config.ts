@@ -1,4 +1,4 @@
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { join, resolve } from "node:path";
 import { type LoopbackPlace, parseLoopbackPlaces } from "@novi/connectors";
 import { COMBINED_VALUES_CEILING } from "@novi/core";
@@ -85,6 +85,13 @@ export interface Config {
   /** Addresses and networks of proxies whose forwarding headers are believed. */
   trustedProxies: string[];
   /**
+   * Addresses and small networks of proxies that sign people in, whose word
+   * for who a request is from is believed (`NOVI_SIGN_IN_PROXIES`). Apart
+   * from `trustedProxies`, whose word is taken for a client's address and
+   * nothing more: a load balancer there passes on whatever a visitor sends.
+   */
+  signInProxies: string[];
+  /**
    * Whether a sign-in provider may be reached over plain `http` at a
    * loopback address (`NOVI_SIGN_IN_LOOPBACK_HTTP`), for trying one on this
    * machine. Every other provider is reached over `https`.
@@ -158,6 +165,21 @@ export function isAddressOrNetwork(text: string): boolean {
   if (prefix === undefined) return true;
   if (!/^\d{1,3}$/.test(prefix)) return false;
   return Number(prefix) <= (family === 4 ? 32 : 128);
+}
+
+/** The IPv6 addresses that stand for IPv4 ones: `::ffff:10.0.0.7`. */
+const MAPPED = new BlockList();
+MAPPED.addSubnet("::ffff:0:0", 96, "ipv6");
+
+/**
+ * Whether an address or network, as `isAddressOrNetwork` takes them, is
+ * one network of machines at most: a /24 of IPv4, a /64 of IPv6.
+ */
+function isOneNetworkAtMost(text: string): boolean {
+  const [address = "", prefix] = text.split("/");
+  if (prefix === undefined) return true;
+  if (isIP(address) === 4) return Number(prefix) >= 24;
+  return Number(prefix) >= (MAPPED.check(address, "ipv6") ? 96 + 24 : 64);
 }
 
 /**
@@ -270,6 +292,19 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     if (!isAddressOrNetwork(item)) {
       problems.push(
         `NOVI_TRUSTED_PROXIES: "${item}" is not an address or a network such as 10.0.0.0/8.`,
+      );
+    }
+  }
+
+  const signInProxies = list(env.NOVI_SIGN_IN_PROXIES);
+  for (const item of signInProxies) {
+    if (!isAddressOrNetwork(item)) {
+      problems.push(
+        `NOVI_SIGN_IN_PROXIES: "${item}" is not an address, such as 10.0.0.7, or a network, such as 10.0.0.0/28.`,
+      );
+    } else if (!isOneNetworkAtMost(item)) {
+      problems.push(
+        `NOVI_SIGN_IN_PROXIES: "${item}" is too many machines: each could sign in as anyone. List the proxy's own addresses, or a network of its own no wider than a /24 (a /64 for IPv6).`,
       );
     }
   }
@@ -437,6 +472,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     syncServerCredentials: syncServerCredentials === "true",
     allowedHosts,
     trustedProxies,
+    signInProxies,
     signInLoopbackHttp: signInLoopbackHttp === "true",
     sessions: { idleMs: idleDays * DAY_MS, absoluteMs: absoluteDays * DAY_MS },
     logLevel,

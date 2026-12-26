@@ -12,6 +12,7 @@ import type {
 import { carriedAsDigits } from "../exact.ts";
 import { IssueList } from "../issues.ts";
 import type { SettingsPanel } from "../panel.ts";
+import { recordByName } from "../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -193,8 +194,8 @@ export function buildHierarchy(
   // A funnel's steps are one measure: each takes the chart's accent (the
   // empty step its neutral color) unless a person colors it.
   const keys = categoryValues(rows, top);
-  const overrides: Record<string, string> = {};
-  const titles: Record<string, string> = {};
+  const overrides = recordByName<string>();
+  const titles = recordByName<string>();
   for (const key of keys) {
     const own = settings.seriesSettings[key];
     if (own?.color) overrides[key] = own.color;

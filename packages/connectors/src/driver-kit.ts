@@ -56,6 +56,8 @@ export {
   queryFailed,
   redact,
   resourcesExhausted,
+  type StrayValue,
+  strayValue,
   TLS_REFUSED,
   tlsMessage,
   unavailable,

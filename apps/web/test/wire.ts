@@ -59,26 +59,18 @@ const checked = Object.entries(core)
     path: new RegExp(`^${route.path.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`),
   }));
 
-/** The refusal of text, by its path, as the server's router words it. */
-function refused(problems: readonly core.TextProblem[], where?: string): Response {
-  const issues = core.listedIssues(problems, { within: where });
-  const message = `The request is not valid: ${issues[0]?.message} (${issues[0]?.path}).`;
-  return Response.json(refuse(400, "invalid-request", message, { issues }).body, { status: 400 });
-}
-
 /**
  * Parse before a gate, interruption or stream can consume the request, as
  * the server's router does: an address that is not text, and text its
- * database cannot hold, are refused first, by their path, whatever the
- * contract says.
+ * database cannot hold, are refused first, whatever the contract says. What
+ * is refused is told in the server's words, each field at the server's path
+ * (`details.issues`).
  */
 export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
   const url = new URL(String(input), "http://novi.test");
   const method = init?.method ?? "GET";
-  const invalid = () =>
-    Response.json(refuse(400, "invalid-request", "The request is not valid.").body, {
-      status: 400,
-    });
+  const refused = (error: core.NoviError) =>
+    Response.json(error.toBody(), { status: error.status });
   for (const { route, path } of checked) {
     if (route.method !== method) continue;
     const match = path.exec(url.pathname);
@@ -87,10 +79,10 @@ export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
     try {
       if (typeof init?.body === "string") body = JSON.parse(init.body);
     } catch {
-      return invalid();
+      return refused(new core.NoviError("invalid-request", "The body is not valid JSON."));
     }
     const notText = core.addressProblem(url.pathname, route.query ? url.search : "", route.path);
-    if (notText !== null) return refused([notText]);
+    if (notText !== null) return refused(core.invalidRequest({ issues: [notText] }));
     const segments = Object.fromEntries(
       Object.entries(match.groups ?? {}).map(([name, text]) => [name, core.decodeAddress(text)]),
     );
@@ -108,12 +100,13 @@ export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
     ] as const;
     for (const [part, schema, value] of sent) {
       const problems = schema ? core.textProblems(value, schema) : [];
-      if (problems.length > 0) return refused(problems, part);
+      if (problems.length > 0) return refused(core.invalidRequest({ issues: problems }, part));
     }
     const query = route.query?.safeParse(values);
     const parsed = route.body?.safeParse(body);
-    if (params?.success === false || query?.success === false || parsed?.success === false)
-      return invalid();
+    if (params?.success === false) return refused(core.invalidRequest(params.error, "params"));
+    if (query?.success === false) return refused(core.invalidRequest(query.error, "query"));
+    if (parsed?.success === false) return refused(core.invalidRequest(parsed.error, "body"));
     if (query?.data && typeof query.data === "object") {
       for (const [name, value] of Object.entries(query.data))
         if (typeof value === "string") url.searchParams.set(name, value);

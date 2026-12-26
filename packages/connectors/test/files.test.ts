@@ -13,7 +13,7 @@ afterAll(closeNetwork());
 const folder = await mkdtemp(join(tmpdir(), "novi-csv-"));
 afterAll(() => rm(folder, { recursive: true, force: true }));
 let n = 0;
-async function preview(text: string | Buffer, choices: FileChoices = {}) {
+async function preview(text: string | Buffer, choices: FileChoices = {}, columnOrder?: string[]) {
   const file = join(folder, String(++n));
   await writeFile(file, text);
   const sample = await previewFile(
@@ -29,7 +29,7 @@ async function preview(text: string | Buffer, choices: FileChoices = {}) {
       fetch: async () => {
         throw Error("No network");
       },
-      files: [{ name: 'test";--', inputs: [{ id: "one", reading: sample.reading }] }],
+      files: [{ name: 'test";--', columnOrder, inputs: [{ id: "one", reading: sample.reading }] }],
     },
   });
   harness.files = { one: file };
@@ -43,6 +43,22 @@ async function preview(text: string | Buffer, choices: FileChoices = {}) {
   };
 }
 describe("an immutable delimited input", () => {
+  it("declares the table in its retained order and reads each kept value by file position", async () => {
+    const sample = await preview(
+      "city,unused,qty\nBath,UK,9",
+      { header: true, columns: [{}, { omit: true }] },
+      ["qty", "city"],
+    );
+    expect(sample.reading.columns.map((c) => c.name)).toEqual(["city", "unused", "qty"]);
+    expect((await sample.rows())[0]?.map(String)).toEqual(["9", "Bath"]);
+  });
+  it.each([["city"], ["city", "city"], ["city", "other"]])(
+    "refuses an order that loses or repeats a column (%s, %s)",
+    async (...order) => {
+      const sample = await preview("city,qty\nBath,9", { header: true }, order);
+      await expect(sample.rows()).rejects.toThrow(/column order/);
+    },
+  );
   it.each([",", ";", "\t", "|"])("quotes and nulls with %j", async (d) => {
     const row = `"x${d}""y\nz"${d}${d}""${d}  =1+1 `;
     const p = await preview(`\ufeffa${d}b${d}c${d}d\r\n${row}\r\n${row}`);
@@ -68,6 +84,12 @@ describe("an immutable delimited input", () => {
     expect(p.problems[6]?.ambiguous).toBe(true);
     const rows = await p.rows();
     expect(rows[0]?.slice(0, 3).map(String)).toEqual(p.values[0]?.slice(0, 3));
+  });
+  it("shows a text's leading marks as they will be stored, whatever the number", async () => {
+    const codes = ["GB", "\ufeffGB", "\ufeff\ufeffGB"];
+    const p = await preview(`id,code\n${codes.map((code, i) => `${i},${code}`).join("\n")}`);
+    expect(p.values.map(([, code]) => code)).toEqual(codes);
+    expect((await p.rows()).map(([, code]) => code)).toEqual(codes);
   });
   it("reads past the first thousand before accepting a type", async () => {
     const data = `n\n${"11\n".repeat(1100)}bad`;

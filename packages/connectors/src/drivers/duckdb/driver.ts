@@ -101,6 +101,8 @@ export function duckdbDriver(options: DuckdbDriverOptions = {}): Driver {
       // A file each server opens, which may be on storage they share.
       defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
       statementLimitPerServer: false,
+      // Text keeps a leading U+FEFF, in a column and within lists and structs.
+      readingRevision: 2,
       capabilities: {
         structured: true,
         native: true,
