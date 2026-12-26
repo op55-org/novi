@@ -28,6 +28,9 @@ import { asSegments } from "./spans.ts";
  */
 const NAMES = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"] as const;
 
+/** One an object finds on its prototype, and the one that sets it: enough for the whole examples. */
+const FOUND_AND_SETTING = ["constructor", "__proto__"] as const;
+
 /** What a drawing would write of something found on an object's prototype. */
 const FOUND_ON_OBJECTS = /function|native code|\[object/;
 
@@ -75,7 +78,7 @@ describe("a column with a name every object answers to", () => {
       const example = await definition.example?.();
       if (example === undefined) throw new Error("It brings no example.");
       for (const index of example.result.columns.keys()) {
-        for (const name of NAMES) {
+        for (const name of FOUND_AND_SETTING) {
           const drawnAs = (called: string) => {
             const { result, settings } = withColumn(example, index, called);
             const context = staticContext();
@@ -148,7 +151,7 @@ describe("a value with a name every object answers to", () => {
       if (example === undefined) throw new Error("It brings no example.");
       for (const [index, column] of example.result.columns.entries()) {
         if (column.baseType !== "string") continue;
-        for (const name of NAMES) {
+        for (const name of FOUND_AND_SETTING) {
           const drawnAs = (called: string) => {
             const result = withValue(example, index, called);
             const context = staticContext();

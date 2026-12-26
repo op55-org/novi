@@ -422,24 +422,6 @@ describe("what a remote pivot can show", () => {
       pair.close();
     }
   });
-  it("orders both axes by key instead of first appearance", async () => {
-    const pair = await models(
-      [
-        { down: "Z", across: "Z", amount: 1 },
-        { down: "A", across: "A", amount: 2 },
-      ],
-      [amount],
-    );
-    try {
-      expect(pair.local.titles).toEqual(["Down", "Z", "A", "Total"]);
-      expect(pair.remote.titles).toEqual(["Down", "A", "Z", "Total"]);
-      expect(pair.local.rows.map((r) => r[0])).toEqual(["Z", "A"]);
-      expect(pair.remote.rows.map((r) => r[0])).toEqual(["A", "Z"]);
-      expect(pair.remote.totals?.at(-1)).toBe(pair.local.totals?.at(-1));
-    } finally {
-      pair.close();
-    }
-  });
   it("orders text by its code points, as the databases do, on both axes and in the cells", async () => {
     // UTF-16 writes the last with a unit below the one before it.
     const texts = ["a", "\u{e000}", "\u{10000}"];

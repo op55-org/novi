@@ -474,7 +474,6 @@ describe("groups that read alike", () => {
           [...texts(drawing), ...titles].map((text) => text.replace(/ [\d,.]+$/, "")),
         );
         for (const [name, count] of Object.entries(tally(NAMED))) {
-          expect([name, written[name] ?? 0], type).toEqual([name, expect.any(Number)]);
           expect(
             written[name] ?? 0,
             `${type} writes ${JSON.stringify(name)}`,
