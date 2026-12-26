@@ -167,6 +167,13 @@ These hold on every screen; each was a real defect found in review.
 - Access tests are tables of who, what, and the expected answer, including
   the cases that must be refused.
 - A bug fix comes with the test that would have caught it.
+- A test is kept for a mistake in Novi's code that it alone would notice.
+  Write none that cannot fail, that repeats what the types prove or what
+  another test fails with too, that tries a library or a test's own fake
+  instead of Novi, or that says a removed feature is gone. A table has a
+  row for each path through the code, not for each value. Data is as large
+  as the limit it crosses needs, and an engine's own rules are tried on
+  that engine: what does not depend on the engine is tried on one.
 - A suite fails for a fault, never for a busy machine. How long a test may
   take is said once, in its package's Vitest configuration: a limit only a
   test that hangs reaches. A test gives itself none, waits for what it
