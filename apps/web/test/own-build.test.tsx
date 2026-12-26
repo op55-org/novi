@@ -13,6 +13,7 @@ import {
 import { BUILTIN_FUNCTIONS, createFunctionRegistry } from "@novi/query";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { draftOf } from "../src/features/questions/draft.ts";
 import { column, resultOf } from "./dashboards/harness.tsx";
@@ -27,6 +28,20 @@ import { ok, refuse, Wire } from "./wire.ts";
  * a public link opens, each started by an entry that imports nothing of the
  * web app but what it exports, with a chart and a function of the build's.
  */
+
+/** The apps an entry started, which run on as in a browser until a test's end takes them down. */
+const started = vi.hoisted((): Root[] => []);
+vi.mock("react-dom/client", async (importOriginal) => {
+  const real = await importOriginal<typeof import("react-dom/client")>();
+  return {
+    ...real,
+    createRoot: (...args: Parameters<typeof real.createRoot>) => {
+      const root = real.createRoot(...args);
+      started.push(root);
+      return root;
+    },
+  };
+});
 
 const functions = createFunctionRegistry([...BUILTIN_FUNCTIONS, cube]);
 
@@ -84,10 +99,17 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
-  // An app an entry started runs on, as in a browser: what it asks for next reaches nothing.
+  // What such an app asks for as it goes reaches nothing.
   vi.stubGlobal("fetch", () => Promise.reject(new TypeError("The test is over.")));
-  // What a test rendered goes before the page it stands in.
+  // What a test rendered or started goes before the page it stands in.
   cleanup();
+  act(() => {
+    for (const root of started.splice(0)) {
+      root.unmount();
+      // The public page still hears that the address changed, and would draw itself again.
+      root.render = () => {};
+    }
+  });
   document.body.innerHTML = "";
   window.history.replaceState(null, "", "/");
 });
