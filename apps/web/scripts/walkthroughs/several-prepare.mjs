@@ -128,23 +128,28 @@ async function main() {
   if (!sample)
     throw new Error("There is no data source: start the server on a new data directory.");
   for (const question of questions(sample.id)) {
-    const found = must(
+    const named = must(
       await dana(
         "GET",
         `/api/v1/search?q=${encodeURIComponent(question.name)}&type=question&limit=50`,
       ),
       `Looking for ${question.name}`,
-    ).items.find((item) => item.type === "question" && item.name === question.name);
+    ).items.filter((item) => item.type === "question" && item.name === question.name);
+    // Others may have made one of the same name.
+    let found;
+    for (const item of named) {
+      const saved = must(await dana("GET", `/api/v1/questions/${item.id}`), "Reading it");
+      if (saved.createdBy?.id === me.user.id) found ??= saved;
+    }
     if (!found) {
       must(
         await dana("POST", "/api/v1/questions", { ...question, collectionId }),
         `Saving ${question.name}`,
       );
     } else if (found.collectionId !== collectionId) {
-      const saved = must(await dana("GET", `/api/v1/questions/${found.id}`), "Reading it");
       must(
         await dana("POST", `/api/v1/questions/${found.id}/move`, {
-          revision: saved.revision,
+          revision: found.revision,
           collectionId,
         }),
         `Putting ${question.name} back in Dana's own collection`,
