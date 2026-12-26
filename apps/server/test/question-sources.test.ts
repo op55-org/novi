@@ -83,6 +83,39 @@ describe("saved questions as data", () => {
     expect(orders.questions[0]).toMatchObject({ native: false, columnsKnown: true });
   });
 
+  it("says a builder that used up its column names has none to offer, as building on it does", async () => {
+    const { id } = await world.admin.ok(questionRoutes.create, {
+      body: { name: "Used up", collectionId: world.ids.shared, query: world.orders() },
+    });
+    const known = async () => {
+      const { questions: found } = await world.admin.ok(metadataRoutes.questions, {
+        params: { id: world.ids.source },
+        query: { q: "Used up" },
+      });
+      return found.map((question) => question.columnsKnown);
+    };
+    const built = {
+      ...world.orders(),
+      source: { type: "question" as const, questionId: id },
+      stages: [{}],
+    };
+    const build = () =>
+      world.admin.call(questionRoutes.create, {
+        body: { name: "On it", collectionId: world.ids.shared, query: built },
+      });
+    expect(await known()).toEqual([true]);
+    expect((await build()).status).toBe(200);
+    const { resultColumns: columns } = await world.admin.ok(questionRoutes.get, { params: { id } });
+    await world.server.services.db
+      .update(questions)
+      .set({
+        resultColumns: { version: 3, generation: 0, pending: false, columns, retiredNames: null },
+      })
+      .where(eq(questions.id, id));
+    expect(await known()).toEqual([false]);
+    expect((await build()).status).toBe(422);
+  });
+
   it("leaves out what is in the trash", async () => {
     const made = await world.admin.ok(questionRoutes.create, {
       body: { name: "Thrown away", collectionId: world.ids.shared, query: world.orders() },

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { authStatusQuery, call } from "../../api/index.ts";
-import { useSaveMutation } from "../../app/saving.tsx";
+import { useSubmit } from "../../app/saving.tsx";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -11,6 +11,7 @@ import {
   ButtonLink,
   EmptyState,
   ErrorState,
+  errorMessage,
   Field,
   Loading,
   PasswordField,
@@ -85,7 +86,7 @@ export function SetupPage() {
       </AuthFrame>
     );
   }
-  return <SetupForm token={token} />;
+  return <SetupForm key={token} token={token} />;
 }
 
 function SetupForm({ token }: { token: string }) {
@@ -95,18 +96,7 @@ function SetupForm({ token }: { token: string }) {
   const [password, setPassword] = useState("");
   const [tried, setTried] = useState(false);
 
-  const setup = useSaveMutation({
-    target: token,
-    mutationFn: () =>
-      call(authRoutes.setup, { body: { token, name: name.trim(), email: email.trim(), password } }),
-    // The page starts clean at home, in place of the used link and its token.
-    onSuccess: (me) =>
-      session.signedIn(me, "/", {
-        tone: "success",
-        title: t("Novi is set up"),
-        description: t("You are its first administrator."),
-      }),
-  });
+  const setup = useSubmit();
   const wait = useWait(setup.error);
   const server =
     isNoviError(setup.error) && setup.error.code === "invalid-request"
@@ -123,9 +113,22 @@ function SetupForm({ token }: { token: string }) {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (setup.busy) return;
     setTried(true);
     if (name.trim() === "" || email.trim() === "" || password.length < 8) return;
-    setup.mutate();
+    const body = { token, name: name.trim(), email: email.trim(), password };
+    void setup.run(() => call(authRoutes.setup, { body }), {
+      // The page starts clean at home, in place of the used link and its token.
+      done: (me) =>
+        void session.signedIn(me, "/", {
+          tone: "success",
+          title: t("Novi is set up"),
+          description: t("You are its first administrator."),
+        }),
+    });
+    // The field's until it is sent: refused, it is typed again.
+    setPassword("");
+    setTried(false);
   };
 
   return (
@@ -162,13 +165,13 @@ function SetupForm({ token }: { token: string }) {
         {setup.error && wait !== null ? (
           <AuthAlert>{tryAgainIn(wait)}</AuthAlert>
         ) : setup.error && !fieldError ? (
-          <AuthAlert>{setup.error.message}</AuthAlert>
+          <AuthAlert>{errorMessage(setup.error)}</AuthAlert>
         ) : null}
         <Button
           type="submit"
           variant="primary"
           className="auth__submit"
-          loading={setup.isPending}
+          loading={setup.busy}
           disabled={wait !== null}
         >
           {t("Create administrator")}

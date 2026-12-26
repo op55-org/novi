@@ -26,7 +26,6 @@ import {
   SkeletonText,
   TextArea,
   TextField,
-  useToast,
 } from "../../ui/index.ts";
 import {
   CollectionPicker,
@@ -70,8 +69,13 @@ export interface SaveDialogProps {
   collectionId: string | null | undefined;
   /** "Save" for a new question, "Save as new" for a copy of a saved one. */
   title: string;
-  /** The saved question the draft is, unchanged, when it is a copy of one: its description comes along. */
-  copyOf?: Pick<Question, "description">;
+  /** For a copy: the saved question, and the revision of it that the draft was started from. */
+  copyOf?: { id: string; revision: number } | undefined;
+  /**
+   * The saved question the draft is, when nothing of it was changed: its
+   * description comes along, and the button says that a copy is made.
+   */
+  unchanged?: Pick<Question, "description"> | undefined;
   /** Saved, while the page that asked is still there: the question, and the draft that was sent. */
   onSaved: (question: Question, sent: QuestionDraft) => void;
 }
@@ -95,12 +99,13 @@ export function SaveDialog({
   collectionId,
   title,
   copyOf,
+  unchanged,
   onSaved,
 }: SaveDialogProps) {
   const me = useMe();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
+  const say = useSayEnded();
   const save = useSubmit();
   // What the person typed; until then, the name suggested, which may be told better later.
   const [typed, setTyped] = useState<string | null>(null);
@@ -112,7 +117,7 @@ export function SaveDialog({
   const place = useShownCollection(open ? collection : null, picked);
   const waiting = collection === null || place.reading;
   const [tried, setTried] = useState(false);
-  const described = copyOf?.description ?? "";
+  const described = unchanged?.description ?? "";
 
   useEffect(() => {
     if (!open) return;
@@ -147,6 +152,7 @@ export function SaveDialog({
       query: sent.query,
       visualization: sent.visualization,
       ...(sent.fromDraft === undefined ? {} : { draftId: sent.fromDraft }),
+      ...(copyOf === undefined ? {} : { copyOf }),
     };
     // Held until the page has taken the answer: the reads that follow it are part of
     // the save, so the dialog cannot be closed between the answer and the page acting on it.
@@ -156,21 +162,17 @@ export function SaveDialog({
         close();
         onSaved(question, sent);
       },
-      doneAfterLeaving: (question) => {
+      left: (end) => {
         void invalidateContent(queryClient);
-        toast({
-          tone: "success",
-          title: t("Saved “{name}”", { name: question.name }),
-          action: {
-            label: t("Open"),
-            onAction: () =>
-              void navigate({
-                to: "/question/$id",
-                params: { id: question.id },
-                search: { q: undefined },
-              }),
+        say(
+          {
+            saved: ({ name }) => t("Saved “{name}”", { name }),
+            open: ({ id }) =>
+              void navigate({ to: "/question/$id", params: { id }, search: { q: undefined } }),
+            failed: t("Novi could not save “{name}”", { name: body.name }),
           },
-        });
+          end,
+        );
       },
     });
   };
@@ -213,7 +215,7 @@ export function SaveDialog({
             {t("Cancel")}
           </Button>
           <Button type="submit" variant="primary" loading={save.busy || waiting}>
-            {copyOf ? t("Make a copy") : t("Save")}
+            {unchanged ? t("Make a copy") : t("Save")}
           </Button>
         </DialogFooter>
       </form>

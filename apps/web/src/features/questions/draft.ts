@@ -51,6 +51,13 @@ export interface QuestionDraft {
    * save's `draftId`). Not part of what it asks.
    */
   fromDraft?: string | undefined;
+  /**
+   * Whether what it asks is as a new question on its data opened, untouched
+   * since: other data then opens as a new question on it does (`setSource`).
+   * Kept with the draft through its history, so going back to it, a reload,
+   * and undo find it so, and any edit of what it asks ends it.
+   */
+  asOpened?: true | undefined;
 }
 
 /** The version of the kept draft documents this release writes. */
@@ -59,6 +66,11 @@ const DRAFT_VERSION = 1;
 /** A new draft of a query, drawn as the visualization that fits. */
 export function draftOf(query: Query): QuestionDraft {
   return { query, visualization: AUTO_VISUALIZATION };
+}
+
+/** The draft a new question is as it opens on its data (`newQuery`). */
+export function openedDraft(query: Query): QuestionDraft {
+  return { ...draftOf(query), asOpened: true };
 }
 
 /** The draft a saved question is, as saved, at its revision. */
@@ -75,9 +87,12 @@ export function sameContent(a: QuestionDraft, b: QuestionDraft): boolean {
   return sameExpr(a.query, b.query) && sameExpr(a.visualization, b.visualization);
 }
 
-/** Whether two drafts are the same draft: the same content, started from the same revision. */
+/**
+ * Whether two drafts are the same draft: the same content, started from the
+ * same revision, and both or neither untouched since they opened.
+ */
 export function sameDraft(a: QuestionDraft, b: QuestionDraft): boolean {
-  return a.revision === b.revision && sameContent(a, b);
+  return a.revision === b.revision && a.asOpened === b.asOpened && sameContent(a, b);
 }
 
 /** A draft as it is kept: versioned, its revision with it. */
@@ -89,6 +104,7 @@ function documentOf(draft: QuestionDraft): Record<string, unknown> {
     ...(draft.revision === undefined ? {} : { revision: draft.revision }),
     ...(draft.proposed === undefined ? {} : { proposed: draft.proposed }),
     ...(draft.fromDraft === undefined ? {} : { fromDraft: draft.fromDraft }),
+    ...(draft.asOpened === undefined ? {} : { asOpened: draft.asOpened }),
   };
 }
 
@@ -119,12 +135,14 @@ export function readDraftDocument(json: unknown): QuestionDraft | { error: strin
   if (proposed === null) return broken;
   const fromDraft = record.fromDraft;
   if (fromDraft !== undefined && !idSchema.safeParse(fromDraft).success) return broken;
+  if (record.asOpened !== undefined && record.asOpened !== true) return broken;
   return {
     query: query.data,
     visualization: visualization.data,
     ...(typeof revision === "number" ? { revision } : {}),
     ...(proposed === undefined ? {} : { proposed }),
     ...(typeof fromDraft === "string" ? { fromDraft } : {}),
+    ...(record.asOpened === true ? { asOpened: true } : {}),
   };
 }
 
@@ -294,6 +312,9 @@ const KEPT = "~";
 /** What starts a `q` that names the table a new question starts from. */
 const START = "start.";
 
+/** Whether an address's `q` starts a new question, and names no draft. */
+export const namesStart = (q: string): boolean => q.startsWith(START);
+
 const keptKey = (id: string) => `question-draft.${id}`;
 
 /**
@@ -321,7 +342,8 @@ export function draftAddress(keep: KeptWork, draft: QuestionDraft): string {
 /**
  * The `q` of a new question on a table or a saved question: its first
  * rows, as a table. It holds nothing of anyone's work, so it opens in any
- * tab, for anyone who may see the data.
+ * tab, for anyone who may see the data. It names the table alone: whether
+ * the question opens on a recent period is decided when it opens.
  */
 export function startAddress(
   datasourceId: string,
@@ -338,9 +360,17 @@ export function startAddress(
   return START + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/** A table a new question starts from. */
+export interface TableStart {
+  datasourceId: string;
+  source: Extract<Source, { type: "table" }>;
+}
+
 /** What an address's `q` comes to. */
 export type DraftRead =
   | { kind: "draft"; draft: QuestionDraft }
+  /** A new question on a table, which opens once the table is read (`useOpening`). */
+  | { kind: "start"; start: TableStart }
   /** A draft of this session's that this tab does not keep (any more). */
   | { kind: "missing" }
   /** A draft that cannot be read, or an address that is not one. */
@@ -366,7 +396,7 @@ export function keptKeyOf(keep: KeptWork, q: string | undefined): string | null 
 
 /** The draft an address's `q` names, as `DraftRead` says. */
 export function readDraftAddress(keep: KeptWork, q: string): DraftRead {
-  if (q.startsWith(START)) return readStart(q.slice(START.length));
+  if (namesStart(q)) return readStart(q.slice(START.length));
   if (!q.startsWith(KEPT)) return { kind: "foreign" };
   const dot = q.indexOf(".");
   const scope = q.slice(KEPT.length, dot);
@@ -403,7 +433,10 @@ function readStart(text: string): DraftRead {
     source = { type: "table", schema, table };
   } else return broken;
   const query = structuredQuerySchema.safeParse(newQuery(datasourceId, source));
-  return query.success ? { kind: "draft", draft: draftOf(query.data) } : broken;
+  if (!query.success) return broken;
+  return source.type === "table"
+    ? { kind: "start", start: { datasourceId, source } }
+    : { kind: "draft", draft: openedDraft(query.data) };
 }
 
 /** A short name for a text, from a 53-bit hash of it (cyrb53), in base 36. */

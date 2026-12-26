@@ -174,6 +174,7 @@
   margin: 0;
 }
 
+/* A plus alone is as wide as it is tall; with words, a prompt is spaced as Add is. */
 .question-sentence__prompt:not(:has(> span)) {
   padding: 0;
 }
@@ -837,4 +838,16 @@ fieldset.question-filter__presets {
   margin: 0;
   color: var(--ink-2);
   text-align: center;
+}
+
+@media (pointer: coarse) {
+  .question-result__bar,
+  .question-result__panel-header {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+
+  .question-result__bar .ui-segmented__option {
+    min-height: 44px;
+  }
 }

@@ -12,6 +12,7 @@ import { z } from "zod";
 import { tables } from "../src/db/schema.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
+import { confirmed } from "./support/subscribing.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -92,7 +93,11 @@ const SAMPLES: Record<
     kind: "subscription",
     input: (thing, revision) => ({
       params: {},
-      body: { edit: { id: thing.id, revision }, spec: report },
+      body: {
+        edit: { id: thing.id, revision },
+        spec: report,
+        expected: { nextAt: "2030-01-01T08:00:00.000Z", due: false },
+      },
     }),
   },
   "POST /api/v1/subscriptions/:id/change": {
@@ -278,9 +283,10 @@ beforeAll(async () => {
       groups: [],
       csv: false,
     };
-    const { id } = await admin.ok(api.subscriptionRoutes.save, {
-      body: { edit: null, spec: report },
-    });
+    const { id } = await admin.ok(
+      api.subscriptionRoutes.save,
+      await confirmed(admin, null, report),
+    );
     things.push({
       kind: "subscription",
       label: "someone else's subscription",
@@ -415,6 +421,14 @@ function everyRoute(): RouteContract[] {
   return routes;
 }
 
+/**
+ * Saving a new question can name the one it copies, at the revision its
+ * person read (`copyOf`). It is refused for neither, so the walk leaves it
+ * out: `sql-question-kept.test.ts` holds that a question they may not see,
+ * at any revision, is to them as one that is not there.
+ */
+const COPIES: RouteContract = questionRoutes.create;
+
 /** Whether a route's request carries a revision of something. */
 function takesRevision(route: RouteContract): boolean {
   const schema = route.body ?? route.query;
@@ -427,7 +441,9 @@ function takesRevision(route: RouteContract): boolean {
 
 describe("a revision, to someone who may not see what it is of", () => {
   it("is answered alike, current or stale, on every route that takes one", async () => {
-    const routes = everyRoute().filter((route) => route.access !== "admin" && takesRevision(route));
+    const routes = everyRoute().filter(
+      (route) => route.access !== "admin" && route !== COPIES && takesRevision(route),
+    );
     // The walk finds what the API has.
     for (const route of [
       questionRoutes.update,

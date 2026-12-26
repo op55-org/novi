@@ -288,6 +288,38 @@ describe("one data source", () => {
     });
   });
 
+  it.each([
+    { held: null, shown: "Not set", chosen: "UTC", option: "UTC", saved: "UTC" },
+    { held: "UTC", shown: "UTC", chosen: "Not set", option: /^Not set/, saved: null },
+  ])("tells no time zone from UTC: $shown, and $chosen when it is chosen", async (zones) => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = savedSource(engine("postgres"), {
+      settings: {
+        host: "db.internal",
+        port: 5432,
+        database: "shop",
+        user: "reader",
+        tls: "require",
+      },
+      secrets: { password: { set: true }, caCertificate: { set: false } },
+      timeZone: zones.held,
+    });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    const zone = screen.getByRole("combobox", { name: "Database time zone" });
+    expect(zone.textContent).toBe(zones.shown);
+    await user.click(zone);
+    expect((await screen.findByRole("option", { name: /^Not set/ })).textContent).toBe(
+      "Not setTimes without a zone are read as UTC, and reports use the site's time zone.",
+    );
+    await user.click(screen.getByRole("option", { name: zones.option }));
+    expect(zone.textContent).toBe(zones.chosen);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.sources.get(source.id)?.timeZone).toBe(zones.saved));
+  });
+
   it("offers a question about it first once its tables are read, and describing them second", async () => {
     const api = new FakeNovi();
     const at = "2026-12-05T10:00:00.000Z";

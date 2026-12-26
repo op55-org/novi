@@ -16,6 +16,7 @@ import { KeptWork } from "../../src/app/keep.ts";
 import {
   draftAddress,
   draftOf,
+  openedDraft,
   type QuestionDraft,
   readDraftAddress,
   readDraftDocument,
@@ -27,6 +28,7 @@ import {
   type EditorState,
   editorReducer,
   initialEditor,
+  type QuestionEdit,
 } from "../../src/features/questions/history.ts";
 import { metadata, ordersQuery } from "./fixtures.tsx";
 
@@ -38,10 +40,7 @@ const builtQuery = (draft: QuestionDraft): StructuredQuery => {
 };
 const run = (state: EditorState, ...actions: EditorAction[]) =>
   actions.reduce(editorReducer, state);
-const edit = (change: (query: StructuredQuery) => ReturnType<typeof addFilter>): EditorAction => ({
-  type: "edit",
-  edit: change,
-});
+const edit = (change: QuestionEdit): EditorAction => ({ type: "edit", edit: change });
 
 const sumOfTotal = edit((query) => addAggregation(query, 0, call("sum", [col("total")]), context));
 const byMonth = edit((query) =>
@@ -50,6 +49,55 @@ const byMonth = edit((query) =>
 const completed = edit((query) =>
   addFilter(query, 0, call("=", [col("status"), lit("Completed")]), context),
 );
+
+describe("a question untouched since it opened", () => {
+  const opening = { largeTablePeriod: { amount: 30, unit: "day" as const } };
+  const customers = edit((query, now) =>
+    setSource(
+      query,
+      { type: "table", schema: null, table: "customers" },
+      { ...context, ...now, opening },
+    ),
+  );
+  const start = () => initialEditor(openedDraft({ ...ordersQuery(), stages: [{}] }));
+  const untouched = (state: EditorState) => state.present.asOpened === true;
+
+  it("is so until what it asks is edited, and again when that is undone", () => {
+    const edited = run(
+      start(),
+      edit((query) => setLimit(query, 0, 10)),
+    );
+    expect(untouched(edited)).toBe(false);
+    // Taking the limit away again makes the same question, and it is the person's.
+    const same = run(
+      edited,
+      edit((query) => setLimit(query, 0, undefined)),
+    );
+    expect(sameContent(same.present, start().present)).toBe(true);
+    expect(untouched(same)).toBe(false);
+    expect(sameDraft(same.present, start().present)).toBe(false);
+    expect(untouched(run(edited, { type: "undo" }))).toBe(true);
+    expect(untouched(run(edited, { type: "undo" }, { type: "redo" }))).toBe(false);
+  });
+
+  it("is so whatever it is drawn as, and on the next data as on the first", () => {
+    const drawn = run(start(), {
+      type: "visualization",
+      visualization: { type: "line", settings: {} },
+    });
+    expect(untouched(drawn)).toBe(true);
+    const next = run(drawn, customers);
+    expect(untouched(next)).toBe(true);
+    expect(next.present.visualization.type).toBe("line");
+    // Other data for what the person made leaves it theirs.
+    expect(untouched(run(start(), sumOfTotal, customers))).toBe(false);
+  });
+
+  it("is not a saved question that looks the same", () => {
+    const saved = initialEditor({ ...draftOf({ ...ordersQuery(), stages: [{}] }), revision: 1 });
+    expect(untouched(run(saved, customers))).toBe(false);
+  });
+});
 
 describe("the editor's reducer", () => {
   it("applies every kind of edit to the present query, one step each", () => {
@@ -212,6 +260,22 @@ describe("an unsaved question kept in the tab", () => {
       }),
     ).toHaveProperty("error");
     expect(readDraftDocument("not a question")).toHaveProperty("error");
+  });
+
+  it("keeps whether it is untouched since it opened, under an address of its own", () => {
+    const store = keep();
+    const start = openedDraft(ordersQuery());
+    const address = draftAddress(store, start);
+    const read = readDraftAddress(store, address);
+    expect(read.kind === "draft" && read.draft.asOpened).toBe(true);
+    // What a person made that asks the same is another draft.
+    const made = draftAddress(store, draftOf(ordersQuery()));
+    expect(made).not.toBe(address);
+    const theirs = readDraftAddress(store, made);
+    expect(theirs.kind === "draft" && theirs.draft.asOpened).toBeUndefined();
+    expect(
+      readDraftDocument({ version: 1, ...draftOf(ordersQuery()), asOpened: "yes" }),
+    ).toHaveProperty("error");
   });
 
   it("keeps the name and place an agent proposed, apart from what it asks", () => {

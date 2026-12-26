@@ -4,7 +4,8 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DATASOURCE } from "../questions/fixtures.tsx";
-import { useBoxes } from "../visualization/harness.tsx";
+import { titleGoesWithTheWords, useBoxes } from "../visualization/harness.tsx";
+import { windowAsk } from "../windows.ts";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
 import {
   cardRows,
@@ -120,9 +121,56 @@ function pivotShop() {
   api.answer = () => ({
     ...resultOf(
       columns,
-      rows.slice(0, 2000).map((row) => [row.id, row.status ?? "", row.amount]),
+      windows.rows
+        .slice(0, 2000)
+        .map((row) => [Number(row.id), String(row.status), Number(row.amount)]),
     ),
     truncated: true,
+    readsOn: true,
+  });
+  return { api, windows };
+}
+
+/**
+ * The card as a pivot of six amounts by id, under `headings` statuses: every
+ * row of the answer, or the first 2,000 of 3,000 where it is cut.
+ */
+function widePivotShop(headings: number, cut: boolean) {
+  const { api } = pivotShop();
+  const amounts = Array.from({ length: 6 }, (_, i) => `amount${i + 1}`);
+  const wide = {
+    ...everyOrder,
+    visualization: {
+      type: "pivot",
+      settings: { rows: "id", pivot: "status", measures: amounts, totals: false },
+    },
+  };
+  api.questions.set(wide.id, wide);
+  api.board = dashboard({
+    cards: [
+      questionCard(shownOf(wide), { x: 0, y: 0, w: 24, h: 8 }, { id: CARD, questionId: wide.id }),
+    ],
+  });
+  const columns = [
+    ...COLUMNS,
+    ...amounts.map((name, i) => ({
+      ...column(name, `Amount ${i + 1}`, "aggregation", "integer"),
+      additive: true,
+    })),
+  ];
+  const rows = ROWS.slice(0, cut ? 3000 : headings).map((row, index) => ({
+    id: row.id,
+    status: `Status ${(index % headings) + 1}`,
+    ...Object.fromEntries(amounts.map((name) => [name, 1])),
+  }));
+  const windows = new WindowsFixture({ columns, rows });
+  api.windows.set(CARD, windows);
+  api.answer = () => ({
+    ...resultOf(
+      columns,
+      rows.slice(0, 2000).map((row) => [row.id, row.status, ...amounts.map(() => 1)]),
+    ),
+    truncated: cut,
     readsOn: true,
   });
   return { api, windows };
@@ -294,21 +342,21 @@ describe("a dashboard card's table the row limit cut", () => {
     const notice = await within(dialog).findByText("These rows are out of date.", {
       selector: ".hg-status-text",
     });
-    // Both views show the one reading, which one heading ended: neither blames the field, however
+    // Both views show the one reading, which one heading ended: neither gives the rest up, however
     // often the grid is heard from afterwards.
     fireEvent.keyDown(grid, { key: "ArrowUp" });
     fireEvent.keyDown(grid, { key: "ArrowUp" });
     await act(() => new Promise<void>((resolve) => setTimeout(resolve)));
     for (const view of [region, dialog]) {
       expect(view.querySelector(".viz-reading")).not.toBeNull();
-      expect(view.textContent).not.toMatch(/cannot be read exactly/);
+      expect(view.textContent).not.toMatch(/The other rows could not be read/);
     }
     changing = true;
     const before = windows.asked.length;
     const refresh = notice.closest(".hg-status")?.querySelector("button");
     if (!refresh) throw new Error("No Refresh.");
     fireEvent.click(refresh);
-    await within(dialog).findByText(/a value of “Status” cannot be read exactly/i, {
+    await within(dialog).findByText(/The other rows could not be read this time\./, {
       selector: ".viz__notice",
     });
     await waitFor(() => {
@@ -319,6 +367,131 @@ describe("a dashboard card's table the row limit cut", () => {
     });
     expect(windows.asked.slice(before).map((a) => a.window.part)).toEqual(["across", "totals"]);
   });
+
+  it("draws the first rows in the card and its expanded view where a page of the pivot is too large, and asks once for each answer since", async () => {
+    const { api, windows } = pivotShop();
+    openDashboard(api);
+    const region = await card();
+    await waitFor(() =>
+      expect(windows.asked.filter((a) => a.window.part === "pivot")).toHaveLength(2),
+    );
+    const user = userEvent.setup();
+    const dialog = await expandCard(user);
+    await within(dialog).findByText(/3,000 rows/);
+    // A place in the rows is part of the statement too.
+    windows.cells = 2;
+    const grid = within(dialog).getByRole("grid");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    const large = /^Showing the first 2,000 rows\. This pivot is too large for the database\./;
+    await within(dialog).findByText(large, { selector: ".viz__notice" });
+    await waitFor(() => {
+      for (const view of [region, dialog]) {
+        expect(view.querySelector(".viz-reading")).toBeNull();
+        expect(view.querySelector("[role=gridcell]")?.textContent).toBe("1");
+        expect(view.querySelector(".viz__notice")?.textContent).toMatch(large);
+      }
+    });
+    // One of the two asked, and neither asks again of this answer.
+    const refused = api.windowCalls.length;
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Every order" })).toBeNull());
+    expect(api.windowCalls).toHaveLength(refused);
+    const refresh = () => user.click(screen.getByRole("button", { name: "Refresh" }));
+    const openings = () =>
+      api.windowCalls.slice(refused).filter(({ body }) => windowAsk(body).window.part === "across");
+    // As large as before: its size is asked for once, and it is bounded again.
+    await refresh();
+    await waitFor(() => expect(openings()).toHaveLength(1));
+    await waitFor(() => expect(region.querySelector(".viz__notice")?.textContent).toMatch(large));
+    expect(region.querySelector(".viz-reading")).toBeNull();
+    // The source shrinks to two headings, which fit: every group is read again.
+    windows.rows = windows.rows.map((row) =>
+      row.status === "Refunded" ? { ...row, status: "Paid" } : row,
+    );
+    await refresh();
+    await within(region).findByText(/3,000 rows/);
+    expect(openings()).toHaveLength(2);
+    expect(region.querySelector(".viz-reading")).not.toBeNull();
+    expect(region.textContent).not.toMatch(/too large/);
+  });
+
+  // Six values under 170 headings are 1,020 columns, and under 171 they are 1,026: a grid takes 1,024.
+  it.each([
+    { answer: "a whole answer", cut: false },
+    { answer: "the rows of one too large to read on", cut: true },
+  ])(
+    "draws $answer as a pivot in the card and its expanded view up to the columns a grid takes, and past them as a table that says why",
+    async ({ cut }) => {
+      const limit = cut ? /^Showing the first 2,000 rows\. This pivot is too large/ : null;
+      const wide =
+        "Too many columns for a pivot, so its rows are shown as a table. Choose fewer values or filter “Status”.";
+      for (const headings of [170, 171]) {
+        const { api, windows } = widePivotShop(headings, cut);
+        if (cut) windows.cells = 6;
+        const { unmount } = openDashboard(api);
+        const region = await card();
+        if (limit && headings === 170)
+          await within(region).findByText(limit, { selector: ".viz__notice" });
+        if (headings === 171) await within(region).findByText(wide, { selector: ".viz__notice" });
+        const dialog = await expandCard(userEvent.setup());
+        await waitFor(() => expect(dialog.querySelector("[role=gridcell]")).not.toBeNull());
+        for (const view of [region, dialog]) {
+          expect(view.textContent).not.toMatch(/could not draw/i);
+          expect(view.querySelector(".viz-reading")).toBeNull();
+          const headers = [...view.querySelectorAll("[role=columnheader]")].map(
+            (header) => header.textContent ?? "",
+          );
+          const cells = [...view.querySelectorAll("[role=gridcell]")]
+            .slice(0, 3)
+            .map((cell) => cell.textContent);
+          const notice = view.querySelector(".viz__notice")?.textContent ?? null;
+          if (headings === 170) {
+            expect(view.querySelector("[data-kind=pivot]")).not.toBeNull();
+            expect(headers.some((text) => text.includes("Status 1"))).toBe(true);
+            if (limit) expect(notice).toMatch(limit);
+            else expect(notice).toBeNull();
+          } else {
+            expect(view.querySelector("[data-kind=pivot]")).toBeNull();
+            expect(headers.slice(0, 3)).toEqual(["ID", "Status", "Amount 1"]);
+            expect(cells).toEqual(["1", "Status 1", "1"]);
+            expect(notice).toBe(wide);
+            // The first rows, and why there are no others, are said after it.
+            if (limit) expect(view.textContent).toMatch(/too large for the database/);
+          }
+        }
+        unmount();
+      }
+    },
+  );
+
+  it("reads a pivot on whose first rows alone are too wide for a grid", async () => {
+    const { api } = widePivotShop(171, true);
+    openDashboard(api);
+    const region = await card();
+    await within(region).findByText(/3,000 rows/);
+    expect(region.querySelector(".viz-reading")).not.toBeNull();
+    expect(region.textContent).not.toMatch(/Too many columns/);
+  });
+
+  it.each([
+    { what: "table", made: () => shop() },
+    { what: "pivot", made: pivotShop },
+  ])(
+    "takes a cell's title away as its words change, in a $what that reads on",
+    async ({ made }) => {
+      openDashboard(made().api);
+      const region = await card();
+      const cell = await waitFor(() => {
+        const found = cardGrid(region).querySelector<HTMLElement>("[role=gridcell]");
+        if (!found?.textContent) throw new Error("No cell read yet.");
+        return found;
+      });
+      Object.defineProperty(cell, "scrollWidth", { configurable: true, value: 330 });
+      Object.defineProperty(cell, "clientWidth", { configurable: true, value: 100 });
+      await titleGoesWithTheWords(cell);
+    },
+  );
 
   it("reads on through the card's window route, at the revisions the page read", async () => {
     const { api, windows } = shop();

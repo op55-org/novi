@@ -153,8 +153,11 @@ export const viewGroupValueSchema = z.union([
 ]);
 export type ViewGroupValue = z.infer<typeof viewGroupValueSchema>;
 
-/** How many values a pivot keeps across, each with up to six measures. */
+/** How many values a pivot keeps across, each with up to `VIEW_PIVOT_MEASURES` measures. */
 export const VIEW_PIVOT_KEYS = 64;
+
+/** How many measures a pivot reads under each value across. */
+export const VIEW_PIVOT_MEASURES = 6;
 
 const pivotKeys = z.array(viewGroupValueSchema).max(VIEW_PIVOT_KEYS);
 
@@ -173,7 +176,7 @@ export type ViewPivotSort = z.infer<typeof viewPivotSortSchema>;
 export const viewPivotSchema = z.strictObject({
   by: z.array(viewGroupingSchema).length(1),
   across: viewGroupingSchema,
-  aggregates: z.array(viewAggregateSchema).min(1).max(6),
+  aggregates: z.array(viewAggregateSchema).min(1).max(VIEW_PIVOT_MEASURES),
   totals: z.strictObject({ row: z.boolean(), columns: z.boolean() }),
   acrossOrder: sortDirectionSchema,
   maxKeys: z.number().int().min(1).max(VIEW_PIVOT_KEYS),

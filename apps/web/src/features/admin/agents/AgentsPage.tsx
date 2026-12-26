@@ -111,6 +111,24 @@ function complete(held: HeldSettings): held is AgentSettings {
 }
 
 /**
+ * `held`, changed since `from`, moved onto `to`: what was changed here
+ * stays as changed, a budget's numbers and the limits on requests each by
+ * itself, and everything else is as `to` has it.
+ */
+function movedOnto(from: HeldSettings, held: HeldSettings, to: HeldSettings): HeldSettings {
+  return {
+    ...keepFieldChangesSince(from, held, to),
+    tokenBudget: keepFieldChangesSince(from.tokenBudget, held.tokenBudget, to.tokenBudget),
+    personBudget: keepFieldChangesSince(from.personBudget, held.personBudget, to.personBudget),
+    requestsPerMinute: keepFieldChangesSince(
+      from.requestsPerMinute,
+      held.requestsPerMinute,
+      to.requestsPerMinute,
+    ),
+  };
+}
+
+/**
  * The settings as a form. While it holds changes it keeps the read it was
  * started from, and saving names that read's revision: when someone else
  * changed them since, the server refuses, and the person chooses whose
@@ -350,7 +368,9 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
           setDraft(theirs.settings);
         }}
         onKeepMine={() => {
-          if (theirs) setBase(theirs);
+          if (!theirs) return;
+          setBase(theirs);
+          setDraft(movedOnto(base.settings, draft, theirs.settings));
         }}
       />
       <LeaveDialog

@@ -268,7 +268,11 @@ describe("sync", () => {
     const status = orders.fields.find((field) => field.name === "status")!;
     await admin.ok(metadataRoutes.updateTable, {
       params: { id: orders.id },
-      body: { displayName: "Sales orders", description: "One row per checkout." },
+      body: {
+        expected: orders,
+        displayName: "Sales orders",
+        description: "One row per checkout.",
+      },
     });
     const edited = await admin.ok(metadataRoutes.updateField, {
       params: { id: status.id },
@@ -394,7 +398,7 @@ describe("putting edits back", () => {
 
     const named = await admin.ok(metadataRoutes.updateTable, {
       params: { id: orders.id },
-      body: { reset: ["displayName"] },
+      body: { expected: orders, reset: ["displayName"] },
     });
     expect(named).toMatchObject({
       displayName: "Orders",
@@ -403,7 +407,7 @@ describe("putting edits back", () => {
     });
     const described = await admin.ok(metadataRoutes.updateTable, {
       params: { id: orders.id },
-      body: { reset: ["description"], visible: false },
+      body: { expected: named, reset: ["description"], visible: false },
     });
     expect(described).toMatchObject({
       description: "Checkouts, from the shop's database.",
@@ -412,7 +416,7 @@ describe("putting edits back", () => {
     });
     const shown = await admin.ok(metadataRoutes.updateTable, {
       params: { id: orders.id },
-      body: { reset: ["visible"] },
+      body: { expected: described, reset: ["visible"] },
     });
     expect(shown).toMatchObject({ visible: true, edited: [] });
   });
@@ -560,7 +564,10 @@ describe("putting edits back", () => {
     const orders = byName(await tablesOf(admin), "orders");
     await admin.fails(
       metadataRoutes.updateTable,
-      { params: { id: orders.id }, body: { displayName: "Sales", reset: ["displayName"] } },
+      {
+        params: { id: orders.id },
+        body: { expected: orders, displayName: "Sales", reset: ["displayName"] },
+      },
       "invalid-request",
     );
     server.fake.tables = [ORDERS, CUSTOMERS, SALARIES];
@@ -920,7 +927,7 @@ describe("what people see", () => {
     expect((await tablesOf(admin)).map((table) => table.id)).toContain(salaries.id);
     await member.fails(
       metadataRoutes.updateTable,
-      { params: { id: salaries.id }, body: { displayName: "Pay" } },
+      { params: { id: salaries.id }, body: { expected: salaries, displayName: "Pay" } },
       "forbidden",
     );
     const customer = byName(limited, "orders").fields.find((f) => f.name === "customer_id");

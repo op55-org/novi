@@ -70,6 +70,41 @@ describe("a variable's default in a save", () => {
     expect(querySchema.safeParse({ ...saved, tags: [tag] }).success).toBe(true);
   });
 
+  it.each<[string, TemplateTag, string, string]>([
+    [
+      "numbers with a comparison of text",
+      { ...number, kind: "field-filter", field, operator: "contains", default: 1 },
+      "operator",
+      "X cannot compare values this way. Choose another condition.",
+    ],
+    [
+      "a period with less than",
+      { ...number, type: "date-range", kind: "field-filter", field, operator: "less-than" },
+      "operator",
+      "X cannot compare values this way. Choose another condition.",
+    ],
+    [
+      "a period as a plain value",
+      { ...number, type: "date-range", default: ["2025-01-01~2025-01-31"] },
+      "type",
+      "X cannot take a range of dates as a value. Make it a field filter, or choose another type.",
+    ],
+  ])("refuses %s, whatever its default", (_, tag, place, said) => {
+    const { default: _default, ...without } = tag;
+    for (const each of [tag, without]) {
+      expect(refused(each)).toEqual({
+        at: [
+          `query.tags.1.${place}`,
+          `query.tags.1.${place}`,
+          `questions.0.query.tags.1.${place}`,
+          `query.tags.1.${place}`,
+        ],
+        said,
+      });
+    }
+    expect(querySchema.safeParse({ ...saved, tags: [tag] }).success).toBe(true);
+  });
+
   it.each<[string, TemplateTag]>([
     ["2⁻³⁸ in all its digits", { ...number, default: "3.63797880709171295166015625e-12" }],
     ["the same as a number", { ...number, default: 2 ** -38 }],
@@ -82,6 +117,11 @@ describe("a variable's default in a save", () => {
       "a period on a field",
       { ...number, type: "date-range", kind: "field-filter", field, default: "last-7-day" },
     ],
+    [
+      "a period by its other name",
+      { ...number, type: "date-range", kind: "field-filter", field, operator: "equals" },
+    ],
+    ["a value, which compares nothing itself", { ...number, operator: "contains", default: 1 }],
   ])("takes %s", (_, tag) => {
     expect(refused(tag).at).toEqual([null, null, null, null]);
   });

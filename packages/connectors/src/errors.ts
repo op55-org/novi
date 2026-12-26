@@ -1,4 +1,5 @@
 import {
+  type BaseType,
   type ExecutionFailure,
   executionFailureSchema,
   type Json,
@@ -62,7 +63,10 @@ export function databaseDetails(
   const details: Record<string, Json> = {
     databaseMessage: engineText(message, options.secrets, options.bytes),
   };
-  if (options.code !== undefined) details.databaseCode = String(options.code);
+  // The engine's own text too, whatever it calls a code.
+  if (options.code !== undefined) {
+    details.databaseCode = engineText(String(options.code), options.secrets);
+  }
   return details;
 }
 
@@ -117,6 +121,18 @@ export function queryFailed(
 }
 
 /**
+ * A statement that computed a number past what the data source holds, in the
+ * words the dialects have for it.
+ */
+export function numberOverflow(databaseMessage: string, options: MessageOptions = {}): NoviError {
+  return new NoviError(
+    "query-failed",
+    "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.",
+    { details: databaseDetails(databaseMessage, options) },
+  );
+}
+
+/**
  * A statement the data source could not finish within what it gives one
  * statement (its memory, or the disk its sorts may use): the same statement
  * fails the same way again, and only one that asks less of it can pass.
@@ -141,6 +157,30 @@ export function resourcesExhausted(
 export function isExhausted(error: unknown): boolean {
   return (
     error instanceof NoviError && error.code === "query-failed" && error.details?.exhausted === true
+  );
+}
+
+/** A value of another kind than the type its column is declared with. */
+export interface StrayValue {
+  /** The column's place in the answer, from 0. */
+  column: number;
+  /** Its label, as the person's SQL gives it. */
+  label: string;
+  declared: BaseType;
+  found: BaseType;
+}
+
+/**
+ * The refusal of an answer to a person's own SQL (`RunRequest.byHand`) that
+ * holds a stray value. The driver says which column and which kinds. The
+ * server reads `details.strayValue`, and says it with the question's name
+ * and what to do.
+ */
+export function strayValue(stray: StrayValue): NoviError {
+  return new NoviError(
+    "invalid-query",
+    `Column ${stray.column + 1} of the answer holds a value that is not of its type.`,
+    { details: { strayValue: { ...stray } } },
   );
 }
 

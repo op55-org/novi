@@ -6,6 +6,7 @@ import {
   type DataScope,
   type DatasourceSummary,
   datasourceRoutes,
+  EVERYONE_GROUP_ID,
   type GrantedPlaces,
   type GroupSummary,
   metadataRoutes,
@@ -64,6 +65,7 @@ import {
 import { changeLine, type EffectContext, effectLine, effectOf, grantTarget } from "./effects.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { RowPolicy } from "./RowPolicy.tsx";
+import { shownChoice, sqlLine } from "./sql.ts";
 import { UploadPermissions } from "./UploadPermissions.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
 import {
@@ -423,8 +425,10 @@ function GroupGrants({
   // What the group's grants come to, as the server decides it: an exception or a row policy
   // keeps SQL from a group whose grant on the source gives it.
   const whole = resolveGroupSourceAccess([...grants.values()], group.id, source.id);
-  const sqlTaken = choice === "native" && !whole.native;
+  const shown = shownChoice(choice, whole);
   const all = [...grants.values()];
+  const everyone = effects.groupName(EVERYONE_GROUP_ID);
+  const line = sqlLine(all, { group, source, everyone });
   const exceptions = all
     .filter((grant) => grant.groupId === group.id && grant.scope.kind !== "source")
     .sort((a, b) => scopeOrder(a.scope, schemaOf).localeCompare(scopeOrder(b.scope, schemaOf)));
@@ -457,7 +461,7 @@ function GroupGrants({
                   place: source.name,
                 })}
                 value={choice}
-                shown={sqlTaken ? sourceChoiceWords("query") : undefined}
+                shown={shown === choice ? undefined : sourceChoiceWords(shown)}
                 onValueChange={(value) => setChoice(value as SourceChoice)}
                 options={sourceChoices()}
               />
@@ -484,13 +488,7 @@ function GroupGrants({
           />
         </span>
       </div>
-      {sqlTaken ? (
-        <p className="perm-group__note">
-          {whole.loweredBy.every((grant) => grant.rowPolicy !== undefined)
-            ? t("A row policy takes away SQL.")
-            : t("Different access to a table takes away SQL.")}
-        </p>
-      ) : null}
+      {line === null ? null : <p className="perm-group__note">{line}</p>}
       {exceptions.length > 0 ? (
         <ul
           className="perm-exceptions"

@@ -2,7 +2,7 @@ import { COLUMN_SETTINGS_KEY, type Json, type ResultSet } from "@novi/core";
 import { isMeasure } from "./columns.ts";
 import type { StoredSettings, VisualizationImplementation } from "./contracts.ts";
 import type { Drawn } from "./draw.ts";
-import { savedName } from "./notices.ts";
+import { savedName } from "./names.ts";
 import { columnPickers, storedColumns } from "./panel.ts";
 
 /** The title and description a person gave a drawing in its settings, trimmed; empty where they gave none. */
@@ -40,9 +40,13 @@ export function asTable(
 ): ToldAsTable {
   const resolved = (drawn.settings ?? {}) as Record<string, Json>;
   const names = new Map<string, string | undefined>();
-  for (const picker of columnPickers(implementation.panel))
-    for (const column of storedColumns(resolved[picker.key]))
-      if (!names.has(column)) names.set(column, savedName({ stored }, column, picker));
+  for (const picker of columnPickers(implementation.panel)) {
+    // An axis's own title names the column it shows, also where nobody chose that column.
+    const held = resolved[picker.key] ?? null;
+    const context = { stored: { ...stored, [picker.key]: held } };
+    for (const column of storedColumns(held))
+      if (!names.has(column)) names.set(column, savedName(context, column, picker));
+  }
   const held = result.columns.filter((column) => names.has(column.name));
   // In the order the pickers are declared, which is how the drawing is read.
   const order = [...names.keys()];

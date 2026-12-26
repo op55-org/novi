@@ -35,7 +35,8 @@ export function createTranslator(locale: string, catalog: Catalog): Translate {
   const plurals = new Intl.PluralRules(locale);
   const numbers = new Intl.NumberFormat(locale);
   return (source, values) => {
-    const entry = catalog[source] ?? source;
+    // A source can be a name a plain object already has.
+    const entry = (Object.hasOwn(catalog, source) ? catalog[source] : undefined) ?? source;
     let text: string;
     if (typeof entry === "string") {
       text = entry;

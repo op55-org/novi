@@ -7,6 +7,7 @@ import {
   holdersOf,
   isAdditive,
   type MemberControl,
+  measureNames,
   membersOf,
   offeredColumns,
   PALETTE_SIZE,
@@ -116,6 +117,7 @@ export function NumberSetting({
           min={control.min}
           max={control.max}
           integer={control.integer}
+          hold={() => context.hold(path)}
           placeholder={placeholder ?? translated(control.placeholder) ?? t("Automatic")}
           // Emptied: back to automatic.
           onValueChange={(next) => (next === null ? context.reset(path) : context.set(path, next))}
@@ -230,8 +232,8 @@ export function fittingColumns(
 /**
  * One of the columns a picker holds (`MemberControl`), each under the name
  * the chart shows it by: its series' where the chart draws it as one, else
- * the column's. A stored name the picker no longer holds shows as the one
- * the chart reads in its place.
+ * the column's, and namesakes numbered as their axes are. A stored name the
+ * picker no longer holds shows as the one the chart reads in its place.
  */
 export function MemberSetting({ control, path, current, context }: ControlProps<MemberControl>) {
   const names = membersOf(control, panelState(context));
@@ -242,14 +244,15 @@ export function MemberSetting({ control, path, current, context }: ControlProps<
       : typeof current === "string"
         ? current
         : null;
-  const options = names.map((name) => ({
-    value: name,
-    label:
+  const labels = measureNames(
+    names,
+    (name) =>
       context.series.find((series) => (series.settingKey ?? series.key) === name)?.label ??
       context.labels.get(name) ??
       columnHint(name) ??
       t("Missing column"),
-  }));
+  );
+  const options = names.map((name) => ({ value: name, label: labels.get(name) ?? name }));
   return (
     <SettingRow {...rowProps(control, path, context)}>
       {(ids) => (
@@ -593,7 +596,7 @@ export function PaletteSelect({
 
 /** A band of a gauge as stored: up to a value, in a color or the automatic one. */
 interface Band {
-  to: number | null;
+  to: number;
   color?: string | undefined;
 }
 
@@ -604,12 +607,19 @@ function readBands(value: unknown): Band[] {
     const { to, color } = entry as { to?: unknown; color?: unknown };
     return [
       {
-        to: typeof to === "number" ? to : null,
+        to: typeof to === "number" ? to : 0,
         color: typeof color === "string" ? color : undefined,
       },
     ];
   });
 }
+
+/** Bands as they are stored. */
+const storedBands = (bands: readonly Band[]): Json =>
+  bands.map((band) => ({
+    to: band.to,
+    ...(band.color !== undefined ? { color: band.color } : {}),
+  }));
 
 /** Colored ranges of a dial, each up to its end, in order. */
 export function BandsSetting({
@@ -625,13 +635,7 @@ export function BandsSetting({
       context.reset(path);
       return;
     }
-    context.set(
-      path,
-      next.map((band) => ({
-        to: band.to ?? 0,
-        ...(band.color !== undefined ? { color: band.color } : {}),
-      })),
-    );
+    context.set(path, storedBands(next));
   };
   const row = rowProps(control, path, context);
   return (
@@ -643,7 +647,14 @@ export function BandsSetting({
               <NumberField
                 size="compact"
                 aria-label={t("Band {number} ends at", { number: index + 1 })}
+                needed
                 value={band.to}
+                hold={() =>
+                  context.hold(path, {
+                    values: [[String(index), "to"]],
+                    written: storedBands(bands),
+                  })
+                }
                 onValueChange={(to) =>
                   write(bands.map((other, at) => (at === index ? { ...other, to } : other)))
                 }

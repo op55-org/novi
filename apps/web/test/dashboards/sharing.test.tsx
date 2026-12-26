@@ -70,7 +70,9 @@ describe("sharing a dashboard", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Share" }));
     const dialog = await screen.findByRole("dialog", { name: "Share “Shop overview”" });
-    expect(await within(dialog).findByText("Only you can open this dashboard.")).toBeTruthy();
+    expect(
+      await within(dialog).findByText("Only you and administrators can open this dashboard."),
+    ).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: /Move it to/ }));
     await pickCollection(user, ["Team"]);

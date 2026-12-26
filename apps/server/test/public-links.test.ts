@@ -1,5 +1,6 @@
 import {
   ADMIN_GROUP_ID,
+  authRoutes,
   dashboardRoutes as boards,
   CLOSED_LINK,
   call,
@@ -12,6 +13,7 @@ import {
   publicLinkRoutes as manage,
   newId,
   type Parameter,
+  type ParameterTarget,
   type ParameterValue,
   type ParameterValues,
   permissionRoutes,
@@ -219,20 +221,84 @@ describe("a published copy", () => {
       expect
         .soft(review.contents.controls[0]?.fields)
         .toEqual([
-          "Shop · public.orders.region",
-          "Warehouse · public.orders.region",
-          '"public.orders".region',
+          { text: "Shop · public.orders.region" },
+          { text: "Warehouse · public.orders.region" },
+          { text: '"public.orders".region' },
         ]);
-      expect(review.contents.controls[0]?.cards).toEqual([
-        "Stock (card 1) · Region",
-        "Stock (card 2) · Region",
-        "Stock (card 3) · Region",
-        "Stock (card 4) · Region",
-      ]);
+      expect(review.contents.controls[0]?.cards).toEqual(
+        [1, 2, 3, 4].map((place) => ({ text: "Stock · Region", place })),
+      );
     }
     expect(same.changes).toEqual([]);
     const page = await server.client().ok(visit.page, {}, link.options);
     expect(JSON.stringify(page)).not.toMatch(/Warehouse|public.orders.region/);
+  });
+
+  it("tells a filter on one card from the same filter on another, whatever their titles read", async () => {
+    const { admin, ids } = w;
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Shelves", collectionId: ids.shared },
+    });
+    const params = { id };
+    const cardIds = [newId(), newId(), newId()];
+    const review = async (titles: string[], filtered: number) => {
+      const doc = documentOf(await admin.ok(boards.get, { params }));
+      await admin.ok(boards.save, {
+        params,
+        body: {
+          ...doc,
+          parameters: [{ id: "area", name: "Area", slug: "area", type: "text", default: "EMEA" }],
+          cards: titles.map((title, i) => ({
+            id: cardIds[i] ?? newId(),
+            kind: "question" as const,
+            questionId: ids.ordersQuestion,
+            overrides: { title },
+            tabId: null,
+            x: 0,
+            y: i * 6,
+            w: 8,
+            h: 6,
+            wiring:
+              i === filtered
+                ? [
+                    {
+                      parameterId: "area",
+                      target: { type: "column" as const, stage: 0, column: col("region") },
+                    },
+                  ]
+                : [],
+          })),
+        },
+      });
+      return (await admin.ok(manage.preview, { body: { kind: "dashboard", id } })).contents;
+    };
+    const titles = ["Stock", "Stock", "Stock (card 1)"];
+    const reviews = [await review(titles, 0), await review(titles, 1), await review(titles, 2)];
+    expect(new Set(reviews.map((contents) => JSON.stringify(contents))).size).toBe(3);
+    expect(reviews.map((contents) => contents.controls[0]?.cards)).toEqual([
+      [{ text: "Stock · Region", place: 1 }],
+      [{ text: "Stock · Region", place: 2 }],
+      [{ text: "Stock (card 1) · Region" }],
+    ]);
+    const questionId = ids.ordersQuestion;
+    for (const { cards } of reviews)
+      expect(cards).toEqual([
+        { text: "Stock", place: 1, questionId },
+        { text: "Stock", place: 2, questionId },
+        { text: "Stock (card 1)", questionId },
+      ]);
+    // A joiner at the end of a title is kept, and shows a reader nothing.
+    const joined = ["Stock", "Stock\u200d"];
+    expect((await review(joined, 0)).controls[0]?.cards).toEqual([
+      { text: "Stock · Region", place: 1 },
+    ]);
+    expect((await review(joined, 1)).controls[0]?.cards).toEqual([
+      { text: "Stock\u200d · Region", place: 2 },
+    ]);
+    // A card that shares its title with no other needs nothing more.
+    expect((await review(["Stock", "Sales", "Returns"], 0)).controls[0]?.cards).toEqual([
+      { text: "Stock · Region" },
+    ]);
   });
 
   it("keeps two calculated lists and two paths to the same field apart", async () => {
@@ -297,7 +363,7 @@ describe("a published copy", () => {
     });
     const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
     const area = review.contents.controls[0];
-    expect(area?.fields).toEqual([
+    expect(area?.fields.map((field) => field.text)).toEqual([
       "public.orders.region · Lower (lowercase Region)",
       "public.orders.region · Upper (uppercase Region)",
       "public.customers.name · via customer_id → Name",
@@ -305,7 +371,7 @@ describe("a published copy", () => {
       'Constant ("fixed", else Region)',
     ]);
     expect(area?.cards).toHaveLength(6);
-    expect(area?.cards[1]).toContain("Upper (uppercase Region)");
+    expect(area?.cards[1]?.text).toContain("Upper (uppercase Region)");
   });
 
   it("keeps identically named outputs of two saved SQL questions apart", async () => {
@@ -361,8 +427,8 @@ describe("a published copy", () => {
     const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
     expect(review.omitted).toEqual([]);
     expect(review.contents.controls[0]?.fields).toEqual([
-      expect.stringMatching(/Dispatches → region/i),
-      expect.stringMatching(/Deliveries → region/i),
+      { text: expect.stringMatching(/Dispatches → region/i) },
+      { text: expect.stringMatching(/Deliveries → region/i) },
     ]);
   });
 
@@ -421,12 +487,12 @@ describe("a published copy", () => {
     expect(same.changes).toEqual([]);
     const page = await w.server.client().ok(visit.page, {}, link.options);
     for (const { contents } of [same, link.preview]) {
-      expect.soft(contents.cards.map((c) => c.title)).toEqual(["Dispatches", url]);
+      expect.soft(contents.cards.map((c) => c.text)).toEqual(["Dispatches", url]);
       expect.soft(contents.controls).toEqual([
         {
           parameter: page.parameters[0],
-          cards: ["Dispatches · Region"],
-          fields: ["public.orders.region"],
+          cards: [{ text: "Dispatches · Region" }],
+          fields: [{ text: "public.orders.region" }],
         },
         { parameter: page.parameters[1], cards: [], fields: [] },
       ]);
@@ -467,6 +533,25 @@ describe("a published copy", () => {
       });
       expect(stale.status, change).toBe(409);
     }
+  });
+
+  it("tells its visitor nobody's name in the sign-in state, its publisher's included", async () => {
+    const { server, admin, ids } = w;
+    const link = await makeLink(admin, { kind: "question", id: ids.ordersQuestion });
+    const publisher = (await admin.ok(authRoutes.status, {})).me?.user;
+    expect(publisher).toEqual((await admin.me()).user);
+
+    const guest = server.client();
+    await guest.ok(visit.page, {}, link.options);
+    const answered = await guest.call(authRoutes.status, {}, link.options);
+    expect(answered).toMatchObject({ status: 200, body: { signedIn: false } });
+    expect(answered.body).not.toHaveProperty("me");
+    const said = JSON.stringify(answered.body);
+    for (const text of [publisher?.id, publisher?.email, publisher?.name]) {
+      expect(said).not.toContain(text);
+    }
+    // Nor may the browser keep what it says of anyone.
+    expect(answered.headers.get("cache-control")).toBe("no-store");
   });
 
   it("holds a visitor to a filter's fixed list, whatever its comparison", async () => {
@@ -866,6 +951,157 @@ describe("a published copy", () => {
     expect(await read({ where: "EMEA" })).toBe("This question cannot be shown.");
   });
 
+  it("says which cards have no answer once a visitor clears a filter, and clearing takes away that condition alone", async () => {
+    const { admin, ids, server } = w;
+    const where = { name: "area", type: "text" as const, default: "EMEA" };
+    const field = { schema: "public", table: "orders", column: "region" };
+    const byId = { ...where, kind: "value" as const };
+    const statements = [
+      ["Left out", "[[ and region = {{area}} ]]", byId],
+      ["Needed", "and region = {{area}}", byId],
+      ["Compared", "and {{area}}", { ...where, kind: "field-filter" as const, field }],
+      [
+        "Required",
+        "and {{area}}",
+        { ...where, kind: "field-filter" as const, field, required: true },
+      ],
+    ] as const;
+    const titled = new Map([["Built", ids.ordersQuestion]]);
+    for (const [name, condition, tag] of statements) {
+      const query = {
+        type: "native" as const,
+        version: 1 as const,
+        language: "sql",
+        datasourceId: ids.source,
+        text: `select id from public.orders where total > 0 ${condition}`,
+        tags: [tag],
+      };
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: { name, collectionId: ids.shared, query },
+      });
+      titled.set(name, id);
+    }
+    const area = { parameterId: "area", target: { type: "tag" as const, name: "area" } };
+    const column = (name: string) => ({ type: "column" as const, stage: 0, column: col(name) });
+    const { id } = await admin.ok(boards.create, {
+      body: {
+        name: "Cleared",
+        description: null,
+        collectionId: ids.shared,
+        tabs: [],
+        parameters: [
+          { id: "area", slug: "area", name: "Area", type: "text", default: "EMEA" },
+          {
+            id: "over",
+            slug: "over",
+            name: "Over",
+            type: "number",
+            operator: "greater-than",
+            default: 100,
+            required: true,
+          },
+        ],
+        cards: [...titled].map(([title, questionId], i) => ({
+          id: newId(),
+          tabId: null,
+          kind: "question" as const,
+          questionId,
+          overrides: { title },
+          x: 0,
+          y: i * 6,
+          w: 8,
+          h: 6,
+          wiring:
+            title === "Built"
+              ? [
+                  { parameterId: "area", target: column("region") },
+                  { parameterId: "over", target: column("total") },
+                ]
+              : [area],
+        })),
+      },
+    });
+    const link = await makeLink(admin, { kind: "dashboard", id });
+    const [cleared, kept] = link.preview.contents.controls;
+    expect(cleared?.cards).toEqual([
+      { text: "Built · Region" },
+      { text: "Left out · {{area}}" },
+      { text: "Needed · {{area}}", needsValue: true },
+      { text: "Compared · {{area}}" },
+      { text: "Required · {{area}}", needsValue: true },
+    ]);
+    // A filter that must have a value is never cleared.
+    expect(kept?.cards).toEqual([{ text: "Built · Total" }]);
+
+    const guest = server.client();
+    const page = await guest.ok(visit.page, {}, link.options);
+    const counts = async (parameters: ParameterValues) => {
+      const read = [];
+      for (const card of page.cards) {
+        const result = await answer(guest, link, page.publicationId, card.id, parameters);
+        read.push(typeof result === "string" ? "none" : result.rowCount);
+      }
+      return read;
+    };
+    // Of the four orders the other filter still keeps two.
+    expect(await counts({ area: null })).toEqual([2, 4, "none", 4, "none"]);
+    expect(await counts({})).not.toContain("none");
+  });
+
+  it("leaves out a card whose filter a later change of its SQL made unfit, and lists it", async () => {
+    const { admin, ids, server } = w;
+    const query = (tag: { multiple?: true; default: string | string[] }) => ({
+      type: "native" as const,
+      version: 1 as const,
+      language: "sql",
+      datasourceId: ids.source,
+      text: "select id from public.orders where region in ({{area}})",
+      tags: [{ name: "area", type: "text" as const, kind: "value" as const, ...tag }],
+    });
+    const byArea = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "By area",
+        collectionId: ids.shared,
+        query: query({ multiple: true, default: ["EMEA"] }),
+      },
+    });
+    const area = { id: "area", slug: "area", name: "Area", type: "text" as const };
+    const card = (questionId: string, y: number, target: ParameterTarget) => ({
+      id: newId(),
+      tabId: null,
+      kind: "question" as const,
+      questionId,
+      x: 0,
+      y,
+      w: 8,
+      h: 6,
+      wiring: [{ parameterId: area.id, target }],
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: {
+        name: "Areas",
+        description: null,
+        collectionId: ids.shared,
+        tabs: [],
+        parameters: [{ ...area, multiple: true, default: ["EMEA"] }],
+        cards: [
+          card(ids.ordersQuestion, 0, { type: "column", stage: 0, column: col("region") }),
+          card(byArea.id, 6, { type: "tag", name: "area" }),
+        ],
+      },
+    });
+    const target = { kind: "dashboard" as const, id };
+    expect((await admin.ok(manage.preview, { body: target })).omitted).toEqual([]);
+    await admin.ok(questionRoutes.update, {
+      params: { id: byArea.id },
+      body: { revision: byArea.revision, query: query({ default: "EMEA" }) },
+    });
+    const link = await makeLink(admin, target);
+    expect(link.preview.omitted).toEqual([{ text: "By area" }]);
+    const page = await server.client().ok(visit.page, {}, link.options);
+    expect(page.cards).toHaveLength(1);
+  });
+
   it("opens the same address after replacing and then retiring the installation key", async () => {
     const { admin, server, ids } = w;
     const link = await makeLink(admin, { kind: "question", id: ids.ordersQuestion });
@@ -973,10 +1209,14 @@ describe("a published copy", () => {
     expect(link.preview.contents.controls).toEqual([
       {
         parameter: page.parameters[0],
-        cards: ["Regional orders · {{region}}"],
-        fields: ["public.orders.region"],
+        cards: [{ text: "Regional orders · {{region}}" }],
+        fields: [{ text: "public.orders.region" }],
       },
-      { parameter: page.parameters[1], cards: ["Regional orders · {{minimum}}"], fields: [] },
+      {
+        parameter: page.parameters[1],
+        cards: [{ text: "Regional orders · {{minimum}}" }],
+        fields: [],
+      },
     ]);
     expect(page.parameters).toMatchObject([
       { id: "region", values: { source: "targets" } },
@@ -1147,7 +1387,7 @@ describe("a published copy", () => {
     const partial = await makeLink(admin, target);
     const read = () => admin.ok(manage.preview, { body: { ...target, linkId: partial.id } });
     const review = await read();
-    expect(review).toMatchObject({ cards: 0, omitted: ["Unavailable"] });
+    expect(review).toMatchObject({ cards: 0, omitted: [{ text: "Unavailable" }] });
     await admin.ok(boards.save, { params, body: { ...documentOf(saved), cards: [] } });
     expect(await changed(partial)).toBe(true);
     expect(await read()).toMatchObject({
@@ -1168,6 +1408,51 @@ describe("a published copy", () => {
       },
       "conflict",
     );
+  });
+
+  it("says which of two cards of one title is left out", async () => {
+    const { admin, ids } = w;
+    const gone = await admin.ok(questionRoutes.create, {
+      body: { name: "Retired stock", collectionId: ids.shared, query: w.orders() },
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Depots", collectionId: ids.shared },
+    });
+    const params = { id };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    const [first, second] = [newId(), newId()];
+    // The second tab's card is stored first: a place counts one tab after another.
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...doc,
+        tabs: [
+          { id: first, name: "North" },
+          { id: second, name: "South" },
+        ],
+        cards: [
+          { questionId: ids.ordersQuestion, tabId: second, y: 0 },
+          { questionId: gone.id, tabId: first, y: 5 },
+        ].map((card) => ({
+          ...card,
+          id: newId(),
+          kind: "question" as const,
+          overrides: { title: "Stock" },
+          x: 0,
+          w: 8,
+          h: 6,
+        })),
+      },
+    });
+    await admin.ok(questionRoutes.trash, {
+      params: { id: gone.id },
+      body: { revision: gone.revision },
+    });
+    const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
+    expect(review.omitted).toEqual([{ text: "Stock", place: 1 }]);
+    expect(review.contents.cards).toEqual([
+      { text: "Stock", place: 2, questionId: ids.ordersQuestion },
+    ]);
   });
 
   it("keeps a publication and its pending review current when a run remembers SQL columns", async () => {
@@ -1435,7 +1720,7 @@ describe("a published copy", () => {
     });
     await admin.fails(manage.publish, publish(before), "conflict");
     const review = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
-    expect(review.changes.join(" ")).toContain("People");
+    expect(JSON.stringify(review.changes)).toContain("People");
     expect(review.queries).toContainEqual(
       expect.objectContaining({
         id: source.id,
@@ -1503,7 +1788,7 @@ describe("a published copy", () => {
       .set({ archivedAt: new Date() })
       .where(eq(questions.id, ids.salariesQuestion));
     const reduced = await makeLink(admin, target);
-    expect(reduced.preview.omitted).toEqual([salary.title]);
+    expect(reduced.preview.omitted).toEqual([{ text: salary.title }]);
     expect((await guest.ok(visit.page, {}, reduced.options)).cards.map((c) => c.id)).not.toContain(
       salary.id,
     );

@@ -235,6 +235,10 @@ a.dm-table-link[aria-current="page"]:focus-visible {
   gap: var(--space-2);
 }
 
+.dm-time {
+  max-width: 24rem;
+}
+
 /* Text edited in place: it reads as text until hovered or focused. */
 .dm-inline__control {
   position: relative;

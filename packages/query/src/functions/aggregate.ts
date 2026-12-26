@@ -12,6 +12,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   aggregate({
     name: "count",
     valueArguments: "none",
+    presence: true,
     displayName: "Count",
     description: "The number of rows; given a value, the number of rows where it is present.",
     params: [param("value", "any", { optional: true })],
@@ -79,17 +80,19 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   aggregate({
     name: "variance",
     displayName: "Variance",
-    description: "The sample variance.",
+    description: "The sample variance; missing with fewer than two values.",
     params: [param("value", "number")],
     returns: "float",
+    missing: "described",
     format: ([a]) => `Variance of ${a}`,
   }),
   aggregate({
     name: "stddev",
     displayName: "Standard deviation",
-    description: "The sample standard deviation.",
+    description: "The sample standard deviation; missing with fewer than two values.",
     params: [param("value", "number")],
     returns: "float",
+    missing: "described",
     format: ([a]) => `Standard deviation of ${a}`,
   }),
   aggregate({

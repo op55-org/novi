@@ -13,7 +13,7 @@ import type {
   VizContext,
 } from "./contracts.ts";
 import { chartToSVG, type Drawn, drawingToSVG, drawWith } from "./draw.ts";
-import { noticeTexts } from "./notices.ts";
+import { linesText, noticeTexts } from "./notices.ts";
 import { omissionNotices } from "./omissions.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { pictureColors, STATIC_FONT } from "./theme.ts";
@@ -85,7 +85,7 @@ export interface PictureOptions {
 export interface Picture {
   /** A standalone SVG document. */
   svg: string;
-  /** The SVG's accessible description as text, including tile values and notices. */
+  /** The SVG's accessible description as text, including tile values, a chart's goal, and notices. */
   description: string;
   /** Its size in CSS pixels. */
   width: number;
@@ -224,8 +224,13 @@ export function drawPicture(
     y += 4;
   }
 
-  const described = drawn.drawing.kind === "tile" ? spoken(drawn.drawing, say) : "";
-  const description = [described, ...noticeTexts(notices), when].filter(Boolean).join(" ");
+  const described =
+    drawn.drawing.kind === "tile"
+      ? [spoken(drawn.drawing, say)]
+      : drawn.drawing.kind === "chart"
+        ? linesText(drawn.drawing.lines ?? [])
+        : [];
+  const description = [...described, ...noticeTexts(notices), when].filter(Boolean).join(" ");
   const svg = xmlText(
     [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}"`,

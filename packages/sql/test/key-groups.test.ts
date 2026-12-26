@@ -1,7 +1,8 @@
-import { call, col, keyMatch, metadataFrom, type Stage } from "@novi/core";
+import { call, col, custom, keyMatch, metadataFrom, type Stage } from "@novi/core";
 import { drills, joinCondition, joinSides, outputColumns, resolve, scope } from "@novi/query";
 import { expect } from "vitest";
 import { compile } from "../src/index.ts";
+import { isLacking, storedNonFinite } from "./engines/descriptor.ts";
 import { DUCKDB } from "./engines/duckdb.ts";
 import { POSTGRES } from "./engines/postgres.ts";
 import { SQLITE } from "./engines/sqlite.ts";
@@ -256,4 +257,332 @@ forEachEngine(({ engines, it, descriptor: d }) => {
       }
     }
   }, 60000);
+});
+
+/**
+ * A step that groups by a key and, beside it, by a time kept as it is
+ * stored. The times are grouped as stored and then once more as they read,
+ * so what a later join reads of the key has to come through both.
+ */
+forEachEngine(({ engines, it, descriptor: d }) => {
+  it("joins a grouped key where a time that may read as blank is grouped beside it", async () => {
+    const { schema, types, keys, textTypes } = d;
+    const uid = isLacking(textTypes)
+      ? undefined
+      : textTypes.find((each) => /^uuid$/i.test(each.type));
+    const [one, two] = uid ? (uid.values as [string, string]) : ["A", "B"];
+    const type = uid?.type ?? types.text;
+    const at = "2024-01-01 00:00:00";
+    const blank = typeof keys.blankCalendar === "string" ? null : keys.blankCalendar[2];
+    for (const engine of engines) {
+      const { keyTypes } = engine.dialect;
+      const key = info("code", "string", type);
+      if (!keyMatch(key, key, keyTypes)) continue;
+      const target = { schema, table: "labels", column: "code" };
+      const tables = [
+        {
+          schema,
+          name: "entries",
+          displayName: "Entries",
+          columns: [
+            { ...key, exactGrouping: true as const, foreignKey: target },
+            {
+              ...info("stamp", "datetime", keys.clockType ?? types.instant),
+              temporalStorage: "instant" as const,
+            },
+          ],
+        },
+        {
+          schema,
+          name: "labels",
+          displayName: "Labels",
+          columns: [key, info("label", "integer", types.integer)],
+        },
+      ];
+      await engine.create(
+        "entries",
+        [
+          ["code", type],
+          ["stamp", keys.clockType ?? types.instant],
+        ],
+        [
+          [one, at],
+          [one, at],
+          [one, blank],
+          [one, null],
+          [two, blank],
+        ],
+      );
+      await engine.create(
+        "labels",
+        [
+          ["code", type],
+          ["label", types.integer],
+        ],
+        [
+          [one, 11],
+          [two, 22],
+        ],
+      );
+      const expected = [
+        [one, Date.parse(`${at}Z`), 2, 11],
+        [one, null, 2, 11],
+        [two, null, 1, 22],
+      ];
+      const metadata = { ...metadataFrom(tables), keyTypes };
+      const labels = { type: "table" as const, schema, table: "labels" };
+      const joins = [
+        {
+          source: labels,
+          alias: "l",
+          strategy: "left" as const,
+          on: call("=", [col("code"), col("code", { join: "l" })]),
+        },
+      ];
+      const shown = [col("code"), col("stamp"), col("n")];
+      const joined: Stage = { joins, fields: [...shown, col("label", { join: "l" })] };
+      const lookedUp: Stage = { fields: [...shown, col("label", { via: ["code"] })] };
+      const same = { custom: [{ name: "same", expr: col("code") }] };
+      // With a limit, the first groups may be found another way (`Dialect.keyAbsent`).
+      for (const [how, first] of [
+        ["the key", { breakouts: [{ name: "code", expr: col("code") }] }],
+        ["the key, limited", { breakouts: [{ name: "code", expr: col("code") }], limit: 9 }],
+        ["a column of one's own", { ...same, breakouts: [{ name: "code", expr: custom("same") }] }],
+      ] as const) {
+        const grouped: Stage = {
+          ...first,
+          breakouts: [...first.breakouts, { name: "stamp", expr: col("stamp") }],
+          aggregations: [{ name: "n", expr: call("count", []) }],
+        };
+        const alone = resolve(tableQuery(engine.id, "entries", grouped), metadata);
+        const saved = {
+          ...metadataFrom(tables, {
+            [groupedId]: { name: "By code", columns: outputColumns(alone) },
+          }),
+          keyTypes,
+        };
+        const overSaved = (next: Stage) => ({
+          ...tableQuery(engine.id, "entries", next),
+          source: { type: "question" as const, questionId: groupedId },
+        });
+        for (const [form, resolved] of [
+          [
+            "joined, a step later",
+            resolve(tableQuery(engine.id, "entries", grouped, joined), metadata),
+          ],
+          ["joined to a saved question", resolve(overSaved(joined), saved)],
+          ["looked up from a saved question", resolve(overSaved(lookedUp), saved)],
+        ] as const) {
+          const label = `${engine.name}, ${how}, ${form}`;
+          expect(resolved.diagnostics, label).toEqual([]);
+          const { request, decoding } = compile(resolved, engine.dialect, {
+            reportTimeZone: "UTC",
+            questions: { [groupedId]: { type: "structured", resolved: alone } },
+            weekStart: 1,
+          });
+          const rows = await run(engine, request, decoding, {
+            reportTimeZone: "UTC",
+            sourceTimeZone: "UTC",
+          });
+          expect
+            .soft(
+              rows.sort((a, b) => Number(a[3]) - Number(b[3]) || Number(b[1]) - Number(a[1])),
+              label,
+            )
+            .toEqual(expected);
+        }
+      }
+    }
+  }, 60_000);
+
+  it("keeps one blank group where the time is itself what a later join reads", async () => {
+    const { schema, types, keys } = d;
+    const blank = typeof keys.blankCalendar === "string" ? null : keys.blankCalendar[0];
+    const day = { ...info("day", "date", types.date), temporalStorage: "date" as const };
+    for (const engine of engines) {
+      const { keyTypes } = engine.dialect;
+      if (!keyMatch(day, day, keyTypes)) continue;
+      const metadata = {
+        ...metadataFrom([
+          {
+            schema,
+            name: "facts",
+            displayName: "Facts",
+            columns: [info("id", "integer", types.integer), day],
+          },
+          {
+            schema,
+            name: "days",
+            displayName: "Days",
+            columns: [day, info("label", "integer", types.integer)],
+          },
+        ]),
+        keyTypes,
+      };
+      await engine.create(
+        "facts",
+        [
+          ["id", types.integer],
+          ["day", types.date],
+        ],
+        [
+          [1, "2024-01-01"],
+          [2, "2024-01-01"],
+          [3, blank],
+          [4, null],
+        ],
+      );
+      await engine.create(
+        "days",
+        [
+          ["day", types.date],
+          ["label", types.integer],
+        ],
+        [["2024-01-01", 11]],
+      );
+      const joined: Stage = {
+        joins: [
+          {
+            source: { type: "table", schema, table: "days" },
+            alias: "d",
+            strategy: "left",
+            on: call("=", [col("day"), col("day", { join: "d" })]),
+          },
+        ],
+        fields: [col("day"), col("n"), col("label", { join: "d" })],
+      };
+      const passed: Stage = { fields: [col("id"), col("day")] };
+      // Groups of groups merge a count, and not an average.
+      for (const [measure, sizes] of [
+        [call("count", []), [2, 2]],
+        [call("avg", [col("id")]), [1.5, 3.5]],
+      ] as const) {
+        const aggregations = [{ name: "n", expr: measure }];
+        const grouped: Stage = { breakouts: [{ name: "day", expr: col("day") }], aggregations };
+        const renamed: Stage = {
+          custom: [{ name: "same", expr: col("day") }],
+          breakouts: [{ name: "day", expr: custom("same") }],
+          aggregations,
+        };
+        for (const [before, by, limited] of [
+          [[], grouped, {}],
+          [[passed], grouped, {}],
+          [[passed], renamed, {}],
+          [[], grouped, { limit: 9 }],
+          [[passed], grouped, { limit: 9 }],
+        ] as const) {
+          const label = `${engine.name}, ${measure.fn}, ${before.length} steps before${by === renamed ? ", renamed" : ""}, ${JSON.stringify(limited)}`;
+          const resolved = resolve(
+            tableQuery(engine.id, "facts", ...before, { ...by, ...limited }, joined),
+            metadata,
+          );
+          // Where grouping can bring two spellings of a day together, a later join is refused.
+          const [refused] = resolved.diagnostics;
+          if (refused !== undefined) {
+            expect(refused.message, label).toMatch(/cannot be matched exactly/);
+            continue;
+          }
+          const { request, decoding } = compile(resolved, engine.dialect, {
+            reportTimeZone: "UTC",
+            weekStart: 1,
+          });
+          const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+          const rows = await run(engine, request, decoding, zones);
+          expect
+            .soft(
+              rows.sort((a, b) => Number(b[0]) - Number(a[0])),
+              label,
+            )
+            .toEqual([
+              [Date.UTC(2024, 0, 1), sizes[0], 11],
+              [null, sizes[1], null],
+            ]);
+        }
+      }
+    }
+  }, 60_000);
+});
+
+/** A double that is not finite reads as missing, and is grouped with what is. */
+forEachEngine(({ engines, it, descriptor: d }) => {
+  it("keeps one group of missing numbers where a later join reads a double grouped before", async (context) => {
+    const { schema, types } = d;
+    const nonFinite = storedNonFinite(d);
+    if (nonFinite.length === 0) return context.skip("Its tables hold no double that is not finite");
+    const size = info("size", "float", types.double);
+    const joined: Stage = {
+      joins: [
+        {
+          source: { type: "table", schema, table: "sizes" },
+          alias: "s",
+          strategy: "left",
+          on: call("=", [col("size"), col("size", { join: "s" })]),
+        },
+      ],
+      fields: [col("size"), col("n"), col("label", { join: "s" })],
+    };
+    const aggregations = [{ name: "n", expr: call("count", []) }];
+    const passed: Stage = { fields: [col("size")] };
+    const grouped: Stage = { breakouts: [{ name: "size", expr: col("size") }], aggregations };
+    const renamed: Stage = {
+      custom: [{ name: "same", expr: col("size") }],
+      breakouts: [{ name: "size", expr: custom("same") }],
+      aggregations,
+    };
+    for (const engine of engines) {
+      const { keyTypes } = engine.dialect;
+      if (!keyMatch(size, size, keyTypes)) continue;
+      const columns = (label: string) => [info(label, "integer", types.integer), size];
+      const metadata = {
+        ...metadataFrom([
+          { schema, name: "measured", displayName: "Measured", columns: columns("id") },
+          { schema, name: "sizes", displayName: "Sizes", columns: columns("label") },
+        ]),
+        keyTypes,
+      };
+      const make = (table: string, first: string, rows: unknown[][]) =>
+        engine.create(
+          table,
+          [
+            [first, types.integer],
+            ["size", types.double],
+          ],
+          rows as never,
+        );
+      await make("measured", "id", [
+        [1, 1.5],
+        [2, 1.5],
+        [3, null],
+      ]);
+      await make("sizes", "label", [[11, 1.5]]);
+      for (const [index, value] of nonFinite.entries())
+        await engine.raw(
+          `INSERT INTO ${nativeTable(engine, "measured")} VALUES (${index + 4}, ${value})`,
+          [],
+        );
+      for (const stages of [
+        [grouped, joined],
+        [passed, grouped, joined],
+        [passed, renamed, joined],
+      ]) {
+        const resolved = resolve(tableQuery(engine.id, "measured", ...stages), metadata);
+        expect(resolved.diagnostics).toEqual([]);
+        const { request, decoding } = compile(resolved, engine.dialect, {
+          reportTimeZone: "UTC",
+          weekStart: 1,
+        });
+        const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+        const rows = await run(engine, request, decoding, zones);
+        expect
+          .soft(
+            rows.sort((a, b) => Number(b[0]) - Number(a[0])),
+            `${engine.name}, ${stages.length} steps`,
+          )
+          .toEqual([
+            [1.5, 2, 11],
+            [null, 1 + nonFinite.length, null],
+          ]);
+      }
+    }
+  }, 60_000);
 });

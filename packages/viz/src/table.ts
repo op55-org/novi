@@ -2,6 +2,7 @@ import type { ColumnData, ResultColumn, ResultSet } from "@novi/core";
 import { type ColumnInput, encodedCategory, type Schema, type Table, table, time } from "herceg";
 import type { FieldRule, ValueMapping } from "herceg/fields";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
+import { recordByName } from "./records.ts";
 
 /**
  * A result as a Herceg table: one field per result column, named by the
@@ -187,7 +188,7 @@ export function resultOf(source: HercegTable): ResultSet | undefined {
 }
 
 function makeTable(result: ResultSet, empty: boolean): HercegTable {
-  const columns: Record<string, ColumnInput> = {};
+  const columns = recordByName<ColumnInput>();
   result.columns.forEach((column, index) => {
     columns[column.name] = fieldOf(column, result.data[index], result.rowCount, empty);
   });

@@ -437,7 +437,7 @@ describe("a refusal after listing data", () => {
       api.tables = api.tables.filter((table) => table.name !== "customers");
       await user.click(saved);
       await waitFor(() =>
-        expect(api.callsTo("GET", /questions\/[^/]+$/).length).toBeGreaterThan(0),
+        expect(api.callsTo("POST", /\/questions\/read$/).length).toBeGreaterThan(0),
       );
       if (mode === "picker") {
         await screen.findByText(/You do not have access to the data this reads/);

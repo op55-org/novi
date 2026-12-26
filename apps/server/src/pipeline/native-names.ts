@@ -4,6 +4,7 @@ import {
   NoviError,
   type Query,
   type QueryColumn,
+  resultColumnsSchema,
 } from "@novi/core";
 import { blankColumn, columnHint, generatedName, legacyFallback } from "@novi/query";
 import { changedQualifications, type Dialect } from "@novi/sql";
@@ -11,6 +12,7 @@ import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import type { Executor } from "../db/database.ts";
 import {
+  awaitsRun,
   currentLayout,
   previousColumns,
   RESERVATION_LIMIT,
@@ -21,6 +23,7 @@ import {
 } from "../db/result-columns.ts";
 import { dataSources } from "../db/schema.ts";
 import type { EngineRegistry } from "../engines.ts";
+import type { SecretBox } from "../platform/secret-box.ts";
 import { digestOf } from "./readings.ts";
 
 // Count all possible owners under the dialect's identifier rules, but
@@ -130,6 +133,10 @@ function history(id: string, stored: StoredColumns) {
         retired.set(key, retired.has(key) ? null : field);
       if (retired.size > RESERVATION_LIMIT) retired = null;
     },
+    /** Names no answer by the generation after this one, which some may have been named by already. */
+    giveUp() {
+      if (Number.isSafeInteger(this.generation + 1)) this.generation++;
+    },
     state(): Reservations {
       return {
         generation: this.generation,
@@ -145,55 +152,138 @@ function history(id: string, stored: StoredColumns) {
 
 const label = (c: QueryColumn) => c.reportedName ?? c.displayName;
 
-function positional(column: QueryColumn, labels: Map<string, number>) {
-  const real = label(column);
-  return (
-    blankColumn(real) ||
-    labels.get(real) !== 1 ||
-    (column.name !== real && !generatedName(column.name))
+/** The outputs whose names stood for a place, not for the only output of
+ * that name, by the identifier rules of the engine that issued them. That
+ * is decided once, by the edit that leaves the layout: names that wait for
+ * a run after it were single, and another engine's rules must not count
+ * them again. */
+function positions(stored: StoredColumns, key?: (name: string) => string): Set<QueryColumn> {
+  if (awaitsRun(stored)) return new Set();
+  const columns = previousColumns(stored);
+  const labels = counts(columns.map(label), key);
+  return new Set(
+    columns.filter((column, index) => {
+      const real = label(column);
+      return (
+        legacyFallback(column, index) ||
+        blankColumn(real) ||
+        labels.get(real) !== 1 ||
+        (column.name !== real && !generatedName(column.name))
+      );
+    }),
   );
 }
 
-// A draft or copied chart can name an output in a picker, a list, or
-// settings keyed by column. A setting proves nothing by itself. Check
-// the complete issued key against this query and ordered layout.
-function chartChoices(
-  settings: Json,
-  issue: (prefix: string, generation: number, index: number) => string | undefined,
-) {
-  const choices = new Map<number, string | null>();
+const issuedKey =
+  /^(__novi_[a-f0-9]{32}_)g([1-9]\d{0,15})p(\d{1,8})_([a-f0-9]{16})([a-f0-9]{16}_.*)$/s;
+
+/** What a key says of the output it was made for. Nothing of it is proven yet. */
+function readKey(name: string) {
+  const [, prefix, generation, index, mark, names] = issuedKey.exec(name) ?? [];
+  if (!prefix || !mark || !names) return undefined;
+  return { prefix, generation: Number(generation), index: Number(index), mark, names };
+}
+
+/** What the keys of a query's outputs are signed with. */
+export const sqlSignature = (secrets: Pick<SecretBox, "digest">, query: Query) =>
+  secrets.digest("sql-output", digestOf(query));
+
+// A key carries a short hint of its label, for display only.
+const hintOf = (name: string) => [...(columnHint(name) ?? "")].slice(0, 72).join("");
+
+const tokenOf = (prefix: string, generation: number, index: number) =>
+  `${prefix}g${generation}p${index}_`;
+
+// Half of a key's digest proves its question, SQL and place, and the other
+// the SQL and its ordered names, whatever the question. So a save, which has
+// no answer to compare, can tell that a key is of the SQL it writes, and
+// carry it to the question it writes to. The run then checks the names.
+const markOf = (signature: string, token: string) => digestOf(signature, token).slice(0, 16);
+
+/** Makes the key of an output of these ordered names, and makes it again to check one. */
+function issuer(names: readonly string[], sign: () => string) {
+  const taken = new Set(names);
+  let signed: { signature: string; binding: string } | undefined;
+  return (prefix: string, generation: number, index: number) => {
+    const real = names[index];
+    if (real === undefined || !Number.isSafeInteger(generation)) return undefined;
+    if (!signed) {
+      const signature = sign();
+      signed = { signature, binding: digestOf(signature, names) };
+    }
+    const token = tokenOf(prefix, generation, index);
+    const mark = markOf(signed.signature, token);
+    const hint = blankColumn(real) ? `column_${index + 1}` : hintOf(real);
+    let salt = 0;
+    let key: string;
+    do {
+      const rest = digestOf(signed.binding, salt++).slice(0, 16);
+      key = `${token}${mark}${rest}_${hint}`;
+    } while (taken.has(key));
+    return key;
+  };
+}
+
+type Issued = Pick<ReturnType<typeof history>, "prefix" | "generation">;
+
+/**
+ * The generation that names every answer of the question's SQL: the one its
+ * own layout took, or, where that needed no key or waits for a run, the
+ * next. The ordered names in a key tell the answers of one SQL apart, so an
+ * answer that a variable's value gives other columns shares the generation
+ * and has the same keys before and after the question ran without the value.
+ */
+function sqlGeneration(book: Issued, stored: StoredColumns, sign: () => string): number {
+  const { prefix, generation } = book;
+  const took = currentLayout(stored).some((column) => {
+    const key = readKey(column.name);
+    // A key kept from SQL before this one is of that SQL's generation.
+    return (
+      key?.prefix === prefix &&
+      key.generation === generation &&
+      key.mark === markOf(sign(), tokenOf(prefix, generation, key.index))
+    );
+  });
+  return took ? generation : generation + 1;
+}
+
+/** Whether a key of this generation can be of an answer that the question
+ * does not keep: one with a value for a variable, or a draft that found
+ * other columns than its last run did, which its next run takes over. */
+const answersBy = (generation: number, book: Issued, stored: StoredColumns, sign: () => string) =>
+  generation === book.generation + 1 || generation === sqlGeneration(book, stored, sign);
+
+/** Every text in a chart's settings, the keys of its maps included. */
+export function settingTexts(settings: Json): Set<string> {
+  const texts = new Set<string>();
   const pending = [settings];
   while (pending.length) {
     const entry = pending.pop();
-    if (entry && typeof entry === "object") {
+    if (typeof entry === "string") texts.add(entry);
+    else if (entry && typeof entry === "object")
       for (const [name, value] of Object.entries(entry)) pending.push(name, value);
-    } else if (typeof entry === "string") {
-      const match = /^(__novi_[a-f0-9]{32}_)g([1-9]\d{0,15})p(\d{1,8})_/.exec(entry);
-      if (!match?.[1]) continue;
-      const index = Number(match[3]);
-      if (issue(match[1], Number(match[2]), index) !== entry) continue;
-      if (!choices.has(index)) choices.set(index, entry);
-      else if (choices.get(index) !== entry) choices.set(index, null);
-    }
   }
-  return choices;
+  return texts;
 }
 
 /** A name must stay single on both sides of every refresh. A position
  * must keep the entire layout and the SQL. Decide all retirements before
- * assigning keys, including where the last retirement fills the budget. */
+ * assigning keys, including where the last retirement fills the budget.
+ * `withValues` says that the answer had a value for a variable. The question
+ * never keeps such an answer, so its columns take no generation of their own. */
 export function nativeNames(
   names: string[],
   stored: StoredColumns,
   dialect: Dialect | null,
   id: string,
   sign: () => string,
-  settings?: Json,
+  settings: Json | undefined,
+  withValues: boolean,
 ) {
   const previous = previousColumns(stored);
   const before = previous.map(label);
   const same = currentLayout(stored).length > 0 && sameLayout(before, names);
-  const prior = counts(before, dialect?.nativeColumns.key);
+  const placed = positions(stored, dialect?.nativeColumns.key);
   const current = counts(names, dialect?.nativeColumns.key);
   const changed = dialect && changedQualifications(before, names, dialect);
   const keep = new Map<string, string>();
@@ -203,52 +293,40 @@ export function nativeNames(
     if (
       legacyFallback(c, i) ||
       changed?.has(real) ||
-      (positional(c, prior) ? !same : current.get(real) !== 1)
+      (placed.has(c) ? !same : current.get(real) !== 1)
     ) {
       book.retire(c.name);
     } else if (!same) keep.set(real, c.name);
   }
-  let binding: string | undefined;
-  function issue(prefix: string, generation: number, index: number) {
-    const real = names[index];
-    if (real === undefined || !Number.isSafeInteger(generation)) return undefined;
-    binding ??= digestOf(sign(), names);
-    const token = `${prefix}g${generation}p${index}_`;
-    const hint = [...(blankColumn(real) ? `column_${index + 1}` : (columnHint(real) ?? ""))]
-      .slice(0, 72)
-      .join("");
-    let salt = 0;
-    let key: string;
-    do {
-      key = `${token}${digestOf(binding, token, salt++).slice(0, 32)}_${hint}`;
-    } while (current.has(key));
-    return key;
-  }
-  // Only a new question can import a key. An edited or restored
-  // question must consult its own history even when it has no outputs.
-  const choices =
-    settings && Array.isArray(stored) && !stored.length ? chartChoices(settings, issue) : undefined;
-  let issued = false;
+  const issue = issuer(names, sign);
+  // A chart saved before the first run of its SQL can hold the key of an
+  // output that has an ordinary name here, where the answer it was chosen in
+  // could not use that name.
+  const texts = settings && !currentLayout(stored).length ? [...settingTexts(settings)] : undefined;
+  const chosen = new Set(texts?.filter((text) => text.startsWith(book.prefix)));
+  const next = book.generation + 1;
+  let generation: number | undefined;
   const keys = names.map((real, index) => {
-    const priorKey = same ? previous[index]?.name : (keep.get(real) ?? choices?.get(index));
+    const priorKey = same ? previous[index]?.name : keep.get(real);
     if (priorKey && (book.issued(priorKey) || !book.blocked(priorKey))) return priorKey;
     if (
       real.length <= MAX_IDENTIFIER_LENGTH &&
       !blankColumn(real) &&
       current.get(real) === 1 &&
       !generatedName(real) &&
-      !book.blocked(real)
+      !book.blocked(real) &&
+      !(chosen.size && chosen.has(issue(book.prefix, next, index) ?? ""))
     )
       return real;
-    if (!issued) {
-      if (!Number.isSafeInteger(++book.generation))
+    if (generation === undefined) {
+      generation = withValues ? sqlGeneration(book, stored, sign) : ++book.generation;
+      if (!Number.isSafeInteger(generation))
         throw new NoviError(
           "invalid-query",
           "Save this SQL as a new question to assign column names.",
         );
-      issued = true;
     }
-    const key = issue(book.prefix, book.generation, index);
+    const key = issue(book.prefix, generation, index);
     if (!key) throw Error("Missing SQL output");
     return key;
   });
@@ -270,11 +348,110 @@ export function availableColumns(row: Owner): QueryColumn[] {
   return first?.retiredNames ? columns.map(({ retiredNames: _, ...column }) => column) : columns;
 }
 
-/** A published reference can outlive the SQL and even a change to a builder. */
+/** Whether a question built on this one can read its columns: once it has run
+ * for SQL. A builder describes its own as they are read, unless its
+ * reservations withhold them. */
+export function offersColumns(row: Owner): boolean {
+  if (availableColumns(row).length) return true;
+  return (
+    row.query.type === "structured" &&
+    !currentLayout(row.resultColumns).length &&
+    reservations(row.resultColumns).retiredNames !== null
+  );
+}
+
+/**
+ * The name a column chosen for a chart has in this question's answers, or
+ * null where that cannot be told from what the question holds. `row` is the
+ * question as the save leaves it. While its SQL waits for a run, a key made
+ * for the same SQL becomes the one this question's next run gives the same
+ * place. Once the columns are known, a key made for the same SQL and the
+ * same ordered names is the column in its place, under the name it has now.
+ * One made for other names is kept only where a variable's value can have
+ * given them.
+ */
+export function chosenColumn(name: string, row: Owner, sign: () => string): string | null {
+  const waits = !currentLayout(row.resultColumns).length;
+  const columns = waits ? previousColumns(row.resultColumns) : availableColumns(row);
+  if (columns.some((column) => column.name === name)) return name;
+  const book = history(row.id, row.resultColumns);
+  const key = readKey(name);
+  if (!key) {
+    // An ordinary name the question gives another key is not the one to store.
+    const other = columns.some((column) => label(column) === name);
+    return other || generatedName(name) || book.blocked(name) ? null : name;
+  }
+  const { prefix, generation, index } = key;
+  if (!waits) {
+    const made = issuer(columns.map(label), sign)(prefix, generation, index);
+    if (made === name) return columns[index]?.name ?? null;
+    // A value for a variable can give the SQL other columns than those the
+    // question keeps, which are its columns without one.
+    const answers =
+      prefix === book.prefix
+        ? answersBy(generation, book, row.resultColumns, sign)
+        : prefix === prefixOf("");
+    if (!answers || row.query.type !== "native" || !row.query.tags.length) return null;
+  }
+  if (key.mark !== markOf(sign(), tokenOf(prefix, generation, index))) return null;
+  // Another question gives keys to single names it may not use. This one can
+  // keep that name for the same output, which only its run can tell.
+  if (
+    prefix !== book.prefix &&
+    prefix !== prefixOf("") &&
+    columns.some((column) => hintOf(label(column)) === hintOf(name))
+  )
+    return null;
+  const given =
+    waits || prefix !== book.prefix ? sqlGeneration(book, row.resultColumns, sign) : generation;
+  if (!Number.isSafeInteger(given)) return null;
+  const token = tokenOf(book.prefix, given, index);
+  return `${token}${markOf(sign(), token)}${key.names}`;
+}
+
+/** The layout another question starts from when it takes this one's chart: the
+ * names as they are here, and a history of its own. Of what this one may not
+ * give again it reserves the names that `chart` holds, so that none of them
+ * stands for another column there. Null where there is nothing to start from. */
+export function copiedLayout(row: Owner, chart: Iterable<string> = []): StoredColumns | null {
+  const waits = awaitsRun(row.resultColumns);
+  const columns = waits ? previousColumns(row.resultColumns) : availableColumns(row);
+  const from = history(row.id, row.resultColumns);
+  const own = history("", []);
+  for (const text of chart) {
+    // A key is made where its output may not have the name in its hint.
+    for (const name of [text, columnHint(text)]) if (name && from.blocked(name)) own.retire(name);
+  }
+  const state = own.state();
+  if (!columns.length && state.retiredNames?.length === 0) return null;
+  return withReservations(columns, state, waits || !columns.length ? "pending" : "known");
+}
+
+/** What a column chosen for a chart of this question is called in a copy that
+ * starts from its layout. What that layout holds keeps its name. The key of
+ * an answer the question does not keep is another there: the copy's own
+ * answer gives it in the copy's name. */
+export function copiedName(name: string, row: Owner, copy: string, sign: () => string): string {
+  const book = history(row.id, row.resultColumns);
+  const key = readKey(name);
+  if (!key || key.prefix !== book.prefix) return name;
+  if (previousColumns(row.resultColumns).some((column) => column.name === name)) return name;
+  if (!answersBy(key.generation, book, row.resultColumns, sign)) return name;
+  if (key.mark !== markOf(sign(), tokenOf(key.prefix, key.generation, key.index))) return name;
+  const token = tokenOf(prefixOf(copy), 1, key.index);
+  return `${token}${markOf(sign(), token)}${key.names}`;
+}
+
+/** A published reference can outlive the SQL and even a change to a builder.
+ * One made by a review before the question's own first run is of a
+ * generation it has not reached, and so was never retired. */
 export function publishedKeys(live: Owner, columns: QueryColumn[]) {
   const book = history(live.id, live.resultColumns);
   const active = new Set(availableColumns(live).map((c) => c.name));
-  return columns.filter((c) => (book.issued(c.name) ? active.has(c.name) : !book.blocked(c.name)));
+  const ahead = (name: string) => (readKey(name)?.generation ?? 0) > book.generation;
+  return columns.filter((c) =>
+    book.issued(c.name) ? active.has(c.name) || ahead(c.name) : !book.blocked(c.name),
+  );
 }
 
 /** A builder can inherit new columns without an edit. Check before offering
@@ -290,13 +467,15 @@ export function builderConflict(row: Owner, columns: QueryColumn[]): string | nu
 
 /** Resolve the issuing dialect before removing any positions. Even
  * on the same source, removing two exact matches first could leave
- * another spelling of that name looking single. */
+ * another spelling of that name looking single. `lost` are the names
+ * the current query no longer gives (`lostNames`). */
 export async function columnsForSave(
   tx: Executor,
   engines: EngineRegistry,
   current: Owner,
   described: QueryColumn[] | null,
   next: Query,
+  lost: ReadonlySet<string>,
 ): Promise<StoredColumns> {
   let previousKey: Dialect["nativeColumns"]["key"] | null | undefined;
   if (current.query.type === "native" && previousColumns(current.resultColumns).length) {
@@ -306,7 +485,7 @@ export async function columnsForSave(
       .where(eq(dataSources.id, current.query.datasourceId));
     previousKey = (source && engines.get(source.engine)?.dialect?.nativeColumns.key) ?? null;
   }
-  return columnsAfterEdit(current, described, next, previousKey);
+  return columnsAfterEdit(current, described, next, previousKey, lost);
 }
 
 /** Use the locked question's history even when restoring an old revision.
@@ -317,17 +496,20 @@ export function columnsAfterEdit(
   described: QueryColumn[] | null,
   next: Query | "run",
   previousKey?: Dialect["nativeColumns"]["key"] | null,
+  lost?: ReadonlySet<string>,
 ): StoredColumns {
   const stored = current.resultColumns;
   const book = history(current.id, stored);
   const previous = previousColumns(stored);
-  const prior = counts(previous.map(label), previousKey ?? undefined);
+  const placed = positions(stored, previousKey ?? undefined);
+  // Without the issuing engine's rules nothing that waits for no run yet is known to be single.
+  const unknown = previousKey === null && !awaitsRun(stored);
   const retained = described && new Set(described.map((c) => c.name));
   const pending: QueryColumn[] = [];
-  for (const [i, c] of previous.entries()) {
+  for (const c of previous) {
     if (
-      (current.query.type === "native" &&
-        (previousKey === null || positional(c, prior) || legacyFallback(c, i))) ||
+      (current.query.type === "native" && (unknown || placed.has(c))) ||
+      lost?.has(c.name) ||
       (retained && !retained.has(c.name))
     ) {
       book.retire(c.name, next === "run" ? null : selectedField(current.query, c));
@@ -342,6 +524,10 @@ export function columnsAfterEdit(
       });
     }
   }
+  // What answers with a value for a variable were named by is nowhere stored,
+  // so the SQL gives it up when it goes. Should it come back, a column that
+  // was lost with it stays lost.
+  if (next !== "run" && current.query.type === "native" && current.query.tags.length) book.giveUp();
   if (!described) {
     return withReservations(pending, book.state(), "pending");
   }
@@ -357,4 +543,26 @@ export function columnsAfterEdit(
   const conflict = builderConflict({ id: current.id, query: next, resultColumns }, described);
   if (conflict) throw new NoviError("invalid-query", conflict);
   return resultColumns;
+}
+
+/**
+ * What a builder's question holds once a run that is not a whole answer of
+ * its own read `read` from it. Names it has not given before join those it
+ * holds, and it gives up none: its next edit or answer finds which of them
+ * are gone. Where they come to more than a question may hold, those gone
+ * are given up now.
+ */
+export function columnsSeen(current: Owner, read: QueryColumn[]): StoredColumns {
+  const stored = current.resultColumns;
+  const held = previousColumns(stored);
+  const known = new Set(held.map((column) => column.name));
+  if (read.every((column) => known.has(column.name))) return stored;
+  const given = new Set(read.map((column) => column.name));
+  const gone = held.flatMap(({ retiredNames: _, ...column }) =>
+    given.has(column.name) ? [] : [column],
+  );
+  const columns = [...read, ...gone];
+  if (!resultColumnsSchema.safeParse(columns).success)
+    return columnsAfterEdit(current, read, "run");
+  return withReservations(columns, reservations(stored), Array.isArray(stored) ? "known" : "saved");
 }

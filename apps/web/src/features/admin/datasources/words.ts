@@ -84,11 +84,13 @@ export const resultLifetimeChoice = (seconds: number | null) =>
   seconds === null ? NOT_KEPT : String(seconds);
 export const resultLifetimeOf = (choice: string) => (choice === NOT_KEPT ? null : Number(choice));
 
-/** The time zones the browser knows, for "read dates and times in". */
+/** The time zones the browser knows, with UTC first, which its own list may leave out. */
 export function timeZones(): string[] {
+  let zones: string[] = [];
   try {
-    return Intl.supportedValuesOf("timeZone");
+    zones = Intl.supportedValuesOf("timeZone");
   } catch {
-    return [];
+    zones = [];
   }
+  return ["UTC", ...zones.filter((zone) => zone !== "UTC")];
 }

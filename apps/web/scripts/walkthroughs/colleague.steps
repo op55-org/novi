@@ -1,6 +1,6 @@
 # A colleague's whole path on a new installation, as someone who is not an
-# administrator: a first chart, saved where only they can open it (and told
-# so); a dashboard of three questions with a date filter; Share, which moves
+# administrator: a first chart, saved in their own items (and told who can
+# open them); a dashboard of three questions with a date filter; Share, which moves
 # it and its questions where everyone can open them; then the session ends,
 # a second person signs in on the same tab, opens the dashboard, and sees
 # every card. Prepared by colleague-prepare.mjs (the two people, and two
@@ -22,11 +22,13 @@
   click=role=option[name=/^Month/]
   expect=css=.viz-chart
   wait=400
+  # The sidebar says who can open My items, whole, and does not scroll sideways for it.
+  eval=(() => { const who = [...document.querySelectorAll(".app-tree .app-nav__item")].find((link) => link.textContent.startsWith("My items")).querySelector(".app-audience"); if (who.scrollWidth > who.clientWidth) throw new Error(`“${who.textContent}” is cut to ${who.clientWidth} of ${who.scrollWidth} px.`); const side = document.querySelector(".app-sidebar__scroll"); if (side.scrollWidth > side.clientWidth) throw new Error("The sidebar scrolls sideways."); })()
   shot=01-first-chart
   # Saved in My items, which says who can open it.
   click=role=button[name="Save"]
   expect=role=dialog[name="Save question"]
-  expect=role=dialog >> text=Only you
+  expect=role=dialog >> text=You and admins
   wait=300
   shot=02-save-only-you
   click=role=dialog >> role=button[name="Save"]
@@ -64,10 +66,10 @@
   expect=role=button[name="Edit"]
   wait=600
   shot=05-dashboard
-  # Share: only Casey can open it, so it moves, with its questions, where everyone can.
+  # Share: only Casey and administrators can open it, so it moves, with its questions, where everyone can.
   click=role=button[name="Share"]
   expect=role=dialog[name="Share “Team numbers”"]
-  expect=text=Only you can open this dashboard.
+  expect=text=Only you and administrators can open this dashboard.
   wait=300
   shot=06-share-only-you
   click=role=dialog >> role=button[name=/Move it to/]

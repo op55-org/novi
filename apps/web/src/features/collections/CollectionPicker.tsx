@@ -134,7 +134,7 @@ export function CollectionPicker({
         <Icon className="app-tree__icon" aria-hidden />
         <span className="app-nav__text">{nameOf(node)}</span>
         {audience ? (
-          <span className="app-audience" id={described} aria-hidden>
+          <span className="app-audience" id={described} title={audienceWords(node, me)} aria-hidden>
             {audienceWords(node, me)}
           </span>
         ) : null}
@@ -180,7 +180,7 @@ export function CollectionPicker({
           {shown ? (
             <span className="ui-combobox__value app-picker__value">
               <span>{shown.name}</span>
-              <span className="app-audience">
+              <span className="app-audience" title={audienceWords(shown.who, me)}>
                 <span className="visually-hidden">, </span>
                 {audienceWords(shown.who, me)}
               </span>

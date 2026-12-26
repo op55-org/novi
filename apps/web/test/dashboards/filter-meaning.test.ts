@@ -19,8 +19,8 @@ const list = (...items: string[]) => ({
   options: items.map((value) => ({ value })),
 });
 
-/** A dashboard whose one question is filtered by `p`, at `address`. */
-async function open(p: Parameter, address = "") {
+/** A dashboard whose one question is filtered by `p`, or by nothing (`wired`), at `address`. */
+async function open(p: Parameter, address = "", wired = true) {
   const api = new FakeDashboardApi();
   const { question } = QUESTIONS.orders;
   const place = { x: 0, y: 0, w: 6, h: 4 };
@@ -29,7 +29,7 @@ async function open(p: Parameter, address = "") {
     cards: [
       questionCard(shownOf(question), place, {
         questionId: question.id,
-        wiring: [{ parameterId: p.id, target: columnTarget("total") }],
+        wiring: wired ? [{ parameterId: p.id, target: columnTarget("total") }] : [],
       }),
     ],
   });
@@ -140,7 +140,9 @@ describe("the settings offer what the filter's kind can do", () => {
   });
 
   it("lets several yes and no, stored before, be turned off", async () => {
-    const { api, user, settings } = await open(parameter("Active", "boolean", { multiple: true }));
+    // The orders have no column of yes and no, and a save refuses the filter on another.
+    const active = parameter("Active", "boolean", { multiple: true });
+    const { api, user, settings } = await open(active, "", false);
     const drawer = await settings();
     await user.click(drawer.getByRole("switch", { name: "Several values" }));
     await user.keyboard("{Escape}");

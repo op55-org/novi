@@ -81,6 +81,8 @@ export function syncedDriver(kind: SyncedKind): Driver {
     // Each server reads the copy on its own disk.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
     statementLimitPerServer: true,
+    // What reads the copy decides how its values arrive.
+    readingRevision: duckdb.readingRevision,
     async connect(config, context) {
       const synced = context.synced;
       if (synced === undefined) {

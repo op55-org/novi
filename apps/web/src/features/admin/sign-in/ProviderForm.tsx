@@ -8,7 +8,7 @@ import {
 } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
 import {
   type ConflictChange,
@@ -24,6 +24,7 @@ import {
   Field,
   Form,
   formValueToSubmit,
+  holdsUnreadNumber,
   Notice,
   serverFieldErrors,
   TextField,
@@ -46,9 +47,9 @@ import { Rules } from "./Rules.tsx";
 
 /**
  * Adding or changing a sign-in provider: the callback address to register
- * first, its name, its kind's own settings form (drawn from the form the
- * kind declares, never written per kind), and, once it exists, who gets in
- * and what it gives them.
+ * first, for one that sends people away and back; its name; its kind's
+ * own settings form (drawn from the form the kind declares, never written
+ * per kind); and, once it exists, who gets in and what it gives them.
  *
  * What it holds to:
  * - The draft and the read it was started from move together. With
@@ -59,8 +60,9 @@ import { Rules } from "./Rules.tsx";
  * - Save takes one snapshot of the form and sends it; what is typed while
  *   it is on its way stays a change on top of what was saved.
  * - A secret is never shown: left alone it is kept, typed it is replaced.
- * - Check reads what the provider publishes about itself with the settings
- *   as typed; a change to the settings drops what it found.
+ * - Check asks the provider about itself with the settings as typed; a
+ *   change to them drops what it found, and so does another revision taken
+ *   into the form, with a check still on its way.
  * - Leaving with changes asks first, during a save too, and ends what was
  *   pending; how a save already sent ended is said where the person went
  *   (`useFormSave`).
@@ -99,6 +101,8 @@ type CheckState =
   | { state: "done"; result: ProviderCheck }
   | { state: "failed"; error: unknown };
 
+const IDLE: CheckState = { state: "idle" };
+
 export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: ProviderFormProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -109,7 +113,11 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   const { run, saving, leave } = useFormSave();
   const checks = useAttempts();
   const [tried, setTried] = useState(false);
-  const [check, setCheck] = useState<CheckState>({ state: "idle" });
+  /** The last check, and the revision of the saved provider it was over; none when adding one. */
+  const [checked, setChecked] = useState<{ over: number | undefined; now: CheckState }>({
+    over: undefined,
+    now: IDLE,
+  });
   const [saveError, setSaveError] = useState<unknown>(null);
   const [conflict, setConflict] = useState<{
     theirs: SignInProvider;
@@ -120,6 +128,10 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
 
   const { base, draft } = held;
   const adding = base === undefined;
+  const revision = base?.revision;
+  const check = checked.over === revision ? checked.now : IDLE;
+  // Over another revision, a check on its way is not of the settings the form shows.
+  useEffect(() => () => checks.end(), [revision, checks]);
   const choices = useMemo(
     () =>
       choicesFor(
@@ -165,16 +177,24 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
 
   const changeSettings = (settings: ProviderDraft["settings"]) => {
     checks.end();
-    setCheck({ state: "idle" });
+    setChecked({ over: revision, now: IDLE });
     change({ settings });
   };
 
   const runCheck = () => {
     const attempt = checks.start();
+    const setCheck = (now: CheckState) => setChecked({ over: revision, now });
     setCheck({ state: "checking" });
     call(
       signInProviderRoutes.check,
-      { body: { type: kind.type, settings: formValueToSubmit(spec, draft.settings) } },
+      {
+        body: {
+          type: kind.type,
+          settings: formValueToSubmit(spec, draft.settings),
+          // Its stored secrets stand in for those left alone.
+          ...(base ? { saved: { id: base.id, revision: base.revision } } : {}),
+        },
+      },
       { signal: attempt.signal },
     ).then(
       (result) => {
@@ -191,6 +211,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     setTried(true);
     const missing =
       draft.name.trim() === "" ||
+      holdsUnreadNumber(formRef.current) ||
       Object.keys(validateForm(spec, draft.settings, secrets)).length > 0 ||
       (!adding && !rulesReady(rules));
     if (missing) {
@@ -321,7 +342,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
       })),
   };
 
-  const callbackUrl = base?.callbackUrl ?? kind.callbackUrl;
+  const callbackUrl = base ? base.callbackUrl : kind.callbackUrl;
   return (
     <>
       <form
@@ -330,7 +351,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         onSubmit={(event) => void submit(event)}
         noValidate
       >
-        <CallbackAddress url={callbackUrl} />
+        {callbackUrl === null ? null : <CallbackAddress url={callbackUrl} />}
         <Field label={t("Name")} error={nameError} required>
           <TextField
             value={draft.name}

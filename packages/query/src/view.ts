@@ -372,6 +372,12 @@ const WRITTEN_PLACES: ReadonlySet<BaseType> = new Set(["datetime", "date"]);
 export const PLACE_TEXT = "novi-place-text";
 /** A time compared with what `PLACE_TEXT` wrote of it, read back as the engine holds it. */
 export const PLACE_COMPARE = "novi-place-compare";
+/**
+ * Whether a time is missing as the engine holds it, and so as an order
+ * sorts it: one that is there and shows blank (an infinity, a year past the
+ * calendar) keeps a place of its own among the others, unlike in `is-null`.
+ */
+export const PLACE_MISSING = "novi-place-missing";
 /** Text as a value that sorts by its bytes (`TextBytes.order` of `@novi/sql`). */
 export const PLACE_BYTES = "novi-place-bytes";
 /** The text a column's value is compared by its bytes as (`TextBytes.text`), for a place to hold. */
@@ -432,6 +438,16 @@ export const PLACE_FUNCTIONS: readonly FunctionDef[] = [
       { name: "text", type: "string", literal: true },
     ],
     options: z.strictObject({ operator: z.enum(["<", "<=", "=", ">=", ">"]) }),
+    returns: "boolean",
+    missing: "never",
+  },
+  {
+    name: PLACE_MISSING,
+    kind: "scalar",
+    category: "comparison",
+    displayName: "Missing as the database holds it",
+    description: "Whether the database holds no time.",
+    params: [{ name: "time", type: "temporal" }],
     returns: "boolean",
     missing: "never",
   },
@@ -585,9 +601,11 @@ export function placeStands(
  * `keys` (missing values last in either direction): at each key before the
  * last held, after it, or equal and on to the next; at the last, at or
  * after it. A time of an exact place is compared with the text the engine
- * wrote of it (`PLACE_COMPARE`), and text by its bytes where its key says
- * so (`PLACE_BYTES_COMPARE`). Undefined where a value is not one of its
- * type.
+ * wrote of it (`PLACE_COMPARE`), and is missing only where the engine holds
+ * none (`PLACE_MISSING`), as the order sorts it: one that shows blank would
+ * else be read again after every place. Text is compared by its bytes where
+ * its key says so (`PLACE_BYTES_COMPARE`). Undefined where a value is not
+ * one of its type.
  */
 export function placeCondition(
   keys: readonly ReadingKey[],
@@ -602,7 +620,8 @@ export function placeCondition(
     const type = place.types[index];
     if (key === undefined || value === undefined || type === undefined) return undefined;
     const column = col(key.column);
-    const missing: Expr = call("is-null", [column]);
+    const exactly = WRITTEN_PLACES.has(type) && place.exact === true;
+    const missing: Expr = call(exactly ? PLACE_MISSING : "is-null", [column]);
     if (value === null) {
       // Missing values come last: at or after a missing value is missing, and none is after it.
       condition = condition === undefined ? missing : call("and", [missing, condition]);
@@ -611,7 +630,6 @@ export function placeCondition(
     const ascending = key.direction === "asc";
     const orMissing = (compared: Expr): Expr =>
       key.present === true ? compared : call("or", [compared, missing]);
-    const exactly = WRITTEN_PLACES.has(type) && place.exact === true;
     if (exactly || key.bytes === true) {
       if (typeof value !== "string") return undefined;
       const compare = (operator: PlaceOperator): Expr =>
@@ -1096,6 +1114,28 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
   const keptInputs = new Set([down.name, across.name]);
   for (const { of } of pivot.aggregates)
     if (of.kind === "column" && of.function !== "only") keptInputs.add(of.column);
+  // Not every engine has a least yes or no. They are compared as 1 and 0,
+  // written once for a column and read by name under every heading.
+  const flags = new Map<string, NamedExpr>();
+  const flagOf = (column: QueryColumn): Expr => {
+    let flag = flags.get(column.name);
+    if (!flag) {
+      let name = `__flag${flags.size}`;
+      while (columns.some((each) => each.name === name)) name += "_";
+      const value = col(column.name);
+      flag = {
+        name,
+        expr: call("case", [
+          call("=", [value, lit(true)]),
+          lit(1),
+          call("=", [value, lit(false)]),
+          lit(0),
+        ]),
+      };
+      flags.set(column.name, flag);
+    }
+    return col(flag.name);
+  };
   const computed: NamedExpr[] = [];
   const endpoints = new Map<string, { low: Expr; high: Expr; bytes?: true }>();
   const outputNames: string[] = [];
@@ -1114,25 +1154,12 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
     const value = pivotValue(column);
     const input = (each: Expr) => (condition ? call("case", [condition, each]) : each);
     if (of.function === "only") {
-      // Not every engine has a least yes or no. They are compared as 1 and 0.
       const flag = column.baseType === "boolean";
       const text = bytes(column);
       const i = inputs.length;
       let field = `__v${i}`;
       while (keptInputs.has(field)) field += "_";
-      inputs.push({
-        name: field,
-        expr: input(
-          flag
-            ? call("case", [
-                call("=", [value, lit(true)]),
-                lit(1),
-                call("=", [value, lit(false)]),
-                lit(0),
-              ])
-            : value,
-        ),
-      });
+      inputs.push({ name: field, expr: input(flag ? flagOf(column) : value) });
       const lo = `__lo${i}`,
         hi = `__hi${i}`;
       // A collation can find different texts equal. Their bytes tell them
@@ -1267,6 +1294,19 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
         ...inputs.map(({ name }) => custom(name)),
       ],
     });
+  if (flags.size) {
+    // What the stage above reads besides: the axes, and every value that is no flag.
+    const beside = new Set(keptInputs);
+    for (const { of } of pivot.aggregates)
+      if (of.kind === "column" && !flags.has(of.column)) beside.add(of.column);
+    stages.unshift({
+      custom: [...flags.values()],
+      fields: [
+        ...[...beside].map((name) => col(name)),
+        ...[...flags.values()].map(({ name }) => custom(name)),
+      ],
+    });
+  }
   if (computed.length) {
     const derived = new Set(computed.map(({ name }) => name));
     stages.push({

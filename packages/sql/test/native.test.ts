@@ -1,6 +1,6 @@
 import type { NativeQuery, ParameterValues, TemplateTag } from "@novi/core";
 import { isNoviError, nativeQuerySchema } from "@novi/core";
-import { lex, templateTags } from "@novi/query";
+import { lex, templateFromStatement, templateTags } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import {
   mysql,
@@ -10,6 +10,7 @@ import {
   sqlite,
   templatePlace,
 } from "../src/index.ts";
+import { DESCRIPTORS } from "./engines/index.ts";
 import { type Engine, forEachEngine } from "./engines.ts";
 import { DATASOURCE, nativeTable, relations, schemaOf } from "./fixtures.ts";
 import { bindsOrRefuses } from "./harness.ts";
@@ -69,6 +70,41 @@ describe("lexer", () => {
     expect(templateTags("select :name, x::int from t", sqlite.syntax).diagnostics).toHaveLength(1);
     expect(templateTags("select x::int, '?' from t", postgres.syntax).diagnostics).toEqual([]);
     expect(templateTags("select $1 from t", postgres.syntax).diagnostics).toHaveLength(1);
+  });
+
+  // What stands before each `:name` ends a value. A language that binds one written so (`named`)
+  // reads it here as anywhere, but where it says that it reads a path into the value there
+  // (`paths`), and where the brackets around it are a name's quotes. The others bind none.
+  const AFTER_A_VALUE = [
+    { text: "(x):name" },
+    { text: "'x':name" },
+    { text: '"x":name' },
+    { text: "[x]:name" },
+    // An array's slice, a structure, and a choice, in the languages that have them.
+    { text: "x[(1):name]", within: "[" },
+    { text: "{'x':name}" },
+    { text: "x > 1 ? 'a':name" },
+  ] as const;
+  it.each(
+    DESCRIPTORS.flatMap(({ id, languages }) =>
+      languages.map((language) => ({ id, syntax: language.syntax })),
+    ),
+  )("reads `:name` after a value as $id's language declares", ({ syntax }) => {
+    const { named, paths } = syntax.placeholders;
+    const binds = named.includes(":") && paths !== true;
+    for (const { text, ...where } of AFTER_A_VALUE) {
+      const quoted = "within" in where && syntax.identifiers.includes(where.within);
+      const found = lex(`SELECT ${text} FROM t`, syntax).tokens.flatMap((token) =>
+        token.kind === "placeholder" && token.text.startsWith(":") ? [token.text] : [],
+      );
+      expect(found, text).toEqual(binds && !quoted ? [":name"] : []);
+    }
+  });
+
+  it("reads a variable that ends in digits as a variable, not as the number of a value", () => {
+    expect(
+      templateFromStatement({ text: "SELECT :year2024", params: [7] }, sqlite.syntax),
+    ).toMatchObject({ text: "SELECT {{value1}}", tags: [{ type: "number", default: 7 }] });
   });
 
   it("reports malformed tags and clauses", () => {
@@ -133,6 +169,29 @@ describe("renderNative", () => {
     expect(renderNative(query, { status: "paid" }, postgres, options).text).toBe(
       "select * from orders o where 1 = 1  and status = CAST($1 AS text)  ",
     );
+  });
+
+  it("refuses a variable no value fits as a save does, once it has a value", () => {
+    const field = { schema: "public", table: "orders", column: "created_at" };
+    const when = { name: "when", type: "date-range" as const };
+    const period = "2025-01-01~2025-01-31";
+    const refused = (tag: TemplateTag, values: ParameterValues) =>
+      errorOf(() =>
+        renderNative(native("select 1 where {{when}}", [tag]), values, postgres, options),
+      );
+    const compared: TemplateTag = { ...when, kind: "field-filter", field, operator: "less-than" };
+    expect(refused(compared, { when: period })).toBe(
+      "invalid-query: When cannot compare values this way. Choose another condition.",
+    );
+    expect(refused({ ...compared, default: period }, {})).toMatch(/When cannot compare values/);
+    // Without one it compares nothing.
+    expect(renderNative(native("{{when}}", [compared]), {}, postgres, options).text).toBe("1 = 1");
+    const asked: ParameterValues[] = [{}, { when: period }];
+    for (const values of asked) {
+      expect(refused({ ...when, kind: "value" }, values)).toBe(
+        "invalid-query: When cannot take a range of dates as a value. Make it a field filter, or choose another type.",
+      );
+    }
   });
 
   it("reads a template as its language declares: no optional clauses, values only, or no tags", () => {

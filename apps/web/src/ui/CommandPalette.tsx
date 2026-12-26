@@ -6,6 +6,7 @@ import { Search } from "lucide-react";
 import { Dialog as Primitive } from "radix-ui";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
+import { useEscape } from "./escape.ts";
 import { useFloatingContainer } from "./floating.tsx";
 import { Kbd } from "./Kbd.tsx";
 import { matches, useListNavigation } from "./listbox.ts";
@@ -187,11 +188,13 @@ export function CommandPalette({
   const searching = found.some((state) => state.status === "searching");
   const failure = found.find((state) => state.status === "failed");
   const container = useFloatingContainer();
+  const content = useEscape(() => onOpenChange(false));
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
       <Primitive.Portal container={container}>
         <Primitive.Overlay className="ui-dialog__overlay" />
         <Primitive.Content
+          ref={content}
           className="ui-palette"
           aria-describedby={undefined}
           onCloseAutoFocus={returnFocus}

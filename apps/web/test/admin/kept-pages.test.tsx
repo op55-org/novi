@@ -180,7 +180,7 @@ const PAGES: Record<string, () => { api: Fake; path: string; shown: () => Promis
   }),
   "a new way to sign in": () => ({
     api: new FakeSignInNovi(),
-    path: "/admin/sign-in/new",
+    path: "/admin/sign-in/new?type=oidc",
     shown: () => screen.findByRole("textbox", { name: /^Name/ }),
   }),
   "a way to sign in": () => {

@@ -81,7 +81,7 @@ describe("a filter on a time of day, before the question is answered", () => {
     ["the instance's clock", { source: null, instance: "America/New_York" }],
   ])("is on %s once the question changed, not the last answer's", async (_, zones) => {
     const api = new FakeQuestionApi();
-    api.reportTimeZone = zones.instance;
+    api.settings = { ...api.settings, reportTimeZone: zones.instance };
     api.datasource = { ...datasource, timeZone: "Europe/Berlin" };
     api.others = [
       {
@@ -119,7 +119,7 @@ describe("a filter on a time of day, before the question is answered", () => {
 
   it("waits for the instance's clock where the data source has none of its own", async () => {
     const api = new FakeQuestionApi();
-    api.reportTimeZone = "America/New_York";
+    api.settings = { ...api.settings, reportTimeZone: "America/New_York" };
     api.runsGate.close();
     const settings = api.wire.hold("GET", /^\/api\/v1\/settings$/);
     api.questions.set(ID, savedQuestion(ID, "Early orders", earlyOrders(DATASOURCE)));

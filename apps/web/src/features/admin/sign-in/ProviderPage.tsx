@@ -125,6 +125,7 @@ export function ProviderPage() {
           trial={(tools) => (
             <Trial
               provider={detail}
+              kind={kind}
               tools={tools}
               failed={search["trial-failed"]}
               groups={groups.data.groups}
@@ -173,7 +174,7 @@ function impactWords(
   if (refused === "required") {
     return {
       words: t(
-        "Single sign-on is required and this is the only provider on. Stop requiring single sign-on first.",
+        "Single sign-on is required and this is the only provider people can sign in through. Stop requiring single sign-on first.",
       ),
       refused: true,
     };

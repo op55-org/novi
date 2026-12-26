@@ -308,8 +308,8 @@ function BooleanControl({ value, onApply }: FilterControlProps) {
 
 /**
  * A range of dates: quick ranges first, taken at once, then two days on
- * the calendar. A range of instants (brushed on a chart) is kept as it is
- * until a day is changed.
+ * the calendar. An end that is an instant (brushed on a chart) stays that
+ * instant until its own day is changed.
  */
 function RangeControl({ value, onApply, applyLabel = t("Apply"), timeZone }: FilterControlProps) {
   const parsed = dateRangeSchema.safeParse(value);

@@ -32,6 +32,7 @@ import {
 } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
 import { Lines, NO_ROOM, TOO_LONG } from "../../lines.ts";
+import { timeOfKeys } from "../../main-time.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
 import { ResourcePool } from "../../pool.ts";
 import {
@@ -669,6 +670,7 @@ class InfluxdbConnection implements Connection {
         foreignKeys: [],
         partitionKey: [],
         sortKey: [],
+        mainTime: null,
       });
     }
     for (const row of columns) {
@@ -697,6 +699,7 @@ class InfluxdbConnection implements Connection {
           .map((column) => column.name),
         ...(hasTime ? ["time"] : []),
       ];
+      table.mainTime = timeOfKeys(table.columns, table.partitionKey);
     }
     return [...byName.values()];
   }

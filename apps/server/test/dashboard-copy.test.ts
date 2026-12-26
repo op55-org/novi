@@ -324,6 +324,7 @@ describe("a copy of a dashboard", () => {
         csv: false,
       },
       zone: "UTC",
+      settledAt: server.clock.now(),
       nextAt: new Date("2099-01-01T08:00:00Z"),
     });
     const copy = await copyOf(admin, original, { name: "Alone", collectionId: ids.shared });

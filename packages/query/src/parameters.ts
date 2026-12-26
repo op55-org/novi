@@ -24,6 +24,8 @@ import {
   parameterLimit,
   parameterOperator,
   readParameterValue,
+  tagMisfit,
+  targetKey,
   typeFamily,
 } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
@@ -112,41 +114,102 @@ export interface ParameterWiring {
 const tagKind = ({ kind, type, operator, multiple }: TemplateTag): ParameterKind =>
   kind === "field-filter" ? { type, operator, multiple } : { type, multiple };
 
+/** A comparison by what it does: a period's two names are one. */
+const comparisonOf = (parameter: ParameterKind) =>
+  parameter.type === "date-range" && parameterCount(parameter) !== undefined
+    ? "between"
+    : parameterOperator(parameter);
+
 /**
  * How a filter and a SQL variable disagree; null when the filter can be
- * wired to it. A variable takes values of its type alone. A field filter
- * compares by itself, so the comparison is one both make (a period's two
- * names are one). Neither takes more values than it says, and a filter that
- * may ask for more does not fit.
+ * wired to it. A variable takes values of its type alone, and none where
+ * none could fit it (`tagMisfit`: `variable`). A field filter compares by
+ * itself, so the comparison is one both make. Neither takes more values
+ * than it says, and a filter that may ask for more does not fit.
  */
 export function tagMismatch(
   parameter: ParameterKind,
   tag: TemplateTag,
-): "type" | "comparison" | "count" | null {
+): "type" | "variable" | "comparison" | "count" | null {
   if (parameter.type !== tag.type) return "type";
-  if (tag.kind === "field-filter" && parameter.type !== "date-range") {
-    if (parameterOperator(parameter) !== parameterOperator(tag)) return "comparison";
+  if (tagMisfit(tag) !== undefined) return "variable";
+  if (tag.kind === "field-filter" && comparisonOf(parameter) !== comparisonOf(tag)) {
+    return "comparison";
   }
   return parameterLimit(parameter) > parameterLimit(tagKind(tag)) ? "count" : null;
+}
+
+/** What a filter of each type takes, in the words of a refusal. */
+const TAKES: Record<ParameterType, string> = {
+  text: "text",
+  number: "numbers",
+  boolean: "true or false",
+  date: "dates",
+  "date-range": "ranges of dates",
+};
+
+/**
+ * Why a filter does not fit a target of a card's query, in words that name
+ * the filter, for whoever saves the wire; null when it fits. `offered` is
+ * what the query offers a filter (`filterTargets`): without it, a column is
+ * held only to being of a step the query has. Whether someone may wire it
+ * is not decided here.
+ */
+export function wireRefusal(
+  parameter: Parameter,
+  query: Query,
+  target: ParameterTarget,
+  offered?: readonly FilterTarget[],
+): string | null {
+  const named = `The filter “${parameter.name}”`;
+  if (target.type === "tag") {
+    const tag = query.type === "native" ? query.tags.find((t) => t.name === target.name) : null;
+    const variable = `{{${target.name}}}`;
+    if (!tag) return `${named} is wired to ${variable}, which the card's SQL does not have.`;
+    switch (tagMismatch(parameter, tag)) {
+      case "type":
+        return `${named} takes ${TAKES[parameter.type]}, and ${variable} takes ${TAKES[tag.type]}.`;
+      case "variable":
+        return `${named} cannot be wired to ${variable}. ${tagMisfit(tag)?.message}`;
+      case "comparison":
+        return `${named} and ${variable} compare differently. Choose the same comparison for both.`;
+      case "count":
+        return `${named} can ask for more than one value, and ${variable} takes one. Let the filter take one, or ${variable} several.`;
+      case null:
+        return null;
+    }
+  }
+  const lost = `${named} is wired to a column the card's question does not have.`;
+  if (query.type !== "structured" || !query.stages[target.stage]) return lost;
+  if (offered === undefined) return null;
+  const key = targetKey(target);
+  const found = offered.find((each) => targetKey({ type: "column", ...each }) === key);
+  if (!found) return lost;
+  return parameterFits(parameter.type, found.baseType)
+    ? null
+    : `${named} takes ${TAKES[parameter.type]}, and cannot filter “${found.label}”.`;
 }
 
 /**
  * Why a run cannot give a SQL variable a filter's value, for whoever reads
  * the card; null when it can. Without a value nothing is compared. A filter
- * that may ask for several, wired before to a variable that takes one,
- * still gives it one.
+ * that may ask for several, wired while the variable took several, still
+ * gives one that takes one a single value.
  */
 function valueRefusal(parameter: Parameter, tag: TemplateTag, value: ParameterValue) {
   const mismatch = hasValue(value) ? tagMismatch(parameter, tag) : null;
   if (mismatch === null) return null;
-  const mend = "or ask the dashboard's owner to mend it.";
   if (mismatch !== "count") {
-    return `The filter “${parameter.name}” does not fit this card, so the card did not run. Clear the filter to see the card, ${mend}`;
+    // A plain variable, or one that must have a value, would not run without one either.
+    const clears = tag.kind === "field-filter" && !tag.required && !parameter.required;
+    return `The filter “${parameter.name}” does not fit this card, so the card did not run. ${
+      clears ? "Clear the filter to see the card, or ask" : "Ask"
+    } the dashboard's owner to mend it.`;
   }
   const given = Array.isArray(value) ? value.filter((item) => hasValue(item)).length : 1;
   return given <= parameterLimit(tagKind(tag))
     ? null
-    : `This card takes one value of the filter “${parameter.name}”, so it did not run. Choose one to see the card, ${mend}`;
+    : `This card takes one value of the filter “${parameter.name}”, so it did not run. Choose one to see the card, or ask the dashboard's owner to mend it.`;
 }
 
 /**

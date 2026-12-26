@@ -1,12 +1,13 @@
-import { tokenRoutes } from "@novi/core";
+import { ROOT_COLLECTION_ID, tokenRoutes } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
 import { goAway } from "../../src/features/auth/away.ts";
+import { pickCollection } from "../pick.ts";
 import { refuse } from "../wire.ts";
 import { FakeBrowserNovi, newId } from "./fake.ts";
-import { openTab } from "./harness.tsx";
+import { openTab, remembered } from "./harness.tsx";
 
 /**
  * The account page says how the person signs in, and offers a password
@@ -27,7 +28,7 @@ describe("how a person signs in", () => {
   it("names their providers, and offers no password change without a password of theirs", async () => {
     const api = new FakeBrowserNovi();
     const ana = api.addPerson("Ana");
-    const okta = { id: newId(), name: "Okta" };
+    const okta = { id: newId(), name: "Okta", shape: "redirect" as const };
     api.signInWays.set(ana.id, {
       canChangePassword: false,
       password: false,
@@ -48,7 +49,7 @@ describe("how a person signs in", () => {
     api.signInWays.set(ana.id, {
       canChangePassword: true,
       password: true,
-      providers: [{ id: newId(), name: "Okta" }],
+      providers: [{ id: newId(), name: "Okta", shape: "redirect" }],
       sessionProvider: null,
     });
     api.signedIn = ana.id;
@@ -84,8 +85,11 @@ describe("making a token", () => {
     expect(await within(dialog).findByText("That password is not right.")).toBeTruthy();
     expect(api.liveTokens(ana)).toHaveLength(0);
 
-    await user.clear(within(dialog).getByLabelText("Your password"));
-    await user.type(within(dialog).getByLabelText("Your password"), ana.password);
+    // Sent, it is not kept: it is typed again, and the rest of the form is as it was.
+    const password = within(dialog).getByLabelText("Your password") as HTMLInputElement;
+    expect(password.value).toBe("");
+    expect(within(dialog).queryByText("Enter your password.")).toBeNull();
+    await user.type(password, ana.password);
     await user.click(within(dialog).getByRole("button", { name: "Make token" }));
     expect(await screen.findByRole("dialog", { name: "Claude" })).toBeTruthy();
     expect(api.liveTokens(ana).map((token) => token.name)).toEqual(["Claude"]);
@@ -125,7 +129,7 @@ describe("making a token", () => {
     const user = userEvent.setup();
     const api = new FakeBrowserNovi();
     const ana = api.addPerson("Ana");
-    const okta = { id: newId(), name: "Okta" };
+    const okta = { id: newId(), name: "Okta", shape: "redirect" as const };
     api.providers.push({ ...okta, enabled: true });
     api.signInWays.set(ana.id, {
       canChangePassword: false,
@@ -185,6 +189,103 @@ describe("making a token", () => {
     recover();
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Claude")).toBeTruthy();
+  });
+
+  it("asks for the name and password their provider checks, and keeps what is typed", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const acme = { id: newId(), name: "Acme", shape: "credentials" as const };
+    api.providers.push({ ...acme, enabled: true });
+    api.directory.set("ana", { password: "from the directory", personId: ana.id });
+    api.signInWays.set(ana.id, {
+      canChangePassword: false,
+      password: false,
+      providers: [acme],
+      sessionProvider: acme,
+    });
+    api.signedIn = ana.id;
+    api.signedInRecently = false;
+    openTab(api, "/account");
+    const dialog = await newTokenDialog(user, "Claude");
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Continue with Acme" }));
+
+    const asked = await screen.findByRole("dialog", { name: "Sign in with Acme" });
+    await user.type(await within(asked).findByLabelText("User name"), "ana");
+    await user.type(within(asked).getByLabelText("Password"), "wrong");
+    await user.click(within(asked).getByRole("button", { name: "Sign in" }));
+    expect((await within(asked).findByRole("alert")).textContent).toMatch(
+      /does not take that name/,
+    );
+    await user.clear(within(asked).getByLabelText("Password"));
+    await user.type(within(asked).getByLabelText("Password"), "from the directory");
+    await user.click(within(asked).getByRole("button", { name: "Sign in" }));
+
+    const again = await screen.findByRole("dialog", { name: "New token" });
+    expect((within(again).getByLabelText("Name") as HTMLInputElement).value).toBe("Claude");
+    expect(goAway).not.toHaveBeenCalled();
+    await user.click(within(again).getByRole("button", { name: "Make token" }));
+    expect(await screen.findByRole("dialog", { name: "Claude" })).toBeTruthy();
+    expect(api.liveTokens(ana).map((token) => token.name)).toEqual(["Claude"]);
+  });
+
+  it("goes on in place with a provider that knows who the request is from", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const door = { id: newId(), name: "Front door", shape: "per-request" as const };
+    api.providers.push({ ...door, enabled: true });
+    api.carried = ana.id;
+    api.signInWays.set(ana.id, {
+      canChangePassword: false,
+      password: false,
+      providers: [door],
+      sessionProvider: door,
+    });
+    api.signedIn = ana.id;
+    api.signedInRecently = false;
+    openTab(api, "/account");
+    const dialog = await newTokenDialog(user, "Claude");
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    await user.click(
+      await within(dialog).findByRole("button", { name: "Continue with Front door" }),
+    );
+    await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    expect(await screen.findByRole("dialog", { name: "Claude" })).toBeTruthy();
+  });
+
+  it("says of a limit to a collection that it reaches those inside, where it is chosen and in the list", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const sales = api.addCollection("Sales", ROOT_COLLECTION_ID);
+    api.grantEveryone(ROOT_COLLECTION_ID, "view");
+    api.signedIn = ana.id;
+    openTab(api, "/account");
+    const dialog = await newTokenDialog(user, "Claude");
+    await user.click(within(dialog).getByRole("button", { name: "Advanced options" }));
+    // No limit to a data source is said as the choice it is, not as nothing chosen.
+    expect(within(dialog).getByRole("combobox", { name: "Data sources" }).textContent).toBe(
+      "Every data source",
+    );
+    await user.click(
+      within(dialog).getByRole("checkbox", { name: "Only one collection, and those inside it" }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: /^Collection/ }));
+    await pickCollection(user, ["Our analytics", "Sales"]);
+    await user.type(within(dialog).getByLabelText("Your password"), ana.password);
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    const made = await screen.findByRole("dialog", { name: "Claude" });
+    expect(api.liveTokens(ana)[0]?.collections).toEqual([{ id: sales, name: "Sales" }]);
+    expect(api.callsTo("POST", /^\/api\/v1\/me\/tokens$/).at(-1)?.body).toMatchObject({
+      dataSourceIds: null,
+      collectionIds: [sales],
+    });
+    await user.click(within(made).getByRole("button", { name: "Done" }));
+    const row = (await screen.findByText("Claude")).closest("li");
+    expect(row?.textContent).toContain("Only in Sales, and collections inside");
   });
 
   it("lists each token with when it was made and when it was last used", async () => {
@@ -283,6 +384,37 @@ describe("what a person does about a session someone took", () => {
 });
 
 describe("a new password", () => {
+  it("and the current one leave their fields as they are sent, and are typed again when refused", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    api.signedIn = ana.id;
+    const tab = openTab(api, "/account");
+    const current = (await screen.findByLabelText("Current password")) as HTMLInputElement;
+    const next = screen.getByLabelText("New password") as HTMLInputElement;
+    const send = () => user.click(screen.getByRole("button", { name: "Change password" }));
+    const typed = () => [current.value, next.value];
+
+    const held = api.wire.hold("PUT", /\/me\/password$/);
+    await user.type(current, "not the current one");
+    await user.type(next, "a longer password");
+    await send();
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(typed()).toEqual(["", ""]);
+    held.end();
+    expect(await screen.findByText("That is not your current password.")).toBeTruthy();
+    expect(screen.queryByText("A password needs at least 8 characters.")).toBeNull();
+    expect(typed()).toEqual(["", ""]);
+    expect(remembered(tab)).not.toMatch(/not the current one|a longer password/);
+
+    await user.type(current, ana.password);
+    await user.type(next, "a longer password");
+    await send();
+    expect(await screen.findByText("Password changed")).toBeTruthy();
+    expect(ana.password).toBe("a longer password");
+    expect(typed()).toEqual(["", ""]);
+  });
+
   it("among the most used is refused under its field, and nothing changes", async () => {
     const user = userEvent.setup();
     const api = new FakeBrowserNovi();

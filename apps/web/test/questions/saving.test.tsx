@@ -141,6 +141,31 @@ describe("a question someone else saved since it was opened", () => {
     expect(api.questions.get(ID)?.query).toEqual(theirQuery(counted));
   });
 
+  it("keeps what I saved when a read begun before it answers after it", async () => {
+    const { api } = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    const queryKey = apiKey(questionRoutes.get, { params: { id: ID } });
+    const late = api.wire.hold("GET", new RegExp(`/api/v1/questions/${ID}$`));
+    void app.queryClient.refetchQueries({ queryKey });
+    await waitFor(() => expect(late.count()).toBe(1));
+
+    await user.click(title);
+    await user.clear(title);
+    await user.keyboard("Renamed once{Enter}");
+    expect(await screen.findByText(toastSaying("Renamed"))).toBeDefined();
+    late.end();
+    await waitFor(() => expect(app.queryClient.isFetching({ queryKey })).toBe(0));
+    expect(app.queryClient.getQueryData(queryKey)).toMatchObject({
+      name: "Renamed once",
+      revision: 2,
+    });
+    expect(title.value).toBe("Renamed once");
+  });
+
   it("moves the draft onto my own rename, so my next save does not meet a conflict", async () => {
     const { api } = shop();
     openQuestion(api, `/question/${ID}`);
@@ -569,6 +594,35 @@ describe("a rename and Save changes of one question", () => {
     expect(api.updates).toHaveLength(1);
     expect(api.updates[0]).toMatchObject({ revision: 2 });
     expect(api.questions.get(ID)).toMatchObject({ collectionId: OTHER_COLLECTION_ID, revision: 3 });
+  });
+});
+
+describe("a copy of a question", () => {
+  useBoxes(1200, 800);
+
+  it("says which question it is of, at the revision the draft was started from", async () => {
+    const { api, counted } = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    api.saveAsSomeoneElse(ID, { query: theirQuery(counted) });
+    await reload(app, api);
+    await user.click(await screen.findByRole("button", { name: "Save as new" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save as a new question" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]).toMatchObject({ copyOf: { id: ID, revision: 1 } });
+  });
+
+  it("is of none where the question is new", async () => {
+    const { api } = shop();
+    openQuestion(api, withDraft("/question/new", draftOf(ordersQuery())));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save question" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]).not.toHaveProperty("copyOf");
   });
 });
 

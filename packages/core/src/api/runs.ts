@@ -216,6 +216,13 @@ export const runRoutes = {
     path: "/api/v1/queries/run",
     body: z.strictObject({
       query: querySchema,
+      /**
+       * The saved question this query is a draft of. The answer to SQL then
+       * names its columns as the question will once it is saved with this
+       * query, so a chart keeps the columns chosen from the draft. One that
+       * is gone or not the person's to see changes nothing.
+       */
+      draftOf: idSchema.optional(),
       /** Values for a native query's tags, by tag name. A structured query takes none. */
       parameters: parameterValuesSchema.optional(),
       /** Skip the cache and replace its entry. Access is decided as always. */

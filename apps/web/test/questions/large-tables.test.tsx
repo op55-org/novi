@@ -16,6 +16,7 @@ import { addressOf, tableKey } from "../../src/api/index.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
+import { windowAsk } from "../windows.ts";
 import { DATASOURCE, orders, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
@@ -1005,6 +1006,8 @@ describe("a table the row limit cut", () => {
 
 describe("a pivot the row limit cut", () => {
   useBoxes(1200, 800);
+  /** Said of a retry that failed as the first did, which data that changed twice does too. */
+  const OTHERS_UNREAD = /The other rows could not be read this time\./;
   function tickets(
     readsOn: ResultSet["readsOn"] = true,
     measure: ResultColumn["baseType"] = "integer",
@@ -1083,15 +1086,13 @@ describe("a pivot the row limit cut", () => {
     const notice = await noticeShown();
     expect(notice.button?.textContent).toBe("Refresh");
     if (notice.button) fireEvent.click(notice.button);
-    await screen.findByText(/a value of “Status” cannot be read exactly/i, {
-      selector: ".viz__notice",
-    });
+    await screen.findByText(OTHERS_UNREAD, { selector: ".viz__notice" });
     expect((await answerRegion()).querySelector(".viz-reading")).toBeNull();
     expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
     expect(windows.asked.filter((a) => a.window.part === "across")).toHaveLength(2);
   });
 
-  it("offers Refresh for every heading lost since a reading drew, and blames the field once the retry loses one too", async () => {
+  it("offers Refresh for every heading lost since a reading drew, and draws the first rows once the retry loses one too", async () => {
     const { api, windows } = tickets();
     /** Every third order takes another status, so a heading of the reading is gone. */
     const relabel = (status: string) => {
@@ -1122,7 +1123,7 @@ describe("a pivot the row limit cut", () => {
       expect(notice.words).toBe("These rows are out of date.");
       expect(notice.button?.textContent).toBe("Refresh");
       expect(answer.querySelector(".viz-reading")).not.toBeNull();
-      expect(answer.textContent).not.toMatch(/cannot be read exactly/);
+      expect(answer.textContent).not.toMatch(OTHERS_UNREAD);
       return notice.button as HTMLElement;
     };
     relabel("Held");
@@ -1146,13 +1147,131 @@ describe("a pivot the row limit cut", () => {
     changing = true;
     const asked = windows.asked.length;
     fireEvent.click(await lost());
-    await screen.findByText(/a value of “Status” cannot be read exactly/i, {
-      selector: ".viz__notice",
-    });
+    await screen.findByText(OTHERS_UNREAD, { selector: ".viz__notice" });
     expect(answer.querySelector(".viz-reading")).toBeNull();
     expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
     // One retry, which ended at its totals.
     expect(windows.asked.slice(asked).map((a) => a.window.part)).toEqual(["across", "totals"]);
+  });
+
+  /** Six yes or no under three headings, where a statement has room for so many cells. */
+  function flags(cells: number) {
+    const { api } = shop();
+    const names = Array.from({ length: 6 }, (_, i) => `flag${i}`);
+    const columns = [
+      ...COLUMNS,
+      ...names.map((name, i) => column(name, `Over ${i}`, "aggregation", "boolean")),
+    ];
+    const rows = ALL.map((row) => ({
+      ...row,
+      ...Object.fromEntries(names.map((name, i) => [name, row.id % 8 > i])),
+    }));
+    const windows = new WindowsFixture({ columns, rows, cells });
+    api.windows = windows;
+    api.questions.set(ID, {
+      ...savedQuestion(ID, "Tickets", ordersQuery()),
+      visualization: {
+        type: "pivot",
+        settings: { rows: "id", pivot: "status", measures: names, totals: false },
+      },
+    });
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows
+          .slice(0, LIMIT)
+          .map((row) => [row.id, row.status ?? "", ...names.map((_, i) => row.id % 8 > i)]),
+      ),
+      truncated: true,
+      readsOn: true,
+    });
+    return { api, windows };
+  }
+  const TOO_LARGE =
+    "Showing the first 2,000 rows. This pivot is too large for the database. Choose fewer values or filter the column across to show fewer headings.";
+  /** The cells of the first row in view. */
+  const firstCells = (answer: HTMLElement) =>
+    [
+      ...(answer
+        .querySelector("[role=gridcell]")
+        ?.closest("[role=row]")
+        ?.querySelectorAll("[role=gridcell]") ?? []),
+    ].map((cell) => cell.textContent);
+  const partsAsked = (api: FakeQuestionApi) =>
+    api.windowCalls.map(({ body }) => windowAsk(body).window.part);
+
+  it("draws the first rows, with their limit and why, where six yes or no are too large to read on", async () => {
+    const { api } = flags(17);
+    openQuestion(api, `/question/${ID}`);
+    const notice = await screen.findByText(/too large for the database/, {
+      selector: ".viz__notice",
+    });
+    expect(notice.textContent).toBe(TOO_LARGE);
+    const answer = await answerRegion();
+    expect(answer.querySelector(".viz-reading")).toBeNull();
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    // The first order is over 0 and not over 1.
+    expect(firstCells(answer).slice(0, 3)).toEqual(["1", "Yes", "No"]);
+    expect(answer.querySelector("[role=row][data-state]")).toBeNull();
+    // Refused once, and not asked for again.
+    expect(partsAsked(api)).toEqual(["across", "totals", "pivot"]);
+  });
+
+  it("reads six yes or no on where they fit", async () => {
+    const { api } = flags(18);
+    openQuestion(api, `/question/${ID}`);
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    const answer = await answerRegion();
+    expect(answer.querySelector(".viz-reading")).not.toBeNull();
+    expect(firstCells(answer).slice(0, 3)).toEqual(["1", "Yes", "No"]);
+    expect(answer.textContent).toContain("3,000 rows");
+    expect(answer.textContent).not.toMatch(/too large/);
+  });
+
+  it("draws the first rows where a sort makes the pivot too large, and reads it on without once read again", async () => {
+    const { api, windows } = tickets();
+    const first = api.answer;
+    // From the cache, so the page offers Refresh beside rows that do not read on.
+    api.answer = (run) => ({ ...first(run), fromCache: true }) as ResultSet;
+    const read = windows.answer.bind(windows);
+    vi.spyOn(windows, "answer").mockImplementation((ask, target) => {
+      windows.cells = ask.view.pivot?.sort.length ? 2 : undefined;
+      return read(ask, target);
+    });
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    press(header("Paid"));
+    expect(
+      (await screen.findByText(/too large for the database/, { selector: ".viz__notice" }))
+        .textContent,
+    ).toBe(TOO_LARGE);
+    const answer = await answerRegion();
+    expect(answer.querySelector(".viz-reading")).toBeNull();
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    const before = windows.asked.length;
+    fireEvent.click(within(answer).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(answer.querySelector(".viz-reading")).not.toBeNull());
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    expect(windows.asked.slice(before).every((ask) => !ask.view.pivot?.sort.length)).toBe(true);
+    expect(answer.textContent).not.toMatch(/too large/);
+  });
+
+  it.each([
+    new NoviError("forbidden", "You do not have access to the data this reads."),
+    new NoviError("conflict", "The data source changed.", { details: { reading: "expired" } }),
+  ])("draws no rows it holds where a first page is refused for $code", async (refused) => {
+    const { api, windows } = flags(18);
+    const read = windows.answer.bind(windows);
+    vi.spyOn(windows, "answer").mockImplementation((ask, target) => {
+      if (ask.window.part === "pivot") throw refused;
+      return read(ask, target);
+    });
+    openQuestion(api, `/question/${ID}`);
+    expect((await noticeShown()).words).toBe("These rows are out of date.");
+    const answer = await answerRegion();
+    expect(answer.querySelector(".viz-reading")).not.toBeNull();
+    expect(answer.querySelector("[role=row]:not([data-state]) [role=gridcell]")).toBeNull();
+    expect(answer.textContent).not.toMatch(/Showing the first/);
   });
 
   it("keeps the first pivot rows and gives the stopping reason once", async () => {
@@ -1190,6 +1309,46 @@ describe("a pivot the row limit cut", () => {
     openQuestion(api, `/question/${ID}`);
     await idsShown();
     expect(api.windowCalls).toHaveLength(0);
+  });
+  it.each([
+    { headings: 170, drawn: "a pivot" },
+    { headings: 171, drawn: "a table that says why" },
+  ])("draws six values under $headings headings as $drawn", async ({ headings }) => {
+    const { api } = shop();
+    const names = Array.from({ length: 6 }, (_, i) => `amount${i + 1}`);
+    const columns = [
+      ...COLUMNS,
+      ...names.map((name, i) => ({
+        ...column(name, `Amount ${i + 1}`, "aggregation", "integer"),
+        additive: true,
+      })),
+    ];
+    api.questions.set(ID, {
+      ...savedQuestion(ID, "Tickets", ordersQuery()),
+      visualization: {
+        type: "pivot",
+        settings: { rows: "id", pivot: "status", measures: names, totals: false },
+      },
+    });
+    api.answer = () =>
+      resultOf(
+        columns,
+        Array.from({ length: headings }, (_, i) => [
+          i + 1,
+          `Status ${i + 1}`,
+          ...names.map(() => 1),
+        ]),
+      );
+    openQuestion(api, `/question/${ID}`);
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    const answer = await answerRegion();
+    expect(answer.textContent).not.toMatch(/could not draw/i);
+    expect(answer.querySelector("[data-kind=pivot]") !== null).toBe(headings === 170);
+    expect(answer.querySelector(".viz__notice")?.textContent ?? null).toBe(
+      headings === 170
+        ? null
+        : "Too many columns for a pivot, so its rows are shown as a table. Choose fewer values or filter “Status”.",
+    );
   });
   it.each(["limited", "several-sources", "language"])(
     "gives the table's reason for %s",

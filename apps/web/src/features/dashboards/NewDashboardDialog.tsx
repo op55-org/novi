@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { call } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { useSayEnded, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -14,7 +14,6 @@ import {
   Field,
   TextArea,
   TextField,
-  useToast,
 } from "../../ui/index.ts";
 import {
   CollectionPicker,
@@ -71,7 +70,7 @@ export function NewDashboardDialog({
 }: NewDashboardDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
+  const say = useSayEnded();
   const create = useSubmit();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -159,17 +158,18 @@ export function NewDashboardDialog({
         close();
         onCreated?.(dashboard, note);
       },
-      doneAfterLeaving: ({ dashboard, note }) => {
+      left: (end) => {
         void invalidateContent(queryClient);
-        toast({
-          tone: "success",
-          title: t("Created “{name}”", { name: dashboard.name }),
-          description: note,
-          action: {
-            label: t("Open"),
-            onAction: () => void navigate({ to: "/dashboard/$id", params: { id: dashboard.id } }),
+        say(
+          {
+            saved: ({ dashboard }) => t("Created “{name}”", { name: dashboard.name }),
+            note: ({ note }) => note,
+            open: ({ dashboard }) =>
+              void navigate({ to: "/dashboard/$id", params: { id: dashboard.id } }),
+            failed: t("Novi could not create “{name}”", { name: chosen.name }),
           },
-        });
+          end,
+        );
       },
     });
   };

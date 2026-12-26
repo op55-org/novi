@@ -12,6 +12,7 @@ import {
   type Drill,
   drills,
   type EditResult,
+  onlyPeriod,
   removePart,
   resultSort,
   sentence,
@@ -268,9 +269,30 @@ export function ResultArea({
       : { sorted };
   }, [sorted, truncated, canSort, current, reads]);
 
+  // A table's recent period alone (the one a large table opens on, or the person's own) left the
+  // rows out: the state names it, and offers every date.
+  const period = useMemo(
+    () =>
+      drawn.type === "structured" && metadata ? onlyPeriod(drawn, metadata.provider) : undefined,
+    [drawn, metadata],
+  );
+  const allDates = useMemo(
+    () =>
+      period && current && onEdit && metadata ? (
+        <Button
+          onClick={() =>
+            onEdit((edited) => removePart(edited, period.ref, { metadata: metadata.provider }))
+          }
+        >
+          {t("Show all dates")}
+        </Button>
+      ) : undefined,
+    [period, current, onEdit, metadata],
+  );
   // "No rows match", with the filters that left every row out; nothing more when there are none.
   const emptyDescription = useMemo(
     () =>
+      period === undefined &&
       query.type === "structured" &&
       metadata &&
       sentence(query, metadata.provider).some((part) => part.kind === "filter") ? (
@@ -281,7 +303,7 @@ export function ResultArea({
           timeZone={result?.timeZone}
         />
       ) : undefined,
-    [query, metadata, onEdit, result?.timeZone],
+    [period, query, metadata, onEdit, result?.timeZone],
   );
 
   const run = snapshot.run;
@@ -343,7 +365,9 @@ export function ResultArea({
             : undefined
         }
         onReading={setReading}
+        emptyTitle={period ? t("No rows from {period}", { period: period.text }) : undefined}
         emptyDescription={emptyDescription}
+        emptyAction={allDates}
         onPicture={setPicture}
       />
     );

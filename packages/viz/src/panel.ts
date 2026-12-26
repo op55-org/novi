@@ -1,6 +1,7 @@
 import { type FormControl, type Json, type TypeFamily, viewGroups } from "@novi/core";
 import { family, isAdditive, isBinned, isTemporal, type VizColumn } from "./columns.ts";
 import type { VizResources } from "./contracts.ts";
+import { ownValue } from "./records.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
 import { covering, onePerPlace } from "./suitability.ts";
 
@@ -433,7 +434,7 @@ function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<
       }) &&
       (filter.minValues === undefined || valuesOf(state.stats, column) >= filter.minValues) &&
       (filter.rowsPlaced === undefined ||
-        state.stats.columns[column.name] === undefined ||
+        ownValue(state.stats.columns, column.name) === undefined ||
         covering(state.columns, state.stats, column, filter.rowsPlaced === "split") ===
           undefined) &&
       (filter.summedAt === undefined ||
@@ -448,7 +449,7 @@ function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<
  * them; as many as any picker asks where the statistics know none.
  */
 function valuesOf(stats: ResultStats, column: VizColumn): number {
-  if (stats.columns[column.name] === undefined) return Number.POSITIVE_INFINITY;
+  if (ownValue(stats.columns, column.name) === undefined) return Number.POSITIVE_INFINITY;
   const { distinct, distinctCapped, missing } = statsOf(stats, column.name);
   if (distinctCapped) return Number.POSITIVE_INFINITY;
   return distinct + (missing > 0 ? 1 : 0);

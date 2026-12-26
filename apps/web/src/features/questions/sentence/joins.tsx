@@ -1,4 +1,10 @@
-import { type Join, type JoinSource, lit, type StructuredQuery } from "@novi/core";
+import {
+  type Join,
+  type JoinSource,
+  lit,
+  type SourceQuestion,
+  type StructuredQuery,
+} from "@novi/core";
 import {
   addJoin,
   type EditContext,
@@ -24,14 +30,13 @@ import {
   Combobox,
   type ComboboxOption,
   IconButton,
-  Link,
   RadioGroup,
 } from "../../../ui/index.ts";
 import { DataList, type DataListSource, type DataOption } from "../DataList.tsx";
 import { useDatasources } from "../metadata.ts";
 import { sourceFailure, useReadQuestion } from "../sources.ts";
 import { buildsQuestions } from "../start.ts";
-import { type EditorProps, Problems, StepHeader } from "./editors.tsx";
+import { ColumnsUnknown, type EditorProps, Problems, StepHeader } from "./editors.tsx";
 import { ColumnIcon, columnId, useSentenceEnvironment } from "./environment.tsx";
 
 /**
@@ -66,7 +71,7 @@ const complete = (pairs: readonly PendingPair[], sides: JoinSides): JoinPair[] |
 /** Where the join editor is. */
 type Step =
   | { kind: "data" }
-  | { kind: "run-first"; name: string; questionId: string }
+  | { kind: "columns-unknown"; question: SourceQuestion }
   | { kind: "pair"; source: JoinSource; context: EditContext }
   /** Added through a key: the new join, by its alias, as it is now edited. */
   | { kind: "added"; alias: string };
@@ -108,21 +113,8 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
       </>
     );
   }
-  if (step.kind === "run-first") {
-    return (
-      <>
-        <StepHeader title={step.name} onBack={() => setStep({ kind: "data" })} />
-        <p className="question-editor__note">
-          {t(
-            "“{name}” is written in SQL and has not been run since its SQL changed. Run it, then choose it here.",
-            { name: step.name },
-          )}
-        </p>
-        <Link to="/question/$id" params={{ id: step.questionId }}>
-          {t("Open “{name}”", { name: step.name })}
-        </Link>
-      </>
-    );
+  if (step.kind === "columns-unknown") {
+    return <ColumnsUnknown question={step.question} onBack={() => setStep({ kind: "data" })} />;
   }
   if (step.kind === "pair") {
     return (
@@ -138,7 +130,7 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
 
   const choose = async (option: DataOption) => {
     if (option.kind === "question" && !option.question.columnsKnown) {
-      setStep({ kind: "run-first", name: option.question.name, questionId: option.question.id });
+      setStep({ kind: "columns-unknown", question: option.question });
       return;
     }
     const attempt = attempts.start();

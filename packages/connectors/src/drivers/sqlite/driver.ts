@@ -48,6 +48,9 @@ export function sqliteDriver(): Driver {
       // A file each server opens, which may be on storage they share.
       defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
       statementLimitPerServer: false,
+      // A column whose type name says nothing of its values (UUID, STRING) is read by them, and a
+      // person's own SQL is refused where a value does not fit its column's number type.
+      readingRevision: 2,
       capabilities: {
         structured: true,
         native: true,

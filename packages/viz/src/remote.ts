@@ -50,6 +50,7 @@ import type { RowClick } from "./click.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import { carriedAsDigits, clickedNumber, digitsOf } from "./exact.ts";
 import { type GridCellAt, QUIET_GROUPS } from "./grid.ts";
+import { recordByName } from "./records.ts";
 import {
   checkPivotPage,
   openPivot,
@@ -253,7 +254,7 @@ export function tableSchema(
   pivotKeys: readonly string[] = [],
 ): GridSchema {
   const keys = new Set(grouped);
-  const fields: Record<string, GridFieldKind> = Object.create(null);
+  const fields = recordByName<GridFieldKind>();
   for (const column of columns)
     fields[column.name] =
       pivotKeys.includes(column.name) &&
@@ -460,14 +461,27 @@ export class ReadingRefused extends GridSourceError {
 }
 
 /**
+ * The statement of a window is larger than the engine takes, in the
+ * server's words. Asking again is refused again, so a page that has rows
+ * of the answer draws those.
+ */
+export class ReadingTooLarge extends GridSourceError {
+  constructor(message: string) {
+    super("unsupported-query", message);
+    this.name = "ReadingTooLarge";
+  }
+}
+
+/**
  * An expired reading ends the snapshot. A window its engine cannot reach
- * is refused on its own, in the reading's words. The code decides every
- * other refusal (`REFUSALS`).
+ * is refused on its own, in the reading's words, and one whose statement
+ * is too large as such. The code decides every other refusal (`REFUSALS`).
  */
 function sourceError(error: unknown): unknown {
   if (!isNoviError(error)) return error;
   if (error.details?.reading === "expired") return refuse("snapshot-expired", error.message);
   if (error.details?.reading === "too-far") return refuse("window-refused", error.message);
+  if (error.details?.reading === "too-large") return new ReadingTooLarge(error.message);
   switch (REFUSALS[error.code]) {
     case "ends":
       return new ReadingRefused(error.message);
@@ -867,8 +881,8 @@ export function tableSource(options: TableSourceOptions): TableSource {
         const [snapshot, reading] = opened(request.snapshot);
         const view = ownOrder(viewOfQuery(request.query, request.aggregate));
         const answer = await ask(reading, view, { part: "totals" }, signal);
-        const columns: Record<string, Float64Array> = {};
-        const digits: Record<string, (string | null)[]> = {};
+        const columns = recordByName<Float64Array>();
+        const digits = recordByName<(string | null)[]>();
         for (const aggregate of request.aggregate) {
           const name = aggregateName(aggregate);
           const read = numbersOf([answer.result], name);
@@ -1047,7 +1061,7 @@ function rowColumns(
   schema: GridSchema,
   length: number,
 ): WindowFields {
-  const into = { columns: {}, digits: {} };
+  const into = { columns: recordByName<WindowColumn>(), digits: recordByName<(string | null)[]>() };
   for (const field of fields) {
     const described = byName.get(field);
     if (described === undefined)
@@ -1085,7 +1099,7 @@ function groupColumns(
   schema: GridSchema,
   length: number,
 ): WindowFields {
-  const into = { columns: {}, digits: {} };
+  const into = { columns: recordByName<WindowColumn>(), digits: recordByName<(string | null)[]>() };
   for (let at = 0; at <= level; at++) {
     const field = by[at] ?? "";
     const described = byName.get(field);
@@ -1221,7 +1235,7 @@ export function remoteCellClick(
 ): RowClick | undefined {
   if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
   const row = model.row(at.rowIndex);
-  const values: Record<string, string | number | null> = {};
+  const values = recordByName<string | number | null>();
   if (row.kind === "group") {
     const by = model.query.group?.by ?? [];
     for (const [level, value] of row.key.entries()) {

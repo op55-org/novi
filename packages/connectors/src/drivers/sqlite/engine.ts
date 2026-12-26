@@ -1,7 +1,7 @@
 import { DatabaseSync, type StatementColumnMetadata } from "node:sqlite";
 import { NoviError, SQL_LANGUAGE, SQLITE_FUNCTIONS } from "@novi/core/engine";
 import { ByteMeter, isOversize } from "../../batch-bytes.ts";
-import { errorField, notReadOnly, queryFailed, unavailable } from "../../errors.ts";
+import { errorField, notReadOnly, queryFailed, strayValue, unavailable } from "../../errors.ts";
 import { serveDriver } from "../../host/serve.ts";
 import { BatchStream, COMPLETE, RunControl, stoppedError } from "../../run-control.ts";
 import type {
@@ -15,7 +15,7 @@ import type {
 import { columnCollations } from "../column-collations.ts";
 import { readSettings } from "./driver.ts";
 import { checkSqliteStatement, wholeText } from "./statement.ts";
-import { sqliteColumnType } from "./types.ts";
+import { declaresKind, sqliteColumnType } from "./types.ts";
 
 const BATCH_SIZE = 2000;
 const BUSY_TIMEOUT_MS = 5000;
@@ -267,6 +267,7 @@ function open(path: string, context: ConnectContext): Connection {
         Array.isArray(request.kinds) ? request.kinds : [],
       );
       const select = checkSqliteStatement(text, context.syntax(SQL_LANGUAGE));
+      const check = request.byHand === true ? checkNumbers : () => undefined;
 
       const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
       try {
@@ -326,7 +327,7 @@ function open(path: string, context: ConnectContext): Connection {
               "The SQLite file’s tables changed. Run the question again.",
             );
           columns = resultColumns(metadata);
-          checkNumbers(columns, first);
+          check(columns, first);
         } catch (error) {
           cursor.return?.();
           throw error;
@@ -335,7 +336,7 @@ function open(path: string, context: ConnectContext): Connection {
           {
             async read() {
               const rows = read();
-              checkNumbers(columns, rows);
+              check(columns, rows);
               return rows.length ? rows : COMPLETE;
             },
             async release() {
@@ -370,24 +371,22 @@ function checkNumbers(columns: RunColumn[], rows: DriverValue[][]) {
     const expected = type === "decimal" ? "float" : type;
     for (let i = 0; i < end; i++) {
       const value = rows[i]?.[index] ?? null;
-      if (SQLITE_FUNCTIONS.mismatch(value, expected) !== null)
-        throw new NoviError(
-          "invalid-query",
-          `“${column.name}” contains a value that does not fit its numeric type. Check the values or convert the column to text in the SQL question.`,
-        );
+      const found = SQLITE_FUNCTIONS.mismatch(value, expected);
+      if (found !== null)
+        throw strayValue({ column: index, label: column.name, declared: type, found });
     }
   }
 }
 
 // The first batch can end anywhere. Only a declaration is a promise
-// that a later batch must keep.
+// that a later batch must keep, and a type name that says nothing of the
+// values is none.
 function resultColumns(metadata: StatementColumnMetadata[]): RunColumn[] {
-  return metadata.map((column) => ({
-    name: column.name,
-    databaseType: column.type ?? "",
-    baseType: sqliteColumnType(column.type).baseType,
-    ...(column.type === null ? { inferFromValues: true as const } : {}),
-  }));
+  return metadata.map(({ name, type }) =>
+    type !== null && declaresKind(type)
+      ? { name, databaseType: type, baseType: sqliteColumnType(type).baseType }
+      : { name, databaseType: "", baseType: "unknown", inferFromValues: true },
+  );
 }
 
 function introspected(table: Table, ddl: unknown, revision: string): IntrospectedTable {
@@ -437,5 +436,7 @@ function introspected(table: Table, ddl: unknown, revision: string): Introspecte
     ),
     partitionKey: [],
     sortKey: [],
+    // SQLite keeps a table by its row id or its primary key, and declares no column a time.
+    mainTime: null,
   };
 }

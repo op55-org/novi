@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { hercegTheme, type PivotDrawing, remotePivotClick } from "@novi/viz";
+import { hercegTheme, type PivotDrawing, ReadingTooLarge, remotePivotClick } from "@novi/viz";
 import type { GridEvents } from "herceg/grid";
 import { createRemotePivotGrid } from "herceg/grid/remote";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -90,7 +90,11 @@ function PivotGrid({
         sort: [],
         groups: null,
         open: [],
-        pivot: { shape, sort: model.query.pivot.sort ?? [] },
+        // A sort that made the pivot too large is not how it is left: it opens again without.
+        pivot: {
+          shape,
+          sort: model.status.error instanceof ReadingTooLarge ? [] : (model.query.pivot.sort ?? []),
+        },
       }),
       take: ({ pivot }) => {
         if (

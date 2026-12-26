@@ -25,3 +25,20 @@ export function sqliteColumnType(declared: string | null | undefined): {
   if (/REAL|FLOA|DOUB/.test(type)) return { baseType: "float", temporalStorage: null };
   return { baseType: "decimal", temporalStorage: null };
 }
+
+const INTEGER_NAME = /\b(?:U|TINY|SMALL|MEDIUM|BIG|LONG|HUGE)?INT(?:EGER)?\d*\b/i;
+const NUMBER_NAME = /\b(?:NUMERIC|NUMBER|DECIMAL|DEC|MONEY)\b/i;
+
+/**
+ * Whether a declared type says what kind of values its column holds. SQLite
+ * gives a number's affinity to every name it does not know (`UUID`,
+ * `STRING`) and to any with INT in it (`POINT`), and stores text there as
+ * it is. Only a name that is a number's own promises numbers.
+ */
+export function declaresKind(declared: string): boolean {
+  const { baseType } = sqliteColumnType(declared);
+  if (baseType === "unknown") return false;
+  if (baseType === "integer") return INTEGER_NAME.test(declared);
+  if (baseType === "decimal") return NUMBER_NAME.test(declared);
+  return true;
+}

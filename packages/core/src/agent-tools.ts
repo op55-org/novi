@@ -436,6 +436,14 @@ const tableSummaryOutput = {
   description: holds("content", z.string().nullable()),
   kind: holds("structure", z.string()),
   rowEstimate: z.number().nullable(),
+  large: z
+    .boolean()
+    .describe(
+      "Whether it has so many rows, by what this installation counts as large, that a question on it is best started on a recent period of `mainTime`: a person who starts one sees such a period first. A query document gets nothing it does not say: filter one on a large table by `mainTime` unless every row is wanted. False does not mean that it is small: it is also false of a table without a `mainTime`, and of one the person may not build questions on. `rowEstimate` says how many rows it has, where they see all of them.",
+    ),
+  mainTime: holds("name", z.string().nullable()).describe(
+    "The field whose time says when a row is from, by its name; null where the table has none that a question can use.",
+  ),
   access: z.enum(["view", "query"]),
   rowsLimited: z.boolean().describe("Whether the person sees only some of its rows."),
 };
@@ -461,6 +469,9 @@ export const describeTableOutput = z.strictObject({
         fields: z.array(
           z.strictObject({
             name: holds("name", z.string()),
+            storedAs: holds("name", z.string())
+              .optional()
+              .describe("What SQL calls it, where that is not `name`."),
             displayName: holds("name", z.string()),
             description: holds("content", z.string().nullable()),
             databaseType: holds("structure", z.string()),

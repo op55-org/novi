@@ -309,6 +309,20 @@
       "when": 1797411600000,
       "tag": "0043_field_grouping",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798156976659,
+      "tag": "0044_subscription_settled",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1798249244040,
+      "tag": "0045_main_time",
+      "breakpoints": true
     }
   ]
 }

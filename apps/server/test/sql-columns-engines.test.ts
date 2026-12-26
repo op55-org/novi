@@ -23,11 +23,12 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { questions } from "../src/db/schema.ts";
+import { questions, rateLimits } from "../src/db/schema.ts";
 import { type Activity, activityWorld, aliasTables } from "./support/activity.ts";
 import { answer, makeLink, refuseRepeatedLink } from "./support/public-links.ts";
 import { rawRequest, runEvents, runResult } from "./support/sample-world.ts";
 import { smtpServer } from "./support/smtp.ts";
+import { confirmed } from "./support/subscribing.ts";
 
 let relay: Awaited<ReturnType<typeof smtpServer>> | undefined;
 let world: Awaited<ReturnType<typeof activityWorld>>;
@@ -424,27 +425,27 @@ async function reportFor(id: string, header = false) {
     });
   }
   const { messages } = relay;
-  const subscription = await admin.ok(subscriptionRoutes.save, {
-    body: {
-      edit: null,
-      spec: {
-        version: 1,
-        item: { kind: "question", id },
-        people: [(await admin.me()).user.id],
-        groups: [],
-        parameters: {},
-        schedule: { frequency: "daily", hour: 7, minute: 5 },
-        tabId: null,
-        csv: true,
-        channel: channel.id,
-      },
-    },
-  });
+  const subscription = await admin.ok(
+    subscriptionRoutes.save,
+    await confirmed(admin, null, {
+      version: 1,
+      item: { kind: "question", id },
+      people: [(await admin.me()).user.id],
+      groups: [],
+      parameters: {},
+      schedule: { frequency: "daily", hour: 7, minute: 5 },
+      tabId: null,
+      csv: true,
+      channel: channel.id,
+    }),
+  );
   return async () => {
     // A sync that is due runs first. Beside the report it can raise the
     // source's metadata generation, and the report is then read again.
     await server.services.jobs.runDue();
     const before = messages.length;
+    // The engines share one world, whose administrator sends more by hand than an hour allows.
+    await server.services.db.delete(rateLimits);
     await admin.ok(subscriptionRoutes.change, {
       params: { id: subscription.id },
       body: { action: "send", revision: 1 },

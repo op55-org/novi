@@ -36,6 +36,7 @@ import type {
 import { belowShare, carriedAsDigits, compareDigits, sumDigits, writeDigits } from "../../exact.ts";
 import { formatOf } from "../../fields.ts";
 import { IssueList } from "../../issues.ts";
+import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -233,8 +234,8 @@ export const implementation: VisualizationImplementation<PieSettings> = {
         ]
       : totals;
     const keys = gathered ? parts.map((part) => part.name) : categoryValues(rows, dimension.name);
-    const overrides: Record<string, string> = {};
-    const titles: Record<string, string> = {};
+    const overrides = recordByName<string>();
+    const titles = recordByName<string>();
     for (const key of keys) {
       const own = settings.seriesSettings[key];
       if (own?.color) overrides[key] = own.color;

@@ -152,6 +152,101 @@ describe("SQLite specifics", () => {
     }
   });
 
+  it("refuses a value that is not of its column's type in a person's own SQL alone", async () => {
+    const dir = mkdtempSync(join(root, "stray-"));
+    const file = join(dir, "visits.sqlite");
+    const writer = new DatabaseSync(file);
+    writer.exec("CREATE TABLE visits (id INTEGER, due INTEGER); INSERT INTO visits VALUES (1, 5)");
+    const connection = await sqliteDriver().connect({ path: file, maxConnections: 1 }, context);
+    const read = async (by: { byHand?: true } = {}) =>
+      collect(
+        await connection.run(
+          { kind: "sql", text: "SELECT id, due FROM visits", params: [], ...by },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+        limits,
+      );
+    try {
+      for (const [value, found, compiled] of [
+        ["5", null, { data: [5] }],
+        ["'7 units'", "string", { data: [null], lossy: true }],
+        ["''", "string", { data: [null], lossy: true }],
+        ["x'07'", "binary", { data: [null], lossy: true }],
+        ["9.99", "float", { data: [9.99] }],
+        ["9e999", "float", { data: [null], nonFinite: true }],
+      ] as const) {
+        writer.exec(`UPDATE visits SET due = ${value}`);
+        const column = (await read()).columns[1];
+        expect(column, value).toEqual({
+          name: "due",
+          databaseType: "INTEGER",
+          baseType: "integer",
+          encoding: "f64",
+          ...compiled,
+        });
+        if (found === null) {
+          expect((await read({ byHand: true })).columns[1]?.data).toEqual([5]);
+          continue;
+        }
+        await expect(read({ byHand: true }), value).rejects.toMatchObject({
+          code: "invalid-query",
+          message: "Column 2 of the answer holds a value that is not of its type.",
+          details: { strayValue: { column: 1, label: "due", declared: "integer", found } },
+        });
+      }
+    } finally {
+      await connection.close();
+      writer.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("types a column by its values where its declared type says nothing of them", async () => {
+    const dir = mkdtempSync(join(root, "declared-"));
+    const file = join(dir, "things.sqlite");
+    const writer = new DatabaseSync(file);
+    const connection = await sqliteDriver().connect({ path: file, maxConnections: 1 }, context);
+    let made = 0;
+    const values = async (declared: string, value: string) => {
+      const table = `things_${made++}`;
+      writer.exec(
+        `CREATE TABLE ${table} (thing ${declared}); INSERT INTO ${table} VALUES (${value})`,
+      );
+      const { columns } = await collect(
+        await connection.run(
+          { kind: "sql", text: `SELECT thing FROM ${table}`, params: [], byHand: true },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+        limits,
+      );
+      const [column] = columns;
+      return [column?.databaseType, column?.baseType, valueAt(column?.data ?? [], 0)];
+    };
+    try {
+      for (const declared of ["UUID", "STRING", "DATETIME2", "POINT", "INTERVAL", "INT4RANGE"]) {
+        expect(await values(declared, "'a-1'"), declared).toEqual(["", "string", "a-1"]);
+        expect(await values(declared, "7"), declared).toEqual(["", "integer", 7]);
+      }
+      for (const [declared, baseType] of [
+        ["INT", "integer"],
+        ["INTEGER(11)", "integer"],
+        ["UNSIGNED BIG INT", "integer"],
+        ["int8", "integer"],
+        ["DECIMAL(12, 2)", "decimal"],
+        ["NUMERIC", "decimal"],
+        ["NUMBER(10)", "decimal"],
+        ["DOUBLE PRECISION", "float"],
+      ] as const) {
+        expect(await values(declared, "7"), declared).toEqual([declared, baseType, 7]);
+        await expect(values(declared, "'a-1'"), declared).rejects.toThrow("not of its type");
+      }
+    } finally {
+      await connection.close();
+      writer.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("types expressions from their values", async () => {
     const result = await run(
       "SELECT count(*) AS n, avg(total) AS mean, 'x' || 1 AS text, NULL AS missing FROM orders",
@@ -240,6 +335,7 @@ describe("SQLite specifics", () => {
             kind: "sql",
             text: "SELECT id, 'a' AS note FROM orders WHERE id=1 UNION ALL SELECT 'x',printf('%300s','x')",
             params: [],
+            byHand: true,
           },
           { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000, maxBytes: 16 },
         ),
@@ -468,6 +564,8 @@ describe("SQLite specifics", () => {
       const tables = [];
       for await (const page of connection.introspect()) tables.push(...page);
       expect(tables.map((table) => [table.name, table.rowEstimate])).toEqual([["t", 500]]);
+      // SQLite keeps no table by a time: an administrator names its main one.
+      expect(tables.map((table) => table.mainTime)).toEqual([null]);
       const plain = await sqliteDriver().connect({ path }, context);
       const unanalyzed = [];
       for await (const page of plain.introspect()) unanalyzed.push(...page);

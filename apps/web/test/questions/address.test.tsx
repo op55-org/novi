@@ -86,9 +86,10 @@ describe("a draft's address", () => {
   it("opens a new question on a table anywhere", () => {
     sessionStorage.clear();
     const address = startAddress(DATASOURCE, { schema: null, name: "orders" });
+    // It names the table; what the question opens on is decided where it is opened.
     expect(readDraftAddress(new KeptWork(), address)).toEqual({
-      kind: "draft",
-      draft: draftOf(ordersQuery()),
+      kind: "start",
+      start: { datasourceId: DATASOURCE, source: ordersQuery().source },
     });
   });
 });

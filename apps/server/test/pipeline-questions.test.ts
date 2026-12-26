@@ -917,12 +917,20 @@ describe("a SQL question's number variable", () => {
     }
   });
 
-  it("is refused at its default, when saved, where no run could use it", async () => {
-    const body = {
-      name: "Rounded",
-      collectionId: world.ids.shared,
-      query: scaled("1.23456789012345678901e-30"),
-    };
+  it("runs with every digit of a double, however many it has", async () => {
+    const answers = [];
+    for (const value of [`${5n ** 150n}e-150`, 2 ** -150, String(2 ** -150)]) {
+      const id = await save(`Scaled from ${String(value).length} characters`, scaled(value));
+      answers.push(resultRows(await run(id)));
+    }
+    expect(answers).toEqual(Array(3).fill([{ scaled: 2 ** -112 }]));
+  });
+
+  it.each([
+    ["with more digits than any database holds", "1.23456789012345678901e-30"],
+    ["that a double is only to a hundred digits", (2 ** -150).toPrecision(100)],
+  ])("is refused a number %s, at its default when saved and in a run", async (_, value) => {
+    const body = { name: "Rounded", collectionId: world.ids.shared, query: scaled(value) };
     expect(
       await world.clients.analyst.fails(questionRoutes.create, { body }, "invalid-request"),
     ).toMatchObject({
@@ -935,6 +943,13 @@ describe("a SQL question's number variable", () => {
         ],
       },
     });
+    const id = await save("Scaled by one", scaled(1));
+    expect(
+      await runError(world.clients.analyst, runRoutes.question, {
+        params: { id },
+        body: { parameters: { x: value } },
+      }),
+    ).toMatchObject({ message: expect.stringMatching(/^x does not accept/) });
   });
 });
 

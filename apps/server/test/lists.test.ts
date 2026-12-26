@@ -450,9 +450,10 @@ describe("the tables a picker offers, and tables read by name", () => {
   beforeAll(async () => {
     world = await buildWorld();
     // Hidden in the data model: no picker offers it, and a question may still read it.
+    const params = { id: world.ids.customers };
     await world.admin.ok(metadataRoutes.updateTable, {
-      params: { id: world.ids.customers },
-      body: { visible: false },
+      params,
+      body: { expected: await world.admin.ok(metadataRoutes.table, { params }), visible: false },
     });
     const shop = world.server.fake.tables;
     world.server.fake.tables = [
@@ -589,9 +590,13 @@ describe("the tables a picker offers, and tables read by name", () => {
         description: null,
       },
     ]);
-    await world.admin.ok(metadataRoutes.updateTable, {
-      params: { id: elsewhere.id },
-      body: { displayName: "Page views, 100%" },
+    const table = { params: { id: elsewhere.id } };
+    const renamed = await world.admin.ok(metadataRoutes.updateTable, {
+      ...table,
+      body: {
+        expected: await world.admin.ok(metadataRoutes.table, table),
+        displayName: "Page views, 100%",
+      },
     });
     try {
       // What people call it, and what the database does.
@@ -602,8 +607,8 @@ describe("the tables a picker offers, and tables read by name", () => {
       expect(await find("_")).toEqual([]);
     } finally {
       await world.admin.ok(metadataRoutes.updateTable, {
-        params: { id: elsewhere.id },
-        body: { reset: ["displayName"] },
+        ...table,
+        body: { expected: renamed, reset: ["displayName"] },
       });
     }
   });

@@ -195,3 +195,54 @@ describe("a dashboard saved by a newer version", () => {
     expect(restored).toMatchObject({ outline: true, archived: false });
   });
 });
+
+describe("a table whose field this version cannot read", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+    await world.server.services.db.execute(
+      sql`update fields set edited = '{}'::jsonb where table_id = ${world.ids.salaries}::uuid`,
+    );
+  });
+  afterAll(() => world.server.stop());
+
+  const read = async (ids: string[]) =>
+    (await world.analyst.ok(questionRoutes.read, { body: { ids } })).questions;
+
+  it("refuses the question that reads it, as reading it alone does, and none beside it", async () => {
+    const { ordersQuestion, salariesQuestion, viaQuestion } = world.ids;
+    const alone = await world.analyst.call(questionRoutes.get, {
+      params: { id: salariesQuestion },
+    });
+    expect(alone.body).toMatchObject({ error: { code: "forbidden" } });
+    const together = await read([ordersQuestion, salariesQuestion, viaQuestion]);
+    expect(together).toMatchObject([
+      { question: { id: ordersQuestion } },
+      { id: salariesQuestion, ...(alone.body as object) },
+      { question: { id: viaQuestion } },
+    ]);
+  });
+
+  it("leaves a list and a dashboard whose question reads it as they are for the rest", async () => {
+    const { dashboard, finance, ordersQuestion, salariesQuestion, shared } = world.ids;
+    const items = await world.analyst.ok(collectionRoutes.items, {
+      params: { id: shared },
+      query: { limit: 100 },
+    });
+    const listed = items.items.map((item) => item.id);
+    expect(listed).toContain(ordersQuestion);
+    expect(listed).not.toContain(salariesQuestion);
+    // Its question is moved where the viewer may not go: nothing of it is read for them.
+    await world.server.services.db.execute(
+      sql`update questions set collection_id = ${finance}::uuid where id = ${salariesQuestion}::uuid`,
+    );
+    for (const person of [world.viewer, world.analyst]) {
+      const opened = await person.ok(dashboardRoutes.get, { params: { id: dashboard } });
+      const shown = opened.cards.flatMap((card) =>
+        card.kind === "question" ? [[card.questionId, card.question.available]] : [],
+      );
+      expect(shown).toContainEqual([ordersQuestion, true]);
+      expect(shown).toContainEqual([salariesQuestion, false]);
+    }
+  });
+});

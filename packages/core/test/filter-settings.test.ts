@@ -104,6 +104,9 @@ describe("reading a number", () => {
     ["a fraction that is written back so", "1.5e-7", 1.5e-7],
     ["a fraction a double is, 37 places long", "7.2759576141834259033203125e-12", 2 ** -37],
     ["a fraction a double is, past 38 digits", "3.63797880709171295166015625e-12", 2 ** -38],
+    ["all 105 digits of a fraction a double is", `${5n ** 150n}e-150`, 2 ** -150],
+    ["all 751 digits of the smallest double", `${5n ** 1074n}e-1074`, 5e-324],
+    ["all 767 digits of a double", `${(2n ** 52n - 1n) * 5n ** 1074n}e-1074`, 2 ** -1022 - 5e-324],
     ["the same below zero", "-3.63797880709171295166015625e-12", -(2 ** -38)],
     ["a power of ten past 38 digits", "1e300", 1e300],
     [
@@ -112,6 +115,8 @@ describe("reading a number", () => {
       "0.000012345678901234567891",
     ],
     ["none past 38 digits a double would round", "3.63797880709171295166015626e-12", undefined],
+    ["none a double is only to a hundred digits", (2 ** -150).toPrecision(100), undefined],
+    ["none a double is but for its last digit", `${5n ** 1074n + 1n}e-1074`, undefined],
     ["none past every double", "1e400", undefined],
     ["none too small for a double", "1e-400", undefined],
     ["zero, whatever its exponent", "0e-999", "0"],

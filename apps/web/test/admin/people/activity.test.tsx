@@ -106,6 +106,22 @@ describe("the sentences", () => {
     expect(said({ result: "1 of 2 sent. 1 stopped receiving.", recipients: 2, delivered: 1 })).toBe(
       "Ana Novak · Sales · 1 of 2 sent. 1 stopped receiving.",
     );
+    // Everyone got it, which is recorded in one word beside the counts.
+    expect(said({ result: "Sent", recipients: 3, delivered: 3 })).toBe(
+      "Ana Novak · Sales · 3 of 3 sent.",
+    );
+    expect(said({ result: "Sent" })).toBe("Ana Novak · Sales · Sent");
+    // A note recorded after the word keeps its place after the counts.
+    const note = "A question could not run. Open it in Novi and check its data source.";
+    expect(said({ result: `Sent ${note}`, recipients: 3, delivered: 3 })).toBe(
+      `Ana Novak · Sales · 3 of 3 sent. ${note}`,
+    );
+    expect(said({ result: `3 of 3 sent. ${note}`, recipients: 3, delivered: 3 })).toBe(
+      `Ana Novak · Sales · 3 of 3 sent. ${note}`,
+    );
+    const uncounted: ActivityEvent["details"][] = [{}, { recipients: 3 }, { delivered: 3 }];
+    for (const counts of uncounted)
+      expect(said({ ...counts, result: `Sent ${note}` })).toBe(`Ana Novak · Sales · Sent ${note}`);
   });
 
   it("says what a change of the settings changed, from what to what, and a secret one only as changed", () => {
@@ -124,6 +140,18 @@ describe("the sentences", () => {
       ]),
     ).toBe(
       "Ana Novak changed the settings (Site name: “Novi” to “Acme�”; Time zone: UTC to America/New York; Weeks start on: Monday to Sunday; Runs kept: 1 day to everything)",
+    );
+    expect(
+      said([
+        { setting: "largeTableRows", from: 10_000_000, to: null },
+        {
+          setting: "largeTablePeriod",
+          from: { amount: 30, unit: "day" },
+          to: { amount: 1, unit: "quarter" },
+        },
+      ]),
+    ).toBe(
+      "Ana Novak changed the settings (Rows of a large table: 10,000,000 to no table is large; A large table opens on: the previous 30 days and today to the previous quarter and this quarter)",
     );
     const map = {
       version: 1,

@@ -50,7 +50,7 @@ export type TemporalStorage = z.infer<typeof temporalStorageSchema>;
  * The properties of a table an administrator can change. Sync leaves a
  * changed one alone until the administrator puts it back.
  */
-export const TABLE_EDITS = ["displayName", "description", "visible"] as const;
+export const TABLE_EDITS = ["displayName", "description", "visible", "mainTime"] as const;
 export const tableEditSchema = z.enum(TABLE_EDITS);
 export type TableEdit = z.infer<typeof tableEditSchema>;
 
@@ -117,10 +117,21 @@ export type Fingerprint = z.infer<typeof fingerprintSchema>;
  * at the named schema revision. Only the source interprets that revision. */
 export const exactGroupingSchema = z.union([z.literal(true), z.string().min(1)]);
 
+/**
+ * How the database spells a column's name, where that is not the field's own. Replacing an
+ * uploaded file can change the case of a heading's letters: the field keeps its name, and a
+ * statement needs the letters the database has (`storedName`).
+ */
+const storedAsSchema = z.string().optional();
+
 export const fieldSchema = z.object({
   id: idSchema,
-  /** The column's name in the database, exactly as it reports it. */
+  /**
+   * The column's name, exactly as the database reported it when the field was first read.
+   * What is saved (questions, filters, row policies, links) names the field by it.
+   */
   name: z.string(),
+  storedAs: storedAsSchema,
   displayName: z.string(),
   description: z.string().nullable(),
   /** The type as the database names it (`timestamp with time zone`, `varchar(255)`). */
@@ -219,12 +230,39 @@ export const tableSchema = z.object({
   /** The columns the database keeps it sorted by, in order; empty when none. */
   sortKey: z.array(z.string()),
   /**
+   * The column whose time says when a row is from, by its name in the
+   * database: the time the engine partitions or sorts the table by, or the
+   * one an administrator chose. Null when neither gives one. A chosen
+   * column may have left the table since, so what reads it looks it up
+   * among the fields.
+   */
+  mainTime: z.string().nullable(),
+  /**
    * What an administrator changed, which sync leaves alone; the rest is what
    * sync found. Sent to administrators only.
    */
   edited: z.array(tableEditSchema).optional(),
 });
 export type Table = z.infer<typeof tableSchema>;
+
+/** The table an edit replaces: what an administrator may change of it, and what they changed. */
+export const tableStateSchema = tableSchema.pick({
+  id: true,
+  displayName: true,
+  description: true,
+  visible: true,
+  mainTime: true,
+  edited: true,
+});
+/** A snapshot for a table edit or the answer to a conflicting edit. */
+export type TableState = z.infer<typeof tableStateSchema>;
+
+/** Compare schema-ordered values including which properties sync owns. */
+export function sameTableState(left: TableState, right: TableState): boolean {
+  return (
+    JSON.stringify(tableStateSchema.parse(left)) === JSON.stringify(tableStateSchema.parse(right))
+  );
+}
 
 export const tableWithFieldsSchema = tableSchema.extend({ fields: z.array(fieldSchema) });
 export type TableWithFields = z.infer<typeof tableWithFieldsSchema>;
@@ -256,7 +294,9 @@ export type KeyTypes = z.infer<typeof keyTypesSchema>;
 
 /** What `@novi/query` and `@novi/sql` need to know of one column of a table. */
 export const columnInfoSchema = z.object({
+  /** The field's name (`Field.name`), by which a query names the column. */
   name: z.string(),
+  storedAs: storedAsSchema,
   displayName: z.string(),
   baseType: baseTypeSchema,
   /**
@@ -281,6 +321,10 @@ export const columnInfoSchema = z.object({
 });
 export type ColumnInfo = z.infer<typeof columnInfoSchema>;
 
+/** The name a statement calls a column by: the database's own spelling of it. */
+export const storedName = ({ name, storedAs }: Pick<ColumnInfo, "name" | "storedAs">): string =>
+  storedAs ?? name;
+
 /** What they need to know of one table. */
 export const relationInfoSchema = z.object({
   schema: z.string().nullable(),
@@ -301,6 +345,10 @@ export const relationInfoSchema = z.object({
   sortKey: z.array(z.string()).optional(),
   /** A rough row count from the engine's statistics (`Table.rowEstimate`); absent or null where not known. */
   rowEstimate: z.number().nullable().optional(),
+  /** Whether it counts as large (`TableMetadata.large`); absent counts as no. */
+  large: z.boolean().optional(),
+  /** The column whose time says when a row is from (`Table.mainTime`); absent or null where there is none. */
+  mainTime: z.string().nullable().optional(),
 });
 export type RelationInfo = z.infer<typeof relationInfoSchema>;
 

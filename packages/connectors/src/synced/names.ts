@@ -31,6 +31,14 @@ export const NAME_MAX = 63;
 /** The prefix of names the store keeps for itself; no table or column of a kind is given one. */
 export const RESERVED_PREFIX = "__novi";
 
+/**
+ * A name as SQL over the copy matches it: DuckDB reads the letters A to Z in either case, and
+ * every other letter only as it is spelled, so `qty` finds a column `QTY` and `coût` finds no
+ * column `COÛT`. (Two names of one table differ by more than the case of any letter, `copyNames`.)
+ */
+export const nameInCopySql = (name: string): string =>
+  name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
 const hash = (text: string, length: number) =>
   createHash("sha256").update(text, "utf8").digest("hex").slice(0, length);
 

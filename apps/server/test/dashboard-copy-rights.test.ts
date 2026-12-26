@@ -25,6 +25,7 @@ import { connect, makeToken, structured, turnOnAgents } from "./support/agents.t
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { runEvents } from "./support/sample-world.ts";
 import { type CallResult, makeGroup, type TestClient } from "./support/server.ts";
+import { confirmed } from "./support/subscribing.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -358,7 +359,7 @@ const subscribeTo =
       groups: [],
       csv: false,
     };
-    return outcome(await client.call(subscriptionRoutes.save, { body: { edit: null, spec } }));
+    return outcome(await client.call(subscriptionRoutes.save, await confirmed(client, null, spec)));
   };
 
 const agentReads =

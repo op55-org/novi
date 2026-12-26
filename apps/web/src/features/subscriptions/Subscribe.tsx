@@ -2,6 +2,7 @@ import "./subscriptions.css";
 import {
   dashboardRoutes,
   type HistoryTarget,
+  isNoviError,
   type Parameter,
   type ParameterValues,
   questionRoutes,
@@ -50,7 +51,7 @@ export function useSubscriptionEntry(kind: HistoryTarget["kind"], id?: string) {
       data?.ready === false
         ? t("Subscribe · Delivery isn’t set up")
         : failed
-          ? t("Subscribe · Delivery failed")
+          ? t("Subscribe · Needs attention")
           : t("Subscribe"),
   };
 }
@@ -156,14 +157,22 @@ function Editor({
     },
     refetchOnMount: "always",
   });
+  const previewKey = [...apiKey(routes.preview), spec.schedule, edit?.id];
   const preview = useQuery({
-    queryKey: [...apiKey(routes.preview), spec.schedule],
-    queryFn: ({ signal }) => call(routes.preview, { body: spec.schedule }, { signal }),
+    queryKey: previewKey,
+    queryFn: ({ signal }) =>
+      call(
+        routes.preview,
+        { body: { schedule: spec.schedule, edit: edit?.id ?? null } },
+        { signal },
+      ),
     enabled: !!read.data?.channels.length,
     staleTime: 0,
     gcTime: 0,
     refetchInterval: 5000,
   });
+  // What saving leads to, as the page says it: a save goes with it, and waits for it.
+  const foreseen = preview.isError ? undefined : preview.data;
   const data = read.data;
   const missingTab =
     data &&
@@ -173,15 +182,25 @@ function Editor({
   const available = Object.fromEntries(
     Object.entries(spec.parameters).filter(([id]) => filterIds.has(id)),
   );
+  // A report keeps something for every filter: neither a value nor a default is how one starts.
+  const started = (data?.filters ?? []).filter(
+    (p) => !hasValue(available[p.id]) && !hasValue(p.default),
+  );
+  const given = Object.fromEntries(
+    Object.entries(available).filter(([id]) => !started.some((p) => p.id === id)),
+  );
   const channel = spec.channel || data?.channels[0]?.id || "";
   const change = (patch: Partial<SubscriptionSpec>) =>
     setSpec((before) => ({ ...before, ...patch }));
   const toggle = (field: "people" | "groups", id: string, on: boolean) =>
     change({ [field]: on ? [...spec[field], id] : spec[field].filter((i) => i !== id) });
   const save = () => {
+    if (!foreseen) return;
+    const { nextAt, due } = foreseen;
     const body: SaveBody = {
       edit: edit && revision !== undefined ? { id: edit.id, revision } : null,
       spec: { ...spec, channel },
+      expected: { nextAt, due },
     };
     // A filter the item no longer has was asked about when it was removed.
     const saved = definition?.spec.parameters;
@@ -195,7 +214,20 @@ function Editor({
     else send(body);
   };
   const send = (body: SaveBody) => {
-    void submit.run(({ signal }) => call(routes.save, { body }, { signal }), {
+    const work = async ({ signal }: { signal: AbortSignal }) => {
+      try {
+        return await call(routes.save, { body }, { signal });
+      } catch (error) {
+        // Refused because the preview no longer holds: what does is shown, to be confirmed.
+        const now = routes.preview.response.safeParse(isNoviError(error) ? error.details : null);
+        if (now.success) {
+          await client.cancelQueries({ queryKey: previewKey });
+          client.setQueryData(previewKey, now.data);
+        }
+        throw error;
+      }
+    };
+    void submit.run(work, {
       done: () => {
         for (const route of [routes.all, routes.list, routes.options, routes.status])
           void client.invalidateQueries({ queryKey: apiKey(route) });
@@ -247,7 +279,7 @@ function Editor({
             <When
               schedule={spec.schedule}
               zone={data.zone}
-              preview={preview.isError ? undefined : preview.data}
+              preview={foreseen}
               change={(schedule) => change({ schedule })}
             />
             {preview.isError ? <DialogError error={preview.error} /> : null}
@@ -286,7 +318,7 @@ function Editor({
             {data.filters.length ? (
               <FilterBar
                 parameters={data.filters}
-                values={available}
+                values={given}
                 onChange={(p, v) =>
                   change({
                     parameters: {
@@ -374,7 +406,10 @@ function Editor({
               variant="primary"
               loading={submit.busy}
               disabled={
-                !!missingTab || missing.length > 0 || (!spec.people.length && !spec.groups.length)
+                !foreseen ||
+                !!missingTab ||
+                missing.length > 0 ||
+                (!spec.people.length && !spec.groups.length)
               }
               onClick={save}
             >

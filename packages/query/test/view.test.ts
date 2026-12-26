@@ -10,6 +10,7 @@ import {
   PLACE_BYTES_COMPARE,
   PLACE_BYTES_TEXT,
   PLACE_COMPARE,
+  PLACE_MISSING,
   PLACE_TEXT,
   type Place,
   placeAfter,
@@ -510,6 +511,7 @@ describe("places", () => {
       exact: true,
     };
     const compare = (operator: string) => call(PLACE_COMPARE, [col("at"), lit(text)], { operator });
+    const unheld = call(PLACE_MISSING, [col("at")]);
     expect(
       placeCondition(
         [
@@ -518,9 +520,18 @@ describe("places", () => {
         ],
         place,
       ),
-    ).toEqual(
-      OR(OR(compare("<"), missing("at")), AND(compare("="), call(">=", [col("id"), lit(3)]))),
-    );
+    ).toEqual(OR(OR(compare("<"), unheld), AND(compare("="), call(">=", [col("id"), lit(3)]))));
+    // Missing as the order sorts it: a time that is there and shows blank has a place of its own.
+    const past = { ...place, values: [null, 3] };
+    expect(
+      placeCondition(
+        [
+          { column: "at", direction: "asc" },
+          { column: "id", direction: "asc", present: true },
+        ],
+        past,
+      ),
+    ).toEqual(AND(unheld, call(">=", [col("id"), lit(3)])));
   });
 
   it("are reached by a condition in the order's directions, missing values last", () => {
@@ -981,6 +992,54 @@ describe("the queries of a pivot", () => {
     pivot.aggregates = pivot.aggregates.slice(1);
     pivot.sort = [];
     expect(isViewRefusal(read({ ...ENGINE, textBytes: null }))).toBe(false);
+  });
+  it("writes each yes or no as 1 and 0 once, however many headings read it", () => {
+    const flags = ["__flag0", "late"];
+    const columns = [
+      nativeColumn("down", "integer"),
+      nativeColumn("across", "integer"),
+      nativeColumn("price", "integer"),
+      ...flags.map((name) => nativeColumn(name, "boolean")),
+    ];
+    const pivot: ReturnType<typeof make> = {
+      ...make(),
+      aggregates: [
+        { name: "price", of: { kind: "column", function: "only", column: "price" } },
+        ...flags.map((column) => ({
+          name: column,
+          of: { kind: "column" as const, function: "only" as const, column },
+        })),
+        // Read twice, and still written once.
+        { name: "again", of: { kind: "column", function: "only", column: "late" } },
+      ],
+      totals: { row: false, columns: false },
+      maxKeys: 3,
+      sort: [{ by: { kind: "cell", name: "late", across: 99 }, direction: "asc" }],
+    };
+    const built = windowQuery({
+      datasourceId: DATASOURCE,
+      columns,
+      view: view({ pivot }),
+      order: { keys: [], unique: true },
+      window: { part: "pivot", keys: [1, 2, 3], limit: 2, after: null, skip: 0 },
+      place: null,
+      engine: ENGINE,
+    });
+    if (!built || isViewRefusal(built)) throw new Error(JSON.stringify(built));
+    const [first, second] = built.query.stages;
+    expect(first?.custom?.map(({ name }) => name)).toEqual(["__flag0_", "__flag1"]);
+    // What the cells read besides goes on as it is.
+    expect(first?.fields?.slice(0, 3)).toEqual([col("down"), col("across"), col("price")]);
+    // Three headings and a sort by a fourth: ten cells of flags, each its column by name.
+    const cells = JSON.stringify(second?.custom);
+    expect(cells.split('"name":"__flag').length - 1).toBe(3 * 3 + 1);
+    expect(JSON.stringify(built.query.stages).split(JSON.stringify(lit(false))).length - 1).toBe(2);
+    const { diagnostics } = resolve(
+      built.query,
+      metadataFrom([], { [VIEW_SOURCE]: { name: "Question", columns } }),
+      windowResolveOptions(),
+    );
+    expect(diagnostics).toEqual([]);
   });
   it("keeps the question's limit refusal, orders its groups even without a row order and refuses an unknown axis", () => {
     const pivot = make();

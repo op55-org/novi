@@ -213,6 +213,7 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
               foreignKeys: [],
               partitionKey: [],
               sortKey: [],
+              mainTime: null,
             },
           ];
         },

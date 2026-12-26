@@ -11,6 +11,17 @@ import {
 } from "./query.ts";
 import { isDateOnly, parseTime } from "./time.ts";
 
+/**
+ * Digits without the zeroes at their end, in one scan from there. A pattern
+ * (`/0+$/`) starts again at every zero before the last other digit: work
+ * that grows with the square of a length the sender of the text chooses.
+ */
+export function withoutEndZeroes(digits: string): string {
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === "0") end--;
+  return digits.slice(0, end);
+}
+
 /** A decimal's digits without redundant zeroes, and how many of them are before its point. */
 function readDecimal(value: string | number) {
   const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(String(value).trim());
@@ -22,7 +33,7 @@ function readDecimal(value: string | number) {
   if (first === -1) return { sign: "", significant: "", point: 0 };
   return {
     sign: sign === "-" ? "-" : "",
-    significant: digits.slice(first).replace(/0+$/, ""),
+    significant: withoutEndZeroes(digits.slice(first)),
     point: whole.length + Number(exponent) - first,
   };
 }
@@ -44,13 +55,23 @@ export function decimalDigits(value: string | number): string | undefined {
   return `${sign}${significant.slice(0, point)}.${significant.slice(point)}`;
 }
 
+/** A finite double written out whole. Doubling it is exact, so the digits are, at most 767 of them. */
+function exactDecimal(value: number): string {
+  let whole = value;
+  let places = 0;
+  for (; !Number.isInteger(whole); places++) whole *= 2;
+  return `${BigInt(whole) * 5n ** BigInt(places)}e-${places}`;
+}
+
 /**
- * Whether a double is the number `text` writes: it is written back so, as
- * 1.5e-7 is, or it is that number to a hundred digits, as 2⁻³⁸ is.
+ * Whether a double is the number `text` writes: the text is how the double
+ * is written back (1.5e-7), or every digit of what it holds (2⁻³⁸ written
+ * out). Any other text, however close, is another number.
  */
 function isDouble(value: number, text: string): boolean {
+  if (!Number.isFinite(value)) return false;
   const given = readDecimal(text);
-  return [String(value), value.toPrecision(100)].some((written) => {
+  return [String(value), exactDecimal(value)].some((written) => {
     const read = readDecimal(written);
     return (
       read !== undefined &&
@@ -343,16 +364,41 @@ export function tagItem(type: ParameterType, raw: unknown): string | number | bo
 }
 
 /**
- * What is wrong with the default of a SQL question's variable, at its
- * place in it: one no run could use, so saving it would leave the question
- * unable to run as it opens.
+ * What keeps every value from a SQL question's variable, at the place in it
+ * to mend: a comparison its type does not make, or a period where one value
+ * goes. A save, a filter wired to it, and a run that has a value for it all
+ * ask this.
+ */
+export function tagMisfit(tag: TemplateTag): { path: string[]; message: string } | undefined {
+  if (tag.kind === "field-filter") {
+    return parameterCount(tag) !== undefined
+      ? undefined
+      : {
+          path: ["operator"],
+          message: `${tagLabel(tag)} cannot compare values this way. Choose another condition.`,
+        };
+  }
+  return tag.type !== "date-range"
+    ? undefined
+    : {
+        path: ["type"],
+        message: `${tagLabel(tag)} cannot take a range of dates as a value. Make it a field filter, or choose another type.`,
+      };
+}
+
+/**
+ * What is wrong with a SQL question's variable, at its place in it: one no
+ * value fits (`tagMisfit`), or a default no run could use, so saving it
+ * would leave the question unable to run as it opens.
  */
 export function tagIssue(tag: TemplateTag): { path: string[]; message: string } | undefined {
+  const misfit = tagMisfit(tag);
+  if (misfit) return misfit;
   const value = tag.default;
   if (value === undefined || isBlank(value)) return undefined;
   const values = Array.isArray(value) ? value : [value];
   const taken =
-    tag.kind === "field-filter" || tag.type === "date-range"
+    tag.kind === "field-filter"
       ? readable(tag, value)
       : (tag.multiple === true || values.length <= 1) &&
         values.every((item) => tagItem(tag.type, item) !== undefined);

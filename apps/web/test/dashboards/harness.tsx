@@ -11,6 +11,7 @@ import {
   type DashboardDraftRun,
   type DataAudience,
   type DatasourceSummary,
+  DEFAULT_INSTANCE_SETTINGS,
   type Draft,
   dashboardDocumentSchema,
   dashboardRoutes,
@@ -19,6 +20,7 @@ import {
   type FilterValues,
   invalidRequest,
   type Me,
+  metadataFrom,
   NoviError,
   type OwnedQuestion,
   type Parameter,
@@ -28,16 +30,25 @@ import {
   type Query,
   type Question,
   querySchema,
+  questionRoutes,
   type ResultColumn,
   type ResultSet,
   type RunEvent,
   runRoutes,
   type SqlStatement,
   type StructuredQuery,
+  settingsForEveryone,
   type TableMetadata,
   targetKey,
+  toRelationInfo,
 } from "@novi/core";
-import { requiredMetadata, withQuestions } from "@novi/query";
+import {
+  type FilterTarget,
+  filterTargets,
+  requiredMetadata,
+  wireRefusal,
+  withQuestions,
+} from "@novi/query";
 import type { FixtureRow, FixtureTarget, WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
@@ -76,13 +87,16 @@ export function column(
     baseType,
     kind,
     role: kind === "breakout" ? "dimension" : "measure",
-    encoding: baseType === "string" ? "string" : "f64",
+    encoding: baseType === "string" ? "string" : baseType === "boolean" ? "bool" : "f64",
     ...(field ? { field } : {}),
   };
 }
 
 /** A result of rows, column by column as the server sends it. */
-export function resultOf(columns: ResultColumn[], rows: (string | number)[][]): ResultSet {
+export function resultOf(
+  columns: ResultColumn[],
+  rows: (string | number | boolean)[][],
+): ResultSet {
   return {
     version: 1,
     runId: `run-${Math.random()}`,
@@ -462,10 +476,11 @@ export class FakeDashboardApi {
   /** The queries run as composed: a card whose question the dashboard's draft made or changed. */
   queryRuns: Query[] = [];
   /**
-   * The filters (by id) the person may not wire anew: a draft's run fails
-   * a card with a wire to one that is not the saved card's own, naming
-   * the filter, and a save of it is refused, as the server refuses a wire
-   * the person may not make.
+   * The filters (by id) the person may not wire anew, for want of a right
+   * the fake does not keep: a draft's run fails a card with a wire to one
+   * that is not the saved card's own, naming the filter, and a save of it
+   * is refused. A wire that does not fit needs no list: it is refused by
+   * the query library's rule.
    */
   unwirable = new Set<string>();
   /** What a composed query answers. */
@@ -591,9 +606,10 @@ export class FakeDashboardApi {
     )
       await this.savesGate.pass(signal);
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
-    if (/^GET \/api\/v1\/questions\/[^/]+$/.test(route)) {
+    const questionIds = readIds({ method, path: url.pathname, body });
+    if (questionIds.length > 0) {
       await this.questionReadsGate.pass(signal);
-      await this.inputs.get(url.pathname.split("/").at(-1) ?? "")?.gate.pass(signal);
+      for (const id of questionIds) await this.inputs.get(id)?.gate.pass(signal);
     }
     if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
       await this.fieldReadsGate.pass(signal);
@@ -805,6 +821,17 @@ export class FakeDashboardApi {
     });
   }
 
+  /** One question, read alone or with others. */
+  private readQuestion(id: string): Answer {
+    const failure = this.inputs.get(id)?.failure;
+    if (failure) return failure;
+    if (this.refuseQuestionReads) return this.refuseQuestionReads;
+    const found = this.questions.get(id);
+    return found
+      ? ok(found)
+      : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
+  }
+
   private route(method: string, url: URL, route: string, body: Record<string, unknown>): Answer {
     if (route === "GET /api/v1/auth/status") {
       return ok({
@@ -860,16 +887,13 @@ export class FakeDashboardApi {
       return tableFieldsAnswer(this.tables, body);
     }
     if (route === "GET /api/v1/settings") {
-      return ok({
-        siteName: "Novi",
-        reportTimeZone: "UTC",
-        weekStart: 1,
-        runsKeptDays: 90,
-        auditKeptDays: 730,
-        baseMap: null,
-        revision: 0,
-        limits: { downloadRows: 1_000_000, combineValues: 100_000 },
-      });
+      return ok(
+        settingsForEveryone({
+          ...DEFAULT_INSTANCE_SETTINGS,
+          revision: 0,
+          limits: { downloadRows: 1_000_000, combineValues: 100_000 },
+        }),
+      );
     }
     if (route === "GET /api/v1/search" && this.refuseSearch) return this.refuseSearch;
     if (route === "GET /api/v1/recents" || route === "GET /api/v1/search") {
@@ -926,14 +950,21 @@ export class FakeDashboardApi {
       return ok({ count: this.dependents.get(found.id) ?? 0 });
     }
     const questionGet = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
-    if (questionGet?.[1]) {
-      const failure = this.inputs.get(questionGet[1])?.failure;
-      if (failure) return failure;
-      if (this.refuseQuestionReads) return this.refuseQuestionReads;
-      const found = this.questions.get(questionGet[1]);
-      return found
-        ? ok(found)
-        : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
+    if (questionGet?.[1]) return this.readQuestion(questionGet[1]);
+    if (route === "POST /api/v1/questions/read") {
+      const parsed = questionRoutes.read.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+      const answers = parsed.data.ids.map((id) => ({ id, answer: this.readQuestion(id) }));
+      // A refusal is its question's alone; a server that fails, fails the request.
+      const failed = answers.find(({ answer }) => answer.status >= 500);
+      if (failed) return failed.answer;
+      return ok({
+        questions: answers.map(({ id, answer }) =>
+          answer.status === 200
+            ? { question: answer.body }
+            : { id, ...(answer.body as Record<string, unknown>) },
+        ),
+      });
     }
     const field = /^GET \/api\/v1\/fields\/([^/]+)\/values$/.exec(route);
     if (field?.[1]) {
@@ -1419,10 +1450,11 @@ export class FakeDashboardApi {
   }
 
   /**
-   * Why the person may not make a card's wires; null when they may. A wire
-   * is the saved card's own, and stays, when that card shows the same
-   * question as saved, has the wire, and its filter asks what it asked
-   * then; any other to a filter in `unwirable` is refused, naming it.
+   * Why a card's wires are refused; null when they are not. A wire is the
+   * saved card's own, and stays, when that card shows the same question as
+   * saved, has the wire, and its filter asks what it asked then. Any other
+   * must fit the query the card runs, by the server's own rule
+   * (`wireRefusal`), and one to a filter in `unwirable` is refused.
    */
   private wireRefused(
     card: Pick<DashboardDraftRun["cards"][number], "id" | "questionId" | "query" | "wiring">,
@@ -1435,9 +1467,11 @@ export class FakeDashboardApi {
         ? saved.wiring
         : [];
     const asks = (each: Parameter | undefined) => each && parameterAsks(each);
+    // A card of the test's own board may show a question the fake has no query of.
+    const query = card.query ?? this.questions.get(card.questionId)?.query;
     for (const wire of card.wiring) {
-      if (!this.unwirable.has(wire.parameterId)) continue;
       const filter = filters.find((each) => each.id === wire.parameterId);
+      if (!filter) continue;
       const before = this.board.parameters.find((each) => each.id === wire.parameterId);
       const own =
         stored.some(
@@ -1446,13 +1480,30 @@ export class FakeDashboardApi {
             targetKey(each.target) === targetKey(wire.target),
         ) && asks(filter) === asks(before);
       if (own) continue;
+      const details = { parameterId: filter.id };
+      const unfit = query && wireRefusal(filter, query, wire.target, this.offeredBy(query));
+      if (unfit) return new NoviError("invalid-request", unfit, { details });
+      if (!this.unwirable.has(filter.id)) continue;
       return new NoviError(
         "forbidden",
-        `You may not filter this card by “${filter?.name ?? ""}”: that needs permission to query what its question reads. Ask an administrator for it.`,
-        { details: { parameterId: wire.parameterId } },
+        `You may not filter this card by “${filter.name}”: that needs permission to query what its question reads. Ask an administrator for it.`,
+        { details },
       );
     }
     return null;
+  }
+
+  /** What a query offers a filter, from the tables and the questions the fake has. */
+  private offeredBy(query: Query): FilterTarget[] {
+    if (query.type !== "structured") return [];
+    const saved = [...this.questions.values()].map(({ id, name, resultColumns }) => [
+      id,
+      { name, columns: resultColumns },
+    ]);
+    return filterTargets(
+      query,
+      metadataFrom(this.tables.map(toRelationInfo), Object.fromEntries(saved)),
+    );
   }
 
   private saveFromPage(
@@ -1721,7 +1772,20 @@ export function openDashboard(
   const view = render(<NoviApp app={app} />);
   const router = app.router();
   const queryClient = app.queryClient();
-  return { ...view, router, queryClient, keep: app.keep() };
+  return { ...view, router, queryClient, keep: app.keep(), toaster: app.toaster };
+}
+
+/** The questions a request reads, alone or together; none for a request that reads none. */
+function readIds(call: Pick<Call, "method" | "path" | "body">): string[] {
+  const alone = /^\/api\/v1\/questions\/([^/?]+)$/.exec(call.path)?.[1];
+  if (call.method === "GET" && alone) return [alone];
+  if (call.method !== "POST" || alone !== "read") return [];
+  return Array.isArray(call.body?.ids) ? call.body.ids.map(String) : [];
+}
+
+/** The questions each request for some asked for, in the order sent. */
+export function questionReads(api: FakeDashboardApi): string[][] {
+  return api.calls.map(readIds).filter((ids) => ids.length > 0);
 }
 
 /** The tables each read of tables with their fields asked for, by name, in the order sent. */

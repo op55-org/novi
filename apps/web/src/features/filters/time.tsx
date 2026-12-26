@@ -47,11 +47,13 @@ export function useReportZone(answered: string | undefined, named?: string | und
 }
 
 /**
- * Two days on the calendar, either of which may be left open. A range
- * given with instants (a bucket drilled into, a range brushed on a chart)
- * shows as its days in `timeZone` and stays as it is until a day is
- * changed; then the range becomes those whole days. `inclusiveEnd` says
- * how an instant that ends it reads (see `rangeDays`).
+ * Two days on the calendar, either of which may be left open. An end
+ * given as an instant (of a bucket drilled into, a range brushed on a
+ * chart, a row policy) shows as its day in `timeZone`. Changing an end
+ * writes that end alone: the other stays exactly as it was given, an
+ * instant that instant, so nobody lets rows in or out at an end they did
+ * not touch. `inclusiveEnd` says how an instant that ends the range reads
+ * (see `rangeDays`).
  */
 export function DateRange<R extends DayRange>({
   input,
@@ -65,8 +67,10 @@ export function DateRange<R extends DayRange>({
   inclusiveEnd?: boolean;
 }) {
   const shown = rangeDays(input, timeZone, inclusiveEnd);
-  const change = (end: "from" | "to", day: string | null) =>
-    onChange({ ...input, ...shown, [end]: day });
+  const change = (end: "from" | "to", day: string | null) => {
+    // A day left half typed and put back as it was shown is no change.
+    if (day !== shown[end]) onChange({ ...input, [end]: day });
+  };
   return (
     <div className="filter-pair">
       <DateField
@@ -119,10 +123,8 @@ export function RelativePeriod({
           min={1}
           max={10_000}
           integer
-          onValueChange={(amount) => {
-            // An emptied field keeps the last amount until a new one is typed.
-            if (amount !== null) onChange({ ...value, amount });
-          }}
+          needed
+          onValueChange={(amount) => onChange({ ...value, amount })}
         />
         <Select
           aria-label={t("Unit")}

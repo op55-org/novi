@@ -23,7 +23,7 @@ import type { Services } from "../services.ts";
 import type { Upload } from "./files.ts";
 
 // Advance when the meaning of a cached upload decision changes independently of its inputs.
-const RECEIPT_VERSION = 2;
+const RECEIPT_VERSION = 3;
 
 /** Only for a receipt. A confirmation always resolves everything afresh.
  * Aggregate revisions in the database, without reading any documents.

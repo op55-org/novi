@@ -11,6 +11,7 @@ import {
   type RelationInfo,
   type TableWithFields,
   tableEditSchema,
+  tableStateSchema,
   tableWithFieldsSchema,
   temporalStorageSchema,
 } from "../metadata.ts";
@@ -33,6 +34,16 @@ import {
 
 /** A table with its fields and what the person may do with it. */
 export const tableMetadataSchema = tableWithFieldsSchema.extend({
+  /**
+   * Whether a new question on it opens on a recent period of its main time
+   * column: its rows, by the engine's estimate, reach the instance's setting
+   * (`largeTableRows`). True only to someone who may build on the table, of
+   * one shown to people that has such a column, and so says no more than
+   * the period they then see: someone who is not told the estimate
+   * (`rowEstimate` null under a row policy) is told this. False says
+   * nothing of its size. Their agents are told the same.
+   */
+  large: z.boolean(),
   /** Opaque identity of this person's effective access and the fields shown in answers. */
   accessKey: z.string().min(1),
   canManageUpload: z.boolean().optional(),
@@ -48,17 +59,25 @@ export const tableMetadataSchema = tableWithFieldsSchema.extend({
 });
 export type TableMetadata = z.infer<typeof tableMetadataSchema>;
 
-/** A table as a list of tables shows it: without its fields. */
-export const tableSummarySchema = tableMetadataSchema.omit({ fields: true, accessKey: true });
+/** A table as a list of tables shows it: without its fields, and what is told of it with them. */
+export const tableSummarySchema = tableMetadataSchema.omit({
+  fields: true,
+  large: true,
+  accessKey: true,
+});
 export type TableSummary = z.infer<typeof tableSummarySchema>;
 
 /**
  * What `@novi/query` needs of a table, from the metadata API's form: its
  * active fields in their order, with foreign keys as references, and
- * whether the person may build on it when the table says what they may do.
+ * whether the person may build on it, and whether it is large, when the
+ * table says so.
  */
 export function toRelationInfo(
-  table: TableWithFields & { access?: Pick<TableMetadata["access"], "level"> },
+  table: TableWithFields & {
+    access?: Pick<TableMetadata["access"], "level">;
+    large?: boolean;
+  },
 ): RelationInfo {
   return {
     schema: table.schema,
@@ -70,6 +89,7 @@ export function toRelationInfo(
       .sort((a, b) => a.position - b.position)
       .map((field) => ({
         name: field.name,
+        ...(field.storedAs === undefined ? {} : { storedAs: field.storedAs }),
         displayName: field.displayName,
         baseType: field.baseType,
         databaseType: field.databaseType,
@@ -91,6 +111,8 @@ export function toRelationInfo(
       })),
     sortKey: table.sortKey,
     rowEstimate: table.rowEstimate,
+    ...(table.large === undefined ? {} : { large: table.large }),
+    mainTime: table.mainTime,
   };
 }
 
@@ -115,9 +137,10 @@ export const sourceQuestionSchema = z.strictObject({
   /** Whether it is written in SQL. */
   native: z.boolean(),
   /**
-   * Whether the columns it returns are known. A question written in SQL
-   * has none known until it is run after its SQL last changed, and a
-   * question built on it is refused until then.
+   * Whether a question built on it can read its columns. A question written
+   * in SQL has none known until it is run after its SQL last changed. One
+   * that has used up its column names withholds them until it is saved as a
+   * new question. A question built on it is refused until then.
    */
   columnsKnown: z.boolean(),
 });
@@ -199,9 +222,13 @@ export const metadataRoutes = {
     access: "admin",
     params: idParamsSchema,
     body: z.strictObject({
+      /** The table as the change was started from; refused with `conflict` when it has changed since. */
+      expected: tableStateSchema,
       displayName: placeNameSchema("The table's name").optional(),
       description: descriptionSchema.optional(),
       visible: z.boolean().optional(),
+      /** A field of the table that holds dates or times; null says it has no main time column. */
+      mainTime: identifierSchema.nullable().optional(),
       /**
        * Properties to put back to what sync found. They are no longer the
        * administrator's, so later syncs set them again. A property cannot be

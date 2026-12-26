@@ -264,6 +264,7 @@ describe("a copy of a saved question", () => {
         collectionId: OTHER_COLLECTION_ID,
         query: ordersQuery(),
         visualization: { type: "auto", settings: {} },
+        copyOf: { id: ID, revision: 1 },
       },
     ]);
     // The copy is on screen, saved whole, and the one copied is as it was.

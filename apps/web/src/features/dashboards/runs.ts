@@ -1,6 +1,7 @@
 import {
   type Card,
   type CardQuestion,
+  type CardWiring,
   type DraftRunCard,
   isNoviError,
   NoviError,
@@ -10,6 +11,7 @@ import {
   routeUrl,
   runRoutes,
 } from "@novi/core";
+import { hasValue } from "@novi/query";
 import { type RunStreamEvent, type RunStreamOptions, runStream } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { type RunPhase, runError, runPhaseAfter } from "../runs/index.ts";
@@ -698,7 +700,7 @@ export function cardKey(input: {
     .sort((a, b) => a.parameterId.localeCompare(b.parameterId))
     .map((wire) => {
       const parameter = input.parameters.find((each) => each.id === wire.parameterId);
-      return { ...wire, filter: parameter ? filterDecides(parameter, input.values) : null };
+      return { ...wire, filter: parameter ? filterDecides(parameter, wire, input.values) : null };
     });
   // A card of the draft that decides its answer as the saved card does has the saved card's key:
   // the editor opening runs nothing again.
@@ -721,8 +723,12 @@ function questionDecides(question: CardQuestion): unknown {
   return rest;
 }
 
-/** What of a filter decides the statements of the cards wired to it, with its value now. */
-function filterDecides(parameter: Parameter, values: ParameterValues): unknown {
+/** What of a filter decides the statement of a card wired to it, with its value now. */
+function filterDecides(
+  parameter: Parameter,
+  { target }: Pick<CardWiring, "target">,
+  values: ParameterValues,
+): unknown {
   const {
     id: _id,
     name: _name,
@@ -732,7 +738,10 @@ function filterDecides(parameter: Parameter, values: ParameterValues): unknown {
     required: _required,
     ...rest
   } = parameter;
-  return { ...rest, value: currentValue(parameter, values) };
+  const value = currentValue(parameter, values);
+  // A SQL variable takes its own default for a filter with no value, unless it was cleared.
+  const cleared = target.type === "tag" && !hasValue(value) && Object.hasOwn(values, parameter.id);
+  return { ...rest, value, ...(cleared ? { cleared } : {}) };
 }
 
 /** JSON with every object's keys in order, so two equal documents give one text. */

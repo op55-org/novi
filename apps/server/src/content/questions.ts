@@ -3,6 +3,7 @@ import {
   type ChangedQuestion,
   checkQuestionSize,
   documentBytes,
+  isNoviError,
   kilobytes,
   MAX_QUESTION_BYTES,
   NoviError,
@@ -37,17 +38,28 @@ import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../acce
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { readEachRow } from "../db/each-row.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { availableColumns, columnsForSave } from "../pipeline/native-names.ts";
+import { lostNames } from "../pipeline/lost-names.ts";
+import { availableColumns, columnsForSave, settingTexts } from "../pipeline/native-names.ts";
+import { scopeFor } from "../pipeline/scope.ts";
 import type { SourceGraph } from "../pipeline/sources.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { type CopyOf, chartToSave, newChart } from "./chart-choices.ts";
 import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
-import { intoOf, makingOf, ownerDashboards, questionFacts } from "./placement.ts";
+import {
+  intoOf,
+  makingOf,
+  type OwnerDashboard,
+  ownerDashboards,
+  questionFacts,
+  questionPlace,
+} from "./placement.ts";
 import { questionReads } from "./reads.ts";
 import { writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
 import { type DraftSave, savePrepared, type WithinChange } from "./save.ts";
@@ -150,31 +162,62 @@ export async function describeQuestion(
   checker: AccessChecker,
   row: QuestionRow,
 ): Promise<Question> {
-  const owner = (await ownerDashboards(services.db, [row])).get(row.dashboardId ?? "");
-  const facts = await questionFacts(checker, row, owner);
-  const access = await queryAccess(services, checker, row.query);
-  const names = await people(services.db, [row.createdBy, row.updatedBy]);
-  const actions = actionsOf(facts);
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    collectionId: row.collectionId,
-    dashboardId: row.dashboardId,
-    datasourceId: row.query.datasourceId,
-    query: row.query,
-    visualization: row.visualization,
-    resultColumns: availableColumns(row),
-    revision: row.revision,
-    archived: isTrashed(facts.trash),
-    createdBy: row.createdBy ? (names.get(row.createdBy) ?? null) : null,
-    updatedBy: row.updatedBy ? (names.get(row.updatedBy) ?? null) : null,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-    actions,
-    canEditQuery: actions.edit && canChangeQuery(access),
-    audience: await checker.collectionAudience(row.collectionId ?? owner?.collectionId ?? null),
-  };
+  const owners = await ownerDashboards(services.db, [row]);
+  const [question] = await describeQuestions(services, checker, [row], owners);
+  if (!question) throw unseen("question");
+  return question;
+}
+
+/**
+ * Questions as the API returns them, in the order given, `owners` being
+ * the dashboards they belong to. The people who changed them and who can
+ * open where they are is read once for all.
+ */
+async function describeQuestions(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  rows: readonly QuestionRow[],
+  owners: ReadonlyMap<string, OwnerDashboard>,
+): Promise<Question[]> {
+  const names = await people(
+    services.db,
+    rows.flatMap((row) => [row.createdBy, row.updatedBy]),
+  );
+  const audiences = await checker.collectionAudiences([
+    ...new Set(rows.flatMap((row) => questionPlace(row, owners) ?? [])),
+  ]);
+  const described: Question[] = [];
+  for (const row of rows) {
+    const facts = await questionFacts(checker, row, owners.get(row.dashboardId ?? ""));
+    const access = await queryAccess(services, checker, row.query);
+    const actions = actionsOf(facts);
+    described.push({
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      collectionId: row.collectionId,
+      dashboardId: row.dashboardId,
+      datasourceId: row.query.datasourceId,
+      query: row.query,
+      visualization: row.visualization,
+      resultColumns: availableColumns(row),
+      revision: row.revision,
+      archived: isTrashed(facts.trash),
+      createdBy: row.createdBy ? (names.get(row.createdBy) ?? null) : null,
+      updatedBy: row.updatedBy ? (names.get(row.updatedBy) ?? null) : null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      actions,
+      canEditQuery: actions.edit && canChangeQuery(access),
+      // One in no collection that is there is open to administrators alone.
+      audience: audiences.get(questionPlace(row, owners) ?? "") ?? {
+        kind: "groups",
+        groups: [],
+        more: 0,
+      },
+    });
+  }
+  return described;
 }
 
 /**
@@ -347,6 +390,7 @@ export async function createQuestion(
     dashboardId?: string;
     query: Query;
     visualization?: Visualization;
+    copyOf?: CopyOf;
   },
   options: { draft?: DraftSave | undefined } = {},
 ): Promise<Question> {
@@ -367,14 +411,25 @@ export async function createQuestion(
       await requireWritableCollection(checker, collectionId);
       checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
       // A structured question stores the columns `describe()` gives; a native one
-      // none until a run of it stores them (never the client's).
-      const { resultColumns } = await authorizeSavedQuery(services, checker, input.query, {
-        dashboardId: null,
-      });
+      // those of the question its chart was copied from, or none until a run of it
+      // stores them (never the client's).
+      const { resultColumns: described } = await authorizeSavedQuery(
+        services,
+        checker,
+        input.query,
+        { dashboardId: null },
+      );
+      const { resultColumns, visualization } = await newChart(
+        services,
+        checker,
+        { id, name: input.name, query: input.query, described },
+        input.visualization,
+        input.copyOf,
+      );
       const reads = await questionReads(services.db, input.query, id, services.engines);
-      return { resultColumns, reads };
+      return { resultColumns, visualization, reads };
     },
-    async (tx, { resultColumns, reads }) => {
+    async (tx, { resultColumns, visualization, reads }) => {
       await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
       const [inserted] = await tx
         .insert(questions)
@@ -389,8 +444,8 @@ export async function createQuestion(
           queryType: input.query.type,
           query: input.query,
           ...reads,
-          visualization: input.visualization ?? AUTO_VISUALIZATION,
-          resultColumns: resultColumns ?? [],
+          visualization: visualization ?? AUTO_VISUALIZATION,
+          resultColumns,
           revision: 1,
           createdBy: actor.subject.userId,
           updatedBy: actor.subject.userId,
@@ -419,21 +474,91 @@ export async function getQuestion(
   /** `remember: false` reads it without adding it to the person's recent items (an agent's read). */
   options: { remember?: boolean } = {},
 ): Promise<Question> {
-  checker.requireReportItem("question", id);
-  const row = await loadQuestion(services.db, checker, id);
-  const level = await checker.questionContentLevel(row);
-  if (!contentAllows(level, "view")) throw refusal(level, "view", "question");
-  if (!canSeeData(await queryAccess(services, checker, row.query))) {
-    throw new NoviError(
-      "forbidden",
-      "You may see this question's collection, but not the data it reads. Ask an administrator for access to the data.",
-    );
-  }
+  const [read] = await readQuestions(services, checker, [id]);
+  if (!read) throw unseen("question");
+  if ("error" in read) throw read.error;
   // A dashboard's own question is opened from its dashboard, and listed with it alone.
-  if (row.dashboardId === null && options.remember !== false) {
+  if (options.remember !== false && read.question.dashboardId === null) {
     await recordView(services, services.db, subject.userId, "question", id);
   }
-  return describeQuestion(services, checker, row);
+  return read.question;
+}
+
+/** A question read with others, or why it is refused. */
+type ReadQuestion = { question: Question } | { id: string; error: NoviError };
+
+/**
+ * Several questions, in the order asked: each decided apart, as reading it
+ * alone is, and answered as the question or as why it is refused. What
+ * they have in common is read once for all of them, and what one of them
+ * cannot give costs the others nothing. The questions are read first, then
+ * where each is, and then what decides it, so none is let out on access
+ * read before it was. None of them is opened by it: a screen that shows
+ * many was opened itself, and a dashboard's cards would leave no room for
+ * it among the recent items.
+ */
+export async function readQuestions(
+  services: Services,
+  checker: AccessChecker,
+  ids: readonly string[],
+): Promise<ReadQuestion[]> {
+  const refused = new Map<string, NoviError>();
+  /** Decides one question; a refusal is that question's alone. */
+  const decide = async (id: string, work: () => void | Promise<void>): Promise<void> => {
+    try {
+      await work();
+    } catch (error) {
+      if (!isNoviError(error)) throw error;
+      refused.set(id, error);
+    }
+  };
+  const found = new Map(
+    (await readEachRow(services.db, questions, inIds(questions.id, ids))).map(
+      (each) => [each.known.id, each] as const,
+    ),
+  );
+  const owners = await ownerDashboards(
+    services.db,
+    [...found.values()].map(({ known }) => known),
+  );
+  const levels = await checker.collectionLevels(
+    [...found.values()].flatMap(({ known }) => questionPlace(known, owners) ?? []),
+  );
+  const placed: QuestionRow[] = [];
+  for (const id of new Set(ids)) {
+    await decide(id, () => {
+      checker.requireReportItem("question", id);
+      const each = found.get(id);
+      if (!each) throw unseen("question");
+      const level = levels.get(questionPlace(each.known, owners) ?? "") ?? "none";
+      if (!contentAllows(level, "view")) throw refusal(level, "view", "question");
+      // Only someone who may see where it is is told that it cannot be read.
+      if (!each.row) throw newerVersion("question");
+      placed.push(each.row);
+    });
+  }
+  if (!checker.isAdmin) {
+    await scopeFor(services, checker).loadTablesOf(placed.map((row) => row.query));
+  }
+  const seen: QuestionRow[] = [];
+  for (const row of placed) {
+    await decide(row.id, async () => {
+      if (!canSeeData(await queryAccess(services, checker, row.query))) {
+        throw new NoviError(
+          "forbidden",
+          "You may see this question's collection, but not the data it reads. Ask an administrator for access to the data.",
+        );
+      }
+      seen.push(row);
+    });
+  }
+  const described = new Map(
+    (await describeQuestions(services, checker, seen, owners)).map((each) => [each.id, each]),
+  );
+  return ids.map((id) => {
+    const question = described.get(id);
+    return question ? { question } : { id, error: refused.get(id) ?? unseen("question") };
+  });
 }
 
 /**
@@ -626,9 +751,10 @@ export async function updateQuestion(
       const reads = authorized
         ? await questionReads(services.db, sent, id, services.engines)
         : null;
-      return { before, authorized, described, reads };
+      const lost = authorized ? await lostNames(services, checker, before) : null;
+      return { before, seen, described, reads, lost };
     },
-    (tx, { before, authorized, described, reads }) =>
+    (tx, { before, seen, described, reads, lost }) =>
       changeQuestionIn(
         tx,
         services,
@@ -643,11 +769,10 @@ export async function updateQuestion(
           const [current] = await tx.select().from(questions).where(eq(questions.id, id));
           if (!current) throw unseen("question");
           const writes = sent !== undefined && !sameJson(sent, current.query);
-          if (writes && !authorized) {
-            throw placed.revision !== before.revision
-              ? new NoviError("conflict", STALE)
-              : new NoviError("forbidden", "You may not change this question's query.");
-          }
+          // What the old query lost was asked of the revision read before, too.
+          if (writes && placed.revision !== before.revision) throw new NoviError("conflict", STALE);
+          if (writes && !lost)
+            throw new NoviError("forbidden", "You may not change this question's query.");
           // Columns are never the client's: those of the query written. A structured question's
           // are described from its query; a native question's belong to one revision of its
           // query, so changing the query clears them until a run of it stores them again.
@@ -657,27 +782,41 @@ export async function updateQuestion(
             entityId: id,
             details: { changed: Object.keys(fields), revision: current.revision + 1 },
           });
+          const next = writes && lost ? { query: sent, lost } : null;
+          const resultColumns = next
+            ? await columnsForSave(tx, services.engines, current, described, next.query, next.lost)
+            : current.resultColumns;
+          // A restored chart is as it was. Someone who may not see the question is told nothing of
+          // its columns, so what they send is stored as sent.
+          const visualization =
+            fields.visualization && seen && !options.restoring
+              ? await chartToSave(
+                  services,
+                  {
+                    id,
+                    name: fields.name ?? current.name,
+                    query: next?.query ?? current.query,
+                    resultColumns,
+                  },
+                  fields.visualization,
+                  settingTexts(current.visualization.settings),
+                )
+              : fields.visualization;
           return {
             ...(fields.name !== undefined
               ? { name: fields.name, sortKey: nameSortKey(fields.name) }
               : {}),
             ...(fields.description !== undefined ? { description: fields.description } : {}),
-            ...(writes && sent !== undefined
+            ...(next
               ? {
-                  query: sent,
+                  query: next.query,
                   ...reads,
-                  queryType: sent.type,
-                  datasourceId: sent.datasourceId,
-                  resultColumns: await columnsForSave(
-                    tx,
-                    services.engines,
-                    current,
-                    described,
-                    sent,
-                  ),
+                  queryType: next.query.type,
+                  datasourceId: next.query.datasourceId,
+                  resultColumns,
                 }
               : {}),
-            ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),
+            ...(visualization !== undefined ? { visualization } : {}),
           };
         },
         options.within,

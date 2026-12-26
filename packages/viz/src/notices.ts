@@ -1,16 +1,18 @@
-import {
-  COLUMN_SETTINGS_KEY,
-  columnHint,
-  type Json,
-  type ResultSet,
-  SERIES_SETTINGS_KEY,
-  someRowsOf,
-} from "@novi/core";
+import { columnHint, type Json, type ResultSet, someRowsOf } from "@novi/core";
 import { columnNamed, type VizColumn } from "./columns.ts";
-import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from "./contracts.ts";
+import type {
+  Drawing,
+  DrawingIssue,
+  DrawnLine,
+  GridDrawing,
+  Notice,
+  SettingIssue,
+  StoredSettings,
+} from "./contracts.ts";
 import { DRAWN_OTHERWISE } from "./issues.ts";
+import { savedName } from "./names.ts";
 import { pairName, pairOf } from "./pairs.ts";
-import type { ColumnControl, PanelControl, SettingsPanel } from "./panel.ts";
+import type { PanelControl, SettingsPanel } from "./panel.ts";
 import { EMPTY, keyText } from "./table.ts";
 import type { MessageValues, Translate } from "./words.ts";
 
@@ -108,11 +110,12 @@ function wordsOf(
     source: issue.message,
     values: {
       ...(control !== undefined ? { setting } : {}),
-      ...issue.values,
       ...(column !== undefined ? { column: nameOf(context, column) } : {}),
+      ...issue.values,
     },
   };
 }
+
 /** A stored value of the wrong kind: the setting's label, and what is shown in its place. */
 function instead(
   control: PanelControl,
@@ -208,39 +211,6 @@ function entryName(context: IssueContext, name: string): string {
     : nameOf(context, name);
 }
 
-/**
- * The name a column was saved under, as a person saw it: its own title
- * (`columns`), its series' title (`seriesSettings`, where measures are the
- * series), or a title its picker owns where it chose that column alone.
- */
-export function savedName(
-  context: Pick<IssueContext, "stored">,
-  column: string,
-  control?: PanelControl,
-): string | undefined {
-  const { stored } = context;
-  const text = (value: Json | undefined): string | undefined =>
-    typeof value === "string" && value.trim() !== "" ? value : undefined;
-  const entry = (key: string): Record<string, Json> | undefined => {
-    const settings = stored[key];
-    if (settings === null || typeof settings !== "object" || Array.isArray(settings)) return;
-    const own = settings[column];
-    return own !== null && typeof own === "object" && !Array.isArray(own) ? own : undefined;
-  };
-  const own = text(entry(COLUMN_SETTINGS_KEY)?.title) ?? text(entry(SERIES_SETTINGS_KEY)?.title);
-  if (own !== undefined || control?.kind !== "column") return own;
-  const picker: ColumnControl = control;
-  const chosen = stored[picker.key];
-  const alone =
-    chosen === column || (Array.isArray(chosen) && chosen.length === 1 && chosen[0] === column);
-  if (!alone) return undefined;
-  for (const key of picker.owns ?? []) {
-    const title = text(stored[key]);
-    if (title !== undefined) return title;
-  }
-  return undefined;
-}
-
 /** The name people see for a column: the name it was saved under, else its display name. */
 function nameOf(context: Pick<IssueContext, "stored" | "columns">, column: string): string {
   return (
@@ -252,18 +222,22 @@ function nameOf(context: Pick<IssueContext, "stored" | "columns">, column: strin
 }
 
 /**
- * Everything a drawing says of itself, in order: rows cut short, rows not
- * drawn, rows drawn otherwise (cut off, gathered), then the
- * settings it could not use as saved, several of the wrong kind as one
- * line that opens to each.
+ * Everything a drawing says of itself, in order: that a table is shown
+ * instead of it, rows cut short, rows not drawn, rows drawn otherwise (cut
+ * off, gathered), then the settings it could not use as saved, several of
+ * the wrong kind as one line that opens to each.
  */
 export function noticesOf(
-  drawing: Pick<Drawing, "truncated" | "issues"> & { layerNotice?: string },
+  drawing: Pick<Drawing, "truncated" | "issues"> & {
+    layerNotice?: string;
+    instead?: GridDrawing["instead"];
+  },
   changed: readonly SettingIssue[],
   result: Pick<ResultSet, "rowCount" | "someRows">,
   say: Translate,
 ): Notice[] {
   const notices: Notice[] = [];
+  if (drawing.instead) notices.push({ kind: "drawn-otherwise", ...drawing.instead });
   if (drawing.truncated) {
     // Rows in no particular order are not "the first" of anything: the
     // notice says what the line under the answer says (`someRowsOf`).
@@ -313,6 +287,11 @@ export function noticesOf(
     });
   }
   return notices;
+}
+
+/** The lines drawn across a chart (its goal), a sentence each. */
+export function linesText(lines: readonly DrawnLine[]): string[] {
+  return lines.map((line) => `${line.words}.`);
 }
 
 /** The notices' words in order, a line of several followed by each of them. */

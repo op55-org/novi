@@ -1,3 +1,4 @@
+import { typeRefusal } from "../type-words.ts";
 import { familyOf } from "../types.ts";
 import { argAt, define, param } from "./define.ts";
 import type { CallInfo, FunctionDef } from "./registry.ts";
@@ -9,14 +10,12 @@ const ALL_FAMILIES = ["number", "string", "temporal", "boolean"] as const;
 const ORDERED_FAMILIES = ["number", "temporal"] as const;
 
 /** Equality needs values the database can compare: not JSON or bytes. */
-function comparable(call: CallInfo): string | undefined {
-  const family = familyOf(call.args[0]?.type ?? "unknown");
-  const type = call.args[0]?.type;
-  if (family === "other" && type !== "time") {
-    return "Values of this kind cannot be compared: compare numbers, text, times, or conditions.";
-  }
-  return undefined;
-}
+const comparable =
+  (displayName: string) =>
+  ({ args: [value] }: CallInfo): string | undefined =>
+    value && familyOf(value.type) === "other" && value.type !== "time"
+      ? typeRefusal(displayName, "a number, text, a time, or a condition", value)
+      : undefined;
 
 function comparison(
   name: string,
@@ -50,7 +49,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
-    check: comparable,
+    check: comparable("Is"),
     operator: { families: ALL_FAMILIES, label: "is", temporalLabel: "is on", values: "one" },
     format: ([a, b]) => `${a} = ${b}`,
   }),
@@ -64,7 +63,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
-    check: comparable,
+    check: comparable("Is not"),
     operator: {
       families: ALL_FAMILIES,
       label: "is not",
@@ -105,7 +104,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
-    check: comparable,
+    check: comparable("Is one of"),
     operator: { families: ALL_FAMILIES, label: "is one of", values: "list" },
     format: ([a, ...values]) => `${a} in (${values.join(", ")})`,
   }),
@@ -119,7 +118,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     returns: "boolean",
     valueArguments: "none",
     missing: "never",
-    check: comparable,
+    check: comparable("Is none of"),
     operator: { families: ALL_FAMILIES, label: "is none of", values: "list" },
     expand: (call, build) => build.call("not", [build.call("in", call.args)]),
     expandsTo: ["not", "in"],
@@ -127,6 +126,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
   }),
   define({
     name: "is-null",
+    presence: true,
     category: "comparison",
     displayName: "Is missing",
     description: "Whether a value is missing.",
@@ -139,6 +139,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
   }),
   define({
     name: "not-null",
+    presence: true,
     category: "comparison",
     displayName: "Is not missing",
     description: "Whether a value is present.",

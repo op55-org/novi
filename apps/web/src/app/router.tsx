@@ -1,4 +1,10 @@
-import { parameterValuesSchema, type SignInFailure, signInFailureSchema } from "@novi/core";
+import {
+  dashboardRoutes,
+  parameterValuesSchema,
+  questionRoutes,
+  type SignInFailure,
+  signInFailureSchema,
+} from "@novi/core";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
@@ -10,6 +16,7 @@ import {
   type RouterHistory,
   type SearchSchemaInput,
 } from "@tanstack/react-router";
+import { apiQuery } from "../api/index.ts";
 import { AccountPage } from "../features/account/AccountPage.tsx";
 import { AuthLayout } from "../features/auth/AuthLayout.tsx";
 import { LinkPage } from "../features/auth/LinkPage.tsx";
@@ -24,6 +31,7 @@ import { guardSignedIn, guardSignedOut } from "./guard.ts";
 import type { KeptWork } from "./keep.ts";
 import { NotFoundPage } from "./NotFound.tsx";
 import { RootError, RouteError } from "./RouteError.tsx";
+import { askOnEntering, readAhead, stopReadingAhead } from "./readAhead.ts";
 import { parseExactJson } from "./search.ts";
 import type { Session } from "./session.ts";
 import { AdminLayout } from "./shell/AdminLayout.tsx";
@@ -102,7 +110,10 @@ const resetRoute = createRoute({
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
-  beforeLoad: ({ context, location }) => guardSignedIn(context, location.href),
+  beforeLoad: ({ context, location, cause }) => {
+    if (cause !== "preload") stopReadingAhead(context.queryClient);
+    return guardSignedIn(context, location.href);
+  },
   component: Shell,
   errorComponent: RootError,
   pendingComponent: ShellPending,
@@ -185,6 +196,8 @@ const questionRoute = createRoute({
     q: draftSearch(search.q),
     "~values": parameterValuesSchema.safeParse(search["~values"]).data,
   }),
+  loader: ({ params, ...opening }) =>
+    askOnEntering(opening, apiQuery(questionRoutes.get, { params: { id: params.id } })),
   component: lazyRouteComponent(
     () => import("../features/questions/index.tsx"),
     "SavedQuestionPage",
@@ -218,6 +231,8 @@ const dashboardRoute = createRoute({
       ? { "~values": parameterValuesSchema.safeParse(search["~values"]).data }
       : {}),
   }),
+  loader: ({ params, ...opening }) =>
+    readAhead(opening, apiQuery(dashboardRoutes.get, { params: { id: params.id } })),
   component: lazyRouteComponent(() => import("../features/dashboards/index.tsx"), "DashboardPage"),
 });
 

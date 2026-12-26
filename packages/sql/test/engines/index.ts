@@ -1,4 +1,5 @@
 import { CLICKHOUSE } from "./clickhouse.ts";
+import { DATABRICKS } from "./databricks.ts";
 import type { EngineDescriptor } from "./descriptor.ts";
 import { DUCKDB } from "./duckdb.ts";
 import { EXAMPLE } from "./example.ts";
@@ -23,6 +24,7 @@ export const REGISTERED: readonly EngineDescriptor[] = [
   MARIADB,
   MYSQL,
   INFLUXDB,
+  DATABRICKS,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */

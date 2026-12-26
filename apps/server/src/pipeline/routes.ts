@@ -92,6 +92,7 @@ export function registerPipeline(router: Router, services: Services): void {
     stream(c.req.raw.signal, (writer, signal) =>
       runAdHoc(environment(subject, signal), writer, body.query, body.parameters ?? {}, {
         fresh: body.fresh,
+        draftOf: body.draftOf,
       }),
     ),
   );

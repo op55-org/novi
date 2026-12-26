@@ -28,6 +28,45 @@ it("a submit callback kept by a dialog cannot start a request after its screen c
   expect(send).not.toHaveBeenCalled();
 });
 
+describe("a submission whose dialog was closed", () => {
+  function sent() {
+    const { result } = renderHook(useSubmit);
+    const answer = heldAnswer();
+    const [done, left] = [vi.fn(), vi.fn()];
+    let signal: AbortSignal | undefined;
+    act(() => {
+      const work = (attempt: { signal: AbortSignal }) => {
+        signal = attempt.signal;
+        return answer.promise;
+      };
+      void result.current.run(work, { done, left });
+    });
+    act(() => result.current.end());
+    return { result, answer, done, left, stopped: () => signal?.reason as Error };
+  }
+
+  it("says once how it ended, and shows nothing in the form", async () => {
+    const taken = new NoviError("conflict", "“Sales” is taken.");
+    const made = sent();
+    await act(async () => made.answer.resolve("Sales"));
+    expect(made.left.mock.calls).toEqual([[{ result: "Sales" }]]);
+    const not = sent();
+    await act(async () => not.answer.reject(taken));
+    expect(not.left.mock.calls).toEqual([[{ error: taken }]]);
+    for (const each of [made, not]) {
+      expect(each.done).not.toHaveBeenCalled();
+      expect(each.result.current).toMatchObject({ busy: false, error: null });
+    }
+  });
+
+  it("says nothing of a request that closing stopped", async () => {
+    const { answer, left, done, stopped } = sent();
+    await act(async () => answer.reject(stopped()));
+    expect(left).not.toHaveBeenCalled();
+    expect(done).not.toHaveBeenCalled();
+  });
+});
+
 it("a per-item save cannot start from a callback kept past the life of its row", async () => {
   const row = renderHook(() => useOneAtATime<string>());
   const { run } = row.result.current;

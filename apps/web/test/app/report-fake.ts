@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type Dashboard,
   EVERYONE_GROUP_ID,
@@ -17,9 +18,13 @@ type Saved = {
   ownerId: string;
   revision: number;
   paused: boolean;
+  /** The next time promised, in milliseconds. One that has passed is due until a sending starts. */
+  nextAt: number;
   stops: Set<string>;
   /** Whether a sending is in progress; `finish` ends it. */
   running: boolean;
+  /** The revision the last sending started from. */
+  startedFrom: number;
   failures: number;
   /** What Admin is told of the last sending, and what its owner is. */
   result: string | null;
@@ -30,19 +35,30 @@ type Saved = {
 type Held = Pick<Dashboard, "parameters" | "tabs" | "cards"> & { tags: NativeQuery["tags"] };
 const gone = () => refuse(404, "not-found", "This subscription is unavailable.");
 const limited = () => refuse(400, "invalid-request", "Choose fewer recipients or subscriptions.");
-const conflict = (message = "The subscription changed. Reload it and try again.") =>
-  refuse(409, "conflict", message);
+const conflict = (
+  message = "The subscription changed. Reload it and try again.",
+  details?: Record<string, unknown>,
+) => refuse(409, "conflict", message, details);
 const notReady = () =>
   refuse(400, "invalid-request", "Ask an administrator to set up and test delivery in Admin.");
 
 /** Account, lists and subscription editing over Wire, with Everyone as the only group. */
 export class FakeReports {
+  #api: FakeBrowserNovi;
+  constructor(api: FakeBrowserNovi) {
+    this.#api = api;
+  }
   ready = false;
   zone = "UTC";
   #items = new Map<string, Held>();
   rows = new Map<string, Saved>();
   tokens = new Map<string, { id: string; userId: string }>();
   sizes: number[] = [];
+  /**
+   * When each person sent by hand, in milliseconds, by the person's id: those
+   * of one hour, which begins with the first of them, as the server counts.
+   */
+  byHand = new Map<string, number[]>();
   /** The one copy of what an item holds: the page and the editor read it, and saving is judged by it. */
   item(id: string): Held {
     let held = this.#items.get(id);
@@ -52,6 +68,19 @@ export class FakeReports {
     }
     return held;
   }
+  #next(schedule: SubscriptionSpec["schedule"], now = Date.now()) {
+    return nextOccurrence(schedule, this.zone, now);
+  }
+  /** What saving a schedule at `now` leads to: a preview says it, and a save is held to it. */
+  #foreseen(row: Saved | null, schedule: SubscriptionSpec["schedule"], now: number) {
+    const passed = !!row && row.nextAt <= now;
+    const kept = row && !passed && isDeepStrictEqual(schedule, row.spec.schedule);
+    return {
+      zone: this.zone,
+      nextAt: new Date(kept ? row.nextAt : this.#next(schedule, now)).toISOString(),
+      due: passed && !row.running && !this.#pauseReason(row),
+    };
+  }
   add(ownerId: string, spec: SubscriptionSpec) {
     const id = newId();
     this.rows.set(id, {
@@ -59,8 +88,10 @@ export class FakeReports {
       spec: structuredClone(spec),
       revision: 1,
       paused: false,
+      nextAt: this.#next(spec.schedule),
       stops: new Set(),
       running: false,
+      startedFrom: 1,
       failures: 0,
       result: null,
       ownerResult: null,
@@ -68,14 +99,30 @@ export class FakeReports {
     });
     return id;
   }
-  /** Ends a sending as the server records it: five in a row that reached nobody pause it. */
+  #pauseReason({ paused, failures, spec }: Saved) {
+    if (paused)
+      return failures >= REPORT_LIMITS.failures ? "Paused after five failed sendings." : "Paused";
+    return (this.#api.things.get(spec.item.id)?.archived ?? true)
+      ? "Paused because the item is in the trash."
+      : null;
+  }
+  #start(row: Saved, revision: number) {
+    row.running = true;
+    row.startedFrom = revision;
+  }
+  /**
+   * Ends a sending as the server records it: five in a row that reached
+   * nobody pause it. One that an edit or a pause overtook says nothing of
+   * the next, so it leaves the count as it was.
+   */
   finish(id: string, result = "Sent", { ownerResult = result, failed = false } = {}) {
     const row = this.rows.get(id);
     if (!row?.running) throw new Error("No sending is in progress.");
     row.running = false;
-    row.failures = failed ? row.failures + 1 : 0;
     Object.assign(row, { result, ownerResult, lastAt: new Date().toISOString() });
-    if (row.failures >= REPORT_LIMITS.failures && !row.paused) {
+    if (row.revision !== row.startedFrom || this.#pauseReason(row)) return;
+    row.failures = failed ? row.failures + 1 : 0;
+    if (row.failures >= REPORT_LIMITS.failures) {
       row.paused = true;
       row.revision++;
     }
@@ -106,14 +153,6 @@ export class FakeReports {
       return thing && !thing.archived ? api.level(who, thing.collectionId) : "none";
     };
     const manage = (row: Saved) => row.ownerId === who || person.isAdmin;
-    const pauseReason = ({ paused, failures, spec }: Saved) =>
-      paused
-        ? failures >= REPORT_LIMITS.failures
-          ? "Paused after five failed sendings."
-          : "Paused"
-        : (api.things.get(spec.item.id)?.archived ?? true)
-          ? "Paused because the item is in the trash."
-          : null;
     const nameable = (id: string) => api.people.has(id) && (person.isAdmin || id === who);
     const groups = [{ id: EVERYONE_GROUP_ID, name: "Everyone" }];
     const route = path.slice("/api/v1/subscriptions".length);
@@ -121,12 +160,11 @@ export class FakeReports {
     if (route === "/status")
       return ok({ ready: this.ready, failed: failing.map((r) => r.spec.item) });
     if (route === "/preview") {
-      const schedule = routes.preview.body?.parse(body);
-      if (!schedule) return gone();
-      return ok({
-        zone: this.zone,
-        nextAt: new Date(nextOccurrence(schedule, this.zone, Date.now())).toISOString(),
-      });
+      const asked = routes.preview.body?.parse(body);
+      if (!asked) return gone();
+      const row = asked.edit === null ? null : this.rows.get(asked.edit);
+      if (row === undefined || (row && !manage(row))) return gone();
+      return ok(this.#foreseen(row, asked.schedule, Date.now()));
     }
     const values = /^\/api\/v1\/dashboards\/([^/]+)\/parameters\/([^/]+)\/values$/.exec(path);
     if (values) {
@@ -208,7 +246,7 @@ export class FakeReports {
             // A recipient is told of their own copy only, which this fake sends to nobody.
             lastAt: manager ? s.lastAt : null,
             result: manager ? (all ? s.result : s.ownerResult) : null,
-            paused: pauseReason(s),
+            paused: this.#pauseReason(s),
             canResume: s.paused,
             running,
             manage: manager,
@@ -225,7 +263,7 @@ export class FakeReports {
     if (method === "POST" && !route) {
       const save = routes.save.body?.parse(body);
       if (!save) return gone();
-      const { spec, edit } = save;
+      const { spec, edit, expected } = save;
       const before = edit && this.rows.get(edit.id);
       if (
         edit &&
@@ -281,7 +319,19 @@ export class FakeReports {
       )
         return limited();
       if (!this.ready || spec.channel !== "test") return notReady();
+      const now = Date.now();
+      const foreseen = this.#foreseen(before ?? null, spec.schedule, now);
+      if (
+        foreseen.due !== expected.due ||
+        Date.parse(foreseen.nextAt) !== Date.parse(expected.nextAt)
+      )
+        return conflict("The next delivery changed. Check it and save again.", foreseen);
       if (before && edit) {
+        // What is due under the old schedule goes first, as saved now.
+        if (!isDeepStrictEqual(spec.schedule, before.spec.schedule)) {
+          if (foreseen.due) this.#start(before, edit.revision + 1);
+          before.nextAt = this.#next(spec.schedule, now);
+        }
         before.spec = spec;
         before.revision++;
         return ok({ id: edit.id });
@@ -311,12 +361,32 @@ export class FakeReports {
       else if (body.action === "stop") this.rows.delete(id);
       else if (body.action === "send") {
         if (!this.ready) return notReady();
-        const reason = pauseReason(row);
+        const reason = this.#pauseReason(row);
         if (reason || row.running)
           return conflict(reason ?? "This subscription is already sending.");
-        row.running = true;
+        const now = Date.now();
+        const sent = this.byHand.get(who) ?? [];
+        const left = (sent[0] ?? now) + 3_600_000 - now;
+        const hour = left > 0 ? sent : [];
+        const max = REPORT_LIMITS.byHandPerHour;
+        if (hour.length >= max) {
+          const retryAfterSeconds = Math.max(1, Math.ceil(left / 1000));
+          const minutes = Math.ceil(retryAfterSeconds / 60);
+          return refuse(
+            429,
+            "rate-limited",
+            `You can send ${max} reports an hour with Send now. Try again in ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`,
+            { retryAfterSeconds },
+          );
+        }
+        this.byHand.set(who, [...hour, now]);
+        this.#start(row, row.revision);
       } else {
-        row.paused = body.action === "pause";
+        const pause = body.action === "pause";
+        // Times passed while it was paused were promised to nobody.
+        if (pause ? row.nextAt <= Date.now() : row.paused)
+          row.nextAt = this.#next(row.spec.schedule);
+        row.paused = pause;
         row.failures = 0;
         row.revision++;
       }

@@ -3,7 +3,14 @@ import { AUTO_VISUALIZATION } from "./api/questions.ts";
 import { runRoutes } from "./api/runs.ts";
 import type { ErrorBody } from "./errors.ts";
 import { newId } from "./ids.ts";
-import { type Parameter, QUERY_VERSION, type Query, SQL_LANGUAGE } from "./query.ts";
+import {
+  type Parameter,
+  type ParameterTarget,
+  QUERY_VERSION,
+  type Query,
+  SQL_LANGUAGE,
+  type TemplateTag,
+} from "./query.ts";
 import type { RouteContract } from "./route.ts";
 
 /**
@@ -149,7 +156,7 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       details: { parameterId: filter.id },
     },
   });
-  const sql: Query = {
+  const written: Query = {
     type: "native",
     version: QUERY_VERSION,
     language: SQL_LANGUAGE,
@@ -164,6 +171,61 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       "SQL needs access to the whole data source, and permission to write SQL on it. Ask an administrator for access.",
   };
   const otherwise = { ...at.filter, operator: "not-equals" as const };
+
+  /**
+   * A filter wired to a card of the dashboard's own that it does not fit,
+   * refused alike by a first save, a save, and a preview, which refuses the
+   * card alone.
+   */
+  const unfit = (
+    name: string,
+    filter: Partial<Parameter>,
+    query: Query,
+    target: ParameterTarget,
+    message: string,
+  ): RefusedRequest[] => {
+    const parameter = { ...at.filter, ...filter } as Parameter;
+    const { questions, cards } = owned({ query });
+    const wiring = [{ parameterId: parameter.id, target }];
+    const wired = cards.map((card) => ({ ...card, wiring }));
+    const error: ErrorBody["error"] = {
+      code: "invalid-request",
+      message,
+      details: { parameterId: parameter.id },
+    };
+    const run = (where: string, route: RouteContract, id: string): RefusedRequest[] =>
+      wired.map((card) => ({
+        name: `${name}, on a preview ${where}`,
+        who: "editor",
+        route,
+        params: { id },
+        body: {
+          cardIds: [card.id],
+          draft: {
+            parameters: [parameter],
+            cards: [{ id: card.id, questionId: card.questionId, query, wiring }],
+          },
+        },
+        status: 200,
+        cardId: card.id,
+        error,
+      }));
+    return [
+      ...either(name, { parameters: [parameter], questions, cards: wired }, 400, error),
+      ...run("of a new dashboard", runRoutes.newDashboard, at.collectionId),
+      ...run("of the dashboard", runRoutes.dashboard, at.dashboard.id),
+    ];
+  };
+  const field = { schema: null, table: "orders", column: "status" };
+  const sql = (tag: Partial<TemplateTag> = {}): Query => ({
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: at.question.query.datasourceId,
+    text: "SELECT count(*) AS orders FROM orders WHERE {{status}}",
+    tags: [{ name: "status", kind: "field-filter", type: "text", field, ...tag }],
+  });
+  const variable: ParameterTarget = { type: "tag", name: "status" };
   const mistyped = {
     cardIds: [at.dashboard.cardId],
     draft: { parameters: [], cards: "all of them" },
@@ -375,6 +437,48 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       status: 400,
       error: notAList,
     },
+    ...unfit(
+      "a filter that compares otherwise than its SQL variable",
+      { operator: "not-equals" },
+      sql(),
+      variable,
+      "The filter “Status” and {{status}} compare differently. Choose the same comparison for both.",
+    ),
+    ...unfit(
+      "a filter of several values on a SQL variable that takes one",
+      { multiple: true },
+      sql(),
+      variable,
+      "The filter “Status” can ask for more than one value, and {{status}} takes one. Let the filter take one, or {{status}} several.",
+    ),
+    ...unfit(
+      "a filter of another type than its SQL variable",
+      { type: "number" },
+      sql(),
+      variable,
+      "The filter “Status” takes numbers, and {{status}} takes text.",
+    ),
+    ...unfit(
+      "a filter on a variable the SQL does not have",
+      {},
+      sql(),
+      { type: "tag", name: "region" },
+      "The filter “Status” is wired to {{region}}, which the card's SQL does not have.",
+    ),
+    ...unfit(
+      "a filter on a step the question does not have",
+      {},
+      at.question.query,
+      { type: "column", stage: 3, column: { type: "column", name: "status" } },
+      "The filter “Status” is wired to a column the card's question does not have.",
+    ),
+    ...unfit(
+      "a filter of another type than its column",
+      { type: "number" },
+      at.question.query,
+      { type: "column", stage: 0, column: { type: "column", name: "status" } },
+      "The filter “Status” takes numbers, and cannot filter “Status”.",
+    ),
     preview("a preview whose filter compares otherwise than the one stored", otherwise),
     {
       name: "a save whose filter compares otherwise than the one stored",
@@ -398,7 +502,7 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
             id: added.questionId,
             name: "Written",
             description: null,
-            query: sql,
+            query: written,
             visualization: AUTO_VISUALIZATION,
           },
         ],
@@ -416,7 +520,7 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
         cardIds: [added.id],
         draft: {
           parameters: [at.filter],
-          cards: [{ id: added.id, questionId: added.questionId, query: sql, wiring: [] }],
+          cards: [{ id: added.id, questionId: added.questionId, query: written, wiring: [] }],
         },
       },
       status: 200,
@@ -428,7 +532,7 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       who: "builder",
       route: runRoutes.adHoc,
       params: {},
-      body: { query: sql },
+      body: { query: written },
       status: 200,
       error: {
         code: "forbidden",
@@ -448,6 +552,90 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
         message:
           "Seeing a question's SQL needs permission to write SQL on its data source. Ask an administrator for it.",
       },
+    },
+  ];
+}
+
+/**
+ * What a variable of a card's SQL is in a run, null where the part of the
+ * SQL that uses it is left out, and the one number the run then answers; or
+ * why the run is refused.
+ */
+export type SqlVariableOutcome = { x: number | null; answer: number } | { refused: string };
+
+/** SQL over rows of its own with one variable, `x`, wired to a filter of numbers. */
+export interface SqlVariableCase {
+  /** How the SQL uses it. */
+  name: string;
+  text: string;
+  tag: TemplateTag;
+  /** The outcome while nothing was given for the filter, with 0 chosen, and once it was cleared. */
+  unset: SqlVariableOutcome;
+  zero: SqlVariableOutcome;
+  cleared: SqlVariableOutcome;
+}
+
+/**
+ * What a card's SQL gives its variable, in each state of the filter wired
+ * to it. The server's tests run each, and the web app's hold to it what its
+ * API in memory answers by.
+ */
+export function sqlVariableCases(): SqlVariableCase[] {
+  const x: TemplateTag = { name: "x", kind: "value", type: "number" };
+  // Two rows, 2 and 3.
+  const matching =
+    "SELECT count(*) AS n FROM (SELECT 2 AS id UNION ALL SELECT 3 AS id) AS two [[WHERE id = {{x}}]]";
+  const needed = { refused: "x needs a value." };
+  const all = { x: null, answer: 2 };
+  const none = { x: 0, answer: 0 };
+  return [
+    {
+      name: "in an optional part",
+      text: matching,
+      tag: { ...x, default: 2 },
+      unset: { x: 2, answer: 1 },
+      zero: none,
+      cleared: all,
+    },
+    {
+      name: "in an optional part, without a default",
+      text: matching,
+      tag: x,
+      unset: all,
+      zero: none,
+      cleared: all,
+    },
+    {
+      name: "in an optional part, marked required",
+      text: matching,
+      tag: { ...x, default: 2, required: true },
+      unset: { x: 2, answer: 1 },
+      zero: none,
+      cleared: needed,
+    },
+    {
+      name: "outside any optional part",
+      text: "SELECT {{x}} AS n",
+      tag: { ...x, default: 2 },
+      unset: { x: 2, answer: 2 },
+      zero: none,
+      cleared: needed,
+    },
+    {
+      name: "outside any optional part, without a default",
+      text: "SELECT {{x}} AS n",
+      tag: x,
+      unset: needed,
+      zero: none,
+      cleared: needed,
+    },
+    {
+      name: "in an optional part, and named in a comment outside it",
+      text: `${matching} -- {{x}}`,
+      tag: { ...x, default: 2 },
+      unset: { x: 2, answer: 1 },
+      zero: none,
+      cleared: all,
     },
   ];
 }

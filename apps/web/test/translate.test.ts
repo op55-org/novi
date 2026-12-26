@@ -46,6 +46,13 @@ describe("t", () => {
     expect(hr("{count} rows", { count: 21 })).toBe("21 redak");
   });
 
+  it("writes a name every object answers to as any other text", () => {
+    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      expect(t(name)).toBe(name);
+      expect(t("Moved {name} to the trash", { name })).toBe(`Moved ${name} to the trash`);
+    }
+  });
+
   it("translates through the catalog", () => {
     const de = createTranslator("de", { "Save question": "Frage speichern" });
     expect(de("Save question")).toBe("Frage speichern");

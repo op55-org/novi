@@ -679,8 +679,46 @@ describe("applyParameters", () => {
         { type: "date-range", operator: "between" },
         null,
       ],
+      [
+        "a period for a variable that compares it as none can",
+        { type: "date-range" },
+        { type: "date-range", operator: "less-than" },
+        "variable",
+      ],
+      [
+        "a period compared as none can",
+        { type: "date-range", operator: "less-than" },
+        { type: "date-range" },
+        "comparison",
+      ],
+      [
+        "a comparison of text both ask of numbers",
+        { type: "number", operator: "contains" },
+        { type: "number", operator: "contains" },
+        "variable",
+      ],
+      [
+        "a period for a plain value",
+        { type: "date-range" },
+        { type: "date-range", kind: "value" },
+        "variable",
+      ],
     ])("%s", (_name, filter, variable, mismatch) => {
       expect(tagMismatch(parameter({ type: "text", ...filter }), tag(variable))).toBe(mismatch);
+    });
+
+    it.each<[string, Partial<Parameter>, Partial<TemplateTag>, RegExp]>([
+      ["a field filter", {}, {}, /did not run\. Clear the filter to see the card, or ask the/],
+      ["a filter that must have a value", { required: true }, {}, /did not run\. Ask the/],
+      ["a field filter that must have one", {}, { required: true }, /did not run\. Ask the/],
+      ["a plain value", { type: "date" }, { kind: "value" }, /did not run\. Ask the/],
+    ])("says to clear a filter that does not fit only where that helps: %s", (...row) => {
+      const [, filter, variable, said] = row;
+      const parameterOfIt = parameter({ type: "text", operator: "contains", ...filter });
+      const query = { ...native, tags: [tag(variable)] };
+      const wire = { parameter: parameterOfIt, target: { type: "tag" as const, name: "status" } };
+      const { diagnostics } = applyParameters(query, [wire], { p1: "2026-01-01" });
+      expect(diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(said)]);
     });
 
     it("gives a variable that takes one a single value of a filter that takes several", () => {
