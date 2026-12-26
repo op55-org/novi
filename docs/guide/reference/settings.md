@@ -12,7 +12,7 @@ administrator changes while Novi runs is under
 | Variable | Unset | What it is for |
 | --- | --- | --- |
 | `NOVI_PORT` | `3000` | The port it listens on. Takes a port number, 1 to 65,535. |
-| `NOVI_HOST` | `localhost` | The name or address it listens on: `0.0.0.0` in a container. |
+| `NOVI_HOST` | `localhost` | The name or address it listens on: `0.0.0.0` in a container. Takes a host name or address to listen on. |
 | `NOVI_SITE_URL` | `http://localhost:<port>` | The address people open. Sign-in and every change are refused from any other. `https` makes cookies `Secure`. Takes an `http` or `https` address without a path. |
 | `NOVI_TRUSTED_PROXIES` | None | The proxies whose `X-Forwarded-For` is believed. See [Behind a proxy](../../running.md#behind-a-proxy). Takes addresses and networks, separated by commas. |
 | `NOVI_SIGN_IN_PROXIES` | None | The proxies whose word is taken for who a person is, and nothing else. See [Behind a proxy that signs people in](../../running.md#behind-a-proxy-that-signs-people-in). Takes addresses, and networks no wider than a `/24` (a `/64` for IPv6), separated by commas. |
@@ -27,6 +27,7 @@ administrator changes while Novi runs is under
 | `NOVI_DATABASE_URL` | The embedded database | Novi's own PostgreSQL database, 15 or later. See [With PostgreSQL](../../running.md#with-postgresql). Takes a `postgres://` address. |
 | `NOVI_SECRET_KEY` | A key made in the data directory; required with `NOVI_DATABASE_URL` | The key that encrypts passwords and other secrets. `openssl rand -base64 32` makes one. Takes 32 bytes in base64; several, separated by commas, newest first. |
 | `NOVI_SYNC_DIR` | `.novi/synced` | Where copies of synced sources and uploaded files are kept: the data directory's `synced` folder unless set. Several servers must share it. Takes a folder. |
+| `NOVI_SYNC_WORK_DIR` | `NOVI_SYNC_DIR` | A folder on the server's own disk where syncs write their next copy, for a `NOVI_SYNC_DIR` on a network file system. See [Synced copies over a network](../../running.md#synced-copies-over-a-network). Takes a folder. |
 | `NOVI_SESSION_IDLE_DAYS` | `7` | A sign-in ends after this long without use. Takes a number of days, up to 365. |
 | `NOVI_SESSION_MAX_DAYS` | `30` | A sign-in ends this long after it began, used or not. Takes a number of days, up to 365. |
 

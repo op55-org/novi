@@ -10,7 +10,7 @@ import {
 import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
-import { olderServerMessage } from "../db/database.ts";
+import { OLDER_SERVER_MESSAGE } from "../db/database.ts";
 import { DB_NOW, interval } from "../db/now.ts";
 import { type SignInPurpose, signInProviders, signInTransactions } from "../db/schema.ts";
 import type { AppEnv } from "../http/router.ts";
@@ -33,7 +33,13 @@ import {
   PROVIDER_START_PER_ADDRESS,
   takeAttempt,
 } from "./rate-limit.ts";
-import { callbackUrl, configOf, findProvider, type ProviderRow } from "./sign-in-providers.ts";
+import {
+  callbackUrl,
+  configOf,
+  findProvider,
+  type ProviderRow,
+  secretsLost,
+} from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
 import {
   believable,
@@ -118,6 +124,13 @@ export async function beginAttempt(
   }
   if (input.revision !== undefined && input.revision !== row.revision) {
     throw changedSinceRead(row.name);
+  }
+  if (secretsLost(services, row)) {
+    services.logger.warn(
+      "A sign-in through a provider could not begin: its saved secret cannot be read with this server's secret key.",
+      { requestId: input.request.requestId, providerId: row.id },
+    );
+    throw notSetUp(row.name);
   }
   const state = newToken();
   const nonce = newToken();
@@ -336,8 +349,7 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
       // to this server gets once it has looked, not as a sign-in to start again here.
       if (error.code === "unavailable") {
         await services.schema.refresh();
-        const needs = services.schema.needs();
-        if (needs !== null) return c.text(olderServerMessage(needs), 503);
+        if (services.schema.needs() !== null) return c.text(OLDER_SERVER_MESSAGE, 503);
       }
       services.logger.warn("A sign-in through a provider could not be completed.", {
         requestId: request.requestId,

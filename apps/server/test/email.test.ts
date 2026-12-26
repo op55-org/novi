@@ -100,6 +100,7 @@ it("only saves tested settings, binds secrets to the destination and never discl
     expect(channel.ready).toBe(false);
     const saved = await admin.ok(routes.test, { body });
     expect(saved.ready).toBe(true);
+    expect(saved.secrets).toEqual({ password: { set: true } });
     expect(relay.messages).toHaveLength(1);
     expect(
       JSON.stringify([
@@ -158,7 +159,7 @@ it("only saves tested settings, binds secrets to the destination and never discl
         },
       },
     });
-    expect(cleared.secrets).toEqual([]);
+    expect(cleared.secrets).toEqual({});
     expect(cleared.value).not.toHaveProperty("user");
   } finally {
     relay.close();

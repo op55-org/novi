@@ -104,9 +104,25 @@ function placeHost(hostname: string): string {
 }
 
 /**
+ * An entry of a list of loopback places that is none. Its message repeats
+ * the entry; whoever may show only what holds no secret says `why` alone.
+ */
+export class LoopbackPlaceError extends Error {
+  readonly entry: string;
+  readonly why: string;
+  constructor(entry: string) {
+    const why = "is not a loopback address or localhost with a port, such as 127.0.0.1:3241.";
+    super(`"${entry}" ${why}`);
+    this.name = "LoopbackPlaceError";
+    this.entry = entry;
+    this.why = why;
+  }
+}
+
+/**
  * Reads a list of loopback places (`NOVI_SYNC_LOOPBACK_HTTP`):
  * `127.0.0.1:3241, localhost:8080, [::1]:9000`, separated by commas.
- * Throws an `Error` saying which entry it cannot read.
+ * Throws a `LoopbackPlaceError` for the first entry it cannot read.
  */
 export function parseLoopbackPlaces(text: string): LoopbackPlace[] {
   const places: LoopbackPlace[] = [];
@@ -121,9 +137,7 @@ export function parseLoopbackPlaces(text: string): LoopbackPlace[] {
     }
     const port = Number(found?.[2]);
     if (!isLoopbackName(host) || !Number.isInteger(port) || port < 1 || port > 65_535) {
-      throw new Error(
-        `"${entry}" is not a loopback address or localhost with a port, such as 127.0.0.1:3241.`,
-      );
+      throw new LoopbackPlaceError(entry);
     }
     places.push({ host, port });
   }

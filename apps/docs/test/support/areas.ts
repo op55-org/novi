@@ -54,7 +54,13 @@ export const AREAS: Readonly<Record<string, readonly string[]>> = {
   "guide/sql/variables.md": ["questions"],
   "running.md#with-postgresql": ["account"],
   "running.md#what-data-sources-may-reach": ["admin/settings"],
-  "running.md#connecting-data-sources": ["connectors", "uploads", "admin/permissions", "questions"],
+  "running.md#connecting-data-sources": [
+    "connectors",
+    "uploads",
+    "admin/permissions",
+    "admin/datasources",
+    "questions",
+  ],
   "running.md#single-sign-on": [
     "admin/sign-in",
     "server",
@@ -66,4 +72,13 @@ export const AREAS: Readonly<Record<string, readonly string[]>> = {
   "running.md#public-links": ["collections", "dashboards", "admin/public-links", "public"],
   "running.md#agents": ["account", "admin/agents", "admin/people"],
   "running.md#new-versions": ["admin/data-model"],
+  "running.md#backups": [
+    "account",
+    "admin/people",
+    "admin/agents",
+    "admin/public-links",
+    "collections",
+    "admin/datasources",
+  ],
+  "running.md#on-aws": ["uploads", "questions"],
 };

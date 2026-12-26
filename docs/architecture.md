@@ -2419,12 +2419,18 @@ the rest there is planned.
 **Files.** SQLite and DuckDB sources may only open files in the `files`
 folder of the data directory and under directories the operator lists
 (`NOVI_FILE_ROOTS`), resolved through symlinks, and never the rest of
-Novi's own data directory. SQLite is opened read-only with extensions off.
-DuckDB is opened read-only with external access disabled except for the
-source's own data files, extension installation and loading off, its
-home and secret directories set to a path that names nothing
-(`/nonexistent`), secrets never stored in a file, and its configuration
-locked; only `SELECT` statements run.
+Novi's own data directory. The folders of synced copies and uploads, and
+of the copies syncs are writing, are never opened, even where a listed
+directory names one or a folder inside it: a copy is read through its
+source, whose access rules hold there. A folder kept back is that folder
+by whatever path it is reached, a second mount of it or of a part of it
+included (device and number are compared, `folders.ts`), and a file whose
+folders cannot be read is not opened. SQLite is opened read-only with
+extensions off. DuckDB is opened read-only with external access disabled
+except for the source's own data files, extension installation and
+loading off, its home and secret directories set to a path that names
+nothing (`/nonexistent`), secrets never stored in a file, and its
+configuration locked; only `SELECT` statements run.
 
 **What SQL on a DuckDB source can still read.** DuckDB has no switch to
 turn off a function, and checking the statement's plan does not catch
@@ -2566,6 +2572,11 @@ After a source is added, and on a schedule, Novi:
    - The admin screens follow a sync through every pass the server will
      continue, saying how many tables and schemas it has read, until it
      ends; one that stopped and will not go on says why and what to do.
+   - A server takes a sync's job, says so on the source, says there how the
+     pass went, and ends the job or puts it back for another attempt: four
+     writes, one after another. So a source alone does not say whether its
+     sync goes on: administrators also get its job until it has ended
+     (`sync.job`, read before the source), and the screens ask until then.
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, fits [bins and units of time](#structured-queries) nothing
@@ -2770,6 +2781,40 @@ asks its questions there.
   job was stopped, publishes nothing and reads no tables. `pnpm
   several-servers` checks it with real processes, one server suspended
   before publishing and one after.
+- **Working copies on a server's own disk.** With `NOVI_SYNC_WORK_DIR`,
+  for a shared folder on a network file system, a working copy is written
+  in `<that folder>/<installation>/<data source>/` instead of the folder of
+  copies. Publishing first copies the closed file into the folder of
+  copies under its working name, flushed and closed, and then goes on as
+  without the setting. The working copy names its server
+  (`working.server`) and says when its last pass let it go
+  (`working.leftAt`): the other servers leave the source's job alone in the
+  statement that claims jobs (`maySync`, `mayTake` in `jobs/queue.ts`), so
+  passes of one round stay on the server that has the file, however the
+  servers' polls fall. They leave it from when the pass before ended and
+  the job was queued, for at most the 15 minutes a sync job may run, and
+  for no longer than a job's lease (2 minutes) from when that server was
+  last seen up: a server paused past its lease in `servers` looks there
+  like one that is gone, and its row goes with it, so while a server is up
+  it says so on the working copies it has let go, every 10 seconds
+  (`working.seenAt`, `showWorkingCopies`). All of it is judged on the
+  database's clock. After that the round begins
+  again from the published copy, and the log and the sync's note say so; it
+  keeps the age it had, so a round servers keep taking from each other
+  still ends after a day. Copying a large file over takes minutes, and a
+  finished copy that was not published cannot be gone on with, so a pass
+  that read the last of the service in the second half of its time leaves
+  finishing to the next. Each server tidies its own folder by the rules
+  below. `pnpm several-servers` (`own-disks`) suspends a server between two
+  passes, and as it copies a finished file over, for less and for more than
+  its job's lease, and kills one there.
+- **The run that has the job decides.** A job whose lease ran out is given
+  to another run, which takes the copy's claim a moment later; the run
+  before notices only at its next renewal. So a sync that takes the claim,
+  publishes, says how it ended, or clears an administrator's stop also asks
+  in that transaction, holding the job's row, whether the job is still its
+  own (`JobRun.holds`). One whose job is not lets its claim go and writes
+  nothing else, and the run that has the job obeys the stop.
 - **Who may write the copy's row and its files.** Every write to the row
   is made holding it and is conditional on what its writer read there:
   a sync's on its claim; an administrator's stop and start over, and
@@ -7929,7 +7974,7 @@ logged by its kind alone.
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
 | Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
-| Losing the key | PostgreSQL mode refuses to start without `NOVI_SECRET_KEY`; embedded mode creates and keeps a key file, and refuses to start if data exists without it. |
+| Losing the key | PostgreSQL mode refuses to start without `NOVI_SECRET_KEY`; embedded mode creates and keeps a key file, and refuses to start if data exists without it. A server without the key a secret was saved with starts, and names at `warn` each kind of secret it cannot read and what it belongs to. The form of a data source, a sign-in provider, or a delivery channel says which secret was lost (`secrets.<key>.lost`), and one rule for all three (`datasources/forms.ts`) refuses to test or save its settings until that secret is entered again or removed; one replaced is not opened. A channel with a lost secret, or saved by a newer release, is offered to no one and sends nothing: listing, testing, choosing, and sending ask one check (`savedChannel`). |
 | Names offered by a service on a form | `POST /api/v1/forms/choices` accepts only administrators, like a connection test. A saved form must name its own engine or provider kind and its connection or provider revision. Only secrets left untouched are filled in. A declared list with its visible prerequisites filled uses the same host rules as the connection, the synced service or the sign-in provider. Each HTTP response is at most 256 KiB. The list has 10 seconds and returns at most 100 names of 512 characters each. Names echoing credentials are discarded and errors use only Novi's words. With a secret shorter than eight characters Novi keeps no service text, so names must be typed. Each administrator may ask for 60 lists and 60 connection tests per minute, counted separately in the application database so a search cannot prevent testing. |
 | Server files and internal hosts through connections | File roots and host rules set by the operator, not the administrator; file engines locked down. |
 | Cross-site requests | State-changing requests must carry the site's own `Origin` and a custom header; sign-in and sign-out included. |
@@ -8489,7 +8534,7 @@ startup.
 | Application database | PGlite in `NOVI_DATA_DIR` | `NOVI_DATABASE_URL` |
 | Processes | Exactly one, holding a lock on the directory | Any number behind a load balancer |
 | Secret key | Created in the data directory on first start | `NOVI_SECRET_KEY`, required |
-| Backups | A copy of the data directory, taken while Novi is stopped | The database's own |
+| Backups | A copy of the data directory, taken while Novi is stopped | The database, the sync folder, and the secret key, taken while Novi is stopped ([Backups](running.md#backups)) |
 
 - **The data directory's lock.** An embedded server holds its data
   directory by a lock file it rewrites every second
@@ -8506,7 +8551,10 @@ startup.
   one port. `docker run -p 3000:3000 -v novi:/data novi` starts in embedded
   mode.
 - **Configuration** is environment variables, read once at startup; a wrong
-  one stops the server with a message naming it. Settings an admin may
+  one stops the server with a message naming it, and one named like a
+  setting (`NOVI_…`) that is none is named in the log, without its value.
+  What `loadConfig` asks its environment for is the list of settings
+  (`settingNames`). Settings an admin may
   change at run time are in the application database. `NOVI_SITE_URL` is
   the one source of the public origin: for cookies, redirects, and the
   cross-site check. [Environment variables](guide/reference/settings.md)
@@ -8516,7 +8564,7 @@ startup.
 | --- | --- | --- |
 | `NOVI_PORT`, `NOVI_HOST` | `3000`, `localhost` | Where the server listens (`0.0.0.0` in a container). |
 | `NOVI_SITE_URL` | `http://localhost:<port>` | The origin people open, without a path. HTTPS makes cookies `Secure`. |
-| `NOVI_DATA_DIR` | `./.novi` | Embedded mode's database, lock, and key file. |
+| `NOVI_DATA_DIR` | `.novi` in the folder the server starts in: `apps/server` for `pnpm start` | Embedded mode's database, lock, and key file. A relative path starts at that folder too, as one of any folder's setting does. One whose path may hold a secret put in the wrong setting is used, and the log names the setting in its place. |
 | `NOVI_DATABASE_URL` | | A PostgreSQL 15 or later URL; selects PostgreSQL mode. |
 | `NOVI_SECRET_KEY` | | 32 bytes in base64 (`openssl rand -base64 32`); several, comma-separated, newest first, to replace a key. Required with `NOVI_DATABASE_URL`. |
 | `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |
@@ -8525,11 +8573,12 @@ startup.
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies and uploaded files. Several servers must share it. |
+| `NOVI_SYNC_WORK_DIR` | `NOVI_SYNC_DIR` | A folder on the server's own disk where syncs write their next copy, for a `NOVI_SYNC_DIR` on a network file system. See [running.md](running.md#synced-copies-over-a-network). |
 | `NOVI_UPLOAD_FILE_MB`, `NOVI_UPLOAD_TOTAL_GB`, `NOVI_UPLOAD_COLUMNS` | 200, 10, 2,000 | [Upload limits](running.md#uploaded-files) for one file, all files with the published copy, and columns in one file. |
 | `NOVI_BASE_MAP_LOOPBACK_HTTP` | none | Loopback hosts and ports allowed for a tile stand-in on the viewer's machine. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_SYNC_LOOPBACK_HTTP` | none | The places on this machine (`127.0.0.1:3241`, separated by commas) a synced source's service may be at, over plain `http` too (a stand-in, for trying and testing); the server warns at every start that it is set. Other private addresses still need `NOVI_ALLOWED_HOSTS`. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_SYNC_SERVER_CREDENTIALS` | `false` | `true` lets a synced source's form choose to sign in as the server itself (its cloud role, or its environment's credentials); the server warns at every start that it is set. See [running.md](running.md#who-may-reach-what). |
-| `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
+| `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. The first, naming the version, is written at every level. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
 | `NOVI_QUERY_CACHE_MB` | `128` | Each server's memory for cached results; `0` turns the cache off. |
@@ -8565,8 +8614,8 @@ startup.
   deadlocking it, and an older server's transactions are refused from the
   migration's commit on. Each server also looks at the schema every 5
   seconds (`SCHEMA_POLL_MS`) and, once a newer release has upgraded it,
-  answers every API request but health with 503 and a message naming the
-  release, and pauses its background work: it claims no job, and a job
+  answers every API request but health with 503, and pauses its background
+  work: it claims no job, and a job
   under way stops at its next lease renewal (every 30 seconds) and renews
   no more, so a newer server takes it once its lease runs out. A single
   statement written
@@ -8595,8 +8644,19 @@ startup.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
   says it can serve. An unreachable data source does not make Novi unready.
 - **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load
-  Balancer with RDS for PostgreSQL and secrets in Secrets Manager, with
-  migrations as a task of their own.
+  Balancer with RDS for PostgreSQL, EFS for the sync folder, and secrets in
+  Secrets Manager, with migrations as a task of their own, whose role may
+  do nothing in AWS. The file system's policy lets the servers' role mount
+  it over TLS and refuses every other role and connection in words of its
+  own, so an allow elsewhere in the account opens nothing. The sync folder
+  needs a file system: DuckDB opens a copy by its path and reads pages of
+  it anywhere, a publish is a rename, and the folder's marker is placed by
+  a hard link. No database is written there: working copies are on each
+  server's own disk (`NOVI_SYNC_WORK_DIR`) and arrive whole. It does not
+  need locks between servers: a file has one writer, and a published copy
+  is never written. Nor does it need every server to see a write at once:
+  a server learns a copy's name, which is new each time, from the
+  application database, after the file was closed and renamed.
 
 [Running Novi](running.md) has the steps: the image, the compose file, a
 proxy in front, new versions, backups, and AWS.

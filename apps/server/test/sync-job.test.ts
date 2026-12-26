@@ -92,7 +92,12 @@ describe("a synced source's sync job", () => {
     calls.tables = 0;
     await handler(
       { datasourceId: id },
-      { id: "job", attempt: 1, signal: new AbortController().signal },
+      {
+        id: "job",
+        attempt: 1,
+        signal: new AbortController().signal,
+        holds: async () => true,
+      },
     );
     expect(calls.tables).toBe(1);
     // Under the claim of the sync that published it.
@@ -103,7 +108,10 @@ describe("a synced source's sync job", () => {
     calls.tables = 0;
     const ended = new AbortController();
     ended.abort(new Error("Its lease ran out."));
-    await handler({ datasourceId: id }, { id: "job", attempt: 1, signal: ended.signal });
+    await handler(
+      { datasourceId: id },
+      { id: "job", attempt: 1, signal: ended.signal, holds: async () => true },
+    );
     expect(calls.tables).toBe(0);
   });
 });

@@ -6,6 +6,7 @@ import {
   formListSchema,
   formSpecSchema,
   formValueSchema,
+  secretStateSchema,
 } from "../form.ts";
 import { idSchema } from "../ids.ts";
 import { keyTypesSchema } from "../metadata.ts";
@@ -204,6 +205,16 @@ export const syncStateSchema = z.strictObject({
    * and for anyone but an administrator (it names tables).
    */
   progress: syncProgressSchema.nullable(),
+  /**
+   * The source's sync job, until it has ended; absent when there is none,
+   * and for anyone but an administrator. `queued` while it waits for a
+   * server to begin it: seconds, or minutes where it waits for the one
+   * server that has the next copy half made, or for its next attempt.
+   * `running` from when a server takes it until how it ended is recorded:
+   * a moment before `status` says so and a moment after, in which `status`
+   * is the sync's before, or an attempt's that another may follow.
+   */
+  job: z.enum(["queued", "running"]).optional(),
 });
 export type SyncState = z.infer<typeof syncStateSchema>;
 
@@ -337,8 +348,8 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
    * based on.
    */
   revision: z.number().int().min(1),
-  /** Whether each secret setting of the engine's form has a value. */
-  secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
+  /** Whether each secret setting of the engine's form has a value, and can be read. */
+  secrets: z.record(z.string(), secretStateSchema),
   /**
    * The zone dates and times without one are read in, and questions that
    * name no zone are counted in. Null reads them as UTC and counts in the
@@ -595,7 +606,7 @@ export const datasourceRoutes = {
     params: idParamsSchema,
     response: okSchema,
     summary:
-      "Stops a synced source's sync under way, within a batch: its copy stays as it was, and the next sync goes on from where this one stopped.",
+      "Stops a synced source's sync under way, within a batch: its copy stays as it was, and the next sync goes on from where this one stopped, or begins again where it had read everything.",
   }),
   startCopyOver: defineRoute({
     method: "POST",

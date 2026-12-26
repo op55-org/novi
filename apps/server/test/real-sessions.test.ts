@@ -17,7 +17,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
-import { rowsOf } from "../src/db/database.ts";
+import { OLDER_SERVER_MESSAGE, rowsOf } from "../src/db/database.ts";
 import { auditEvents, fields, jobs, queryExecutions, tables } from "../src/db/schema.ts";
 import { ADMIN_LOCK } from "../src/identity/administrators.ts";
 import type { FakeTable } from "./support/fake-driver.ts";
@@ -513,8 +513,7 @@ describe.skipIf(!hasPostgres)(`migrations ${ON_REAL_SESSIONS}`, () => {
         `update settings set value = '{"release":"9.9.9","migration":"0099_future"}'::jsonb where key = 'schema-release'`,
       );
       await migration.query("commit");
-      const message =
-        "This Novi server is older than its database, which Novi 9.9.9 has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi 9.9.9 or later.";
+      const message = OLDER_SERVER_MESSAGE;
       await expect(write.promise).rejects.toMatchObject({ code: "unavailable", message });
       // Before it next looks at the schema, too.
       await expect(

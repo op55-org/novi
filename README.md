@@ -32,8 +32,8 @@ pnpm start
 ```
 
 Novi is then at <http://localhost:3000> and prints a link that sets up the
-first administrator. It keeps everything in one folder and comes with a
-sample data source. [Running Novi](docs/running.md) covers
+first administrator. It keeps everything in one folder (`apps/server/.novi`)
+and comes with a sample data source. [Running Novi](docs/running.md) covers
 Docker, PostgreSQL as the application database, single sign-on, proxies,
 upgrades, and backups. [The guide](docs/guide/README.md) is for the people
 who then use Novi.

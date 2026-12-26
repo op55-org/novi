@@ -55,14 +55,14 @@ function candidates() {
   ];
 }
 
-/** The programs of the first folder that holds them all, or null. */
+/** The programs of the first folder that holds them all, and that folder, or null. */
 function programs() {
   for (const folder of candidates()) {
     const found = {
       initdb: join(folder, "initdb"),
       server: join(folder, "postgres"),
     };
-    if (Object.values(found).every((path) => existsSync(path))) return found;
+    if (Object.values(found).every((path) => existsSync(path))) return { ...found, folder };
   }
   return null;
 }
@@ -432,9 +432,11 @@ export async function ownServer() {
 /** Vitest's global setup: provides `postgres` to the tests. */
 export async function setup(project) {
   const named = process.env.NOVI_TEST_POSTGRES_URL;
+  const found = programs();
   if (named) {
     project.provide("postgres", {
       url: named,
+      programs: found?.folder ?? null,
       ca: null,
       version: null,
       locale: null,
@@ -442,10 +444,10 @@ export async function setup(project) {
     });
     return;
   }
-  const found = programs();
   if (found === null) {
     project.provide("postgres", {
       url: null,
+      programs: null,
       ca: null,
       version: null,
       locale: null,
@@ -455,7 +457,14 @@ export async function setup(project) {
   }
   running = await start(found);
   const { url, ca, version, locale } = running.server;
-  project.provide("postgres", { url, ca, version, locale, reason: null });
+  project.provide("postgres", {
+    url,
+    programs: found.folder,
+    ca,
+    version,
+    locale,
+    reason: null,
+  });
 }
 
 export async function teardown() {

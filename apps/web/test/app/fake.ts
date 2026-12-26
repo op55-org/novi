@@ -2,6 +2,7 @@ import {
   type AccessToken,
   AUDIENCE_NAMES,
   authRoutes,
+  type ChannelSettings,
   type Collection,
   type CollectionAudience,
   type CollectionNode,
@@ -134,6 +135,8 @@ export class FakeBrowserNovi {
   grants = new Map<string, Map<string, Level>>();
   /** Whose the browser's session cookie is; null when no one is signed in. */
   reports = new FakeReports(this);
+  /** The channels an administrator sets up, as the server describes them. */
+  channels: ChannelSettings[] = [];
   signedIn: string | null = null;
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();
@@ -713,7 +716,7 @@ export class FakeBrowserNovi {
       return this.reports.answer(this, { method, path, query, body });
     if (path === "/api/v1/channels" && method === "GET")
       return this.people.get(this.signedIn ?? "")?.isAdmin
-        ? ok([])
+        ? ok(this.channels)
         : refuse(403, "forbidden", "Admin only.");
     const route = `${method} ${path}`;
     if (this.carriedAtFirstOnly && !path.startsWith("/api/v1/auth/")) this.signedIn = null;

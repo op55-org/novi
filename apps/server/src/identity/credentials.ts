@@ -25,7 +25,7 @@ import {
   SIGN_IN_PER_ADDRESS,
   takeAttempts,
 } from "./rate-limit.ts";
-import { configOf, findProvider, type ProviderRow } from "./sign-in-providers.ts";
+import { configOf, findProvider, type ProviderRow, secretsLost } from "./sign-in-providers.ts";
 import {
   believable,
   describeTrial,
@@ -98,6 +98,13 @@ async function check(
     throw new NoviError("invalid-request", "Enter your password.", {
       details: { issues: [{ path: "body.password", message: "Enter your password." }] },
     });
+  }
+  if (secretsLost(services, row)) {
+    services.logger.warn(
+      "A sign-in through a provider could not begin: its saved secret cannot be read with this server's secret key.",
+      { requestId: request.requestId, providerId: row.id },
+    );
+    throw notSetUp(row.name);
   }
   const started = performance.now();
   const name = JSON.stringify([row.id, countedName(typed.name)]);

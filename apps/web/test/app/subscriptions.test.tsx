@@ -392,6 +392,35 @@ it("refuses unknown filters, a missing tab, a dashboard CSV and too many cards a
   }));
   expect(await post({})).toBe(400);
 });
+it("asks an administrator again for a channel's password the server cannot read", async () => {
+  const { api, user } = example();
+  api.channels = [
+    {
+      id: "test",
+      name: "Test",
+      form: {
+        sections: [
+          {
+            controls: [
+              { key: "host", kind: "text", label: "Host", required: true },
+              { key: "password", kind: "secret", label: "Password" },
+            ],
+          },
+        ],
+      },
+      revision: 1,
+      value: { host: "relay.example.com" },
+      secrets: { password: { set: true, lost: true } },
+      resetOn: ["host"],
+      ready: false,
+    },
+  ];
+  openTab(api, "/admin/subscriptions");
+  await screen.findByText("Novi cannot read the saved value with its secret key. Enter it again.");
+  await user.click(await button("Send a test"));
+  expect(await screen.findByText("Enter Password again, or remove it.")).toBeTruthy();
+  expect(api.callsTo("POST", /channels/)).toHaveLength(0);
+});
 
 it.each(["/account", "/admin/subscriptions"])(
   "tells two tabs of one dashboard apart on %s, down to what is stopped",

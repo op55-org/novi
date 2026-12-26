@@ -125,6 +125,8 @@ export class FakePeopleNovi {
   ];
   settings: InstanceSettings = { ...DEFAULT_INSTANCE_SETTINGS };
   settingsRevision = 0;
+  /** The release the server says it is. */
+  release = "9.8.7";
   /** What agents may do, with the revision a change of it must name. */
   agents: { revision: number; settings: AgentSettings } = {
     revision: 0,
@@ -873,6 +875,10 @@ export class FakePeopleNovi {
       return this.isAdmin(ME_ID)
         ? ok(this.administered())
         : refuse(403, "forbidden", "Only administrators can do this.");
+    }
+    if (route === "GET /api/v1/settings/release") {
+      if (!this.isAdmin(ME_ID)) return refuse(403, "forbidden", "Only administrators can do this.");
+      return ok({ release: this.release });
     }
     if (route === "PATCH /api/v1/settings") {
       // As the server does: what the contract refuses is refused before the revision is read.

@@ -63,7 +63,7 @@ const PROGRAMS = new Set(
   [
     "apt aws brew claude curl docker influxdb3 mariadb mariadb-tzinfo-to-sql mysql",
     "mysql_tzinfo_to_sql openssl",
-    "awk codesign file grep install install_name_tool mkdir mktemp otool printf rm sed sh stty tar",
+    "awk codesign date file grep install install_name_tool mkdir mktemp otool printf rm sed sh stty tar",
   ].flatMap((line) => line.split(" ")),
 );
 /** pnpm's own commands the documents use, which no package.json has. */

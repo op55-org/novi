@@ -50,6 +50,7 @@ export {
   isLoopbackName,
   type LoopbackHttp,
   type LoopbackPlace,
+  LoopbackPlaceError,
   type OutboundAnswer,
   type OutboundCaller,
   OutboundError,

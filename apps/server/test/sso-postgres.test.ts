@@ -3,7 +3,7 @@ import { ADMIN_GROUP_ID, authRoutes, meRoutes, signInProviderRoutes, userRoutes 
 import { eq, sql } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { openPostgresDatabase, rowsOf } from "../src/db/database.ts";
+import { OLDER_SERVER_MESSAGE, openPostgresDatabase, rowsOf } from "../src/db/database.ts";
 import { identities, sessions, users } from "../src/db/schema.ts";
 import { createOidcProvider } from "../src/identity/oidc/provider.ts";
 import { createSignInRegistry, passwordProvider } from "../src/identity/providers.ts";
@@ -172,7 +172,7 @@ describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
       const answer = await browser.visit(callback);
       expect({ status: answer.status, text: answer.body }).toEqual({
         status: 503,
-        text: "This Novi server is older than its database, which Novi 9.9.9 has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi 9.9.9 or later.",
+        text: OLDER_SERVER_MESSAGE,
       });
       const started = await a.services.db
         .select({ id: users.id })

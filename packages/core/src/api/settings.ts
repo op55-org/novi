@@ -209,6 +209,13 @@ export const settingsRoutes = {
     summary:
       "Every setting of the instance, for changing them, with the revision they are at, and the limits the server holds work to.",
   }),
+  release: defineRoute({
+    method: "GET",
+    path: "/api/v1/settings/release",
+    access: "admin",
+    response: z.strictObject({ release: z.string() }),
+    summary: "Which release of Novi the server that answers is.",
+  }),
   update: defineRoute({
     method: "PATCH",
     path: "/api/v1/settings",

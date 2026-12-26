@@ -188,6 +188,25 @@ describe("settings", () => {
     );
   });
 
+  it("says which version of Novi the server is", async () => {
+    openApp("/admin/settings", new FakePeopleNovi());
+    const label = await screen.findByText("Version");
+    expect(label.nextElementSibling?.textContent).toBe("9.8.7");
+  });
+
+  it("is as usable when the server does not say its version", async () => {
+    const api = new FakePeopleNovi();
+    api.interrupts.push({
+      method: "GET",
+      path: /settings\/release/,
+      answer: () => refuse(500, "internal", "Something went wrong on the server."),
+    });
+    openApp("/admin/settings", api);
+    expect(await screen.findByRole("textbox", { name: "Site name" })).toBeTruthy();
+    await waitFor(() => expect(api.callsTo("GET", /settings\/release/)).not.toHaveLength(0));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps runs and the audit trail for the days given, or everything", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();

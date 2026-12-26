@@ -844,6 +844,59 @@ describe("asking for a sync", () => {
     expect(next.jobId).not.toBe(first.jobId);
     await server.services.jobs.runDue();
   });
+
+  it("is followed until its job has ended, whatever the source says meanwhile", async () => {
+    const { database, gate } = await openGatedDatabase();
+    const local = await createTestServer({ database });
+    try {
+      const owner = await local.setupAdmin();
+      const reader = await local.addUser(owner, { email: "reader@example.com", name: "Reader" });
+      local.fake.introspectError = new NoviError("datasource-unavailable", "The source is away.");
+      const { id } = await owner.ok(datasourceRoutes.create, {
+        body: {
+          name: "Shop",
+          engine: "fake",
+          settings: { host: "db.internal", database: "shop", password: "right" },
+          access: "query",
+        },
+      });
+      const sync = async () => (await owner.ok(datasourceRoutes.get, { params: { id } })).sync;
+      expect(await sync()).toMatchObject({ status: "pending", job: "queued" });
+
+      // A server has taken the job, and has yet to say so on the source.
+      const taken = gate.hold({ transaction: true });
+      const attempt = local.services.jobs.runNext();
+      await taken.reached;
+      expect(await sync()).toMatchObject({ status: "pending", job: "running" });
+      // The source says that the attempt failed, and the job has yet to say that another follows.
+      const ending = gate.hold({ statement: /^update "jobs" set "status"/ });
+      taken.release();
+      await ending.reached;
+      expect(await sync()).toMatchObject({ status: "failed", job: "running" });
+      const { datasources } = await owner.ok(datasourceRoutes.list, {});
+      expect(datasources[0]?.sync).toMatchObject({ status: "failed", job: "running" });
+      // Only administrators follow it.
+      const seen = await reader.ok(datasourceRoutes.list, {});
+      expect(seen.datasources[0]?.sync).toMatchObject({ status: "failed" });
+      expect(seen.datasources[0]?.sync).not.toHaveProperty("job");
+      ending.release();
+      await attempt;
+      expect(await sync()).toMatchObject({ status: "failed", job: "queued" });
+
+      // The next attempt runs whole while an answer is put together: its end is in the answer.
+      delete local.fake.introspectError;
+      local.clock.advance(60_000);
+      const asked = gate.hold({ statement: /^select .* from "jobs"/ });
+      const answer = sync();
+      await asked.reached;
+      expect(await local.services.jobs.runNext()).toBe(true);
+      asked.release();
+      expect(await answer).toMatchObject({ status: "ok" });
+      expect(await answer).not.toHaveProperty("job");
+    } finally {
+      await local.stop();
+    }
+  });
 });
 
 describe("what people see", () => {
