@@ -235,6 +235,93 @@ onStandIn("a server that sends Novi on to another", () => {
     });
   });
 
+  describe("whose name for it holds the source's password", () => {
+    /** What a person, a log, or the application database could be given of an error. */
+    const all = (error: NoviError) =>
+      [error.message, error.stack, JSON.stringify(error.toBody()), String(error.cause)].join("\n");
+
+    /** What is said of a source at `sales.db.test` whose server sends it on to `host`, tested and listed. */
+    async function told(
+      host: string,
+      port: number,
+      settings: FormValue = {},
+      context: ConnectContext = anywhere(),
+    ): Promise<NoviError> {
+      const first = await started({ sendsOnTo: { host, port } });
+      const connection = await sourceOn(
+        first.port,
+        { host: "sales.db.test", ...settings },
+        context,
+      );
+      const tested = await failure(connection.test());
+      const listed = await failure(
+        (async () => {
+          for await (const _ of connection.introspect()) throw new Error("It listed a table.");
+        })(),
+      );
+      expect(first.logins).toHaveLength(2);
+      expect(listed.message).toBe(tested.message);
+      for (const error of [tested, listed]) {
+        // Nor its beginning, where a name is cut.
+        expect(all(error)).not.toContain(PASSWORD.slice(0, 6));
+      }
+      return tested;
+    }
+
+    it.each([
+      [`${PASSWORD}.test`, "“[hidden].test”"],
+      [`${"a".repeat(245)}${PASSWORD}`, "a[hidden]”"],
+      [`${"a".repeat(250)}${PASSWORD}`, "a[hi”"],
+    ])("does not say it where the source refuses %s", async (host, shown) => {
+      const second = await started();
+      const error = await told(host, second.port);
+      expect(error.code).toBe("forbidden");
+      expect(error.message).toContain(shown);
+      expect(second.logins).toHaveLength(0);
+    });
+
+    it("does not say it where the operator's rules refuse it, or no name leads there", async () => {
+      const second = await started();
+      const host = `${PASSWORD}.db.test`;
+      const refused = await told(
+        host,
+        second.port,
+        {},
+        sqlserverContext({ lookup, allowedHosts: ["sales.db.test"] }),
+      );
+      expect(refused).toMatchObject({
+        code: "forbidden",
+        message: expect.stringMatching(/"\[hidden\]\.db\.test".*NOVI_ALLOWED_HOSTS/s),
+      });
+      const unknown = async (name: string) => {
+        if (name !== "sales.db.test") throw new Error(`getaddrinfo ENOTFOUND ${name}`);
+        return lookup();
+      };
+      const lost = await told(host, second.port, {}, sqlserverContext({ lookup: unknown }));
+      expect(lost.message).toContain('could not find the host "[hidden].db.test"');
+      expect(second.logins).toHaveLength(0);
+    });
+
+    it("does not say it where nothing answers there, or its certificate is another's", async () => {
+      const second = await started();
+      const { port } = second;
+      const verified = { tls: "verify", caCertificate: certificates?.ca ?? "" };
+      // Its own certificate is checked first, so it is at the name every stand-in's is for.
+      const secure = await told(`${PASSWORD}.test`, port, {
+        ...verified,
+        host: "localhost",
+        routedHosts: ".test",
+      });
+      expect(secure.message).toContain(`could not sign in at [hidden].test:${port}`);
+      expect(second.logins).toHaveLength(0);
+      await second.stop();
+      const silent = await told(`${PASSWORD}.db.test`, port);
+      expect(silent.message).toContain(
+        `Nothing accepted the connection at [hidden].db.test:${port}`,
+      );
+    });
+  });
+
   it("goes on once", async () => {
     const third = await started();
     const second = await started({ sendsOnTo: { host: "c.db.test", port: third.port } });

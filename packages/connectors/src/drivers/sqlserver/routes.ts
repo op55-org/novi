@@ -3,6 +3,7 @@ import { parseAddress, unwrapAddress } from "../../addresses.ts";
 import { textSetting } from "../../config.ts";
 import { invalidSetting } from "../../errors.ts";
 import { addressAllowed, type HostRule, nameAllowed, parseRule } from "../../host-rules.ts";
+import { redact } from "../../message.ts";
 import {
   readServerSettings,
   type ServerFormOptions,
@@ -102,9 +103,17 @@ export function mayGoOnTo({ host: own, routes }: SqlServerSettings, host: string
     : addressAllowed(unwrapAddress(address), routes);
 }
 
+/**
+ * A host the server sent Novi on to, as a message may name it. The name is
+ * the server's text, which can hold anything, the source's password too: so
+ * it is cleaned before it is cut, since a part of a password is not found.
+ */
+export const shownHost = ({ password }: SqlServerSettings, host: string): string =>
+  redact(host, [password]).slice(0, 253);
+
 /** The refusal to sign in at `host`; `again` where the server Novi was sent on to sent it on once more. */
 export function notAllowed(settings: SqlServerSettings, host: string, again?: "again"): NoviError {
-  const shown = `“${host.slice(0, 253)}”`;
+  const shown = `“${shownHost(settings, host)}”`;
   return new NoviError(
     "forbidden",
     again === undefined

@@ -800,6 +800,11 @@ onStandIn("on a stand-in that speaks TDS", () => {
     expect(await rowsOf(await connection.run(sql("SELECT 2"), options()))).toEqual([[1]]);
   });
 
+  it("shows a server's version without the password it was given", async () => {
+    const { connection } = await source({ version: `16.0.${PASSWORD}` });
+    expect(await connection.test()).toEqual({ version: "SQL Server 2022 (16.0.[hidden])" });
+  });
+
   /** A run's rows by batch, and how they ended. */
   async function batchesOf(handle: RunHandle): Promise<{ batches: number[]; end: RunEnd }> {
     const batches: number[] = [];

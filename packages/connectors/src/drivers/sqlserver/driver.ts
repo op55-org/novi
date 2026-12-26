@@ -1,6 +1,7 @@
 import { NoviError, type ParamKind, type SessionNeeds, SQL_LANGUAGE } from "@novi/core/engine";
 import { ByteMeter } from "../../batch-bytes.ts";
 import { emptyStatement, multipleStatements } from "../../errors.ts";
+import { redact } from "../../message.ts";
 import { ResourcePool } from "../../pool.ts";
 import {
   type BatchSource,
@@ -371,7 +372,7 @@ class SqlServerConnection implements Connection {
     const [row = []] = await session.ask(CHECK);
     const [version, edition, level] = row;
     this.#checked = checkServer({
-      version: String(version ?? ""),
+      version: redact(String(version ?? ""), [this.#settings.password]),
       edition: Number(edition),
       level: level === null || level === undefined ? null : Number(level),
     });

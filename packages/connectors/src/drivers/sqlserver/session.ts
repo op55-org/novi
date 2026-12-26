@@ -6,7 +6,7 @@ import { connectChecked } from "../../net.ts";
 import { CONFIRMED, unconfirmed } from "../../run-control.ts";
 import type { ConnectContext, StopOutcome } from "../../types.ts";
 import { readValuesExactly } from "./exact-values.ts";
-import { mayGoOnTo, notAllowed, type SqlServerSettings } from "./routes.ts";
+import { mayGoOnTo, notAllowed, type SqlServerSettings, shownHost } from "./routes.ts";
 import type { RowSource } from "./rows.ts";
 import { type BoundValue, type DescribedColumn, declarations, type SentColumn } from "./values.ts";
 
@@ -233,7 +233,7 @@ export class Session {
     const client = await tedious();
     let socket: Socket | undefined;
     let refusal: NoviError | undefined;
-    /** How often the server has sent Novi on, and where it did last. */
+    /** How often the server has sent Novi on, and where it did last, as a message may name it. */
     let sentOn = 0;
     let sentOnTo: Target | null = null;
     const late = new AbortController();
@@ -244,7 +244,7 @@ export class Session {
         throw new Error("The server sent Novi on to another, and its client did not say where.");
       }
       const { host, port } = target ?? settings;
-      if (sentOn > 0) sentOnTo = { host, port };
+      if (sentOn > 0) sentOnTo = { host: shownHost(settings, host), port };
       try {
         if (sentOn > 0 && !mayGoOnTo(settings, host)) throw notAllowed(settings, host);
         if (sentOn > 1) throw notAllowed(settings, host, "again");

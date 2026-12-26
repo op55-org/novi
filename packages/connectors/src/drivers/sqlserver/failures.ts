@@ -188,13 +188,24 @@ function connectionMessage(error: unknown, where: string, sentOn = false): strin
 }
 
 /**
+ * A refusal of Novi's own without the source's secrets: one can name what
+ * the server said, as the policy on hosts names where it sent Novi on to.
+ */
+function cleaned(error: NoviError, secrets: readonly (string | undefined)[]): NoviError {
+  const message = engineText(error.message, secrets);
+  if (message === error.message) return error;
+  const { code, details } = error;
+  return new NoviError(code, message, details === undefined ? {} : { details });
+}
+
+/**
  * The error a person reads for one `tedious` or SQL Server gave, without
  * the original: it can hold values from the query, which must not reach
  * logs.
  */
 export function failureOf(error: unknown, settings: ServerSettings): unknown {
-  if (error instanceof NoviError) return error;
   const secrets = [settings.password];
+  if (error instanceof NoviError) return cleaned(error, secrets);
   /** The data source refused or left, in Novi's words, with the server's own kept apart. */
   const refused = (message: string, { number, message: words }: ServerMessage) =>
     new NoviError("datasource-unavailable", message, {
@@ -209,7 +220,7 @@ export function failureOf(error: unknown, settings: ServerSettings): unknown {
         ? `${settings.host}:${settings.port}`
         : `${sentOnTo.host}:${sentOnTo.port} (where the server at ${settings.host} sent Novi on)`;
     const reached = connectionMessage(error, where, sentOnTo !== null);
-    if (reached !== null) return unavailable(reached);
+    if (reached !== null) return unavailable(reached, secrets);
     const [first] = error.said;
     if (first === undefined) {
       return unavailable(`Novi could not connect to the database: ${error.message}`, secrets);
