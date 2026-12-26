@@ -308,15 +308,18 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
   });
 
   it("drops connections lost while idle in the pool, and answers the next request", async () => {
-    await answers();
-    await session.query("select pg_stat_clear_snapshot()");
-    // An administrator's end is said once for each, before that the connection closed.
     const saidBefore = lostIdle();
-    const idle = await session.query(
-      "select pg_terminate_backend(pid) as ended from pg_stat_activity where datname = current_database() and application_name = 'novi' and state = 'idle'",
-    );
-    expect(idle.length).toBeGreaterThan(0);
-    await waitFor(() => lostIdle() >= saidBefore + idle.length, "the idle connections' loss");
+    // One the database lists as idle may be the job runner's by then, and is lost with its
+    // statement: ended again until the pool has lost one of its own.
+    await waitFor(async () => {
+      await answers();
+      await session.query("select pg_stat_clear_snapshot()");
+      const idle = await session.query(
+        "select pid, pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name = 'novi' and state = 'idle'",
+      );
+      await seenEnded(idle.map((row) => row.pid));
+      return lostIdle() > saidBefore;
+    }, "the loss of an idle connection");
     for (let round = 0; round < 3; round++) await answers();
   });
 
