@@ -311,6 +311,16 @@ const functions: Record<string, FunctionWriter> = {
     const [text, find, replacement] = context.args as [Compiled, Compiled, Compiled];
     return { sql: sql`replaceAll(${text.sql}, ${find.sql}, ${replacement.sql})`, type: "string" };
   },
+  // Its `exp` is an approximation on x86 servers, right to 12 digits (`exp(1)` is
+  // 2.71828182846…06), and its `pow` is not. `e()` is the double nearest e, and the
+  // factor is what the exact e adds to its power: 1 + x × (e - e()) / e.
+  exp: (context) => {
+    const value = first(context).sql;
+    return {
+      sql: sql`(pow(e(), ${value}) * (1 + ${value} * ${raw("5.318237706605892e-17")}))`,
+      type: "float",
+    };
+  },
   concat: (context) => ({
     sql: sql`concat(${join(
       context.args.map((arg) => sql`ifNull(toString(${arg.sql}), '')`),
