@@ -218,18 +218,12 @@ export const REDSHIFT: EngineDescriptor = {
         states: 2,
         why: "a date may lie past the last day a result shows, which reads as blank: the days are grouped as stored, then each group read once and those past it counted with the missing ones",
       },
-      "first rows by a double kept in order": {
-        aim: 2,
-        why: "no order is kept: every row is sorted, by the double read as finite",
-      },
       "first groups by a double kept in order": {
-        perRow: 3,
-        why: "a double's groups are its values read as finite, for each row: the stand-in's plan names the read in a sort and two outputs",
+        perRow: 1,
+        why: "a double's groups are its values read as finite, for each row",
       },
       "a wall-clock time moved a day": {
-        aim: 550,
         text: 50,
-        untimed: "a run takes 45 s on the stand-in, whose planner copies each part",
         why: "its zones' conversions are written out, and the stand-in's planner copies each part into each of its uses",
       },
       "a wall-clock time moved 5 times": {

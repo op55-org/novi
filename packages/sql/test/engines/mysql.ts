@@ -1,5 +1,5 @@
 import { mysql } from "../../src/index.ts";
-import { INDEX_READ, OWN_SCHEMA } from "./common.ts";
+import { OWN_SCHEMA } from "./common.ts";
 import type { Engine, EngineDescriptor, Lacking } from "./descriptor.ts";
 import {
   FAMILY_FINE_INSTANT,
@@ -84,7 +84,6 @@ export const MYSQL: EngineDescriptor = {
   plan: familyPlan,
   differences: {
     costs: {
-      "an hour a clock change repeats": { untimed: INDEX_READ, why: INDEX_READ },
       "a wall-clock time moved a day": { aim: 45, text: 150, why: FAMILY_ZONES },
       "a wall-clock time moved 5 times": { aim: 110, text: 350, why: FAMILY_ZONES },
     },
