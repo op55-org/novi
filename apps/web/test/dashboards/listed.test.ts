@@ -252,7 +252,13 @@ const drawn = (listed: boolean) =>
       "date-range between false last-7-day",
       "boolean equals false false",
       // Typed, each comparison of one value has a field; a list draws them all alike.
-      ...(listed ? [] : ["number less-than false 20", "date greater-than false 2025-01-01"]),
+      ...(listed
+        ? []
+        : [
+            "number less-than false 20",
+            "date greater-than false 2025-01-01",
+            "date between false 2025-01-01",
+          ]),
     ].includes(`${type} ${operator} ${multiple} ${options[0]}`),
   );
 
