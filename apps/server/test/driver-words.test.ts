@@ -420,20 +420,26 @@ describe("a driver that quotes its source's secrets", () => {
     },
   );
 
-  it.each(given.map((kind) => kind.id))(
-    "is heard without them, on %s, whose service is copied",
-    async (kind) => {
+  describe.each(given.map((kind) => kind.id))("on %s, whose service is copied", (kind) => {
+    const every = kind === given[0]?.id;
+    let id: string;
+    beforeAll(async () => {
       words = `${WORDS}, for ${SESSION}`;
-      const every = kind === given[0]?.id;
-      const id = await added(kind);
+      id = await added(kind);
+    });
+
+    it("is heard without them as it is connected, tested, and closed", async () => {
       await whileItSpeaks("connect", { ...testing(kind, id), ...syncing(id) }, every);
       await whileItSpeaks("test", testing(kind, id), every);
+      await whileItSpeaks("close", testing(kind, id), every);
+    });
+
+    it("is heard without them as it is read", async () => {
       for (const at of ["list", "run", "rows", "rows later"] as const) {
         await whileItSpeaks(at, syncing(id), every);
       }
-      await whileItSpeaks("close", testing(kind, id), every);
-    },
-  );
+    });
+  });
 
   it("leaves none in the log or in a run's row, where its words are kept without them", async () => {
     holdsNone(server.logs.lines, "the log", [...NEVER, SESSION]);
