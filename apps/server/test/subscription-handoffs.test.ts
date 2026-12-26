@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { subscriptionRoutes as routes } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import { applicationDatabaseError } from "../src/db/errors.ts";
+import { applicationDatabaseError, CommitUnknown } from "../src/db/errors.ts";
 import { auditEvents, deliveries, jobs, sendings, subscriptions } from "../src/db/schema.ts";
 import * as calendar from "../src/subscriptions/schedule.ts";
 import { CLUSTER_DATABASES } from "./support/cluster.ts";
@@ -212,4 +212,49 @@ test("a save changes nothing when a report came due after its preview, and says 
   await other.ok(routes.save, { body: { ...shown.body, expected: { nextAt, due: true } } });
   await b.jobs.runDue();
   expect(await w.state()).toMatchObject({ reports: 1, results: ["Sent"], next: nextAt });
+});
+
+test("what a server saw of its own handoff says nothing of the one another server made since", async (w) => {
+  const { a, b, c, relay, options } = w;
+  await sendNow(w);
+  // One attempt was used before either server came to a handoff, so the second is the last.
+  await c.db.update(jobs).set({ attempts: 1 }).where(eq(jobs.kind, "subscription"));
+  const begin = a.db.transaction.bind(a.db);
+  const resume = opening();
+  let lost = false;
+  try {
+    options.holdData = true;
+    const offers = () => relay.commands.filter((command) => command === "DATA").length;
+    const before = offers();
+    const first = a.jobs.runNext();
+    await vi.waitFor(() => expect(offers()).toBe(before + 1), { timeout: 25_000 });
+    // Stopped before the relay had the message, it writes "failed", and never hears that it did.
+    vi.spyOn(a.db, "transaction").mockImplementation(async (work, settings) => {
+      if (lost) await resume.promise;
+      const result = await begin(work, settings);
+      if (!lost && (await receipts(w))[0]?.outcome === "failed") {
+        lost = true;
+        throw new CommitUnknown(new Error("the answer to the commit was lost"));
+      }
+      return result;
+    });
+    const stopping = a.jobs.stop();
+    await vi.waitFor(() => expect(lost).toBe(true), { timeout: 10_000 });
+    options.holdData = false;
+    options.holdAnswer = true;
+    const second = takeOver(w);
+    try {
+      await vi.waitFor(() => expect(relay.messages).toHaveLength(2), { timeout: 25_000 });
+      resume.open();
+      await Promise.all([first, stopping]);
+      expect(await receipts(w)).toMatchObject([{ outcome: null, finishedAt: null }]);
+    } finally {
+      await b.jobs.stop();
+      await second;
+    }
+  } finally {
+    resume.open();
+  }
+  await calendar.dueSubscriptions(a);
+  expect(await w.state()).toMatchObject({ results: [DOUBTFUL] });
 });
