@@ -1137,9 +1137,9 @@ in as a user with a key pair; passwords and OAuth are not supported.
 | Connections at most (advanced) | 8 | How many statements each Novi server runs on Snowflake at once. How many a warehouse runs at once depends on their size: its `MAX_CONCURRENCY_LEVEL`, 8 unless set, is what it aims at, small statements count for less, and large ones let fewer run beside them. The rest wait in its queue, within the question's time limit. |
 
 Write the names of the warehouse, the database, and the role as Snowflake
-shows them. A name made without quotes is kept in capitals: `NOVI_WH`,
-not `novi_wh`. The form lists the warehouses and databases the user may
-use, once the key is in.
+shows them. A name made without quotes is kept in capitals, so what the
+statements below call `novi_wh` is entered in capitals. The form lists the
+warehouses and databases the user may use, once the key is in.
 
 **A user that can only read.** The SQL API has no read-only mode. Novi
 runs one statement at a time and refuses those that do not start by
@@ -1154,50 +1154,31 @@ openssl rsa -in rsa_key.p8 -pubout -out rsa_key.pub
 ```
 
 ```sql
-CREATE WAREHOUSE NOVI_WH
+CREATE WAREHOUSE novi_wh
   WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 60 AUTO_RESUME = TRUE INITIALLY_SUSPENDED = TRUE;
-CREATE ROLE NOVI_READER;
-GRANT USAGE ON WAREHOUSE NOVI_WH TO ROLE NOVI_READER;
-GRANT USAGE ON DATABASE SHOP TO ROLE NOVI_READER;
-GRANT USAGE ON ALL SCHEMAS IN DATABASE SHOP TO ROLE NOVI_READER;
-GRANT SELECT ON ALL TABLES IN DATABASE SHOP TO ROLE NOVI_READER;
-GRANT SELECT ON ALL VIEWS IN DATABASE SHOP TO ROLE NOVI_READER;
+CREATE ROLE novi_reader;
+GRANT USAGE ON WAREHOUSE novi_wh TO ROLE novi_reader;
+GRANT USAGE ON DATABASE shop TO ROLE novi_reader;
+GRANT USAGE ON ALL SCHEMAS IN DATABASE shop TO ROLE novi_reader;
+GRANT SELECT ON ALL TABLES IN DATABASE shop TO ROLE novi_reader;
+GRANT SELECT ON ALL VIEWS IN DATABASE shop TO ROLE novi_reader;
 -- Those made later:
-GRANT USAGE ON FUTURE SCHEMAS IN DATABASE SHOP TO ROLE NOVI_READER;
-GRANT SELECT ON FUTURE TABLES IN DATABASE SHOP TO ROLE NOVI_READER;
-GRANT SELECT ON FUTURE VIEWS IN DATABASE SHOP TO ROLE NOVI_READER;
+GRANT USAGE ON FUTURE SCHEMAS IN DATABASE shop TO ROLE novi_reader;
+GRANT SELECT ON FUTURE TABLES IN DATABASE shop TO ROLE novi_reader;
+GRANT SELECT ON FUTURE VIEWS IN DATABASE shop TO ROLE novi_reader;
 
-CREATE USER NOVI TYPE = SERVICE DEFAULT_ROLE = NOVI_READER DEFAULT_SECONDARY_ROLES = ();
-GRANT ROLE NOVI_READER TO USER NOVI;
+CREATE USER novi TYPE = SERVICE DEFAULT_ROLE = novi_reader DEFAULT_SECONDARY_ROLES = ();
+GRANT ROLE novi_reader TO USER novi;
 -- The lines of rsa_key.pub between BEGIN and END, joined:
-ALTER USER NOVI ADD KEY PAIR NOVI_KEY PUBLIC_KEY = 'MIIBIjANBgkqh...';
+ALTER USER novi ADD KEY PAIR novi_key PUBLIC_KEY = 'MIIBIjANBgkqh...';
 ```
 
-- <a id="what-the-role-may-read"></a>**The role may read more than what
-  these statements grant**, in this database and in others: every role has
-  what is granted to `PUBLIC` and to the roles granted to it. Look before
-  you connect, and take back what questions should not reach:
-
-  ```sql
-  SHOW GRANTS TO ROLE PUBLIC;
-  SHOW GRANTS TO ROLE NOVI_READER;   -- the roles granted to it too, one by one
-  ```
-
+- Look at [what the role may read](#what-the-role-may-read) before you
+  connect, and give each data source that may read other things
+  [a user of its own](#one-user-for-each-reach).
 - `DEFAULT_SECONDARY_ROLES = ()` keeps the user to the one role: with
   `ALL`, Snowflake's default, a statement may also use what the user's
   other roles may, and what is granted to the user directly.
-- <a id="one-user-for-each-reach"></a>**A data source that may read other
-  things than another gets a Snowflake user of its own**, not only a role
-  of its own. The role bounds what a statement reads from tables. It does
-  not bound what the user's earlier statements gave: Snowflake keeps each
-  result for 24 hours and hands it to the user who ran the statement,
-  whatever role they have by then
-  ([`RESULT_SCAN`](https://docs.snowflake.com/en/sql-reference/functions/result_scan)),
-  and its query history shows a user the text of all of their own
-  statements. So with one user for two data sources, someone who may write
-  SQL on one can read what the other was asked. Novi refuses a statement
-  that names `RESULT_SCAN`, which does not stop a view or a function that
-  calls it.
 - Give the role no `MONITOR` or `OPERATE` on a warehouse: with either, the
   query history shows it every user's statements there.
 - External tables, materialized views, and dynamic tables are granted by
@@ -1243,9 +1224,9 @@ Bound it with a small warehouse of Novi's own, a short `AUTO_SUSPEND`, and
 a resource monitor that stops it:
 
 ```sql
-CREATE RESOURCE MONITOR NOVI_MONITOR WITH CREDIT_QUOTA = 50 FREQUENCY = MONTHLY
+CREATE RESOURCE MONITOR novi_monitor WITH CREDIT_QUOTA = 50 FREQUENCY = MONTHLY
   START_TIMESTAMP = IMMEDIATELY TRIGGERS ON 100 PERCENT DO SUSPEND;
-ALTER WAREHOUSE NOVI_WH SET RESOURCE_MONITOR = NOVI_MONITOR;
+ALTER WAREHOUSE novi_wh SET RESOURCE_MONITOR = novi_monitor;
 ```
 
 Questions then fail saying the warehouse has used its credits. One that is
@@ -1313,11 +1294,11 @@ The time a statement waits for a suspended warehouse to start, or in its
 queue, counts against the question's limit.
 
 **Checking Novi against an account.** With a user whose role may create
-schemas in the database (not `NOVI_READER`), and its key in a file without
-a passphrase:
+schemas in the database (not the one made above), and its key in a file
+without a passphrase:
 
 ```sh
-export NOVI_TEST_SNOWFLAKE_URL='snowflake://NOVI_TEST@myorg-myaccount/NOVI_TEST?warehouse=NOVI_WH&role=NOVI_TESTER&key=/path/to/rsa_key.p8'
+export NOVI_TEST_SNOWFLAKE_URL='snowflake://TESTER@myorg-myaccount/SCRATCH?warehouse=SMALL&role=TESTER&key=/path/to/rsa_key.p8'
 pnpm --filter @novi/sql test          # the compiler's suites on the account
 pnpm --filter @novi/connectors test   # the driver's conformance suite
 ```
@@ -1344,6 +1325,32 @@ Only a run on an account shows:
 - the codes of a warehouse that is suspended or cannot start, and of a role
   that may not read a table, which Novi also tells by their words;
 - how soon a cancelled statement ends.
+
+#### What the role may read
+
+More than what the statements above grant, in this database and in
+others: every role has what is granted to `PUBLIC` and to the roles
+granted to it. Look before you connect, and take back what questions
+should not reach:
+
+```sql
+SHOW GRANTS TO ROLE PUBLIC;
+SHOW GRANTS TO ROLE novi_reader;   -- the roles granted to it too, one by one
+```
+
+#### One user for each reach
+
+A data source that may read other things than another gets a Snowflake
+user of its own, not only a role of its own. The role bounds what a
+statement reads from tables. It does not bound what the user's earlier
+statements gave: Snowflake keeps each result for 24 hours and hands it to
+the user who ran the statement, whatever role they have by then
+([`RESULT_SCAN`](https://docs.snowflake.com/en/sql-reference/functions/result_scan)),
+and its query history shows a user the text of all of their own
+statements. So with one user for two data sources, someone who may write
+SQL on one can read what the other was asked. Novi refuses a statement
+that names `RESULT_SCAN`, which does not stop a view or a function that
+calls it.
 
 ### Databricks
 
