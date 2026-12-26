@@ -2,7 +2,7 @@ import type { InstanceSettings, Query, RelationInfo } from "@novi/core";
 import { requiredMetadata } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
-import { type AccessChecker, contentAllows } from "../access/checker.ts";
+import { type AccessChecker, contentAllows, type QuestionPlace } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import {
   type OwnerDashboard,
@@ -142,15 +142,17 @@ export class QueryScope {
     if (!read) return undefined;
     const { row, owner, place } = read;
     if (row) return { row, trashed: isTrashed(await questionTrash(this.checker, row, owner)) };
-    const level = place === null ? "none" : await this.checker.collectionLevel(place);
+    const level = await this.checker.questionContentLevel(place);
     if (contentAllows(level, "view")) throw newerVersion("question");
     return undefined;
   }
 
   /**
    * Reads together saved questions about to be asked for one by one (a
-   * dashboard's cards), each with where it is, which is read after it. It
-   * refuses nothing: `stored` decides each.
+   * dashboard's cards), each with the dashboard it belongs to, which is
+   * read after it, and the access their places need. It decides nothing:
+   * a dashboard may move before a question of its is asked for, so where
+   * it is then is asked then (`canViewQuestion`).
    */
   async loadQuestions(ids: readonly string[]): Promise<void> {
     const missing = [...new Set(ids)].filter((id) => !this.#read.has(id));
@@ -166,12 +168,17 @@ export class QueryScope {
         {
           row,
           owner: owners.get(known.dashboardId ?? ""),
-          place: questionPlace(known, owners),
+          place: {
+            collectionId: known.collectionId ?? null,
+            dashboardId: known.dashboardId ?? null,
+          },
         },
       ]),
     );
     // One read of every path these need.
-    await this.checker.collectionLevels([...read.values()].flatMap(({ place }) => place ?? []));
+    await this.checker.collectionLevels(
+      rows.flatMap(({ known }) => questionPlace(known, owners) ?? []),
+    );
     for (const id of missing) if (!this.#read.has(id)) this.#read.set(id, read.get(id) ?? null);
   }
 
@@ -185,15 +192,16 @@ export class QueryScope {
     return stored && !stored.trashed ? stored.row : undefined;
   }
 
-  /** Whether the subject may see a question's collection (or its dashboard's): `view` or more. */
+  /**
+   * Whether the subject may see a question's collection (or its dashboard's,
+   * as it is when this is first asked): `view` or more.
+   */
   canViewQuestion(row: QuestionRow): Promise<boolean> {
     let viewable = this.#viewable.get(row.id);
     if (!viewable) {
-      // Where it is was read with it, after its row (`loadQuestions`).
-      const place = this.#read.get(row.id)?.place;
-      viewable = (
-        place ? this.checker.collectionLevel(place) : this.checker.questionContentLevel(row)
-      ).then((level) => contentAllows(level, "view"));
+      viewable = this.checker
+        .questionContentLevel(row)
+        .then((level) => contentAllows(level, "view"));
       this.#viewable.set(row.id, viewable);
     }
     return viewable;
@@ -204,8 +212,8 @@ export class QueryScope {
 interface ReadQuestion {
   row: QuestionRow | null;
   owner: OwnerDashboard | undefined;
-  /** The collection that decides who sees it. */
-  place: string | null;
+  /** What its row says of where it is. */
+  place: QuestionPlace;
 }
 
 /** A saved question as stored, with whether it is in the trash. */

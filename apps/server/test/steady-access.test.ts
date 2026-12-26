@@ -9,6 +9,7 @@ import {
   newId,
   permissionRoutes,
   questionRoutes,
+  runRoutes,
   searchRoutes,
   subscriptionRoutes,
   trashRoutes,
@@ -19,9 +20,11 @@ import { accessFor } from "../src/access/checker.ts";
 import { type DatabaseHandle, openEmbeddedDatabase } from "../src/db/database.ts";
 import { collections, dashboards, subscriptions } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
+import { scopeFor } from "../src/pipeline/scope.ts";
 import { type Between, betweenStatements } from "./support/between.ts";
-import { documentOf } from "./support/dashboards.ts";
+import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
+import { runEvents } from "./support/sample-world.ts";
 import { changePerson } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -37,6 +40,8 @@ const MARKER = "Made after";
 /** The grants of the person's groups being read to decide on, not when they are asked for again. */
 const READS_DATA_GRANTS = /^select ".* from "data_grants"/s;
 const READS_CONTENT_GRANTS = /^select ".* from "content_grants"/s;
+/** Where the dashboards of questions are being read. */
+const READS_DASHBOARDS = /^select ".* from "dashboards"/s;
 
 interface Opened {
   database: DatabaseHandle;
@@ -350,17 +355,36 @@ for (const { on, there, open } of DATABASES) {
       const { services } = world.server;
       const viewer = await loadUserSubject(services.db, world.ids.viewer, null);
       if (!viewer) throw new Error("There is no viewer.");
-      const checker = accessFor(services, viewer);
-      const place = { collectionId: null, dashboardId: world.ids.dashboard };
+      const own = await addOwnedQuestion(world.admin, world.ids.dashboard, {
+        name: "The dashboard's own",
+        query: world.orders(),
+      });
       const move = (collectionId: string) =>
         services.db
           .update(dashboards)
           .set({ collectionId })
           .where(eq(dashboards.id, world.ids.dashboard));
-      expect(await checker.questionContentLevel(place)).toBe("view");
-      await move(world.ids.finance);
+      /** Whether a run of it is refused as a question the viewer may not see. */
+      const refused = async () => {
+        const run = { params: { id: own.id }, body: {} };
+        const events = await runEvents(world.viewer, runRoutes.question, run);
+        return events.some((event) => event.type === "error" && event.error.code === "not-found");
+      };
+      expect(await refused()).toBe(false);
       try {
-        expect(await checker.questionContentLevel(place)).toBe("none");
+        // Read with others and then asked for, as a run's cards are.
+        const scope = scopeFor(services, accessFor(services, viewer));
+        await scope.loadQuestions([own.id]);
+        const row = await scope.question(own.id);
+        if (!row) throw new Error("There is no such question.");
+        await move(world.ids.finance);
+        expect(await scope.canViewQuestion(row)).toBe(false);
+
+        // Moved while a run reads where the question is, before it is first decided.
+        await move(world.ids.shared);
+        const change = between(READS_DASHBOARDS, () => move(world.ids.finance));
+        expect(await refused()).toBe(true);
+        expect(change.made()).toBe(1);
       } finally {
         await move(world.ids.shared);
       }
