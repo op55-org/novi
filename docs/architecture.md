@@ -5502,9 +5502,18 @@ says how.
   not a measure, wherever columns are moved or hidden, and under no
   measure; with none shown, the row alone is named "Total".
 - **No mark covers another.** A chart along an axis fits where each row
-  has a place of its own along it, or one place and one more grouping (not
-  a time) that splits its numbers into series; otherwise it does not fit,
-  says why, and the automatic choice draws a pivot or a table. Several
+  has a place of its own along it, however many places there are, or one
+  place and one more grouping (not a time) that splits its numbers into
+  series; otherwise it does not fit, says why, and the automatic choice
+  draws a pivot or a table. Whether two rows share a place is known exactly
+  up to the row limit (`ColumnStats.unique`), where the count of a column's
+  values stops at 1,000: a daily line over ten years fits as one over a
+  month does. So do a trend, whose last period has one before it, and a
+  waterfall, whose running total is read as a line once its steps are thin;
+  past 60 steps its axis leaves out the names that would meet. A funnel is
+  not drawn along an axis: its steps share the chart's height, so past
+  eight it ranks below a table. One a person chose is drawn however long
+  where its number adds up, and to 1,000 steps where it does not. Several
   numbers split by a grouping draw a series for each pair of number and
   value ("Revenue, North"); stacked, each number stacks apart. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along

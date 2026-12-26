@@ -4,6 +4,7 @@ import {
   type ChartConfig,
   type ChartMark,
   type ColumnInput,
+  category,
   encodedCategory,
   table,
   text,
@@ -322,11 +323,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         ? say("{step} · total {total}", { step: stepText(amount), total: balanceText(after) })
         : say("total {total}", { total: balanceText(after) }),
     );
-    const readWords = [...new Set(read)];
-    columns[STEP_TEXT] = encodedCategory(
-      Int32Array.from(read, (one) => readWords.indexOf(one)),
-      readWords,
-    );
+    columns[STEP_TEXT] = category(read);
     const rows: HercegTable = table(columns, { origin: source });
     // A closing balance the steps before it do not add up to is drawn as
     // given, and both are said; one that no step comes before is only a balance.
@@ -363,7 +360,6 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         const step = stepText(amount);
         return settings.labels === "both" ? `${step} · ${balanceText(after)}` : step;
       });
-      const words = [...new Set(texts)];
       written.push(
         text(
           table({
@@ -371,10 +367,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
             [VALUE_AT]: Float64Array.from(bodies, ({ before, after }) =>
               Math.max(before, Number(after)),
             ),
-            [VALUE_TEXT]: encodedCategory(
-              Int32Array.from(texts, (one) => words.indexOf(one)),
-              words,
-            ),
+            [VALUE_TEXT]: category(texts),
           }),
           {
             id: "values",
@@ -412,13 +405,17 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         ...(format ? { format } : {}),
         ...wholeTicks([y]),
       },
-      // Every step is named, its name turned where the names would meet.
+      // Every step is named, its name turned where the names would meet; of more steps than
+      // names fit beside each other turned, those that would still meet are left out.
       ...(settings.showXAxis
         ? {
             guides: [
               axis({
                 scale: "x",
-                labels: { overlap: "show", rotation: { candidates: [0, -45, -90] } },
+                labels: {
+                  overlap: steps.length > NAMED_STEPS ? "hide" : "show",
+                  rotation: { candidates: [0, -45, -90] },
+                },
               }),
             ],
           }
@@ -459,6 +456,9 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     };
   },
 };
+
+/** The most steps whose names all stand along the axis. */
+const NAMED_STEPS = 60;
 
 /** The field of each step's role in the table Herceg is handed: no column of the result is named so. */
 const ROLE = "role";

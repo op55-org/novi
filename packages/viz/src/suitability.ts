@@ -10,7 +10,7 @@ import {
 } from "./columns.ts";
 import type { Suitability } from "./contracts.ts";
 import { ownValue } from "./records.ts";
-import { DISTINCT_CAP, type ResultStats, statsOf } from "./stats.ts";
+import { DISTINCT_CAP, oneRowAValue, type ResultStats, statsOf } from "./stats.ts";
 
 /**
  * What visualizations' fits are written with: a result's shape, and the
@@ -86,12 +86,8 @@ export function nestedNames(
     [a, b],
     [b, a],
   ] as const) {
-    const own = statsOf(stats, inner.name);
-    if (
-      !own.distinctCapped &&
-      own.distinct === stats.rowCount &&
-      statsOf(stats, outer.name).distinct < own.distinct
-    ) {
+    // A value for each row is the most a grouping has: one without has fewer.
+    if (oneRowAValue(stats, inner.name) && !oneRowAValue(stats, outer.name)) {
       return { inner, outer };
     }
   }
@@ -179,19 +175,17 @@ export function barsAlong(x: VizColumn): string | undefined {
 }
 
 /**
- * Whether each row has a place of its own along `x`: no two rows share a
- * value. Rows with none share the empty group's place along names; along
- * times and numbers they are not drawn (and are counted), so take none.
+ * Whether each row has a place of its own along `x`, however many places
+ * there are: no two rows share a value. Rows with none share the empty
+ * group's place along names; along times and numbers they are not drawn
+ * (and are counted), so take none.
  */
 export function onePerPlace(stats: ResultStats, x: VizColumn): boolean {
   // Statistics made without rows know nothing of the values: as grouped.
   if (ownValue(stats.columns, x.name) === undefined) return true;
   const own = statsOf(stats, x.name);
-  const missing = Math.round(own.missing * stats.rowCount);
   const named = family(x) === "string" || family(x) === "boolean";
-  return (
-    !own.distinctCapped && own.distinct + (named ? Math.min(missing, 1) : missing) >= stats.rowCount
-  );
+  return own.unique && (!named || Math.round(own.missing * stats.rowCount) <= 1);
 }
 
 /** Why a chart along an axis would draw three groupings over each other. */
@@ -203,14 +197,6 @@ export const SPLIT_BY_NAMES =
 /** Why a chart along an axis would draw rows sharing a place over each other. */
 export const ONE_ROW_PER_PLACE =
   "Needs one row for each value along the axis: summarize the rows by it first.";
-
-/**
- * The reason given where a result has one row for each of its `values`
- * ("steps", "periods") and more of them than are counted, which
- * `onePerPlace` takes as rows that may share a place.
- */
-export const atMostCounted = (values: string): string =>
-  `Needs ${DISTINCT_CAP.toLocaleString("en-US")} ${values} at most.`;
 
 /**
  * Why a chart along `x` would draw rows over each other (bars covering
@@ -231,7 +217,6 @@ export function covering(
   if (stats.uniqueGroups === false) return ONE_ROW_PER_PLACE;
   if (shape.dimensions.length > 2) return TWO_GROUPINGS;
   const other = shape.dimensions.find((column) => column !== x);
-  if (other === undefined && stats.uniqueGroups) return atMostCounted("values along the axis");
   if (!split || other === undefined) return ONE_ROW_PER_PLACE;
   if (isTemporal(other)) return SPLIT_BY_NAMES;
   return undefined;

@@ -124,6 +124,22 @@
   expect=role=button[name="Previous 30 days"]
   shot=22-filter-time
 
+# Three years of orders by day, more days than a column's values are counted: one line.
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Add a measure"]
+  click=role=option[name="Count of rows"]
+  expect=css=.viz-tile
+  click=role=button[name="Add a grouping"]
+  click=role=option[name=/^Created at/]
+  click=role=option[name=/^Day/]
+  expect=role=button[name="Chart type: Automatic, Line"]
+  expect=css=.viz-chart svg, .viz-chart canvas
+  eval=(() => { const said = document.querySelector(".question-result__footer").textContent; const days = Number((/([\d,]+) rows/.exec(said)?.[1] ?? "").replace(",", "")); if (!(days > 1000)) throw new Error(`Expected more than 1,000 days: ${said}`); })()
+  wait=600
+  shot=22-three-years-by-day
+
 # A run that cannot reach the server: the error, with Retry.
 /question/new
   click=role=option[name="Orders"]

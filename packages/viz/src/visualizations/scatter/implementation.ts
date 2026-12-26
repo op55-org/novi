@@ -51,7 +51,7 @@ import {
   seriesSection,
   titleSection,
 } from "../../settings.ts";
-import { statsOf } from "../../stats.ts";
+import { oneRowAValue, statsOf } from "../../stats.ts";
 import { paletteColor } from "../../theme.ts";
 import { endsToTry, spanOf } from "../../variations.ts";
 
@@ -256,14 +256,9 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       (column) => column.kind === "breakout" && column.name !== x.name && column.name !== y.name,
     );
     const [naming] = names;
-    const own = naming === undefined ? undefined : statsOf(stats, naming.name);
     const itemKey =
-      names.length === 1 &&
-      own !== undefined &&
-      !own.distinctCapped &&
-      own.distinct === stats.rowCount &&
-      own.missing === 0
-        ? naming?.name
+      names.length === 1 && naming !== undefined && oneRowAValue(stats, naming.name)
+        ? naming.name
         : undefined;
 
     const keys = color ? categoryValues(table, color.name) : [y.name];
