@@ -8128,7 +8128,9 @@ that it is shown as a table.
 Grids and pivots use the same Herceg models as the app, including the
 model's group and measure titles and totals. A cell over 4 KiB becomes
 an omission notice before the worker sends the table back. Each of two sending slots has at most one drawing
-worker. It accepts results and settings, checks the static markup again
+worker. Starting it and loading the charts has a minute of its own, since a
+small server takes long over it, and a drawing 15 seconds from when the
+worker begins it (`DRAWING_LIMITS`). It accepts results and settings, checks the static markup again
 before rasterizing, and limits drawings to 8 MiB of SVG and 1216 by
 1920 pixels. The sending caches up to 10 MiB of output by a digest of
 the answer, title, locale and settings. The run id, elapsed time and

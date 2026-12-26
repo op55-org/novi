@@ -16,6 +16,7 @@ import type { Clock } from "./platform/clock.ts";
 import type { Logger } from "./platform/logger.ts";
 import type { PasswordHasher } from "./platform/passwords.ts";
 import type { SecretBox } from "./platform/secret-box.ts";
+import type { DrawingLimits } from "./subscriptions/pictures.ts";
 
 /**
  * What the server's modules share: built once by `createApp` and passed to
@@ -47,6 +48,8 @@ export interface Services {
   appDocuments: AppDocuments;
   /** The module that lists the visualizations reports are drawn with (`subscriptions/visualizations.ts`). */
   visualizations: URL;
+  /** How long a report waits for the thread that draws its charts. */
+  drawing: DrawingLimits;
   /** Whether the database answers and has this release's schema. */
   ready: () => Promise<Readiness>;
   /** Whether a newer release has upgraded the database, as last looked; requests are refused while so. */

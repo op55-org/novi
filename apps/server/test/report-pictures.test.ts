@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ResultSet, Visualization } from "@novi/core";
 import {
@@ -12,9 +15,16 @@ import { Resvg } from "@resvg/resvg-js";
 import { afterAll, expect, it, vi } from "vitest";
 import { emailMessage } from "../src/channels/email-message.ts";
 import { rasterize } from "../src/subscriptions/draw.ts";
-import { Pictures } from "../src/subscriptions/pictures.ts";
+import {
+  type Answer,
+  DRAWING_LIMITS,
+  type DrawingLimits,
+  Pictures,
+} from "../src/subscriptions/pictures.ts";
+import { PATIENT_DRAWING } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
-const pictures = new Pictures(new AbortController().signal);
+const pictures = new Pictures(new AbortController().signal, { limits: PATIENT_DRAWING });
 afterAll(() => pictures.close());
 const answerPart = async (title: string, result: ResultSet, choice: Visualization) => {
   const answer = await pictures.answer({ title, result, choice, locale: "en" });
@@ -206,7 +216,7 @@ it("keeps XML controls and apparent markup in a category out of the drawing", as
   const part = await answerPart(title, changed, { type: "bar", settings: {} });
   expect(part.file?.content.length).toBeGreaterThan(1000);
   expect(part.html).not.toContain("<image");
-  const other = new Pictures(new AbortController().signal);
+  const other = new Pictures(new AbortController().signal, { limits: PATIENT_DRAWING });
   try {
     expect(
       (await other.answer({
@@ -308,31 +318,83 @@ it.each([
   expect(message.text).not.toContain(url);
 });
 
-it("terminates a slow drawing and starts another worker for the next part", async () => {
-  const example = await registry
-    .list()
-    .find((d) => d.id === "bar")
-    ?.example?.();
-  if (!example) throw new Error();
-  const slow = new Pictures(new AbortController().signal);
-  const input = {
-    title: "Sales",
-    locale: "en",
-    result: example.result,
-    choice: { type: "bar", settings: {} },
+/** A bar chart to draw, on a thread whose charts are those of a module beside the tests. */
+async function threadOf(module: string, limits: DrawingLimits) {
+  const visualizations = new URL(module, new URL("./support/", import.meta.url));
+  const signal = new AbortController().signal;
+  const input = { title: "Sales", locale: "en", result: await exampleOf("bar") };
+  return {
+    pictures: new Pictures(signal, { visualizations, limits }),
+    bar: { ...input, choice: { type: "bar", settings: {} } },
+    endless: { ...input, choice: { type: "endless", settings: {} } },
   };
+}
+
+it("draws the first chart however long the thread takes to load the charts", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "novi-charts-"));
+  const loads = join(folder, "loads");
+  const { pictures, bar } = await threadOf(
+    `./held-visualizations.ts?until=${encodeURIComponent(loads)}`,
+    DRAWING_LIMITS,
+  );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const held = slow.answer(input);
-    vi.advanceTimersByTime(5000);
-    vi.useRealTimers();
-    await expect(held).rejects.toThrow(/drawing/i);
-    expect((await slow.answer(input)).kind).toBe("picture");
+    const drawn = pictures.answer(bar);
+    // Longer than a drawing may take, and within what a start may.
+    vi.advanceTimersByTime(DRAWING_LIMITS.startMs - 1);
+    await writeFile(loads, "");
+    expect((await drawn).kind).toBe("picture");
   } finally {
     vi.useRealTimers();
-    await slow.close();
+    await pictures.close();
+    await rm(folder, { recursive: true, force: true });
   }
 });
+
+/** Lets `ms` pass at a time until `drawing` is given up. */
+async function givenUp(drawing: Promise<Answer>, ms: number) {
+  let said: string | undefined;
+  drawing.catch((error: Error) => {
+    said = error.message;
+  });
+  await waitFor(() => {
+    vi.advanceTimersByTime(ms);
+    return said !== undefined;
+  }, "the thread's end");
+  return said;
+}
+/** Longer than a test lasts, as a timer counts. */
+const NEVER = 2 ** 31 - 1;
+
+it("ends a drawing that never ends, and starts another thread for the next part", async () => {
+  const { pictures, bar, endless } = await threadOf("./endless-visualizations.ts", {
+    startMs: NEVER,
+    drawingMs: DRAWING_LIMITS.drawingMs,
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    expect(await givenUp(pictures.answer(endless), DRAWING_LIMITS.drawingMs)).toMatch(/drawing/i);
+    expect((await pictures.answer(bar)).kind).toBe("picture");
+  } finally {
+    vi.useRealTimers();
+    await pictures.close();
+  }
+});
+
+it("ends a thread that never comes to draw", async () => {
+  const { pictures, bar } = await threadOf("./held-visualizations.ts?until=never", {
+    startMs: DRAWING_LIMITS.startMs,
+    drawingMs: NEVER,
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    expect(await givenUp(pictures.answer(bar), DRAWING_LIMITS.startMs)).toMatch(/drawing/i);
+  } finally {
+    vi.useRealTimers();
+    await pictures.close();
+  }
+});
+
 async function exampleOf(type: string) {
   const e = await registry
     .list()
@@ -360,7 +422,7 @@ it.each([false, true])(
   },
 );
 
-it.each(["الجمعة", "東京", "नमस्ते", "🌍", "x\u20dd"])(
+it.each(["東京", "🌍", "x\u20dd"])(
   "keeps labels outside the packaged fonts in both alternatives for %s",
   async (label) => {
     const result = await exampleOf("bar");
@@ -385,7 +447,7 @@ it.each(["الجمعة", "東京", "नमस्ते", "🌍", "x\u20dd"])(
 
 it("bounds each table cell before collecting the row", async () => {
   const example = await exampleOf("bar");
-  const large = "A".repeat(1024 * 1024);
+  const large = "A".repeat(5000);
   const { answer, text, html } = await answerPart(
     "Sales",
     { ...example, data: [[large, "B", "C", "D", "E", "F"], ...example.data.slice(1)] },

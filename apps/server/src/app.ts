@@ -46,6 +46,7 @@ import type { SecretBox } from "./platform/secret-box.ts";
 import { reportingStop, type StopStep } from "./platform/stopping.ts";
 import { readBaseMap } from "./services/settings.ts";
 import type { Services } from "./services.ts";
+import { DRAWING_LIMITS, type DrawingLimits } from "./subscriptions/pictures.ts";
 import { mountOneClick } from "./subscriptions/routes.ts";
 import { BUILTIN_VISUALIZATIONS } from "./subscriptions/visualizations.ts";
 
@@ -68,6 +69,8 @@ export interface AppDependencies {
   functions?: FunctionRegistry | undefined;
   /** The module that lists the visualizations reports are drawn with; Novi's own when absent. */
   visualizations?: URL | undefined;
+  /** How long a report waits for the thread that draws its charts (tests lengthen it). */
+  drawing?: DrawingLimits;
   /** Limits of query runs beyond those configuration sets (tests lower them). */
   runLimits?: Partial<RunLimits>;
   connectContext: ConnectContextFactory;
@@ -216,6 +219,7 @@ export function createApp(deps: AppDependencies): NoviApp {
       logger: deps.logger,
     }),
     visualizations: deps.visualizations ?? BUILTIN_VISUALIZATIONS,
+    drawing: deps.drawing ?? DRAWING_LIMITS,
     membership,
     ready: async () =>
       stopping ? { ok: false as const, reason: "This server is stopping." } : deps.ready(),

@@ -32,6 +32,7 @@ import type { Clock } from "../../src/platform/clock.ts";
 import { memoryLogger } from "../../src/platform/logger.ts";
 import { createPasswordHasher, type PasswordHasher } from "../../src/platform/passwords.ts";
 import { createSecretBox } from "../../src/platform/secret-box.ts";
+import type { DrawingLimits } from "../../src/subscriptions/pictures.ts";
 import { type TestDatabase, testDatabase } from "./embedded.ts";
 import { createFakeDriver, type FakeState, fakeState, permissiveContext } from "./fake-driver.ts";
 
@@ -43,6 +44,11 @@ import { createFakeDriver, type FakeState, fakeState, permissiveContext } from "
 
 export const ORIGIN = "http://novi.test";
 export const TEST_KEY = Buffer.alloc(32, 7);
+/**
+ * How long a report of a test's server, the cluster's (`cluster.ts`) too, waits for its charts:
+ * reached only by a drawing that hangs, since how long one takes is the machine's.
+ */
+export const PATIENT_DRAWING: DrawingLimits = { startMs: 600_000, drawingMs: 600_000 };
 
 export interface ManualClock extends Clock {
   advance(ms: number): void;
@@ -146,6 +152,7 @@ async function serverOver(
     clock,
     passwords: options.passwords ?? createPasswordHasher({ cost: { ln: 4, r: 8, p: 1 } }),
     validateResponses: true,
+    drawing: PATIENT_DRAWING,
     webDist: options.webDist ?? null,
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.signIn ? { signIn: options.signIn } : {}),

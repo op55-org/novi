@@ -114,7 +114,10 @@ export function registerReports(services: Services) {
           callPart(services, { ...call, secrets: [...call.secrets, ...tokens] }, run);
         const handed: string[] = [];
         const session = part(() => channel.open(value, signal));
-        const pictures = new Pictures(signal, services.visualizations);
+        const pictures = new Pictures(signal, {
+          visualizations: services.visualizations,
+          limits: services.drawing,
+        });
         try {
           await sendCopies(
             {
