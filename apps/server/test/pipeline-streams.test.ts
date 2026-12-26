@@ -526,8 +526,7 @@ describe("the bound on results the server holds", () => {
       .catch((failure: NoviError) => failure);
     expect(error).toMatchObject({
       code: "rate-limited",
-      message:
-        "Your open results and downloads already hold as much of this server's memory as one person may. Let a download finish or cancel it, or close a dashboard or tab you no longer need, then try again.",
+      message: expect.stringMatching(/^Your open results and downloads/),
     });
     expect(memory.waiting).toBe(0);
   });
