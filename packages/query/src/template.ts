@@ -150,7 +150,9 @@ export function lex(
       const end =
         syntax.rawStrings === true && prefix === "r"
           ? rawEnd(text, i, char)
-          : quotedEnd(text, i, char, escaped);
+          : stringSyntax.triple === true && text.startsWith(char.repeat(3), i)
+            ? tripledEnd(text, i, char, escaped)
+            : quotedEnd(text, i, char, escaped);
       span?.("literal", i, end);
       keep(i, end);
       operand(end);
@@ -385,6 +387,17 @@ function quotedEnd(text: string, from: number, quote: string, backslash: boolean
   return text.length;
 }
 
+/** The end of a string opened by three of `quote`, which three more end. */
+function tripledEnd(text: string, from: number, quote: string, backslash: boolean): number {
+  let i = from + 3;
+  while (i < text.length) {
+    if (backslash && text[i] === "\\") i += 2;
+    else if (text.startsWith(quote.repeat(3), i)) return i + 3;
+    else i += 1;
+  }
+  return text.length;
+}
+
 /** The index after a `[…]` name starting at `from`; `]]` stands for one `]` where `doubled`. */
 function bracketEnd(text: string, from: number, doubled: boolean): number {
   let close = text.indexOf("]", from + 1);
@@ -506,25 +519,55 @@ const RESERVED = new Set(
     "false fetch following for foreign from full grant group groups having ilike in increment " +
     "index inner insert " +
     "intersect interval into is isnull join key keys lateral leading left like limit " +
-    "localtime localtimestamp minus mod natural not notnull null of offset on only or order " +
-    "outer over overlaps partition placing primary qualify range rank references regexp " +
-    "returning revoke right rlike row rows sample schema select session_user set similar some " +
-    "start symmetric system table tablesample then to trailing trigger true try_cast union " +
-    "unique update user using values variadic verbose when whenever where window with"
+    "assert_rows_modified at contains cube define enum escape exclude extract graph_table " +
+    "grouping hash if ignore localtime localtimestamp lookup merge minus mod natural new no " +
+    "not notnull null nulls of offset on only or order outer over overlaps partition placing " +
+    "preceding primary proto qualify range rank recursive references regexp respect " +
+    "returning revoke right rlike rollup row rows sample schema select session_user set " +
+    "similar some start struct symmetric system table tablesample then to trailing treat " +
+    "trigger true try_cast unbounded union unique unnest update user using values variadic " +
+    "verbose when whenever where window with within"
   ).split(" "),
 );
 
+/** The parts of a name that are quoted each by itself: itself alone, unless the syntax reads names as paths. */
+function nameParts(name: string, syntax: NativeSyntax): string[] {
+  const paths = syntax.identifierPaths;
+  if (paths === undefined) return [name];
+  const first =
+    paths.first === undefined ? undefined : new RegExp(`^(?:${paths.first})`).exec(name)?.[0];
+  const parts = first ? [first, ...name.slice(first.length + 1).split(".")] : name.split(".");
+  // An empty part is no name, so the dots are the name's own: quoted whole, it matches nothing.
+  return parts.includes("") ? [name] : parts;
+}
+
+/**
+ * A name in the syntax's first identifier quote, its quotes escaped; a path
+ * part by part (`NativeSyntax.identifierPaths`).
+ */
+export const quotedName = (name: string, syntax: NativeSyntax): string =>
+  nameParts(name, syntax)
+    .map((part) => quotedPart(part, syntax))
+    .join(".");
+
 /**
  * A table's or a column's name as SQL of this syntax writes it: bare when
- * it is a plain lower-case name that no engine reserves, else in the
- * syntax's first identifier quote, its quotes escaped. A bare name of
- * lower-case letters is read as itself by engines that fold unquoted names
- * to lower case and by those that keep or ignore case; one that folds them
- * to upper case (`identifierCase`) reads itself only in upper case.
+ * it is a plain lower-case name that no engine reserves, else quoted as
+ * `quotedName` quotes it, a path part by part. A bare name of lower-case
+ * letters is read as itself by engines that fold unquoted names to lower
+ * case and by those that keep or ignore case; one that folds them to upper
+ * case (`identifierCase`) reads itself only in upper case.
  */
-export function sqlName(name: string, syntax: NativeSyntax): string {
+export const sqlName = (name: string, syntax: NativeSyntax): string => {
   const plain = syntax.identifierCase === "upper" ? /^[A-Z_][A-Z0-9_]*$/ : /^[a-z_][a-z0-9_]*$/;
-  if (plain.test(name) && !RESERVED.has(name.toLowerCase())) return name;
+  return nameParts(name, syntax)
+    .map((part) =>
+      plain.test(part) && !RESERVED.has(part.toLowerCase()) ? part : quotedPart(part, syntax),
+    )
+    .join(".");
+};
+
+function quotedPart(name: string, syntax: NativeSyntax): string {
   const quote = syntax.identifiers[0] ?? '"';
   if (quote === "[") return `[${name.replaceAll("]", "]]")}]`;
   const escaped = syntax.identifierBackslash

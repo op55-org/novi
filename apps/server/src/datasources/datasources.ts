@@ -24,6 +24,7 @@ import { isUniqueViolation } from "../db/errors.ts";
 import { dataSources, jobs, storedResults, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { type EngineDefinition, engineLanguages } from "../engines.ts";
+import { functionsOf } from "../pipeline/pipeline.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -260,10 +261,8 @@ async function summarize(
     keyTypes: engine?.dialect?.keyTypes ?? [],
     ...(engine?.dialect
       ? {
-          functions: [...services.pipeline.supported(engine.dialect)].sort(),
-          ...(combining
-            ? { combines: [...services.pipeline.supported(combining.dialect)].sort() }
-            : {}),
+          ...functionsOf(services.pipeline, engine.dialect),
+          ...(combining ? combinesOf(functionsOf(services.pipeline, combining.dialect)) : {}),
           joinStrategies: JOIN_STRATEGIES.filter((strategy) =>
             engine.dialect?.joinStrategies.has(strategy),
           ),
@@ -273,6 +272,12 @@ async function summarize(
     ...(checker.isAdmin ? { tableCount: known.tables.get(row.id) ?? 0 } : {}),
   };
 }
+
+/** What the engine that combines data sources can run, as a data source's description says it. */
+const combinesOf = ({ functions, functionsWithheld }: ReturnType<typeof functionsOf>) => ({
+  combines: functions,
+  ...(functionsWithheld ? { combinesWithheld: functionsWithheld } : {}),
+});
 
 /** Each saved secret of a source that `given`, a form's new settings, leaves alone. */
 const secretStates = (

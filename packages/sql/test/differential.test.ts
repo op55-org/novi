@@ -2,7 +2,7 @@ import type { BaseType, ColumnExpr, Expr, NamedExpr, Stage, StructuredQuery } fr
 import { call, col, lit, metadataFrom, typeFamily } from "@novi/core";
 import { builtinFunctions, describe as describeQuery, resolve } from "@novi/query";
 import { describe, expect } from "vitest";
-import { compile, supportedFunctions } from "../src/index.ts";
+import { compile, dialectSupport } from "../src/index.ts";
 import { expectAgreed, forEachEngine, run, tidy, type Value } from "./engines.ts";
 import { type EngineId, relations, tableQuery } from "./fixtures.ts";
 import { mulberry32 } from "./random.ts";
@@ -144,17 +144,21 @@ forEachEngine(({ engines, it }) => {
         for (const engine of engines) {
           const metadata = metadataFrom(relations(engine.id));
           const query = build(engine.id);
-          const supports = supportedFunctions(engine.dialect, builtinFunctions());
+          const supports = dialectSupport(engine.dialect, builtinFunctions());
           const resolved = resolve(query, metadata, { supports });
           // A measure the engine cannot compute is refused by its data sources: the case does not apply.
           const unsupported = resolved.diagnostics.filter(
             (diagnostic) => diagnostic.code === "unsupported-function",
           );
           if (unsupported.length > 0 && unsupported.length === resolved.diagnostics.length) {
-            const lacks = Object.entries(engine.descriptor.differences.lacks ?? {});
+            const { lacks = {}, withholds = {} } = engine.descriptor.differences;
+            const reasons = [
+              ...Object.entries(lacks),
+              ...Object.entries(withholds).map(([fn, { why }]) => [fn, why] as const),
+            ];
             const used = JSON.stringify(query);
-            const reasons = lacks.filter(([fn]) => used.includes(`"fn":"${fn}"`));
-            context.skip(reasons.map(([, reason]) => reason).join(" "));
+            const met = reasons.filter(([fn]) => used.includes(`"fn":"${fn}"`));
+            context.skip(met.map(([, reason]) => reason).join(" "));
             return;
           }
           expect(resolved.diagnostics).toEqual([]);

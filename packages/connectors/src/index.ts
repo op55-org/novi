@@ -15,6 +15,7 @@ export {
 } from "./context.ts";
 export * from "./driver-kit.ts";
 export { athenaDriver } from "./drivers/athena/driver.ts";
+export { type BigqueryDriverOptions, bigqueryDriver } from "./drivers/bigquery/driver.ts";
 export { clickhouseDriver } from "./drivers/clickhouse/driver.ts";
 export { databricksDriver } from "./drivers/databricks/driver.ts";
 export { duckdbCombiner } from "./drivers/duckdb/combine.ts";

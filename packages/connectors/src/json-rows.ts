@@ -1,4 +1,3 @@
-import type { Readable } from "node:stream";
 import { READ_SLACK } from "./batch-bytes.ts";
 import { NO_ROOM, TOO_LONG } from "./lines.ts";
 import { ReadPast } from "./read-past.ts";
@@ -17,6 +16,11 @@ export interface JsonRowsOptions {
   skip?: readonly (readonly string[])[];
   /** The most bytes the document may hold besides its rows and what is skipped. */
   documentBytes: number;
+}
+
+/** An answer as it arrives: a stream, or one watched on its way. Its pieces are asked for one at a time. */
+export interface ArrivingAnswer extends AsyncIterable<Buffer> {
+  destroy(): unknown;
 }
 
 /** The error for an answer that is not the document `JsonRows` was told to read. */
@@ -86,7 +90,7 @@ const notJson = () => new UnreadableAnswer("An answer is not JSON.");
  * parses it refuses what is no JSON.
  */
 export class JsonRows {
-  readonly #stream: Readable;
+  readonly #stream: ArrivingAnswer;
   readonly #room: RunRoom | null;
   readonly #iterator: AsyncIterator<Buffer>;
   readonly #rows: string;
@@ -110,10 +114,10 @@ export class JsonRows {
   #pieces: Buffer[] = [];
   #held = 0;
 
-  constructor(stream: Readable, options: JsonRowsOptions, room?: RunRoom) {
+  constructor(stream: ArrivingAnswer, options: JsonRowsOptions, room?: RunRoom) {
     this.#stream = stream;
     this.#room = room ?? null;
-    this.#iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+    this.#iterator = stream[Symbol.asyncIterator]();
     this.#rows = pathOf(options.rows);
     this.#skip = new Set((options.skip ?? []).map(pathOf));
     this.#documentBytes = options.documentBytes;

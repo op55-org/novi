@@ -148,10 +148,14 @@ forEachEngine(({ engines, it }) => {
         const said = added(
           engine,
           { name: "said", params: [{ name: "condition", type: "boolean" }], returns: "string" },
-          ({ args }) => ({
-            sql: sql`CASE WHEN ${only(args)} THEN 'yes' WHEN NOT ${only(args)} THEN 'no' ELSE 'missing' END`,
-            type: "string",
-          }),
+          ({ args }) => {
+            const value = only(args);
+            const holds = engine.dialect.truth?.condition(value) ?? value;
+            return {
+              sql: sql`CASE WHEN ${holds} THEN 'yes' WHEN NOT ${holds} THEN 'no' ELSE 'missing' END`,
+              type: "string",
+            };
+          },
         );
         // The third product has no category.
         const gadgets = call("=", [col("category"), lit("Gadgets")]);

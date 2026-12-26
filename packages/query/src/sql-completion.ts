@@ -77,13 +77,21 @@ export function sqlCompletion(
   const aliases = new Map<string, TableName | null>();
   const reads = new Map<string, TableName>();
   const key = (name: string) => (syntax.identifierCase === "insensitive" ? lower(name) : name);
-  /** How many names a schema has in the text: its catalog's and its own, or its own alone. */
-  const names = syntax.catalogs === true ? 2 : 1;
+  /** How many names a schema has in the text at most: its catalog's and its own, or its own alone; any where names are paths. */
+  const names = syntax.identifierPaths
+    ? Number.POSITIVE_INFINITY
+    : syntax.catalogs === true
+      ? 2
+      : 1;
   /** A table by the names written for it, its schema's joined as the catalog of tables holds them. */
-  const tableOf = (written: readonly string[]): TableName => ({
-    schema: written.length === 1 ? null : written.slice(0, -1).join("."),
-    name: written[written.length - 1] ?? "",
-  });
+  const tableOf = (written: readonly string[]): TableName => {
+    // Several names of a path may stand in one pair of quotes.
+    const parts = syntax.identifierPaths ? written.join(".").split(".") : written;
+    return {
+      schema: parts.length === 1 ? null : parts.slice(0, -1).join("."),
+      name: parts[parts.length - 1] ?? "",
+    };
+  };
   for (let i = begin; i < (end < 0 ? tokens.length : end); i++) {
     if (!relationAt(i)) continue;
     const written = [tokens[i + 1]?.name];
@@ -113,6 +121,8 @@ export function sqlCompletion(
   if (first === undefined) return result;
   if (relation) return parts.length <= names ? { ...result, schema: parts.join(".") } : undefined;
   if (parts.length > names + 1) return undefined;
+  // What follows a table's name in a path is a field, and then the fields within it, which are not offered alone.
+  if (syntax.identifierPaths && parts.length > 1 && aliases.has(key(first))) return undefined;
   const table = parts.length === 1 ? aliases.get(key(first)) : tableOf(parts);
   if (table === null) return undefined;
   return { ...result, table: table ?? { schema: null, name: first } };

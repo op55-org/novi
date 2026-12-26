@@ -3,7 +3,7 @@ import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { beforeAll, describe, expect, it } from "vitest";
 import { compile, type Dialect, renderNative } from "../src/index.ts";
-import { type Engine, forEachDialect, forEachEngine, run } from "./engines.ts";
+import { type Engine, forEachDialect, forEachEngine, run, skippingFor } from "./engines.ts";
 import { DATASOURCE, type EngineId, relations, schemaOf, tableQuery } from "./fixtures.ts";
 
 /**
@@ -61,8 +61,11 @@ const compileOn = (engine: Engine, query: StructuredQuery) => {
   return compile(resolved, engine.dialect, { reportTimeZone: "UTC", weekStart: 1 });
 };
 
-forEachEngine(({ engines, it }) => {
+forEachEngine(({ engines, descriptor, it }) => {
+  const { plainNames } = descriptor.differences;
+  const named = skippingFor(it, plainNames);
   beforeAll(async () => {
+    if (plainNames !== undefined) return;
     for (const engine of engines) {
       await engine.create(
         HOSTILE_TABLE,
@@ -73,7 +76,7 @@ forEachEngine(({ engines, it }) => {
   });
 
   describe("identifiers", () => {
-    it("reads tables and columns with hostile names, quoted exactly as given", async () => {
+    named("reads tables and columns with hostile names, quoted exactly as given", async () => {
       for (const engine of engines) {
         const query: StructuredQuery = {
           ...tableQuery(engine.id, "orders"),

@@ -1,4 +1,5 @@
 import { ATHENA } from "./athena.ts";
+import { BIGQUERY } from "./bigquery.ts";
 import { CLICKHOUSE } from "./clickhouse.ts";
 import { DATABRICKS } from "./databricks.ts";
 import type { EngineDescriptor } from "./descriptor.ts";
@@ -33,6 +34,7 @@ export const REGISTERED: readonly EngineDescriptor[] = [
   DATABRICKS,
   TRINO,
   ATHENA,
+  BIGQUERY,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */

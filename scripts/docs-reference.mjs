@@ -238,7 +238,9 @@ const STOPPING = {
 
 async function engines() {
   const { engineLanguages } = await from("apps/server/src/engines.ts");
-  const { BUILTIN_FUNCTIONS, builtinFunctions } = await from("packages/query/src/index.ts");
+  const { BUILTIN_FUNCTIONS, builtinFunctions, valuesOfType } = await from(
+    "packages/query/src/index.ts",
+  );
   const { formulaName } = await from("packages/query/src/index.ts");
   const { supportedFunctions } = await from("packages/sql/src/index.ts");
   const all = await engineRegistry();
@@ -261,9 +263,13 @@ async function engines() {
   };
   const lacks = (engine) => {
     const supported = supportedFunctions(engine.dialect, builtinFunctions());
-    return BUILTIN_FUNCTIONS.filter((def) => !supported.has(def.name)).map(
-      (def) => `\`${formulaName(def)}\``,
-    );
+    const withheld = engine.dialect.withheld ?? {};
+    return BUILTIN_FUNCTIONS.flatMap((def) => {
+      const name = `\`${formulaName(def)}\``;
+      if (!supported.has(def.name)) return [name];
+      const types = Object.hasOwn(withheld, def.name) ? withheld[def.name] : [];
+      return types.length === 0 ? [] : [`${name} of ${listed(types.map(valuesOfType))}`];
+    });
   };
   return `# Database engines
 

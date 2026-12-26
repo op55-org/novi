@@ -12,7 +12,7 @@ import { idSchema } from "../ids.ts";
 import { keyTypesSchema } from "../metadata.ts";
 import { JOIN_STRATEGIES, languageIdSchema, nativeSyntaxSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
-import { timeZoneSchema } from "../types.ts";
+import { baseTypeSchema, timeZoneSchema } from "../types.ts";
 import {
   descriptionSchema,
   entityNameSchema,
@@ -324,12 +324,20 @@ export const datasourceSummarySchema = z.strictObject({
    */
   functions: z.array(z.string()).optional(),
   /**
+   * The types its engine does not compute a function of, by the name of a
+   * function in `functions`: the builder offers and accepts it of any
+   * other. Absent where it computes every function of all it takes.
+   */
+  functionsWithheld: z.record(z.string(), z.array(baseTypeSchema)).optional(),
+  /**
    * The functions the engine that combines data sources can run, by name:
    * the builder offers and accepts only these from where a question of
    * this data source joins another's rows. Absent where `functions` is,
    * or where this server combines no data sources.
    */
   combines: z.array(z.string()).optional(),
+  /** `functionsWithheld` of the engine that combines data sources, for `combines`. */
+  combinesWithheld: z.record(z.string(), z.array(baseTypeSchema)).optional(),
   /**
    * The languages its questions may be written in by hand, the first the
    * one a new question starts in. Absent when its engine is not available

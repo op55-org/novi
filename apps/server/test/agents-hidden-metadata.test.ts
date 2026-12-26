@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Client } from "@modelcontextprotocol/client";
+import { sqliteDriver } from "@novi/connectors";
 import {
   call,
   col,
@@ -8,6 +9,7 @@ import {
   runRoutes,
   type StructuredQuery,
 } from "@novi/core";
+import { sqlite } from "@novi/sql";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildSampleWorld, runEvents, type SampleWorld } from "./support/sample-world.ts";
@@ -16,7 +18,8 @@ import { tableIdOf } from "./support/tables.ts";
 /**
  * What a table's metadata tells beyond what a person may see, through the
  * tools and the app's own routes alike: under a row policy, nothing learnt
- * from all its rows (how many, each field's profile); and a key to a table
+ * from all its rows (how many, each field's profile), and no column that
+ * cannot be read through the policy; and a key to a table
  * they may not see is no key, so a query's problems say of it what they say
  * of a column that is none.
  */
@@ -29,7 +32,15 @@ const tool = async (client: Client, name: string, args: Record<string, unknown>)
   structured(await client.callTool({ name, arguments: args }));
 
 beforeAll(async () => {
-  world = await buildSampleWorld();
+  // An engine whose `SELECT *` would leave the customers' cities out.
+  world = await buildSampleWorld({
+    engines: [
+      {
+        driver: sqliteDriver(),
+        dialect: { ...sqlite, outsideStar: (column) => column === "city" },
+      },
+    ],
+  });
   await turnOnAgents(world.clients.admin, { results: "rows" });
   customers = await tableIdOf(world.clients.admin, world.ids.source, "customers");
   orders = await tableIdOf(world.clients.admin, world.ids.source, "orders");
@@ -85,6 +96,34 @@ describe("a table under a row policy", () => {
     // Someone who sees all its rows is told how many there are.
     const whole = await analyst.ok(metadataRoutes.table, { params: { id: customers } });
     expect(whole.rowEstimate).toEqual(expect.any(Number));
+  });
+
+  it("does not offer a column SELECT * leaves out, which the policy's rows do not have", async () => {
+    const { admin, analyst, regional } = world.clients;
+    const ask = { params: { id: world.ids.source }, body: { tableIds: [customers] } };
+    const names = async (client: typeof admin) => {
+      const one = await client.ok(metadataRoutes.table, { params: { id: customers } });
+      const read = await client.ok(metadataRoutes.tableFields, ask);
+      expect(read.tables[0]?.fields.map((field) => field.name)).toEqual(
+        one.fields.map((field) => field.name),
+      );
+      return one.fields.map((field) => field.name);
+    };
+    // Whoever sees all its rows reads the table itself: the column is there to choose.
+    const all = await names(admin);
+    expect(all).toContain("city");
+    expect(await names(analyst)).toEqual(all);
+    expect(await names(regional)).toEqual(all.filter((name) => name !== "city"));
+
+    const client = await connect(world.server, (await makeToken(regional, ["data:read"])).secret);
+    try {
+      const described = (await tool(client, "describe_table", { tableId: customers })) as {
+        data: { table: { fields: { name: string }[] } };
+      };
+      expect(described.data.table.fields.map((field) => field.name)).not.toContain("city");
+    } finally {
+      await client.close();
+    }
   });
 });
 

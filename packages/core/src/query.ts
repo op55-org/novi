@@ -370,8 +370,20 @@ export const nativeSyntaxSchema = z.strictObject({
    * nothing: its text holds no tags.
    */
   tagKinds: z.array(templateTagSchema.shape.kind).max(2),
-  /** String quotes; `backslash` when a backslash escapes the next character. */
-  strings: z.array(z.strictObject({ quote: z.enum(["'", '"']), backslash: z.boolean() })).max(2),
+  /**
+   * String quotes; `backslash` when a backslash escapes the next character,
+   * `triple` when three of the quote also open a string, which only three
+   * more end (GoogleSQL's `'''it's'''`).
+   */
+  strings: z
+    .array(
+      z.strictObject({
+        quote: z.enum(["'", '"']),
+        backslash: z.boolean(),
+        triple: z.boolean().optional(),
+      }),
+    )
+    .max(2),
   /** `E'…'` strings, where a backslash escapes. */
   escapeStrings: z.boolean(),
   /**
@@ -400,6 +412,14 @@ export const nativeSyntaxSchema = z.strictObject({
   catalogs: z.boolean().optional(),
   /** A backslash escapes the next character inside `"…"` and `` `…` `` names. */
   identifierBackslash: z.boolean().optional(),
+  /**
+   * Set where a dot in a schema's, table's, or column's name parts it: the
+   * name is a path (GoogleSQL's dataset of another project, or a field in a
+   * record: `device.category`), each part of which is quoted by itself.
+   * `first` is a regular expression of a first part that holds dots of its
+   * own. Absent, a dot is a letter of a name like any other.
+   */
+  identifierPaths: z.strictObject({ first: z.string().max(200).optional() }).optional(),
   /**
    * `]]` inside a `[…]` name stands for one `]` and does not end it, as
    * T-SQL reads it. Absent where the first `]` ends the name.

@@ -5,7 +5,7 @@ import type { FunctionDef, FunctionRegistry, ParamType } from "./functions/regis
 import { arity, paramAt } from "./functions/registry.ts";
 import type { ResolvedExpr } from "./resolved.ts";
 import { kindOf } from "./type-words.ts";
-import { familyOf } from "./types.ts";
+import { familyOf, valuesOfType } from "./types.ts";
 
 /**
  * The query library's diagnostics of a formula, said to the person writing
@@ -72,9 +72,14 @@ export function formulaWords(diagnostic: Diagnostic, said: FormulaSaid): string 
       break;
     case "unsupported-function":
       if (node?.kind === "call") {
+        const of =
+          diagnostic.withheldType === undefined
+            ? ""
+            : ` of ${valuesOfType(diagnostic.withheldType)}`;
+        const what = `${fnWords(node.fn, said)}${of}`;
         return said.combined
-          ? `${fnWords(node.fn, said)} cannot be worked out where data sources are combined: write the formula without it.`
-          : `This data source's database cannot work out ${fnWords(node.fn, said)}: write the formula without it.`;
+          ? `${what} cannot be worked out where data sources are combined: write the formula without it.`
+          : `This data source's database cannot work out ${what}: write the formula without it.`;
       }
       break;
     case "invalid-option": {

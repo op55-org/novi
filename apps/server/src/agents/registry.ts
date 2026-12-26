@@ -81,7 +81,10 @@ export interface ToolContext {
    * token's or the person's has fewer left.
    */
   takeStatements(count: number): Promise<void>;
-  /** Tells the registry what the call returned and read: rows and bytes. */
+  /**
+   * Tells the registry what the call returned and read: rows and bytes. What
+   * is known only once the call has ended is told then, and charged by itself.
+   */
   used(usage: Partial<Usage>): void;
 }
 
@@ -397,6 +400,7 @@ export async function callTool(
       if (error instanceof BudgetSpent) spentBudget = error;
       throw refuse(error.code, error.message, error.details);
     });
+    let ended = false;
     try {
       if (!tool || !available) {
         throw refuse(
@@ -438,6 +442,10 @@ export async function callTool(
             }
           },
           used(more) {
+            if (ended) {
+              void counted.charge({ ...NO_USAGE, ...more });
+              return;
+            }
             usage.rows += more.rows ?? 0;
             usage.bytes += more.bytes ?? 0;
             usage.bytesRead += more.bytesRead ?? 0;
@@ -466,6 +474,7 @@ export async function callTool(
       return refused(toNoviError(services, caught, name));
     } finally {
       // What ran, and what is sent, is charged whether or not the call ended well.
+      ended = true;
       await counted.charge(usage);
     }
   } catch (caught) {

@@ -1,4 +1,4 @@
-import type { ColumnDecoding } from "@novi/core";
+import type { BaseType, ColumnDecoding } from "@novi/core";
 import { clockStart, parseTime, zonedParts } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, type TestContext, it as vitestIt } from "vitest";
 import type { ParamKind, SqlParam } from "../src/index.ts";
@@ -236,11 +236,25 @@ export function skippingFor(it: Case, reason: string | undefined): Case {
 }
 
 /**
- * Skips a case of a registry function the engine is declared to lack
- * (`Differences.lacks`), saying why. Whether it did: the case returns.
+ * Why the engine is declared not to compute a registry function
+ * (`Differences.lacks`), or not of a value of `type`
+ * (`Differences.withholds`); undefined where it computes it.
  */
-export function skipsLacking(context: TestContext, engine: Engine, fn: string): boolean {
-  const reason = engine.descriptor.differences.lacks?.[fn];
+export function whyLacking(engine: Engine, fn: string, type?: BaseType): string | undefined {
+  const { lacks, withholds } = engine.descriptor.differences;
+  const withheld = withholds?.[fn];
+  if (type !== undefined && withheld?.types.includes(type)) return withheld.why;
+  return lacks?.[fn];
+}
+
+/** Skips a case of a function the engine lacks (`whyLacking`), saying why. Whether it did: the case returns. */
+export function skipsLacking(
+  context: TestContext,
+  engine: Engine,
+  fn: string,
+  type?: BaseType,
+): boolean {
+  const reason = whyLacking(engine, fn, type);
   if (reason === undefined) return false;
   context.skip(reason);
   return true;

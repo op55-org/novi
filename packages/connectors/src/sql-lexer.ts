@@ -88,6 +88,18 @@ export function lex(text: string, syntax: NativeSyntax): Lexed {
     return n;
   };
 
+  /** Reads a string opened by three of `quote`, which three more end; returns the index after it. */
+  const tripled = (start: number, quote: string, backslash: boolean): number => {
+    let j = start + 3;
+    while (j < n) {
+      if (backslash && text[j] === "\\") j += 2;
+      else if (text.startsWith(quote.repeat(3), j)) return j + 3;
+      else j++;
+    }
+    unterminated = true;
+    return n;
+  };
+
   while (i < n) {
     const char = text[i] ?? "";
     const next = text[i + 1] ?? "";
@@ -163,7 +175,8 @@ export function lex(text: string, syntax: NativeSyntax): Lexed {
     // Strings; a prefix such as N'...' or X'...' is a word before one.
     const string = stringOf(char);
     if (string !== undefined) {
-      const end = quoted(i, char, string.backslash);
+      const read = string.triple === true && text.startsWith(char.repeat(3), i) ? tripled : quoted;
+      const end = read(i, char, string.backslash);
       push("string", text.slice(i, end));
       i = end;
       continue;

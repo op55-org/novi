@@ -69,7 +69,10 @@ export interface CountedCall {
    * left (`BudgetSpent`), none from either.
    */
   takeStatements(count: number): Promise<void>;
-  /** Adds what the call returned and read. Safe to call once; a failure is logged, never thrown. */
+  /**
+   * Adds what the call returned and read: as it ends, and again for what
+   * is known only later. A failure is logged, never thrown.
+   */
   charge(usage: Usage): Promise<void>;
 }
 
@@ -236,7 +239,6 @@ export async function takeCall(
     if (part) throw new BudgetSpent(counted, whose, part);
     taken.set(key, counted);
   }
-  let charged = false;
   return {
     async takeStatements(statements) {
       if (statements <= 0) return;
@@ -263,8 +265,6 @@ export async function takeCall(
       }
     },
     async charge(usage) {
-      if (charged) return;
-      charged = true;
       if (usage.rows === 0 && usage.bytes === 0 && usage.bytesRead === 0) return;
       try {
         for (const counted of taken.values()) {

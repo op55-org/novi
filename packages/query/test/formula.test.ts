@@ -12,6 +12,7 @@ import {
   formulaCompletions,
   formulaName,
   formulaOf,
+  functionSupport,
   parseFormula,
   printFormula,
   readFormula,
@@ -483,6 +484,17 @@ describe("checking a formula where it goes", () => {
           [
             "median([Total])",
             "This data source's database cannot work out median(…): write the formula without it.",
+          ],
+        ],
+      ],
+      [
+        "median(sqrt([Total]))",
+        summary,
+        { supports: functionSupport(["sum", "median", "sqrt"], { median: ["float"] }) },
+        [
+          [
+            "median(sqrt([Total]))",
+            "This data source's database cannot work out median(…) of floating-point numbers: write the formula without it.",
           ],
         ],
       ],

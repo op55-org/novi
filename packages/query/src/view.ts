@@ -31,6 +31,7 @@ import { builtinFunctions } from "./functions/index.ts";
 import type { FunctionDef, FunctionRegistry } from "./functions/registry.ts";
 import type { ResolveOptions } from "./resolve.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
+import type { FunctionSupport } from "./support.ts";
 import { literalProblem } from "./types.ts";
 
 /**
@@ -504,9 +505,12 @@ export function windowResolveOptions(options: ResolveOptions = {}): ResolveOptio
     list: () => [...base.list().filter((def) => !own.has(def.name)), ...own.values()],
     register: (def) => base.register(def),
   };
-  const supports =
-    options.supports === undefined ? undefined : new Set([...options.supports, ...own.keys()]);
-  return { ...options, functions, ...(supports === undefined ? {} : { supports }) };
+  const given = options.supports;
+  if (given === undefined) return { ...options, functions };
+  const supports: FunctionSupport = {
+    has: (name, type) => own.has(name) || given.has(name, type),
+  };
+  return { ...options, functions, supports };
 }
 
 /**

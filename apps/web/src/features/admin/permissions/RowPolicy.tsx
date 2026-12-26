@@ -1,6 +1,7 @@
 import type { Expr, Field, RelationInfo } from "@novi/core";
 import {
   type FunctionRegistry,
+  type FunctionSupport,
   filterText,
   resolveTableExpression,
   uncomputable,
@@ -63,7 +64,7 @@ export interface RowPolicyProps {
   /** The table's fields, for their values. */
   fields: readonly Field[];
   /** The functions the table's data source can compute; undefined when not known. */
-  supports: ReadonlySet<string> | undefined;
+  supports: FunctionSupport | undefined;
   /** Attribute names people have, offered when comparing with one. */
   attributes: readonly string[];
   onChange: (policy: Expr | undefined) => void;

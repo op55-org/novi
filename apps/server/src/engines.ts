@@ -2,6 +2,7 @@ import {
   amazonDynamoDb,
   athenaDriver,
   azureDevOpsBoards,
+  bigqueryDriver,
   type Combiner,
   clickhouseDriver,
   type Driver,
@@ -24,6 +25,7 @@ import {
 import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
   athena,
+  bigquery,
   clickhouse,
   type Dialect,
   databricks,
@@ -274,6 +276,7 @@ const BUILTIN: readonly EngineDefinition[] = [
   { driver: clickhouseDriver(), dialect: clickhouse },
   { driver: redshiftDriver(), dialect: redshift },
   { driver: databricksDriver(), dialect: databricks },
+  { driver: bigqueryDriver(), dialect: bigquery },
   {
     driver: influxdbDriver(),
     dialect: influxdb,

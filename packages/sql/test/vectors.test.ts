@@ -1,9 +1,9 @@
-import type { Expr } from "@novi/core";
+import type { BaseType, Expr } from "@novi/core";
 import { call, col, lit } from "@novi/core";
-import { BUILTIN_FUNCTIONS } from "@novi/query";
+import { BUILTIN_FUNCTIONS, resolveTableExpression } from "@novi/query";
 import { describe, expect, it } from "vitest";
-import { forEachEngine, skipsLacking, type Value } from "./engines.ts";
-import { tableQuery } from "./fixtures.ts";
+import { type Engine, forEachEngine, skipsLacking, type Value } from "./engines.ts";
+import { relations, tableQuery } from "./fixtures.ts";
 import { everywhere, utc } from "./harness.ts";
 
 /**
@@ -207,6 +207,8 @@ const VECTORS: Vector[] = [
   agg("percentile", call("percentile", [c("amount")], { p: 0.9 }), 7.05),
   agg("stddev", call("stddev", [c("amount")]), Math.sqrt(73.25 / 3)),
   agg("variance", call("variance", [c("amount")]), 73.25 / 3),
+  agg("stddev", call("stddev", [c("count")]), Math.sqrt(58 / 3)),
+  agg("variance", call("variance", [c("count")]), 58 / 3),
   agg("approx-distinct", call("approx-distinct", [c("day")]), 4),
   agg("count-if", call("count-if", [call(">", [c("count"), lit(0)])]), 2),
   agg("sum-if", call("sum-if", [c("amount"), call(">", [c("count"), lit(0)])]), 11.5),
@@ -224,12 +226,21 @@ describe("semantic vectors", () => {
   });
 });
 
+/** The type of a call's first argument, over the columns of `events`. */
+function firstType(expr: Expr, engine: Engine): BaseType | undefined {
+  const events = relations(engine.id).find((relation) => relation.name === "events");
+  if (events === undefined) return undefined;
+  const { expr: resolved } = resolveTableExpression(expr, events);
+  return resolved.kind === "call" ? resolved.args[0]?.type : undefined;
+}
+
 forEachEngine(({ engines, it }) => {
   describe("semantic vectors", () => {
     VECTORS.forEach((vector, index) => {
       it(`${vector.fn} #${index}`, async (context) => {
         const [engine] = engines;
-        if (engine !== undefined && skipsLacking(context, engine, vector.fn)) return;
+        const type = engine && firstType(vector.expr, engine);
+        if (engine !== undefined && skipsLacking(context, engine, vector.fn, type)) return;
         const rows = await everywhere(engines, (engine) =>
           vector.aggregate
             ? tableQuery(engine, "events", { aggregations: [{ name: "v", expr: vector.expr }] })

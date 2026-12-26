@@ -10,6 +10,7 @@ import type {
   OperatorInfo,
 } from "./functions/registry.ts";
 import { stepEngine } from "./resolve.ts";
+import type { FunctionSupport } from "./support.ts";
 import { familyOf } from "./types.ts";
 
 /**
@@ -20,8 +21,8 @@ import { familyOf } from "./types.ts";
 
 export interface ListingOptions {
   functions?: FunctionRegistry | undefined;
-  /** The functions the engine that will run them has; all when absent. */
-  supports?: ReadonlySet<string> | undefined;
+  /** The functions the engine that will run them has, and of which types; all when absent. */
+  supports?: FunctionSupport | undefined;
 }
 
 /**
@@ -70,7 +71,7 @@ export function operatorsFor(type: BaseType, options: ListingOptions = {}): Oper
   for (const def of functions.list()) {
     const operator = def.operator;
     if (!operator) continue;
-    if (options.supports && !options.supports.has(def.name)) continue;
+    if (options.supports && !options.supports.has(def.name, type)) continue;
     const editor = editorFor(def, type);
     if (editor === undefined) continue;
     const label =
@@ -105,7 +106,7 @@ export interface FunctionQuery extends ListingOptions {
 export function functionsFor(query: FunctionQuery = {}): FunctionDef[] {
   const functions = query.functions ?? builtinFunctions();
   return functions.list().filter((def) => {
-    if (query.supports && !query.supports.has(def.name)) return false;
+    if (query.supports && !query.supports.has(def.name, query.type)) return false;
     if (query.kind && def.kind !== query.kind) return false;
     if (query.category && def.category !== query.category) return false;
     if (query.type === undefined) return true;

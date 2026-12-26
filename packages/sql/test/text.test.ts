@@ -260,7 +260,7 @@ forEachEngine(({ engines, it }) => {
       const shifted = call("+", [col("amount"), lit(1_000_000_000)]);
       for (const fn of ["variance", "stddev"]) {
         const [engine] = engines;
-        if (engine !== undefined && skipsLacking(context, engine, fn)) return;
+        if (engine !== undefined && skipsLacking(context, engine, fn, "float")) return;
         const rows = await everywhere(engines, (engine) =>
           tableQuery(engine, "events", {
             aggregations: [{ name: "v", expr: call(fn, [shifted]) }],

@@ -102,7 +102,8 @@ export function groupingsFor(
   options: ListingOptions = {},
 ): GroupingChoice[] {
   const family = familyOf(column.baseType);
-  const supported = (name: string) => !options.supports || options.supports.has(name);
+  const supported = (name: string) =>
+    !options.supports || options.supports.has(name, column.baseType);
   if (family === "temporal" && supported("time-bucket")) {
     const units = column.baseType === "date" ? DATE_UNITS : TIME_UNITS;
     return [AUTOMATIC_UNIT, ...units].map((unit) => ({

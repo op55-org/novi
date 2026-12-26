@@ -17,6 +17,8 @@ import {
   combinedQuestions,
   type EditContext,
   type FunctionRegistry,
+  type FunctionSupport,
+  functionSupport,
   requiredMetadata,
   type SourceTableRef,
   tablesToRead,
@@ -62,13 +64,13 @@ export interface QuestionMetadata {
   /**
    * What the query library offers, accepts, and checks the question's
    * calls by: `functions`, and those of them its data source's engine can
-   * run, and the one that combines data sources, as the source's
-   * description says; one it does not say is undefined.
+   * run, and the one that combines data sources, and of which types, as
+   * the source's description says; one it does not say is undefined.
    */
   calls: {
     functions: FunctionRegistry;
-    supports: ReadonlySet<string> | undefined;
-    combines: ReadonlySet<string> | undefined;
+    supports: FunctionSupport | undefined;
+    combines: FunctionSupport | undefined;
   };
   /**
    * Whether the person may build on the query's data: `query` on every
@@ -149,7 +151,6 @@ export function questionMetadata(
   }
   const table = (ref: { schema: string | null; table: string }) =>
     byTable.get(nameKey(ref.schema, ref.table));
-  const named = (names: readonly string[] | undefined) => (names ? new Set(names) : undefined);
   return {
     provider,
     datasource,
@@ -158,8 +159,12 @@ export function questionMetadata(
     functions,
     calls: {
       functions,
-      supports: named(datasource?.functions),
-      combines: named(datasource?.combines),
+      supports: datasource?.functions
+        ? functionSupport(datasource.functions, datasource.functionsWithheld)
+        : undefined,
+      combines: datasource?.combines
+        ? functionSupport(datasource.combines, datasource.combinesWithheld)
+        : undefined,
     },
     field: (origin) => {
       // A field names its data source only where it is not the question's own.

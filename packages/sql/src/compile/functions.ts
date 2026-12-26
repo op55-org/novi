@@ -1,13 +1,14 @@
 import { type BaseType, type Binning, binEdges, HUGE_BINS } from "@novi/core";
 import { type Comparison, FLIPPED } from "@novi/query";
-import type {
-  CallContext,
-  Compiled,
-  Dialect,
-  FunctionWriter,
-  ListChoice,
-  ListSubject,
-  TextMatch,
+import {
+  type CallContext,
+  type Compiled,
+  type Dialect,
+  type FunctionWriter,
+  type ListChoice,
+  type ListSubject,
+  remainderOf,
+  type TextMatch,
 } from "../dialect.ts";
 import { exactDivide } from "../dialects/doubles.ts";
 import { join, numberParam, param, raw, type Sql, soleParam, sql, wholeParam } from "../sql.ts";
@@ -472,8 +473,9 @@ export function widenedArithmetic(
  * in bins of 10 from -10 is 9223372036854775800), and no division through a
  * double loses digits. `minus` writes a subtraction as the dialect computes
  * it exactly; `value` is the number as the dialect wants it computed with;
- * `exact` whether the engine's `%` keeps a number of that kind exact; and
- * `remainderOf` the value's remainder by the width, truncated toward zero.
+ * `exact` whether the engine's remainder keeps a number of that kind exact;
+ * and `valueRemainder` the value's remainder by the width, truncated toward
+ * zero, where the dialect finds it another way than `Dialect.remainder`.
  * Other bins are found in doubles (`binnedDouble`).
  */
 export function binWriter(
@@ -482,9 +484,10 @@ export function binWriter(
   value: (number: Compiled, context: CallContext) => Sql = (number) => number.sql,
   exact: (number: Compiled) => boolean = (number) =>
     number.type === "integer" || number.type === "decimal",
-  remainderOf: (x: Sql, width: Sql, number: Compiled) => Sql = (x, width) => sql`(${x} % ${width})`,
+  valueRemainder?: (x: Sql, width: Sql, number: Compiled) => Sql,
 ): FunctionWriter {
   return (context) => {
+    const { dialect } = context;
     const [number] = context.args as [Compiled];
     const binning = context.call.binning;
     if (!binning) return context.unsupported("A bin needs a width.");
@@ -511,11 +514,12 @@ export function binWriter(
       const width = param(binning.width, "integer");
       // Up to twice the width: past what a JavaScript number holds exactly, bound as its digits.
       const lift = wholeParam(2n * w - past);
-      const remainder = sql`((${remainderOf(x, width, number)} + ${lift}) % ${width})`;
+      const own = valueRemainder?.(x, width, number) ?? remainderOf(dialect, x, width);
+      const remainder = remainderOf(dialect, sql`(${own} + ${lift})`, width);
       return { sql: minus(x, remainder, context), type: context.call.type, binned };
     }
     return {
-      sql: binnedDouble(context.dialect, number.sql, binning),
+      sql: binnedDouble(dialect, number.sql, binning),
       type: context.call.type,
       binned,
     };

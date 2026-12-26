@@ -44,6 +44,7 @@ export type * from "./resolved.ts";
 export * from "./scope.ts";
 export * from "./sentence.ts";
 export * from "./sql-completion.ts";
+export * from "./support.ts";
 export * from "./template.ts";
 export * from "./types.ts";
 export * from "./view.ts";

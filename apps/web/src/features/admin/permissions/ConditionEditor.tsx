@@ -4,6 +4,7 @@ import {
   columnType,
   type FilterInput,
   type FunctionRegistry,
+  type FunctionSupport,
   familyOf,
   operatorsFor,
   readFilterExpr,
@@ -80,7 +81,7 @@ export interface ConditionEditorProps {
   /** The table's fields, for their values. */
   fields: readonly Field[];
   /** The functions the table's data source can compute, which run its policies; undefined when not known. */
-  supports: ReadonlySet<string> | undefined;
+  supports: FunctionSupport | undefined;
   /** Attribute names people have, offered when comparing with one. */
   attributes: readonly string[];
   /** The condition being changed; absent for a new one. */

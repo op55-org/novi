@@ -1043,6 +1043,114 @@
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
+    "id": "bigquery",
+    "displayName": "Google BigQuery",
+    "experimental": true,
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "key",
+              "kind": "secret",
+              "multiline": true,
+              "label": "Service account key (JSON)",
+              "required": true
+            },
+            {
+              "key": "project",
+              "kind": "text",
+              "label": "Project to run and bill in",
+              "placeholder": "The key's own project"
+            },
+            {
+              "key": "maxGigabytes",
+              "kind": "number",
+              "label": "Most one statement may read (GB)",
+              "min": 1,
+              "max": 1000000,
+              "integer": true,
+              "default": 100
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "projects",
+              "kind": "text",
+              "multiline": true,
+              "label": "Other projects to read, one a line",
+              "placeholder": "bigquery-public-data",
+              "advanced": true
+            },
+            {
+              "key": "dataset",
+              "kind": "text",
+              "label": "Dataset of tables named without one",
+              "placeholder": "sales",
+              "advanced": true
+            },
+            {
+              "key": "location",
+              "kind": "text",
+              "label": "Location",
+              "placeholder": "EU",
+              "advanced": true
+            },
+            {
+              "key": "endpoint",
+              "kind": "text",
+              "label": "API host",
+              "default": "bigquery.googleapis.com",
+              "advanced": true
+            },
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Connections at most",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 5,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "schemaChoices": { "list": "datasets", "requires": ["key"] },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": true,
+      "foreignKeys": true,
+      "cancellation": "confirmed",
+      "readOnly": "none",
+      "binds": true,
+      "limits": { "time": true, "rows": false, "bytes": false, "read": true },
+      "billsByRead": true,
+      "resumesListing": true
+    },
+    "keyTypes": [
+      { "baseType": "integer", "pattern": "INT64", "group": "number" },
+      {
+        "baseType": "decimal",
+        "pattern": "(?:BIG)?NUMERIC(?:\\(\\d+(?:,\\s*\\d+)?\\))?",
+        "group": "number"
+      },
+      { "baseType": "string", "pattern": "STRING(?:\\(\\d+\\))?", "group": "text", "text": true },
+      { "baseType": "boolean", "pattern": "BOOL", "group": "flag" },
+      { "baseType": "date", "pattern": "DATE", "group": "day" },
+      { "baseType": "time", "pattern": "TIME", "group": "time" },
+      { "baseType": "datetime", "pattern": "DATETIME", "group": "local" },
+      { "baseType": "datetime", "pattern": "TIMESTAMP", "group": "instant" },
+      { "baseType": "binary", "pattern": "BYTES(?:\\(\\d+\\))?", "group": "bytes" }
+    ],
+    "defaultStatementLimit": 16,
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
+  },
+  {
     "id": "influxdb",
     "displayName": "InfluxDB",
     "experimental": false,

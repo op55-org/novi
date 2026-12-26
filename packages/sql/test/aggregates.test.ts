@@ -3,7 +3,7 @@ import { call, col, lit, metadataFrom } from "@novi/core";
 import { builtinFunctions, type FunctionDef, resolve } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { NUMBER_OVERFLOW } from "../src/dialects/common.ts";
-import { compile, type SqlParam, supportedFunctions } from "../src/index.ts";
+import { compile, dialectSupport, type SqlParam } from "../src/index.ts";
 import { isLacking } from "./engines/descriptor.ts";
 import {
   type Engine,
@@ -450,12 +450,12 @@ forEachEngine(({ engines, it }) => {
     it("are missing or the answer over the finite values, on every engine, however the values are placed", async () => {
       const functions = builtinFunctions();
       for (const engine of engines) {
-        const supports = supportedFunctions(engine.dialect, functions);
+        const supports = dialectSupport(engine.dialect, functions);
         const differ: unknown[] = [];
         for (const [each, form] of asked().flatMap((one) =>
           (["shown", "passed on"] as const).map((form) => [one, form] as const),
         )) {
-          if (!supports.has(each.fn.name)) continue;
+          if (!supports.has(each.fn.name, "float")) continue;
           const answer = ANSWERS[each.fn.name];
           if (answer === undefined) continue;
           const found = await answers(engine, each.expr, form);
@@ -474,9 +474,9 @@ forEachEngine(({ engines, it }) => {
               placement: group.placement,
             };
             if (typeof got === "string") {
-              // A running total past the range fails the question where the engine's arithmetic fails.
+              // A running total past the range fails the question where the engine holds no infinity.
               const fails =
-                engine.dialect.overflow === "error" &&
+                engine.dialect.overflow !== "infinity" &&
                 got === NUMBER_OVERFLOW &&
                 ["sum", "avg", "sum-if"].includes(each.fn.name) &&
                 atTheEdge(group);

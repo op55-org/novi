@@ -24,15 +24,16 @@ import {
   timeBuckets,
   timeCondition,
 } from "@novi/query";
-import type {
-  CallContext,
-  Compiled,
-  Dialect,
-  FunctionWriter,
-  ListChoice,
-  TimeDialect,
-  TimeOps,
-  TimeSettings,
+import {
+  type CallContext,
+  type Compiled,
+  type Dialect,
+  type FunctionWriter,
+  type ListChoice,
+  remainderOf,
+  type TimeDialect,
+  type TimeOps,
+  type TimeSettings,
 } from "../dialect.ts";
 import { join, param, raw, type Sql, sql } from "../sql.ts";
 import { presence, readable } from "./presence.ts";
@@ -1082,12 +1083,19 @@ const timePart: FunctionWriter = (context) => {
       return integer(t.part(local, "year"));
     case "day-of-week":
       // 1 to 7 from the configured week start.
-      return integer(sql`(((${t.part(local, "dow")} + 7 - ${weekStartParam(context)}) % 7) + 1)`);
+      return integer(
+        sql`(${remainderOf(context.dialect, sql`(${t.part(local, "dow")} + 7 - ${weekStartParam(context)})`, raw("7"))} + 1)`,
+      );
     case "week-of-year": {
       // Week 1 holds January 1st; weeks start on the configured day.
       const doy = t.part(local, "doy");
       const dow = t.part(local, "dow");
-      const offset = sql`((((${dow} - ${doy} + 1 - ${weekStartParam(context)}) % 7) + 7) % 7)`;
+      const past = remainderOf(
+        context.dialect,
+        sql`(${dow} - ${doy} + 1 - ${weekStartParam(context)})`,
+        raw("7"),
+      );
+      const offset = remainderOf(context.dialect, sql`(${past} + 7)`, raw("7"));
       return integer(
         sql`(${context.dialect.intDivide(sql`(${doy} - 1 + ${offset})`, raw("7"))} + 1)`,
       );

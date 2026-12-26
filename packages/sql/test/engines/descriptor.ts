@@ -428,14 +428,30 @@ export interface Sequence {
  * one of these skips the cases it does not apply to, saying why.
  */
 export interface Differences {
-  /** Duplicate aliases are refused altogether, or allowed only for the same expression. */
-  duplicateNames?: "same" | "refused";
+  /**
+   * Duplicate aliases are refused altogether, allowed only for the same
+   * expression, or renamed in a statement's result (the second `x` is
+   * reported as `x_1`).
+   */
+  duplicateNames?: "same" | "refused" | "renamed";
+  /**
+   * Why the engine's tables, columns, and outputs take only names of
+   * letters, digits, and a few signs, where they do: the tests of names
+   * with quotes, dots, and semicolons in them then make none on it.
+   */
+  plainNames?: string | undefined;
   /**
    * The functions of the registry the engine is expected to lack: the
    * registry's function and why. `supportedFunctions` must leave out
    * exactly these.
    */
   lacks?: Readonly<Record<string, string>> | undefined;
+  /**
+   * The types the engine is expected not to compute a function of, though
+   * it has the function: by the registry's function, the types of its first
+   * argument and why. `Dialect.withheld` must name exactly these.
+   */
+  withholds?: Readonly<Record<string, { types: readonly BaseType[]; why: string }>> | undefined;
   /**
    * Why the engine's tables have no key its driver reports, where they
    * have none: a sort key, which it does not enforce, stands in.

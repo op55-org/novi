@@ -1333,7 +1333,10 @@ In short:
   through `engineText` with the connection's secrets, as a message does: a
   service may echo a key as a name. The server does so for a sync's state with
   the secrets as they were saved, so use a secret as it was saved: refuse a key
-  or a token with blanks around it, and do not trim it on its way.
+  or a token with blanks around it, and do not trim it on its way. Where a
+  secret holds several (a key's file, with a private key and its name in it),
+  the driver looks for each in what the service says beside its rows, and
+  refuses the answer.
 - **A listing reads no rows.** Where the engine's catalog can name a type
   that says nothing of a column's values, the driver sets `typeAssumed` on
   the column and declares `resumesListing`, and the dialect declares the
@@ -1509,7 +1512,10 @@ covers. What most often needs care:
   and how to write them as described [below](#stored-column-comparisons).
 - **Functions** (`functions`): each one written with the meaning its
   definition states, including what a missing argument gives. One it
-  cannot write that way is left out.
+  cannot write that way is left out, and one it can write that way for
+  some types only names the others in `withheld`: the listings, `resolve`,
+  the planner, and the compiler all read it there, and no screen has a
+  rule of its own.
 - **Time** (`time`): how each way of storing time reads (`time.read`),
   which of them sort as their times do (`time.ordered`, so filters stay
   ranges of the stored column), truncation and arithmetic in a zone, and
@@ -1532,12 +1538,15 @@ covers. What most often needs care:
   `shadowed` returns those the engine could give to duplicates when
   renaming a subquery. Set `uniqueRequired` if the engine rejects a
   subquery with any duplicates. Both limitations refuse affected reads
-  by name. Use `canPosition` for limits on reading by position. An engine that adds
+  by name. Use `canPosition` for limits on reading by position. Where a `WITH`
+  takes no column list, write how outputs are renamed by place (`byPlace`).
+  An engine that adds
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling. One that
   names an output itself, by a name nothing in the statement can say
-  (Trino's `_col0`), marks such names (`unnamed`): the column is read by
-  its place.
+  (Trino's `_col0`), or that renames the second of two alike in the result
+  alone (BigQuery's `x_1`, whose first then means either), marks such names
+  (`unnamed`): the column is read by its place.
   An engine that keeps the rows of a common table expression named twice
   gives in `again` the words that have it read each time instead.
   The compiler reserves aliases across all the embedded SQL, folding
@@ -1658,11 +1667,14 @@ covers. What most often needs care:
   columns once. A fence that makes the engine gather rows in
   one place (a `LIMIT` on a distributed engine) costs more than it saves.
 - **Native text** (`syntax`, a `NativeSyntax` in `packages/core`): how
-  the language writes strings (each quote, and whether a backslash escapes
-  in it), escape strings (`E'…'`), raw strings (`r'…'`, where nothing
+  the language writes strings (each quote, whether a backslash escapes
+  in it, and whether three of it open a string only three more end,
+  `triple`), escape strings (`E'…'`), raw strings (`r'…'`, where nothing
   escapes: `rawStrings`), quoted names (`"`, `` ` ``, `[ ]`, and
   whether a backslash escapes in them), whether its schemas are kept in
-  catalogs, so a table's name has three parts (`catalogs`), dollar
+  catalogs, so a table's name has three parts (`catalogs`), or a dot parts
+  any name into a path whose parts are each quoted by themselves
+  (`identifierPaths`), dollar
   quoting, its own placeholders (whether a `:` after a value reads a part
   of it, `placeholders.paths`, and which `:name` numbers a value in Novi's
   own statements, `placeholders.numbered`) and the values its server
@@ -1687,7 +1699,8 @@ covers. What most often needs care:
 - **No infinity inside a statement** (`finite`, `overflow`, `divide`):
   name how a double is made missing where it is not finite, and whether
   the engine's arithmetic gives infinity past the largest double
-  (`overflow: "infinity"`) or fails (`"error"`). The compiler marks each
+  (`overflow: "infinity"`), a missing value, because the dialect writes
+  every step with functions that do (`"missing"`), or fails (`"error"`). The compiler marks each
   value that may not be finite and passes it through `finite` only where a
   later use would tell it apart; it leaves arithmetic for each row to the
   engine. `divide` makes a quotient missing for a divisor of zero or one
@@ -1801,6 +1814,9 @@ on every engine, or its default is never wrong, only slower:
 | `time.shownLocal` | The general reading of a wall clock | `cost.test.ts`: a time moved several times grows by a step a move |
 | `bindList` | Each choice bound as its own value | Never wrong: more parameters |
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
+| `remainder` | The `%` operator | An engine without one refuses the statement: `bins.test.ts`, and the day of the week in `time.test.ts` |
+| `nativeColumns.byPlace` | A column list on the `WITH` | An engine without one refuses the statement: `native-columns.test.ts` |
+| `outsideStar` | `SELECT *` gives every column the driver lists | Nothing on an embedded engine: a driver that lists a pseudo-column names it here, or whoever reads the table under a row policy is offered a column their statements fail on |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
 | `keyAbsent` | The first groups by a time, and the first rows of a step after such a summary, read every row | Never wrong: slower on a large table. Where given, it must be true exactly where the time reads as missing and false elsewhere: `postgres.test.ts` shows how to hold it to every limit. An engine that keeps the rows of a common table expression read twice needs `nativeColumns.again` beside it |
 | A driver's `readingRevision` | 1 | Never wrong until a release changes what a value reads as, which must raise it |
@@ -1927,6 +1943,7 @@ hash join instead of a lookup by an ordinary index.
 | MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
 | SQL Server | Whole numbers together, `money` with `smallmoney`, `datetime` with `smalldatetime`. Identical decimals, `datetime2`, `datetimeoffset`, and `time`. Text by its characters and its length, since trailing blanks are not compared; under one collation the stored columns are compared too. `uniqueidentifier` by value. No floating keys. |
 | Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
+| BigQuery | Whole numbers and both decimal types with one another, exactly. Text without a collation of its own, booleans, dates, times, binary values, and timestamps of the same zone kind. No floating keys. |
 | Snowflake | Whole numbers, identical decimals, text by its bytes whatever its collation, UUID by value, booleans, dates, and timestamps of the same zone kind. No floating keys. |
 | Databricks | Whole numbers, booleans, dates, identical decimals, timestamps of the same zone kind, and `STRING` of the default collation, which compares by bytes. No text of another collation, `CHAR`, or `VARCHAR`, and no floating keys. |
 | Trino, Amazon Athena | Whole numbers, like doubles, booleans, dates, varchar by value, UUID by value, and identical decimals and timestamps. |
@@ -1936,7 +1953,7 @@ let ordinary equality serve the index alongside the byte comparison.
 
 Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse, Trino and
 Athena qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL, Redshift, Snowflake, Databricks, Trino, Athena and SQL Server declarations need verification against those servers.
+MySQL, Redshift, Snowflake, BigQuery, Databricks, Trino, Athena and SQL Server declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -2331,7 +2348,7 @@ and what was not observed.
 | `textTypes`, `flagTypes` | Types offered as text that are not text, and numbers offered as true or false, each with values; or why it has none. |
 | `times`, `fineInstant`, `fineLocal` | SQL for times made from whole numbers, read, and moved; its types of times finer than milliseconds, or why its times stop there. |
 | `rangeIndex`, `orderedTable`, `statistics`, `plan` | How to make an index and a table kept in order, refresh statistics, and read a statement's plan; or why the test cannot. |
-| `differences` | Where its answers differ from the others' and why: functions it lacks, case mappings, rounding, refused numbers, a range of zones, costs by question. |
+| `differences` | Where its answers differ from the others' and why: functions it lacks or withholds from some types, case mappings, rounding, refused numbers, a range of zones, costs by question. |
 
 The open engine (`Engine`) runs a statement and gives its rows as the
 engine's own client hands them over (`raw(text, params, kinds)`, the
@@ -2370,7 +2387,8 @@ stored), `declaresKeys`, `typesDemo` and `listing` (for a fixture of
 another shape), `failures` (settings that fail, with the code and words
 the message must hold), `stopWithinMs`, `confirmsStops`,
 `failsAfterReading` (a statement that reads and then fails, for what a
-run read), and `running` (how far a run has got, as the engine says apart
+run read), `readIn` (that the engine counts a read in bytes and says no
+rows), and `running` (how far a run has got, as the engine says apart
 from the driver: its process list).
 
 ### The suites and how to run them
@@ -2422,6 +2440,15 @@ A live suite works in somebody's account: both of Databricks' ask
 nobody else can have and drops only that. A package's tests may import
 such a file from `scripts/` (`*-test-*`), and nothing else outside their
 package.
+BigQuery's suites run in the project of the service account whose key
+`NOVI_TEST_BIGQUERY_KEY` names
+([Connecting BigQuery](running.md#google-bigquery)); without it they are
+skipped, its SQL is tested as text and some of its expressions on DuckDB
+with stand-ins (`packages/sql/test/engines/bigquery-stand-ins.ts`), and its
+driver, and a sync of it, run on a stand-in for its REST API
+(`scripts/bigquery-test-service.ts`). Both suites reach the account through
+`scripts/bigquery-test-account.ts`, which signs in, sends, and reads through
+the driver's own code.
 
 Each script provides the server's address to the tests, or why there is
 none (`setup`), and stops what it started (`teardown`). It says which tests
@@ -2466,6 +2493,8 @@ export NOVI_TEST_INFLUXDB=/path/to/influxdb3       # optional: InfluxDB's, from 
 export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
 export NOVI_TEST_SQLSERVER_URL=mssql://…           # optional: SQL Server's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
+export NOVI_TEST_BIGQUERY_KEY=/path/to/key.json    # optional: BigQuery's, in the key's project
+export NOVI_TEST_BIGQUERY_LOCATION=EU              # optional: where, US unless it says
 export NOVI_TEST_SNOWFLAKE_URL=snowflake://…       # optional: Snowflake's, on an account
 export NOVI_TEST_DATABRICKS_URL=https://…          # optional: Databricks', on a warehouse
 export NOVI_TEST_TRINO_URL=http://…                # optional: Trino's, on a server
@@ -2477,7 +2506,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift's functions, Databricks' API, Snowflake's, Trino, Athena, SQL Server), and declares
+(Redshift's functions, Databricks' API, Snowflake's, BigQuery's, Trino, Athena, SQL Server), and declares
 `experimental: true` until its suites have run against a server: the form that offers it then says **Experimental** beside
 its name. A synced kind declares the same until it has read its service.
 
@@ -2856,7 +2885,7 @@ safe to assume of any function:
 | Member | Says | Left out |
 | --- | --- | --- |
 | `nonFinite` | What it does with a double that is infinite or not a number: whether it is given one as it is, and whether its result may be one. One of `NON_FINITE`: `finite`, `overflowing`, `arithmetic`, `carrying`; for an aggregate whose answer over whole numbers is always in range, `totalling` and `stepping`. | It is given none, and one it makes is read as missing |
-| `conditionArguments` | The arguments that are conditions it only tells holding from not holding, so a missing one may reach its SQL | A condition is made true or false first |
+| `conditionArguments` | The arguments that are conditions it only tells holding from not holding, so a missing one may reach its SQL, and SQL Server's is given them as conditions | A condition is made true or false first, which SQL Server's SQL reads with `= 1` |
 | `textRules` | The [rules for text](architecture.md#structured-queries) its answer depends on, asked of each call: `onText(...)`, with none when engines agree. A question over several data sources runs a filter at its source only where the text it reads is judged alike there. | It depends on every rule |
 | `timeDetail` | How finely it reads a time: whether it is there (`presence`), to the `microsecond`, or so only beside `constants` | Every digit counts |
 | `readsInstants` | For a time function, that it reads its times as instants or on the report zone's clock, so one it reads twice is converted once | It is given the column as it is |

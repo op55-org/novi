@@ -17,7 +17,7 @@ import {
   userRoutes,
   widerLevel,
 } from "@novi/core";
-import { tableNames } from "@novi/query";
+import { type FunctionSupport, functionSupport, tableNames } from "@novi/query";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
@@ -381,8 +381,9 @@ function GroupGrants({
 }: GroupGrantsProps) {
   const navigate = useNavigate();
   const supports = useMemo(
-    () => (source.functions ? new Set(source.functions) : undefined),
-    [source.functions],
+    () =>
+      source.functions ? functionSupport(source.functions, source.functionsWithheld) : undefined,
+    [source.functions, source.functionsWithheld],
   );
   const choice = sourceChoiceOf(
     grants.get(dataKey({ groupId: group.id, scope: { kind: "source" } })),
@@ -509,7 +510,7 @@ function ExceptionRow({
   effects: EffectContext;
   place: string;
   table: TableSummary | undefined;
-  supports: ReadonlySet<string> | undefined;
+  supports: FunctionSupport | undefined;
   attributes: readonly string[];
   onChange: (next: Map<string, DataGrant>, said: string) => void;
 }) {

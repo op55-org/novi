@@ -76,7 +76,9 @@ const label = (column: QueryColumn) => column.reportedName ?? column.displayName
 /**
  * Project single names explicitly, even alongside positions. In a mixed
  * read the star supplies the original layout after the named projection.
- * Only blank or repeated outputs can be read from that tail.
+ * Only blank or repeated outputs can be read from that tail. An engine that
+ * renames outputs by place alone (`NativeColumns.byPlace`) reads every
+ * output by its place where any is read so.
  */
 export function bindNative(
   sources: NativeSource[],
@@ -119,7 +121,7 @@ export function bindNative(
       if (
         name === undefined ||
         blankColumn(name) ||
-        rules.unnamed?.(name) ||
+        rules.unnamed?.(name, labels) ||
         repeated.has(rules.key(name))
       ) {
         positions.add(index);
@@ -150,8 +152,13 @@ export function bindNative(
     // With no names to select, a plain column list suffices. A count
     // can use a fresh layout on engines that reject even unused repeats.
     const layout = layouts?.get(id);
-    if (!named.length && (positional || layout || (rules.uniqueRequired && repeated.size))) {
+    const { byPlace } = rules;
+    if (
+      ((!named.length || byPlace !== undefined) && positional) ||
+      (!named.length && (layout || (rules.uniqueRequired && repeated.size)))
+    ) {
       const names = (layout ?? labels).map((_, index) => column(index));
+      if (byPlace !== undefined) return sql`${raw(cte)} ${as} (${byPlace(text, names)})`;
       return sql`${raw(cte)} (${join(names, ", ")}) ${as} (\n${text}\n)`;
     }
     if (positional || (select.length && rules.reference === "unqualified")) {

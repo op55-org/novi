@@ -98,6 +98,23 @@ export function familyOf(type: BaseType): TypeFamily | "any" {
   return type === "unknown" ? "any" : typeFamily(type);
 }
 
+const TYPE_WORDS: Readonly<Record<BaseType, string>> = {
+  string: "text",
+  integer: "whole numbers",
+  float: "floating-point numbers",
+  decimal: "exact decimals",
+  boolean: "true-or-false values",
+  date: "dates",
+  datetime: "dates and times",
+  time: "times of day",
+  json: "JSON, lists, or records",
+  binary: "binary values",
+  unknown: "values of this type",
+};
+
+/** Words for the values of a type, in messages: "cannot compute Variance of floating-point numbers". */
+export const valuesOfType = (type: BaseType): string => TYPE_WORDS[type];
+
 /** Whether expressions can combine these types. Stored columns joined by equality use `keyMatch`. */
 export function compatible(a: BaseType, b: BaseType): boolean {
   const fa = familyOf(a);

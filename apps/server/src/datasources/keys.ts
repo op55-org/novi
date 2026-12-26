@@ -14,17 +14,22 @@ export function keyColumn(field: { baseType: string; databaseType: string }): Ke
   return { baseType: base.success ? base.data : "unknown", databaseType: field.databaseType };
 }
 
+/** The dialect of a source's engine; undefined for an engine this server does not have, or one without SQL. */
+export async function sourceDialect(services: Pick<Services, "engines">, db: Executor, id: string) {
+  const [source] = await db
+    .select({ engine: dataSources.engine })
+    .from(dataSources)
+    .where(eq(dataSources.id, id));
+  return source && services.engines.get(source.engine)?.dialect;
+}
+
 /** Unknown engines cannot promise any comparison. */
 export async function sourceKeyTypes(
   services: Pick<Services, "engines">,
   db: Executor,
   id: string,
 ) {
-  const [source] = await db
-    .select({ engine: dataSources.engine })
-    .from(dataSources)
-    .where(eq(dataSources.id, id));
-  return (source && services.engines.get(source.engine)?.dialect?.keyTypes) || [];
+  return (await sourceDialect(services, db, id))?.keyTypes ?? [];
 }
 
 /** Both ends of every active reference from a page of tables, or touching

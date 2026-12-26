@@ -501,7 +501,7 @@ forEachEngine(({ engines, it }) => {
       for (const engine of engines) {
         for (const [name, operation] of OPERATIONS) {
           const expr: Expr = call(name, [col("a"), col("b")]);
-          if (engine.dialect.overflow === "infinity") {
+          if (engine.dialect.overflow !== "error") {
             // IEEE 754's answer, with a result past the range missing.
             const rows = await rowsOf(engine, "pairs", perRow(expr));
             const differ = differing(engine, rows, ([a, b]) => ieeeOn(engine, operation(a, b)));
@@ -585,8 +585,8 @@ forEachEngine(({ engines, it }) => {
             steps,
             differ: [],
           });
-          // For each row, where the engine holds infinity: missing from the step past the range.
-          if (engine.dialect.overflow !== "infinity") continue;
+          // For each row, where a result past the range is not a failure: missing from the step past it.
+          if (engine.dialect.overflow === "error") continue;
           const rows = await rowsOf(engine, "pairs", perRow(chain(steps)));
           const each = differing(engine, rows, ([a, b]) => chained(engine, steps, a, b));
           expect({ engine: engine.name, steps, each }).toEqual({

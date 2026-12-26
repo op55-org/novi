@@ -541,6 +541,15 @@ export const describeTableOutput = z.strictObject({
       "structure",
       z.array(z.string()).describe("The functions query documents may call on it."),
     ),
+    functionsWithheld: holds(
+      "structure",
+      z
+        .record(z.string(), z.array(baseTypeSchema))
+        .optional()
+        .describe(
+          "Of those, the ones it cannot compute of every type: by function, the base types its first argument may not have.",
+        ),
+    ),
   }),
   note: toolNoteSchema,
 });

@@ -18,6 +18,7 @@ for each, and the account to give it, is under
 | ClickHouse | SQL | As each question runs |
 | Amazon Redshift (experimental) | SQL | As each question runs |
 | Databricks (experimental) | SQL | As each question runs |
+| Google BigQuery (experimental) | SQL | As each question runs |
 | InfluxDB | SQL and InfluxQL | As each question runs |
 | SQL Server (experimental) | SQL | As each question runs |
 | Snowflake (experimental) | SQL | As each question runs |
@@ -43,6 +44,7 @@ join.
 | ClickHouse | None | Yes | Set in the data model |
 | Amazon Redshift | `variance` and `stddev` | Yes | From the database's keys, or set in the data model |
 | Databricks | `variance` and `stddev` | Yes | From the database's keys, or set in the data model |
+| Google BigQuery | `countDistinct` of JSON, lists, or records, `variance` of floating-point numbers, `stddev` of floating-point numbers and `approxDistinct` of JSON, lists, or records | Yes | From the database's keys, or set in the data model |
 | InfluxDB | `variance` and `stddev` | Yes | Set in the data model |
 | SQL Server | `median`, `percentile`, `variance`, `stddev` and `approxDistinct` | Yes | From the database's keys, or set in the data model |
 | Snowflake | `variance` and `stddev` | Yes | From the database's keys, or set in the data model |
@@ -64,6 +66,7 @@ join.
 | ClickHouse | Each statement runs in the engine's read-only mode | The engine confirms it |
 | Amazon Redshift | Each statement runs in a read-only transaction | The engine confirms it |
 | Databricks | Only by the account it is given | The engine confirms it |
+| Google BigQuery | Only by the account it is given | The engine confirms it |
 | InfluxDB | Each statement runs in the engine's read-only mode | The connection is closed, and the engine is expected to stop |
 | SQL Server | Only by the account it is given | The engine confirms it |
 | Snowflake | Only by the account it is given | The engine confirms it |

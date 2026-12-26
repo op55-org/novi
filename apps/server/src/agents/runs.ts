@@ -1,3 +1,4 @@
+import type { RunRead } from "@novi/connectors";
 import { newId, type ParameterValues, type Query, type ResultSet } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { queryExecutions } from "../db/schema.ts";
@@ -65,6 +66,13 @@ export async function runForCall<T>(
     rowLimit: asksFor,
     runId,
   };
+  let charged = 0;
+  /** Charges what the run is known to have read: once, and what a later account adds to it. */
+  const charge = (bytes: number) => {
+    if (bytes <= charged) return;
+    context.used({ bytesRead: bytes - charged });
+    charged = bytes;
+  };
   let held: Awaited<ReturnType<typeof runHeld>>;
   try {
     held = await runHeld(
@@ -77,11 +85,13 @@ export async function runForCall<T>(
         // Taken from the day's budgets once it is planned, before any runs, so calls at once
         // cannot pass them: one, or one for each input of a question over several data sources.
         statements: (count: number) => context.takeStatements(count),
+        // A stopped statement's data source may say only once the call has ended what it billed.
+        readLater: (read: RunRead) => charge(read.billedBytes ?? read.bytes ?? 0),
       },
       spec,
     );
   } finally {
-    context.used({ bytesRead: await bytesReadBy(context.services, runId) });
+    charge(await bytesReadBy(context.services, runId));
   }
   try {
     // What is left now: another read of the call may have ended since this one began.

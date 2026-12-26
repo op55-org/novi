@@ -391,6 +391,35 @@ describe("an engine registered from outside", () => {
     expect(whole.textEquality).toBeUndefined();
   });
 
+  it("says which functions it computes of some types only, and refuses them of the others", async () => {
+    const { admin, source } = await withToy({
+      driver: toyDriver("toy", { binds: true, sessions: [] }),
+      dialect: { ...toyDialect, withheld: { stddev: ["float"], median: ["float"] } },
+    });
+    const { datasources } = await admin.ok(datasourceRoutes.list, {});
+    const listed = datasources.find((item) => item.id === source.id);
+    expect(listed?.functions).toContain("stddev");
+    // Its dialect has no median, so there is none to withhold.
+    expect(listed?.functionsWithheld).toEqual({ stddev: ["float"] });
+    const others = datasources.filter((item) => item.id !== source.id);
+    expect(others.every((item) => item.functionsWithheld === undefined)).toBe(true);
+
+    const spread = (column: string): StructuredQuery => ({
+      type: "structured",
+      version: 1,
+      datasourceId: source.id,
+      source: { type: "table", schema: null, table: "sales" },
+      stages: [{ aggregations: [{ name: "v", expr: call("stddev", [col(column)]) }] }],
+    });
+    const whole = await runResult(admin, runRoutes.adHoc, { body: { query: spread("id") } });
+    // 1, 2, 3, 4.
+    expect(valueAt(whole.data[0] ?? [], 0)).toBeCloseTo(Math.sqrt(5 / 3), 12);
+    const refused = await runError(admin, runRoutes.adHoc, { body: { query: spread("amount") } });
+    expect(refused.message).toBe(
+      "This data source cannot compute Standard deviation of floating-point numbers.",
+    );
+  });
+
   it("refuses a window its engine cannot skip to as the reading's own refusal, in the reading's words", async () => {
     // An engine that runs out of memory on any statement that skips rows (`OFFSET`), as DuckDB
     // with no disk does past a place far into 50 million rows.

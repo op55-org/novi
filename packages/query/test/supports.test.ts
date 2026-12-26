@@ -3,8 +3,11 @@ import { expect, describe as group, it } from "vitest";
 import {
   addAggregation,
   addFilter,
+  buildFilter,
   builtinFunctions,
   formulaCompletions,
+  functionSupport,
+  functionsFor,
   groupingsFor,
   listingAt,
   measuresFor,
@@ -12,6 +15,7 @@ import {
   readFormula,
   removePart,
   resolve,
+  windowResolveOptions,
 } from "../src/index.ts";
 import { column, metadata, orders, ordersQuery } from "./fixtures.ts";
 
@@ -129,5 +133,73 @@ group("functions where a question combines data sources", () => {
     expect(said.map((problem) => problem.message)).toEqual([
       "power(…) cannot be worked out where data sources are combined: write the formula without it.",
     ]);
+  });
+});
+
+group("a function the data source computes of some types only", () => {
+  const names = builtinFunctions()
+    .list()
+    .map((def) => def.name);
+  const limited = functionSupport(names, {
+    variance: ["float"],
+    "count-distinct": ["json"],
+    bin: ["float"],
+    between: ["float"],
+  });
+  const context = { metadata, supports: limited };
+  const variance = call("variance", [col("total")]);
+  const half = call("variance", [call("sqrt", [col("total")])]);
+
+  it("is offered of the others alone", () => {
+    const measures = (type: "float" | "decimal" | "json" | "string") =>
+      measuresFor(type, { supports: limited }).map((measure) => measure.fn);
+    expect(measures("decimal")).toContain("variance");
+    expect(measures("float")).not.toContain("variance");
+    expect(measures("float")).toContain("stddev");
+    expect(measures("string")).toContain("count-distinct");
+    expect(measures("json")).not.toContain("count-distinct");
+    // Without a type, every function it has: the column is chosen after.
+    expect(measuresFor(undefined, { supports: limited }).map((each) => each.fn)).toContain(
+      "variance",
+    );
+    expect(functionsFor({ type: "float", supports: limited }).map((def) => def.name)).not.toContain(
+      "variance",
+    );
+    const kinds = (baseType: "float" | "decimal") =>
+      groupingsFor({ ref: col("total"), baseType }, { supports: limited }).map((each) => each.kind);
+    expect(kinds("float")).toEqual(["value"]);
+    expect(kinds("decimal")).toContain("bins");
+    const operators = (type: "float" | "decimal") =>
+      operatorsFor(type, { supports: limited }).map((each) => each.fn);
+    expect(operators("float")).not.toContain("between");
+    expect(operators("decimal")).toContain("between");
+    const between = (baseType: "float" | "decimal") =>
+      buildFilter(
+        { ref: col("total"), baseType },
+        "between",
+        { editor: "two", from: 1, to: 2 },
+        { supports: limited },
+      );
+    expect(between("float")).toEqual({
+      error: "This data source cannot filter with Between.",
+    });
+    expect(between("decimal")).toMatchObject({ fn: "between" });
+  });
+
+  it("is refused of a type withheld, by the type the call's argument comes to", () => {
+    expect(addAggregation(ordersQuery(), 0, variance, context).refused).toBeUndefined();
+    const refused = addAggregation(ordersQuery(), 0, half, context);
+    expect(refused.refused).toBe(
+      "This data source cannot compute Variance of floating-point numbers.",
+    );
+    const saved = addAggregation(ordersQuery(), 0, half, { metadata }).query;
+    expect(resolve(saved, metadata, { supports: limited }).diagnostics).toEqual([
+      expect.objectContaining({ code: "unsupported-function", withheldType: "float" }),
+    ]);
+    // What a window of rows is read with keeps to it, and adds functions of its own.
+    const windowed = windowResolveOptions({ supports: limited });
+    expect(windowed.supports?.has("variance", "decimal")).toBe(true);
+    expect(windowed.supports?.has("variance", "float")).toBe(false);
+    expect(resolve(saved, metadata, windowed).diagnostics).toHaveLength(1);
   });
 });

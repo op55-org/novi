@@ -12,16 +12,19 @@ import type {
   TimeUnit,
   TransferCheck,
 } from "@novi/core";
-import type {
-  Comparison,
-  ExpansionBuilder,
-  FunctionRegistry,
-  JoinColumn,
-  ResolvedCall,
-  ResolvedExpr,
+import {
+  type Comparison,
+  type ExpansionBuilder,
+  type FunctionRegistry,
+  type FunctionSupport,
+  functionSupport,
+  type JoinColumn,
+  type ResolvedCall,
+  type ResolvedExpr,
+  type WithheldFunctions,
 } from "@novi/query";
 import { writerFor } from "./functions.ts";
-import type { ParamKind, RenderedSql, RenderTarget, Sql } from "./sql.ts";
+import { type ParamKind, type RenderedSql, type RenderTarget, type Sql, sql } from "./sql.ts";
 
 /**
  * Dialects: what differs between SQL engines. The compiler writes every
@@ -726,6 +729,13 @@ export interface Dialect extends RenderTarget {
   departures: ReadonlySet<TextDeparture>;
   /** The registry functions it writes itself; others are written through their expansions, or unsupported. */
   functions: Readonly<Record<string, FunctionWriter>>;
+  /**
+   * The types the engine cannot compute a function of, or not by the rules
+   * every engine shares, by the function's name: the types of its first
+   * argument. Such a call is offered nowhere, and refused where a question
+   * holds one. Absent where every function is computed of all it takes.
+   */
+  withheld?: WithheldFunctions | undefined;
   time: TimeDialect;
   /**
    * Aggregates the engine cannot compute together in one step of a
@@ -787,6 +797,14 @@ export interface Dialect extends RenderTarget {
    */
   readKinds?: ((table: KindsTable, columns: readonly string[], rows: number) => Sql) | undefined;
   /**
+   * Whether `column` of a table is one `SELECT *` leaves out, as an
+   * engine's pseudo-columns are. The rows a row policy allows are read
+   * through `SELECT *`, so whoever reads a table under one is not offered
+   * such a column; the policy's own condition reads the table itself and may
+   * use it. Absent where `SELECT *` gives every column a driver lists.
+   */
+  outsideStar?: ((column: string) => boolean) | undefined;
+  /**
    * A table's column offered as text whose stored type does not behave as
    * text in every operation (an enum sorts by its declaration, an address
    * by its bits, and the engine's text functions may refuse either), read
@@ -825,12 +843,17 @@ export interface Dialect extends RenderTarget {
   /**
    * What the engine's double arithmetic gives for a result past a double's
    * range: `infinity` (and not a number), which the compiler makes missing
-   * where the value is used; or an `error`, which is then the answer of a
-   * question computing one for a row (with the message for a number too
-   * large, `NUMBER_OVERFLOW`). Arithmetic computed once for each group is
-   * guarded on such an engine (`double`), so it is missing there instead.
+   * where the value is used; `missing`, where the dialect writes every step
+   * of arithmetic (`+`, `-`, `*`, `/`, `power`, `exp`, and `to-number`) with
+   * functions of the engine's that give a missing value there (GoogleSQL's
+   * `SAFE_ADD`), so no result needs a guard; or an `error`, which is then
+   * the answer of a question computing one for a row (with the message for
+   * a number too large, `NUMBER_OVERFLOW`). Arithmetic computed once for
+   * each group is guarded on such an engine (`double`), so it is missing
+   * there instead. An aggregate whose running total leaves the range may
+   * still fail with that message where this is `missing` or `error`.
    */
-  overflow: "infinity" | "error";
+  overflow: "infinity" | "missing" | "error";
   /**
    * A number as the engine's double, as a cast writes it, where `overflow`
    * is `error`: double arithmetic computed once for each group
@@ -876,6 +899,12 @@ export interface Dialect extends RenderTarget {
   countRows?: Sql | undefined;
   /** Whole-number division of whole numbers, rounding toward zero. */
   intDivide(dividend: Sql, divisor: Sql): Sql;
+  /**
+   * The remainder of whole or exact numbers, with the dividend's sign, for
+   * an engine without the `%` operator (GoogleSQL's `MOD`). `a % b` where
+   * absent (`remainderOf`).
+   */
+  remainder?: ((dividend: Sql, divisor: Sql) => Sql) | undefined;
   /** A number rounded toward zero to a whole number. */
   truncate(value: Sql): Sql;
   /**
@@ -1068,9 +1097,13 @@ export interface NativeColumns {
   /**
    * Whether a name the driver reports is one the engine shows for an output
    * that has none, which nothing around the statement can say (Trino's
-   * `_col0`): such an output is read by its place.
+   * `_col0`): such an output is read by its place. `names` are all it
+   * reports for the statement: an engine that renames the second of two
+   * alike in the result alone (GoogleSQL's `x_1`) says so of both, since the
+   * first one's name then means either. True for a name that would do is
+   * never wrong.
    */
-  unnamed?: (name: string) => boolean;
+  unnamed?: (name: string, names: readonly string[]) => boolean;
   /** A subquery with any repeated names needs a column list, even if they are unused. */
   uniqueRequired?: boolean;
   /**
@@ -1081,6 +1114,12 @@ export interface NativeColumns {
   plainSubqueries?: true;
   /** Whether a column list can safely rename these outputs by position. */
   canPosition?: (names: string[]) => boolean;
+  /**
+   * `text`'s rows with its outputs renamed to `names` by position, for an
+   * engine whose `WITH` takes no column list (GoogleSQL): the query a common
+   * table expression holds. `name (names) AS (text)` is written where absent.
+   */
+  byPlace?: (text: Sql, names: readonly Sql[]) => Sql;
   /** One statement giving the original names in order without reading any rows. */
   describe(text: Sql, dialect: Dialect, alias: Sql): RenderedSql & { describeOnly?: true };
 }
@@ -1096,8 +1135,7 @@ export interface NativeTimeType {
 /**
  * The registry functions a dialect can run: those it writes itself or was
  * given a writer for (`registerFunction`), and those whose expansion uses
- * only functions it can run. This is the `supports` list the builder reads
- * (pass it to `resolve` and the listings of `@novi/query`).
+ * only functions it can run. `dialectSupport` says of which types, too.
  */
 export function supportedFunctions(dialect: Dialect, functions: FunctionRegistry): Set<string> {
   const known = new Map<string, boolean>();
@@ -1122,6 +1160,19 @@ export function supportedFunctions(dialect: Dialect, functions: FunctionRegistry
       .filter(supported),
   );
 }
+
+/**
+ * What a dialect can compute: its functions (`supportedFunctions`), each of
+ * every type but those it withholds (`Dialect.withheld`). This is the
+ * `supports` the builder reads (pass it to `resolve` and the listings of
+ * `@novi/query`).
+ */
+export const dialectSupport = (dialect: Dialect, functions: FunctionRegistry): FunctionSupport =>
+  functionSupport(supportedFunctions(dialect, functions), dialect.withheld);
+
+/** The remainder of whole or exact numbers, as `dialect` writes it (`Dialect.remainder`). */
+export const remainderOf = (dialect: Dialect, dividend: Sql, divisor: Sql): Sql =>
+  dialect.remainder?.(dividend, divisor) ?? sql`(${dividend} % ${divisor})`;
 
 /** The cast kinds parameters take, by the base type of the value they stand for. */
 export function paramKindFor(type: BaseType, value: string | number | boolean | null): ParamKind {

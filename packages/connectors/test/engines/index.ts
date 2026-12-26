@@ -1,5 +1,6 @@
 import type { ConformanceDescriptor } from "../support/conformance.ts";
 import { ATHENA } from "./athena.ts";
+import { BIGQUERY } from "./bigquery.ts";
 import { CLICKHOUSE } from "./clickhouse.ts";
 import { DATABRICKS } from "./databricks.ts";
 import { DUCKDB } from "./duckdb.ts";
@@ -32,6 +33,7 @@ export const REGISTERED: readonly ConformanceDescriptor[] = [
   DATABRICKS,
   TRINO,
   ATHENA,
+  BIGQUERY,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */

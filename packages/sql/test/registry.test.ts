@@ -109,6 +109,15 @@ forEachDialect((descriptor) => {
       for (const reason of Object.values(descriptor.differences.lacks ?? {})) {
         expect(reason.length).toBeGreaterThan(0);
       }
+      // And of every type but those it is said to withhold them from.
+      const withholds = Object.entries(descriptor.differences.withholds ?? {});
+      expect(descriptor.dialect.withheld ?? {}).toEqual(
+        Object.fromEntries(withholds.map(([name, { types }]) => [name, types])),
+      );
+      for (const [name, { why }] of withholds) {
+        expect(supported.has(name)).toBe(true);
+        expect(why.length).toBeGreaterThan(0);
+      }
     });
   });
 });
