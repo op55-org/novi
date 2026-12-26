@@ -16,6 +16,8 @@ import { instantSchema, partQueryShape, partShape } from "./common.ts";
  */
 export const AUDIT_ACTIONS = [
   "agent.call",
+  "agent-app.create",
+  "agent-app.delete",
   "agents.settings",
   "collection.create",
   "collection.delete",

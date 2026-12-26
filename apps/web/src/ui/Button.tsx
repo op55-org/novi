@@ -50,7 +50,7 @@ export function Button({
     "data-variant": variant,
     "data-size": size,
     "aria-busy": loading || undefined,
-    "aria-disabled": loading || undefined,
+    "aria-disabled": loading || rest["aria-disabled"],
     // Cancelling the click cancels what it would do by default: submitting
     // the form (also when Enter in a field submits through this button) or
     // following the link.

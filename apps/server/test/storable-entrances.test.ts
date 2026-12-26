@@ -37,7 +37,14 @@ import {
   type ExternalIdentity,
   passwordProvider,
 } from "../src/identity/providers.ts";
-import { connect, initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
+import {
+  connect,
+  HERE,
+  initializeMessage,
+  makeToken,
+  rawMcp,
+  turnOnAgents,
+} from "./support/agents.ts";
 import { holding, textPlaces } from "./support/contract-text.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { runError, runResult } from "./support/sample-world.ts";
@@ -85,7 +92,7 @@ describe("what an agent sends", () => {
   };
 
   it("is refused by its path at every place every tool takes text at", async () => {
-    const verified = await verifyAccessToken(server.services, token.secret);
+    const verified = await verifyAccessToken(server.services, token.secret, HERE);
     const invocation = verified?.subject.invocation;
     if (!verified || !invocation) throw new Error("The token was not verified.");
     const subject = { ...verified.subject, invocation };

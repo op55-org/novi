@@ -48,6 +48,7 @@ export {
 } from "./keep.ts";
 export { engineText } from "./message.ts";
 export {
+  APP_DOCUMENT_CALLER,
   isLoopbackAddress,
   isLoopbackName,
   type LoopbackHttp,

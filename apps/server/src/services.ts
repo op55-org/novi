@@ -1,4 +1,5 @@
 import type { SyncedKindRegistry } from "@novi/connectors";
+import type { AppDocuments } from "./agents/authorization/documents.ts";
 import type { ToolRegistry } from "./agents/registry.ts";
 import type { ChannelRegistry } from "./channels/registry.ts";
 import type { Config } from "./config.ts";
@@ -42,6 +43,8 @@ export interface Services {
   channels: ChannelRegistry;
   /** The tools agents may call (`agents/registry.ts`): `builtinTools()`, and any a build adds. */
   tools: ToolRegistry;
+  /** The documents apps that connect by signing in are identified by, read and kept a while. */
+  appDocuments: AppDocuments;
   /** Whether the database answers and has this release's schema. */
   ready: () => Promise<Readiness>;
   /** Whether a newer release has upgraded the database, as last looked; requests are refused while so. */

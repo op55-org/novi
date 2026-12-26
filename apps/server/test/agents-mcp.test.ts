@@ -88,6 +88,7 @@ describe("the endpoint", () => {
     expect(await metadata.json()).toMatchObject({
       resource: `${ORIGIN}/mcp`,
       bearer_methods_supported: ["header"],
+      scopes_supported: ["content:read"],
     });
   });
 

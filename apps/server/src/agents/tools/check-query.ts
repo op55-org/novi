@@ -33,6 +33,7 @@ A query written by hand is {"type":"native","version":1,"datasourceId":"<id>","l
   effects: { readOnly: true, idempotent: true },
   input: checkQueryInput,
   output: checkQueryOutput,
+  composes: (input) => [input.query],
   async handler(context, input) {
     try {
       const scope = scopeFor(context.services, context.checker);

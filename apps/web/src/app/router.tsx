@@ -1,4 +1,5 @@
 import {
+  connectRequestSchema,
   dashboardRoutes,
   parameterValuesSchema,
   questionRoutes,
@@ -27,7 +28,7 @@ import { CollectionPage } from "../features/collections/CollectionPage.tsx";
 import { TrashPage } from "../features/collections/TrashPage.tsx";
 import { HomePage } from "../features/home/HomePage.tsx";
 import { AdminHomePage } from "../features/placeholders/Placeholders.tsx";
-import { guardSignedIn, guardSignedOut } from "./guard.ts";
+import { guardDocument, guardSignedIn, guardSignedOut } from "./guard.ts";
 import type { KeptWork } from "./keep.ts";
 import { NotFoundPage } from "./NotFound.tsx";
 import { RootError, RouteError } from "./RouteError.tsx";
@@ -50,9 +51,12 @@ export interface RouterContext {
   keep: KeptWork;
   /** Who the page holds things for, and starting clean when that changes (see `session.ts`). */
   session: Session;
+  /** The path the browser loaded this document at, whatever the address says since. */
+  loadedAt: string;
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
+  beforeLoad: ({ context, location, preload }) => guardDocument(context, location, preload),
   component: Outlet,
   errorComponent: RootError,
   notFoundComponent: () => <NotFoundPage standalone />,
@@ -428,6 +432,20 @@ const unsubscribeRoute = createRoute({
     "Unsubscribe",
   ),
 });
+/**
+ * Where an app that asks to connect sends its person: a page of its own,
+ * beside the sign-in pages, with none of the app around the question. The
+ * app's request stays in the address through a sign-in.
+ */
+const connectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "connect",
+  validateSearch: (search: { request?: string } & SearchSchemaInput) => ({
+    request: connectRequestSchema.safeParse(search.request).data,
+  }),
+  beforeLoad: ({ context, location }) => guardSignedIn(context, location.href),
+  component: lazyRouteComponent(() => import("../features/connect/ConnectPage.tsx"), "ConnectPage"),
+});
 const deliveryRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "subscriptions",
@@ -506,6 +524,7 @@ const devRoutes = import.meta.env.DEV
 
 const routeTree = rootRoute.addChildren([
   unsubscribeRoute,
+  connectRoute,
   setupRoute,
   authRoute.addChildren([signInRoute, invitationRoute, resetRoute]),
   appRoute.addChildren([

@@ -4,6 +4,7 @@
  * Every path starts with `/api/v1/`.
  */
 export * from "./activity.ts";
+export * from "./agent-apps.ts";
 export * from "./agents.ts";
 export * from "./auth.ts";
 export * from "./base-map.ts";

@@ -1,6 +1,6 @@
 import { draftDashboardInput, draftDashboardOutput } from "@novi/core";
 import { draftingChecker } from "../../access/checker.ts";
-import { checkDashboardSave } from "../../content/dashboards.ts";
+import { checkDashboardSave, queriesComposed } from "../../content/dashboards.ts";
 import { saveDraft } from "../drafts.ts";
 import { defineTool } from "../registry.ts";
 
@@ -15,6 +15,8 @@ export const draftDashboard = defineTool({
   effects: { readOnly: false, idempotent: false },
   input: draftDashboardInput,
   output: draftDashboardOutput,
+  composes: (input, { services, checker }) =>
+    queriesComposed(services, checker, input.replaces?.dashboardId ?? null, input.questions ?? []),
   async handler(context, input) {
     const { services, subject } = context;
     const checker = draftingChecker(services, context.checker);

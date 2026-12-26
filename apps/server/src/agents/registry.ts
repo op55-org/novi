@@ -7,6 +7,7 @@ import {
   type Json,
   listedIssues,
   NoviError,
+  type Query,
   type ToolRefusal,
   textProblems,
 } from "@novi/core";
@@ -78,6 +79,18 @@ export interface ToolDefinition<I extends z.ZodType = z.ZodType, O extends z.Zod
   description: string;
   /** The scope a token needs for it. */
   scope: AgentScope;
+  /**
+   * The queries an input composes, for a tool that takes any: one written
+   * by hand, or built on a question that is, needs `data:sql` as well. The
+   * checker decides that at the call, whatever is said here; from this an
+   * app is told, before the call, what to ask its person for. A tool that
+   * takes queries as they are stored too says which are not, by asking
+   * what its handler will ask.
+   */
+  composes?(
+    input: z.output<I>,
+    context: Pick<ToolContext, "services" | "checker">,
+  ): readonly Query[] | Promise<readonly Query[]>;
   /** `rows` when its results hold rows: it is offered only where results may hold them. */
   discloses: AgentResultKind;
   /** Whether it changes nothing (`readOnly`), and whether calling it twice does what once does. */
@@ -109,8 +122,8 @@ export interface ToolRegistry {
   get(name: string): AnyTool | undefined;
   /** Every tool, in the order registered. */
   list(): readonly AnyTool[];
-  /** The tools an agent may call, where results may hold `results`, in the order registered. */
-  available(invocation: Invocation, results: AgentResultKind): AnyTool[];
+  /** The tools an agent with `scopes` may call, where results may hold `results`, in the order registered. */
+  available(agent: Pick<Invocation, "scopes">, results: AgentResultKind): AnyTool[];
   /**
    * The JSON Schemas of a tool's input and output, derived from its zod
    * schemas once and kept: what a list of tools says of a tool never
@@ -149,11 +162,9 @@ export function createToolRegistry(tools: readonly AnyTool[] = []): ToolRegistry
     },
     get: (name) => byName.get(name),
     list: () => [...byName.values()],
-    available(invocation, results) {
+    available({ scopes }, results) {
       return [...byName.values()].filter(
-        (tool) =>
-          invocation.scopes.has(tool.scope) &&
-          (tool.discloses === "metadata" || results === "rows"),
+        (tool) => scopes.has(tool.scope) && (tool.discloses === "metadata" || results === "rows"),
       );
     },
     jsonSchemas(tool) {

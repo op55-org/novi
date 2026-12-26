@@ -17,6 +17,7 @@ import { auditEvents } from "../src/db/schema.ts";
 import { verifyAccessToken } from "../src/identity/access-tokens.ts";
 import {
   connect,
+  HERE,
   initializeMessage,
   makeToken,
   rawMcp,
@@ -235,7 +236,7 @@ describe("publishing into the root collection of a new installation", () => {
 describe("a call through the registry", () => {
   it("counts against the budgets even when refused for its name or its input", async () => {
     const token = await makeToken(admin, []);
-    const verified = await verifyAccessToken(server.services, token.secret);
+    const verified = await verifyAccessToken(server.services, token.secret, HERE);
     const invocation = verified?.subject.invocation;
     if (!verified || !invocation) throw new Error("The token was not verified.");
     const subject = { ...verified.subject, invocation };

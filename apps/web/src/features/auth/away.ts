@@ -14,3 +14,12 @@ export function goAway(url: string): boolean {
   window.location.assign(parsed.href);
   return true;
 }
+
+/**
+ * Opens a path of this site as a document of its own, in place of this
+ * one: everything the page holds ends, and the server's headers for that
+ * path hold from the start.
+ */
+export function loadPage(path: string): void {
+  window.location.replace(new URL(path, window.location.origin).href);
+}

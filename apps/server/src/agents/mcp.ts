@@ -9,15 +9,18 @@ import {
 } from "@modelcontextprotocol/server";
 import {
   AGENT_SCOPES,
+  type AgentScope,
   type AgentSettings,
   type Json,
   listedIssues,
   MCP_PROTOCOL_REVISIONS,
   NoviError,
   textProblems,
+  withNeededScopes,
 } from "@novi/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
+import { lacksOnlySql, scopesToOffer } from "../access/agent-scopes.ts";
 import { RELEASE } from "../db/database.ts";
 import {
   BODY_CUT_SHORT,
@@ -34,13 +37,13 @@ import {
   clientName,
   findLiveToken,
   invocationOf,
-  PERSONAL_CLIENT_ID,
   touchAccessToken,
 } from "../identity/access-tokens.ts";
 import type { Invocation } from "../identity/invocation.ts";
 import { addressKey, type RateLimit, takeAttempt } from "../identity/rate-limit.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { RequestInfo, Services } from "../services.ts";
+import { authorizationIssuer, mcpAddresses, signingInPossible } from "./addresses.ts";
 import { type AnyTool, callTool, type ToolRegistry } from "./registry.ts";
 import { takeRequest } from "./requests.ts";
 import { readAgentSettings } from "./settings.ts";
@@ -59,14 +62,20 @@ import { readAgentSettings } from "./settings.ts";
  *    guard against DNS rebinding asks.
  * 3. A bearer token, checked apart from sessions (no cookie is read): none,
  *    or one that is not a live token, gets `401` with the
- *    `WWW-Authenticate` challenge and nothing else.
+ *    `WWW-Authenticate` challenge and nothing else. An app that connects by
+ *    signing in reads there where to begin (`authorization/`), and to ask
+ *    for reading alone.
  * 4. The request counts against its token's and its person's requests a
  *    minute (`takeRequest`), before its body is read: past either, `429`.
  * 5. A token whose person may not act through it now: `401`, as in 3.
  * 6. One JSON-RPC message, no batch, naming its revision (see below).
  * 7. The SDK answers the protocol, offering the tools the token's scopes
  *    and the administrator's choice of what results may hold allow, and no
- *    others. Each call goes through `callTool`.
+ *    others. Each call goes through `callTool`. An app can ask its person
+ *    for more, so it is shown the tools they could still allow it as well,
+ *    and a call that needs what they did not allow is answered `403` with
+ *    the scopes to ask for. A personal token has no one to ask: it is shown
+ *    none of those, and told there is no such tool.
  *
  * Protocol revisions: 2026-07-28, and 2025-11-25 and 2025-06-18 served
  * statelessly; an older client is offered 2025-11-25 at `initialize`, and a
@@ -102,10 +111,20 @@ export const AGENT_TOKEN_PER_ADDRESS: RateLimit = {
  */
 export const MCP_BODIES_AT_ONCE = 8;
 
+/**
+ * What an app is told to ask for before it has called anything: what reading
+ * needs, and nothing more (2025-11-25 and 2026-07-28, "Scope Selection
+ * Strategy": the least that basic use needs). The authorization server's
+ * metadata lists every scope; a call that needs another says which.
+ */
+const FIRST_SCOPES: readonly AgentScope[] = withNeededScopes([]);
+
 /** What a server built for one request knows of its caller. */
 interface Caller {
   subject: UserSubject & { invocation: Invocation };
   settings: AgentSettings;
+  /** The scopes whose tools it is shown: its own, and for an app's list those it may ask for. */
+  shown: ReadonlySet<AgentScope>;
   request: RequestInfo;
   /** Whether the client's revision cancels a call by ending its request (`CANCELLED_BY_CLOSING`). */
   closingCancels: boolean;
@@ -166,14 +185,6 @@ const INSTRUCTIONS = [
   "Find content and tables first (find_content, list_data_sources, list_tables, describe_table); check a query document before running it (check_query, run_query).",
   "To build something for the person, save a draft and give them its link: they look it over and save it in Novi.",
 ].join("\n");
-
-/** Where the endpoint is, and where its protected resource metadata is (RFC 9728). */
-export function mcpAddresses(site: string): { resource: string; metadata: string } {
-  return {
-    resource: new URL("/mcp", site).toString(),
-    metadata: new URL("/.well-known/oauth-protected-resource/mcp", site).toString(),
-  };
-}
 
 /** Logs what the SDK reports, by its kind alone: its words may hold what a client sent. */
 function sdkLogger(services: Services) {
@@ -266,9 +277,15 @@ function isInitialize(body: unknown): boolean {
   return z.object({ method: z.literal("initialize") }).safeParse(body).success;
 }
 
+/** Whether a body asks for the list of tools. */
+function isToolList(body: unknown): boolean {
+  return z.object({ method: z.literal("tools/list") }).safeParse(body).success;
+}
+
 /** Mounts `/mcp` and its metadata on the app; returns what stops it. */
 export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Promise<void> } {
-  const addresses = mcpAddresses(services.config.site.origin);
+  const { site } = services.config;
+  const addresses = mcpAddresses(site.origin);
   const callers = new WeakMap<object, Caller>();
   /**
    * Calls running on this server, by token and request id, for a 2025
@@ -304,8 +321,8 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
       const caller = typeof key === "object" && key !== null ? callers.get(key) : undefined;
       // Every request is authenticated before the SDK sees it; one that was not gets no tools.
       if (!caller) return server;
-      const { subject, settings } = caller;
-      for (const tool of services.tools.available(subject.invocation, settings.results)) {
+      const { subject, settings, shown } = caller;
+      for (const tool of services.tools.available({ scopes: shown }, settings.results)) {
         const { input, output } = schemasOf(tool);
         server.registerTool(
           tool.name,
@@ -376,7 +393,9 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     if (invalid === null) {
       return new Response(null, {
         status: 401,
-        headers: { "WWW-Authenticate": `Bearer resource_metadata="${addresses.metadata}"` },
+        headers: {
+          "WWW-Authenticate": `Bearer resource_metadata="${addresses.metadata}", scope="${FIRST_SCOPES.join(" ")}"`,
+        },
       });
     }
     const address = c.get("request").ipAddress;
@@ -392,7 +411,66 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     }
     return bearerAuthChallengeResponse(new OAuthError(OAuthErrorCode.InvalidToken, invalid), {
       resourceMetadataUrl: addresses.metadata,
+      requiredScopes: [...FIRST_SCOPES],
     });
+  };
+
+  /**
+   * An app's own scopes, and those its person could allow it still: what
+   * the page would offer them (`scopesToOffer`), decided for the person and
+   * not for the app acting for them.
+   */
+  const withAskable = async (
+    subject: UserSubject & { invocation: Invocation },
+    settings: AgentSettings,
+  ): Promise<ReadonlySet<AgentScope>> => {
+    const person: UserSubject = { ...subject, invocation: null };
+    const askable = await scopesToOffer(services, person, settings.results);
+    return new Set([...subject.invocation.scopes, ...askable]);
+  };
+
+  /**
+   * What an app's call lacks that its person could allow: the scope of the
+   * tool, `data:sql` for a query written by hand, or both, in one answer.
+   * Null for any other request, one that lacks nothing, and one that
+   * nothing they could allow would let through.
+   */
+  const lackedScopes = async (
+    body: unknown,
+    subject: UserSubject & { invocation: Invocation },
+    settings: AgentSettings,
+  ): Promise<{ tool: AnyTool; input: unknown; needed: AgentScope[] } | null> => {
+    const call = z
+      .object({
+        method: z.literal("tools/call"),
+        params: z.object({ name: z.string(), arguments: z.unknown().optional() }),
+      })
+      .safeParse(body);
+    const tool = call.success ? services.tools.get(call.data.params.name) : undefined;
+    if (!call.success || !tool) return null;
+    const { scopes } = subject.invocation;
+    const input = call.data.params.arguments;
+    const lacked: AgentScope[] = scopes.has(tool.scope) ? [] : [tool.scope];
+    if (tool.composes) {
+      const { composes } = tool;
+      const parsed: z.ZodSafeParseResult<unknown> = tool.input.safeParse(input);
+      const lacksSql =
+        parsed.success &&
+        (await lacksOnlySql(services, subject, (checker) =>
+          composes(parsed.data, { services, checker }),
+        ));
+      if (lacksSql) lacked.push("data:sql");
+    }
+    if (lacked.length === 0) return null;
+    const askable = await withAskable(subject, settings);
+    if (!services.tools.available({ scopes: askable }, settings.results).includes(tool)) {
+      return null;
+    }
+    const asked = lacked.filter((scope) => askable.has(scope));
+    // What it holds already is named too: an app asks for exactly what it is told.
+    return asked.length === 0
+      ? null
+      : { tool, input, needed: withNeededScopes([...scopes, ...asked]) };
   };
 
   app.all("/mcp", async (c) => {
@@ -410,14 +488,17 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     if (!settings.enabled) return c.text("Not found", 404);
     checkBodyLength(c.req.raw, MCP_BODY_LIMIT_BYTES);
     const origin = c.req.header("origin");
-    if (origin !== undefined && origin !== services.config.site.origin) {
+    if (origin !== undefined && origin !== site.origin) {
       return c.text("Requests from other sites' pages are not accepted here.", 403);
     }
     const header = c.req.header("authorization") ?? "";
     const match = /^Bearer ([^\s]+)$/i.exec(header.trim());
     if (!match?.[1]) return challenge(c, null);
     const invalid = "The token is not valid: it may have expired or been revoked.";
-    const live = await findLiveToken(services, match[1]);
+    const live = await findLiveToken(services, match[1], {
+      resource: addresses.resource,
+      apps: settings.apps,
+    });
     if (!live) return challenge(c, invalid);
     // Counted before anything else is done for it, whatever it asks.
     const refused = await takeRequest(services, settings, {
@@ -502,10 +583,28 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     };
     // The request log names the person, as it does for a session.
     c.set("auth", Promise.resolve({ subject, session: null }));
+    const isApp = verified.row.clientKind !== "personal";
+    const lacked = isApp ? await lackedScopes(body, subject, settings) : null;
+    if (lacked !== null) {
+      // Counted and recorded as every call is, and refused there; the answer says what to ask for.
+      await callTool(services, subject, lacked.tool.name, lacked.input, {
+        settings,
+        signal: services.pipeline.lifetime,
+        request: c.get("request"),
+      });
+      return bearerAuthChallengeResponse(
+        new OAuthError(OAuthErrorCode.InsufficientScope, "The person did not allow this yet."),
+        { resourceMetadataUrl: addresses.metadata, requiredScopes: lacked.needed },
+      );
+    }
     const key = {};
     callers.set(key, {
       subject,
       settings,
+      shown:
+        isApp && isToolList(body)
+          ? await withAskable(subject, settings)
+          : subject.invocation.scopes,
       request: c.get("request"),
       closingCancels,
       signal: c.req.raw.signal,
@@ -513,7 +612,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     const authInfo: AuthInfo = {
       // The token's id, never its text: nothing past this point needs the secret.
       token: verified.row.id,
-      clientId: PERSONAL_CLIENT_ID,
+      clientId: verified.row.clientId,
       scopes: [...subject.invocation.scopes].filter((scope) => AGENT_SCOPES.includes(scope)),
       expiresAt: Math.floor(verified.row.expiresAt.getTime() / 1000),
       resource: new URL(addresses.resource),
@@ -528,14 +627,15 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
   // Nothing is under the endpoint's path: never the app's page.
   app.all("/mcp/*", (c) => c.text("Not found", 404));
 
-  // RFC 9728: what this resource is and how tokens are sent. No authorization server is named yet:
-  // tokens are personal, made in the app.
+  // RFC 9728: what this resource is, how tokens are sent, and where an app gets one. No
+  // authorization server is named where apps cannot connect by signing in.
   app.get("/.well-known/oauth-protected-resource/mcp", async (c) => {
     if (!(await settingsNow()).enabled) return c.text("Not found", 404);
     return c.json({
       resource: addresses.resource,
+      ...(signingInPossible(site) ? { authorization_servers: [authorizationIssuer(site)] } : {}),
       bearer_methods_supported: ["header"],
-      scopes_supported: [...AGENT_SCOPES],
+      scopes_supported: [...FIRST_SCOPES],
       resource_name: "Novi",
     });
   });

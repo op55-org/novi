@@ -250,6 +250,53 @@ describe("the sentences", () => {
     );
   });
 
+  it("tells an app connected and disconnected from a token made and revoked, and says when Novi ended it", () => {
+    const entity = { id: "t", name: "Claude" };
+    const said = (action: string, more: Parameters<typeof event>[2]) =>
+      sentenceOf(event(action, 0, { entity, ...more }));
+    const sentTo = "claude.example";
+    expect(said("token.create", { details: { sentTo } })).toBe(
+      "Ana Novak connected the app Claude, at claude.example",
+    );
+    expect(said("token.create", {})).toBe("Ana Novak made the token Claude");
+    const ana = { id: ME_ID, name: "Ana Novak" };
+    const bo = { id: "bo", name: "Bo Berg" };
+    expect(said("token.revoke", { person: ana, details: { sentTo } })).toBe(
+      "Ana Novak disconnected the app Claude",
+    );
+    expect(said("token.revoke", { person: bo, details: { sentTo } })).toBe(
+      "Ana Novak disconnected Bo Berg’s app Claude",
+    );
+    expect(said("token.revoke", { person: ana, details: { sentTo, ended: "replaced" } })).toBe(
+      "Ana Novak allowed the app Claude again, which ended the connection it had",
+    );
+    expect(said("token.revoke", { person: bo })).toBe("Ana Novak revoked Bo Berg’s token Claude");
+    expect(
+      said("token.revoke", {
+        actor: null,
+        person: bo,
+        details: { sentTo, reused: "refresh-token" },
+      }),
+    ).toBe("Novi disconnected Bo Berg’s app Claude: something it was given was used twice");
+    expect(
+      sentenceOf(
+        event("agents.settings", 0, {
+          details: {
+            changed: [
+              {
+                setting: "apps",
+                from: { documents: true, registration: true },
+                to: { documents: true, registration: false },
+              },
+            ],
+          },
+        }),
+      ),
+    ).toBe(
+      "Ana Novak changed the settings for agents (Apps that may connect, That register themselves: yes to no)",
+    );
+  });
+
   it("shows a kind it has no words for by its name", () => {
     expect(sentenceOf(event("report.export", 0))).toBe("report.export");
   });

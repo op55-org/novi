@@ -67,14 +67,24 @@ const TOKEN = "a random token";
 
 const TABLES: Readonly<Record<string, Declared>> = {
   access_tokens: hiding(
-    { token_hash: TOKEN },
+    { token_hash: TOKEN, refresh_family_hash: TOKEN, refresh_hash: TOKEN },
     {
       ...nothing("token_hash scopes datasource_ids last_client"),
+      // An app's: where it was sent, and what refreshes it.
+      ...nothing("resource sent_to refresh_family_hash refresh_hash"),
       name: OF_A_PERSON,
       collection_ids: OF_CONTENT,
     },
   ),
-  agent_clients: readable(nothing("name")),
+  agent_clients: hiding({ secret_hash: TOKEN }, nothing("name address redirect_uris secret_hash")),
+  agent_codes: hiding(
+    { code_hash: TOKEN, challenge: TOKEN },
+    {
+      ...nothing("code_hash question_id name redirect_uri challenge resource scopes"),
+      ...nothing("datasource_ids"),
+      collection_ids: OF_CONTENT,
+    },
+  ),
   agent_usage: readable({ key: OF_A_PERSON }),
   audit_events: readable({
     // A token's id outlives the token here and below: nothing says any more whose it was.

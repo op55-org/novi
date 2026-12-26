@@ -24,7 +24,7 @@ import { auditEvents } from "../src/db/schema.ts";
 import { verifyAccessToken } from "../src/identity/access-tokens.ts";
 import { administratorsWhoCanSignIn } from "../src/identity/administrators.ts";
 import { createHttpServer } from "../src/start.ts";
-import { initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
+import { HERE, initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { Browser } from "./support/browser.ts";
 import {
   type CallResult,
@@ -450,7 +450,7 @@ describe("one that is on, where the operator no longer lists the proxy", () => {
     ],
     [
       "whether a token acts for someone with no other way in",
-      async () => (await verifyAccessToken(other.server.services, token)) !== null,
+      async () => (await verifyAccessToken(other.server.services, token, HERE)) !== null,
       true,
       false,
     ],

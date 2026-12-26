@@ -4,14 +4,15 @@ import { createConnection, type LookupFunction, type Socket } from "node:net";
 import { type Readable, Transform } from "node:stream";
 import { createGunzip } from "node:zlib";
 import { isNoviError } from "@novi/core";
-import { formatAddress, parseAddress, unwrapAddress } from "./addresses.ts";
+import { formatAddress, isPrivate, parseAddress, unwrapAddress } from "./addresses.ts";
 import { trustedBeside } from "./authorities.ts";
 import type { ConnectContext } from "./types.ts";
 
 /**
  * Requests Novi's server sends to a service over HTTP: a sign-in provider
- * (its settings, keys, tokens), a synced source's service, and the storage
- * a data source's service leaves results in. Every such
+ * (its settings, keys, tokens), a synced source's service, the storage a
+ * data source's service leaves results in, and the document an app that
+ * connects by signing in is identified by. Every such
  * request goes through here, held to the operator's host rules exactly as
  * a data source's connections are: the host is resolved and checked once
  * (`ConnectContext.resolveHost`), and the request goes to the address that
@@ -26,6 +27,7 @@ import type { ConnectContext } from "./types.ts";
  * | Sign-in providers (`SIGN_IN_CALLER`) | Any host but those Novi never reaches, private networks included (a provider is often internal) | `NOVI_ALLOWED_HOSTS` narrows it to its list | To `localhost` or a loopback address, any port, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` | Not asked for | Not honoured |
  * | Synced sources' services (`SERVICE_CALLER`) | Public addresses | Private hosts and networks named in `NOVI_ALLOWED_HOSTS`; the loopback addresses and ports named in `NOVI_SYNC_LOOPBACK_HTTP` | To the loopback addresses and ports named in `NOVI_SYNC_LOOPBACK_HTTP` | gzip, bounded after decompressing too | Honoured (`createServiceFetch`) |
  * | The storage a data source's service leaves results in (`STORAGE_CALLER`): the service names the host in a link | Public addresses | Private hosts and networks named in `NOVI_ALLOWED_HOSTS`; loopback addresses named there, as written | Never | Not asked for | Not honoured |
+ * | Apps' documents (`APP_DOCUMENT_CALLER`): the address is chosen by whoever asks to connect | Public addresses, with TLS | Nothing: `NOVI_ALLOWED_HOSTS` narrows it to its list, and a private host named there is still refused | Never | Not asked for | Not honoured |
  *
  * For every caller, this machine is reached only by a loopback address or
  * `localhost` as written: a name that resolves to a loopback address is
@@ -40,6 +42,12 @@ export interface OutboundCaller {
   reaching: string;
   /** Whether a private network address is reached without the operator naming it in `NOVI_ALLOWED_HOSTS`. */
   privateByDefault: boolean;
+  /**
+   * Whether only public addresses are reached, so that a private one is
+   * refused even where the operator names it: for addresses strangers
+   * choose. No when absent.
+   */
+  publicOnly?: boolean;
   /** Whether answers may come gzip-compressed; the bound holds before and after decompressing. */
   decompress: boolean;
   /** Whether the service's requests to wait are honoured (by `createServiceFetch`, above this module). */
@@ -71,6 +79,18 @@ export const SERVICE_CALLER: OutboundCaller = {
 export const STORAGE_CALLER: OutboundCaller = {
   reaching: "the storage a data source's results arrive by",
   privateByDefault: false,
+  decompress: false,
+  honorsWaits: false,
+};
+
+/**
+ * The document that identifies an app asking to connect (a client ID
+ * metadata document), at an address the app gives.
+ */
+export const APP_DOCUMENT_CALLER: OutboundCaller = {
+  reaching: "the documents apps are identified by",
+  privateByDefault: false,
+  publicOnly: true,
   decompress: false,
   honorsWaits: false,
 };
@@ -641,6 +661,20 @@ async function checkedAddress(
       onThisMachine
         ? `${host} does not lead to this machine, so Novi does not reach it as a service on this machine.`
         : `${host} leads to this machine, which Novi reaches only by a loopback address or localhost.`,
+    );
+  }
+  if (
+    caller.publicOnly &&
+    !opened &&
+    [checked, ...(checked.alternatives ?? [])].some(({ address }) => {
+      const bytes = parseAddress(address);
+      return bytes === null || isPrivate(bytes);
+    })
+  ) {
+    throw new OutboundError(
+      "refused",
+      host,
+      `${host} is not at a public address. Novi reaches ${caller.reaching} at public addresses only.`,
     );
   }
 

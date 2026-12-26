@@ -8,8 +8,9 @@ import { precompress } from "./precompress.ts";
 // built app.
 //
 // NOVI_WEB_PORT   the port of this development server (default 5173)
-// NOVI_API_URL    where `/api` requests and sign-in providers' callbacks
-//                 (`/auth/<provider>/callback`) go (default
+// NOVI_API_URL    where `/api` requests, sign-in providers' callbacks
+//                 (`/auth/<provider>/callback`), and what agents and apps
+//                 call (`/mcp`, `/oauth`, `/.well-known`) go (default
 //                 http://localhost:$NOVI_PORT, the server's own port setting,
 //                 or 3000)
 export default defineConfig(({ mode }) => {
@@ -24,6 +25,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         "/api": { target: api, changeOrigin: false },
         "^/auth/[^/]+/callback": { target: api, changeOrigin: false },
+        "^/(mcp|oauth|\\.well-known)(/|$)": { target: api, changeOrigin: false },
       },
     },
     preview: { port, strictPort: true },

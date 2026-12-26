@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { type AgentSettings, agentScopeSchema, agentSettingsSchema } from "../agents.ts";
+import {
+  type AgentSettings,
+  agentScopeSchema,
+  agentSettingsSchema,
+  appKindSchema,
+} from "../agents.ts";
 import { idSchema } from "../ids.ts";
 import { parameterSchema, querySchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
@@ -27,10 +32,25 @@ import { settingChangeSchemaOf } from "./settings.ts";
 /** Something a token is limited to, named as the person may still see it (null when not). */
 const limitSchema = z.strictObject({ id: idSchema, name: z.string().nullable() });
 
-/** A personal access token as its owner and administrators see it. Its text is never sent again. */
+/**
+ * A token as its owner and administrators see it: a personal access token,
+ * or the one an app holds that its person allowed. Its text is never sent
+ * again (an app's is sent to the app alone).
+ */
 export const accessTokenSchema = z.strictObject({
   id: idSchema,
+  /** What its person called it; an app's is the app's name, as the app gave it. */
   name: z.string(),
+  /** The app that holds it; null for a personal access token. */
+  app: z
+    .strictObject({
+      kind: appKindSchema,
+      /** The address that identifies it (a `document` app's); null for the others. */
+      address: z.string().nullable(),
+      /** The host its person was sent back to when they allowed it. */
+      sentTo: z.string(),
+    })
+    .nullable(),
   scopes: z.array(agentScopeSchema),
   /** The data sources it may read; null for every one the person may. */
   dataSources: z.array(limitSchema).nullable(),
@@ -69,6 +89,8 @@ export const tokenPolicySchema = z.strictObject({
   results: z.enum(["metadata", "rows"]),
   tokenDefaultDays: z.number().int(),
   tokenMaxDays: z.number().int(),
+  /** Whether an app can connect by its person signing in, given the endpoint's address alone. */
+  signingIn: z.boolean(),
 });
 export type TokenPolicy = z.infer<typeof tokenPolicySchema>;
 
@@ -77,7 +99,8 @@ export const tokenRoutes = {
     method: "GET",
     path: "/api/v1/me/tokens",
     response: z.strictObject({ policy: tokenPolicySchema, tokens: z.array(accessTokenSchema) }),
-    summary: "The person's personal access tokens, newest first, and what they may choose.",
+    summary:
+      "The person's tokens, newest first (personal access tokens, and the apps they allowed), and what they may choose.",
   }),
   create: defineRoute({
     method: "POST",
@@ -128,6 +151,7 @@ export const AGENT_SETTING_SECRETS: { readonly [K in keyof AgentSettings]: boole
   tokenBudget: false,
   personBudget: false,
   requestsPerMinute: false,
+  apps: false,
   tokenDefaultDays: false,
   tokenMaxDays: false,
 };
@@ -141,6 +165,11 @@ export type AgentSettingChange = z.infer<typeof agentSettingChangeSchema>;
 export const agentSettingsReadSchema = z.strictObject({
   settings: agentSettingsSchema,
   revision: z.number().int().min(0),
+  /**
+   * Whether apps can connect by signing in at the address people open Novi
+   * at: it is `https`, or this computer's own (`NOVI_SITE_URL`).
+   */
+  signingIn: z.boolean(),
 });
 export type AgentSettingsRead = z.infer<typeof agentSettingsReadSchema>;
 

@@ -630,7 +630,7 @@ export class FakePeopleNovi {
 
   // -- Answering -------------------------------------------------------------
 
-  private answer(
+  protected answer(
     method: string,
     path: string,
     body: Record<string, unknown>,

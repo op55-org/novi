@@ -3,6 +3,7 @@ import {
   type AgentScope,
   type AgentSettings,
   agentAdminRoutes,
+  DEFAULT_AGENT_SETTINGS,
   type RouteInput,
   tokenRoutes,
 } from "@novi/core";
@@ -17,6 +18,9 @@ import { ORIGIN, type TestClient } from "./server.ts";
 
 /** The endpoint's address on the test site. */
 export const MCP_URL = new URL("/mcp", ORIGIN);
+
+/** Where the test site's endpoint takes a token, and which apps it takes one from. */
+export const HERE = { resource: MCP_URL.href, apps: DEFAULT_AGENT_SETTINGS.apps };
 
 /** Turns agents on as an administrator's form does, with any other changes. */
 export async function turnOnAgents(

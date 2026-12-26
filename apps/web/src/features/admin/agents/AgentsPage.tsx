@@ -19,6 +19,7 @@ import { t } from "../../../i18n/index.ts";
 import {
   AdvancedOptions,
   Button,
+  Checkbox,
   ConfirmDialog,
   DialogError,
   ErrorState,
@@ -35,13 +36,16 @@ import {
   serverFieldErrors,
   useToast,
 } from "../../../ui/index.ts";
-import { abilitiesOf, lastUseOf, limitsOf } from "../../account/Tokens.tsx";
+import { abilitiesOf, appOf, endingWords, lastUseOf, limitsOf } from "../../account/Tokens.tsx";
 import { AdminScreen } from "../people/AdminScreen.tsx";
 import { isForbidden } from "../people/data.ts";
+import { useReadListsAgain } from "./lists.ts";
+import { RegisteredApps } from "./RegisteredApps.tsx";
 
 /**
- * Agents: whether they may connect, what their results may hold, their
- * budgets and tokens' lifetimes; and everyone's tokens, each revoked here.
+ * Agents: whether they may connect, which apps may, what their results may
+ * hold, their budgets and tokens' lifetimes; the apps registered by hand;
+ * and everyone's tokens and connected apps, each ended here.
  */
 export function AgentsPage() {
   const settings = useQuery(apiQuery(agentAdminRoutes.settings));
@@ -73,6 +77,7 @@ export function AgentsPage() {
       ) : (
         <>
           <AgentsForm saved={kept.data} />
+          {kept.data.signingIn ? <RegisteredApps /> : null}
           <EveryonesTokens />
         </>
       )}
@@ -300,6 +305,26 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
           (tried && !complete(draft)) || longest !== undefined || Object.keys(server).length > 0
         }
       >
+        {base.signingIn ? (
+          <FieldSet legend={t("Apps that may connect")}>
+            <Checkbox
+              checked={draft.apps.documents}
+              onCheckedChange={(documents) =>
+                setDraft({ ...draft, apps: { ...draft.apps, documents } })
+              }
+            >
+              {t("Known by a web address")}
+            </Checkbox>
+            <Checkbox
+              checked={draft.apps.registration}
+              onCheckedChange={(registration) =>
+                setDraft({ ...draft, apps: { ...draft.apps, registration } })
+              }
+            >
+              {t("That register themselves")}
+            </Checkbox>
+          </FieldSet>
+        ) : null}
         {budget("tokenBudget", t("Each token, per day"))}
         {budget("personBudget", t("Each person, per day"))}
         <FieldSet legend={t("Requests a minute")}>
@@ -384,9 +409,9 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
   );
 }
 
-/** Every token that is neither revoked nor expired, newest first, with whose it is. */
+/** Every token and connected app that is neither revoked nor expired, newest first, with whose it is. */
 function EveryonesTokens() {
-  const queryClient = useQueryClient();
+  const readAgain = useReadListsAgain();
   const list = useListParts(agentAdminRoutes.tokens, { query: {} }, (answer) => answer.tokens, {
     keep: true,
   });
@@ -395,7 +420,7 @@ function EveryonesTokens() {
   return (
     <section className="agents-tokens" aria-labelledby="agents-tokens-title">
       <h2 id="agents-tokens-title" className="agents-tokens__title">
-        {t("Tokens")}
+        {t("Tokens and apps")}
       </h2>
       {list.isPending ? (
         <Loading label={t("Loading the tokens")}>
@@ -411,7 +436,7 @@ function EveryonesTokens() {
           headingLevel={3}
         />
       ) : list.items.length === 0 ? (
-        <p className="agents-tokens__none">{t("No tokens.")}</p>
+        <p className="agents-tokens__none">{t("No tokens or apps.")}</p>
       ) : (
         <ul className="agents-tokens__list">
           {list.items.map((token) => (
@@ -421,11 +446,16 @@ function EveryonesTokens() {
                   {t("{name}, {owner}’s", { name: token.name, owner: token.owner?.name ?? "" })}
                 </span>
                 <span className="agents-tokens__facts">
-                  {[...abilitiesOf(token.scopes), ...limitsOf(token), lastUseOf(token)].join(" · ")}
+                  {[
+                    ...appOf(token),
+                    ...abilitiesOf(token.scopes),
+                    ...limitsOf(token),
+                    lastUseOf(token),
+                  ].join(" · ")}
                 </span>
               </div>
               <Button size="compact" onClick={() => setRevoking(token)}>
-                {t("Revoke")}
+                {token.app === null ? t("Revoke") : t("Disconnect")}
               </Button>
             </li>
           ))}
@@ -436,13 +466,11 @@ function EveryonesTokens() {
         open={revoking !== null}
         onOpenChange={(open) => (open ? null : setRevoking(null))}
         tone="danger"
-        title={t("Revoke “{name}”?", { name: revoking?.name ?? "" })}
-        description={t("Agents using it are refused from their next request.")}
-        confirmLabel={t("Revoke")}
+        {...endingWords(revoking)}
         onConfirm={async () => {
           if (!revoking) return;
           await call(agentAdminRoutes.revoke, { params: { id: revoking.id } });
-          await queryClient.invalidateQueries({ queryKey: apiKey(agentAdminRoutes.tokens) });
+          await readAgain();
         }}
       />
     </section>

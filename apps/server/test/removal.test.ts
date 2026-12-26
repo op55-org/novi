@@ -50,6 +50,7 @@ import { holdPerson, loadUserSubject, systemSubject } from "../src/identity/subj
 import { hashToken, newToken } from "../src/platform/tokens.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import {
+  allowedApp,
   DATABASES,
   deleteForGood,
   draft,
@@ -555,6 +556,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
       expiresAt: later,
       ipAddress: ip,
     });
+    await allowedApp(db, { userId: id, by: id, collectionIds: null, now });
     await db.insert(userTokens).values({
       id: newId(),
       kind: "password-reset",

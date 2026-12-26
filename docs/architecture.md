@@ -307,6 +307,7 @@ it and a new route, field, or tool has it:
 | A route's path, query, and body | The router (`http/router.ts`), before the contract's schemas |
 | An agent's tool | The registry (`agents/registry.ts`), before the tool's schema |
 | An agent's name for itself | The agents' endpoint (`agents/mcp.ts`) refuses the message, before anything is done for it |
+| What an app that [connects by signing in](#connecting-by-signing-in) says of itself, in a document or registering itself | One reader for both (`readClaim` in `agents/authorization/metadata.ts`): a name or an address that cannot be saved is no app's |
 | Who a sign-in provider says someone is: at a callback, from a directory, in a proxy's header | One function for every kind (`believable` in `identity/through.ts`). A subject that cannot be saved is a malformed answer; a claim that cannot is no attribute, and a name that cannot is none |
 | A data source's listing | [Sync](#sync) leaves out a table or column whose name cannot be saved, and tells the administrator |
 | A data source's values | A field's [profile](#sync) lists no values when one cannot be saved |
@@ -420,7 +421,7 @@ from under anyone; what could only fail or point at nothing goes.
 | A card on a dashboard that stays | Goes: the dashboard is saved without it at a new revision, and its history says so. |
 | A subscription to it, a public link to it | Ends and goes. |
 | An agent's draft that would replace it, shows it, or reads it | Goes. |
-| An agent's token limited to a collection that goes | Loses that part of its limit; with none left it is revoked, since a token without a limit reads more. The tokens that end are those the preview counted: one made since refuses the deletion, and none is made for a collection that is gone. |
+| An agent's token limited to a collection that goes | Loses that part of its limit; with none left it is revoked, since a token without a limit reads more. The tokens that end are those the preview counted: one made since refuses the deletion, and none is made for a collection that is gone. An [app](#connecting-by-signing-in) allowed in it that has not traded its code gets nothing for it. |
 | Grants on a collection, its history, recent views, kept results, closed links | Go. |
 | Older versions of a dashboard that stays | Stay; a card that showed it has nothing to show. |
 | Events in Activity, records of runs | Stay: they say what was done. |
@@ -2683,7 +2684,8 @@ network is read in one place, `packages/connectors/src/host-rules.ts`,
 for that list and for a data source's own setting of hosts (SQL
 Server's). Requests over HTTP (a sign-in provider's, a synced source's
 service's, those to the storage a data source's service leaves its
-results in) go through one module, `packages/connectors/src/outbound.ts`,
+results in, that for the document an app that connects by signing in is
+identified by) go through one module, `packages/connectors/src/outbound.ts`,
 which states each caller's rules in one table: what it reaches by
 default, what the operator adds, where plain `http` may go, and whether
 answers are decompressed and waits honoured. A client of another
@@ -8229,7 +8231,8 @@ in [running.md](running.md#agents); adding a tool, in
 | Proposing and committing | Drafts, and a publish tool that needs its own scope. | Exists |
 | What leaves Novi | One choice per installation for outside clients: metadata only, or rows as well. | Exists; a choice per model provider is planned |
 | Budgets | Per token and per person, per day. | Exists for calls, statements, rows, bytes returned, bytes read; model usage is planned |
-| MCP server | `/mcp`, with personal access tokens. | Exists; Novi as its own authorization server (discovery, authorization code with PKCE, tokens bound to this resource, registered clients) is planned |
+| MCP server | `/mcp`, with personal access tokens, or with the token an app is given when its person signs in and allows it. | Exists |
+| Authorization server | Novi, for its own endpoint alone: discovery, authorization codes with PKCE, tokens bound to this resource, apps known by a document, by registering themselves, or by an administrator. | Exists |
 | Assistant | A panel in the app. The person asks; a model calls the same tools, in a loop Novi runs; what it makes appears as a draft the person reviews and saves. | Planned |
 | Model providers | A registry, like sign-in providers: who owns the credentials (each person, or the installation), where calls run, which models and tool use it supports, how a connection is refreshed and revoked, how usage is reported. Per-person credentials are stored encrypted. | Planned |
 | Other MCP servers | An administrator may give the assistant tools from other MCP servers. | Later |
@@ -8516,8 +8519,8 @@ same. Past either, `429` with `Retry-After`; a request refused so costs
 two reads (the token, the full window) and writes nothing.
 
 A list of tools is answered from what the token's scopes and the results'
-choice fix: each tool's JSON Schemas are made once, when first listed,
-and kept.
+choice fix, and for an app from what its person could still allow it: each
+tool's JSON Schemas are made once, when first listed, and kept.
 
 ### The endpoint
 
@@ -8532,10 +8535,13 @@ answers any request. In order:
    site's own gets `403`.
 3. A bearer token, read apart from sessions: the session cookie is never
    read here, and a bearer token is never read on `/api`. None: `401`
-   with `WWW-Authenticate: Bearer resource_metadata="…"`. One that is not a
-   live token of a person who may sign in: `401` with
+   with `WWW-Authenticate: Bearer resource_metadata="…", scope="…"`, the
+   scope being what reading needs (`content:read`), so an app asks its
+   person for that alone at first. One that is not a
+   live token of a person who may sign in: the same with
    `error="invalid_token"`, the same whether it is not a token, revoked,
-   expired, or its person may not act through one (see the token's
+   expired, given for another endpoint, of an app whose way of becoming
+   known is off, or its person may not act through one (see the token's
    **Ends** below); these are limited per address (an IPv6 address by its
    /64), and a live token is never refused by that limit.
 4. The request counts against the [requests a minute](#requests-a-minute):
@@ -8551,12 +8557,16 @@ answers any request. In order:
 6. The SDK answers the protocol, offering only the tools the token's
    scopes and the results' choice allow, each with its input and output
    schemas, annotations, and an answer both as structured content and as
-   the same JSON in text.
+   the same JSON in text. An app can ask its person for more, so it is
+   shown the tools of the scopes they could still allow it as well
+   ([below](#connecting-by-signing-in)). A personal token has no one to
+   ask, and is shown none of those.
 
 Anything under the path (`/mcp/…`), and anything under `/.well-known/`
-but the resource's metadata, answers `404`, never the app's page: a
-client following discovery (the root form of the protected resource's
-metadata, an authorization server's) reads that there is none.
+but the resource's metadata and the
+[authorization server's](#connecting-by-signing-in), answers `404`, never
+the app's page: a client following discovery (the root form of the
+protected resource's metadata, OpenID Connect's) reads that there is none.
 
 | Protocol revision | Served |
 | --- | --- |
@@ -8570,9 +8580,11 @@ and event streams, never a page, so nothing there needs the policy
 loosened.
 
 The resource's metadata (RFC 9728) is at
-`/.well-known/oauth-protected-resource/mcp`. It names no authorization
-server: tokens are personal, made in the app, until the authorization
-flow is built.
+`/.well-known/oauth-protected-resource/mcp`. It names Novi as its
+authorization server where apps can
+[connect by signing in](#connecting-by-signing-in), and none elsewhere,
+and as its scopes what reading needs. The authorization server's metadata
+lists every scope there is.
 
 The request log names the person, as for a session; logs never hold a
 token's text, a statement's values, or rows, and what the SDK reports is
@@ -8582,14 +8594,178 @@ logged by its kind alone.
 
 | Property | Value |
 | --- | --- |
-| Text | `novi_pat_`, 43 characters of base62 (256 random bits), and a 6-character base62 CRC-32 of them, so a leaked token is recognisable and a scanner can tell one from a look-alike. |
-| Kept | Its SHA-256 alone. Shown once, when made. |
-| Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
+| Text | A personal one: `novi_pat_`, 43 characters of base62 (256 random bits), and a 6-character base62 CRC-32 of them, so a leaked token is recognisable and a scanner can tell one from a look-alike. |
+| Kept | Its SHA-256 alone. A personal one is shown once, when made; an app's is sent to the app and shown to nobody. |
+| Belongs to | A person and a client: personal tokens to the one built-in `personal` client, an app's to that [app](#connecting-by-signing-in). One table (`access_tokens`), one check (`identity/access-tokens.ts`), and every rule here, for both. |
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
-| At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
-| Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page has them sign in through their provider again (there and back, or in the dialog). |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; deleted with its person when they are removed for good; revoked when no collection it was limited to is left after a deletion for good; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
+| At most | 50 live tokens per person, connected apps among them, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
+| Made | By the person, or by their allowing an app; only once they show it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page has them sign in through their provider again (there and back, or where they are). |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; deleted with its person when they are removed for good; revoked when no collection it was limited to is left after a deletion for good; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later, or with their [app](#connecting-by-signing-in) when it goes first. |
 | Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is a way in; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
+
+### Connecting by signing in
+
+A client that is given the endpoint's address alone (most chat apps) is
+told where to sign in, sends its person to Novi, and is sent back with a
+code to trade for a token. Novi is the OAuth 2.1 authorization server of
+its own endpoint, and of nothing else (`apps/server/src/agents/authorization/`).
+The product calls such a client an app.
+
+| Path | Does |
+| --- | --- |
+| `GET /.well-known/oauth-authorization-server` | Says what is built (RFC 8414), the ways apps become known as the administrator has them. |
+| `GET /oauth/authorize` | Sends the browser to the page `/connect`, with the app's request as it came. It decides nothing, so it tells whoever sent the link nothing. |
+| `POST /oauth/token` | Trades a code, or a refresh token. |
+| `POST /oauth/register` | Registers an app that asks to be (RFC 7591). |
+| `POST /oauth/revoke` | Ends the connection of a token (RFC 7009). |
+
+- With agents off, each of these, and the page, answers `404`. So does each
+  where Novi is served over plain `http` anywhere but this computer
+  (`localhost`, a loopback address): what is sent could be read on the way.
+- None reads a cookie. Who the person is, is asked by the page, through
+  the app's own API (`/api/v1/agents/connect`), under its session and its
+  cross-site check. A request from another site's page gets `403`.
+- A request or a form is read for the parameters Novi knows. One of them
+  given twice is refused; any other is ignored, however often it is given.
+- What is refused is counted per address, whatever the reason, in one place
+  (`limits.ts`; 100 in 15 minutes, then `429`): by the three paths that take
+  a `POST`, and by the page's question and answer. Not counted there: a path
+  that does not exist, and what another limit refuses, which counts it
+  itself. Logs hold no code, token, verifier, or challenge, and no address's
+  query.
+
+**How an app becomes known.** In the order the newest revision prefers:
+
+| Kind | Known by | Bounds |
+| --- | --- | --- |
+| `document` | The `https` address of a document that describes it (a client ID metadata document), which is its identifier. Novi reads the document through the outbound module, as a caller of its own kind: public addresses alone, even where the operator names a private one; the address that was checked; no redirect; 5 seconds; 5 KB. | 30 reads per address in 15 minutes, by signed-in people only. Kept in memory as long as it allows, from a minute to an hour. Every failure is told in the same words. |
+| `dynamic` | Registering itself. Given no secret, whatever it asks for. | 100 per address a day; 2,000 that nobody has had connected in the last 30 days, over the installation. |
+| `registered` | An administrator, by hand; with a secret if they choose. | 100. Kept until an administrator removes it. |
+
+An app is connected while someone has a live token through it. The hourly
+job deletes those of the first two kinds nobody uses (`pruneApps`), with
+their ended tokens, but none that a code is waiting for:
+
+| The app | Is kept |
+| --- | --- |
+| Nobody ever had it connected | A day (`UNUSED_APP_MS`) |
+| Someone had it connected | 30 days after its last connection ended (`REMEMBERED_APP_MS`), so they can allow it again as it is |
+
+Its ended tokens are what it is remembered by, so one whose connections went
+with the collections they were kept to,
+[deleted for good](#deleting-for-good), is kept as one nobody had. After
+that, one known by a document is known again the next time someone allows it, and one that registered itself has to register again. Activity
+goes on naming it.
+
+An administrator turns either of the first two off; the apps known that
+way are then refused, and connect again when it is on. What an app says of
+itself is data: its name is shown as text and said to be its own word, and
+a logo or a page it names is not read, fetched, or shown.
+
+**The question.** `/connect` sends whoever is not signed in to sign in,
+and back to the same request (`safeReturnPath`). It says what the app
+calls itself, the host its document is at, the host the answer goes to,
+what reading gives (the scope every token has), and how long the app stays
+connected, and offers what making a token offers, with nothing beyond
+reading chosen:
+what the app asked for, narrowed by what results may hold and by what the
+person may do (`access/agent-scopes.ts`). Of an app the person has connected
+already it says so, and first of all what it asks for that it does not
+have, which is not chosen; then what it has now, and what of that it asks to
+keep, which is chosen, as are the limits it has.
+
+- The app and its address are proved first. An address is `https` or on the
+  person's own computer, and must be the app's, character for character; on
+  the person's computer the port alone may differ (RFC 8252). Until then
+  whatever is wrong is told to the person and to no one else.
+- After that, a request that cannot be answered (no PKCE with `S256`, another
+  `resource` than this endpoint, no scope of Novi's) has an error for the
+  app, which the page offers as a button. It does not follow it by itself:
+  anyone can register an app and make a link that fails (OAuth 2.1, 7.12.2).
+- The answer names a ticket: the request and what was shown of it, sealed
+  for that person and session, for 30 minutes. The answer reads the request
+  again: an app that was removed or renamed, or whose document no longer
+  names the address, is not allowed by a page that showed otherwise, and
+  neither is anything once the scopes that may be offered are more, or
+  fewer, than the page offered, or the app has a connection the page did not
+  show: the person reloads it. A question is allowed once.
+- Allowing asks the person to show it is them, as making a token does.
+  Declining keeps nothing and tells the app (`access_denied`).
+- Every answer names Novi (`iss`) and the app's `state`, so an app that
+  knows two installations cannot take one's answer for the other's.
+- An app may ask in a window it opened. The authorization endpoint, the
+  page, and a provider's callback are therefore the three paths that say
+  `Cross-Origin-Opener-Policy: unsafe-none`; every other says `same-origin`,
+  which would part that window from the app. None of them can be framed.
+  Only the page is a document, and whoever opened its window can close it
+  or send it elsewhere while it lives, and read nothing in it. That document
+  holds the question and the sign-in that comes before it, and nothing else
+  of Novi: every other page is opened from it as a document of its own
+  (`guardDocument`, `app/guard.ts`), which the server parts from the app.
+- **Allow** does nothing for a second after the page appears or its window
+  is returned to, so the second click of a double click that began on
+  another site's window does not land on it.
+
+**The code** (`agent_codes`) is for one app, address, challenge, resource,
+and set of choices, once, within 60 seconds on the database's clock. It is
+used by one statement under a lock on its person, so of two uses at once,
+on any servers, one gets the token. A second use by whoever holds the
+verifier ends what the first was given; without the verifier it ends
+nothing (OAuth 2.1, 7.5.3), so a code seen on its way cannot be used to
+disconnect the app.
+
+**The token** is a row like any other for as long as the app is connected.
+
+| Property | Value |
+| --- | --- |
+| Access token | `novi_oat_`, then as a personal one. An hour, where the app can refresh it; as long as the connection where it did not ask to. |
+| Refresh token | `novi_ort_`, 43 characters that stay, 43 that change at each use, and a checksum. Both parts are kept as hashes in the row. |
+| Refreshing | One statement replaces both tokens, naming the one it replaces: the access token before it ends, and there is never a second live refresh token. It counts against the requests a minute. |
+| A spent refresh token | Ends the connection, whoever brings it and whenever: the part that stays finds the row, and the part that changed says it was used. Two servers asked at once with the same one do the same: one new pair is made, and the other request ends it. |
+| For | This installation's endpoint alone (`resource`): served at another address, Novi refuses it. |
+| Ends | As every token, on its person's word or an administrator's, at the lifetime they chose; when its person allows the app again; and when its app asks, or a code or refresh token of it is used twice. |
+
+What an app may do is what its token's scopes say, narrowed at each call
+([Who an agent is](#who-an-agent-is)).
+
+**One app, one connection.** What a person allows an app takes the place of
+what it had of them, whether it asked for more, for less, or for the same.
+
+| When | Ends |
+| --- | --- |
+| The question is read; it is declined; an answer is refused | Nothing. |
+| It is allowed | In the transaction that keeps the answer (`endReplaced`): the connection there is, its access token and refresh token with it, on every server; and the code of any earlier answer that was not traded yet. Activity says the person allowed the app again. |
+| The code is traded | Nothing more. Between the two the app has nothing. |
+
+- Answers take the lock on their person first, so of two tabs allowed at
+  once the second ends what the first gave, or is told its page is out of
+  date where the app has connected in between. One connection is left.
+- The new connection is a token of its own: its choices, its lifetime, and
+  its day's budget begin with it. The drafts the app made for the person and
+  nobody has saved go over to it (`keepDrafts`), so an app allowed to publish
+  after it drafted can publish what it drafted.
+- An app known by a document is one app wherever it runs. Connected on a
+  second computer, it is disconnected on the first.
+- An app that registers itself again is another app to Novi, which has only
+  the app's own word that it is the same. The person then has a connection
+  with each, until they disconnect the earlier or it runs out.
+
+**Asking for more.** An app is told to ask for reading alone, and for the
+rest once a call needs it: its call is answered `403` with
+`error="insufficient_scope"` and every scope to ask for, those it holds
+among them.
+
+| The call | Is told |
+| --- | --- |
+| Of a tool whose scope it was not given | That scope, and what it needs |
+| That composes a query written by hand, or one built on a question that is, without `data:sql` | `data:sql`, and what it needs. The tool declares the queries its input composes (`composes`); what reads them decides (`lacksOnlySql`, `access/agent-scopes.ts`). A question a dashboard holds composes nothing while its query is as it is stored; the save and the tool ask one function (`findListed`, `content/dashboards.ts`) |
+| That nothing its person could allow would let through | Nothing: it is answered as any call is, refused by the tool or with no such tool |
+
+Such a call is counted and recorded as every call. What the person may be
+asked for is what the page would offer them (`scopesToOffer`). They are
+asked on the same page, with nothing new chosen, and what they allow takes
+the place of the connection the app has. A new address of an app's is
+another question too.
 
 ## Security
 
@@ -8598,7 +8774,7 @@ logged by its kind alone.
 | SQL injection | The compiler quotes every identifier and binds every value; uploaded table and column names use the copy store’s quoted identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
 | Text the application database cannot hold | Refused as invalid where requests are read, by its place and never by its words ([Text the database can hold](#text-the-database-can-hold)). |
-| Large request bodies | The router checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader in `http/body.ts` counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, a provider's form at `/auth/<slug>/callback` 512 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB (4,194,304 bytes). Each [upload part](#uploaded-files) must declare its reserved size. Only a part still to be stored must also deliver it. When an answer goes out before the request ends, the [HTTP listener](running.md#behind-a-proxy) discards the remaining input within byte, time and connection limits. |
+| Large request bodies | The router checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader in `http/body.ts` counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, a provider's form at `/auth/<slug>/callback` 512 KiB, `/oauth` 16 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB (4,194,304 bytes). Each [upload part](#uploaded-files) must declare its reserved size. Only a part still to be stored must also deliver it. When an answer goes out before the request ends, the [HTTP listener](running.md#behind-a-proxy) discards the remaining input within byte, time and connection limits. |
 | Requests that never finish arriving | Node checks every second. A request still waiting for headers after 15 seconds or for its body after 30 gets `408` and closes. An interrupted read is a refusal and fills no error log. These limits cover arrival only. A run streams as long as it runs. Limit open connections per address [at the proxy](running.md#behind-a-proxy). |
 | Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, decided in their statements and judged again after reading; a part holds the next things they may see and gives a cursor only when another follows, so what it holds and where it stops depend on nothing else; a cursor is sealed with the installation's key, padded to one length, and bound to its list and its person. |
@@ -8632,7 +8808,10 @@ logged by its kind alone.
 | An agent doing more than its person may | Decided as the person at each call, then narrowed by the token ([Who an agent is](#who-an-agent-is)); a test checks for every person and question of a sample that an agent's runs answer as the person's own or are refused. |
 | Text in data steering an agent | Others' text only under `data`; drafts instead of saves; publishing a separate scope, of the token's own drafts, at the revision read; scopes and limits; budgets; nothing that administers. |
 | Stolen tokens | Shown once, kept as hashes, with a recognisable prefix and checksum; lifetimes; revocation that holds at the next request on every server; tokens that are not valid answered alike and limited per address. |
-| Other sites' pages calling `/mcp` | A bearer token only, never a cookie; an `Origin` other than the site's refused. |
+| Other sites' pages calling `/mcp` or `/oauth` | A bearer token, or what an app proves itself with, and never a cookie; an `Origin` other than the site's refused. |
+| An app that is not what it says | The page says its name is its own word and shows, apart, the host its document is at and the host the answer goes to; nothing beyond reading is chosen in advance; the person shows it is them; the page is not framed and its answer is checked for its site, person, and session. |
+| A code or token taken on its way | Codes for one app, address, challenge, and resource, once, for a minute; addresses compared character for character; PKCE with `S256` always; refresh tokens that change at each use, and a connection that ends when a spent one comes back; tokens for this endpoint alone; `iss` in every answer. |
+| Novi sending people elsewhere, or fetching for strangers | An error is offered as a button, never followed by itself, and only to an address proved to be the app's; an app's document is read for signed-in people alone, at public addresses, bounded in time and size, and limited per address; registrations are counted, capped, and expire. |
 | Data leaving through agents | Off by default; metadata only until an administrator lets rows out; rows per answer, bytes per answer, and budgets. |
 
 ### Public requests

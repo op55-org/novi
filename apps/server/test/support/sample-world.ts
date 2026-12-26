@@ -131,6 +131,7 @@ export async function buildSampleWorld(
     runLimits?: Partial<RunLimits>;
     tools?: ToolRegistry;
     engines?: EngineDefinition[];
+    env?: Record<string, string>;
   } = {},
 ): Promise<SampleWorld> {
   const dir = mkdtempSync(join(tmpdir(), "novi-pipeline-"));
@@ -141,6 +142,7 @@ export async function buildSampleWorld(
     engines: options.engines ?? [{ driver: sqliteDriver(), dialect: sqlite }],
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
+    ...(options.env ? { env: options.env } : {}),
   });
   const admin = await server.setupAdmin();
 

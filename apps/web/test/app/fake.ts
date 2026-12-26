@@ -1,5 +1,7 @@
 import {
   type AccessToken,
+  type AgentScope,
+  type AppKind,
   AUDIENCE_NAMES,
   authRoutes,
   type ChannelSettings,
@@ -9,12 +11,16 @@ import {
   type ContentActions,
   canSendPassword,
   compareSortKeys,
+  completeScopes,
+  connectRoutes,
   type Dashboard,
   type DataAudience,
+  type DatasourceSummary,
   DEFAULT_INSTANCE_SETTINGS,
   type DeletionAccount,
   type DraftSummary,
   type Item,
+  isThisComputer,
   type Me,
   meRoutes,
   nameSortKey,
@@ -54,7 +60,14 @@ import { FakeReports } from "./report-fake.ts";
  * password sign-in is refused. Making a token asks for the person's
  * password when they may sign in with one, and otherwise for a recent
  * sign-in; signing out everywhere and changing a password revoke the
- * person's tokens unless told not to. Every answer passes the real
+ * person's tokens unless told not to. An app's request to connect
+ * (`addAppRequest`) is answered as the server answers it: one that is not
+ * known is refused, a ticket is good in the session it was made for, for
+ * half an hour, for what its page showed, and allows once; what was not
+ * offered is refused, and allowing asks for the proof making a token asks
+ * for. The page is told of the connection its person has with the app; what
+ * they allow ends that one, and a page that did not show the one there is,
+ * is out of date. The app is taken to trade its code at once. A token keeps the scopes, limits, and lifetime chosen. Every answer passes the real
  * contracts (the client checks each one).
  */
 
@@ -111,6 +124,43 @@ interface StoredThing {
   revision: number;
 }
 
+/** An app's request to connect, as the server would find it behind the address it came with. */
+export interface AppRequest {
+  /** Which app it is, whatever it calls itself: what its connections are found by. */
+  clientId: string;
+  app: { name: string; kind: AppKind; address: string | null };
+  /** The address the answer goes to. */
+  sendTo: string;
+  /** What the app may be offered: what it asked for, as far as it can be given. */
+  scopes: AgentScope[];
+  /** What is wrong with the request, where its app may be told; null for one that can be answered. */
+  wrong: string | null;
+}
+
+/** What a person chose for a token, or for an app. */
+interface Chosen {
+  scopes: AgentScope[];
+  dataSourceIds?: string[] | null | undefined;
+  collectionIds?: string[] | null | undefined;
+  expiresInDays?: number | undefined;
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** How long a question may be looked at, as on the server. */
+export const TICKET_MS = 30 * 60_000;
+
+/** What a page shows of a request, which an answer to it is held to. */
+const shownOf = (asked: AppRequest) => JSON.stringify([asked.app.name, asked.sendTo, asked.scopes]);
+
+/** The server's refusal of an answer to a page that no longer shows what it would do. */
+const outOfDate = () =>
+  refuse(
+    409,
+    "conflict",
+    "This page is out of date: what the app asks for or has already changed since, or the page was open too long. Reload it, or start again from the app.",
+  );
+
 const NONE: ContentActions = {
   rename: false,
   edit: false,
@@ -163,11 +213,19 @@ export class FakeBrowserNovi {
   private seals = new Map<string, string>();
   /** Content grants: a collection's id, then each person's level there. */
   grants = new Map<string, Map<string, Level>>();
-  /** Whose the browser's session cookie is; null when no one is signed in. */
   reports = new FakeReports(this);
   /** The channels an administrator sets up, as the server describes them. */
   channels: ChannelSettings[] = [];
-  signedIn: string | null = null;
+  /** Whose the browser's session cookie is; null when no one is signed in. Set, it begins a session. */
+  get signedIn(): string | null {
+    return this.session?.personId ?? null;
+  }
+  set signedIn(personId: string | null) {
+    this.session = personId === null ? null : { id: newId(), personId };
+  }
+  private session: { id: string; personId: string } | null = null;
+  /** The server's clock, in milliseconds. */
+  private clock = Date.parse(NOW);
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();
   /** The sign-in providers, by name; one without a shape is redirected to. */
@@ -201,8 +259,8 @@ export class FakeBrowserNovi {
   startsLeft = Number.POSITIVE_INFINITY;
   /** How each person signs in, where it is not their password alone. */
   signInWays = new Map<string, Me["signIn"]>();
-  /** Every person's tokens for agents, oldest first, with whose each is. */
-  tokens: { ownerId: string; token: AccessToken }[] = [];
+  /** Every person's tokens for agents, oldest first, with whose each is and which app holds it. */
+  tokens: { ownerId: string; clientId: string | null; token: AccessToken }[] = [];
   /** Every person's drafts from agents that may still be opened, oldest first, with whose each is. */
   drafts: { ownerId: string; draft: DraftSummary }[] = [];
   /** What the administrator chose for tokens. */
@@ -211,7 +269,27 @@ export class FakeBrowserNovi {
     results: "rows",
     tokenDefaultDays: 30,
     tokenMaxDays: 90,
+    signingIn: true,
   };
+  /** Apps' requests to connect, by what the page's address carries of each. */
+  appRequests = new Map<string, AppRequest>();
+  /**
+   * Tickets given out: for which request and session, what was shown, the
+   * connection among it, until when, and whether one was allowed.
+   */
+  tickets = new Map<
+    string,
+    {
+      request: string;
+      sessionId: string;
+      shown: string;
+      connected: string | null;
+      until: number;
+      used: boolean;
+    }
+  >();
+  /** The data sources everyone may use. */
+  sources: DatasourceSummary[] = [];
   /** Whether the browser's session began recently enough to vouch for its person. */
   signedInRecently = true;
   /** Passwords refused as among the most used, as the server's list refuses them. */
@@ -245,11 +323,51 @@ export class FakeBrowserNovi {
     return person;
   }
 
-  /** Adds a token of `person`'s, live unless said otherwise. */
-  addToken(person: Person, name: string, options: { revoked?: boolean } = {}): AccessToken {
+  /** Moves the server's clock on. */
+  pass(ms: number): void {
+    this.clock += ms;
+  }
+
+  /**
+   * Adds an app's request to connect and returns the address of the page
+   * that asks: `/connect?request=…`. An app a document describes is the one
+   * at its address; any other is one of its own, unless `clientId` says which.
+   */
+  addAppRequest(options: Partial<AppRequest> = {}): string {
+    const request = `r.${Buffer.from(newId()).toString("base64url")}`;
+    const app: AppRequest["app"] = options.app ?? {
+      name: "Claude",
+      kind: "document",
+      address: "https://claude.example/client.json",
+    };
+    this.appRequests.set(request, {
+      clientId: app.address ?? newId(),
+      app,
+      sendTo: "https://claude.example/callback",
+      scopes: ["content:read", "data:read", "data:sql", "drafts:write", "content:publish"],
+      wrong: null,
+      ...options,
+    });
+    return `/connect?request=${request}`;
+  }
+
+  /**
+   * Adds a token of `person`'s, live unless said otherwise; an app's when it
+   * names one, found again by `clientId`, or by its address where it has one.
+   */
+  addToken(
+    person: Person,
+    name: string,
+    {
+      revoked,
+      clientId,
+      ...held
+    }: { revoked?: boolean; clientId?: string } & Partial<AccessToken> = {},
+  ): AccessToken {
     const token: AccessToken = {
       id: newId(),
       name,
+      app: null,
       scopes: ["content:read"],
       dataSources: null,
       collections: null,
@@ -257,10 +375,23 @@ export class FakeBrowserNovi {
       expiresAt: "2099-01-01T00:00:00.000Z",
       lastUsedAt: null,
       lastClient: null,
-      revokedAt: options.revoked ? NOW : null,
+      revokedAt: revoked ? NOW : null,
+      ...held,
     };
-    this.tokens.push({ ownerId: person.id, token });
+    const app = clientId ?? token.app?.address ?? (token.app === null ? null : newId());
+    this.tokens.push({ ownerId: person.id, clientId: app, token });
     return token;
+  }
+
+  /** The connection `person` has with an app now. */
+  private connectionOf(person: Person, clientId: string) {
+    return this.tokens.find(
+      ({ ownerId, clientId: app, token }) =>
+        ownerId === person.id &&
+        app === clientId &&
+        token.revokedAt === null &&
+        Date.parse(token.expiresAt) > this.clock,
+    );
   }
 
   /** Adds a draft an agent saved for `person`, made after every one before. */
@@ -293,6 +424,162 @@ export class FakeBrowserNovi {
     return refuse(400, "invalid-request", message, {
       issues: [{ path: `body.${field}`, message }],
     });
+  }
+
+  /** As the server does: the password from someone who may sign in with one, else a recent sign-in. */
+  private refuseUnproved(
+    person: Person,
+    password: string | undefined,
+    doing: string,
+  ): Answer | null {
+    if (this.me(person).signIn.password) {
+      if (password === undefined) {
+        return refuse(400, "invalid-request", "Enter your password.", {
+          issues: [{ path: "body.password", message: "Enter your password." }],
+        });
+      }
+      return password === person.password
+        ? null
+        : refuse(403, "forbidden", "That password is not right.", { field: "password" });
+    }
+    return this.signedInRecently
+      ? null
+      : refuse(
+          403,
+          "forbidden",
+          `Sign in again to ${doing}: it needs a sign-in in the last ten minutes, to know it is you.`,
+          { reason: SIGN_IN_AGAIN },
+        );
+  }
+
+  private readAppRequest(person: Person, request: string): Answer {
+    if (!this.tokenPolicy.enabled) return refuse(404, "not-found", "There is no such page.");
+    const asked = this.appRequests.get(request);
+    if (!asked) {
+      return refuse(404, "not-found", "Novi does not know the app that sent you here.");
+    }
+    const sendTo = {
+      host: new URL(asked.sendTo).host,
+      address: asked.sendTo,
+      thisComputer: isThisComputer(asked.sendTo),
+    };
+    if (asked.wrong !== null) {
+      return ok({
+        state: "refused",
+        app: asked.app.name,
+        message: asked.wrong,
+        sendTo,
+        location: `${asked.sendTo}?error=invalid_request`,
+      });
+    }
+    const connected = this.connectionOf(person, asked.clientId)?.token ?? null;
+    const ticket = `ticket-${newId()}`;
+    this.tickets.set(ticket, {
+      request,
+      sessionId: this.session?.id ?? "",
+      shown: shownOf(asked),
+      connected: connected?.id ?? null,
+      until: this.clock + TICKET_MS,
+      used: false,
+    });
+    return ok({
+      state: "ask",
+      ticket,
+      app: asked.app,
+      sendTo,
+      scopes: asked.scopes,
+      connected,
+      policy: this.tokenPolicy,
+    });
+  }
+
+  private answerAppRequest(
+    person: Person,
+    answer: { ticket: string; allow: (Chosen & { password?: string | undefined }) | null },
+  ): Answer {
+    if (!this.tokenPolicy.enabled) return refuse(404, "not-found", "There is no such page.");
+    const ticket = this.tickets.get(answer.ticket);
+    const asked = ticket && this.appRequests.get(ticket.request);
+    if (
+      !ticket ||
+      !asked ||
+      ticket.sessionId !== this.session?.id ||
+      ticket.until <= this.clock ||
+      ticket.shown !== shownOf(asked)
+    ) {
+      return outOfDate();
+    }
+    const { allow } = answer;
+    if (allow === null) return ok({ location: `${asked.sendTo}?error=access_denied` });
+    const held = this.held(person, allow);
+    if (held === null || allow.scopes.some((scope) => !asked.scopes.includes(scope))) {
+      return refuse(400, "invalid-request", "That was not offered.", {
+        issues: [{ path: "body.allow.scopes", message: "Not offered." }],
+      });
+    }
+    const unproved = this.refuseUnproved(person, allow.password, "connect an app");
+    if (unproved) return unproved;
+    const earlier = this.connectionOf(person, asked.clientId);
+    if (earlier && earlier.token.id !== ticket.connected) return outOfDate();
+    if (ticket.used) return refuse(409, "conflict", "You have answered this already.");
+    ticket.used = true;
+    if (earlier) {
+      earlier.token = { ...earlier.token, revokedAt: new Date(this.clock).toISOString() };
+    }
+    this.addToken(person, asked.app.name, {
+      ...held,
+      clientId: asked.clientId,
+      app: {
+        kind: asked.app.kind,
+        address: asked.app.address,
+        sentTo: new URL(asked.sendTo).host,
+      },
+    });
+    return ok({ location: `${asked.sendTo}?code=fake` });
+  }
+
+  /** What a token made now holds of a person's choices; null when it could not be made. */
+  private held(person: Person, chosen: Chosen): Partial<AccessToken> | null {
+    const { tokenDefaultDays, tokenMaxDays } = this.tokenPolicy;
+    const complete = completeScopes(chosen.scopes);
+    const days = chosen.expiresInDays ?? tokenDefaultDays;
+    if (!complete.ok || days > tokenMaxDays) return null;
+    const named = (
+      ids: readonly string[] | null | undefined,
+      nameOf: (id: string) => string | undefined,
+    ) => ids?.map((id) => ({ id, name: nameOf(id) ?? null })) ?? null;
+    return {
+      scopes: complete.scopes,
+      dataSources: named(
+        chosen.dataSourceIds,
+        (id) => this.sources.find((each) => each.id === id)?.name,
+      ),
+      collections: named(chosen.collectionIds, (id) =>
+        // A collection is named to someone who may see it.
+        this.level(person.id, id) === "none" ? undefined : this.collections.get(id)?.name,
+      ),
+      createdAt: new Date(this.clock).toISOString(),
+      expiresAt: new Date(this.clock + days * DAY_MS).toISOString(),
+    };
+  }
+
+  /** Adds a data source everyone may use. */
+  addSource(name: string): DatasourceSummary {
+    const source: DatasourceSummary = {
+      id: newId(),
+      name,
+      description: null,
+      engine: "sqlite",
+      engineName: "SQLite",
+      engineAvailable: true,
+      timeZone: null,
+      access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
+      sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null, progress: null },
+      capabilities: null,
+      tableCount: 1,
+    };
+    this.sources.push(source);
+    return source;
   }
 
   private revokeTokens(person: Person): void {
@@ -920,8 +1207,13 @@ export class FakeBrowserNovi {
       return ok({ ok: true });
     }
     if (route === "GET /api/v1/me/tokens") {
-      const own = this.tokens.filter((each) => each.ownerId === who).map((each) => each.token);
-      return ok({ policy: this.tokenPolicy, tokens: own.reverse() });
+      const own = this.tokens.filter((each) => each.ownerId === who).reverse();
+      // One for each app, its newest, as the server lists them.
+      const listed = own.filter(
+        ({ clientId }, at) =>
+          clientId === null || own.findIndex((each) => each.clientId === clientId) === at,
+      );
+      return ok({ policy: this.tokenPolicy, tokens: listed.map((each) => each.token) });
     }
     if (route === "POST /api/v1/me/tokens") {
       const parsed = tokenRoutes.create.body?.safeParse(body);
@@ -929,33 +1221,22 @@ export class FakeBrowserNovi {
       if (!this.tokenPolicy.enabled) {
         return refuse(403, "forbidden", "Agents are turned off here.");
       }
-      // As the server does: the password from someone who may sign in with one, else a recent sign-in.
-      if (this.me(person).signIn.password) {
-        if (parsed.data.password === undefined) {
-          return refuse(400, "invalid-request", "Enter your password.", {
-            issues: [{ path: "body.password", message: "Enter your password." }],
-          });
-        }
-        if (parsed.data.password !== person.password) {
-          return refuse(403, "forbidden", "That password is not right.", { field: "password" });
-        }
-      } else if (!this.signedInRecently) {
-        return refuse(
-          403,
-          "forbidden",
-          "Sign in again to make a token: it needs a sign-in in the last ten minutes, to know it is you.",
-          { reason: SIGN_IN_AGAIN },
-        );
-      }
-      const token = this.addToken(person, parsed.data.name);
-      token.createdAt = NOW;
-      // A collection is named to someone who may see it.
-      token.collections =
-        parsed.data.collectionIds?.map((id) => {
-          const seen = this.level(person.id, id) !== "none";
-          return { id, name: (seen && this.collections.get(id)?.name) || null };
-        }) ?? null;
+      const unproved = this.refuseUnproved(person, parsed.data.password, "make a token");
+      if (unproved) return unproved;
+      const held = this.held(person, parsed.data);
+      if (held === null) return refuse(400, "invalid-request", "That cannot be chosen.");
+      const token = this.addToken(person, parsed.data.name, held);
       return ok({ token, secret: `novi_pat_${token.id}` });
+    }
+    if (route === "POST /api/v1/agents/connect") {
+      const parsed = connectRoutes.read.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+      return this.readAppRequest(person, parsed.data.request);
+    }
+    if (route === "POST /api/v1/agents/connect/answer") {
+      const parsed = connectRoutes.answer.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+      return this.answerAppRequest(person, parsed.data);
     }
     const revoke = /^\/api\/v1\/me\/tokens\/([^/]+)\/revoke$/.exec(path);
     if (method === "POST" && revoke) {
@@ -1030,7 +1311,7 @@ export class FakeBrowserNovi {
         ? ok({ collections: part.items, nextCursor: part.nextCursor })
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
-    if (route === "GET /api/v1/datasources") return ok({ datasources: [] });
+    if (route === "GET /api/v1/datasources") return ok({ datasources: this.sources });
     if (route === "GET /api/v1/settings") {
       return ok(
         settingsForEveryone({

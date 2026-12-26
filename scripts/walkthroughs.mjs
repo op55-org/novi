@@ -234,6 +234,14 @@ const WALKTHROUGHS = [
     prepare: { script: "agents-prepare.mjs" },
   },
   {
+    name: "agents-connect",
+    script: "agents-connect.steps",
+    sizes: "desktop,phone",
+    viewportOnly: true,
+    serve: { cwd: SERVER, script: "test/support/app-serve.ts" },
+    prepare: { script: "agents-prepare.mjs" },
+  },
+  {
     name: "activity",
     script: "activity.steps",
     sizes: "desktop,phone",

@@ -121,8 +121,12 @@ export type TrialProblem = z.infer<typeof trialProblemSchema>;
 // Where to return
 // ---------------------------------------------------------------------------
 
-/** The longest path to return to after signing in that is kept. */
-export const MAX_RETURN_PATH = 2048;
+/**
+ * The longest path to return to after signing in that is kept: room for
+ * the longest request of an app to connect (`MAX_CONNECT_QUERY`), which
+ * its page carries through the sign-in.
+ */
+export const MAX_RETURN_PATH = 4_096;
 
 /** The stand-in origin a return path is resolved against, as a browser on this site would. */
 const HERE = "https://novi.invalid";

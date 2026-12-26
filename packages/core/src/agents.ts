@@ -5,7 +5,8 @@ import { z } from "zod";
  * client over the Model Context Protocol now, an assistant in the app
  * later). These are the parts the server, the web app, and the tools'
  * contracts share: the scopes a person grants an agent, the settings an
- * administrator chooses, and the form of a personal access token.
+ * administrator chooses, the form of a token, and how an app that connects
+ * by signing in became known.
  */
 
 /**
@@ -39,6 +40,18 @@ export const SCOPE_NEEDS: Readonly<Record<AgentScope, readonly AgentScope[]>> = 
   "content:publish": ["drafts:write"],
 };
 
+/** `scopes` with every scope those need beside them, and `content:read`, in their order. */
+export function withNeededScopes(scopes: Iterable<AgentScope>): AgentScope[] {
+  const held = new Set<AgentScope>(["content:read"]);
+  const add = (scope: AgentScope) => {
+    if (held.has(scope)) return;
+    held.add(scope);
+    SCOPE_NEEDS[scope].forEach(add);
+  };
+  for (const scope of scopes) add(scope);
+  return AGENT_SCOPES.filter((scope) => held.has(scope));
+}
+
 /**
  * A set of scopes as a token holds it: `content:read` always, and every
  * scope a chosen one needs. Returns the scopes in their order, or the first
@@ -69,8 +82,33 @@ export const PERSONAL_TOKEN_PREFIX = "novi_pat_";
  */
 export const personalTokenPattern = /^novi_pat_[0-9A-Za-z]{43}[0-9A-Za-z]{6}$/;
 
-/** The longest a personal token's text is, for bounding what is read before it is checked. */
-export const PERSONAL_TOKEN_LENGTH = PERSONAL_TOKEN_PREFIX.length + 43 + 6;
+/**
+ * What the text of an app's access token starts with: the token an app
+ * holds once its person allowed it, shown to nobody. After the prefix it
+ * has the form of a personal token's.
+ */
+export const APP_TOKEN_PREFIX = "novi_oat_";
+
+/**
+ * What the text of an app's refresh token starts with: what it trades for
+ * a new access token. After the prefix, 43 characters that stay the same
+ * for as long as the app is connected, 43 that change at every use, and a
+ * checksum of both.
+ */
+export const REFRESH_TOKEN_PREFIX = "novi_ort_";
+
+/**
+ * How an app that connects by signing in became known to this installation.
+ *
+ * | Kind | Known by |
+ * | --- | --- |
+ * | `document` | The `https` address of a document that describes it (a client ID metadata document), which is its identifier. |
+ * | `dynamic` | Registering itself (RFC 7591). |
+ * | `registered` | An administrator, who registered it by hand. |
+ */
+export const APP_KINDS = ["document", "dynamic", "registered"] as const;
+export const appKindSchema = z.enum(APP_KINDS);
+export type AppKind = z.infer<typeof appKindSchema>;
 
 /** How much an agent may use in a day: tool calls, statements, and what results hold. */
 export const agentBudgetSchema = z.strictObject({
@@ -110,6 +148,31 @@ export const AGENT_RESULT_KINDS = ["metadata", "rows"] as const;
 export const agentResultKindSchema = z.enum(AGENT_RESULT_KINDS);
 export type AgentResultKind = z.infer<typeof agentResultKindSchema>;
 
+/**
+ * How apps nobody here registered may become known, each its own choice.
+ * With both off, only apps an administrator registered connect, and those
+ * known the other ways are refused until theirs is on again.
+ */
+export const agentAppWaysSchema = z.strictObject({
+  /** Apps identified by a document at an `https` address, which Novi reads. */
+  documents: z.boolean(),
+  /** Apps that register themselves. */
+  registration: z.boolean(),
+});
+export type AgentAppWays = z.infer<typeof agentAppWaysSchema>;
+
+/** Whether an app known as `kind` may connect, by the administrator's choices. */
+export function appMayConnect(kind: AppKind, ways: AgentAppWays): boolean {
+  switch (kind) {
+    case "document":
+      return ways.documents;
+    case "dynamic":
+      return ways.registration;
+    case "registered":
+      return true;
+  }
+}
+
 /** The administrator's choices about agents. */
 export const agentSettingsSchema = z
   .strictObject({
@@ -125,6 +188,8 @@ export const agentSettingsSchema = z
     personBudget: agentBudgetSchema,
     /** Requests to the endpoint a minute, for each token and each person. */
     requestsPerMinute: agentRequestLimitSchema,
+    /** Which apps may connect by signing in, beyond those registered here. */
+    apps: agentAppWaysSchema,
     /** How long a new token lives when its maker does not say, in days. */
     tokenDefaultDays: z.number().int().min(1).max(365),
     /** The longest a token may live, in days. */
@@ -157,6 +222,7 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
   },
   // An agent waits on its model between calls: a few a second at its busiest.
   requestsPerMinute: { token: 300, person: 600 },
+  apps: { documents: true, registration: true },
   tokenDefaultDays: 30,
   tokenMaxDays: 90,
 };

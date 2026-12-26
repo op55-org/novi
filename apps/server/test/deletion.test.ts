@@ -42,9 +42,10 @@ import {
 } from "../src/db/schema.ts";
 import { verifyAccessToken } from "../src/identity/access-tokens.ts";
 import { writeTrashPlace } from "../src/services/settings.ts";
-import { makeToken, turnOnAgents } from "./support/agents.ts";
+import { HERE, makeToken, turnOnAgents } from "./support/agents.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import {
+  allowedApp,
   confirmDeletion,
   DATABASES,
   deleteForGood,
@@ -327,6 +328,9 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         name: "There and elsewhere",
         collectionIds: [inner, world.ids.shared],
       });
+      const now = world.server.clock.now();
+      const limit = [inner, world.ids.shared];
+      await allowedApp(db, { userId: analystId, by: analystId, collectionIds: limit, now });
       return {
         id,
         name,
@@ -550,7 +554,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         .set({ collectionIds: [newId(), id] })
         .where(eq(accessTokens.id, token.id));
       const live = async () =>
-        (await verifyAccessToken(world.server.services, token.secret)) !== null;
+        (await verifyAccessToken(world.server.services, token.secret, HERE)) !== null;
       await trash(world.server, world.admin, "collection", id);
       expect(await live()).toBe(true);
       expect((await deleteForGood(world.admin, "collection", id)).tokens).toBe(1);

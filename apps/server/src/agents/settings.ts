@@ -24,17 +24,25 @@ const KEY = "agents";
 /** Raised by every change, which names the revision it read. */
 const REVISION_KEY = "agents-settings-revision";
 
-const storedSchema = z.strictObject({ version: z.literal(2), settings: agentSettingsSchema });
+const VERSION = 3;
 
-/**
- * The first version, before requests a minute were a setting: read with
- * the default limit, which a real agent does not meet, and otherwise held
- * to the settings' own rules.
- */
-const firstSchema = z.strictObject({
-  version: z.literal(1),
+const storedSchema = z.strictObject({ version: z.literal(VERSION), settings: agentSettingsSchema });
+
+/** A document of an earlier version, whose settings are held to today's rules once completed. */
+const earlierSchema = z.strictObject({
+  version: z.union([z.literal(1), z.literal(2)]),
   settings: z.record(z.string(), z.unknown()),
 });
+
+/**
+ * What each earlier version did not say yet, read as a new installation's:
+ * version 1 held no requests a minute, which a real agent does not meet,
+ * and neither held the ways apps become known.
+ */
+const MISSING: Readonly<Record<1 | 2, readonly (keyof AgentSettings)[]>> = {
+  1: ["requestsPerMinute", "apps"],
+  2: ["apps"],
+};
 
 /** The settings as stored, or the defaults. */
 export async function readAgentSettings(executor: Executor): Promise<AgentSettings> {
@@ -42,17 +50,21 @@ export async function readAgentSettings(executor: Executor): Promise<AgentSettin
   if (!row) return DEFAULT_AGENT_SETTINGS;
   const parsed = storedSchema.safeParse(row.value);
   if (parsed.success) return parsed.data.settings;
-  const first = firstSchema.safeParse(row.value);
-  if (!first.success || "requestsPerMinute" in first.data.settings) return DEFAULT_AGENT_SETTINGS;
+  const earlier = earlierSchema.safeParse(row.value);
+  if (!earlier.success) return DEFAULT_AGENT_SETTINGS;
+  const missing = MISSING[earlier.data.version];
+  if (missing.some((name) => name in earlier.data.settings)) return DEFAULT_AGENT_SETTINGS;
   const upgraded = agentSettingsSchema.safeParse({
-    ...first.data.settings,
-    requestsPerMinute: DEFAULT_AGENT_SETTINGS.requestsPerMinute,
+    ...earlier.data.settings,
+    ...Object.fromEntries(missing.map((name) => [name, DEFAULT_AGENT_SETTINGS[name]])),
   });
   return upgraded.success ? upgraded.data : DEFAULT_AGENT_SETTINGS;
 }
 
 /** The settings with the revision they are at, read as of one moment. */
-export function readAgentSettingsAt(db: Database): Promise<AgentSettingsRead> {
+export function readAgentSettingsAt(
+  db: Database,
+): Promise<Pick<AgentSettingsRead, "settings" | "revision">> {
   return db.transaction(
     async (tx) => ({
       settings: await readAgentSettings(tx),
@@ -80,7 +92,7 @@ export async function writeAgentSettings(
   }
   // Read after raising the revision: whoever raises it next waits for this transaction.
   const before = await readAgentSettings(executor);
-  const value = { version: 2 as const, settings: input.settings };
+  const value = { version: VERSION, settings: input.settings };
   await executor
     .insert(settings)
     .values({ key: KEY, value, updatedAt: by.at, updatedBy: by.userId })

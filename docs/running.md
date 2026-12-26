@@ -366,6 +366,7 @@ that address only:
 | The storage a data source's service leaves results in (Databricks) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only where `NOVI_ALLOWED_HOSTS` names it | Never |
 | A synced source's service (Azure DevOps, DynamoDB) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
 | A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true`. A directory (LDAP) can be unencrypted anywhere, where an administrator chooses so. |
+| The document of an app that [connects by signing in](#connecting-an-app-by-its-address) | Public addresses | Never, even one named in `NOVI_ALLOWED_HOSTS`: whoever asks to connect chooses the address | Never | Never |
 
 A public address is one IANA's special-purpose registries do not mark
 "not globally reachable": private networks, this machine, documentation,
@@ -3790,15 +3791,22 @@ how it is decided.
 
 | Setting | Means |
 | --- | --- |
-| Agents may connect | Off: `/mcp` answers as a path that does not exist, and no one can make tokens. Tokens already made are kept and work again when it is on. |
+| Agents may connect | Off: `/mcp`, and everything an app calls to connect to it, answers as a path that does not exist, and no one can make tokens. Tokens already made and apps already connected are kept and work again when it is on. |
 | What agents may read | **Names and structure**: names, types, keys, and the shape of questions and dashboards; no rows, sample values, stored SQL, values questions filter by, text people wrote on dashboards, or descriptions. **Rows too**: query results as well, within the rows per answer and the budgets. What an agent reads leaves Novi. |
 | Rows per answer | The most rows one answer holds (100 by default, at most 2,000). |
 | Each token, per day; each person, per day | Tool calls, queries, rows, and data returned or kept in drafts. A person's budget counts all their tokens together, on every server. |
 | Requests a minute | Each token's (300 by default) and each person's (600): whatever an agent sends counts, before anything else is done for it. Past either, it is told to wait. |
-| Tokens last; at most | A new token's lifetime unless its maker chooses (30 days), and the longest they may choose (90). |
+| Apps that may connect | **Known by a web address**: apps identified by a document Novi reads at that address, as most chat apps are. **That register themselves**: apps that ask Novi to know them; anything may ask, and nothing is given until a person allows it. With both off, only apps registered on this page connect. Turning one off refuses the apps already connected that way until it is on again. |
+| Tokens last; at most | How long a new token lives, or an app stays connected, unless the person chooses (30 days), and the longest they may choose (90). |
 
-The same page lists everyone's tokens, with whose each is and when it was
-last used, and revokes any of them.
+The same page lists everyone's tokens and connected apps, with whose each
+is and when it was last used, and revokes or disconnects any of them.
+
+**Registered apps**, on the same page, are those an administrator
+registers by hand: a name, the addresses a person may be sent back to, and
+whether the app proves itself with a secret (for one that runs on a server
+and can keep it). Novi gives a client ID, and the secret once. Removing an
+app disconnects everyone who connected it, at once.
 
 ### Making a token
 
@@ -3833,7 +3841,63 @@ sign in at all.
 | They sign out everywhere themselves, change their password, or set one from a reset or invitation link | Revoked, unless they uncheck **Revoke your tokens for agents too**. The audit event says how many were revoked and how many were left live. |
 | Single sign-on becomes required | Go on, even for someone whose only way in was a password. To stop those, revoke them under **Admin → Agents**. |
 
-### Connecting a client
+A connected app is under every rule here too. Its connection also ends
+when the app gives it up, and when something it was given is used a second
+time (a code, or a refresh token already traded): two hold a copy then,
+and Novi cannot tell which is the app. Activity says so, and the person
+connects it again.
+
+### Connecting an app by its address
+
+An app that speaks the protocol and signs people in needs
+`<NOVI_SITE_URL>/mcp` and nothing else. It is on **Account**, to copy.
+
+1. The person gives the app the address. The app sends them to Novi, where
+   they sign in if they are not.
+2. Novi asks: which app (in its own words), where it is, where it sends them
+   back to, and which of the things it asks for beyond reading it may do.
+   The choices are those of [making a token](#making-a-token), and nothing
+   is chosen in advance. The page says what reading gives, and how long the
+   app stays connected.
+3. **Allow** asks for their password, or a recent sign-in through their
+   provider, and sends them back connected. **Decline** sends them back and
+   keeps nothing.
+4. Novi tells an app to ask for reading alone at first. When what the person
+   asks of it needs more (rows, SQL, a draft), Novi tells it which, and an
+   app that can ask sends them to the same page for that.
+
+An app has one connection with a person. When it asks again, the page says
+it is connected, begins with what is new, which is not chosen, and shows
+what the app has now. **Allow** puts what they choose in place of the earlier
+connection, which ends at once. **Decline** leaves that as it was. An app
+known by a web address is the same app on every computer a person uses:
+connecting it on one disconnects it on another. An app that registers itself
+again is a new one to Novi: it is listed beside the earlier, which stays
+connected until it runs out or they disconnect it.
+
+**Account** lists the apps a person connected, with what each may do, when
+it was connected and last used, and **Disconnect** ends one at its next
+request.
+
+| Need | Detail |
+| --- | --- |
+| `https` | Novi must be served over `https`, with `NOVI_SITE_URL` the address people type; plain `http` works on `localhost` alone. Elsewhere apps are told of no way to sign in, and personal tokens still work. |
+| Reachable | An app that runs on someone's servers (a chat app on the web) must be able to reach `NOVI_SITE_URL` from there: `/mcp`, `/oauth/…`, and `/.well-known/…`. One on the person's computer needs only what their browser does. |
+| Apps known by a web address | Novi must be able to reach that address: public, and among `NOVI_ALLOWED_HOSTS` where that is set. |
+| Addresses to be sent back to | `https`, or `http` on the person's own computer (`127.0.0.1`, `[::1]`, `localhost`, on any port). An address of an app's own scheme is refused: any program can claim one. |
+| How long | As a token: the person chooses, up to the administrator's longest. |
+| How long Novi knows an app nobody registered by hand | A day, when nobody ever connected it. 30 days after its last connection ended, when someone did: until then they can connect it again as it is, and after that an app that registered itself has to do so again. |
+
+What an app holds until then depends on whether it renews its access,
+which it says when it makes itself known. One registered by hand is taken
+to.
+
+| App | Holds | If a copy of it is taken |
+| --- | --- | --- |
+| Renews its access, as most do | An access token for an hour, and what it trades for the next, which changes each time | The access token works for an hour at most. The other, used by two, ends the connection. |
+| Does not | One access token for as long as it stays connected | It works until the connection ends: at the time chosen, or by **Disconnect**. |
+
+### Connecting a client with a token
 
 Any client that speaks the protocol over Streamable HTTP and can send a
 header works: the address, and the token as a bearer token.
@@ -3855,9 +3919,6 @@ The client keeps the token in its own settings, for whoever can read them.
 | Sessions | None: every request stands alone, so no proxy stickiness is needed. |
 | Origin | A request from a web page must come from the site's own origin; other clients send none. |
 | Drafts | An agent with **Save drafts for me to open** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A person may have 100 drafts they have not opened; a draft nobody opens for 30 days is removed. |
-
-Clients that only sign in with OAuth, and cannot send a header, cannot
-connect.
 
 ## Deleting for good
 
@@ -3953,7 +4014,7 @@ terminates TLS in front of it.
 - Allow 4 MiB (4,194,304 bytes) per signed-in API request, including each
   upload part. Novi limits public API requests to 64 KiB, `/unsubscribe`
   to 4 KiB, a SAML provider's answer at `/auth/<slug>/callback` to
-  512 KiB and `/mcp` to 1 MiB. Each limit applies to one body and gives
+  512 KiB, `/oauth` to 16 KiB and `/mcp` to 1 MiB. Each limit applies to one body and gives
   no memory budget per session. On each server up to three upload
   receivers per person and twelve in all can run at once. Up to eight
   request bodies per agent token can be read at once.
@@ -4027,7 +4088,7 @@ until they are replaced.
 | From the moment the new version's migration… | A server of the old version… |
 | --- | --- |
 | begins | finishes the changes it had begun; one it begins waits for the migration. |
-| commits | refuses every change it begins, and within 5 seconds answers every request to its API, `/mcp`, and sign-in callbacks but `/api/v1/health/live` (the pages themselves still load) with 503: *This Novi server is waiting to be replaced and serves nothing until then. Try again in a few minutes. If it still says this, tell whoever runs Novi: the server's log says what it needs.* Readiness says the same. Anyone can read these words, so they name neither version nor schema; the log's line does (*A newer release of Novi upgraded the database; this server refuses requests.*, with both under `reason`). A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
+| commits | refuses every change it begins, and within 5 seconds answers every request to its API, `/mcp`, `/oauth`, and sign-in callbacks but `/api/v1/health/live` (the pages themselves still load) with 503: *This Novi server is waiting to be replaced and serves nothing until then. Try again in a few minutes. If it still says this, tell whoever runs Novi: the server's log says what it needs.* Readiness says the same. Anyone can read these words, so they name neither version nor schema; the log's line does (*A newer release of Novi upgraded the database; this server refuses requests.*, with both under `reason`). A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
 Results Novi keeps do not outlast an upgrade that changes how they are
 kept: a question reads its data source again when it is next opened, and a

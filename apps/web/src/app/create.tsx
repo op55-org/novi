@@ -52,6 +52,7 @@ export interface NoviAppInstance {
  */
 export function createNoviApp(options: NoviAppOptions = {}): NoviAppInstance {
   const history = options.history ?? createBrowserHistory();
+  const loadedAt = history.location.pathname;
   const keep = new KeptWork();
   const toaster = createToaster();
   // The visualizations this app offers: light definitions now, each one's code when it is first drawn.
@@ -77,7 +78,7 @@ export function createNoviApp(options: NoviAppOptions = {}): NoviAppInstance {
       }
       return {
         queryClient,
-        router: createAppRouter({ queryClient, keep, session: owner }, history),
+        router: createAppRouter({ queryClient, keep, session: owner, loadedAt }, history),
       };
     },
   });

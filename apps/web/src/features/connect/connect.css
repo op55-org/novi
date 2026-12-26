@@ -1,0 +1,52 @@
+/* An app that asks to connect: who it is and where the answer goes, over what it may do. */
+.connect__facts {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.connect__facts dt {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.connect__facts dd {
+  display: grid;
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.connect__facts dd:last-child {
+  margin-bottom: 0;
+}
+
+.connect__facts strong {
+  font-weight: 650;
+}
+
+/* Whole, and left to right whatever it holds: a host is read from its end. */
+.connect__host,
+.connect__address {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.connect__address {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.connect__note {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.connect__answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.connect__answers > * {
+  flex: 1 1 auto;
+}

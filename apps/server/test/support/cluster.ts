@@ -491,8 +491,8 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       : await pgliteDatabase(options.signals ?? "none", options.transactions ?? "serial");
   await shared.migrate();
   const config = loadConfig({
-    ...options.env,
     NOVI_SITE_URL: ORIGIN,
+    ...options.env,
     NOVI_DATABASE_URL: "postgres://novi@db.internal/novi",
     NOVI_SECRET_KEY: TEST_KEY.toString("base64"),
   });
@@ -544,7 +544,8 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
   const link = await ensureSetupLink(first.novi.services);
   const token = link?.split("#token=")[1];
   if (!token) throw new Error("No setup link.");
-  const admin = new TestClient(first.novi);
+  const { origin } = config.site;
+  const admin = new TestClient(first.novi, { origin });
   await admin.ok(authRoutes.setup, {
     body: { token, email: "admin@example.com", name: "Ada Admin", password: "correct horse" },
   });
@@ -573,7 +574,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
   for (const [person, email, groupIds, attributes] of people) {
     const made = await admin.ok(userRoutes.create, { body: { email, name: person, groupIds } });
     const inviteToken = made.invitation?.url.split("#token=")[1] ?? "";
-    const client = new TestClient(first.novi);
+    const client = new TestClient(first.novi, { origin });
     await client.ok(authRoutes.completeLink, {
       body: { token: inviteToken, password: "a good password" },
     });
@@ -643,7 +644,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
     source,
     datasourceId: created.id,
     client(server, person) {
-      const client = new TestClient((servers[server] as ClusterServer).novi);
+      const client = new TestClient((servers[server] as ClusterServer).novi, { origin });
       client.cookie = cookies.get(person) ?? null;
       client.password = person === "admin" ? "correct horse" : "a good password";
       return client;

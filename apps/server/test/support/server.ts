@@ -18,7 +18,7 @@ import { postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
 import type { ToolRegistry } from "../../src/agents/registry.ts";
-import { createApp, type NoviApp } from "../../src/app.ts";
+import { type AppDependencies, createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import type { DatabaseHandle } from "../../src/db/database.ts";
 import { collections, dashboards, questions } from "../../src/db/schema.ts";
@@ -103,6 +103,8 @@ export interface TestServerOptions {
   signIn?: SignInRegistry;
   /** The tools agents may call; Novi's own when absent. */
   tools?: ToolRegistry;
+  /** Where the documents apps are identified by may be read; public addresses alone when absent. */
+  appDocuments?: AppDependencies["appDocuments"];
   /** The clock; one of its own, set by hand, when absent. */
   clock?: ManualClock;
 }
@@ -142,6 +144,7 @@ async function serverOver(
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.signIn ? { signIn: options.signIn } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
+    ...(options.appDocuments ? { appDocuments: options.appDocuments } : {}),
   });
 
   const server: TestServer = {

@@ -12,7 +12,15 @@ import { type SQL, sql } from "drizzle-orm";
 import { vi } from "vitest";
 import { type Database, type DatabaseHandle, rowsOf } from "../../src/db/database.ts";
 import { type DashboardDraftDocument, draftUses } from "../../src/db/draft-documents.ts";
-import { deliveries, drafts, sendings, subscriptions } from "../../src/db/schema.ts";
+import {
+  agentClients,
+  agentCodes,
+  deliveries,
+  drafts,
+  sendings,
+  subscriptions,
+} from "../../src/db/schema.ts";
+import { hashToken, newToken } from "../../src/platform/tokens.ts";
 import { documentOf } from "./dashboards.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./postgres.ts";
 import { type CallResult, revisionOf, type TestClient, type TestServer } from "./server.ts";
@@ -237,6 +245,42 @@ export async function subscribe(
     });
   }
   return id;
+}
+
+/** An app `by` registered, and the code it holds once `userId` allowed it within `collectionIds`. */
+export async function allowedApp(
+  db: Database,
+  input: { userId: string; by: string; collectionIds: string[] | null; now: Date },
+): Promise<void> {
+  const clientId = newId();
+  const redirectUri = "https://app.example/callback";
+  await db.insert(agentClients).values({
+    id: clientId,
+    kind: "registered",
+    name: "Reports bot",
+    redirectUris: [redirectUri],
+    secretHash: hashToken(newToken()),
+    refreshes: true,
+    createdAt: input.now,
+    createdBy: input.by,
+  });
+  await db.insert(agentCodes).values({
+    id: newId(),
+    codeHash: hashToken(newToken()),
+    questionId: newId(),
+    clientId,
+    userId: input.userId,
+    name: "Reports bot",
+    redirectUri,
+    challenge: hashToken(newToken()),
+    resource: "https://novi.example/mcp",
+    scopes: ["content:read"],
+    collectionIds: input.collectionIds,
+    days: 1,
+    refreshes: true,
+    createdAt: input.now,
+    expiresAt: new Date(input.now.getTime() + 60_000),
+  });
 }
 
 /** A draft as an agent's tool saves it; `shows` are the questions its cards show. */

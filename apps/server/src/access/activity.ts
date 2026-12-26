@@ -12,6 +12,7 @@ import type { Executor } from "../db/database.ts";
 import { cursorSeal, decodeCursor, encodeCursor, type KeyPart, readKeyed } from "../db/pages.ts";
 import {
   accessTokens,
+  agentClients,
   auditEvents,
   collections,
   dashboards,
@@ -50,6 +51,7 @@ const NAMES: Readonly<Record<string, { table: PgTable; id: PgColumn; name: PgCol
     name: signInProviders.name,
   },
   "access-token": { table: accessTokens, id: accessTokens.id, name: accessTokens.name },
+  "agent-app": { table: agentClients, id: agentClients.id, name: agentClients.name },
   table: { table: tables, id: tables.id, name: tables.displayName },
   field: { table: fields, id: fields.id, name: fields.displayName },
 };
