@@ -1778,7 +1778,7 @@ published model of the API, and not yet run against Athena.
 | Default database | | Where a table is that a hand-written question names without its database. |
 | Where results are written | As the workgroup says | An address in Amazon S3 (`s3://my-bucket/novi/`), for a workgroup that names none. A workgroup that enforces its own settings uses its own. |
 | A query reads at most (GB) | No limit | Novi stops a query once Athena says it scanned more, in gigabytes (10⁹ bytes); below. |
-| Queries at once (advanced) | 10 | How many queries each of Novi's servers has at Athena at once. A new data source runs 10 in all: an account may run 20 at once in most regions, shared by all its users. |
+| Connections at most (advanced) | 10 | How many queries each of Novi's servers has at Athena at once. A new data source runs 10 in all: an account may run 20 at once in most regions, shared by all its users. |
 | Endpoint (advanced) | The region's | An address of Athena's API other than `https://athena.<region>.amazonaws.com`: a VPC endpoint's or a FIPS one. It must be `https`. |
 
 Signing in with a role (this server's, or one assumed) and with IAM

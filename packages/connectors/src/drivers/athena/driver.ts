@@ -137,7 +137,7 @@ const FORM: FormSpec = {
         {
           key: "maxConnections",
           kind: "number",
-          label: "Queries at once",
+          label: "Connections at most",
           min: 1,
           max: 50,
           integer: true,
@@ -254,7 +254,7 @@ function readSettings(config: FormValue, choosing = false): Settings {
       size: integerSetting(config, "maxConnections", STATEMENT_LIMIT, {
         min: 1,
         max: 50,
-        label: "Queries at once",
+        label: "Connections at most",
       }),
     },
     workgroup,

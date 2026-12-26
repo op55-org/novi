@@ -1188,7 +1188,8 @@ describe("a chart", () => {
         shows("1 AS rid, 2 AS sales");
         const visit = await visitor(id);
         const before = await visit();
-        expect(before.map((row: object) => Object.values(row))).toEqual([[20, 1, 2]]);
+        expect(before).toHaveLength(1);
+        expect(Object.values(before[0] ?? {})).toEqual([20, 1, 2]);
         await run(id);
         expect(await visit()).toEqual(before);
       });

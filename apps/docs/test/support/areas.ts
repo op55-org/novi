@@ -52,7 +52,7 @@ export const AREAS: Readonly<Record<string, readonly string[]>> = {
   "guide/sql/editor.md": ["questions"],
   "guide/sql/reuse.md": ["questions"],
   "guide/sql/variables.md": ["questions"],
-  "running.md#with-postgresql": ["account"],
+  "running.md#with-postgresql": ["account", "admin/datasources"],
   "running.md#what-data-sources-may-reach": ["admin/settings"],
   "running.md#connecting-data-sources": [
     "connectors",
