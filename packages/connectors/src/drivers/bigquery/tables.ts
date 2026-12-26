@@ -1,3 +1,4 @@
+import { timeOfKeys } from "../../main-time.ts";
 import type { IntrospectedColumn, IntrospectedTable } from "../../types.ts";
 import {
   countOf,
@@ -110,6 +111,7 @@ export const unreadTable = (
   foreignKeys: [],
   partitionKey: [],
   sortKey: [],
+  mainTime: null,
   unread: why,
 });
 
@@ -131,6 +133,12 @@ export function readTable(
     return unreadTable(place, name, own, "BigQuery gives this table no columns.");
   }
   const { key, required, arrived } = partitioning(table);
+  const clustered = listOf(objectOf(table.clustering).fields).flatMap(
+    (field) => textOf(field) ?? [],
+  );
+  // Looked for before the arrival time joins the columns: that one is not the table's own, and the
+  // newest rows have none yet.
+  const mainTime = timeOfKeys(columns, key, clustered);
   if (arrived) {
     columns.push({
       name: ARRIVED,
@@ -169,7 +177,8 @@ export function readTable(
     columns,
     foreignKeys: foreignKeysOf(constraints, own),
     partitionKey: key,
-    sortKey: listOf(objectOf(table.clustering).fields).flatMap((field) => textOf(field) ?? []),
+    sortKey: clustered,
+    mainTime,
   };
 }
 

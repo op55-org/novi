@@ -457,6 +457,15 @@ export interface IntrospectedTable {
    */
   sortKey: string[];
   /**
+   * The table's main time column: the one the engine keeps its rows by in
+   * time, so a filter on a recent period of it reads the least (a time it
+   * partitions by, or else sorts by; `timeOfKeys` finds it among the keys).
+   * One of the table's columns that hold dates or dates and times; null
+   * where the engine keeps the table by none, or does not say. A large
+   * table opens on a recent period of it.
+   */
+  mainTime?: string | null;
+  /**
    * Why the table could not be read, where the catalog names it and the
    * engine does not give its columns: the engine's words, bounded and with
    * the form's secrets taken out as those of an error are

@@ -2766,6 +2766,13 @@ describe("listing tables", () => {
           },
           arrivals: { schema: id, more: { timePartitioning: { type: "HOUR" } } },
           ranged: { schema: id, more: { rangePartitioning: { field: "id" } } },
+          clustered: {
+            schema: [...id, { name: "at", type: "TIMESTAMP" }, { name: "day", type: "DATE" }],
+            more: {
+              timePartitioning: { type: "HOUR" },
+              clustering: { fields: ["id", "at", "day"] },
+            },
+          },
           files: {
             schema: id,
             more: {
@@ -2786,6 +2793,7 @@ describe("listing tables", () => {
     const byName = new Map(listed.map((table) => [table.name, table]));
     expect([...byName.keys()]).toEqual([
       "arrivals",
+      "clustered",
       "files",
       "orders",
       "ranged",
@@ -2832,6 +2840,15 @@ describe("listing tables", () => {
       partitionKey: ["_PARTITIONTIME"],
       columns: [{ name: "id" }, { name: "_PARTITIONTIME", temporalStorage: "instant" }],
     });
+    // What it is kept in parts by, else the first time it is sorted by; never when its rows arrived.
+    expect(
+      Object.fromEntries(
+        ["orders", "arrivals", "ranged", "clustered", "recent"].map((name) => [
+          name,
+          byName.get(name)?.mainTime,
+        ]),
+      ),
+    ).toEqual({ orders: "day", arrivals: null, ranged: null, clustered: "at", recent: null });
     expect(byName.get("ranged")?.partitionKey).toEqual(["id"]);
     expect(byName.get("files")).toMatchObject({
       kind: "external",
