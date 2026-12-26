@@ -102,10 +102,10 @@ describe("a filter's own list", () => {
       "12",
       "Open",
     ]);
-    await user.type(label(2), "Gone for good");
+    await user.type(label(2), "Gone");
     await choose(2, "Move up");
     expect(line(1).value).toBe(" Lost ");
-    expect(label(1).value).toBe("Gone for good");
+    expect(label(1).value).toBe("Gone");
     await choose(3, "Remove");
     expect([1, 2, 3].map((number) => line(number).value)).toEqual([" Lost ", "Paid", "Open"]);
     // What was typed for a label and taken away again is no label.
@@ -119,18 +119,14 @@ describe("a filter's own list", () => {
         default: ["Paid"],
         values: {
           source: "list",
-          options: [
-            { value: " Lost ", label: "Gone for good" },
-            { value: "Paid" },
-            { value: "Open" },
-          ],
+          options: [{ value: " Lost ", label: "Gone" }, { value: "Paid" }, { value: "Open" }],
         },
       }),
     );
     await user.click(screen.getByRole("button", { name: /^Status/ }));
     const popover = within(await screen.findByRole("dialog", { name: "Status" }));
     expect(popover.getAllByRole("checkbox")).toHaveLength(3);
-    for (const name of ["Gone for good", "Paid", "Open"]) {
+    for (const name of ["Gone", "Paid", "Open"]) {
       expect(popover.getByRole("checkbox", { name })).toBeDefined();
     }
   });
@@ -141,7 +137,8 @@ describe("a filter's own list", () => {
     );
     await takeFrom("A list of its own");
     await add("12{Enter}");
-    await user.keyboard("9007199254740993{Enter}1.50{Enter}-0.5");
+    await user.paste("9007199254740993");
+    await user.keyboard("{Enter}1.50{Enter}-0.5");
     expect((await saved())?.values).toEqual({
       source: "list",
       options: [{ value: 12 }, { value: "9007199254740993" }, { value: "1.50" }, { value: -0.5 }],

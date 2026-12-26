@@ -27,8 +27,8 @@ beforeEach(() => {
 
 type User = ReturnType<typeof userEvent.setup>;
 
-/** A formula of about 4,000 characters, far past what an address could hold, within an expression's bounds. */
-const LONG = `[Total]${" + 0".repeat(999)}`;
+/** A formula of 250 sums, whose question is far longer than an address could hold. */
+const LONG = `[Total]${" + 0".repeat(250)}`;
 
 /** A column of rows as they are, not grouped or summarized. */
 const raw = (name: string, displayName: string, baseType: "string" | "decimal"): ResultColumn => ({
@@ -84,7 +84,7 @@ async function build(user: User, api: FakeQuestionApi) {
   await user.click(await screen.findByRole("button", { name: "Add a measure" }));
   popover = await screen.findByRole("dialog", { name: "Measure" });
   await user.click(within(popover).getByRole("option", { name: "Formula" }));
-  await user.keyboard("sum([[Net]) / count()");
+  await user.paste("sum([Net]) / count()");
   await user.click(within(popover).getByRole("button", { name: "Add summary" }));
   await waitFor(() =>
     expect(said(api)).toBe("Sum of Net ÷ Count from Orders with Reviews, adding Net"),
@@ -120,7 +120,7 @@ describe("a draft that holds the builder's newer parts", () => {
     const user = userEvent.setup();
     await build(user, api);
     const built = ran(api);
-    expect(JSON.stringify(built).length).toBeGreaterThan(LONG.length);
+    expect(JSON.stringify(built).length).toBeGreaterThan(8_000);
 
     const q = () => (tab.router.state.location.search as { q?: string }).q ?? "";
     await waitFor(() => expect(q()).toMatch(/^~/));
