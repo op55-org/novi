@@ -475,7 +475,7 @@ async function nestedOf(
     if (query === undefined) continue;
     nested[id] = {
       type: "structured",
-      resolved: await source.metadata.resolve(query, columns, "all", options),
+      resolved: await source.metadata.resolve(query, columns, "all", asSource(options)),
     };
   }
   return nested;
