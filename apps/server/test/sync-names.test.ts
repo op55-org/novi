@@ -168,8 +168,11 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
         );
         expect(await known(id)).toEqual({ "a.orders": "id", "b.people": "id" });
         // What it read is described and sampled as after any sync.
-        const queued = await server.services.db.select({ kind: jobs.kind }).from(jobs);
-        expect(queued).toEqual([{ kind: "profile" }]);
+        const profiles = await server.services.db
+          .select({ payload: jobs.payload })
+          .from(jobs)
+          .where(eq(jobs.kind, "profile"));
+        expect(profiles).toEqual([{ payload: expect.objectContaining({ datasourceId: id }) }]);
         await server.services.db.delete(jobs);
         // Renamed, all is there and the sync goes well.
         const mended = await synced(id, [
