@@ -305,7 +305,11 @@ function NewTokenDialog({
   /** Whether the dialog asks for the name and password their provider checks. */
   const [asking, setAsking] = useState(false);
   const needsPassword = me.signIn.password;
-  const provider = me.signIn.sessionProvider ?? me.signIn.providers[0] ?? null;
+  /** The one their session began through, while they can sign in through it again. */
+  const provider =
+    me.signIn.providers.find((each) => each.id === me.signIn.sessionProvider?.id) ??
+    me.signIn.providers[0] ??
+    null;
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [scopes, setScopes] = useState<ReadonlySet<AgentScope>>(new Set());

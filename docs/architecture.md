@@ -6787,7 +6787,9 @@ settings, and refused with what to do where this server cannot use it
 `identity/ways-in.ts` alone decides that, for every sign-in and for every
 count of who can sign in: the administrators a change would leave, the
 people requiring single sign-on would lock out, the last provider while it
-is required, and whether someone's tokens still act for them. One that is
+is required, whether someone's tokens still act for them, and the
+providers their account offers to sign in again with (what a session began
+through is told apart from those, and stays what it was). One that is
 on where the operator has since taken away what it depends on signs no one
 in, so no one is counted as coming in by it: a proxy's header with no
 proxy listed, or a kind whose answers a page posts (SAML) where Novi's

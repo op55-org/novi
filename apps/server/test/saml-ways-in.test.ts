@@ -2,6 +2,8 @@ import {
   authRoutes,
   DEFAULT_ADMISSION,
   signInProviderRoutes,
+  meRoutes,
+  SETTINGS_UNUSABLE,
   signInSettingsRoutes,
   userRoutes,
 } from "@novi/core";
@@ -168,3 +170,20 @@ describe("a provider that is on where its answers cannot come back", () => {
     expect(impact.refused).toEqual({ turnOff: null, delete: null });
   });
 });
+  it("is not offered to sign in again by, and stays what a session began through", async () => {
+    const own = async (client: TestClient | Browser) => {
+      const { providers, sessionProvider } = (await client.ok(meRoutes.get, {})).signIn;
+      return [providers.map((one) => one.name), sessionProvider?.name ?? null];
+    };
+    expect(await own(through)).toEqual([["Other"], "Other"]);
+    const before = await saml.signIn(samlPerson("ada", { email: "admin@example.com" }));
+    // Where it works, it is among them.
+    const { providers, sessionProvider } = (await before.browser.ok(meRoutes.get, {})).signIn;
+    expect(providers.map((one) => one.name)).toContain("Acme");
+    expect(sessionProvider?.name).toBe("Acme");
+    const token = before.browser.jar.get("__Host-novi_session")?.value ?? "";
+    const client = moved.client();
+    client.cookie = `novi_session=${token}`;
+    expect(await own(client)).toEqual([["Other"], "Acme"]);
+  });
+
