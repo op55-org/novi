@@ -3,6 +3,7 @@ import { parameterFilter } from "@novi/query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { valueWords } from "../../src/features/dashboards/filterbar/words.ts";
 import { readValues, writeValue } from "../../src/features/dashboards/filters.ts";
 import { statusField } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
@@ -238,10 +239,40 @@ const rows: Row[] = [
   ["boolean", "equals", false, true, ["true"], "Yes", "="],
   ["boolean", "equals", false, false, ["false"], "No", "="],
 ];
+/** The rows a page is opened for: every kind of filter by every kind of control it is given. */
+const drawn = (listed: boolean) =>
+  rows.filter(([type, operator, multiple, , options]) =>
+    [
+      "text equals false Paid",
+      "text starts-with true Pa",
+      "number equals true 9007199254740993.00",
+      "number between false 10",
+      "date equals true 2025-01-01",
+      "date-range between false 2025-01-01~2025-01-31",
+      "date-range between false last-7-day",
+      "boolean equals false false",
+      // Typed, each comparison of one value has a field; a list draws them all alike.
+      ...(listed ? [] : ["number less-than false 20", "date greater-than false 2025-01-01"]),
+    ].includes(`${type} ${operator} ${multiple} ${options[0]}`),
+  );
+
+it.each(rows)(
+  "%s %s (multiple %s) keeps %j through the words, address and query",
+  (type, operator, multiple, value, options, words, fn) => {
+    const p = parameter("Choice", type, { id: "choice", operator, multiple });
+    expect(valueWords(p, value, "UTC")).toBe(words);
+    const address = writeValue({}, p, value);
+    expect(address.choice).toEqual(type === "date-range" ? options[0] : value);
+    const sent = readValues([p], address).choice;
+    expect(sent).toEqual(value);
+    expect(parameterFilter(p, col("field"), sent)).toMatchObject({ fn });
+  },
+);
+
 for (const listed of [true, false]) {
-  it.each(rows)(
-    `${listed ? "listed" : "free"} %s %s (multiple %s) keeps %j through the control, chip, address and query`,
-    async (type, operator, multiple, value, options, words, fn) => {
+  it.each(drawn(listed))(
+    `${listed ? "listed" : "free"} %s %s (multiple %s) keeps %j through the control and chip`,
+    async (type, operator, multiple, value, options, words) => {
       const p = parameter("Choice", type, {
         id: "choice",
         operator,
@@ -281,11 +312,6 @@ for (const listed of [true, false]) {
       await screen.findByRole("button", { name: "Edit" });
       const saved = api.board.parameters[0];
       expect(saved?.default).toEqual(value);
-      const address = writeValue({}, p, saved?.default);
-      expect(address.choice).toEqual(type === "date-range" ? options[0] : value);
-      const sent = readValues([p], address).choice;
-      expect(sent).toEqual(value);
-      expect(parameterFilter(p, col("field"), sent)).toMatchObject({ fn });
       expect(paths(api)).toEqual([]);
     },
   );
