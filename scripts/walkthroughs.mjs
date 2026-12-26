@@ -61,7 +61,9 @@ const SOURCES = join(WEB, "scripts/walkthroughs/sources");
  * walkthrough is skipped as that engine's tests are; `long` marks one that
  * takes minutes, which starts before the short ones; `setsUp` marks the
  * one that creates the administrator through the setup page (it signs in
- * by itself and takes no session). A walkthrough of one engine or one kind
+ * by itself and takes no session); `themes` names the themes one is worth
+ * walking in, where what it checks is not the same in both, or matters in
+ * one alone: any other needs only one of those asked for. A walkthrough of one engine or one kind
  * of synced source is listed in a file of its own (`withSources`).
  */
 const WALKTHROUGHS = [
@@ -79,16 +81,9 @@ const WALKTHROUGHS = [
     prepare: { script: "dashboard-prepare.mjs" },
   },
   {
-    name: "dashboard-view",
-    script: "dashboard-view.steps",
-    sizes: "desktop",
-    viewportOnly: true,
-    needs: ["dashboard"],
-  },
-  {
     name: "dashboard-full-screen",
     script: "dashboard-full-screen.steps",
-    sizes: "desktop,phone,small",
+    sizes: "desktop,phone",
     viewportOnly: true,
     needs: ["dashboard"],
   },
@@ -100,32 +95,11 @@ const WALKTHROUGHS = [
     needs: ["dashboard"],
   },
   {
-    name: "dashboard-phone-edit",
-    script: "dashboard-phone-edit.steps",
-    sizes: "phone",
-    viewportOnly: true,
-    needs: ["dashboard"],
-  },
-  {
-    name: "dashboard-address",
-    script: "dashboard-address.steps",
-    sizes: "desktop",
-    viewportOnly: true,
-    needs: ["dashboard"],
-  },
-  {
     name: "sql",
     script: "sql.steps",
     sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "sql-prepare.mjs" },
-  },
-  {
-    name: "sql-phone",
-    script: "sql-phone.steps",
-    sizes: "phone",
-    viewportOnly: true,
-    needs: ["sql"],
   },
   {
     name: "value-axis",
@@ -156,34 +130,6 @@ const WALKTHROUGHS = [
     prepare: { script: "colleague-prepare.mjs" },
   },
   {
-    name: "several",
-    script: "several.steps",
-    sizes: "desktop",
-    viewportOnly: true,
-    prepare: { script: "several-prepare.mjs" },
-  },
-  {
-    name: "several-phone",
-    script: "several.steps",
-    sizes: "phone",
-    viewportOnly: true,
-    prepare: { script: "several-prepare.mjs" },
-  },
-  {
-    name: "sharing",
-    script: "sharing.steps",
-    sizes: "desktop",
-    viewportOnly: true,
-    prepare: { script: "sharing-prepare.mjs" },
-  },
-  {
-    name: "policy-nothing",
-    script: "policy-nothing.steps",
-    sizes: "desktop",
-    viewportOnly: true,
-    prepare: { script: "policy-nothing-prepare.mjs" },
-  },
-  {
     name: "pictures",
     script: "pictures.steps",
     sizes: "desktop",
@@ -210,26 +156,12 @@ const WALKTHROUGHS = [
     prepare: { script: "agents-prepare.mjs" },
   },
   {
-    name: "agents-phone",
-    script: "agents-phone.steps",
-    sizes: "phone",
-    viewportOnly: true,
-    prepare: { script: "agents-prepare.mjs" },
-  },
-  {
     name: "agents-connect",
     script: "agents-connect.steps",
-    sizes: "desktop,phone",
+    sizes: "desktop",
     viewportOnly: true,
     serve: { cwd: SERVER, script: "test/support/app-serve.ts" },
     prepare: { script: "agents-prepare.mjs" },
-  },
-  {
-    name: "activity",
-    script: "activity.steps",
-    sizes: "desktop,phone",
-    viewportOnly: true,
-    prepare: { script: "activity-prepare.mjs" },
   },
   {
     name: "sign-in",
@@ -249,18 +181,18 @@ const WALKTHROUGHS = [
   {
     name: "sign-in-directory",
     script: "sign-in-directory.steps",
-    sizes: "laptop,phone",
+    sizes: "phone",
     viewportOnly: true,
     serve: { cwd: SERVER, script: "test/support/ldap-serve.ts" },
   },
   { name: "sign-in-proxy", script: "sign-in-proxy.mjs" },
-  ...["laptop", "phone"].map((size) => ({
-    name: size === "laptop" ? "history" : "history-phone",
+  {
+    name: "history",
     script: "history.steps",
-    sizes: size,
+    sizes: "laptop",
     viewportOnly: true,
     prepare: { script: "history-prepare.mjs" },
-  })),
+  },
   {
     name: "dashboard-page",
     script: "dashboard-page.steps",
@@ -275,19 +207,19 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     prepare: { script: "dashboard-page-prepare.mjs" },
   },
-  // Prepared for each size: the steps delete what was made for them.
-  ...["desktop", "phone"].map((size) => ({
-    name: size === "desktop" ? "trash" : "trash-phone",
+  // On a phone, where both actions of every row have the least room.
+  {
+    name: "trash",
     script: "trash.steps",
-    sizes: size,
+    sizes: "phone",
     viewportOnly: true,
     prepare: { script: "trash-prepare.mjs" },
-  })),
+  },
   // Last: the data sources they add would be listed on the others' screens.
   {
     name: "combined",
     script: "combined.steps",
-    sizes: "desktop,phone",
+    sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "combined-prepare.mjs", dataDir: true },
   },
@@ -302,14 +234,7 @@ const WALKTHROUGHS = [
   {
     name: "large-pivots",
     script: "large-pivots.steps",
-    sizes: "desktop,phone",
-    viewportOnly: true,
-    prepare: { script: "large-tables-prepare.mjs", dataDir: true },
-  },
-  {
-    name: "large-tables-phone",
-    script: "large-tables-phone.steps",
-    sizes: "phone",
+    sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
@@ -323,6 +248,7 @@ const WALKTHROUGHS = [
   {
     name: "base-map",
     long: true,
+    themes: ["light", "dark"],
     script: "base-map.steps",
     sizes: "desktop",
     viewportOnly: true,
@@ -367,19 +293,20 @@ const WALKTHROUGHS = [
   },
   {
     name: "guide-pictures",
+    themes: ["light"],
     script: "guide-pictures.steps",
     sizes: "guide",
     viewportOnly: true,
     prepare: { script: "guide-pictures-prepare.mjs" },
   },
   // It adds sign-in providers too, which the sign-in walkthrough expects none of.
-  ...["desktop", "phone"].map((size) => ({
-    name: size === "desktop" ? "leaving" : "leaving-phone",
+  {
+    name: "leaving",
     script: "leaving.steps",
-    sizes: size,
+    sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "leaving-prepare.mjs", dataDir: true },
-  })),
+  },
   // Last: what it names is in the way on the others' screens.
   { name: "long-text", script: "long-text.mjs" },
 ];

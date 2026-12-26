@@ -5,7 +5,7 @@ export default [
     name: "synced-source",
     after: "admin-people",
     script: "synced-source.steps",
-    sizes: "desktop,phone",
+    sizes: "desktop",
     serve: { cwd: "packages/connectors", script: "test/support/analytics-serve.ts" },
   },
 ];

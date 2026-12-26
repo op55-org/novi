@@ -6,7 +6,8 @@ export default [
     after: "admin-people",
     script: "dynamodb-source.steps",
     viewportOnly: true,
-    sizes: "desktop,phone",
+    // On a phone, where a long choice and its split have the least room.
+    sizes: "phone",
     serve: { cwd: "packages/connectors", script: "test/support/dynamodb-serve.ts" },
   },
 ];
