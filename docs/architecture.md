@@ -8580,7 +8580,7 @@ among them.
 | The call | Is told |
 | --- | --- |
 | Of a tool whose scope it was not given | That scope, and what it needs |
-| That composes a query written by hand, or one built on a question that is, without `data:sql` | `data:sql`, and what it needs. The tool declares the queries its input composes (`composes`); what reads them decides (`lacksOnlySql`, `access/agent-scopes.ts`) |
+| That composes a query written by hand, or one built on a question that is, without `data:sql` | `data:sql`, and what it needs. The tool declares the queries its input composes (`composes`); what reads them decides (`lacksOnlySql`, `access/agent-scopes.ts`). A question a dashboard holds composes nothing while its query is as it is stored; the save and the tool ask one function (`findListed`, `content/dashboards.ts`) |
 | That nothing its person could allow would let through | Nothing: it is answered as any call is, refused by the tool or with no such tool |
 
 Such a call is counted and recorded as every call. What the person may be

@@ -83,9 +83,14 @@ export interface ToolDefinition<I extends z.ZodType = z.ZodType, O extends z.Zod
    * The queries an input composes, for a tool that takes any: one written
    * by hand, or built on a question that is, needs `data:sql` as well. The
    * checker decides that at the call, whatever is said here; from this an
-   * app is told, before the call, what to ask its person for.
+   * app is told, before the call, what to ask its person for. A tool that
+   * takes queries as they are stored too says which are not, by asking
+   * what its handler will ask.
    */
-  composes?(input: z.output<I>): readonly Query[];
+  composes?(
+    input: z.output<I>,
+    context: Pick<ToolContext, "services" | "checker">,
+  ): readonly Query[] | Promise<readonly Query[]>;
   /** `rows` when its results hold rows: it is offered only where results may hold them. */
   discloses: AgentResultKind;
   /** Whether it changes nothing (`readOnly`), and whether calling it twice does what once does. */

@@ -3,7 +3,7 @@ import { requiredMetadata } from "@novi/query";
 import type { Invocation } from "../identity/invocation.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
-import { accessFor } from "./checker.ts";
+import { type AccessChecker, accessFor } from "./checker.ts";
 import { canChangeQuery, queryAccess } from "./query-access.ts";
 
 /**
@@ -30,18 +30,20 @@ export async function scopesToOffer(
 }
 
 /**
- * Whether `data:sql` is all an agent lacks to compose one of `queries`: one
- * is written by hand, or is built on a question that is, and its person may
- * write it, within what the agent is kept to. The call itself is decided by
- * the checker as ever; this tells an app what to ask its person for.
+ * Whether `data:sql` is all an agent lacks to compose one of the queries
+ * `composed` answers, given the agent's checker: one is written by hand, or
+ * is built on a question that is, and its person may write it, within what
+ * the agent is kept to. The call itself is decided by the checker as ever;
+ * this tells an app what to ask its person for.
  */
 export async function lacksOnlySql(
   services: Services,
   subject: UserSubject & { invocation: Invocation },
-  queries: readonly Query[],
+  composed: (checker: AccessChecker) => readonly Query[] | Promise<readonly Query[]>,
 ): Promise<boolean> {
   const { invocation } = subject;
   if (invocation.scopes.has("data:sql")) return false;
+  const queries = await composed(accessFor(services, subject));
   const scopes = new Set<AgentScope>([...invocation.scopes, "data:sql"]);
   const withSql = accessFor(services, { ...subject, invocation: { ...invocation, scopes } });
   for (const query of queries) {

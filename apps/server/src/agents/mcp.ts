@@ -452,9 +452,14 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     const input = call.data.params.arguments;
     const lacked: AgentScope[] = scopes.has(tool.scope) ? [] : [tool.scope];
     if (tool.composes) {
+      const { composes } = tool;
       const parsed: z.ZodSafeParseResult<unknown> = tool.input.safeParse(input);
-      const queries = parsed.success ? tool.composes(parsed.data) : [];
-      if (await lacksOnlySql(services, subject, queries)) lacked.push("data:sql");
+      const lacksSql =
+        parsed.success &&
+        (await lacksOnlySql(services, subject, (checker) =>
+          composes(parsed.data, { services, checker }),
+        ));
+      if (lacksSql) lacked.push("data:sql");
     }
     if (lacked.length === 0) return null;
     const askable = await withAskable(subject, settings);

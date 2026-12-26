@@ -8,11 +8,14 @@ import {
   agentAdminRoutes,
   authRoutes,
   connectRoutes,
+  dashboardRoutes,
   datasourceRoutes,
   MAX_CONNECT_QUERY,
   MAX_TOKENS_PER_PERSON,
   meRoutes,
   newId,
+  type OwnedQuestion,
+  type Query,
   SIGN_IN_AGAIN,
   tokenRoutes,
   userRoutes,
@@ -61,6 +64,7 @@ import {
   trade,
   ways,
 } from "./support/app-client.ts";
+import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { buildSampleWorld, type Person, type SampleWorld } from "./support/sample-world.ts";
 import {
   changePerson,
@@ -1291,8 +1295,8 @@ describe("what a person may be asked for", () => {
       source: { type: "question", questionId: world.ids.questions.native },
     },
   });
-  /** A dashboard with a question written by hand, which it makes, or holds already. */
-  const dashboard = (revision?: number) => ({
+  /** A dashboard with a question written by hand, which it makes. */
+  const dashboard = () => ({
     name: "Orders",
     cards: [],
     questions: [
@@ -1302,7 +1306,6 @@ describe("what a person may be asked for", () => {
         description: null,
         query: world.native("SELECT 1 AS one"),
         visualization: AUTO_VISUALIZATION,
-        ...(revision === undefined ? {} : { revision }),
       },
     ],
   });
@@ -1331,14 +1334,6 @@ describe("what a person may be asked for", () => {
       () => dashboard(),
       `${SQL} drafts:write`,
     ],
-    [
-      "nothing for one the dashboard holds",
-      "analyst",
-      ["drafts:write"],
-      "draft_dashboard",
-      () => dashboard(1),
-      null,
-    ],
     ["nothing it has already", "analyst", ["data:read"], "run_query", table, null],
     ["nothing with SQL", "analyst", ["data:read", "data:sql"], "run_query", byHand, null],
     [
@@ -1354,6 +1349,99 @@ describe("what a person may be asked for", () => {
     ["no rows they may not see", "contentOnly", [], "run_query", table, null],
   ])("is what the call needs: %s", async (_, person, scopes, name, args, told) => {
     expect(await toldToAsk(person, scopes, name, args())).toBe(told);
+  });
+
+  /** A dashboard `person` saved in their own collection, and one question of its own, as a draft over it sends them. */
+  async function savedDashboard(person: Person, query: Query) {
+    const client = world.clients[person];
+    const collectionId = (await client.me()).user.personalCollectionId;
+    const made = await client.ok(dashboardRoutes.create, {
+      body: { name: "Orders", collectionId },
+    });
+    const { id, dashboard: saved } = await addOwnedQuestion(client, made.id, {
+      name: "Orders",
+      query,
+    });
+    const { name, cards, tabs, revision, questions = [] } = documentOf(saved);
+    const question = questions.find((each) => each.id === id);
+    if (question?.revision === undefined) throw new Error("The question was not saved.");
+    const draft = (query: Query, change: Partial<OwnedQuestion> = {}) => ({
+      name,
+      cards,
+      tabs,
+      replaces: { dashboardId: made.id, revision },
+      questions: [{ ...question, query, ...change }],
+    });
+    return { id, draft };
+  }
+  const DRAFTS: AgentScope[] = ["data:read", "drafts:write"];
+  /** Whether `person`'s app, given `scopes`, saves a draft by a call. */
+  async function drafts(person: Person, scopes: AgentScope[], args: Record<string, unknown>) {
+    const { access } = await connectApp(world.server, world.clients[person], {
+      clientId: known,
+      choices: { scopes },
+    });
+    const response = await callOf(world.server, access, "draft_dashboard", args);
+    const body = await response.text();
+    return response.status === 200 && body.includes("Saved as a draft");
+  }
+
+  it.each<[string, () => Query, () => Query, boolean]>([
+    ["as it is saved", () => world.table("orders"), () => world.table("orders"), false],
+    [
+      "as it is saved, by hand",
+      () => world.native("SELECT 1 AS one"),
+      () => world.native("SELECT 1 AS one"),
+      false,
+    ],
+    ["changed to SQL", () => world.table("orders"), () => world.native("SELECT 1 AS one"), true],
+    [
+      "changed from SQL to other SQL",
+      () => world.native("SELECT 1 AS one"),
+      () => world.native("SELECT 2 AS two"),
+      true,
+    ],
+    [
+      "changed to one built on SQL",
+      () => world.table("orders"),
+      () => onOneByHand().query as Query,
+      true,
+    ],
+    [
+      "changed from SQL to a table",
+      () => world.native("SELECT 1 AS one"),
+      () => world.table("orders"),
+      false,
+    ],
+  ])(
+    "for a question its dashboard holds, %s, is what saving it needs",
+    async (_, before, after, asks) => {
+      const { draft } = await savedDashboard("analyst", before());
+      const args = draft(after());
+      const told = await toldToAsk("analyst", DRAFTS, "draft_dashboard", args);
+      expect(told).toBe(asks ? `${SQL} drafts:write` : null);
+      // What is asked for is what the save needs: no more where nothing is, and enough where it is.
+      expect(await drafts("analyst", asks ? [...DRAFTS, "data:sql"] : DRAFTS, args)).toBe(true);
+    },
+  );
+
+  it("is nothing for a question the draft's dashboard does not hold, whatever is said of its query", async () => {
+    const byHand = world.native("SELECT 1 AS one");
+    const other = await savedDashboard("analyst", world.table("orders"));
+    const { draft } = await savedDashboard("analyst", world.table("orders"));
+    const none = await savedDashboard("admin", world.table("orders"));
+    const { replaces: _, ...anew } = other.draft(byHand);
+    const cases: [string, Record<string, unknown>][] = [
+      ["another dashboard's", draft(byHand, { id: other.id })],
+      ["one in a collection", draft(byHand, { id: world.ids.questions.native })],
+      ["one there is not", draft(byHand, { id: newId() })],
+      ["one of a dashboard they may not see", none.draft(byHand)],
+      ["one another dashboard holds, in a new one", anew],
+    ];
+    for (const [what, args] of cases) {
+      expect(await toldToAsk("analyst", DRAFTS, "draft_dashboard", args), what).toBeNull();
+      expect(await drafts("analyst", [...DRAFTS, "data:sql"], args), what).toBe(false);
+    }
   });
 
   it("is no SQL on a data source the app was kept from", async () => {

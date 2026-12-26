@@ -1013,6 +1013,80 @@ interface OwnedChange {
   queryChanged: boolean;
 }
 
+/** What a save finds of a question its document lists: why it refuses it, or what it does to its query. */
+type FoundListed =
+  | { refused: NoviError }
+  | {
+      refused: null;
+      /** What is stored of it; undefined for a question the save makes. */
+      row: QuestionRow | undefined;
+      /** Whether its query is one the saver composes: new, or not as it is stored. */
+      queryChanged: boolean;
+    };
+
+/**
+ * Finds what is stored of the questions a save of a dashboard lists
+ * (`dashboardId`, or null for one it makes), and answers for each. The one
+ * place that says whether a listed query is composed anew: the save
+ * authorizes by it, and an app is told by it what the save will need.
+ */
+async function findListed(
+  services: Services,
+  checker: AccessChecker,
+  dashboardId: string | null,
+  listed: readonly OwnedQuestion[],
+): Promise<(input: OwnedQuestion) => Promise<FoundListed>> {
+  const rows =
+    listed.length === 0
+      ? []
+      : await services.db
+          .select()
+          .from(questions)
+          .where(
+            inIds(
+              questions.id,
+              listed.map((question) => question.id),
+            ),
+          );
+  const stored = new Map(rows.map((row) => [row.id, row]));
+  return async (input) => {
+    const row = stored.get(input.id);
+    // A question the saver may not see is, to them, one that does not exist: wherever it
+    // lives, listing it tells nothing of it and changes nothing of it. An id another question
+    // has is answered one way, whatever that question is and whoever may see it, before anything
+    // of it is decided.
+    if (row && (dashboardId === null || row.dashboardId !== dashboardId)) {
+      return { refused: ownIdTaken(input.name) };
+    }
+    if (row && !(await canSeeQuestion(services, checker, row))) {
+      return { refused: unseen("question") };
+    }
+    if (!row && input.revision !== undefined) return { refused: unseen("question") };
+    return { refused: null, row, queryChanged: !row || !sameJson(row.query, input.query) };
+  };
+}
+
+/**
+ * The queries that saving a dashboard with the questions `listed` would
+ * have its saver compose: those of the questions it makes, and of those
+ * whose query it changes. One the save refuses, whoever may write what,
+ * adds none.
+ */
+export async function queriesComposed(
+  services: Services,
+  checker: AccessChecker,
+  dashboardId: string | null,
+  listed: readonly OwnedQuestion[],
+): Promise<Query[]> {
+  const find = await findListed(services, checker, dashboardId, listed);
+  const composed: Query[] = [];
+  for (const input of listed) {
+    const found = await find(input);
+    if (found.refused === null && found.queryChanged) composed.push(input.query);
+  }
+  return composed;
+}
+
 /**
  * The questions a document says belong to the dashboard, checked against
  * what is stored: each shown by a card, none belonging elsewhere, a new
@@ -1029,29 +1103,14 @@ async function ownedChanges(
   restoring: boolean,
 ): Promise<OwnedChange[]> {
   const listed = document.questions ?? [];
-  if (listed.length === 0) return [];
-  const rows = await services.db
-    .select()
-    .from(questions)
-    .where(
-      inIds(
-        questions.id,
-        listed.map((question) => question.id),
-      ),
-    );
-  const stored = new Map(rows.map((row) => [row.id, row]));
+  const find = await findListed(services, checker, dashboardId, listed);
   const changes: OwnedChange[] = [];
   for (const input of listed) {
-    const row = stored.get(input.id);
-    // A question the saver may not see is, to them, one that does not exist: wherever it
-    // lives, listing it tells nothing of it and changes nothing of it. An id another question
-    // has is answered one way, whatever that question is and whoever may see it, before anything
-    // of it is decided.
-    if (row && row.dashboardId !== dashboardId) throw ownIdTaken(input.name);
-    if (row && !(await canSeeQuestion(services, checker, row))) throw unseen("question");
-    if (!row && input.revision !== undefined) throw unseen("question");
-    const queryChanged = !row || !sameJson(row.query, input.query);
+    const found = await find(input);
+    if (found.refused !== null) throw found.refused;
+    const { row, queryChanged } = found;
     const changed =
+      !row ||
       queryChanged ||
       row.archivedAt !== null ||
       row.name !== input.name ||
