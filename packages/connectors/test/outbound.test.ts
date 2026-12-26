@@ -307,7 +307,7 @@ describe("an answer read as it arrives", () => {
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 });
 
 it("shows nothing of a link in an error, however it fails", async () => {

@@ -682,7 +682,7 @@ function describePartitions(
     } finally {
       await stop();
     }
-  }, 60_000);
+  });
 }
 
 describePartitions("PostgreSQL", async () => {

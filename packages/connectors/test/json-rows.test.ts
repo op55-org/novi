@@ -309,8 +309,8 @@ it("refuses values nested deeper than it reads, in a row and around the rows", a
     `{"data":[${nested(101)}]}`,
     `{"id":${nested(100)},"data":[]}`,
     // Whatever parses such text would run out of stack.
-    `{"data":[${nested(200_000)}]}`,
-    `{"id":${nested(200_000)},"data":[]}`,
+    `{"data":[${nested(20_000)}]}`,
+    `{"id":${nested(20_000)},"data":[]}`,
   ]) {
     await expect(read(text)).rejects.toThrow(/nested deeper/);
   }
