@@ -4,7 +4,6 @@ import { lex, resolve, sqlName } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { compile, renderNative, snowflake, tryCompile } from "../src/index.ts";
 import { SNOWFLAKE } from "./engines/snowflake.ts";
-import { binding, readCell, signInOf } from "./engines/snowflake-account.ts";
 import { forEachEngine } from "./engines.ts";
 import { DATASOURCE, metadataFor, relations, schemaOf, tableQuery } from "./fixtures.ts";
 import { expectBinding } from "./harness.ts";
@@ -737,36 +736,3 @@ forEachEngine(
   },
   { of: [SNOWFLAKE] },
 );
-
-describe("the tests' own client of an account", () => {
-  // The cases of the driver's tests (`packages/connectors/test/snowflake.test.ts`).
-  it("signs in where and as whom the driver does", () => {
-    expect(signInOf("myorg-my_account", "novi")).toEqual({
-      host: "myorg-my-account.snowflakecomputing.com",
-      subject: "MYORG-MY_ACCOUNT.NOVI",
-    });
-    expect(signInOf("xy12345.us-east-2.aws", "novi")).toEqual({
-      host: "xy12345.us-east-2.aws.snowflakecomputing.com",
-      subject: "XY12345.NOVI",
-    });
-  });
-
-  it("binds a number past the digits of an exact one as a double", () => {
-    expect(binding(1e300)).toEqual({ type: "REAL", value: "1e+300" });
-    expect(binding(1.5)).toEqual({ type: "REAL", value: "1.5" });
-    expect(binding(42)).toEqual({ type: "FIXED", value: "42" });
-  });
-
-  it("reads a time only in the form it asks for", () => {
-    expect(readCell("2026-01-15", "DATE")).toBe("2026-01-15");
-    expect(readCell("1970-01-01 00:00:01.500000000", "TIMESTAMP_NTZ")).toBe(
-      "1970-01-01T00:00:01.500",
-    );
-    expect(readCell("1970-01-01 01:00:01.999999999 +01:00", "TIMESTAMP_TZ")).toBe(1999);
-    expect(readCell("1.5", "FIXED")).toBe("1.5");
-    for (const type of ["DATE", "TIMESTAMP_NTZ", "TIMESTAMP_LTZ"]) {
-      expect(() => readCell("1.500000000", type), type).toThrow(/another form/);
-    }
-    expect(() => readCell("2026-01-15 00:00:00.000000000", "TIMESTAMP_LTZ")).toThrow();
-  });
-});
