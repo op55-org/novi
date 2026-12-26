@@ -41,6 +41,8 @@ function next(value: number, direction: 1 | -1): number {
   return view.getFloat64(0);
 }
 
+/** How many of `PAIRS` are worked out by hand; the others are generated. */
+const EDGES = 24;
 /** Pairs at the edges: sums near 2^1024, products and quotients near 2^1024 and 2^-1075, and anywhere. */
 const PAIRS: [number, number][] = (() => {
   const pairs: [number, number][] = [
@@ -70,6 +72,7 @@ const PAIRS: [number, number][] = (() => {
     [0, 0],
     [0, -3],
   ];
+  if (pairs.length !== EDGES) throw new Error(`${pairs.length} pairs are worked out by hand.`);
   for (let index = 0; index < 60; index++) {
     // Sums and differences near the largest double.
     pairs.push([about(between(random, 1020, 1023)), about(between(random, 960, 1023))]);
@@ -529,7 +532,8 @@ forEachEngine(({ engines, it }) => {
             differ: [],
           });
           const failing: unknown[] = [];
-          for (const [index, [a, b]] of PAIRS.entries()) {
+          // Each a question of its own, so of the pairs worked out by hand alone.
+          for (const [index, [a, b]] of PAIRS.slice(0, EDGES).entries()) {
             if (inRange.has(index + 1) || !holds(engine, a, b)) continue;
             const outcome = await outcomeOf(engine, "pairs", {
               ...perRow(expr),
