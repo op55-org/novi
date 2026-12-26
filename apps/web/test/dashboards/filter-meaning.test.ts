@@ -2,6 +2,7 @@ import type { Parameter, ParameterValue, ResultColumn } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { valueWords } from "../../src/features/dashboards/filterbar/words.ts";
 import { currentValue, readValues } from "../../src/features/dashboards/filters.ts";
 import { clickFilters } from "../../src/features/dashboards/wiring.ts";
 import { useBoxes } from "../visualization/harness.tsx";
@@ -89,9 +90,9 @@ describe("the words say the comparison", () => {
       { type: "date", operator: "not-equals", default: "2025-01-01" },
       "Not Jan 1, 2025",
     ],
-  ])("%s", async (_, { type, ...settings }, words) => {
-    const { chip } = await open(parameter("Choice", type, settings));
-    expect(chip.textContent).toBe(`Choice${words}`);
+  ])("%s", (_, { type, ...settings }, words) => {
+    const p = parameter("Choice", type, settings);
+    expect(valueWords(p, currentValue(p, {}), "UTC")).toBe(words);
   });
 });
 

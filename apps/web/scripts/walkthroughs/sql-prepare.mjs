@@ -1,21 +1,11 @@
 #!/usr/bin/env node
 // Prepares a running Novi, as a new installation leaves it, for the SQL
-// walkthrough (sql.steps): Sam, who is not an administrator, and so may
-// build questions on the sample data but not write SQL on it (Everyone's
-// grant on a new installation); and "Orders, in another language", a SQL
-// question on the sample data in the administrator's own collection, which
-// the steps show as if its engine no longer took the language it names.
-// Prints Sam's account and the question as `export NAME=value` lines for
-// the steps.
+// walkthrough (sql.steps): a SQL question on the sample data, in the
+// administrator's own collection, one of whose amounts the database answers
+// as an infinity. Prints it as an `export NAME=value` line for the steps.
 //
 //   NOVI_SCREENSHOT_EMAIL=... NOVI_SCREENSHOT_PASSWORD=... \
 //     node scripts/walkthroughs/sql-prepare.mjs --base <url>
-//
-// Running it again keeps Sam.
-
-const PASSWORD = "walkthrough-viewer";
-const OTHER_LANGUAGE = "Orders, in another language";
-const VIEWER = { email: "sam@example.com", name: "Sam Viewer" };
 
 function parseArgs(argv) {
   const options = { base: null };
@@ -64,29 +54,6 @@ async function main() {
   const admin = client(base);
   must(await admin("POST", "/api/v1/auth/sign-in", { email, password }), "Signing in");
 
-  const listed = must(await admin("GET", "/api/v1/users"), "Listing people").users;
-  if (!listed.some((user) => user.email === VIEWER.email)) {
-    const created = must(
-      await admin("POST", "/api/v1/users", { email: VIEWER.email, name: VIEWER.name }),
-      `Adding ${VIEWER.name}`,
-    );
-    const token = new URL(created.invitation.url).hash.replace(/^#token=/, "");
-    must(
-      await client(base)("POST", "/api/v1/auth/link/complete", { token, password: PASSWORD }),
-      `Accepting ${VIEWER.name}'s invitation`,
-    );
-  }
-
-  // Sam may not write SQL on any data source: the walkthrough opens a SQL question as Sam.
-  const sam = client(base);
-  must(
-    await sam("POST", "/api/v1/auth/sign-in", { email: VIEWER.email, password: PASSWORD }),
-    `Signing in as ${VIEWER.name}`,
-  );
-  const sources = must(await sam("GET", "/api/v1/datasources"), "Listing Sam's data").datasources;
-  if (sources.some((source) => source.access.canWriteNative)) {
-    throw new Error(`${VIEWER.name} may write SQL here: the walkthrough needs a new installation.`);
-  }
   const sample = must(
     await admin("GET", "/api/v1/datasources"),
     "Listing data sources",
@@ -94,22 +61,6 @@ async function main() {
   if (!sample)
     throw new Error("There is no Sample data: start the server on a new data directory.");
   const self = must(await admin("GET", "/api/v1/me"), "Reading the administrator");
-  const made = must(
-    await admin("POST", "/api/v1/questions", {
-      name: OTHER_LANGUAGE,
-      collectionId: self.user.personalCollectionId,
-      query: {
-        type: "native",
-        version: 1,
-        datasourceId: sample.id,
-        language: "sql",
-        text: "SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status",
-        tags: [],
-      },
-    }),
-    `Saving ${OTHER_LANGUAGE}`,
-  );
-  console.log(`export OTHER_LANGUAGE_QUESTION=${made.id}`);
   // A number no double holds: the database answers an infinity, which arrives as missing.
   const infinite = must(
     await admin("POST", "/api/v1/questions", {
@@ -127,8 +78,6 @@ async function main() {
     "Saving a question with an infinite amount",
   );
   console.log(`export NOT_FINITE_QUESTION=${infinite.id}`);
-  console.log(`export VIEWER_EMAIL=${VIEWER.email}`);
-  console.log(`export VIEWER_PASSWORD=${PASSWORD}`);
 }
 
 main().catch((error) => {

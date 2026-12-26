@@ -12,7 +12,6 @@
 
 /question/${NOVI_WALKTHROUGH_PICTURE_QUESTION}
   expect=css=.viz-chart
-  wait=1500
   shot=01-question
   click=role=button[name="Download"]
   expect=role=menuitem[name="SVG"]
@@ -35,7 +34,7 @@
   # the chart is drawn again at its new width, what lies over the panel is the panel.
   eval=(async () => { const button = [...document.querySelectorAll("button")].find((each) => each.textContent.trim() === "Settings"); if (!button) throw new Error("No Settings button."); button.click(); await Promise.resolve(); await Promise.resolve(); const panel = document.querySelector(".question-result__panel--settings"); if (!panel) throw new Error("The settings panel did not open."); const box = panel.getBoundingClientRect(); for (const y of [0.25, 0.5, 0.75]) { const hit = document.elementFromPoint(box.left + 12, box.top + box.height * y); if (hit && !panel.contains(hit)) throw new Error(`The drawing shows over the settings panel: ${hit.tagName} ${hit.getAttribute("class") ?? ""}`); } })()
   expect=css=.question-result__panel--settings
-  wait=600
+  settle
   # What a closed section or entry holds takes no room in the panel.
   eval=(() => { const closed = [...document.querySelectorAll(".question-result__panel--settings [hidden]")]; if (closed.length === 0) throw new Error("The panel has nothing closed."); for (const each of closed) { if (each.getBoundingClientRect().height !== 0) throw new Error(`A closed ${each.getAttribute("class") ?? each.tagName} takes room in the panel.`); } })()
   shot=03-settings
@@ -43,7 +42,6 @@
 /
   goto=/dashboard/${NOVI_WALKTHROUGH_PICTURE_DASHBOARD}
   expect=css=.viz-chart
-  wait=2000
   shot=04-dashboard
   click=role=button[name="Options for Orders on the dashboard"]
   expect=role=menuitem[name="SVG"]
@@ -57,7 +55,7 @@
   click=role=button[name="Options for Orders on the dashboard"]
   click=role=menuitem[name="Expand"]
   expect=role=dialog[name="Orders on the dashboard"] >> css=.viz-chart
-  wait=1000
+  settle
   click=role=dialog >> role=button[name="Download"]
   expect=role=menuitem[name="SVG"]
   shot=06-expanded-menu

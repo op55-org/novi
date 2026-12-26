@@ -366,7 +366,7 @@ describe("the Activity page", () => {
 
   it("shows one person's, chosen by name, and everyone's again", async () => {
     const user = userEvent.setup();
-    const { api, bo } = world();
+    const { api } = world();
     api.activity.push(event("instance.setup", 600));
     openApp("/admin/activity", api);
     await sentences();
@@ -380,7 +380,6 @@ describe("the Activity page", () => {
         "Ana Novak added Bo Berg to Support",
       ]),
     );
-    expect(bo.id).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Everyone" }));
     await waitFor(async () => expect(await sentences()).toHaveLength(5));
   });

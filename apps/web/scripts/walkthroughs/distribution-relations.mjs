@@ -4,10 +4,10 @@
 // the drawing following; read with the pointer and the keyboard; shown as a
 // table and back; and downloaded as SVG and PNG. Then a dashboard of all
 // four, on cards of the smallest size and of a chart's: on the desktop,
-// each expanded, and the page full screen; on a phone, and on a tablet,
+// each expanded, and the page full screen; on a tablet,
 // where a finger's swipe over a network scrolls the page and, in its
 // expanded card too, moves nothing of the network, whose buttons do; and
-// as a visitor sees it at its public link, signed in as nobody.
+// as a visitor sees it on a phone at its public link, signed in as nobody.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -250,6 +250,21 @@ async function step(figure, what) {
   await keyboard.press("Escape");
 }
 
+/**
+ * A drawing's picture once two in a row are the same; given the one from
+ * `before` a change, once they are another, or as they are when they stay it.
+ */
+async function still(figure, before) {
+  let last = await figure.screenshot();
+  for (let tries = 0; tries < 30; tries++) {
+    await figure.page().waitForTimeout(100);
+    const next = await figure.screenshot();
+    if (next.equals(last) && !before?.equals(next)) break;
+    last = next;
+  }
+  return last;
+}
+
 /** Clicks one of the panel's choices, beside one another or in a list. */
 async function choose(page, { label, option: wanted, toggle }) {
   if (toggle) {
@@ -312,13 +327,11 @@ async function onQuestion(page, type, id) {
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.locator(".question-result__panel--settings").waitFor();
-  await page.waitForTimeout(500);
-  const picture = await figure.screenshot();
+  const picture = await still(figure);
   await choose(page, type.setting);
   if (type.changed) await described(figure, type.changed, `${type.name}, changed`);
-  await page.waitForTimeout(700);
   assert.ok(
-    !picture.equals(await figure.screenshot()),
+    !picture.equals(await still(figure, picture)),
     `${type.name} is drawn the same after its setting changed`,
   );
   await shot(page, `${type.name}-4-setting`);
@@ -437,13 +450,11 @@ async function walk() {
       await page.getByRole("menuitem", { name: "Expand", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: small(type), exact: true });
       await described(dialog.locator("[role=figure]"), type.drawn, `${type.name}, expanded`);
-      await page.waitForTimeout(400);
       await shot(page, `dashboard-2-expanded-${type.name}`);
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
     }
     await page.getByRole("button", { name: "Full screen", exact: true }).click();
-    await page.waitForTimeout(600);
     await described(
       cardOf(page, TYPES[0].question).locator("[role=figure]"),
       TYPES[0].drawn,
@@ -453,57 +464,40 @@ async function walk() {
     await page.getByRole("button", { name: "Leave full screen", exact: true }).click();
   });
 
-  // On a phone, one column: a swipe over a network scrolls past it.
+  // Under a finger: a swipe over a network scrolls past it.
   const cookies = await admin.storageState();
-  for (const [where, options] of [
-    ["phone", touch(390, 844)],
-    ["tablet", touch(900, 800)],
-  ]) {
-    await part(where, async () => {
-      const context = await contextOf({ ...options, storageState: cookies });
-      const held = await open(context);
-      await held.goto(address);
-      await readCards(held, `on a ${where}`);
-      for (const type of TYPES) {
-        const own = cardOf(held, type.question);
-        await own.scrollIntoViewIfNeeded();
-        await held.waitForTimeout(300);
-        await shot(held, `dashboard-4-${where}-${type.name}`);
-      }
-      await held.evaluate(() => scrollTo(0, 0));
-      await shot(held, `dashboard-4-${where}`);
-      const network = cardOf(held, "Views from source to page").locator("[role=figure]");
-      await network.scrollIntoViewIfNeeded();
-      // In the middle of the window, or as near it as the page's end lets it
-      // be: there is page above it to scroll back to.
-      await network.evaluate((node) => node.scrollIntoView({ block: "center" }));
-      const from = (await network.boundingBox()).y;
-      await swipe(held, network);
-      const moved = (await network.boundingBox()).y - from;
-      console.log(`  on a ${where}, a swipe over the network scrolled the page ${moved} pixels`);
-      assert.ok(moved > 80, `A swipe over a network on a ${where} moved the page ${moved} pixels`);
-      if (where === "tablet") {
-        // Opened large, a swipe leaves the network where it is, and its buttons move it.
-        await held
-          .getByRole("button", { name: "Options for Views from source to page", exact: true })
-          .click();
-        await held.getByRole("menuitem", { name: "Expand", exact: true }).click();
-        const dialog = held.getByRole("dialog", { name: "Views from source to page", exact: true });
-        const large = dialog.locator("[role=figure]");
-        await described(large, /Network of/, "The network, expanded on a tablet");
-        await held.waitForTimeout(500);
-        const still = await large.screenshot();
-        await swipe(held, large);
-        assert.ok(still.equals(await large.screenshot()), "A swipe moved the network");
-        await large.tap();
-        await dialog.getByRole("button", { name: "Zoom in", exact: true }).tap();
-        await held.waitForTimeout(500);
-        await shot(held, "dashboard-5-tablet-network-moved");
-        assert.ok(!still.equals(await large.screenshot()), "Zoom in moved nothing of the network");
-      }
-      await context.close();
-    });
-  }
+  await part("tablet", async () => {
+    const context = await contextOf({ ...touch(900, 800), storageState: cookies });
+    const held = await open(context);
+    await held.goto(address);
+    await readCards(held, "on a tablet");
+    const network = cardOf(held, "Views from source to page").locator("[role=figure]");
+    await network.scrollIntoViewIfNeeded();
+    // In the middle of the window, or as near it as the page's end lets it
+    // be: there is page above it to scroll back to.
+    await network.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    const from = (await network.boundingBox()).y;
+    await swipe(held, network);
+    const moved = (await network.boundingBox()).y - from;
+    console.log(`  a swipe over the network scrolled the page ${moved} pixels`);
+    assert.ok(moved > 80, `A swipe over a network moved the page ${moved} pixels`);
+    // Opened large, a swipe leaves the network where it is, and its buttons move it.
+    await held
+      .getByRole("button", { name: "Options for Views from source to page", exact: true })
+      .click();
+    await held.getByRole("menuitem", { name: "Expand", exact: true }).click();
+    const dialog = held.getByRole("dialog", { name: "Views from source to page", exact: true });
+    const large = dialog.locator("[role=figure]");
+    await described(large, /Network of/, "The network, expanded on a tablet");
+    const drawn = await still(large);
+    await swipe(held, large);
+    assert.ok(drawn.equals(await still(large)), "A swipe moved the network");
+    await large.tap();
+    await dialog.getByRole("button", { name: "Zoom in", exact: true }).tap();
+    assert.ok(!drawn.equals(await still(large, drawn)), "Zoom in moved nothing of the network");
+    await shot(held, "dashboard-5-tablet-network-moved");
+    await context.close();
+  });
 
   // As a visitor sees it: another browser, with no session.
   const settings = await send("public-links/settings");
@@ -518,30 +512,17 @@ async function walk() {
     ends: null,
     lifetime: 3600,
   });
-  for (const [where, options] of [
-    ["desktop", DESKTOP],
-    ["phone", touch(390, 844)],
-  ]) {
-    await part(`visitor-${where}`, async () => {
-      const guest = await contextOf(options);
-      const view = await open(guest);
-      await view.goto(`/public#${token}`);
-      await view.getByRole("heading", { name, exact: true }).first().waitFor();
-      await readCards(view, `for a visitor on a ${where}`);
-      await view.evaluate(() => scrollTo(0, 0));
-      await shot(view, `public-${where}`);
-      if (where === "desktop") {
-        const words = await hover(
-          cardOf(view, "Orders by total and discount").locator("[role=figure]"),
-          /Count: [\d,]+/,
-          "The visitor's density",
-        );
-        console.log(`  a visitor reads: ${words.replaceAll("\n", " / ")}`);
-      }
-      assert.equal((await guest.cookies()).length, 0);
-      await guest.close();
-    });
-  }
+  await part("visitor", async () => {
+    const guest = await contextOf(touch(390, 844));
+    const view = await open(guest);
+    await view.goto(`/public#${token}`);
+    await view.getByRole("heading", { name, exact: true }).first().waitFor();
+    await readCards(view, "for a visitor on a phone");
+    await view.evaluate(() => scrollTo(0, 0));
+    await shot(view, "public-phone");
+    assert.equal((await guest.cookies()).length, 0);
+    await guest.close();
+  });
   await admin.close();
 }
 

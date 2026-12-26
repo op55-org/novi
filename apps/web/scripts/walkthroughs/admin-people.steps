@@ -3,7 +3,7 @@
 # first administrator from the setup token on a new installation, and
 # prints the variables these steps read), then:
 #
-#   node scripts/screenshot.mjs --base <url> --sizes desktop,phone --strict \
+#   node scripts/screenshot.mjs --base <url> --sizes desktop --strict \
 #     --out <dir> --script scripts/walkthroughs/admin-people.steps
 #
 # Every change it makes it puts back, so it runs once per size and theme.
@@ -24,7 +24,7 @@
   |fill=role=searchbox[name="Search people"]::Mia|expect-none=role=link[name="Lena Kovač"]
   |click=role=button[name="Actions for Mia Horvat"]|expect=role=menuitem[name="Deactivate"]|shot=row-actions
   |click=role=menuitem[name="Deactivate"]|expect=role=alertdialog|shot=deactivate
-  |click=role=alertdialog >> role=button[name="Deactivate"]|expect=text=Deactivated Mia Horvat|wait=300|shot=deactivated
+  |click=role=alertdialog >> role=button[name="Deactivate"]|expect=text=Deactivated Mia Horvat|shot=deactivated
 # What a deactivated person may do leads with their being deactivated.
   |click=role=button[name="Actions for Mia Horvat"]|click=role=menuitem[name="What can they do?"]
   |expect=role=note|shot=deactivated-access
@@ -37,18 +37,12 @@
   |fill=role=textbox[name="Name of attribute 2"]::team|fill=role=textbox[name="Value of team"]::North, East
   |press=Enter|fill=role=textbox[name="Value of team"]:: South |press=Enter|expect=text=␣South␣
   |shot=person-changed
-  |click=role=button[name="Save changes"]|expect=text=Saved|wait=300|shot=person-saved
+  |click=role=button[name="Save changes"]|expect=text=Saved|shot=person-saved
   |click=role=button[name="Remove team"]|click=role=button[name="Save changes"]|expect=role=button[name="Save changes"][disabled]
   |click=role=button[name="Reset password"]|expect=role=textbox[name="Password reset link"]|shot=reset-link
   |click=role=button[name="Done"]|expect-none=role=dialog
   |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=person-menu
   |click=role=menuitem[name="What can they do?"]|expect=role=table|shot=person-access
-# What someone made is one click from their page, whether or not they still sign in.
-/admin/people|click=role=link[name="Lena Kovač"]|expect=role=heading[name="Lena Kovač"]
-  |click=role=link[name="Personal collection"]|expect=role=heading[name="Lena Kovač's personal collection"]|shot=personal-collection
-# Oneself: no switch to stop being an administrator, and no Deactivate.
-/admin/people|click=role=link[name="${NOVI_WALKTHROUGH_ADMIN_NAME}"]|expect=role=heading[name="${NOVI_WALKTHROUGH_ADMIN_NAME}"]
-  |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=self
 
 # Groups: the list, one group's members, adding people, what removing it takes, and what it is for.
 /admin/groups|expect=role=link[name="Support"]|shot=list
@@ -69,7 +63,7 @@
   |click=role=dialog >> role=button[name="Make group"]|expect=text=already exists|shot=new-taken
 
 # Permissions on data: each group's sentence, changing one, an exception, a row policy, saving.
-/admin/permissions|expect=role=list[name="Groups on Sample data"]|shot=data
+/admin/permissions?source=${NOVI_WALKTHROUGH_SOURCE}|expect=role=list[name="Groups on Sample data"]|shot=data
   |click=role=combobox[name="What Finance may do on Sample data"]|expect=role=option|shot=level
 # A full-page picture resizes a phone's window, which closes a select: open it again from the keyboard.
   |press=Escape|focus=role=combobox[name="What Finance may do on Sample data"]|press=Enter
@@ -93,7 +87,7 @@
   |fill=role=dialog >> role=combobox[name="Attribute"]::country|shot=policy
   |click=role=dialog >> role=button[name="Limit rows"]|expect=text=only rows where|shot=policy-added
   |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]|expect=role=dialog|shot=review
-  |click=role=dialog >> role=button[name="Save changes"]|expect=text=Saved|wait=300|shot=saved
+  |click=role=dialog >> role=button[name="Save changes"]|expect=text=Saved|shot=saved
 # Putting it back, the way it was.
   |click=role=button[name="Remove Finance's different access to Products"]
   |click=role=combobox[name="What Finance may do on Sample data"]|click=role=option[name="cannot see anything"]
@@ -101,64 +95,15 @@
   |click=role=dialog >> role=button[name="Remove"]
   |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]
   |click=role=dialog >> role=button[name="Save changes"]|expect-none=role=region[name="Changes not saved"]
-# An exception that takes SQL away, and one that gives what the wider grant gives; then discarded.
-/admin/permissions|expect=role=list[name="Groups on Sample data"]
-  |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
-  |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Orders"]
-  |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
-  |expect=text=Different access to a table takes away writing SQL.|shot=sql-taken
-  |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
-  |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Products"]
-  |click=role=combobox[name="What Analysts may do there"]|click=role=option[name="can build questions"]
-  |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
-  |expect=text=Changes nothing|shot=redundant
-  |click=role=region[name="Changes not saved"] >> role=button[name="Discard"]|expect-none=role=region[name="Changes not saved"]
-# A policy on a period whose number is emptied: it limits nothing until there is one.
-/admin/permissions|expect=role=list[name="Groups on Sample data"]
-  |click=role=button[name="Limit the rows of Finance on Orders"]|expect=role=dialog[name="Limit rows"]
-  |click=role=dialog >> role=combobox[name="Column"]|click=role=option[name="Created at"]
-  |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is in" s]
-# The list hands the keyboard on to what the condition needs, a moment after it closes.
-  |expect-focus=role=spinbutton[name="How many"]
-  |fill=role=spinbutton[name="How many"]::|press=Enter
-  |expect=role=dialog >> text=A number is needed.|expect-value=role=spinbutton[name="How many"]::
-  |expect-none=role=region[name="Changes not saved"]|shot=number-needed
-  |press=Escape|expect-value=role=spinbutton[name="How many"]::30
-  |fill=role=spinbutton[name="How many"]::7|press=Enter
-  |expect=role=button[name="Rows of Finance on Orders: Created at is in the previous 7 days"]
-  |click=role=region[name="Changes not saved"] >> role=button[name="Discard"]|expect-none=role=region[name="Changes not saved"]
-# A save someone else got ahead of: another save lands between reading and saving.
-/admin/permissions|expect=role=list[name="Groups on Sample data"]
-  |expect-error=**/api/v1/permissions/data/*
-  |click=role=combobox[name="What Support may do on Sample data"]|click=role=option[name="can see saved questions"]
-  |eval=fetch("/api/v1/permissions/data/${NOVI_WALKTHROUGH_SOURCE}").then((r) => r.json()).then((p) => fetch("/api/v1/permissions/data/${NOVI_WALKTHROUGH_SOURCE}", { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: p.revision, grants: p.grants }) }))
-  |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]
-  |click=role=dialog >> role=button[name="Save changes"]|expect=text=Someone else saved|shot=conflict
-  |click=role=button[name="Discard my changes"]|expect-none=role=region[name="Changes not saved"]
-# Leaving with changes asks first.
-  |click=role=combobox[name="What Support may do on Sample data"]|click=role=option[name="can see saved questions"]
-  |click=role=link[name="Collections"]|expect=role=alertdialog|shot=leave
-  |click=role=alertdialog >> role=button[name="Leave"]|expect=role=list[name="Groups on collections"]|shot=collections
-
-# What one person may do, and why; choosing them.
-/admin/permissions/access?person=${NOVI_WALKTHROUGH_LENA}|expect=role=table|shot=person
-/admin/permissions/access|expect=role=searchbox|shot=choose
-  |fill=role=searchbox[name="Search people"]::mar|expect=role=button[name=/Marko/]|click=role=button[name=/Marko/]
-  |expect=role=table|shot=chosen
 
 # Settings: a form on the page.
 /admin/settings|expect=role=textbox[name="Site name"]|shot=form
-  |fill=role=textbox[name="Site name"]::Adriatic BI|click=role=button[name="Save changes"]|expect=text=Saved|wait=300|shot=saved
+  |fill=role=textbox[name="Site name"]::Adriatic BI|click=role=button[name="Save changes"]|expect=text=Saved|shot=saved
   |fill=role=textbox[name="Site name"]::Novi|click=role=button[name="Save changes"]|expect=role=button[name="Save changes"][disabled]
   # Off, the button does not answer the pointer that is still over it.
-  |hover=role=button[name="Save changes"]|wait=300
-  |eval=(() => { const button = [...document.querySelectorAll("button")].find((each) => each.textContent === "Save changes"); const probe = document.body.appendChild(document.createElement("i")); probe.style.background = "var(--stone-2)"; const off = getComputedStyle(probe).backgroundColor; probe.remove(); if (!button.matches(":hover")) throw new Error("The pointer is not over the button."); if (getComputedStyle(button).backgroundColor !== off) throw new Error("A button that is off lights up under the pointer."); })()
+  |hover=role=button[name="Save changes"]
+  |until=(() => { const button = [...document.querySelectorAll("button")].find((each) => each.textContent === "Save changes"); const probe = document.body.appendChild(document.createElement("i")); probe.style.background = "var(--stone-2)"; const off = getComputedStyle(probe).backgroundColor; probe.remove(); if (!button.matches(":hover")) throw new Error("The pointer is not over the button."); if (getComputedStyle(button).backgroundColor !== off) throw new Error("A button that is off lights up under the pointer."); })()
   |shot=off-under-the-pointer
-
-# Loading and failing.
-/admin/people|api-hold=**/api/v1/users*|goto=/admin/people|wait=600|shot=loading
-/admin/people|api-fail=**/api/v1/users*|goto=/admin/people|expect=text=Retry|shot=error
-/admin/permissions|api-fail=**/api/v1/permissions/**|goto=/admin/permissions|expect=text=Retry|shot=error
 
 # Someone who is not an administrator opening these addresses. Last: it signs them in.
 /admin/people|sign-in=${NOVI_WALKTHROUGH_MEMBER_EMAIL}::${NOVI_WALKTHROUGH_MEMBER_PASSWORD}

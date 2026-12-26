@@ -33,7 +33,7 @@
   |click=role=button[name="New" s]|click=role=menuitem[name="Collection"]
   |expect=role=dialog|fill=role=dialog >> role=textbox[name="Name"]::Finance|shot=new-collection
   |click=role=dialog >> role=button[name="Create collection"]|expect=text=Created “Finance”
-  |expect=role=heading[name="Finance" s]|wait=300|shot=created
+  |expect=role=heading[name="Finance" s]|shot=created
   |goto=/collection/root|expect=role=heading[name="Our analytics"]
   |click-if-visible=role=button[name="Open menu"]
   |click=role=button[name="New" s]|click=role=menuitem[name="Collection"]
@@ -42,27 +42,27 @@
   |click=role=button[name="Collection actions"]|click=role=menuitem[name="Rename"]
   |expect=role=dialog|fill=role=dialog >> role=textbox[name="Name"]::Reports|shot=rename
   |click=role=dialog >> role=button[name="Save"]|expect=role=heading[name="Reports" s]
-  |wait=300|shot=renamed
+  |shot=renamed
   |click=role=button[name="Collection actions"]|click=role=menuitem[name="Move"]
   |expect=role=dialog|click=role=dialog >> css=.ui-input--trigger
-  |wait=200|shot=move-picker
+  |shot=move-picker
   |click=role=dialog[name="Collections"] >> role=button[name="Show what is in Our analytics"]
-  |click=role=dialog[name="Collections"] >> role=button[name="Finance" s]|wait=200|shot=move
-  |click=role=dialog >> role=button[name="Move" s]|expect=text=Moved “Reports”|wait=300|shot=moved
+  |click=role=dialog[name="Collections"] >> role=button[name="Finance" s]|shot=move
+  |click=role=dialog >> role=button[name="Move" s]|expect=text=Moved “Reports”|shot=moved
 
 # Moved to the trash, and restored from it.
   |click=role=button[name="Collection actions"]|click=role=menuitem[name="Move to trash"]
   |expect=role=alertdialog|shot=trash-confirm
   |click=role=alertdialog >> role=button[name="Move to trash"]
-  |expect=text=Moved “Reports” to the trash|wait=300|shot=trashed
+  |expect=text=Moved “Reports” to the trash|shot=trashed
   |goto=/trash|expect=role=button[name="Restore Reports"]|shot=trash
-  |click=role=button[name="Restore Reports"]|expect=text=Restored “Reports”|wait=300|shot=restored
+  |click=role=button[name="Restore Reports"]|expect=text=Restored “Reports”|shot=restored
   |goto=/collection/root|expect=role=link[name="Finance" s]|shot=tree
 
 # The account: the name changed, a password refused, then signing out.
 /account|expect=role=textbox[name="Name"]|shot=account
   |fill=role=textbox[name="Name"]::Ada Lovelace|click=role=button[name="Save name"]
-  |expect=text=/^Saved$/|wait=300|shot=name-saved
+  |expect=text=/^Saved$/|shot=name-saved
   |fill=css=input[autocomplete="current-password"]::wrong-password
   |fill=css=input[autocomplete="new-password"]::another-password
   |expect-error=**/api/v1/me/password
@@ -83,7 +83,7 @@
   |click=role=button[name="Add a filter"]|click=role=option[name="Name" s]
   |click=role=combobox[name="Type a value, then Enter"]|type=PRIVATE-ANA-PLAN|press=Enter
   |click=role=button[name="Add filter"]|expect=role=button[name=/^Filter: Name is PRIVATE-ANA-PLAN/]
-  |wait=600|shot=private-draft
+  |shot=private-draft
   |click-if-visible=role=button[name="Open menu"]
   |click=role=link[name="Home"]|expect=role=heading[name=/^Hello, Ada/]|expect-focus=css=main
   |click-if-visible=role=button[name="Open menu"]
@@ -93,8 +93,7 @@
   |fill=css=input[type="password"]::walkthrough-member
   |click=role=button[name="Sign in" s]|expect=role=heading[name=/^Hello, Mia/]
   |eval=history.back()
-  |wait=1500
-  |eval=(() => { if (location.pathname !== "/question/new") throw new Error(`Back went to ${location.pathname}`); if (new URLSearchParams(location.search).has("q")) throw new Error("The address still names the draft."); if (JSON.stringify(Object.entries(sessionStorage)).includes("PRIVATE-ANA-PLAN")) throw new Error("The tab still keeps the draft."); })()
+  |until=(() => { if (location.pathname !== "/question/new") throw new Error(`Back went to ${location.pathname}`); if (new URLSearchParams(location.search).has("q")) throw new Error("The address still names the draft."); if (JSON.stringify(Object.entries(sessionStorage)).includes("PRIVATE-ANA-PLAN")) throw new Error("The tab still keeps the draft."); })()
   |expect=role=heading[name="New question"]|expect-none=text=PRIVATE-ANA-PLAN
   |expect-none=text=This unsaved question is not here.
   |shot=back-after-sign-out

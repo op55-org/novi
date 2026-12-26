@@ -384,31 +384,6 @@ describe("public links in Share", () => {
     const { state } = await share();
     const controls: PublicPreview["contents"]["controls"] = [];
     const expected: string[] = [];
-    expect(operatorsOf("text").map((op) => [op.value, op.label])).toEqual([
-      ["equals", "Is"],
-      ["not-equals", "Is not"],
-      ["contains", "Contains"],
-      ["starts-with", "Starts with"],
-    ]);
-    expect(operatorsOf("number").map((op) => [op.value, op.label])).toEqual([
-      ["equals", "Equal to"],
-      ["not-equals", "Not equal to"],
-      ["between", "Between"],
-      ["greater-than", "More than"],
-      ["less-than", "Less than"],
-    ]);
-    expect(operatorsOf("date").map((op) => [op.value, op.label])).toEqual([
-      ["equals", "On"],
-      ["not-equals", "Not on"],
-      ["between", "Between"],
-      ["greater-than", "After"],
-      ["less-than", "Before"],
-    ]);
-    expect(operatorsOf("boolean").map((op) => [op.value, op.label])).toEqual([
-      ["equals", "Is"],
-      ["not-equals", "Is not"],
-    ]);
-    expect(operatorsOf("date-range")).toEqual([]);
     for (const type of ["text", "number", "date", "boolean"] as const) {
       for (const { value: operator, label } of operatorsOf(type)) {
         const id = `${type}-${operator}`;

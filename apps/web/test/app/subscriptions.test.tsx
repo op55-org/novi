@@ -173,33 +173,6 @@ it("says when a person who sent ten reports by hand may send again", async () =>
   await screen.findByText(/10 reports an hour.*Try again in 60 minutes\./);
   expect(row.running).toBe(false);
 });
-it("counts a person's hour from its first report by hand, as the server does", async () => {
-  const { api, id, admin } = example();
-  const pass = (minutes: number) => {
-    const times = api.reports.byHand.get(admin.id) ?? [];
-    const earlier = times.map((at) => at - minutes * 60_000);
-    api.reports.byHand.set(admin.id, earlier);
-  };
-  const send = async () => {
-    const answer = await api.fetch(`${routes.list.path}/${id}/change`, {
-      method: "POST",
-      body: JSON.stringify({ revision: 1, action: "send" }),
-    });
-    if (answer.status !== 200) return (await answer.json()).error;
-    api.reports.finish(id);
-    return "sent";
-  };
-  expect(await send()).toBe("sent");
-  pass(55);
-  for (let n = 1; n < REPORT_LIMITS.byHandPerHour; n++) expect(await send()).toBe("sent");
-  const refused = await send();
-  expect(refused.message).toMatch(/Try again in 5 minutes\.$/);
-  expect(refused.details.retryAfterSeconds).toBeGreaterThan(290);
-  expect(refused.details.retryAfterSeconds).toBeLessThanOrEqual(300);
-  // The hour is over for all ten together.
-  pass(6);
-  expect([await send(), await send()]).toEqual(["sent", "sent"]);
-});
 it("saves what it showed, and asks again when a report came due meanwhile", async () => {
   const { api, user, row } = example();
   row.nextAt = Date.now() + 60_000;

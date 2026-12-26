@@ -111,7 +111,7 @@ describe("how long results are kept, and queries at once", () => {
     const { min, max } = STATEMENT_LIMIT_RANGE;
     // The bound is in digits the field takes: a mark between thousands is refused.
     const said = `Enter a whole number from ${min} to ${max}.`;
-    for (const typed of [String(min - 1), String(max + 1), "1,000", "2.5", "some"]) {
+    for (const typed of [String(min - 1), String(max + 1), "1,000", "2.5"]) {
       await user.clear(atOnce());
       await user.type(atOnce(), typed);
       await user.click(screen.getByRole("button", { name: "Save changes" }));

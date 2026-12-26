@@ -131,7 +131,7 @@ const NO_ACCESS = refuse(403, "forbidden", "You do not have access to its data."
 
 for (const fresh of [true, false])
   describe(fresh ? "a new dashboard" : "a saved dashboard", () => {
-    it.each(["an addition", "a replacement"])(
+    it.each(fresh ? ["an addition"] : ["an addition", "a replacement"])(
       "holds Save for %s until it is placed",
       async (what) => {
         const state = await edit(fresh);
@@ -160,6 +160,85 @@ for (const fresh of [true, false])
         if (what === "a replacement") expect(saved[0]?.id).toBe(ordersCard);
       },
     );
+
+    it("keeps one confirmed while a save is on its way, for the next save", async () => {
+      const state = await edit(fresh);
+      const { api, user } = state;
+      const { made, gate } = held(api);
+      api.savesGate.close();
+      try {
+        await user.click(save());
+        await addSaved(state, "Revenue");
+      } finally {
+        api.savesGate.release();
+      }
+      try {
+        await waitFor(() => expect(api.saves).toHaveLength(1));
+        // The answer came: the question still waits, and the page is still its editor.
+        await waitFor(() => expect(saveDisabled()).toBe(true));
+        expect(screen.getByText(/Adding the question/)).toBeDefined();
+      } finally {
+        gate.release();
+      }
+      await screen.findByRole("region", { name: "Revenue" });
+      await waitFor(() => expect(saveDisabled()).toBe(false));
+      await user.click(save());
+      await screen.findByRole("button", { name: "Edit" });
+      expect(api.saves).toHaveLength(2);
+      expect(api.board.cards).toContainEqual(expect.objectContaining({ questionId: made.id }));
+    });
+
+    it("holds the question built for it when only the address's search changes", async () => {
+      const state = await edit(fresh);
+      const { api, app, user, key, writes, second } = state;
+      await user.click(screen.getByRole("tab", { name: "Detail" }));
+      await screen.findByRole("tab", { name: "Detail", selected: true });
+      await user.click(screen.getByRole("button", { name: "Add" }));
+      await user.click(await screen.findByRole("menuitem", { name: "New question" }));
+      await screen.findByRole("heading", { name: "New question", level: 1 });
+      const owned = id();
+      returnQuestion(app.keep, key, {
+        question: {
+          id: owned,
+          name: "Every order",
+          description: null,
+          query: ORDERS.query,
+          visualization: { type: "auto", settings: {} },
+        },
+        resultColumns: [],
+      });
+      const to = fresh ? "/drafts/$id" : "/dashboard/$id";
+      api.fieldReadsGate.close();
+      // Read anew, so the question waits for its fields.
+      app.queryClient.removeQueries({ queryKey: ["api"] });
+      try {
+        await act(() =>
+          app.router.navigate({ to, params: { id: key }, search: { "~built": owned } }),
+        );
+        await screen.findByText(/Adding the question/);
+        await act(() => app.router.navigate({ to, params: { id: key }, search: {} }));
+        expect(saveDisabled()).toBe(true);
+        // Back and forward to the address that names it asks for it once.
+        await act(() =>
+          app.router.navigate({ to, params: { id: key }, search: { "~built": owned } }),
+        );
+        await user.click(save());
+        expect(writes()).toHaveLength(0);
+      } finally {
+        api.fieldReadsGate.release();
+      }
+      await waitFor(() => expect(saveDisabled()).toBe(false));
+      expect(app.router.state.location.search["~built"]).toBeUndefined();
+      await user.click(save());
+      await screen.findByRole("button", { name: "Edit" });
+      expect(
+        api.board.cards.filter((card) => card.kind === "question" && card.questionId === owned),
+      ).toMatchObject([{ tabId: second }]);
+    });
+
+    // What is chosen is read and placed the same way on either: a new one was asked above what
+    // saving it and its own address make different.
+    if (fresh) return;
 
     it("keeps a choice that could not be read, by name, to try again", async () => {
       const state = await edit(fresh);
@@ -271,81 +350,6 @@ for (const fresh of [true, false])
       expect(
         api.board.cards.find((card) => card.kind === "question" && card.questionId === made.id),
       ).toMatchObject({ tabId: first });
-    });
-
-    it("keeps one confirmed while a save is on its way, for the next save", async () => {
-      const state = await edit(fresh);
-      const { api, user } = state;
-      const { made, gate } = held(api);
-      api.savesGate.close();
-      try {
-        await user.click(save());
-        await addSaved(state, "Revenue");
-      } finally {
-        api.savesGate.release();
-      }
-      try {
-        await waitFor(() => expect(api.saves).toHaveLength(1));
-        // The answer came: the question still waits, and the page is still its editor.
-        await waitFor(() => expect(saveDisabled()).toBe(true));
-        expect(screen.getByText(/Adding the question/)).toBeDefined();
-      } finally {
-        gate.release();
-      }
-      await screen.findByRole("region", { name: "Revenue" });
-      await waitFor(() => expect(saveDisabled()).toBe(false));
-      await user.click(save());
-      await screen.findByRole("button", { name: "Edit" });
-      expect(api.saves).toHaveLength(2);
-      expect(api.board.cards).toContainEqual(expect.objectContaining({ questionId: made.id }));
-    });
-
-    it("holds the question built for it when only the address's search changes", async () => {
-      const state = await edit(fresh);
-      const { api, app, user, key, writes, second } = state;
-      await user.click(screen.getByRole("tab", { name: "Detail" }));
-      await screen.findByRole("tab", { name: "Detail", selected: true });
-      await user.click(screen.getByRole("button", { name: "Add" }));
-      await user.click(await screen.findByRole("menuitem", { name: "New question" }));
-      await screen.findByRole("heading", { name: "New question", level: 1 });
-      const owned = id();
-      returnQuestion(app.keep, key, {
-        question: {
-          id: owned,
-          name: "Every order",
-          description: null,
-          query: ORDERS.query,
-          visualization: { type: "auto", settings: {} },
-        },
-        resultColumns: [],
-      });
-      const to = fresh ? "/drafts/$id" : "/dashboard/$id";
-      api.fieldReadsGate.close();
-      // Read anew, so the question waits for its fields.
-      app.queryClient.removeQueries({ queryKey: ["api"] });
-      try {
-        await act(() =>
-          app.router.navigate({ to, params: { id: key }, search: { "~built": owned } }),
-        );
-        await screen.findByText(/Adding the question/);
-        await act(() => app.router.navigate({ to, params: { id: key }, search: {} }));
-        expect(saveDisabled()).toBe(true);
-        // Back and forward to the address that names it asks for it once.
-        await act(() =>
-          app.router.navigate({ to, params: { id: key }, search: { "~built": owned } }),
-        );
-        await user.click(save());
-        expect(writes()).toHaveLength(0);
-      } finally {
-        api.fieldReadsGate.release();
-      }
-      await waitFor(() => expect(saveDisabled()).toBe(false));
-      expect(app.router.state.location.search["~built"]).toBeUndefined();
-      await user.click(save());
-      await screen.findByRole("button", { name: "Edit" });
-      expect(
-        api.board.cards.filter((card) => card.kind === "question" && card.questionId === owned),
-      ).toMatchObject([{ tabId: second }]);
     });
   });
 

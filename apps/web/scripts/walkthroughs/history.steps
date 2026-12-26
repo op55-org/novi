@@ -7,11 +7,9 @@
   expect=text=Jo Patel
   expect=text=Changed the chart
   click=text=Compare queries
-  wait=300
   shot=question-history
   click=role=button[name=/Created/]
   expect=role=dialog >> css=.viz-chart
-  wait=400
   shot=question-version
   click=role=button[name="Restore this version"]
   expect-none=role=dialog
@@ -20,7 +18,6 @@
   click=role=menuitem[name="History"]
   expect=text=Restored the version of
   eval=if(document.querySelectorAll(".history-row").length!==5) throw new Error("Expected five revisions")
-  wait=300
   shot=question-restored
   press=Escape
   goto=/dashboard/${HISTORY_BOARD}
@@ -29,17 +26,14 @@
   click=role=menuitem[name="History"]
   expect=text=Removed 1 card
   expect=text=Changed the filter
-  wait=300
   shot=dashboard-history
   click=role=button[name=/Added 2 cards/]
   expect=role=dialog >> role=region[name="All orders"]
   expect=role=dialog >> css=.viz-chart
-  wait=500
   shot=dashboard-version
   click=role=button[name="Restore this version"]
   expect-none=role=dialog
   expect=role=region[name="All orders"]
-  eval=if(innerWidth<600)document.querySelector(".dash-filters button").click()
   expect=role=button[name=/Order total.*50/]
   sign-in=${HISTORY_VIEWER}
   goto=/question/${HISTORY_QUESTION}
@@ -48,7 +42,6 @@
   click=role=button[name=/Created/]
   expect=role=dialog >> css=.viz-chart
   expect-none=role=button[name="Restore this version"]
-  wait=400
   shot=viewer
   click=role=button[name="Back to now"]
   expect-none=role=dialog

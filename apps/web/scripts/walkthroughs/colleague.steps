@@ -21,7 +21,7 @@
   click=role=option[name=/^Created at/]
   click=role=option[name=/^Month/]
   expect=css=.viz-chart
-  wait=400
+  settle
   # The sidebar says who can open My items, whole, and does not scroll sideways for it.
   eval=(() => { const who = [...document.querySelectorAll(".app-tree .app-nav__item")].find((link) => link.textContent.startsWith("My items")).querySelector(".app-audience"); if (who.scrollWidth > who.clientWidth) throw new Error(`“${who.textContent}” is cut to ${who.clientWidth} of ${who.scrollWidth} px.`); const side = document.querySelector(".app-sidebar__scroll"); if (side.scrollWidth > side.clientWidth) throw new Error("The sidebar scrolls sideways."); })()
   shot=01-first-chart
@@ -29,7 +29,6 @@
   click=role=button[name="Save"]
   expect=role=dialog[name="Save question"]
   expect=role=dialog >> text=You and admins
-  wait=300
   shot=02-save-only-you
   click=role=dialog >> role=button[name="Save"]
   expect=role=textbox[name="Question name"]
@@ -38,7 +37,6 @@
   click=role=button[name="More"]
   click=role=menuitem[name="Add to dashboard"]
   expect=role=dialog[name="Add to dashboard"]
-  wait=300
   shot=03-add-to-dashboard
   click=role=dialog >> role=button[name="New dashboard"]
   expect=role=dialog[name="New dashboard"]
@@ -59,28 +57,23 @@
   click=role=button[name="Add a filter"]
   click=role=menuitem[name="Date range"]
   expect=role=dialog[name="Created at"]
-  wait=300
   shot=04-date-filter
   click=role=dialog[name="Created at"] >> role=button[name="Close"]
   click=role=button[name="Save"]
   expect=role=button[name="Edit"]
-  wait=600
   shot=05-dashboard
   # Share: only Casey and administrators can open it, so it moves, with its questions, where everyone can.
   click=role=button[name="Share"]
   expect=role=dialog[name="Share “Team numbers”"]
   expect=text=Only you and administrators can open this dashboard.
-  wait=300
   shot=06-share-only-you
   click=role=dialog >> role=button[name=/Move it to/]
   expect=role=dialog[name="Collections"]
   click=role=dialog[name="Collections"] >> role=button[name="Our analytics"]
   expect=role=group[name="These questions on it can move with it:"]
-  wait=300
   shot=07-share-moving
   click=role=dialog[name="Share “Team numbers”"] >> role=button[name="Move"]
   expect=text=Everyone can open this dashboard.
-  wait=300
   shot=08-shared
   click=role=dialog >> role=button[name="Done"]
   # The session ends; Rui signs in on the same tab and opens the dashboard.
@@ -96,5 +89,4 @@
   expect=role=region[name="Orders by status"]
   expect=role=region[name="Revenue"]
   expect-none=text=A question you don't have access to
-  wait=1500
   shot=09-reader-sees-every-card

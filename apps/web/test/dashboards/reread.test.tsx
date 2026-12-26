@@ -129,7 +129,6 @@ describe("a card whose question someone changed, read again in the background", 
       expect(api.callsTo("GET", new RegExp(`/dashboards/${DASHBOARD_ID}$`))).toHaveLength(2),
     );
     // Held: the page has read nothing new, and shows what it read before.
-    await act(() => new Promise((done) => setTimeout(done, 50)));
     expect(within(await cardNamed("Before revision")).getByText("111")).toBeDefined();
 
     api.readsGate.release();
@@ -166,7 +165,6 @@ describe("a card whose question someone changed, read again in the background", 
     await waitFor(() =>
       expect(api.callsTo("GET", new RegExp(`/dashboards/${DASHBOARD_ID}$`))).toHaveLength(2),
     );
-    await act(() => new Promise((done) => setTimeout(done, 50)));
     expect(within(await cardNamed("Before revision")).getByText("111")).toBeDefined();
 
     api.readsGate.release();

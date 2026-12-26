@@ -23,7 +23,11 @@
 //   steps: click=<selector>, hover=<selector>, focus=<selector>,
 //          click-if-visible=<selector> (clicks it only if it shows at this
 //            size: the menu button a phone has and a desktop hides),
-//          press=<key>, type=<text>, wait=<ms>, scroll=<selector>,
+//          press=<key>, type=<text>, scroll=<selector>,
+//          settle (waits until the page is at rest: its fonts read, nothing
+//            busy, nothing moving; each picture waits so by itself),
+//          wait=<ms> (only where a check is that nothing happens: anything
+//            else has an expect= or until= that says when to go on),
 //          wheel=<pixels> or wheel=Control+<pixels> over the hovered element,
 //          stand-in=<action> (ask the walkthrough's local service to
 //            check what it saw or stop, from the driver outside the page),
@@ -53,16 +57,18 @@
 //            minimum `design` is docs/design.md's: 44 on a touch screen, 24 elsewhere),
 //          fits (fails when the page is wider than its window),
 //          eval=<javascript> (runs in the page, awaited),
+//          until=<javascript> (runs it in the page again and again until it
+//            does not throw: a measurement of what is still coming),
 //          hold=<selector>::<ms> (press and release by touch or mouse),
 //          drag-start=<selector> (scrolls it into view, presses the mouse in it,
 //            halfway across and near its top, and holds), drag-by=<dx>,<dy> (moves the held mouse by that many
 //            pixels, in steps, so a shot can show a drag under way),
 //          drag-end (lets go),
 //          api-fail=<glob> (requests whose URL matches fail as if the server
-//            could not be reached), api-hold=<glob> (they never get an
-//            answer, to shoot a page loading), delay=<glob>=<ms> (they wait
-//            that long first), online=<glob> (undoes one of these for that
-//            glob), api-reset (undoes them all),
+//            could not be reached), api-hold=<glob> (they are held until
+//            the glob is let go, to look at a page while it waits), online=<glob>
+//            (undoes one of these for that glob, and sends what was held),
+//            api-reset (undoes them all),
 //          expect-error=<glob> (the browser's console errors about requests
 //            whose URL matches are expected until the route ends: a failure
 //            the walkthrough stages, such as a save someone else got ahead
@@ -264,6 +270,58 @@ function fileName(spec) {
   return [slug(route), anchor, extra].filter(Boolean).join("-");
 }
 
+/** How long a picture waits for a page to come to rest before it is taken all the same. */
+const REST_TIMEOUT = 5_000;
+
+/**
+ * Waits until the page is at rest: its fonts read, nothing on it busy or out
+ * of date, no transition under way, and what the last step changed drawn. A
+ * page that is `waiting` for an answer the steps hold is not asked to be done.
+ */
+async function settle(page, waiting) {
+  await page.evaluate(() => document.fonts.ready);
+  if (!waiting) {
+    await page
+      .waitForFunction(
+        () =>
+          document.querySelector('[aria-busy="true"], [data-stale]:not([data-stale="false"])') ===
+            null &&
+          document
+            .getAnimations()
+            .every(
+              (each) =>
+                each.playState !== "running" || each.effect?.getTiming().iterations === Infinity,
+            ),
+        null,
+        { timeout: REST_TIMEOUT },
+      )
+      .catch(() => {});
+  }
+  // Two frames, so what the last step changed is drawn.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+}
+
+/** Runs `script` in the page until it does not throw. */
+async function evalUntil(page, script) {
+  const until = Date.now() + EXPECT_TIMEOUT;
+  for (;;) {
+    try {
+      return await page.evaluate(script);
+    } catch (error) {
+      if (Date.now() > until) throw error;
+      await page.waitForTimeout(100);
+    }
+  }
+}
+
+/**
+ * The steps that wait for what they need by themselves: a route that begins
+ * with one is waited for until it is at rest, and not until its network is.
+ */
+const WAITS_ITSELF = /^(expect|expect-focus|expect-value|until|click|fill|sign-in|tree|crop)=/;
+
 /** Waits until nothing matches a selector (any of Playwright's). */
 async function expectNone(page, selector) {
   const until = Date.now() + EXPECT_TIMEOUT;
@@ -353,7 +411,7 @@ async function downloadedText(page, path, titles) {
  * step names one. `shoot(label)` takes a picture of the page as it is, and
  * `crop(label, selectors)` of the part that holds what they match.
  */
-async function runSteps(page, steps, { base, shoot, crop, tree, expected, out }) {
+async function runSteps(page, steps, { base, shoot, crop, tree, expected, held, out }) {
   let element = null;
   /** Where the mouse is held, during a drag. */
   let pointer = null;
@@ -388,8 +446,15 @@ async function runSteps(page, steps, { base, shoot, crop, tree, expected, out })
       const result = await response.text();
       if (!response.ok) throw new Error(result);
       console.log(result);
-    } else if (name === "api-hold") await page.route(value, () => {});
-    else if (name === "api-reset") await page.unrouteAll({ behavior: "ignoreErrors" });
+    } else if (name === "api-hold") {
+      const hold = Promise.withResolvers();
+      held.set(value, hold.resolve);
+      await page.route(value, async (route) => {
+        await hold.promise;
+        // The page may have stopped waiting for it, or gone.
+        await route.continue().catch(() => {});
+      });
+    } else if (name === "api-reset") await letAllGo(page, held);
     else if (name === "sign-in") {
       const [email, password] = pair(value, "sign-in");
       await signInAs(page.context(), base, email, password);
@@ -445,6 +510,7 @@ async function runSteps(page, steps, { base, shoot, crop, tree, expected, out })
       const [label, ...selectors] = value.split("::");
       await crop(label, selectors);
     } else if (name === "type") await page.keyboard.type(value);
+    else if (name === "settle") await settle(page, held.size > 0);
     else if (name === "wait") await page.waitForTimeout(Number(value));
     else if (name === "expect")
       await page.locator(value).first().waitFor({ state: "attached", timeout: EXPECT_TIMEOUT });
@@ -475,6 +541,7 @@ async function runSteps(page, steps, { base, shoot, crop, tree, expected, out })
       const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       if (over > 0) throw new Error(`The page is ${over}px wider than its window.`);
     } else if (name === "eval") await page.evaluate(value);
+    else if (name === "until") await evalUntil(page, value);
     else if (name === "hold") {
       const [selector, ms] = pair(value, name);
       const box = await page.locator(selector).boundingBox();
@@ -512,15 +579,12 @@ async function runSteps(page, steps, { base, shoot, crop, tree, expected, out })
     } else if (name === "drag-end") {
       await page.mouse.up();
       pointer = null;
-    } else if (name === "delay") {
-      const split = value.lastIndexOf("=");
-      const ms = Number(value.slice(split + 1));
-      await page.route(value.slice(0, split), async (route) => {
-        await new Promise((done) => setTimeout(done, ms));
-        await route.continue().catch(() => {});
-      });
-    } else if (name === "online") await page.unroute(value);
-    else if (name === "download") {
+    } else if (name === "online") {
+      // New requests pass by themselves before those held are sent.
+      await page.unroute(value);
+      held.get(value)?.();
+      held.delete(value);
+    } else if (name === "download") {
       const [download] = await Promise.all([
         page.waitForEvent("download", { timeout: EXPECT_TIMEOUT }),
         page.locator(value).first().click(),
@@ -538,6 +602,13 @@ async function runSteps(page, steps, { base, shoot, crop, tree, expected, out })
     else throw new Error(`Unknown step ${name}.`);
   }
   return element;
+}
+
+/** Stops failing and holding requests, and sends what was held. */
+async function letAllGo(page, held) {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  for (const go of held.values()) go();
+  held.clear();
 }
 
 /** How many times `tab-to=` presses Tab before it gives up: more stops than any page has. */
@@ -750,6 +821,8 @@ async function main() {
         const page = await context.newPage();
         /** URL patterns of requests the route's steps fail on purpose. */
         const expected = [];
+        /** What sends the requests held for each glob. */
+        const held = new Map();
         page.on("console", (message) => {
           const type = message.type();
           if (type !== "error" && type !== "warning") return;
@@ -768,21 +841,18 @@ async function main() {
         for (const written of options.routes) {
           const spec = withEnvironment(written, size);
           const [route, ...steps] = spec.split("|");
-          await page.goto(`${base}${route}`, { waitUntil: "networkidle" });
-          await page.evaluate(() => document.fonts.ready);
-          // Past the 200 ms before skeletons show, so a loading page looks loaded or loading, not blank.
-          await page.waitForTimeout(400);
-          const settled = async () => {
-            await page.evaluate(() => document.fonts.ready);
-            // Two frames, so what the last step changed is drawn.
-            await page.evaluate(
-              () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-            );
-          };
+          if (WAITS_ITSELF.test(steps[0] ?? "")) {
+            await page.goto(`${base}${route}`, { waitUntil: "load" });
+            await settle(page, false);
+          } else {
+            await page.goto(`${base}${route}`, { waitUntil: "networkidle" });
+            // Past the 200 ms before skeletons show, so a loading page looks loaded or loading, not blank.
+            await page.waitForTimeout(400);
+          }
           const picture = (label) =>
             join(options.out, `${slug(route)}-${label}-${size}-${theme}.png`);
           const shoot = async (label) => {
-            await settled();
+            await settle(page, held.size > 0);
             // A whole page is shot from its top: shot scrolled, fixed elements land mid-page.
             if (options.fullPage) await page.evaluate(() => window.scrollTo(0, 0));
             const path = picture(label);
@@ -790,7 +860,7 @@ async function main() {
             console.log(path);
           };
           const crop = async (label, selectors) => {
-            await settled();
+            await settle(page, held.size > 0);
             const path = picture(label);
             await page.screenshot({ path, clip: await cropOf(page, selectors) });
             console.log(path);
@@ -829,9 +899,10 @@ async function main() {
             crop,
             tree,
             expected,
+            held,
             out: options.out,
           }).catch(failed);
-          await page.unrouteAll({ behavior: "ignoreErrors" });
+          await letAllGo(page, held);
           expected.length = 0;
           if (steps.some((step) => /^(shot|crop)=/.test(step)) && !element) continue;
           const name = `${fileName(written)}-${size}-${theme}.png`;

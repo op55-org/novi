@@ -30,4 +30,4 @@
   |goto=/admin/datasources|click=role=link[name="Sensors" s]|expect=role=heading[name="Sensors" s]
   |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]
   |fill=role=dialog >> role=textbox::Sensors|shot=remove
-  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300|shot=removed
+  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|shot=removed

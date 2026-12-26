@@ -249,7 +249,6 @@ describe("an unsaved question kept in the tab", () => {
   });
 
   it("refuses a draft of a version it does not know, and one the schema does not accept", () => {
-    expect(readDraftDocument({ version: 2, ...draftOf(ordersQuery()) })).toHaveProperty("error");
     const refused = readDraftDocument({ version: 2, ...draftOf(ordersQuery()) });
     expect("error" in refused && refused.error).toContain("another version of Novi");
     expect(

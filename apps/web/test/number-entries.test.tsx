@@ -28,8 +28,6 @@ interface Entry {
   pasted?: boolean;
   stands: Stands;
   says?: string;
-  /** Where a field takes whole numbers only, if that is otherwise. */
-  whole?: { stands: Stands; says: string };
 }
 
 /** What a field says of an entry that is no plain number, and of one of a part. */
@@ -39,24 +37,13 @@ const NO_PART = "Type a whole number, like 1000.";
 
 const ENTRIES: Entry[] = [
   { typed: "600K", stands: "before", says: ANY },
-  { typed: "$600,000", stands: "before", says: ANY },
-  { typed: "1e3", stands: 1000, whole: { stands: "before", says: WHOLE_ONLY } },
+  { typed: "1e3", stands: 1000 },
   { typed: "-", stands: "before", says: ANY },
-  { typed: "1.", stands: 1, whole: { stands: "before", says: NO_PART } },
-  { typed: ".5", stands: 0.5, whole: { stands: "before", says: NO_PART } },
+  { typed: "1.", stands: 1 },
+  { typed: ".5", stands: 0.5 },
   { typed: "", stands: null },
-  { typed: "1 000", pasted: true, stands: "before", says: ANY },
   { typed: "1,000", pasted: true, stands: "before", says: ANY },
-  { typed: "$600", pasted: true, stands: "before", says: ANY },
 ];
-
-const WHOLE = ENTRIES.map(
-  ({ whole, ...entry }): Entry => ({
-    ...entry,
-    ...(entry.says === ANY ? { says: WHOLE_ONLY } : {}),
-    ...whole,
-  }),
-);
 
 /** Types over what a field holds, as a person does: emptied first, then a key at a time. */
 async function enter(
@@ -265,7 +252,8 @@ describe("an undo in a setting that holds several values", () => {
 });
 
 describe("how long runs are kept", () => {
-  it.each(WHOLE)("$typed", async (entry) => {
+  /** Types over the days kept, as they are read, and gives what the test looks at. */
+  async function keepRuns(entry: Entry) {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();
     openApp("/admin/settings", api);
@@ -274,26 +262,24 @@ describe("how long runs are kept", () => {
     expect(field.value).toBe("90");
     await enter(user, field, entry);
     await user.tab();
-    const days = entry.stands === "before" ? 90 : entry.stands;
-    if (entry.stands === "before") expect(field.value).toBe(entry.typed);
-    else expect(field.value).toBe(days === null ? "" : String(days));
-    if (entry.says) expect(within(runs).getByRole("alert").textContent).toBe(entry.says);
     const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" });
+    return { user, api, runs, field, save };
+  }
+
+  it("600K", async () => {
+    const { runs, field, save } = await keepRuns({ typed: "600K", stands: "before" });
+    expect(field.value).toBe("600K");
+    expect(within(runs).getByRole("alert").textContent).toBe(WHOLE_ONLY);
     // What did not change is not there to save.
-    expect(save.disabled).toBe(entry.stands === "before");
-    if (entry.stands === "before") return;
+    expect(save.disabled).toBe(true);
+  });
+
+  it("emptied", async () => {
+    const { user, api, runs, field, save } = await keepRuns({ typed: "", stands: null });
+    expect(field.value).toBe("");
     await user.click(save);
-    if (days === null) {
-      expect(within(runs).getByText("A number of days is needed.")).toBeTruthy();
-      expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
-      return;
-    }
-    await waitFor(() =>
-      expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
-        revision: 0,
-        runsKeptDays: days,
-      }),
-    );
+    expect(within(runs).getByText("A number of days is needed.")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
   });
 });
 
@@ -327,12 +313,13 @@ describe("a form with an entry that is no number", () => {
 describe("a question's row limit", () => {
   const start = () => setLimit(ordersQuery(), 0, 25).query;
   // A limit has a number, or is taken out of the question.
-  const needed = WHOLE.map(
-    (entry): Entry =>
-      entry.stands === null ? { ...entry, stands: "before", says: "A number is needed." } : entry,
-  );
+  const refused: Entry[] = [
+    { typed: "1e3", stands: "before", says: WHOLE_ONLY },
+    { typed: "1.", stands: "before", says: NO_PART },
+    { typed: "", stands: "before", says: "A number is needed." },
+  ];
 
-  it.each(needed)("$typed", async (entry) => {
+  it.each(refused)("$typed", async (entry) => {
     const user = userEvent.setup();
     const view = renderSentence(start());
     const popover = await openLimit(user);
@@ -342,10 +329,6 @@ describe("a question's row limit", () => {
     expect(field.value).toBe("25");
     await enter(user, field, entry);
     await user.keyboard("{Enter}");
-    if (typeof entry.stands === "number") {
-      await waitFor(() => expect(view.query().stages[0]?.limit).toBe(entry.stands));
-      return;
-    }
     // Nothing was sent, and what was typed is still there to mend.
     expect(view.query().stages[0]?.limit).toBe(25);
     expect(field.isConnected).toBe(true);

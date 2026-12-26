@@ -1,5 +1,7 @@
 // An administrator and a separate browser with an empty cookie jar use
 // the same served build. Only the administrator ever opens the application.
+// On a phone it is walked again for the sizes of its controls and its
+// layout, without what a filter's default and a replaced table answer.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -349,6 +351,11 @@ async function walk(viewport) {
   const view = await open(guest, true);
   const heading = (title) =>
     view.getByRole("heading", { name: title, exact: true }).first().waitFor();
+  /** Waits until nothing the visitor sees is still waiting for its answer. */
+  const answered = () =>
+    view.waitForFunction(
+      () => document.querySelector('[aria-busy="true"], [data-stale], .viz-skeleton') === null,
+    );
   const read = async (title) => {
     await heading(title);
     for (const card of await view.locator(".dash-card").all()) {
@@ -356,7 +363,7 @@ async function walk(viewport) {
       await card.locator(".viz-skeleton").waitFor({ state: "hidden" });
     }
     await view.evaluate(() => scrollTo(0, 0));
-    await view.waitForLoadState("networkidle");
+    await answered();
   };
   await view.goto(address);
   await read(name);
@@ -401,7 +408,6 @@ async function walk(viewport) {
   await view.getByText("Completed", { exact: true }).last().click();
   if (await button(view, "Apply").isVisible()) await button(view, "Apply").click();
   if (viewport.width === 390) await view.keyboard.press("Escape");
-  await view.waitForLoadState("networkidle");
   await view.waitForFunction(
     (text) => document.querySelector(".dash-card")?.textContent !== text,
     before,
@@ -549,7 +555,7 @@ async function walk(viewport) {
     });
     await view.goto(`/public#${made.token}`);
     await heading(title);
-    await view.waitForLoadState("networkidle");
+    await answered();
     await look();
     await send(`public-links/${made.id}/stop`, { linkRevision: 1 });
   }
@@ -833,107 +839,105 @@ async function walk(viewport) {
   ]);
   await shot(page, "review-places");
   await button(shelfReview, "Cancel").click();
-  // SQL with a default of its own answers by it while nothing was given for its filter, at the
-  // start and after Reset, and not once the visitor clears the filter.
-  const looks = [];
-  for (const [title, text, required] of [
-    ["Matching", "select count(*) as found from orders where 1 = 1 [[and id = {{order}}]]"],
-    ["Chosen", "select {{order}} as chosen", true],
-  ]) {
-    const tag = { name: "order", kind: "value", type: "number", default: 2 };
-    const { id } = await send("questions", {
-      name: title,
-      collectionId,
-      query: {
-        type: "native",
-        version: 1,
-        datasourceId,
-        language: "sql",
-        text,
-        tags: [required ? { ...tag, required } : tag],
-      },
-    });
-    looks.push({
-      id: randomUUID(),
-      questionId: id,
-      kind: "question",
-      tabId: null,
-      x: 8 * looks.length,
-      y: 0,
-      w: 8,
-      h: 4,
-      wiring: [{ parameterId: "order", target: { type: "tag", name: "order" } }],
-    });
-  }
-  const lookup = await send("dashboards", { name: "Order lookup", collectionId });
-  const orderChoices = [
-    { value: 0, label: "Zero" },
-    { value: 2, label: "Two" },
-  ];
-  await send(
-    `dashboards/${lookup.id}`,
-    {
-      revision: lookup.revision,
-      name: "Order lookup",
-      description: null,
-      tabs: [],
-      questions: [],
-      parameters: [
-        {
-          name: "Order",
-          id: "order",
-          slug: "order",
-          type: "number",
-          values: { source: "list", options: orderChoices },
+  if (!phone) {
+    // SQL with a default of its own answers by it while nothing was given for its filter, at the
+    // start and after Reset, and not once the visitor clears the filter.
+    const looks = [];
+    for (const [title, text, required] of [
+      ["Matching", "select count(*) as found from orders where 1 = 1 [[and id = {{order}}]]"],
+      ["Chosen", "select {{order}} as chosen", true],
+    ]) {
+      const tag = { name: "order", kind: "value", type: "number", default: 2 };
+      const { id } = await send("questions", {
+        name: title,
+        collectionId,
+        query: {
+          type: "native",
+          version: 1,
+          datasourceId,
+          language: "sql",
+          text,
+          tags: [required ? { ...tag, required } : tag],
         },
-      ],
-      cards: looks,
-    },
-    "PUT",
-  );
-  const looked = { kind: "dashboard", id: lookup.id };
-  const lookReview = await send("public-links/preview", looked);
-  const lookLink = await send("public-links", {
-    target: looked,
-    revision: lookReview.revision,
-    seal: lookReview.seal,
-    label: "Lookup",
-    ends: null,
-    lifetime: 60,
-  });
-  await view.goto(`/public#${lookLink.token}`);
-  await heading("Order lookup");
-  // What the two tables show under their columns, each number to its end: 1 is not 1,234.
-  const answers = async (...expected) => {
-    const cards = view.locator(".dash-card");
-    let shown;
-    for (let tries = 0; tries < 75; tries++) {
-      shown = await cards.allTextContents();
-      if (expected.every((text, i) => new RegExp(`${text}(?![\\d,])`).test(shown[i]))) return;
-      await view.waitForTimeout(200);
+      });
+      looks.push({
+        id: randomUUID(),
+        questionId: id,
+        kind: "question",
+        tabId: null,
+        x: 8 * looks.length,
+        y: 0,
+        w: 8,
+        h: 4,
+        wiring: [{ parameterId: "order", target: { type: "tag", name: "order" } }],
+      });
     }
-    throw new Error(`Expected ${expected.join(" and ")} in ${JSON.stringify(shown)}`);
-  };
-  const orderFilter = async (choose) => {
-    await openFilters();
-    await view.getByRole("button", { name: /^Order/ }).click();
-    await choose();
-    if (phone) await view.keyboard.press("Escape");
-  };
-  await answers("found1", "chosen2");
-  await orderFilter(async () => {
-    await view.getByText("Zero", { exact: true }).last().click();
-    if (await button(view, "Apply").isVisible()) await button(view, "Apply").click();
-  });
-  await answers("found0", "chosen0");
-  await orderFilter(() => button(view, "Clear").click());
-  await answers("found\\d\\d,\\d{3}", "cannot be shown");
-  await shot(view, "cleared");
-  await openFilters();
-  await button(view, "Reset filters").click();
-  if (phone) await view.keyboard.press("Escape");
-  await answers("found1", "chosen2");
-  await send(`public-links/${lookLink.id}/stop`, { linkRevision: 1 });
+    const lookup = await send("dashboards", { name: "Order lookup", collectionId });
+    const orderChoices = [
+      { value: 0, label: "Zero" },
+      { value: 2, label: "Two" },
+    ];
+    await send(
+      `dashboards/${lookup.id}`,
+      {
+        revision: lookup.revision,
+        name: "Order lookup",
+        description: null,
+        tabs: [],
+        questions: [],
+        parameters: [
+          {
+            name: "Order",
+            id: "order",
+            slug: "order",
+            type: "number",
+            values: { source: "list", options: orderChoices },
+          },
+        ],
+        cards: looks,
+      },
+      "PUT",
+    );
+    const looked = { kind: "dashboard", id: lookup.id };
+    const lookReview = await send("public-links/preview", looked);
+    const lookLink = await send("public-links", {
+      target: looked,
+      revision: lookReview.revision,
+      seal: lookReview.seal,
+      label: "Lookup",
+      ends: null,
+      lifetime: 60,
+    });
+    await view.goto(`/public#${lookLink.token}`);
+    await heading("Order lookup");
+    // What the two tables show under their columns, each number to its end: 1 is not 1,234.
+    const answers = async (...expected) => {
+      const cards = view.locator(".dash-card");
+      let shown;
+      for (let tries = 0; tries < 75; tries++) {
+        shown = await cards.allTextContents();
+        if (expected.every((text, i) => new RegExp(`${text}(?![\\d,])`).test(shown[i]))) return;
+        await view.waitForTimeout(200);
+      }
+      throw new Error(`Expected ${expected.join(" and ")} in ${JSON.stringify(shown)}`);
+    };
+    const orderFilter = async (choose) => {
+      await view.getByRole("button", { name: /^Order/ }).click();
+      await choose();
+    };
+    await answers("found1", "chosen2");
+    await orderFilter(async () => {
+      await view.getByText("Zero", { exact: true }).last().click();
+      if (await button(view, "Apply").isVisible()) await button(view, "Apply").click();
+    });
+    await answers("found0", "chosen0");
+    await orderFilter(() => button(view, "Clear").click());
+    await answers("found\\d\\d,\\d{3}", "cannot be shown");
+    await shot(view, "cleared");
+    await button(view, "Reset filters").click();
+    await answers("found1", "chosen2");
+    await send(`public-links/${lookLink.id}/stop`, { linkRevision: 1 });
+  }
   // The same address sees fresh rows and only the fields reviewed for it.
   const tableName = `Dispatches${viewport.width}`;
   const upload = async (text, action, expected) => {
@@ -1012,20 +1016,22 @@ async function walk(viewport) {
   await button(review, "Publish changes").click();
   await review.waitFor({ state: "hidden" });
   await exposed(true);
-  await replaceRows(
-    "region,internal_note\nEast,private_value",
-    /Links will lose.*units.*show fewer/,
-  );
-  await replaceRows(
-    "region,units,internal_note\nEast,95,private_value",
-    /Links can show values.*units/,
-  );
-  await view.reload();
-  await view.getByText("95", { exact: true }).first().waitFor();
-  await replaceRows("other\nWest", /questions cannot be shown/);
-  await view.reload();
-  await view.getByText("This question cannot be shown.").first().waitFor();
-  await shot(view, "unavailable");
+  if (!phone) {
+    await replaceRows(
+      "region,internal_note\nEast,private_value",
+      /Links will lose.*units.*show fewer/,
+    );
+    await replaceRows(
+      "region,units,internal_note\nEast,95,private_value",
+      /Links can show values.*units/,
+    );
+    await view.reload();
+    await view.getByText("95", { exact: true }).first().waitFor();
+    await replaceRows("other\nWest", /questions cannot be shown/);
+    await view.reload();
+    await view.getByText("This question cannot be shown.").first().waitFor();
+    await shot(view, "unavailable");
+  }
   await send(`public-links/${uploadLink.id}/stop`, { linkRevision: 2 });
   assert.deepEqual(small, []);
   await guest.close();

@@ -224,6 +224,15 @@ These hold on every screen; each was a real defect found in review.
   walkthrough added there is added to the list in
   `scripts/walkthroughs.mjs`; one of an engine or a synced source, to that
   source's file in `sources/` beside it.
+- A walkthrough is for what only the served app in a real browser shows: the
+  content security policy, layout and focus as a browser gives them, a real
+  engine or provider, a whole path across pages. What a package's tests
+  hold is not walked again, and a state is not walked for its picture
+  alone. It waits for what it expects (`expect=`, `until=`, `settle`) or
+  holds a request until it lets it go (`api-hold=`, `online=`); a fixed
+  `wait=` stands only where the check is that nothing happens. It is walked
+  at one size, and at a phone's only for what differs there; one whose
+  checks differ by theme says so in its `themes`.
 
 ## Documentation
 

@@ -2,20 +2,16 @@
 // Prepares a running Novi for the walkthroughs of a dashboard's own page
 // (dashboard-page.steps, dashboard-page-phone.steps): a collection of its
 // own with a dashboard that has a description, a question of its own from
-// the builder and one written in SQL, and a filter wired to both; a second
-// collection to move it to; and Lou, who may change the dashboard and
-// query the sample data, but not write SQL on it. Prints the names, ids,
-// and Lou's account as `export NAME=value` lines for the steps.
+// the builder and one written in SQL, and a filter wired to both; and a second
+// collection to move it to. Prints the names and ids as
+// `export NAME=value` lines for the steps.
 //
 //   NOVI_SCREENSHOT_EMAIL=... NOVI_SCREENSHOT_PASSWORD=... \
 //     node scripts/walkthroughs/dashboard-page-prepare.mjs --base <url>
 //
-// Running it again makes a new collection and dashboard, and keeps Lou.
+// Running it again makes a new collection and dashboard.
 
-const EVERYONE = "00000000-0000-7000-8000-000000000001";
 const ROOT = "00000000-0000-7000-8000-000000000010";
-const EDITOR = { email: "lou.page@example.com", password: "walkthrough-page", name: "Lou Page" };
-const GROUP = "Page editors";
 
 function parseArgs(argv) {
   const options = { base: null };
@@ -51,46 +47,6 @@ function client(base) {
   };
 }
 
-/** Lou, in a group that may query the whole of the sample data but not write SQL on it. */
-async function editor(admin, base, sourceId) {
-  const group =
-    (await admin("GET", "groups")).groups.find((each) => each.name === GROUP) ??
-    (await admin("POST", "groups", { name: GROUP }));
-  const found = await admin("GET", `users?q=${encodeURIComponent(EDITOR.email)}`);
-  if (!found.users.some((user) => user.email === EDITOR.email)) {
-    const made = await admin("POST", "users", {
-      name: EDITOR.name,
-      email: EDITOR.email,
-      groupIds: [group.id],
-    });
-    const token = new URL(made.invitation.url).hash.slice("#token=".length);
-    await client(base)("POST", "auth/link/complete", { token, password: EDITOR.password });
-  }
-  const path = `permissions/data/${sourceId}`;
-  const { revision, grants } = await admin("GET", path);
-  await admin("PUT", path, {
-    revision,
-    grants: [
-      ...grants.filter((grant) => grant.groupId !== group.id),
-      { groupId: group.id, datasourceId: sourceId, scope: { kind: "source" }, level: "query" },
-    ],
-  });
-}
-
-/** A collection everyone may change, so Lou may change what is in it. */
-async function collection(admin, name) {
-  const { id } = await admin("POST", "collections", { name, parentId: ROOT });
-  const { revision, grants } = await admin("GET", "permissions/content");
-  await admin("PUT", "permissions/content", {
-    revision,
-    grants: [
-      ...grants.filter((grant) => grant.collectionId !== id),
-      { groupId: EVERYONE, collectionId: id, level: "edit" },
-    ],
-  });
-  return id;
-}
-
 async function main() {
   const { base } = parseArgs(process.argv.slice(2));
   const email = process.env.NOVI_SCREENSHOT_EMAIL;
@@ -104,13 +60,12 @@ async function main() {
   );
   if (!source)
     throw new Error("There is no sample data: start the server on a new data directory.");
-  await editor(admin, base, source.id);
 
   const mark = crypto.randomUUID().slice(0, 6);
   // Without blanks, so the lines printed read the same in a shell and in the runner.
   const [home, other] = [`Page-${mark}`, `Elsewhere-${mark}`];
-  const collectionId = await collection(admin, home);
-  await collection(admin, other);
+  const { id: collectionId } = await admin("POST", "collections", { name: home, parentId: ROOT });
+  await admin("POST", "collections", { name: other, parentId: ROOT });
 
   const built = {
     id: crypto.randomUUID(),
@@ -174,7 +129,6 @@ async function main() {
   console.log(`export PAGE_BOARD=${id}`);
   console.log(`export PAGE_NAME=${name}`);
   console.log(`export PAGE_ELSEWHERE=${other}`);
-  console.log(`export PAGE_EDITOR=${EDITOR.email}::${EDITOR.password}`);
 }
 
 main().catch((error) => {

@@ -42,6 +42,9 @@ export default defineConfig(({ mode }) => {
       testTimeout: 300_000,
       hookTimeout: 300_000,
       include: ["test/**/*.test.{ts,tsx}"],
+      // Drawing a page makes much that is dropped at once: with more room for what is new, the
+      // time spent clearing it is a third.
+      execArgv: ["--max-semi-space-size=64"],
     },
   };
 });

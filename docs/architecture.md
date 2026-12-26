@@ -9362,8 +9362,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   of the content security policy, and with `--strict` on console errors and
   warnings too. With `--script` it
   walks through a flow against a running server: steps that click, fill
-  in, fail or hold requests, save and check a file the page downloads, and
-  shoot each state on the way. Steps that only use the keyboard (`tab-to=`,
+  in, fail requests or hold them until they are let go, wait for what they
+  expect, save and check a file the page downloads, and shoot each state on
+  the way, once the page is at rest. Steps that only use the keyboard (`tab-to=`,
   `press=`, `type=`, `expect-focus=`) walk a flow without a pointer, and
   `tree=` writes what assistive technology is told at a step (Playwright's
   aria snapshot of roles, names, and states) beside the pictures: the

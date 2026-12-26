@@ -1,17 +1,13 @@
 #!/usr/bin/env node
-// Prepares a running Novi for content.steps: a dashboard to build a question
-// for, a collection of sixty questions (more than one part of a list), and,
-// inside Finance (which Everyone may not see), a collection everyone may,
-// with a person who is in no group to look at it. Prints the ids and the
-// person's sign-in as `export NAME=value` lines.
+// Prepares a running Novi for content.steps: a collection of sixty
+// questions, more than one part of a list. Prints its id as an
+// `export NAME=value` line.
 //
 //   NOVI_SCREENSHOT_EMAIL=... NOVI_SCREENSHOT_PASSWORD=... \
 //     node scripts/walkthroughs/content-prepare.mjs --base <url>
 //
 //   --base <url>   the running app, as the browser opens it
 
-const READER = { email: "rita@example.com", name: "Rita Reader", password: "walkthrough-reader" };
-const EVERYONE = "00000000-0000-7000-8000-000000000001";
 const ROOT = "00000000-0000-7000-8000-000000000010";
 
 function parseArgs(argv) {
@@ -70,11 +66,6 @@ async function main() {
     stages: [{}],
   };
 
-  const dashboard = await api("POST", "/api/v1/dashboards", {
-    name: "Weekly numbers",
-    collectionId: ROOT,
-  });
-
   const archive = await api("POST", "/api/v1/collections", { name: "Archive", parentId: ROOT });
   for (let index = 1; index <= 60; index++) {
     await api("POST", "/api/v1/questions", {
@@ -84,32 +75,7 @@ async function main() {
     });
   }
 
-  const finance = await api("POST", "/api/v1/collections", { name: "Finance", parentId: ROOT });
-  const books = await api("POST", "/api/v1/collections", {
-    name: "Open books",
-    parentId: finance.id,
-  });
-  const content = await api("GET", "/api/v1/permissions/content");
-  await api("PUT", "/api/v1/permissions/content", {
-    revision: content.revision,
-    grants: [
-      ...content.grants,
-      { groupId: EVERYONE, collectionId: finance.id, level: "none" },
-      { groupId: EVERYONE, collectionId: books.id, level: "view" },
-    ],
-  });
-
-  const invited = await api("POST", "/api/v1/users", { email: READER.email, name: READER.name });
-  const token = new URL(invited.invitation.url).hash.replace(/^#token=/, "");
-  await send(base, null, "POST", "/api/v1/auth/link/complete", {
-    token,
-    password: READER.password,
-  });
-
-  console.log(`export CONTENT_DASHBOARD=${dashboard.id}`);
   console.log(`export CONTENT_ARCHIVE=${archive.id}`);
-  console.log(`export CONTENT_OPEN_BOOKS=${books.id}`);
-  console.log(`export CONTENT_READER=${READER.email}::${READER.password}`);
 }
 
 main().catch((error) => {

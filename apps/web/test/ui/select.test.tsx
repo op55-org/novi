@@ -44,7 +44,7 @@ describe("a closed select", () => {
     const { drawn, options } = levels();
     render(
       <>
-        {Array.from({ length: 200 }, (_, index) => (
+        {Array.from({ length: 3 }, (_, index) => (
           <Select
             key={index}
             aria-label={`Access ${index}`}

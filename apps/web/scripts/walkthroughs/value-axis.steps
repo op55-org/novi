@@ -2,16 +2,14 @@
 # automatic split. Pin Orders and Conversion before moving Conversion left.
 /question/${AXIS_QUESTION}
   expect=css=.viz-chart [role="figure"]
-  wait=500
   scroll=css=.viz-chart
   shot=three
   eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes("axis Conversion")) throw new Error(description); })()
   focus=css=.viz-chart [role="figure"]
   press=Home
   press=i
-  wait=300
+  until=(() => { const figure = document.activeElement; if (!figure.textContent.includes("Conversion 3.2%")) throw new Error(figure.textContent); })()
   tree=reading::.viz-chart
-  eval=(() => { const figure = document.activeElement; if (!figure.textContent.includes("Conversion 3.2%")) throw new Error(figure.textContent); })()
   shot=reading
   press=Escape
   click=role=button[name="Download"]
@@ -31,24 +29,20 @@
   click=css=.viz-entry__toggle >> text=Orders
   click=css=.viz-entry__toggle >> text=Conversion
   click=role=radio[name="Its own" s]
-  wait=1100
-  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!(description.includes("axis Conversion") && description.includes("Orders (right axis") && description.includes("Revenue (left axis"))) throw new Error(description); })()
+  until=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!(description.includes("axis Conversion") && description.includes("Orders (right axis") && description.includes("Revenue (left axis"))) throw new Error(description); })()
   scroll=css=.viz-chart
   shot=own
   click=role=radio[name="Left" s]
-  wait=1100
-  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!(description.includes("Conversion (left axis") && description.includes("Orders (right axis") && !description.includes("axis Conversion"))) throw new Error(description); })()
+  until=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!(description.includes("Conversion (left axis") && description.includes("Orders (right axis") && !description.includes("axis Conversion"))) throw new Error(description); })()
   scroll=css=.viz-chart
   shot=two
 
 /dashboard/${AXIS_DASHBOARD}
   expect=role=region[name="Rates by month"] >> css=.viz-chart
-  wait=500
   shot=dashboard
   # A phone stacks this card at full width. On the laptop it is four columns wide.
   eval=(() => { if (innerWidth > 1000) document.querySelector('.viz-chart [aria-label="Sales"]').closest(".viz").querySelector(".viz__more").click(); })()
-  wait=300
-  eval=(() => { if (innerWidth > 1000 && !document.querySelector(".viz__notices")?.textContent.includes("The Conversion axis does not fit")) throw new Error("Sales should name the omitted axis"); })()
+  until=(() => { if (innerWidth > 1000 && !document.querySelector(".viz__notices")?.textContent.includes("The Conversion axis does not fit")) throw new Error("Sales should name the omitted axis"); })()
   shot=smallest
   press=Escape
   scroll=role=region[name="Rates by month"]
@@ -57,9 +51,8 @@
   focus=role=region[name="Rates by month"] >> css=.viz-chart [role="figure"]
   press=Home
   press=i
-  wait=300
+  until=(() => { const figure = document.activeElement; const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes('Value axis "Margin" omitted for width.')) throw new Error(description); if (!figure.textContent.includes("Margin 28.4%")) throw new Error(figure.outerHTML.slice(-1400)); if (![...figure.querySelectorAll('[aria-hidden=true]')].some(el => el.offsetWidth && el.textContent.includes("28.4%"))) throw new Error(figure.outerHTML.slice(-1600)); })()
   tree=margin::role=region[name="Rates by month"] >> css=.viz-chart
-  eval=(() => { const figure = document.activeElement; const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes('Value axis "Margin" omitted for width.')) throw new Error(description); if (!figure.textContent.includes("Margin 28.4%")) throw new Error(figure.outerHTML.slice(-1400)); if (![...figure.querySelectorAll('[aria-hidden=true]')].some(el => el.offsetWidth && el.textContent.includes("28.4%"))) throw new Error(figure.outerHTML.slice(-1600)); })()
   shot=margin
   press=Escape
 
@@ -68,22 +61,19 @@
 # name and written as its values are.
 /question/${AXIS_GOAL_QUESTION}
   expect=css=.viz-chart [role="figure"]
-  wait=500
   click=role=button[name="Settings" s]
   expect=role=spinbutton[name="Goal line"]
   expect-none=role=combobox[name=/^Goal for/]
   fill=role=spinbutton[name="Goal line"]::1500000
   expect=role=combobox[name=/^Goal for/] >> text=Revenue
-  wait=1100
-  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes("Goal for Revenue: 1,500,000")) throw new Error(description); })()
+  until=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes("Goal for Revenue: 1,500,000")) throw new Error(description); })()
   scroll=role=combobox[name=/^Goal for/]
   shot=goal-first
   click=role=combobox[name=/^Goal for/]
   click=role=option[name="Conversion"]
   expect=role=combobox[name=/^Goal for/] >> text=Conversion
   fill=role=spinbutton[name=/^Goal line/]::0.04
-  wait=1100
-  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes("Goal for Conversion: 4.0%")) throw new Error(description); })()
+  until=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes("Goal for Conversion: 4.0%")) throw new Error(description); })()
   scroll=role=combobox[name=/^Goal for/]
   shot=goal-second
   # The chart alone, as a phone shows it once the settings are put away.

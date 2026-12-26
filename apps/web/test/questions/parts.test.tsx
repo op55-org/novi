@@ -217,7 +217,7 @@ describe.each(PLACES)("data chosen %s", (_place, openPlace, made) => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(popover.isConnected).toBe(false));
     held.end();
-    await new Promise((done) => setTimeout(done, 50));
+    await held.landed();
     expect(screen.getByRole("button", { name: "Data: Orders" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: made })).toBeNull();
     expect(ran(api).stages).toEqual([{}]);

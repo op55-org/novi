@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { READING_POLL_MS } from "../../src/features/questions/metadata.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { customers, datasource, orders } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion } from "./harness.tsx";
@@ -9,7 +10,12 @@ import { FakeQuestionApi, openQuestion } from "./harness.tsx";
  * them when they arrive, without being opened again.
  */
 
+// The list asks again every few seconds: time moves on by itself, and at a word.
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+});
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -42,6 +48,7 @@ describe("a list of data open while a source's tables are being read", () => {
       ...datasource,
       sync: { status: "ok", startedAt: at, lastSyncedAt: at, lastError: null, progress: null },
     };
+    await act(() => vi.advanceTimersByTimeAsync(READING_POLL_MS + 100));
     await waitFor(() => {
       const list = screen.getByRole("listbox", { name: "Data" });
       expect(within(list).getByRole("option", { name: /Orders/ })).toBeDefined();

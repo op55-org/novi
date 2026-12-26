@@ -15,6 +15,8 @@
 
 /dashboard/${PIVOT_BOARD}
   expect=css=[data-card-id] .viz-reading .hg-totals
+  expect=css=[data-card-id] >> text=/Opened/
+  settle
   eval=(() => { const scroller = document.querySelector("[data-card-id] .viz-reading .hg-scroller"); scroller.scrollTop = scroller.scrollHeight; })()
   expect=css=.viz-reading .hg-body [role=row][aria-rowindex="12001"]:not([data-state])
   shot=03-card-last

@@ -55,7 +55,11 @@ async function main() {
   if (!email || !password)
     throw new Error("Set NOVI_SCREENSHOT_EMAIL and NOVI_SCREENSHOT_PASSWORD.");
   prepare("dashboard-prepare.mjs", base);
-  prepare("admin-people-prepare.mjs", base);
+  // The sample data's id among what it prints, which the steps open the permissions at.
+  const source = /^export NOVI_WALKTHROUGH_SOURCE=.*$/m.exec(
+    prepare("admin-people-prepare.mjs", base),
+  );
+  if (!source) throw new Error("admin-people-prepare.mjs printed no data source.");
 
   let cookie = "";
   const send = async (method, path, body) => {
@@ -123,6 +127,7 @@ async function main() {
     tabs: [],
     cards,
   });
+  console.log(source[0]);
   console.log(`export GUIDE_DASHBOARD=${made.id}`);
 }
 

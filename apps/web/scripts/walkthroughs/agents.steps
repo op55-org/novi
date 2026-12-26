@@ -15,7 +15,6 @@
   click=role=button[name="Save changes"]
   expect=text=Saved
   expect=role=button[name="Save changes"][disabled]
-  wait=400
   shot=02-rows
 
 # The account's tokens: the agent's, last used by the client that named
@@ -49,7 +48,6 @@
 # saving suggests the name it gave.
 /drafts/${AGENTS_DRAFT_QUESTION}
   expect=role=button[name="Save"]
-  wait=600
   shot=08-question-draft
   click=role=button[name="Save"]
   expect=role=dialog[name="Save question"]
@@ -58,7 +56,6 @@
   click=role=dialog >> role=button[name="Save"]
   expect-none=role=dialog[name="Save question"]
   expect=text=Orders by status, from an agent
-  wait=600
   shot=10-question-saved
 
 # A question an agent drafted with the parts the builder adds opens with each
@@ -72,7 +69,6 @@
   expect=role=button[name="Filter: Sum of Net ÷ Count is more than 140"]
   expect=text=keeping months where
   expect=css=.viz-chart
-  wait=600
   shot=10b-builder-draft
 
 # A question an agent wrote in SQL opens in the SQL editor, unsaved, with
@@ -84,7 +80,6 @@
   expect=text=Run the query to see its answer.
   click=role=button[name="Run" s]
   expect=role=grid
-  wait=600
   shot=10c-sql-draft
   click=role=button[name="Save" s]
   expect=role=dialog[name="Save question"]
@@ -92,7 +87,6 @@
   click=role=dialog >> role=button[name="Save" s]
   expect-none=role=dialog[name="Save question"]
   expect=role=textbox[name="Question name"]
-  wait=300
   shot=10d-sql-saved
 
 # A dashboard opens with the draft's name and cards. Save makes it whole.
@@ -102,11 +96,9 @@
   click=role=dialog >> role=button[name="Open editor"]
   expect=role=button[name="Discard"]
   expect=text=By status
-  wait=1200
   shot=12-dashboard-draft
   click=role=button[name="Save"]
   expect=role=button[name="Edit"]
-  wait=600
   shot=13-dashboard-saved
 
 # The drafts not saved are listed beside the tokens until they expire: each
@@ -117,7 +109,6 @@
   expect-none=role=list[name="Drafts from agents"] >> text=Orders at a glance
   expect-none=role=list[name="Drafts from agents"] >> text=Orders by status, from an agent
   scroll=role=list[name="Drafts from agents"]
-  wait=300
   shot=13b-drafts
   click=role=list[name="Drafts from agents"] >> role=link[name="Net per order by month, from an agent"]
   expect=role=button[name="Column of your own: Net"]
@@ -127,7 +118,6 @@
   shot=13c-discard
   click=role=alertdialog >> role=button[name="Discard"]
   expect-none=role=list[name="Drafts from agents"]
-  wait=300
   shot=13d-discarded
 
 # A draft that is saved, discarded, gone, or someone else's, says so.

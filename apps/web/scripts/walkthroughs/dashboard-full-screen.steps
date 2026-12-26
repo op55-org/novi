@@ -1,4 +1,4 @@
-# What a dashboard opens while it is full screen, at every size: it shows
+# What a dashboard opens while it is full screen, on a desktop and a phone: it shows
 # there, its Close takes a click, and Escape closes it and leaves full screen
 # on. Then full screen ends with something open, as when a browser takes
 # Escape for itself: it is still open in the page, over the app around the
@@ -6,20 +6,19 @@
 # Run it after dashboard.steps:
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
-#     --sizes desktop,phone,small \
+#     --sizes desktop,phone \
 #     --script scripts/walkthroughs/dashboard-full-screen.steps
 
 /
   eval=(async () => { const found = await (await fetch("/api/v1/search?q=Shop%20overview%2C%20weekly&type=dashboard&limit=50")).json(); const latest = found.items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]; location.assign(`/dashboard/${latest.id}`); })()
   expect=role=region[name="Orders" s]
-  wait=2000
+  settle
   eval=(() => { window.fullScreen = (want) => { const on = document.fullscreenElement !== null; if (on !== want) throw new Error(want ? "Full screen ended" : "Full screen is still on"); }; window.overTheApp = () => { const { left, right, top, bottom } = document.querySelector(".app-header").getBoundingClientRect(); const over = document.elementFromPoint((left + right) / 2, (top + bottom) / 2); if (!over.closest(".ui-dialog, .ui-dialog__overlay")) throw new Error("The app's top bar is drawn over the dialog"); }; })()
   click=role=button[name="Full screen" s]
   expect=role=button[name="Leave full screen"]
   # Share.
   click=role=button[name="Share" s]
   expect=role=dialog[name=/^Share/]
-  wait=300
   shot=01-share
   click=role=dialog[name=/^Share/] >> role=button[name="Close"]
   expect-none=role=dialog
@@ -42,7 +41,6 @@
   click=role=button[name="Options for Orders" s]
   click=role=menuitem[name="Expand"]
   expect=role=dialog[name="Orders" s]
-  wait=500
   shot=02-card-opened-large
   click=role=dialog[name="Orders" s] >> role=button[name="Close"]
   expect-none=role=dialog
@@ -51,10 +49,9 @@
   click-if-visible=role=button[name=/^Filters/]
   click=role=button[name=/^Status/]
   click=role=dialog >> text=Completed
-  wait=300
   shot=03-filter
   press=Escape
-  wait=300
+  settle
   click-if-visible=role=dialog[name="Filters"] >> role=button[name="Close"]
   expect-none=role=dialog
   eval=fullScreen(true)
@@ -77,7 +74,6 @@
   press=Control+k
   click=role=option[name=/^Home/]
   expect=role=alertdialog[name="Leave without saving?"]
-  wait=300
   shot=04-confirmation
   click=role=alertdialog >> role=button[name="Cancel"]
   expect-none=role=alertdialog
@@ -87,9 +83,8 @@
   click=role=menuitem[name="Link"]
   fill=role=textbox[name=/^Address/]::https://example.com/a
   eval=document.exitFullscreen()
-  wait=300
-  eval=fullScreen(false)
-  eval=overTheApp()
+  until=fullScreen(false)
+  until=overTheApp()
   type=bc
   expect-value=role=textbox[name=/^Address/]::https://example.com/abc
   shot=05-link-after-full-screen
@@ -102,9 +97,8 @@
   click=role=button[name="Share" s]
   expect=role=dialog[name=/^Share/]
   eval=document.exitFullscreen()
-  wait=300
-  eval=fullScreen(false)
-  eval=overTheApp()
+  until=fullScreen(false)
+  until=overTheApp()
   shot=06-share-after-full-screen
   click=role=dialog[name=/^Share/] >> role=button[name="Close"]
   expect-none=role=dialog

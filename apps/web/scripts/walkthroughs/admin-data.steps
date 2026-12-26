@@ -35,15 +35,15 @@
   |click=role=link[name="Describe its tables"]|expect=role=link[name=/^Orders/]|shot=tables
   |click=role=link[name=/^Orders/]|expect=role=textbox[name=/Display name of the table/]|shot=table
   |fill=role=textbox[name=/Display name of the table/]::Shop orders|press=Enter
-  |expect=.dm-edited|wait=300|shot=edited
-  |click=role=button[name="More about Amount eur"]|wait=300|shot=field
+  |expect=.dm-edited|shot=edited
+  |click=role=button[name="More about Amount eur"]|shot=field
   |click=role=button[name=/Put back what sync found for Display name of/]|expect-none=.dm-edited
-  |wait=300|shot=put-back
+  |shot=put-back
 # A change that cannot be saved stays, above the rows, with Try again; leaving asks first.
   |api-fail=**/api/v1/fields/*
   |fill=role=textbox[name=/Display name of the field amount_eur/]::Amount|press=Enter
-  |expect=role=button[name="Try again"]|wait=300|shot=save-failed
-  |click-if-visible=role=link[name="All tables"]|wait=200|shot=list-unsaved
+  |expect=role=button[name="Try again"]|shot=save-failed
+  |click-if-visible=role=link[name="All tables"]|shot=list-unsaved
   |click=role=link[name=/^Customers/]|expect=role=textbox[name=/Display name of the field full_name/]
   |click-if-visible=role=link[name="All tables"]
   |click=role=link[name=/^Orders/]|expect=role=button[name="Try again"]|shot=kept
@@ -52,21 +52,17 @@
   |click=role=alertdialog >> role=button[name="Cancel"]|expect-none=role=alertdialog
   |click-if-visible=role=button[name="Close menu"]
   |online=**/api/v1/fields/*
-  |click=role=button[name="Try again"]|expect-none=role=button[name="Try again"]|wait=300|shot=retried
+  |click=role=button[name="Try again"]|expect-none=role=button[name="Try again"]|shot=retried
 # Removing it again, from its title row's menu, which asks for its name.
   |goto=/admin/datasources|click=role=link[name="Shop" s]|expect=role=heading[name="Shop" s]
   |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]
   |fill=role=dialog >> role=textbox::Shop|shot=remove
-  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300|shot=removed
+  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|shot=removed
 
 # The data model of the sample: choosing a source, searching its tables.
 /admin/data-model|shot=sources
   |click=role=link[name=/Sample data/]|expect=role=searchbox|shot=source
-  |fill=role=searchbox::order|wait=200|shot=search
-
-# Loading and failing.
-/admin/datasources|api-hold=**/api/v1/datasources|goto=/admin/datasources|wait=600|shot=loading
-/admin/datasources|api-fail=**/api/v1/datasources|goto=/admin/datasources|expect=text=Retry|shot=error
+  |fill=role=searchbox::order|shot=search
 
 # Someone who is not an administrator opening an admin address. Last: it signs them in.
 /admin/datasources|sign-in=${NOVI_WALKTHROUGH_MEMBER_EMAIL}::${NOVI_WALKTHROUGH_MEMBER_PASSWORD}

@@ -18,11 +18,9 @@
   click=role=combobox[name="Data source"]
   click=role=option[name="Sensors"]
   expect=role=combobox[name="Language"]
-  wait=300
   shot=01-sensors
   click=role=combobox[name="Language"]
   expect=role=option[name="InfluxQL"]
-  wait=300
   shot=02-languages
   click=role=option[name="InfluxQL"]
   expect=role=combobox[name="Language"] >> text=InfluxQL
@@ -37,7 +35,6 @@
   click=role=combobox[name="Type"]
   click=role=option[name="Number"]
   expect=role=combobox[name="Type"] >> text=Number
-  wait=300
   shot=03-value-only
   # Without a value its clause is left out: alpha and gamma, by the patterns.
   click=role=button[name="Run" s]
@@ -46,7 +43,6 @@
   expect=role=grid >> text=gamma
   expect-none=role=grid >> text=beta
   scroll=role=grid
-  wait=300
   shot=04-answer
   # With it, bound as a number: only gamma's readings are above 40.
   click=role=group[name="Filters"] >> role=button[name=/^Least/]
@@ -56,7 +52,6 @@
   expect=role=group[name="Filters"] >> role=button[name=/^Least.*40/]
   expect-none=role=grid >> text=alpha
   expect=role=grid >> text=gamma
-  wait=300
   shot=05-least
   click=role=group[name="Filters"] >> role=button[name=/^Least/]
   click=role=dialog[name="Least"] >> role=button[name="Clear"]
@@ -68,7 +63,6 @@
   expect=role=textbox[name="Question name"]
   expect=role=combobox[name="Language"] >> text=InfluxQL
   expect=role=grid >> text=gamma
-  wait=300
   shot=06-saved
 
 # Removing the source, from its title row's menu, which asks for its name.
@@ -80,5 +74,4 @@
   fill=role=dialog >> role=textbox::Sensors
   click=role=dialog >> role=button[name="Remove data source"]
   expect=text=Removed
-  wait=300
   shot=07-removed
