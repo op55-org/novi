@@ -5872,11 +5872,11 @@ PostgreSQL and 321 ms on ClickHouse, against 1.6 s and 185 ms for 128:
 the sort, not the window, is the cost.
 
 A million rows at one instant, read on by it a window at a time from the
-place after each (`windows.test.ts` of `packages/sql`, by the key and
-without one, both ways, windows of 7,777 to 10,000 rows): every row once,
-each window skipping only the row its place is at, and each at about the
-cost of the one before. No index serves the order, so each window sorts
-what is left.
+place after each (by the key and without one, both ways, windows of 7,777
+to 10,000 rows): each window costs about what the one before did. No index
+serves the order, so each window sorts what is left. That every row comes
+once, and that a window skips only the row its place is at, is held on
+few rows by `windows-ties.test.ts` of `packages/sql`.
 
 | Engine | First window | Median | Last |
 | --- | --- | --- | --- |
