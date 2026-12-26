@@ -162,6 +162,7 @@ export async function dataAudience(
   const ids = [...new Set(questionIds)];
   const scope = scopeFor(services, checker);
   await scope.loadQuestions(ids);
+  await scope.decideViewable(ids);
   const queries: Query[] = [];
   for (const id of ids) {
     const query = await shownQuery(services, checker, id);

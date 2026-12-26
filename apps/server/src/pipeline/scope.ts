@@ -193,6 +193,25 @@ export class QueryScope {
   }
 
   /**
+   * Decides together, for questions read together that are all about to be
+   * asked for, what `canViewQuestion` decides of each: where their
+   * dashboards are is read again now, once for all of them.
+   */
+  async decideViewable(ids: readonly string[]): Promise<void> {
+    const undecided = ids.flatMap((id) => {
+      const row = this.#read.get(id)?.row;
+      return row && !this.#viewable.has(id) ? [row] : [];
+    });
+    const owners = await ownerDashboards(this.db, undecided);
+    const placeOf = (row: QuestionRow) => questionPlace(row, owners) ?? "";
+    const levels = await this.checker.collectionLevels(undecided.flatMap((r) => placeOf(r) || []));
+    for (const row of undecided) {
+      const seen = contentAllows(levels.get(placeOf(row)) ?? "none", "view");
+      if (!this.#viewable.has(row.id)) this.#viewable.set(row.id, Promise.resolve(seen));
+    }
+  }
+
+  /**
    * Whether the subject may see a question's collection (or its dashboard's,
    * as it is when this is first asked): `view` or more.
    */
