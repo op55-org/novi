@@ -587,9 +587,12 @@ by what its first 10,000 rows hold:
   hides from someone included.
 - A table's rows are read in the order SQLite keeps them, so an index
   changes nothing. A view is read as it gives its rows.
-- Each table is read by one statement with a limit of 30 seconds, as
-  upkeep: it takes one of the data source's statements, never the last. A
-  source limited to one statement at a time is not read.
+- Each table is read by one statement for every 50 such columns, one after
+  another, within 30 seconds in all. They are upkeep: they take one of the
+  data source's statements, never the last. A source limited to one
+  statement at a time is not read.
+- A sync that stops while it reads a table has not recorded it. Taken up
+  again, it reads that table from the start, and goes on after it.
 - A column that cannot be read keeps the type it had, or its
   declaration's, and the sync's status names the table.
 - Text that comes only after those rows is shown as missing, and the result

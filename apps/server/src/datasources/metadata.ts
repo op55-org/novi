@@ -442,6 +442,28 @@ export async function holdSource(executor: Executor, datasourceId: string): Prom
 }
 
 /**
+ * Holds a source's row as `holdSource` does, if `round` is still its round
+ * (`dataSources.syncRound`). A pass of a sync asks this first in each of its
+ * transactions, and a profile before it writes what it read: false means
+ * the round is over (another began, the connection or the schemas changed,
+ * or the source is gone), and nothing may be written. Held until the
+ * transaction ends, so no change of the round, and no edit of the source's
+ * tables or fields, comes between the check and the writes.
+ */
+export async function holdRound(
+  executor: Executor,
+  datasourceId: string,
+  round: number,
+): Promise<boolean> {
+  const held = await executor
+    .select({ id: dataSources.id })
+    .from(dataSources)
+    .where(and(eq(dataSources.id, datasourceId), eq(dataSources.syncRound, round)))
+    .for("no key update");
+  return held.length > 0;
+}
+
+/**
  * Raises a source's metadata generation: what its tables and fields are
  * has changed. What questions read through its keys may have changed too,
  * and until that is worked out again a list hides those questions from

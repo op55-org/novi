@@ -22,7 +22,7 @@ import type { Services } from "../services.ts";
 import { finishPublishedFiles } from "../uploads/copy.ts";
 import { uploadedFields } from "./field.ts";
 import { addUntyped, asksKinds, readPageKinds, untypedWords } from "./kinds.ts";
-import { advanceMetadataGeneration } from "./metadata.ts";
+import { advanceMetadataGeneration, holdRound } from "./metadata.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
 /**
@@ -387,24 +387,6 @@ function newField(
     createdAt: now,
     updatedAt: now,
   };
-}
-
-/**
- * Holds the source's row for the transaction, if `round` is still its
- * round. A pass asks this first in each of its transactions: false means
- * the round is over (the connection or the schemas changed, or the source
- * is gone), and the pass must write nothing. Held until the transaction
- * ends, so no change of the round, and no edit of the source's tables or
- * fields (`holdSource`), comes between the check and the writes; `FOR NO
- * KEY UPDATE`, so runs recording executions on the source do not wait.
- */
-async function holdRound(tx: Executor, datasourceId: string, round: number): Promise<boolean> {
-  const held = await tx
-    .select({ id: dataSources.id })
-    .from(dataSources)
-    .where(and(eq(dataSources.id, datasourceId), eq(dataSources.syncRound, round)))
-    .for("no key update");
-  return held.length > 0;
 }
 
 /**

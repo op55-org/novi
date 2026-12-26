@@ -16,7 +16,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
-import { fields, queryExecutions } from "../src/db/schema.ts";
+import { fields, queryExecutions, tables } from "../src/db/schema.ts";
 import { profileDatasource } from "../src/pipeline/profile.ts";
 import { valuesOf } from "../src/pipeline/values.ts";
 import {
@@ -442,6 +442,35 @@ it("forgets the values of a column whose type changed, whatever a late profile s
   expect(await choices("quotes", "price")).toEqual([7, 12, 17]);
   await profileDatasource(services, world.ids.source);
   expect(await price()).toMatchObject({ fingerprint: { min: 7, max: 17 } });
+});
+
+it("keeps no values of a profile two syncs overtook, though the type is the one it sampled", async () => {
+  const { services } = world.server;
+  shop.exec("CREATE TABLE terms (price EURO); INSERT INTO terms VALUES (12), ('TBC')");
+  await syncDatasource(services, world.ids.source);
+  let reads = 0;
+  services.pipeline.hooks.add("afterExecute", async (view) => {
+    if (!view.tables.some((table) => table.table === "terms") || ++reads !== 2) return undefined;
+    // Its list is read. The column turns to numbers and back before it is written.
+    shop.exec("UPDATE terms SET price = 17 WHERE price = 'TBC'");
+    await syncDatasource(services, world.ids.source);
+    expect(await types("terms")).toEqual({ price: "decimal" });
+    shop.exec("UPDATE terms SET price = 'Ready' WHERE price = 17");
+    await syncDatasource(services, world.ids.source);
+    return undefined;
+  });
+  await profileDatasource(services, world.ids.source);
+  expect(reads).toBeGreaterThan(2);
+  expect(await types("terms")).toEqual({ price: "string" });
+  expect(await choices("terms", "price")).toEqual(["12", "Ready"]);
+  // The next pass takes the table first, and what it lists is kept.
+  await profileDatasource(services, world.ids.source, { tables: 1, budgetMs: 60_000 });
+  const [kept] = await services.db
+    .select({ fingerprint: fields.fingerprint })
+    .from(fields)
+    .innerJoin(tables, eq(tables.id, fields.tableId))
+    .where(eq(tables.name, "terms"));
+  expect(kept?.fingerprint).toMatchObject({ values: ["12", "Ready"] });
 });
 
 it("reads the values as upkeep of the source, on the one connection it has", async () => {
