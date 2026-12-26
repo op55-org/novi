@@ -24,7 +24,7 @@ import {
   secretKeys,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectDriver } from "../src/datasources/driver-words.ts";
 import { agentUsage, fields, jobs, queryExecutions, rateLimits, tables } from "../src/db/schema.ts";
 import {
@@ -42,6 +42,7 @@ import {
   type TestClient,
   type TestServer,
 } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * Every engine Novi has, its driver replaced by one that quotes the
@@ -258,7 +259,7 @@ beforeAll(async () => {
   await turnOnAgents(admin, { results: "rows" });
   const { secret } = await makeToken(admin, ["content:read", "data:read"]);
   agent = await connectAgent(server, secret);
-}, 60_000);
+});
 afterAll(async () => {
   await agent?.close();
   await server?.stop();
@@ -271,12 +272,18 @@ async function runJobs(): Promise<void> {
   }
 }
 
-/** Has the driver speak at `at` in each of its ways, and asks for each of `asks` then. */
+/**
+ * Has the driver speak at `at` and asks for each of `asks` then: in each of its ways where
+ * `every`, else as a library does. How a thing is said is told apart in code all engines
+ * share, so it is tried on one of them; that each engine is heard through it, on every one.
+ */
 async function whileItSpeaks(
   at: Moment,
   asks: Readonly<Record<string, () => Promise<unknown>>>,
+  every = true,
 ): Promise<void> {
-  for (const [way, made] of Object.entries(ERRORS)) {
+  const ways = Object.entries(ERRORS);
+  for (const [way, made] of every ? ways : ways.filter(([way]) => way === "a library's")) {
     for (const [name, ask] of Object.entries(asks)) {
       // What an earlier ask used up, and the sync it left to be tried again.
       for (const table of [rateLimits, agentUsage, jobs]) await server.services.db.delete(table);
@@ -330,6 +337,7 @@ describe("a driver that quotes its source's secrets", () => {
   it.each(databases.map((engine) => [engine.driver.id, engine] as const))(
     "is heard without them, on %s",
     async (engineId, engine) => {
+      const every = engine === databases[0];
       const id = await added(engineId);
       await runJobs();
       const [field] = await server.services.db
@@ -376,48 +384,55 @@ describe("a driver that quotes its source's secrets", () => {
       };
 
       await moved(id);
-      await whileItSpeaks("connect", { ...testing(engineId, id), ...reading, ...syncing(id) });
-      await whileItSpeaks("test", testing(engineId, id));
-      await whileItSpeaks("list", syncing(id));
-      await whileItSpeaks("list later", syncing(id));
+      await whileItSpeaks(
+        "connect",
+        { ...testing(engineId, id), ...reading, ...syncing(id) },
+        every,
+      );
+      await whileItSpeaks("test", testing(engineId, id), every);
+      await whileItSpeaks("list", syncing(id), every);
+      await whileItSpeaks("list later", syncing(id), every);
       for (const at of ["run", "rows", "rows later", "stop"] as const) {
-        await whileItSpeaks(at, reading);
+        await whileItSpeaks(at, reading, every);
       }
-      await whileItSpeaks("close", {
-        "a replaced pool": async () => {
-          await admin.ok(datasourceRoutes.testSaved, { params: { id } });
-          const said = "Closing a data source's connections failed.";
-          const closed = () => server.logs.lines.filter((line) => line.msg === said).length;
-          const before = closed();
-          await moved(id);
-          await vi.waitFor(() => expect(closed()).toBeGreaterThan(before));
+      await whileItSpeaks(
+        "close",
+        {
+          "a replaced pool": async () => {
+            await admin.ok(datasourceRoutes.testSaved, { params: { id } });
+            const said = "Closing a data source's connections failed.";
+            const closed = () => server.logs.lines.filter((line) => line.msg === said).length;
+            const before = closed();
+            await moved(id);
+            await waitFor(() => closed() > before, "the failed close to be logged");
+          },
+          "a tested connection": async () => {
+            const before = spoke;
+            const told = await admin.ok(datasourceRoutes.test, {
+              body: { engine: engineId, settings: settings("elsewhere") },
+            });
+            await waitFor(() => spoke > before, "the driver to speak as it closes");
+            return told;
+          },
         },
-        "a tested connection": async () => {
-          const before = spoke;
-          const told = await admin.ok(datasourceRoutes.test, {
-            body: { engine: engineId, settings: settings("elsewhere") },
-          });
-          await vi.waitFor(() => expect(spoke).toBeGreaterThan(before));
-          return told;
-        },
-      });
+        every,
+      );
     },
-    60_000,
   );
 
   it.each(given.map((kind) => kind.id))(
     "is heard without them, on %s, whose service is copied",
     async (kind) => {
       words = `${WORDS}, for ${SESSION}`;
+      const every = kind === given[0]?.id;
       const id = await added(kind);
-      await whileItSpeaks("connect", { ...testing(kind, id), ...syncing(id) });
-      await whileItSpeaks("test", testing(kind, id));
+      await whileItSpeaks("connect", { ...testing(kind, id), ...syncing(id) }, every);
+      await whileItSpeaks("test", testing(kind, id), every);
       for (const at of ["list", "run", "rows", "rows later"] as const) {
-        await whileItSpeaks(at, syncing(id));
+        await whileItSpeaks(at, syncing(id), every);
       }
-      await whileItSpeaks("close", testing(kind, id));
+      await whileItSpeaks("close", testing(kind, id), every);
     },
-    60_000,
   );
 
   it("leaves none in the log or in a run's row, where its words are kept without them", async () => {
