@@ -94,16 +94,20 @@ describe("one person's combined downloads", () => {
         heldResultBytes: 2 * SHARE,
         // A tenth of a result, so a result's growing, not its first grant, meets the share.
         resultGrantBytes: RESULT / 10,
-        queueWaitMs: 4_000,
+        queueWaitMs: 3_000,
         perUser: 1,
       },
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
-  it("keep at most their share, another person is served at once, and their own next question and download are refused in words of their own", async () => {
+  /** Five downloads the builder reads a little of and then leaves, with what each holds. */
+  const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+  let builder: string;
+
+  it("keep at most their share", async () => {
     const { memory } = world.server.services.pipeline;
-    const builder = (await world.clients.builder.me()).user.id;
+    builder = (await world.clients.builder.me()).user.id;
     const first = await download(world, numbersOfCustomers(world));
     expect(first.status).toBe(200);
     // What one held answer of 4,286 rows is counted at. While a download runs, its person keeps
@@ -119,15 +123,16 @@ describe("one person's combined downloads", () => {
       expect(next.status).toBe(200);
       open.push(next);
     }
-    // Read a little of each, then nothing: five slow downloads.
-    const readers = open.map((response) =>
-      (response.body as ReadableStream<Uint8Array>).getReader(),
-    );
-    for (const reader of readers) await reader.read();
+    for (const { body } of open) {
+      const reader = (body as ReadableStream<Uint8Array>).getReader();
+      await reader.read();
+      readers.push(reader);
+    }
     expect(memory.heldBy(builder)).toBe(5 * one);
+  });
 
-    // Their own question, whose result grows past their share, waits for it, and another
-    // person's, asked after, runs.
+  it("leave their own next question waiting, refused in words of its own, and serve another person at once", async () => {
+    const { memory } = world.server.services.pipeline;
     let theirsAnswered = false;
     const theirs = rawRequest(world.server, world.clients.builder, runRoutes.adHoc, {
       body: { query: numbersOfCustomers(world) },
@@ -152,8 +157,9 @@ describe("one person's combined downloads", () => {
       .map((line) => JSON.parse(line) as { type: string; error?: unknown })
       .find((event) => event.type === "error");
     expect(refusal?.error).toMatchObject({ code: "rate-limited", message: OWN_SHARE });
+  });
 
-    // And so does a sixth download.
+  it("refuse a sixth in the same words, and hold nothing once closed", async () => {
     const sixth = await download(world, numbersOfCustomers(world));
     expect(sixth.status).toBe(429);
     expect(((await sixth.json()) as { error: unknown }).error).toMatchObject({
@@ -169,7 +175,7 @@ describe("a combined download's file", () => {
   let world: CombinedWorld;
   beforeAll(async () => {
     world = await buildCombinedWorld({ numbers: 5_000 });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("is queued a piece at a time, and its answer is held until the client has taken its last piece", async () => {
@@ -203,7 +209,7 @@ describe("one person's statements, on the default limits", () => {
   beforeAll(async () => {
     holds = createHolds();
     world = await buildCombinedWorld({ holds });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("run as many at once as their places let, each holding its first grant as theirs once it has a connection", async () => {
@@ -249,7 +255,7 @@ describe("a download's time limit", () => {
       runLimits: { downloadTimeoutMs: LIMIT_MS },
     });
     expect(world.server.services.pipeline.limits.stallMs).toBeGreaterThan(LIMIT_MS);
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
   // The clock stands still but where a test moves it, so what the run and its file take
   // of the machine takes nothing from their time.
@@ -332,7 +338,7 @@ describe("what a held answer costs", () => {
       numbers: 2_700,
       shopSql: "CREATE TABLE few AS SELECT * FROM numbers WHERE id <= 1000",
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   setFlagsFromString("--expose-gc");
