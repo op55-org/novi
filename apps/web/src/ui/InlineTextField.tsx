@@ -26,7 +26,9 @@ export interface InlineTextFieldProps {
    * the field is a save on its way: Enter, leaving it, and Retry do
    * nothing, decided at the press. When it fails, the field keeps what was
    * typed (the page must not put the saved text back) and says why under
-   * it, with Retry; the page says nothing more.
+   * it, with Retry; the page says nothing more. Returning nothing says
+   * there is nothing to save (the text is the saved one again), and a
+   * failure still shown goes.
    */
   // biome-ignore lint/suspicious/noConfusingVoidType: a page whose saves the field need not wait for returns nothing at all.
   onSave: (text: string) => void | Promise<unknown>;
@@ -35,6 +37,13 @@ export interface InlineTextFieldProps {
    * this way saves nothing.
    */
   onDrop: () => void;
+  /**
+   * Whether what is typed differs from what is saved, as the page compares
+   * them. Once it does not, there is nothing left to save: a failure still
+   * shown goes at once, with the keyboard still in the field. A page that
+   * does not say has it go when the field is left.
+   */
+  changed?: boolean;
   /**
    * Text submitted before the page was loaded again and not saved yet: the
    * field sends it once when it appears, as Enter would, and shows its
@@ -80,6 +89,7 @@ export function InlineTextField({
   onChange,
   onSave,
   onDrop,
+  changed = true,
   resend,
   multiline = false,
   rows = 2,
@@ -96,6 +106,7 @@ export function InlineTextField({
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ text: string; error: unknown } | null>(null);
+  if (!changed && failure !== null) setFailure(null);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -108,7 +119,10 @@ export function InlineTextField({
   const save = (text: string) => {
     if (sending.current) return;
     const answer = onSave(text);
-    if (!(answer instanceof Promise)) return;
+    if (!(answer instanceof Promise)) {
+      setFailure(null);
+      return;
+    }
     sending.current = true;
     setBusy(true);
     setFailure(null);

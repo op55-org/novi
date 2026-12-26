@@ -11,6 +11,8 @@ import {
   type GroupOverlap,
   grantChangeEffect,
   groupGrantAt,
+  resolveSourceAccess,
+  resolveTableAccess,
 } from "../src/index.ts";
 
 /**
@@ -201,12 +203,44 @@ describe("the tables that decide a change, without every table", () => {
   const levels: DataGrant["level"][] = ["none", "view", "query"];
   const overlap: GroupOverlap = { groupId: sales, within: [wide], sharing: ["g-other"] };
 
-  /** A small seeded generator, so a failure names grants that can be read again. */
+  /**
+   * A small seeded generator (xorshift, 32 bits), so a failure names grants
+   * that can be read again: it repeats only after 2^32 - 1 choices, and a
+   * choice among few is as good as one among many.
+   */
   function random(seed: number) {
     let state = seed;
     return (n: number) => {
-      state = (state * 1103515245 + 12345) % 2147483648;
-      return state % n;
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) % n;
+    };
+  }
+
+  /** What was tried of changes: that no two are the same, and how many did what to a grant of Sales's. */
+  function trials() {
+    const seen = new Set<string>();
+    const did = { removed: 0, changed: 0, added: 0 };
+    const place = (each: DataGrant) => JSON.stringify(each.scope);
+    return {
+      did,
+      distinct: () => seen.size,
+      note(before: DataGrant[], after: DataGrant[]) {
+        seen.add(JSON.stringify([before, after]));
+        const held = (grants: DataGrant[]) =>
+          new Map(
+            grants.flatMap((each) =>
+              each.groupId === sales ? [[place(each), JSON.stringify(each)] as const] : [],
+            ),
+          );
+        const [had, has] = [held(before), held(after)];
+        for (const [at, each] of had) {
+          if (!has.has(at)) did.removed += 1;
+          else if (has.get(at) !== each) did.changed += 1;
+        }
+        for (const at of has.keys()) if (!had.has(at)) did.added += 1;
+      },
     };
   }
 
@@ -251,7 +285,7 @@ describe("the tables that decide a change, without every table", () => {
 
   it("decides as every table does, over many changes", () => {
     const pick = random(7);
-    let compared = 0;
+    const tried = trials();
     for (let round = 0; round < 2000; round += 1) {
       const others = grantsFrom(pick).filter((each) => each.groupId !== sales);
       const before = [...others, ...grantsFrom(pick).filter((each) => each.groupId === sales)];
@@ -268,9 +302,104 @@ describe("the tables that decide a change, without every table", () => {
         grantChangeEffect(before, after, sales, source, deciding, overlap),
         JSON.stringify({ before, after }),
       ).toEqual(grantChangeEffect(before, after, sales, source, catalog, overlap));
-      compared += 1;
+      tried.note(before, after);
     }
-    expect(compared).toBe(2000);
+    expect(tried.distinct()).toBe(2000);
+    for (const times of Object.values(tried.did)) expect(times).toBeGreaterThan(500);
+  });
+
+  /**
+   * The effect as its words say it: what a member has in the group, and in
+   * it and one other, on the source and on every table, before and after.
+   */
+  function asDefined(before: DataGrant[], after: DataGrant[]): GrantChangeEffect {
+    const access = (grants: DataGrant[], groupIds: string[]) => [
+      resolveSourceAccess(grants, new Set(groupIds), source),
+      ...catalog.map((table) => resolveTableAccess(grants, new Set(groupIds), source, table)),
+    ];
+    const same = (...groupIds: string[]) =>
+      JSON.stringify(access(before, groupIds)) === JSON.stringify(access(after, groupIds));
+    if (same(sales)) return { kind: "own" };
+    const whole = [EVERYONE_GROUP_ID, ...overlap.within].find((other) => same(sales, other));
+    if (whole !== undefined) return { kind: "nothing", groupId: whole };
+    const groupIds = overlap.sharing.filter((other) => same(sales, other));
+    return groupIds.length > 0 ? { kind: "some", groupIds } : { kind: "changes" };
+  }
+
+  it("is what the access rules give, whichever of a group's grants change", () => {
+    const pick = random(11);
+    const tried = trials();
+    const kinds = new Set<string>();
+    for (let round = 0; round < 2000; round += 1) {
+      const before = grantsFrom(pick);
+      // Some of Sales's grants go, one changes its level, and one of its places gets its first.
+      const after = before.flatMap((each) => {
+        if (each.groupId !== sales || pick(2) === 0) return [each];
+        return pick(2) === 0 ? [] : [grant(sales, each.scope, levels[pick(3)] ?? "none")];
+      });
+      const added = grantsFrom(pick).find(
+        (each) =>
+          each.groupId === sales &&
+          !after.some(
+            (held) =>
+              held.groupId === sales && JSON.stringify(held.scope) === JSON.stringify(each.scope),
+          ),
+      );
+      if (added && pick(2) === 0) after.push(added);
+      const effect = grantChangeEffect(before, after, sales, source, catalog, overlap);
+      expect(effect, JSON.stringify({ before, after })).toEqual(asDefined(before, after));
+      kinds.add(effect.kind);
+      tried.note(before, after);
+    }
+    expect([...kinds].sort()).toEqual(["changes", "nothing", "own", "some"]);
+    // Each kind of edit, over and over, and never the same change twice.
+    expect(tried.distinct()).toBe(2000);
+    for (const times of Object.values(tried.did)) expect(times).toBeGreaterThan(500);
+  });
+
+  it("goes over a source's grants once for each exception judged, not once for each table", () => {
+    /** Times a grant's group is looked at while each group's exception is judged, as a page of them is. */
+    function looksFor(groupCount: number): number {
+      let looks = 0;
+      const counted = (groupId: string, scope: DataGrant["scope"], level: DataGrant["level"]) => ({
+        datasourceId: source,
+        scope,
+        level,
+        get groupId() {
+          looks += 1;
+          return groupId;
+        },
+      });
+      const each = Array.from({ length: groupCount }, (_, n) => n);
+      const grants = each.flatMap((n) => [
+        counted(`g-${n}`, { kind: "schema", schema: `s-${n % 10}` }, "view"),
+        counted(`g-${n}`, { kind: "table", tableId: `t-${n}` }, "query"),
+      ]);
+      const places: GrantedPlaces = {
+        tables: new Map(each.map((n) => [`t-${n}`, `s-${n % 10}`])),
+        schemas: new Map(each.map((n) => [`s-${n % 10}`, 100])),
+        tableCount: 2000,
+      };
+      for (const n of each) {
+        const before = grants.filter((_, at) => at !== n * 2 + 1);
+        const effect = grantChangeEffect(
+          before,
+          grants,
+          `g-${n}`,
+          source,
+          decidingTables([...before, ...grants], source, places),
+          undefined,
+        );
+        expect(effect).toEqual({ kind: "changes" });
+      }
+      return looks / (groupCount * grants.length);
+    }
+    // Looks at each grant for each exception: as many with four times the grants. Two find the
+    // group's own, before and after; deciding among every group's, or on every table, adds more
+    // than the few its own take.
+    const few = looksFor(20);
+    expect(looksFor(80)).toBeLessThanOrEqual(few);
+    expect(few).toBeLessThan(4);
   });
 
   /** Changes each stand-in decides: what they do shows only on tables no grant names. */

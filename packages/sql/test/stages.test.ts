@@ -2,7 +2,7 @@ import type { Expr, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { compile, type Dialect } from "../src/index.ts";
 import { type Engine, forEachDialect, forEachEngine, run, tidy, type Value } from "./engines.ts";
 import { DATASOURCE, schemaOf } from "./fixtures.ts";
 import { ALL, BIN, compiled, createStaged, DAY, relation, settings } from "./staged.ts";
@@ -14,6 +14,12 @@ import { ALL, BIN, compiled, createStaged, DAY, relation, settings } from "./sta
  * limit larger than its rows), on every engine; and the engine prunes with
  * it, as DuckDB's plan and ClickHouse's granules show.
  */
+
+/** The stored column at the start of a range, as it is or read as a double. */
+function fromX(dialect: Dialect): RegExp {
+  const column = dialect.quoteIdentifier("x").replace(/[[\]]/g, "\\$&");
+  return new RegExp(`\\.${column}(?: AS double\\))? >= `);
+}
 
 forEachEngine(({ engines, it }) => {
   beforeAll(async () => {
@@ -135,9 +141,9 @@ forEachEngine(({ engines, it }) => {
         });
         // Through both of the question's stages into the one that bins, the table's:
         // a range of the stored column there, which a limit keeps it out of.
-        const stored = `.${engine.dialect.quoteIdentifier("x")} >= `;
-        expect(moved.request.text).toContain(stored);
-        expect(kept.request.text).not.toContain(stored);
+        const stored = fromX(engine.dialect);
+        expect(moved.request.text).toMatch(stored);
+        expect(kept.request.text).not.toMatch(stored);
       }
     });
 
@@ -187,11 +193,11 @@ forEachDialect((descriptor) => {
         ...(limit === undefined ? {} : { limit }),
       });
       // Moved: the first select compares x with the bin's edges, and the outer one has no filter.
-      const range = `.${dialect.quoteIdentifier("x")} >= `;
+      const range = fromX(dialect);
       // What is applied after the first stage groups its rows.
       const outermost = (text: string) => text.slice(text.lastIndexOf("GROUP BY"));
       const moved = compiled(descriptor, [first(), { filters: [filter] }]).request.text;
-      expect(moved).toContain(range);
+      expect(moved).toMatch(range);
       expect(outermost(moved)).not.toMatch(/WHERE/);
       // Not past a limit, nor a filter reading two columns, nor a summary.
       for (const stages of [
@@ -200,7 +206,7 @@ forEachDialect((descriptor) => {
         [first(), { filters: [call("=", [col("count"), lit(1)])] }],
       ] as Stage[][]) {
         const text = compiled(descriptor, stages).request.text;
-        expect(text).not.toContain(range);
+        expect(text).not.toMatch(range);
         expect(outermost(text)).toMatch(/WHERE/);
       }
     });

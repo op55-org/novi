@@ -1,11 +1,11 @@
 import type { Json, ResultColumn } from "@novi/core";
-import { family } from "@novi/viz";
+import { family, ownValue } from "@novi/viz";
 import { Plus, X } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, NumberField, Select, Switch, TextField } from "../../../ui/index.ts";
 import { isChanged, type SettingPath, storedAt } from "../sparse.ts";
-import type { PanelContext } from "./context.ts";
+import type { HeldPart, PanelContext } from "./context.ts";
 import { PaletteSelect } from "./controls.tsx";
 import { SettingRow } from "./SettingRow.tsx";
 
@@ -58,7 +58,7 @@ function timeExample(pattern: string): string {
     "%Y-%m-%d %H:%M:%S": "2026-01-05 14:30:00",
     "%H:%M": "14:30",
   };
-  return examples[pattern] ?? pattern;
+  return ownValue(examples, pattern) ?? pattern;
 }
 
 const isObject = (value: Json | undefined): value is { [key: string]: Json } =>
@@ -132,6 +132,8 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
     else context.set(path, next);
   };
 
+  const hold = (key: string, part: HeldPart) => context.hold([...path, key], part);
+
   return (
     <SettingRow
       label={label}
@@ -143,7 +145,7 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
       {() => (
         <div className="viz-format">
           {kind === "number" ? (
-            <NumberFormat display={display} update={update} />
+            <NumberFormat display={display} update={update} hold={hold} />
           ) : kind === "temporal" ? (
             <TimeFormat display={display} update={update} />
           ) : null}
@@ -160,7 +162,7 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
               />
             )}
           </FormatField>
-          {kind === "number" ? <Thresholds display={display} update={update} /> : null}
+          {kind === "number" ? <Thresholds display={display} update={update} hold={hold} /> : null}
         </div>
       )}
     </SettingRow>
@@ -169,7 +171,14 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
 
 type Update = (patch: { [key: string]: Json | undefined }) => void;
 
-function NumberFormat({ display, update }: { display: Display; update: Update }) {
+interface NumbersProps {
+  display: Display;
+  update: Update;
+  /** Holds what one field edits of a key of the display (`PanelContext.hold`). */
+  hold: (key: string, part: HeldPart) => () => void;
+}
+
+function NumberFormat({ display, update, hold }: NumbersProps) {
   const format = display.format;
   const style = numberStyle(format);
   const options = isObject(format) ? format : {};
@@ -220,6 +229,11 @@ function NumberFormat({ display, update }: { display: Display; update: Update })
               min={0}
               max={10}
               value={decimals}
+              hold={() =>
+                hold("format", {
+                  values: [["minimumFractionDigits"], ["maximumFractionDigits"]],
+                })
+              }
               placeholder={t("Automatic")}
               onValueChange={(value) =>
                 set(
@@ -319,32 +333,31 @@ function TimeFormat({ display, update }: { display: Display; update: Update }) {
 }
 
 interface Step {
-  value: number | null;
+  value: number;
   color: string;
 }
 
 /** Colors by value: a base color, and from each value up, another. */
-function Thresholds({ display, update }: { display: Display; update: Update }) {
+function Thresholds({ display, update, hold }: NumbersProps) {
   const thresholds = isObject(display.thresholds) ? display.thresholds : null;
   const base = typeof thresholds?.base === "string" ? thresholds.base : null;
   const steps: Step[] = Array.isArray(thresholds?.steps)
     ? thresholds.steps.flatMap((step): Step[] =>
         isObject(step) && typeof step.color === "string"
-          ? [{ value: typeof step.value === "number" ? step.value : null, color: step.color }]
+          ? [{ value: typeof step.value === "number" ? step.value : 0, color: step.color }]
           : [],
       )
     : [];
+  const written = (nextBase: string | null, nextSteps: Step[]): Json => ({
+    ...(nextBase !== null ? { base: nextBase } : {}),
+    steps: nextSteps.map((step) => ({ value: step.value, color: step.color })),
+  });
   const write = (nextBase: string | null, nextSteps: Step[]) => {
     if (nextBase === null && nextSteps.length === 0) {
       update({ thresholds: undefined });
       return;
     }
-    update({
-      thresholds: {
-        ...(nextBase !== null ? { base: nextBase } : {}),
-        steps: nextSteps.map((step) => ({ value: step.value ?? 0, color: step.color })),
-      },
-    });
+    update({ thresholds: written(nextBase, nextSteps) });
   };
   return (
     <fieldset className="viz-format__thresholds">
@@ -365,7 +378,14 @@ function Thresholds({ display, update }: { display: Display; update: Update }) {
           <NumberField
             size="compact"
             aria-label={t("Step {number} starts at", { number: index + 1 })}
+            needed
             value={step.value}
+            hold={() =>
+              hold("thresholds", {
+                values: [["steps", String(index), "value"]],
+                written: written(base, steps),
+              })
+            }
             onValueChange={(value) =>
               write(
                 base,

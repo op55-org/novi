@@ -92,7 +92,7 @@ export function reported(
  * titles): a chart of any of them is drawn without; every other is drawn
  * once with its titles, its rules and text beside them with none.
  */
-const UNTITLED = new Set(["geopoint", "geoshape"]);
+const UNTITLED = new Set(["geopoint"]);
 
 /** A tooltip's hit target: an unfilled shape that takes the pointer and holds only its title. */
 const HIT_TARGET = /<([a-z]+)\b[^>]*pointer-events="all"[^>]*><title>[^<]*<\/title><\/\1>/g;

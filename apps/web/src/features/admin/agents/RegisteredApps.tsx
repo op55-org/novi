@@ -7,7 +7,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
-import { useSubmit } from "../../../app/saving.tsx";
+import { useSayFailed, useSubmit } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -123,6 +123,7 @@ function RegisterDialog({
   onMade: () => void;
 }) {
   const toast = useToast();
+  const sayFailed = useSayFailed();
   const make = useSubmit();
   const [name, setName] = useState("");
   const [addresses, setAddresses] = useState("");
@@ -169,13 +170,15 @@ function RegisterDialog({
         setMade(answer);
         onMade();
       },
-      doneAfterLeaving: (answer) => {
+      left: (end) => {
+        if ("error" in end)
+          return sayFailed(t("Novi could not register “{name}”", { name: body.name }), end.error);
         onMade();
-        if (answer.secret === null) return;
+        if (end.result.secret === null) return;
         toast({
           tone: "error",
           title: t("“{name}” was registered but its secret was not shown", {
-            name: answer.app.name,
+            name: end.result.app.name,
           }),
           description: t("Remove it and register it again."),
         });

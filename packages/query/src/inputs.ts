@@ -1,15 +1,25 @@
-import type {
-  FieldOrigin,
-  NativeQuery,
-  NativeSyntax,
-  Parameter,
-  ParameterTarget,
-  Query,
+import {
+  asItLooks,
+  type FieldOrigin,
+  type NativeQuery,
+  type NativeSyntax,
+  type Parameter,
+  type ParameterTarget,
+  type Query,
 } from "@novi/core";
-import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
+import { calculation, defined, type Question } from "./calculations.ts";
+import { choiceLabels, exprText, humanize } from "./display.ts";
+import { generatedName } from "./names.ts";
+import { filterOptions } from "./parameters.ts";
+import type {
+  From,
+  ResolvedExpr,
+  ResolvedQuery,
+  ResolvedRelation,
+  ResolvedStage,
+  ScopeColumn,
+} from "./resolved.ts";
 import { lex } from "./template.ts";
-
-type Question = (id: string) => ResolvedQuery | null | undefined;
 
 /** A field qualified even when the query reading it belongs to another source. */
 export type InputField = Required<
@@ -38,10 +48,10 @@ function trace(question?: Question) {
     if (expr.kind === "custom") return fields(query, stage, expr.definition);
     if (expr.kind === "call") {
       const unique = new Map<string, InputField>();
-      const values = expr.fn.valueArguments;
-      const returned = values === "all" ? "all" : values?.(expr);
+      const values = expr.fn.valueArguments ?? "all";
+      const returned = typeof values === "function" ? new Set(values(expr)) : values;
       for (const [index, arg] of expr.args.entries()) {
-        const pass = returned === "all" || !!returned?.includes(index);
+        const pass = returned === "all" || (returned !== "none" && returned.has(index));
         for (const field of fields(query, stage, arg)) collect(unique, field, pass);
       }
       return [...unique.values()];
@@ -51,30 +61,29 @@ function trace(question?: Question) {
       return output ? fields(query, stage, output.expr) : [];
     }
     if (expr.kind !== "column") return [];
-    const { from, read, field } = expr.column;
+    const { read, field } = expr.column;
     if (read.type === "table") {
       if (!field) return [];
       const { schema, table, column, datasourceId = query.query.datasourceId } = field;
       return [{ datasourceId, schema, table, column, role: "value" }];
     }
-    const relation =
-      from.kind === "join" ? stage.joins.find((j) => j.alias === from.alias)?.source : stage.input;
-    const source = relation?.type === "question" ? question?.(relation.questionId) : query;
-    const before =
-      relation?.type === "stage" ? source?.stages[relation.index] : source?.stages.at(-1);
-    const output = before?.outputs[read.index];
-    return source && before && output ? fields(source, before, output.expr) : [];
+    const at = defined({ query, stage, expr }, question);
+    return at ? fields(at.query, at.stage, at.expr) : [];
   }
   return fields;
 }
 
-/** Fields supplying each result, excluding fields used only for matching,
- * ordering or filtering rows. Native sources remain opaque. */
+/** Fields supplying each result and what it calculates from them, excluding fields used only
+ * for matching, ordering or filtering rows. Native sources remain opaque. */
 export function outputFields(query: ResolvedQuery, question?: Question) {
   const stage = query.stages.at(-1);
   const fields = trace(question);
   return stage
-    ? stage.outputs.map(({ name, expr }) => ({ name, fields: fields(query, stage, expr) }))
+    ? stage.outputs.map(({ name, expr }) => ({
+        name,
+        fields: fields(query, stage, expr),
+        calculation: calculation({ query, stage, expr }, question),
+      }))
     : [];
 }
 
@@ -135,6 +144,12 @@ export function rowFields(query: ResolvedQuery, question?: Question) {
   return [...used.values()];
 }
 
+function targetValue(stage?: ResolvedStage) {
+  const filter = stage?.filters.at(-1);
+  // The artificial not-null test is not part of the listed value.
+  return filter?.kind === "call" && filter.fn.name === "not-null" ? filter.args[0] : undefined;
+}
+
 /** Trace the one target added by withFilterTargets, including a column
  * the question does not select and a calculation made before grouping. */
 export function choiceFields(
@@ -143,20 +158,101 @@ export function choiceFields(
   question?: Question,
 ) {
   const stage = query.stages[target.stage];
-  const filter = stage?.filters.at(-1);
-  // The artificial not-null test is not part of the listed value.
-  const value =
-    filter?.kind === "call" && filter.fn.name === "not-null" ? filter.args[0] : undefined;
+  const value = targetValue(stage);
   return stage && value ? trace(question)(query, stage, value) : [];
+}
+
+const segment = (name: string) => (/[."→·]|^\s|\s$/u.test(name) ? JSON.stringify(name) : name);
+
+/** The name of a table's column, with its place there where the name of another looks the same. */
+export const columnWords = (column: string, columns: readonly { name: string }[]): string =>
+  choiceLabels(columns.map(({ name }) => ({ name, displayName: name }))).get(column) ?? column;
+
+/** A readable field path that preserves the boundaries of its names. */
+export function fieldPath({
+  schema,
+  table,
+  column,
+}: Pick<InputField, "schema" | "table" | "column">) {
+  return [...(schema === null ? [] : [schema]), table, column].map(segment).join(".");
+}
+
+/** A column or a calculation a filter of a stage can land on, told from every other of the stage. */
+const landing = (from: From | null, name: string) =>
+  JSON.stringify([
+    from?.kind,
+    from?.kind === "join" ? from.alias : from?.kind === "via" ? from.path : [],
+    name,
+  ]);
+
+/**
+ * Where a filter of `stage` can land, in the words a person reads, each looking different from
+ * every other (`asItLooks`). A column reads as the join, saved question or lookup it comes
+ * through and its heading. Those that would look alike, wherever they come from, are told by the
+ * name a person or a database wrote. Where those names look alike too, or Novi made them for a
+ * SQL output, they say nothing: such a column, and whatever still looks alike, is told by its
+ * place.
+ */
+function destinations(stage: ResolvedStage): ReadonlyMap<string, string> {
+  const found: { key: string; name: string; label: string }[] = [];
+  const add = (
+    from: From,
+    relation: ResolvedRelation | null,
+    columns: readonly Pick<ScopeColumn, "name" | "displayName" | "choiceLabel">[],
+  ) => {
+    const road: string[] = [];
+    if (from.kind === "via") road.push(`via ${from.path.map(segment).join(" → ")}`);
+    if (from.kind === "join") road.push(segment(from.alias));
+    if (relation?.type === "question") road.push(segment(relation.name));
+    for (const { name, displayName, choiceLabel } of columns) {
+      const heading = generatedName(name) ? (choiceLabel ?? displayName) : displayName;
+      found.push({ key: landing(from, name), name, label: [...road, heading].join(" → ") });
+    }
+  };
+  add({ kind: "source" }, stage.input, stage.inputColumns);
+  for (const { alias, source, columns } of stage.joins)
+    add({ kind: "join", alias }, source, columns);
+  for (const { path, relation } of stage.via) add({ kind: "via", path }, null, relation.columns);
+  for (const { name, displayName, expr } of stage.custom)
+    found.push({
+      key: landing(null, name),
+      name,
+      label: `${displayName ?? humanize(name)} (${exprText(expr)})`,
+    });
+  // The names behind each label, as both look.
+  const named = new Map<string, Set<string>>();
+  for (const { name, label } of found) {
+    const look = asItLooks(label);
+    named.set(look, (named.get(look) ?? new Set()).add(asItLooks(name)));
+  }
+  return choiceLabels(
+    found.map(({ key, name, label }) => {
+      const told = (named.get(asItLooks(label))?.size ?? 0) > 1 && !generatedName(name);
+      return { name: key, displayName: told ? `${label} (${segment(name)})` : label };
+    }),
+  );
+}
+
+/** Where a single wire lands. Only direct fields can be identified by their
+ * physical path alone. Keep the role of a join, a saved output or a calculation. */
+export function filterDestination(target: ParameterTarget, query?: ResolvedQuery | null) {
+  if (target.type === "tag") return { label: `{{${target.name}}}`, direct: true };
+  const stage = query?.stages[target.stage];
+  const value = targetValue(stage);
+  const step = (query?.stages.length ?? 1) > 1 ? `Step ${target.stage + 1} · ` : "";
+  const from = value?.kind === "column" ? value.column.from : null;
+  const name =
+    value?.kind === "column" ? value.column.name : value?.kind === "custom" ? value.name : null;
+  const label = stage && name !== null ? destinations(stage).get(landing(from, name)) : undefined;
+  return {
+    label: step + (label ?? humanize(target.column.name)),
+    direct: !step && from?.kind === "source" && stage?.input.type === "table",
+  };
 }
 
 /** Only target-backed controls that list values request a field from the source. */
 export function listsTargets(parameter: Parameter) {
-  return (
-    parameter.values?.source === "targets" &&
-    parameter.type !== "date" &&
-    parameter.type !== "date-range"
-  );
+  return filterOptions(parameter).targets;
 }
 
 /** A list reads one stage of a builder, or the field bound to a SQL filter.

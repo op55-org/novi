@@ -5,7 +5,7 @@ import {
 } from "@duckdb/node-api";
 import { duckdb, type SqlParam } from "../../src/index.ts";
 import { compared, explain, type PlanShape, texts } from "../plans.ts";
-import { LOUD_UUID, MOODS, quote, UUIDS } from "./common.ts";
+import { infinities, LOUD_UUID, MOODS, quote, UUIDS } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -27,23 +27,40 @@ function bind(prepared: DuckDBPreparedStatement, params: readonly SqlParam[]): v
   });
 }
 
-/** DuckDB, embedded, in UTC. */
-async function open(): Promise<Engine> {
+/** Another engine whose statements DuckDB runs, with stand-ins for its functions. */
+export interface StandingIn {
+  descriptor: EngineDescriptor;
+  schema: string;
+  /** Why the engine's cases run here (`Engine.standIn`). */
+  why: string;
+  /** Statements run once as it opens. */
+  start: readonly string[];
+  /** One of the engine's statements, or the name of one of its types, as DuckDB reads it. */
+  written(text: string): string;
+}
+
+/** DuckDB, embedded, in UTC, for its own dialect or standing in for another engine. */
+export async function openDuckdb(other?: StandingIn): Promise<Engine> {
   const instance = await DuckDBInstance.create(":memory:", { TimeZone: "UTC" });
   const connection: DuckDBConnection = await instance.connect();
+  const descriptor = other?.descriptor ?? DUCKDB;
+  const schema = other?.schema ?? "main";
+  const written = other?.written ?? ((text: string) => text);
+  for (const statement of other?.start ?? []) await connection.run(statement);
   return {
-    id: "duckdb",
-    name: "duckdb",
-    dialect: duckdb,
-    descriptor: DUCKDB,
+    id: descriptor.id,
+    name: descriptor.id,
+    dialect: descriptor.dialect,
+    descriptor,
+    standIn: other?.why,
     inProcess: true,
     async create(table, columns, rows) {
-      const name = `${quote("main")}.${quote(table)}`;
+      const name = `${quote(schema)}.${quote(table)}`;
       await connection.run(
-        `CREATE TABLE ${name} (${columns.map(([c, t]) => `${quote(c)} ${t}`).join(", ")})`,
+        `CREATE TABLE ${name} (${columns.map(([c, t]) => `${quote(c)} ${written(t)}`).join(", ")})`,
       );
       const values = columns
-        .map(([, t], index) => `CAST($${index + 1} AS ${t.split(" COLLATE ")[0]})`)
+        .map(([, t], index) => `CAST($${index + 1} AS ${written(t).split(" COLLATE ")[0]})`)
         .join(", ");
       for (const row of rows) {
         const prepared = await connection.prepare(`INSERT INTO ${name} VALUES (${values})`);
@@ -53,7 +70,7 @@ async function open(): Promise<Engine> {
       }
     },
     async names(text, params = []) {
-      const prepared = await connection.prepare(text);
+      const prepared = await connection.prepare(written(text));
       try {
         bind(prepared, params);
         return (await prepared.run()).columnNames();
@@ -62,12 +79,29 @@ async function open(): Promise<Engine> {
       }
     },
     async raw(text, params) {
-      const prepared = await connection.prepare(text);
+      const prepared = await connection.prepare(written(text));
       bind(prepared, params);
       const reader = await prepared.runAndReadAll();
       prepared.destroySync();
       const kinds = reader.columnTypes().map((type) => String(type));
-      return reader.getRowsJS().map((row) =>
+      // DuckDB can return a timestamp outside the JS Date range.
+      // Read it as text as the source driver does, so the result reader
+      // gets to decide whether the value is present.
+      let rows: unknown[][];
+      try {
+        rows = reader.getRowsJS();
+      } catch (error) {
+        if (!(error instanceof Error && error.message.includes("out of range for JS Date")))
+          throw error;
+        rows = reader
+          .getRows()
+          .map((row) =>
+            row.map((value) =>
+              typeof value === "object" && value !== null ? String(value) : value,
+            ),
+          );
+      }
+      return rows.map((row) =>
         row.map((value, index) => {
           const kind = kinds[index] ?? "";
           if (value instanceof Date) {
@@ -96,8 +130,19 @@ export const DUCKDB: EngineDescriptor = {
   dialect: duckdb,
   languages: [duckdb],
   schema: "main",
-  instances: [{ name: "duckdb", open }],
+  instances: [{ name: "duckdb", open: () => openDuckdb() }],
   keys: {
+    blankCalendar: ["300000-01-01", "290000-01-01 00:00:00", "290000-01-01 00:00:00+00"],
+    blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
+    blankEnds: infinities([
+      ["DATE", "date"],
+      ["TIMESTAMP", "local"],
+      ["TIMESTAMP_S", "local"],
+      ["TIMESTAMP_MS", "local"],
+      ["TIMESTAMP_NS", "local"],
+      ["TIMESTAMPTZ", "instant"],
+    ]),
+    changedGroups: ["VARCHAR"],
     catalog: (engine, table) => engine.raw(`DESCRIBE ${engine.dialect.quoteIdentifier(table)}`, []),
     spellings: [
       ["datetime", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"],
@@ -193,7 +238,7 @@ export const DUCKDB: EngineDescriptor = {
     costs: {
       "count by day": {
         states: 2,
-        why: "a date may be infinite, which reads as missing: the days are grouped as stored, then each group read once and the infinite ones counted together",
+        why: "a date may be infinite, or lie past the last day a result shows, and reads as blank: the days are grouped as stored, then each group read once and those counted with the missing ones",
       },
       "first rows by a double kept in order": {
         aim: 1.6,

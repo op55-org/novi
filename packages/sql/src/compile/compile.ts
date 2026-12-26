@@ -5,7 +5,6 @@ import {
   hasErrors,
   isCombined,
   outputColumns,
-  PIVOT_COUNT,
   type PlanQuestion,
   type ResolvedQuery,
 } from "@novi/query";
@@ -20,6 +19,7 @@ import {
   STATEMENT_TOO_LARGE,
   sql,
 } from "../sql.ts";
+import { ofChoices } from "./choices.ts";
 import { Statement } from "./expr.ts";
 import { QueryCompiler, type StatementOptions } from "./query.ts";
 
@@ -32,12 +32,26 @@ export interface CompileOptions extends StatementOptions {
   weekStart: WeekStart;
   /** At most this many rows; written as a checked whole number. */
   maxRows?: number | undefined;
+  /**
+   * What the statement reads, for the refusal of one too large: a part of a
+   * pivot, which is made smaller otherwise than a question is, and whose
+   * reader is told that no other window of it will do (`refusal`).
+   */
+  reads?: "pivot" | undefined;
+  /** Set where the last step lists its grouping's values to filter by, which bytes are not. */
+  choices?: true | undefined;
 }
 
 /** A statement ready for a driver, and how to read what it returns. */
 export interface CompiledQuery {
   /** The statement, its parameters, and the kind of each parameter (see `ParamKind`). */
-  request: { kind: "sql"; text: string; params: SqlParam[]; kinds: ParamKind[] };
+  request: {
+    kind: "sql";
+    text: string;
+    params: SqlParam[];
+    kinds: ParamKind[];
+    groupingRevisions?: string[];
+  };
   /** The columns, as `describe()` gives them; results match them by position. */
   columns: QueryColumn[];
   /** How each column's driver values are to be read. */
@@ -76,13 +90,41 @@ function refuseCombined(resolved: ResolvedQuery, options: CompileOptions): void 
   }
 }
 
-function sizeMessage(resolved: ResolvedQuery, fallback: string): string {
-  const pivot = resolved.stages.some((stage) =>
-    stage.aggregations.some(({ expr }) => expr.kind === "call" && expr.fn.name === PIVOT_COUNT),
+/** Why a pivot's statement is refused as too large, whatever bounds it, and what to choose less of. */
+const PIVOT_TOO_LARGE =
+  "This pivot is too large for the database. Choose fewer values or filter the column across to show fewer headings.";
+
+const tooLarge = (message: string): Diagnostic[] => [
+  { path: "", code: "too-large", message, severity: "error" },
+];
+
+/** The problems of a statement, a pivot's size in a pivot's words. */
+function worded(diagnostics: Diagnostic[], options: CompileOptions): Diagnostic[] {
+  if (options.reads !== "pivot") return diagnostics;
+  return diagnostics.map((each) =>
+    each.code === "too-large" ? { ...each, message: PIVOT_TOO_LARGE } : each,
   );
-  return pivot
-    ? "This pivot is too large for the database. Choose fewer values or filter the column across to show fewer headings."
-    : fallback;
+}
+
+/**
+ * The error of a statement refused before it is sent. A pivot too large
+ * says so to its reader (`details.reading`): asked again it is refused
+ * again, unlike a failure of the database's or an expired reading.
+ */
+function refusal(diagnostics: Diagnostic[], options: CompileOptions): NoviError {
+  const unsupported = diagnostics.every(({ code }) => code === "unsupported-function");
+  return new NoviError(
+    unsupported ? "unsupported" : "invalid-query",
+    diagnostics[0]?.message ?? "The query is not valid.",
+    {
+      details: {
+        diagnostics: diagnostics as unknown as Json,
+        ...(options.reads && diagnostics.some(({ code }) => code === "too-large")
+          ? { reading: "too-large" }
+          : {}),
+      },
+    },
+  );
 }
 
 /**
@@ -96,6 +138,16 @@ export function tryCompile(
   options: CompileOptions,
 ): CompileResult {
   refuseCombined(resolved, options);
+  const asked = options.choices ? ofChoices(resolved, dialect) : resolved;
+  const result = compileWithinSize(asked, dialect, options);
+  return result.ok ? result : { ok: false, diagnostics: worded(result.diagnostics, options) };
+}
+
+function compileWithinSize(
+  resolved: ResolvedQuery,
+  dialect: Dialect,
+  options: CompileOptions,
+): CompileResult {
   try {
     return compileStatement(resolved, dialect, options);
   } catch (error) {
@@ -108,17 +160,7 @@ export function tryCompile(
       };
     }
     if (!isStatementTooLarge(error)) throw error;
-    return {
-      ok: false,
-      diagnostics: [
-        {
-          path: "",
-          code: "too-large",
-          message: sizeMessage(resolved, STATEMENT_TOO_LARGE),
-          severity: "error",
-        },
-      ],
-    };
+    return { ok: false, diagnostics: tooLarge(STATEMENT_TOO_LARGE) };
   }
 }
 
@@ -147,6 +189,9 @@ function compileStatement(
     throw new Error(`maxRows must be a whole number, not ${maxRows}.`);
   }
   const select = compiler.query(resolved, true, maxRows);
+  const grouping = compiler.groupingRevisions.size
+    ? { groupingRevisions: [...compiler.groupingRevisions] }
+    : {};
   if (statement.diagnostics.length > 0) return { ok: false, diagnostics: statement.diagnostics };
 
   const sources = compiler.native;
@@ -164,42 +209,34 @@ function compileStatement(
   if (count > dialect.maxParams) {
     return {
       ok: false,
-      diagnostics: [
-        {
-          path: "",
-          code: "invalid-clause",
-          message: `This question uses ${count} values, more than ${dialect.displayName} accepts in one query (${dialect.maxParams}). Use fewer values in its lists.`,
-          severity: "error",
-        },
-      ],
+      diagnostics: tooLarge(
+        `This question uses ${count} values, more than ${dialect.displayName} accepts in one query (${dialect.maxParams}). Use fewer values in its lists.`,
+      ),
     };
   }
   const bytes = dialect.maxStatementBytes;
   if (bytes !== null && new TextEncoder().encode(rendered.text).length > bytes) {
     return {
       ok: false,
-      diagnostics: [
-        {
-          path: "",
-          code: "invalid-clause",
-          message: sizeMessage(
-            resolved,
-            `This question's query is longer than ${dialect.displayName} accepts (${Math.floor(bytes / 1024)} KiB). Use fewer custom columns, filters, or steps.`,
-          ),
-          severity: "error",
-        },
-      ],
+      diagnostics: tooLarge(
+        `This question's query is longer than ${dialect.displayName} accepts (${Math.floor(bytes / 1024)} KiB). Use fewer custom columns, filters, or steps.`,
+      ),
     };
   }
   const columns = outputColumns(resolved);
   const decoding: ColumnDecoding[] = columns.map((column, index) => {
     const time = select.columns[index]?.time;
-    return time === undefined ? { baseType: column.baseType } : { baseType: column.baseType, time };
+    const transferCheck = options.transferChecks?.[index];
+    return {
+      baseType: column.baseType,
+      ...(time === undefined ? {} : { time }),
+      ...(transferCheck ? { transferCheck } : {}),
+    };
   });
   return {
     ok: true,
     ...(reads.length ? { native: reads } : {}),
-    ...(reads.length && (dialect.nativeColumns.uniqueRequired || dialect.nativeColumns.synthetic)
+    ...(reads.length && dialect.nativeColumns.uniqueRequired
       ? {
           aliases(layouts: ReadonlyMap<string, readonly string[]>) {
             const current = bindNative(sources, dialect, layouts);
@@ -208,12 +245,18 @@ function compileStatement(
               dialect,
             );
             if (bytes !== null && new TextEncoder().encode(text).length > bytes)
-              throw new NoviError("invalid-query", sizeMessage(resolved, STATEMENT_TOO_LARGE));
-            return { kind: "sql" as const, text, params, kinds };
+              throw refusal(worded(tooLarge(STATEMENT_TOO_LARGE), options), options);
+            return { kind: "sql" as const, text, params, kinds, ...grouping };
           },
         }
       : {}),
-    request: { kind: "sql", text: rendered.text, params: rendered.params, kinds: rendered.kinds },
+    request: {
+      kind: "sql",
+      text: rendered.text,
+      params: rendered.params,
+      kinds: rendered.kinds,
+      ...grouping,
+    },
     columns,
     decoding,
   };
@@ -221,7 +264,8 @@ function compileStatement(
 
 /**
  * `tryCompile`, throwing a `NoviError` (`invalid-query`, or `unsupported`
- * when the dialect cannot run a function) whose details list the diagnostics.
+ * when the dialect cannot run a function) whose details list the
+ * diagnostics, and why no other window of a pivot will do (`refusal`).
  */
 export function compile(
   resolved: ResolvedQuery,
@@ -233,15 +277,5 @@ export function compile(
     const { ok: _, ...compiled } = result;
     return compiled;
   }
-  const first = result.diagnostics[0];
-  const unsupported = result.diagnostics.every(
-    (diagnostic) => diagnostic.code === "unsupported-function",
-  );
-  throw new NoviError(
-    unsupported ? "unsupported" : "invalid-query",
-    first?.message ?? "The query is not valid.",
-    {
-      details: { diagnostics: result.diagnostics as unknown as Json },
-    },
-  );
+  throw refusal(result.diagnostics, options);
 }

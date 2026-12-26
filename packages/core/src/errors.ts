@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { listedIssues } from "./issues.ts";
 import { type Json, jsonSchema } from "./types.ts";
 
 /**
@@ -107,6 +108,28 @@ export class NoviError extends Error {
           : { code: this.code, message: this.message, details: this.details },
     };
   }
+}
+
+/**
+ * What is wrong with a request, by path, as the `invalid-request` error
+ * clients show beside each field: `details.issues` names each by its path
+ * from the part it is in (`body.name`), as `listedIssues` bounds them.
+ * `where` is that part (the body, the query, the params), left out when the
+ * paths say it themselves. A schema's own error says what is wrong so.
+ */
+export function invalidRequest(
+  error: { issues: readonly { path: readonly PropertyKey[]; message: string }[] },
+  where?: string,
+): NoviError {
+  const issues = listedIssues(error.issues, { within: where });
+  const first = issues[0];
+  return new NoviError(
+    "invalid-request",
+    first
+      ? `The request is not valid: ${first.message} (${first.path}).`
+      : "The request is not valid.",
+    { details: { issues } },
+  );
 }
 
 export const isNoviError = (value: unknown): value is NoviError => value instanceof NoviError;

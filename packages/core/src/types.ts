@@ -111,6 +111,18 @@ export const TIME_UNITS = ["minute", "hour", "day", "week", "month", "quarter", 
 export const timeUnitSchema = z.enum(TIME_UNITS);
 export type TimeUnit = z.infer<typeof timeUnitSchema>;
 
+/**
+ * What a time grouping (`time-bucket`) says in place of a unit to take the
+ * one that fits the period being shown: decided by `@novi/query` (its
+ * `automatic.ts`) when a run is prepared. It is what was asked, never what
+ * was done: a compiler and a result's column only ever hold a `TimeUnit`.
+ *
+ * The query's version does not step for it. A release that does not know it
+ * finds no such unit where it checks the call's options, and refuses the
+ * question; every query written before reads as it did.
+ */
+export const AUTOMATIC_UNIT = "auto";
+
 /** Parts of a time that can be extracted as a number ("hour of day"). */
 export const TIME_PARTS = [
   "minute-of-hour",

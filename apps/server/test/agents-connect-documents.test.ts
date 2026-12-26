@@ -233,6 +233,12 @@ describe("a document that cannot be used", () => {
     ["uses no codes", but({ grant_types: ["client_credentials"] }), "codes"],
     ["asks for tokens in the address", but({ response_types: ["token"] }), "codes"],
     ["has no name", but({ client_name: undefined }), "no name"],
+    ["has a name holding NUL", but({ client_name: "Cla\0ude" }), "not the document of an app"],
+    [
+      "has a name with half a character",
+      but({ client_name: "Claude \ud83d" }),
+      "not the document of an app",
+    ],
     ["has a name nobody can see", but({ client_name: "​‮" }), "no name"],
     ["names no address to send to", but({ redirect_uris: undefined }), "no address"],
     ["names only addresses not taken", but({ redirect_uris: ["app:/x"] }), "no address"],

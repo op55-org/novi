@@ -1,4 +1,5 @@
-import { type Item, searchRoutes } from "@novi/core";
+import { searchRoutes } from "@novi/core";
+import { tableNames } from "@novi/query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -11,20 +12,44 @@ import {
   Settings,
   SquareCode,
   Sun,
+  Table2,
   Trash2,
   UserRound,
 } from "lucide-react";
-import { useCallback, useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { call, searchWords, useMe } from "../../api/index.ts";
 import { collectionParam, itemIcon, itemKind } from "../../features/collections/items.tsx";
+import { rememberTable } from "../../features/questions/recent.ts";
+import { newQuestionSearch } from "../../features/questions/start.ts";
 import { t } from "../../i18n/index.ts";
-import { type Command, CommandPalette } from "../../ui/index.ts";
+import { type Command, CommandPalette, type CommandSearch } from "../../ui/index.ts";
 import { useCanWriteSql } from "../sql.ts";
 import { setThemePreference } from "../theme.ts";
 import { useShell } from "./context.ts";
 import { canAdminister } from "./Sidebar.tsx";
 
-/** The command palette of the app: places, things to create, the theme, and search over content. */
+/** How many of each kind of thing a search lists. */
+const FOUND = 8;
+
+/**
+ * The first things a search finds. A part may hold nothing while more
+ * remain: it is read on until there are some, or the end.
+ */
+async function firstFound<T>(
+  read: (cursor: { cursor?: string }) => Promise<{ items: T[]; nextCursor: string | null }>,
+): Promise<T[]> {
+  let cursor: { cursor?: string } = {};
+  for (;;) {
+    const part = await read(cursor);
+    if (part.items.length > 0 || part.nextCursor === null) return part.items.slice(0, FOUND);
+    cursor = { cursor: part.nextCursor };
+  }
+}
+
+/**
+ * The command palette of the app: places, things to create, the theme, and
+ * search over content and over the tables a question may be started on.
+ */
 export function SearchPalette({
   open,
   onOpenChange,
@@ -97,7 +122,7 @@ export function SearchPalette({
         group: create,
         label: t("New question"),
         icon: <ChartColumnBig aria-hidden />,
-        run: () => void navigate({ to: "/question/new", search: {} }),
+        run: () => shell.newQuestion(),
       },
       ...(sql
         ? [
@@ -106,7 +131,7 @@ export function SearchPalette({
               group: create,
               label: t("New SQL query"),
               icon: <SquareCode aria-hidden />,
-              run: () => void navigate({ to: "/question/new", search: { mode: "sql" } }),
+              run: () => shell.newQuestion({ mode: "sql" }),
             },
           ]
         : []),
@@ -149,35 +174,65 @@ export function SearchPalette({
     return list;
   }, [navigate, me, shell, sql]);
 
-  const search = useCallback(
-    async (text: string, signal: AbortSignal): Promise<Command[]> => {
-      // A part may hold nothing while more remain: read on until there are some, or the end.
-      const items: Item[] = [];
-      let cursor: string | undefined;
-      do {
-        const part = await call(
-          searchRoutes.search,
-          { query: { q: searchWords(text), limit: 8, ...(cursor ? { cursor } : {}) } },
-          { signal },
-        );
-        items.push(...part.items);
-        cursor = part.nextCursor ?? undefined;
-      } while (items.length === 0 && cursor !== undefined);
-      return items.slice(0, 8).map((item) => ({
-        id: `${item.type}:${item.id}`,
-        group: t("Found"),
-        label: item.name,
-        description: item.description ?? itemKind(item.type),
-        icon: itemIcon(item.type),
-        run: () => {
-          if (item.type === "collection")
-            void navigate({ to: "/collection/$id", params: { id: collectionParam(item.id) } });
-          else if (item.type === "dashboard")
-            void navigate({ to: "/dashboard/$id", params: { id: item.id } });
-          else void navigate({ to: "/question/$id", params: { id: item.id } });
-        },
-      }));
-    },
+  // The shell's commands change with the page beneath; the searches stay the same, so what was
+  // found is not looked for again.
+  const start = useRef(shell.newQuestion);
+  start.current = shell.newQuestion;
+  const searches = useMemo<CommandSearch[]>(
+    () => [
+      async (text, signal) => {
+        const items = await firstFound(async (cursor) => {
+          const part = await call(
+            searchRoutes.search,
+            { query: { q: searchWords(text), limit: FOUND, ...cursor } },
+            { signal },
+          );
+          return { items: part.items, nextCursor: part.nextCursor };
+        });
+        return items.map((item) => ({
+          id: `${item.type}:${item.id}`,
+          group: t("Found"),
+          label: item.name,
+          description: item.description ?? itemKind(item.type),
+          icon: itemIcon(item.type),
+          run: () => {
+            if (item.type === "collection")
+              void navigate({ to: "/collection/$id", params: { id: collectionParam(item.id) } });
+            else if (item.type === "dashboard")
+              void navigate({ to: "/dashboard/$id", params: { id: item.id } });
+            else void navigate({ to: "/question/$id", params: { id: item.id } });
+          },
+        }));
+      },
+      async (text, signal) => {
+        const tables = await firstFound(async (cursor) => {
+          const part = await call(
+            searchRoutes.tables,
+            { query: { q: searchWords(text), limit: FOUND, ...cursor } },
+            { signal },
+          );
+          return { items: part.tables, nextCursor: part.nextCursor };
+        });
+        const named = tableNames(tables, {
+          sources: tables.map((table) => ({ id: table.datasourceId, name: table.datasourceName })),
+        });
+        return tables.map((table) => ({
+          id: `table:${table.id}`,
+          group: t("Tables"),
+          label: table.displayName,
+          description: named(table).detail ?? table.datasourceName,
+          icon: <Table2 aria-hidden />,
+          run: () => {
+            rememberTable({
+              datasourceId: table.datasourceId,
+              schema: table.schema,
+              table: table.name,
+            });
+            start.current(newQuestionSearch(table.datasourceId, table));
+          },
+        }));
+      },
+    ],
     [navigate],
   );
 
@@ -186,7 +241,7 @@ export function SearchPalette({
       open={open}
       onOpenChange={onOpenChange}
       commands={commands}
-      search={search}
+      searches={searches}
       placeholder={t("Search, or type a command")}
     />
   );

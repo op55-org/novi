@@ -3,6 +3,7 @@ import {
   call,
   col,
   type Join,
+  type Query,
   questionRoutes,
   type ResultSet,
   runRoutes,
@@ -12,7 +13,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queryExecutionInputs, queryExecutions } from "../src/db/schema.ts";
 import { buildCombinedWorld, type CombinedWorld, rowsOf } from "./support/combined-world.ts";
-import { runError, runResult } from "./support/sample-world.ts";
+import { runError, runEvents, runResult } from "./support/sample-world.ts";
 
 /**
  * Questions over several data sources, run through the whole pipeline on
@@ -24,9 +25,20 @@ import { runError, runResult } from "./support/sample-world.ts";
 let world: CombinedWorld;
 beforeAll(async () => {
   world = await buildCombinedWorld({
-    ledgerSql: "CREATE TABLE items (id BIGINT); INSERT INTO items VALUES (9007199254740993);",
-    shopSql:
-      "CREATE TABLE readings(code REAL,label TEXT, exact_code INTEGER); INSERT INTO readings VALUES (9007199254740992,'Neighbour',9007199254740992),(NULL,'Exact',9007199254740993);",
+    ledgerSql: `CREATE TABLE items (id BIGINT); INSERT INTO items VALUES (9007199254740993);
+CREATE TABLE dates(id INTEGER, day_key DATE, t TIMESTAMP, z TIMESTAMPTZ);
+INSERT INTO dates VALUES (1,'300000-01-01','290000-01-01','290000-01-01 00:00:00+00'),
+  (2,'2026-01-01','2026-01-01','2026-01-01 00:00:00+00'),
+  (3,'290001-01-01 (BC)','280001-01-01 (BC) 00:00:00','280001-01-01 (BC) 00:00:00+00');`,
+    shopSql: `CREATE TABLE readings(code REAL,label TEXT, exact_code INTEGER); INSERT INTO readings VALUES (9007199254740992,'Neighbour',9007199254740992),(NULL,'Exact',9007199254740993);
+CREATE TABLE folding(code TEXT COLLATE NOCASE); INSERT INTO folding VALUES('gold'),('Gold');
+CREATE TABLE refs(id INTEGER PRIMARY KEY,flag BOOLEAN,d DATE,t TEXT,n INTEGER);
+CREATE TABLE dest(id INTEGER PRIMARY KEY,flag BOOLEAN,d DATE,t TEXT,n INTEGER,label TEXT);
+INSERT INTO refs VALUES(1,2,'2026-01-01 12:00:01',x'4142',9007199254740993),(2,0,'2025-02-02','match',2);
+CREATE VIEW mixed_keys AS SELECT id,n FROM refs;
+CREATE TABLE fractional_keys(id INTEGER,n INTEGER);
+INSERT INTO fractional_keys VALUES(1,2.5),(2,2);
+INSERT INTO dest VALUES(1,1,'2026-01-01 19:00:00',x'6162',9007199254740992,'Wrong'),(2,0,'2025-02-02','match',2,'Exact');`,
   });
 }, 120_000);
 afterAll(() => world?.stop());
@@ -447,4 +459,241 @@ describe("who may run a question over several data sources", () => {
       [3, "second"],
     ]);
   });
+});
+
+it("keeps a transferred integer key and refuses flags, days and text that can collapse during loading", async () => {
+  const { admin } = world.clients;
+  const save = async (name: string, query: Query) => {
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: { name, query, collectionId: world.ids.shared },
+    });
+    return { type: "question" as const, questionId: id };
+  };
+  const saved = await save("Other table", world.table("copy", "dest"));
+  // A saved SQL input has no local field to consult at edit time. Its
+  // declared storage must still be checked when the inputs are loaded.
+  const native = await save("References", {
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: world.ids.shop,
+    text: "SELECT id, flag, d, t, n FROM refs",
+    tags: [],
+  });
+  await runResult(admin, runRoutes.question, { params: { id: native.questionId }, body: {} });
+
+  const foreign = world.joined("copy", "dest");
+  const local = { type: "table" as const, schema: null, table: "dest" };
+  const join = (field: string, source: Join["source"], alias: string): Join => ({
+    strategy: "left",
+    source,
+    alias,
+    on: call("=", [col(field), col(field, { join: alias })]),
+  });
+  const query = (field: string, joins: Join[]): StructuredQuery => ({
+    ...world.table("shop", "refs"),
+    stages: [
+      {
+        fields: [col("id"), col(field), col("label", { join: "m" })],
+        joins,
+        orderBy: [{ by: col("id"), direction: "asc" }],
+      },
+    ],
+  });
+  for (const field of ["flag", "d", "t", "n"]) {
+    const own = await runResult(admin, runRoutes.adHoc, {
+      body: { query: query(field, [join(field, local, "m")]) },
+    });
+    expect(own.data.at(-1)).toEqual([null, "Exact"]);
+    const direct = query(field, [join(field, foreign, "m")]);
+    // A checkable declaration is accepted before the values are read.
+    const savedDirect = await save(`Check ${field}`, direct);
+    const combined = await save(`Both ${field}`, { ...direct, source: native });
+    const projected = await save(`Transfer ${field}`, query(field, [join("id", foreign, "m")]));
+    const passed = await runResult(admin, runRoutes.question, {
+      params: { id: projected.questionId },
+      body: { fresh: true },
+    });
+    expect(passed.data.at(-1)).toEqual(["Wrong", "Exact"]);
+    const wrapped = { ...query(field, [join(field, local, "m")]), source: projected };
+    const cases = {
+      foreign: direct,
+      saved: query(field, [join(field, saved, "m")]),
+      second: query(field, [join("id", foreign, "a"), join(field, local, "m")]),
+      wrapped,
+    };
+    const check = (route: string, events: Awaited<ReturnType<typeof runEvents>>) => {
+      const label = `${field} ${route}`;
+      const result = events.find((e) => e.type === "result");
+      if (field === "n") expect.soft(result?.result.data.at(-1), label).toEqual([null, "Exact"]);
+      else {
+        expect.soft(result?.result.data.at(-1), label).toBeUndefined();
+        expect
+          .soft(events.find((e) => e.type === "error")?.error.message ?? "", label)
+          .toMatch(/cannot be matched exactly/);
+      }
+    };
+    check(
+      "saved direct",
+      await runEvents(admin, runRoutes.question, {
+        params: { id: savedDirect.questionId },
+        body: { fresh: true },
+      }),
+    );
+    for (const [route, q] of Object.entries(cases))
+      check(route, await runEvents(admin, runRoutes.adHoc, { body: { query: q, fresh: true } }));
+    check(
+      "saved combined",
+      await runEvents(admin, runRoutes.question, {
+        params: { id: combined.questionId },
+        body: { fresh: true },
+      }),
+    );
+  }
+}, 60000);
+
+it("resolves grouped keys again under the combining engine's grouping rules", async () => {
+  const { admin } = world.clients;
+  const query: StructuredQuery = {
+    ...world.table("ledger", "accounts"),
+    stages: [
+      {
+        joins: [
+          {
+            strategy: "left",
+            source: world.joined("shop", "orders"),
+            alias: "o",
+            on: call("=", [col("customer_id"), col("id", { join: "o" })]),
+          },
+        ],
+        breakouts: [{ name: "tier", expr: col("tier") }],
+      },
+      {
+        joins: [
+          {
+            strategy: "left",
+            source: world.table("ledger", "accounts").source,
+            alias: "n",
+            on: call("=", [col("tier"), col("tier", { join: "n" })]),
+          },
+        ],
+        fields: [col("tier"), col("tier", { join: "n" })],
+      },
+    ],
+  };
+
+  const result = await runResult(admin, runRoutes.adHoc, { body: { query, fresh: true } });
+  expect(rowsOf(result).sort()).toEqual(
+    ["gold", "Gold", "", " gold ", "orphan"].map((text) => [text, text]).sort(),
+  );
+});
+
+it("does not restore a key that a source has already grouped under a folding collation", async () => {
+  const { admin } = world.clients;
+  const query: StructuredQuery = {
+    ...world.table("shop", "folding"),
+    stages: [
+      {
+        breakouts: [{ name: "code", expr: col("code") }],
+        aggregations: [{ name: "n", expr: call("count", []) }],
+      },
+    ],
+  };
+  const { id } = await admin.ok(questionRoutes.create, {
+    body: { name: "By code", collectionId: world.ids.shared, query },
+  });
+  const grouped = await runResult(admin, runRoutes.question, { params: { id }, body: {} });
+  expect(grouped.data.at(-1)).toEqual([2]);
+  const joined: StructuredQuery = {
+    ...query,
+    source: { type: "question", questionId: id },
+    stages: [
+      {
+        joins: [
+          {
+            strategy: "left",
+            source: world.joined("ledger", "accounts"),
+            alias: "n",
+            on: call("=", [col("code"), col("tier", { join: "n" })]),
+          },
+        ],
+      },
+    ],
+  };
+  const error = await runError(admin, runRoutes.adHoc, { body: { query: joined, fresh: true } });
+  expect(error.message).toMatch(/cannot be matched exactly/);
+});
+
+it("leaves finite DuckDB dates outside the result calendar unmatched", async () => {
+  for (const name of ["day_key", "t", "z"]) {
+    const query: StructuredQuery = {
+      ...world.table("ledger", "dates"),
+      stages: [
+        {
+          fields: [col(name), col("id", { join: "m" })],
+          joins: [
+            {
+              alias: "m",
+              strategy: "left",
+              source: { type: "table", schema: "main", table: "dates" },
+              on: call("=", [col(name), col(name, { join: "m" })]),
+            },
+          ],
+          orderBy: [{ by: col("id"), direction: "asc" }],
+        },
+      ],
+    };
+    const answer = await runResult(world.clients.admin, runRoutes.adHoc, { body: { query } });
+    expect.soft(answer.data, name).toEqual([
+      [null, expect.any(Number), null],
+      [null, 2, null],
+    ]);
+  }
+});
+
+it("checks the storage of an integer key before a transfer can turn text into a number or drop a fraction", async () => {
+  const { admin } = world.clients;
+  const writer = new DatabaseSync(world.shopPath);
+  try {
+    writer.exec(
+      "DROP VIEW mixed_keys; CREATE VIEW mixed_keys AS SELECT id,n FROM refs UNION ALL SELECT 3,'2'",
+    );
+  } finally {
+    writer.close();
+  }
+  for (const [table, target, expected] of [
+    ["mixed_keys", "dest", [null, 2, null]],
+    ["fractional_keys", "fractional_keys", [1, 2]],
+  ] as const) {
+    // A key is matched, and checked before it is handed over, whether or not the answer shows it.
+    for (const shown of ["id", "n"]) {
+      const label = `${table} ${shown}`;
+      const query: StructuredQuery = {
+        ...world.table("shop", table),
+        stages: [
+          {
+            fields: [col(shown), col("id", { join: "m" })],
+            joins: [
+              {
+                alias: "m",
+                strategy: "left",
+                source: world.joined("copy", target),
+                on: call("=", [col("n"), col("n", { join: "m" })]),
+              },
+            ],
+            orderBy: [{ by: col("id"), direction: "asc" }],
+          },
+        ],
+      };
+      const own = await runResult(admin, runRoutes.adHoc, { body: { query: ownSource(query) } });
+      expect.soft(own.data.at(-1), label).toEqual(expected);
+      const events = await runEvents(admin, runRoutes.adHoc, { body: { query } });
+      expect
+        .soft(events.find((e) => e.type === "result")?.result.data.at(-1), label)
+        .toBeUndefined();
+      expect
+        .soft(events.find((e) => e.type === "error")?.error.message ?? "", label)
+        .toMatch(/cannot be matched exactly/);
+    }
+  }
 });

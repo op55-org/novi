@@ -1,4 +1,5 @@
-import { family, type VizColumn } from "../../columns.ts";
+import { needsSpread } from "../../charts/spread.ts";
+import type { VizColumn } from "../../columns.ts";
 import {
   GROUPS,
   type Suitability,
@@ -7,23 +8,17 @@ import {
 } from "../../contracts.ts";
 import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
-import { fit, misfit, shapeOf } from "../../suitability.ts";
+import { fit, misfit } from "../../suitability.ts";
 
 /** How well it fits a result. */
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.summary && columns.some((column) => column.kind === "aggregation")) {
-    return misfit("Needs rows, not a summary: each box shows how one group's values spread.");
-  }
-  const groups = columns.filter(
-    (column) =>
-      (family(column) === "string" || family(column) === "boolean") &&
-      column.semanticType !== "key",
+  const needs = needsSpread(
+    columns,
+    stats,
+    "Needs rows, not a summary: each box shows how one group's values spread.",
   );
-  if (shape.numbers.length === 0 || groups.length === 0) {
-    return misfit("Needs rows with a number and a grouping of names.");
-  }
-  return fit(shape.rows >= 20 ? 0.35 : 0.1);
+  if (needs !== undefined) return misfit(needs);
+  return fit(stats.rowCount >= 20 ? 0.35 : 0.1);
 }
 
 /** Box plot. Its icon is Lucide's "align-vertical-space-around" (ISC License; see ../ICONS-LICENSE.txt). */

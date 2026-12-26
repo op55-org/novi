@@ -25,7 +25,7 @@ const form: FormSpec = {
         {
           key: "maxConnections",
           kind: "number",
-          label: "Queries at once",
+          label: "Connections at most",
           min: 1,
           max: 16,
           integer: true,
@@ -43,10 +43,14 @@ export function sqliteDriver(): Driver {
     {
       id: "sqlite",
       displayName: "SQLite",
+      experimental: false,
       form,
       // A file each server opens, which may be on storage they share.
       defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
       statementLimitPerServer: false,
+      // A column whose type name says nothing of its values (UUID, STRING) is read by them, and a
+      // person's own SQL is refused where a value does not fit its column's number type.
+      readingRevision: 2,
       capabilities: {
         structured: true,
         native: true,
@@ -74,7 +78,7 @@ export function readSettings(config: FormValue, context: ConnectContext) {
   const size = integerSetting(config, "maxConnections", 2, {
     min: 1,
     max: 16,
-    label: "Queries at once",
+    label: "Connections at most",
   });
   const missing = (context.session.functions ?? []).filter(
     (name) =>

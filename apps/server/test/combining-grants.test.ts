@@ -17,6 +17,8 @@ import {
   lit,
   permissionRoutes,
   type Query,
+  questionRoutes,
+  ROOT_COLLECTION_ID,
   resolveGroupSourceAccess,
   resultRows,
   runRoutes,
@@ -104,6 +106,8 @@ function grantsOf(): DataGrant[] {
     // SQL needs the whole source: lowered by a narrower grant, or a policy.
     grant("SqlNarrowed", source, "query", { native: true }),
     grant("SqlNarrowed", orders, "view"),
+    grant("SqlClosed", source, "query", { native: true }),
+    grant("SqlClosed", orders, "none"),
     grant("SqlPolicy", source, "query", { native: true }),
     limited("SqlPolicy", call("=", [country, lit(SWEDEN)])),
     grant("SqlWhole", source, "query", { native: true }),
@@ -133,6 +137,7 @@ const PEOPLE: Record<string, { groups: string[]; attributes?: Record<string, unk
   notANumber: { groups: ["ByNumber"], attributes: { customer: "seven" } },
   numberForText: { groups: ["ByAttribute"], attributes: { country: 42 } },
   sqlNarrowed: { groups: ["SqlNarrowed"] },
+  sqlClosed: { groups: ["SqlClosed"] },
   sqlPolicy: { groups: ["SqlPolicy"] },
   sqlWhole: { groups: ["SqlWhole"] },
 };
@@ -257,6 +262,17 @@ async function runs(person: string, query: Query): Promise<unknown> {
   const error = events.find((event) => event.type === "error");
   if (error?.type === "error") return error.error.code;
   return resultRows(await runResult(client, runRoutes.adHoc, { body: { query } }));
+}
+
+/** The same, of a question an administrator saved, run as saved. */
+async function runsSaved(person: string, id: string): Promise<unknown> {
+  const client = people[person]?.client;
+  if (!client) throw new Error(`No ${person}.`);
+  const input = { params: { id }, body: {} };
+  const events = await runEvents(client, runRoutes.question, input);
+  const error = events.find((event) => event.type === "error");
+  if (error?.type === "error") return error.error.code;
+  return resultRows(await runResult(client, runRoutes.question, input));
 }
 
 /** Customers counted by country straight from the file, for the countries given (all when absent). */
@@ -446,16 +462,27 @@ describe("combining grants: the screen, the explanation, and the server agree", 
     // Screen: each group's sentence claims SQL only where its grants come to it.
     expect(sentence("SqlWhole")).toEqual({ level: "query", native: true, sqlTakenBy: 0 });
     expect(sentence("SqlNarrowed")).toEqual({ level: "view", native: false, sqlTakenBy: 1 });
+    expect(sentence("SqlClosed")).toEqual({ level: "none", native: false, sqlTakenBy: 1 });
     expect(sentence("SqlPolicy")).toEqual({ level: "none", native: false, sqlTakenBy: 1 });
     // Explanation.
     expect((await explained("sqlWhole")).source).toEqual({ level: "query", native: true });
     expect((await explained("sqlNarrowed")).source).toEqual({ level: "view", native: false });
+    expect((await explained("sqlClosed")).source).toEqual({ level: "none", native: false });
     expect((await explained("sqlPolicy")).source).toEqual({ level: "none", native: false });
     // Server.
     const all = sample.prepare("SELECT count(*) AS count FROM customers").all();
+    const { id: savedSql } = await admin.ok(questionRoutes.create, {
+      body: { name: "Customers in SQL", collectionId: ROOT_COLLECTION_ID, query: nativeCount() },
+    });
     expect(await runs("sqlWhole", nativeCount())).toEqual(all);
     expect(await runs("sqlNarrowed", nativeCount())).toBe("forbidden");
+    expect(await runs("sqlClosed", nativeCount())).toBe("forbidden");
     expect(await runs("sqlPolicy", nativeCount())).toBe("forbidden");
+    // A saved question written in SQL needs only to see the whole source.
+    expect(await runsSaved("sqlWhole", savedSql)).toEqual(all);
+    expect(await runsSaved("sqlNarrowed", savedSql)).toEqual(all);
+    expect(await runsSaved("sqlClosed", savedSql)).toBe("forbidden");
+    expect(await runsSaved("sqlPolicy", savedSql)).toBe("forbidden");
     // What is still theirs is still given.
     expect(await runs("sqlNarrowed", countryCounts())).toEqual(expectedCountries());
     expect(await runs("sqlNarrowed", orderCount())).toBe("forbidden");

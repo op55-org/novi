@@ -121,12 +121,35 @@ describe("an app that registers itself", () => {
     ["another grant alone", { grant_types: ["client_credentials"] }, "400 invalid_client_metadata"],
     ["another response type", { response_types: ["token"] }, "400 invalid_client_metadata"],
     ["a name that is no text", { client_name: 1 }, "400 invalid_client_metadata"],
+    ["a name holding NUL", { client_name: "Cla\0ude" }, "400 invalid_client_metadata"],
+    [
+      "a name with half a character",
+      { client_name: "Claude \ud83d" },
+      "400 invalid_client_metadata",
+    ],
     ["a list", "[]", "400 invalid_client_metadata"],
     ["what is no JSON", "{", "400 invalid_client_metadata"],
     ["more than is read", `{"x":"${"a".repeat(20_000)}"}`, "413 invalid_request"],
   ])("with %s is refused", async (_, claim, expected) => {
     // From an address of its own: these are refusals, not registrations.
     expect(await refusal(await register(server, claim, "192.0.2.60"))).toBe(expected);
+  });
+
+  it("is not read at all where its bytes are not UTF-8, nor is a form", async () => {
+    const latin1 = (path: string, type: string, text: string) =>
+      server.app.request(
+        path,
+        { method: "POST", headers: { "content-type": type }, body: Buffer.from(text, "latin1") },
+        { incoming: { socket: { remoteAddress: "192.0.2.61" } } },
+      );
+    const claim = JSON.stringify({ client_name: "caf\xe9", redirect_uris: [CALLBACK] });
+    const json = await latin1("/oauth/register", "application/json", claim);
+    expect(await refusal(json)).toBe("400 invalid_request");
+    const form = "application/x-www-form-urlencoded";
+    for (const path of ["/oauth/token", "/oauth/revoke"]) {
+      const sent = await latin1(path, form, "client_id=caf\xe9&token=x");
+      expect(await refusal(sent), path).toBe("400 invalid_request");
+    }
   });
 
   it("over and over is stopped at its address, and stops nobody else", async () => {

@@ -1,6 +1,5 @@
 import {
   type CardInput,
-  col,
   isNoviError,
   NoviError,
   newId,
@@ -9,7 +8,7 @@ import {
   type PublicPage,
   publicPageSchema,
 } from "@novi/core";
-import { parameterFilter } from "@novi/query";
+import { controlParameter, visitorMayAsk } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { openPublicLink } from "../access/public-links.ts";
 import { type RunEnvironment, type RunSpec, runHeld } from "../pipeline/run.ts";
@@ -33,10 +32,10 @@ export function publishedLayout({
   publicationId: string;
 }): Pick<NonNullable<Publication["dashboard"]>, "name" | "cards" | "parameters" | "tabs"> {
   const { dashboard, target } = copy;
-  if (dashboard) return dashboard;
+  if (dashboard) return { ...dashboard, parameters: dashboard.parameters.map(controlParameter) };
   const q = copy.questions.find((q) => q.id === target.id)?.snapshot;
   if (!q) throw invalid();
-  const parameters = copy.questionParameters;
+  const parameters = copy.questionParameters.map(controlParameter);
   const card: Card = {
     id: publicationId,
     questionId: target.id,
@@ -87,9 +86,7 @@ function inputs(visit: Visit, input: { publicationId: string; parameters: Parame
   const known = new Map(parameters.map((p) => [p.id, p]));
   for (const [id, value] of Object.entries(input.parameters)) {
     const p = known.get(id);
-    if (!p) throw invalid();
-    const filter = parameterFilter(p, col("value"), value);
-    if (filter && "error" in filter) throw invalid();
+    if (!p || !visitorMayAsk(p, value)) throw invalid();
   }
   return { parameters, cards: cards.filter((c): c is Card => c.kind === "question") };
 }
@@ -97,8 +94,16 @@ function inputs(visit: Visit, input: { publicationId: string; parameters: Parame
 function failure(error: unknown) {
   if (isNoviError(error) && error.code === "rate-limited")
     return new NoviError("rate-limited", "Busy. Try again in a moment.");
+  // The review lets no bins through that a visitor's filters could leave without a width, but for a
+  // required range given by one end.
+  if (isNoviError(error) && isUnknownRange(error.details?.diagnostics))
+    return new NoviError("invalid-query", "Choose where the range starts and where it ends.");
   return new NoviError("unavailable", "This question cannot be shown.");
 }
+
+const isUnknownRange = (diagnostics: unknown): boolean =>
+  Array.isArray(diagnostics) &&
+  diagnostics.some((each: { code?: unknown }) => each.code === "unknown-range");
 
 function environment(services: Services, visit: Visit, signal: AbortSignal): RunEnvironment {
   return {
@@ -132,7 +137,7 @@ export function publishedNames(
   return names;
 }
 
-/** Stream only the answer's rows and drawing columns. No table windows or database diagnostics. */
+/** Stream only the answer's rows and drawing columns. No table windows, estimates, or database diagnostics. */
 export function publicRun(
   services: Services,
   visit: Visit,
@@ -174,11 +179,14 @@ export function publicRun(
             readsOn: _reads,
             sealedColumns: _seal,
             textEquality: _equality,
+            someRows,
             ...answer
           } = held.result;
           publishedNames(answer.columns, visit.copy.outputs[card.questionId] ?? []);
           await writer.result({
             ...answer,
+            // That they are some of a table's rows, and not of how many: its size was not published.
+            ...(someRows === undefined ? {} : { someRows: { of: null } }),
             columns: answer.columns.map(
               ({ field: _field, databaseType: _type, ...column }) => column,
             ),

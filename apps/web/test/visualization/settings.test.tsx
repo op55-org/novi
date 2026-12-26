@@ -1,12 +1,17 @@
 import type { ResultSet } from "@novi/core";
-import type { StoredSettings } from "@novi/viz";
+import {
+  builtinVisualizations,
+  createVisualizationRegistry,
+  type StoredSettings,
+  type VisualizationDefinition,
+} from "@novi/viz";
 import * as fixtures from "@novi/viz/fixtures";
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { Visualization, VisualizationSettings } from "../../src/features/visualization/index.ts";
-import { renderWithRegistry, useBoxes } from "./harness.tsx";
+import { AppRoot, renderWithRegistry, useBoxes, useConsoleRecorder } from "./harness.tsx";
 
 /**
  * A page's part: the settings panel and the visualization beside it, the
@@ -59,6 +64,30 @@ const drawnText = () => screen.getByTestId("drawing").querySelector("svg")?.text
 
 describe("the settings panel", () => {
   useBoxes();
+
+  it("offers repeated headings by their places in the result and stores the chosen key", async () => {
+    const keys = [1, 2].map((i) => `__novi_${"a".repeat(32)}_g1p${i}_${"b".repeat(32)}_amount`);
+    const result = fixtures.makeResult(
+      [
+        { name: "item", baseType: "string" },
+        ...keys.map((name) => ({
+          name,
+          displayName: "amount",
+          baseType: "integer" as const,
+          role: "measure" as const,
+        })),
+      ],
+      [["sales", 20, 300]],
+    );
+    const user = userEvent.setup();
+    renderWithRegistry(<Page result={result} type="number" />);
+    await user.click(await screen.findByLabelText(/^Number$/));
+    expect(await screen.findByRole("option", { name: "amount, 2nd" })).toBeDefined();
+    await user.click(screen.getByRole("option", { name: "amount, 3rd" }));
+    expect(stored().value).toBe(keys[1]);
+    expect(screen.getByTestId("panel").textContent).not.toContain("__novi_");
+    await waitFor(() => expect(screen.getByTestId("drawing").textContent).toContain("300"));
+  });
 
   it("shows what the visualization draws with now, while nothing is stored", async () => {
     renderWithRegistry(<Page result={fixtures.revenueByMonthAndCategory()} type="line" />);
@@ -152,6 +181,18 @@ describe("the settings panel", () => {
     const saved = stored().seriesSettings as Record<string, { color?: string; title?: string }>;
     expect(saved['["sum_cost","North"]']?.color).toMatch(/^#[0-9a-f]{6}$/i);
     expect(saved['["sum_cost","North"]']?.title).toBe("Northern costs");
+  });
+
+  it("says beside a choice what the drawing of this answer has to say of it", async () => {
+    const orders = fixtures.rawOrders(60);
+    const start = { x: "total", y: "discount" };
+    renderWithRegistry(<Page result={orders} type="density" start={start} />);
+    const panel = within(screen.getByTestId("panel"));
+    const cells = await panel.findByRole("radiogroup", { name: /^Cells/ });
+    expect(panel.queryByText("A click on a hexagon opens nothing.")).toBeNull();
+    await userEvent.setup().click(within(cells).getByRole("radio", { name: "Hexagons" }));
+    expect(stored()).toEqual({ ...start, shape: "hexagons" });
+    expect(await panel.findByText("A click on a hexagon opens nothing.")).toBeDefined();
   });
 
   it("says nothing can be set while there is no result yet", () => {
@@ -254,5 +295,50 @@ describe("pickers that may not share a column", () => {
     expect(stored()).toEqual({ series: "team" });
     await waitFor(() => expect(panel.getByLabelText("X axis").textContent).toContain("Region"));
     expect(panel.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("the settings panel of a visualization that throws", () => {
+  useBoxes();
+  useConsoleRecorder();
+
+  it("says why in its own place, and shows the settings once they can be read", async () => {
+    const builtins = builtinVisualizations();
+    const bar = builtins.find(({ id }) => id === "bar") as VisualizationDefinition;
+    const broken: VisualizationDefinition = {
+      ...bar,
+      id: "broken",
+      load: async () => {
+        const own = await bar.load();
+        return {
+          ...own,
+          resolve: (columns, stats, settings) => {
+            if (settings.goal === 7) throw new Error("Seven is no goal");
+            return own.resolve(columns, stats, settings);
+          },
+        };
+      },
+    };
+    const visualizations = createVisualizationRegistry([...builtins, broken]);
+    const page = (settings: StoredSettings) => (
+      <AppRoot visualizations={visualizations}>
+        <p>The rest of the page</p>
+        <VisualizationSettings
+          result={fixtures.ordersByStatus()}
+          type="broken"
+          settings={settings}
+          onChange={() => {}}
+        />
+      </AppRoot>
+    );
+    const { rerender } = render(page({ goal: 7 }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Novi could not show these settings");
+    expect(alert.textContent).toContain("Seven is no goal");
+    expect(screen.getByText("The rest of the page")).toBeTruthy();
+
+    rerender(page({ goal: 8 }));
+    expect(await screen.findByRole("spinbutton", { name: /^Goal line/ })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

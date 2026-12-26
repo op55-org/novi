@@ -4,9 +4,8 @@ import {
   type CollectionSortDirection,
   collectionRoutes,
   type Item,
-  isNoviError,
 } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -20,8 +19,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { apiQuery, call, useListParts, useMe } from "../../api/index.ts";
+import { allUnread, apiQuery, call, keptRead, useListParts, useMe } from "../../api/index.ts";
+import { useSaveMutation } from "../../app/saving.tsx";
 import { useShell } from "../../app/shell/context.ts";
+import { LostPage } from "../../app/shell/LostPage.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { useCanWriteSql } from "../../app/sql.ts";
 import { formatRelative } from "../../i18n/format.ts";
@@ -36,7 +37,6 @@ import {
   LoadMore,
   Menu,
   type MenuEntry,
-  NoAccess,
   Notice,
   PageHeader,
   Skeleton,
@@ -75,46 +75,28 @@ export function CollectionPage() {
     collectionRoutes.items,
     { params: { id }, query: orderOf(sort) },
     (answer) => answer.items,
+    { keep: true },
   );
   // Once the table is on the page, it stays while another order loads, so its header keeps focus.
   const tableShown = useRef(false);
   if (!items.isPending && !items.firstError && items.items.length > 0) tableShown.current = true;
   const me = useMe();
 
-  if (collection.isError) {
-    const error = collection.error;
-    if (isNoviError(error) && error.code === "forbidden") {
-      return (
-        <Page title={t("Collection")}>
-          <NoAccess what={t("this collection")} headingLevel={1} />
-        </Page>
-      );
-    }
-    if (isNoviError(error) && error.code === "not-found") {
-      return (
-        <Page title={t("Collection not found")}>
-          <EmptyState
-            title={t("This collection is not available")}
-            description={t("It does not exist, or you do not have access to it.")}
-            headingLevel={1}
-          />
-        </Page>
-      );
-    }
+  const kept = keptRead(collection);
+  if (kept.state === "lost") {
     return (
-      <Page title={t("Collection")}>
-        <ErrorState
-          title={t("Novi could not load this collection")}
-          error={error}
-          onRetry={() => void collection.refetch()}
-          retrying={collection.isRefetching}
-          headingLevel={1}
+      <Page title={kept.why === "not-found" ? t("Collection not found") : t("Collection")}>
+        <LostPage
+          lost={kept}
+          what={t("this collection")}
+          missing={t("This collection is not available")}
+          failed={t("Novi could not load this collection")}
         />
       </Page>
     );
   }
 
-  if (collection.isPending) {
+  if (kept.state === "pending") {
     return (
       <Page title={t("Collection")}>
         <Loading label={t("Loading the collection")}>
@@ -126,7 +108,7 @@ export function CollectionPage() {
     );
   }
 
-  const data = collection.data;
+  const data = kept.data;
   const name = collectionName(data, me);
   const crumbs: ReactNode[] = [
     ...data.path.map((step) => (
@@ -136,7 +118,7 @@ export function CollectionPage() {
   ];
 
   return (
-    <Page title={name} crumbs={crumbs}>
+    <Page title={name} crumbs={crumbs} unread={allUnread(kept.unread, items.unread)}>
       <CollectionHeader collection={data} name={name} />
       {data.archived ? <ArchivedNotice collection={data} /> : null}
       {items.firstError ? (
@@ -197,18 +179,19 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
   // A collection cannot move into itself: the picker neither offers it nor opens it.
   const inside = useMemo(() => new Set([collection.id]), [collection.id]);
 
-  // Undo restores over the revision the trash answered with.
-  const restore = useMutation({
-    mutationFn: (revision: number) =>
-      call(collectionRoutes.restore, { params: { id: collection.id }, body: { revision } }),
-    onSuccess: () => invalidateContent(queryClient),
-    onError: (error) =>
+  // Undo belongs to the toast. Its click can come after the collection page has gone away.
+  const restore = async (revision: number) => {
+    try {
+      await call(collectionRoutes.restore, { params: { id: collection.id }, body: { revision } });
+      await invalidateContent(queryClient);
+    } catch (error) {
       toast({
         tone: "error",
         title: t("Novi could not restore it"),
         description: errorText(withWhoCanChange(error)),
-      }),
-  });
+      });
+    }
+  };
   const mounted = useMounted();
 
   // Offered exactly as the server says the person may.
@@ -267,7 +250,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
                   {
                     label: t("Question"),
                     icon: <ChartColumnBig aria-hidden />,
-                    onSelect: () => void navigate({ to: "/question/new", search: {} }),
+                    onSelect: () => shell.newQuestion({ collectionId: collection.id }),
                   },
                   ...(sql
                     ? [
@@ -275,7 +258,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
                           label: t("SQL query"),
                           icon: <SquareCode aria-hidden />,
                           onSelect: () =>
-                            void navigate({ to: "/question/new", search: { mode: "sql" } }),
+                            shell.newQuestion({ mode: "sql", collectionId: collection.id }),
                         },
                       ]
                     : []),
@@ -346,7 +329,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
           toast({
             tone: "success",
             title: t("Moved “{name}” to the trash", { name }),
-            action: { label: t("Undo"), onAction: () => restore.mutate(trashed.revision) },
+            action: { label: t("Undo"), onAction: () => void restore(trashed.revision) },
           });
         }}
       />
@@ -357,7 +340,8 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
 function ArchivedNotice({ collection }: { collection: Collection }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const restore = useMutation({
+  const restore = useSaveMutation({
+    target: collection.id,
     mutationFn: () =>
       call(collectionRoutes.restore, {
         params: { id: collection.id },

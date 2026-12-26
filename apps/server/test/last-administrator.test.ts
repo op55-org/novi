@@ -8,7 +8,6 @@ import {
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Database } from "../src/db/database.ts";
 import { users } from "../src/db/schema.ts";
 import { ADMIN_LOCK, administratorsWhoCanSignIn } from "../src/identity/administrators.ts";
 import {
@@ -25,7 +24,7 @@ import { person, ssoWorld } from "./support/sso.ts";
 /**
  * One rule keeps an administrator who can sign in (active, in
  * Administrators, with a password while single sign-on is not required or
- * an identity at an enabled provider): every door that can take away an
+ * an identity at a provider people can sign in through): every door that can take away an
  * administrator, a way in, or a membership of Administrators asks it under
  * the administrators' lock. An administrator who cannot sign in (invited,
  * never come) does not count.
@@ -43,8 +42,8 @@ const STRANDS =
   /^.* would leave Novi with no administrator who can sign in\. First make someone else who can sign in an administrator\.$/;
 
 /** How many administrators can sign in, as the rule counts them. */
-async function canSignIn(db: Database): Promise<number> {
-  return (await administratorsWhoCanSignIn(db, null)).length;
+async function canSignIn({ services }: Pick<TestServer, "services">): Promise<number> {
+  return (await administratorsWhoCanSignIn(services, services.db, null)).length;
 }
 
 interface Door {
@@ -84,7 +83,7 @@ async function doors(server: TestServer): Promise<void> {
     });
 
   // Ada is the one administrator who can sign in; Ivy, invited, is active but cannot.
-  expect(await canSignIn(server.services.db)).toBe(1);
+  expect(await canSignIn(server)).toBe(1);
   const offered = await ada.ok(userRoutes.list, {});
   const hint = (id: string) => offered.users.find((user) => user.id === id)?.canDeactivate;
   expect([hint(adaId), hint(ivyId)]).toEqual([false, true]);
@@ -145,7 +144,7 @@ async function walk(server: TestServer, table: readonly Door[]): Promise<void> {
       const { error } = answer.body as { error: { message: string } };
       expect(error.message).toMatch(STRANDS);
     }
-    expect(await canSignIn(server.services.db)).toBeGreaterThan(0);
+    expect(await canSignIn(server)).toBeGreaterThan(0);
   }
 }
 
@@ -234,6 +233,8 @@ describe("two changes at once that would each be allowed alone", () => {
     async (kind: ClusterDatabaseKind) => {
       const on = await startCluster({ servers: 2, statementLimit: 1, database: kind });
       cluster = on;
+      const novi = on.servers[0]?.novi;
+      if (!novi) throw new Error("The cluster has no server.");
       const ada = on.client(0, "admin");
       const adaId = (await ada.me()).user.id;
       const ana = on.client(1, "analyst");
@@ -247,7 +248,7 @@ describe("two changes at once that would each be allowed alone", () => {
             sql`insert into memberships (group_id, user_id, origin, created_at) values (${ADMIN_GROUP_ID}, ${id}, 'manual', now()) on conflict do nothing`,
           );
         }
-        expect(await canSignIn(on.db)).toBe(2);
+        expect(await canSignIn(novi)).toBe(2);
         // Deactivating ends sessions: each signs in again.
         for (const [client, email, password] of [
           [ada, "admin@example.com", "correct horse"],
@@ -287,7 +288,7 @@ describe("two changes at once that would each be allowed alone", () => {
         const [first, second] = await pair();
         if (!first || !second) throw new Error("A pair is two changes.");
         const answers = await atOnce(on, first, second);
-        expect([what, answers, await canSignIn(on.db)]).toEqual([what, "200+409", 1]);
+        expect([what, answers, await canSignIn(novi)]).toEqual([what, "200+409", 1]);
       }
     },
     120_000,
@@ -330,7 +331,7 @@ describe("two changes at once that would each be allowed alone", () => {
           } finally {
             await side.end();
           }
-          expect(await canSignIn(world.server.services.db)).toBe(1);
+          expect(await canSignIn(world.server)).toBe(1);
         } finally {
           await world.stop();
         }

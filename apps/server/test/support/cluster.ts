@@ -79,6 +79,8 @@ declare module "vitest" {
      */
     postgres: {
       url: string | null;
+      /** The folder PostgreSQL's own programs (`pg_dump`, `pg_restore`) are in, where it is known. */
+      programs: string | null;
       ca: string | null;
       version: string | null;
       locale: string | null;
@@ -95,6 +97,8 @@ const provided = inject("postgres");
  * `NOVI_TEST_POSTGRES_URL` names. Null without either; the reason is printed.
  */
 export const POSTGRES_URL: string | null = provided.url;
+/** The folder of PostgreSQL's own programs on this machine, for a test that runs them; null without one. */
+export const POSTGRES_PROGRAMS: string | null = provided.programs;
 if (POSTGRES_URL === null) console.warn(provided.reason);
 
 /** The title of a block of tests on the PostgreSQL server, saying when it is skipped. */
@@ -257,7 +261,7 @@ function reachOf(
 }
 
 /** One PGlite in the process, which every server reaches through a handle of its own. */
-async function pgliteDatabase(
+export async function pgliteDatabase(
   signals: "bus" | "none",
   transactions: "serial" | "interleaved",
 ): Promise<ClusterDatabase> {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Prepares a running Novi for the large tables walkthroughs
-// (large-tables.steps and large-tables-phone.steps): writes a SQLite file
+// (large-tables.steps, large-tables-phone.steps and opening-small.steps): writes a SQLite file
 // of 300,000 events into the data directory's `files` folder, adds it as
 // the data source "Shop events", with 12,000 tickets whose ids are past
 // 2^53, and saves in the administrator's own collection "Every event", a

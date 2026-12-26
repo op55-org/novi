@@ -18,3 +18,30 @@
   flex: none;
   font-variant-numeric: tabular-nums;
 }
+
+/* What is said of files a limit cut or that broke, under the answer they were downloaded from. */
+.run-downloads {
+  flex: none;
+  color: var(--ink);
+  font: var(--text-small);
+}
+
+/* Listened to while it says nothing, taking no room or gap. */
+.run-downloads:empty {
+  position: absolute;
+}
+
+.run-downloads > p {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  max-width: 75ch;
+  margin: 0;
+}
+
+.run-downloads > p > span {
+  flex: 1;
+  min-width: 0;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}

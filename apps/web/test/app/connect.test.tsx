@@ -287,7 +287,7 @@ describe("what a person allows", () => {
     const user = userEvent.setup();
     const api = new FakeBrowserNovi();
     const ana = api.addPerson("Ana");
-    const okta = { id: newId(), name: "Okta" };
+    const okta = { id: newId(), name: "Okta", shape: "redirect" as const };
     api.providers.push({ ...okta, enabled: true });
     api.signInWays.set(ana.id, {
       canChangePassword: false,
@@ -315,6 +315,63 @@ describe("what a person allows", () => {
     await screen.findByRole("heading", { name: "Let an app use Novi as you?" });
     await user.click(allow());
     await waitFor(() => expect(goAway).toHaveBeenCalledTimes(2));
+    expect(api.liveTokens(ana)).toHaveLength(1);
+  });
+
+  /** Ana at the page, who has no password here and came by a provider of `shape` too long ago. */
+  function throughProvider(name: string, shape: "credentials" | "per-request") {
+    return asked({}, (api) => {
+      const provider = { id: newId(), name, shape };
+      api.providers.push({ ...provider, enabled: true });
+      api.signInWays.set(api.signedIn ?? "", {
+        canChangePassword: false,
+        password: false,
+        providers: [provider],
+        sessionProvider: provider,
+      });
+      api.signedInRecently = false;
+    });
+  }
+
+  it("asks for the name and password a directory checks, then puts the question anew", async () => {
+    const { user, api, ana } = throughProvider("Acme", "credentials");
+    api.directory.set("ana", { password: "from the directory", personId: ana.id });
+    await screen.findByRole("heading", { name: "Let an app use Novi as you?" });
+    await user.click(allow());
+    await user.click(await screen.findByRole("button", { name: "Continue with Acme" }));
+
+    await screen.findByRole("heading", { name: "Sign in with Acme" });
+    // One thing is asked at a time: the app's request cannot be answered meanwhile.
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+    await user.type(await screen.findByLabelText("User name"), "ana");
+    await user.type(screen.getByLabelText("Password"), "wrong");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/does not take that name/);
+    expect(api.wire.callsTo("POST", READ)).toHaveLength(1);
+    await user.clear(screen.getByLabelText("Password"));
+    await user.type(screen.getByLabelText("Password"), "from the directory");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await screen.findByRole("heading", { name: "Let an app use Novi as you?" });
+    // The session is another, and a ticket is good in the one it was made for.
+    await waitFor(() => expect(api.wire.callsTo("POST", READ)).toHaveLength(2));
+    expect(goAway).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await user.click(allow());
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    expect(api.liveTokens(ana)).toHaveLength(1);
+  });
+
+  it("goes on in place through a proxy that says who is there, and puts the question anew", async () => {
+    const { user, api, ana } = throughProvider("Front door", "per-request");
+    api.carried = ana.id;
+    await screen.findByRole("heading", { name: "Let an app use Novi as you?" });
+    await user.click(allow());
+    await user.click(await screen.findByRole("button", { name: "Continue with Front door" }));
+    await waitFor(() => expect(api.wire.callsTo("POST", READ)).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await user.click(allow());
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
     expect(api.liveTokens(ana)).toHaveLength(1);
   });
 });

@@ -1,4 +1,4 @@
-import { type Field, metadataRoutes } from "@novi/core";
+import { type Field, metadataRoutes, tableStateSchema } from "@novi/core";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -92,6 +92,29 @@ describe("the data model", () => {
     expect(screen.getByText("Choose a table")).toBeTruthy();
   });
 
+  it("marks a table the last sync could not read, says why, and leaves it to be edited", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders, customers } = shop();
+    const why = "The metadata file is missing: <i>v3.json</i>";
+    api.seed(source, [customers, { ...orders, unread: true, unreadReason: why }]);
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    const list = await screen.findByRole("list", { name: "Tables" });
+    expect(within(list).getByRole("link", { name: /Orders/ }).textContent).toContain("Not read");
+    expect(within(list).getByRole("link", { name: /Customers/ }).textContent).not.toContain(
+      "Not read",
+    );
+    expect(await screen.findByText("The last sync could not read this table")).toBeTruthy();
+    expect(screen.getByText(why)).toBeTruthy();
+    const name = screen.getByRole("textbox", { name: "Display name of the table public.orders" });
+    await user.clear(name);
+    await user.type(name, "Sales orders{Enter}");
+    expect(await screen.findByText("Saved")).toBeTruthy();
+
+    await user.click(within(list).getByRole("link", { name: /Customers/ }));
+    await screen.findByRole("textbox", { name: "Display name of the table public.customers" });
+    expect(screen.queryByText("The last sync could not read this table")).toBeNull();
+  });
+
   it("edits a table's name in place, marks the edit, and puts it back", async () => {
     const user = userEvent.setup();
     const { api, source, orders } = shop();
@@ -104,7 +127,10 @@ describe("the data model", () => {
     await user.clear(name);
     await user.type(name, "Sales orders{Enter}");
     await waitFor(() => expect(api.callsTo("PATCH", /tables\//)).toHaveLength(1));
-    expect(api.callsTo("PATCH", /tables\//)[0]?.body).toEqual({ displayName: "Sales orders" });
+    expect(api.callsTo("PATCH", /tables\//)[0]?.body).toEqual({
+      displayName: "Sales orders",
+      expected: tableStateSchema.parse(orders),
+    });
     expect(await screen.findByText("Edited")).toBeTruthy();
     expect(await screen.findByText("Saved")).toBeTruthy();
     // The answer changes the table where the page shows it, its row in the list included,
@@ -120,7 +146,10 @@ describe("the data model", () => {
       }),
     );
     await waitFor(() => expect(api.callsTo("PATCH", /tables\//)).toHaveLength(2));
-    expect(api.callsTo("PATCH", /tables\//)[1]?.body).toEqual({ reset: ["displayName"] });
+    expect(api.callsTo("PATCH", /tables\//)[1]?.body).toMatchObject({
+      reset: ["displayName"],
+      expected: { displayName: "Sales orders", edited: ["displayName"] },
+    });
     await waitFor(() => expect(screen.queryByText("Edited")).toBeNull());
     expect((name as HTMLInputElement).value).toBe("Orders");
   });
@@ -512,6 +541,176 @@ describe("the data model", () => {
   });
 });
 
+describe("a table's main time", () => {
+  /** The shop, its orders kept by `created_at`, with another time and a hidden one beside it. */
+  function kept() {
+    const made = shop();
+    const time = {
+      baseType: "datetime",
+      databaseType: "timestamp",
+      temporalStorage: "local",
+    } as const;
+    const orders = table(
+      made.source.id,
+      "orders",
+      [
+        ...made.orders.fields,
+        field("shipped_at", { displayName: "Shipped at", ...time }),
+        field("audited_at", { displayName: "Audited at", ...time, visibility: "hidden" }),
+      ],
+      { schema: "public", displayName: "Orders", mainTime: "created_at" },
+    );
+    made.api.seed(made.source, [made.customers, orders]);
+    return { ...made, orders };
+  }
+  const control = () => screen.findByRole("combobox", { name: "Main time of Orders" });
+  const patches = (api: FakeNovi) => api.callsTo("PATCH", /tables\//).map((call) => call.body);
+  const saved = (api: FakeNovi, sourceId: string) =>
+    api.tables.get(sourceId)?.find((each) => each.name === "orders");
+
+  it("offers the fields that hold times and none, saves a choice, and puts back what sync found", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = kept();
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+
+    expect((await control()).textContent).toContain("Created at");
+    await user.click(await control());
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "From the database",
+      "None",
+      "Created at",
+      "Shipped at",
+    ]);
+    // Which of them is chosen now: what sync finds, whatever that is.
+    expect(
+      screen.getByRole("option", { name: "From the database" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    await user.click(screen.getByRole("option", { name: "Shipped at" }));
+    await waitFor(() => expect(patches(api)).toHaveLength(1));
+    expect(patches(api)[0]).toEqual({
+      mainTime: "shipped_at",
+      expected: tableStateSchema.parse(orders),
+    });
+    expect(await screen.findByText("Edited")).toBeTruthy();
+    expect((await control()).textContent).toContain("Shipped at");
+
+    await user.click(
+      screen.getByRole("button", { name: "Put back what sync found for Main time of Orders" }),
+    );
+    await waitFor(() => expect(saved(api, source.id)?.mainTime).toBe("created_at"));
+    await waitFor(() => expect(screen.queryByText("Edited")).toBeNull());
+    expect((await control()).textContent).toContain("Created at");
+  });
+
+  it("keeps none as an administrator's choice", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = kept();
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await user.click(await control());
+    await user.click(screen.getByRole("option", { name: "None" }));
+    await waitFor(() => expect(saved(api, source.id)?.edited).toEqual(["mainTime"]));
+    expect(saved(api, source.id)?.mainTime).toBeNull();
+    expect(patches(api)[0]).toMatchObject({ mainTime: null });
+  });
+
+  it.each([
+    { what: "none where sync found none", found: null, choice: "None" },
+    { what: "the field sync found", found: "created_at", choice: "Created at" },
+  ])(
+    "keeps $what as an administrator's choice, until they follow the database again",
+    async ({ found, choice }) => {
+      const user = userEvent.setup();
+      const { api, source, orders } = kept();
+      api.changeTableElsewhere(orders.id, { mainTime: found });
+      const read = saved(api, source.id);
+      if (!read) throw new Error("There is no orders table.");
+      api.seed(source, [{ ...read, edited: [] }]);
+      openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+      expect((await control()).textContent).toBe(choice);
+      await user.click(await control());
+      await user.click(screen.getByRole("option", { name: choice }));
+      await waitFor(() => expect(patches(api)).toHaveLength(1));
+      expect(patches(api)[0]).toMatchObject({ mainTime: found });
+      await waitFor(() => expect(saved(api, source.id)?.edited).toEqual(["mainTime"]));
+      expect(await screen.findByText("Edited")).toBeTruthy();
+      expect((await control()).textContent).toBe(choice);
+
+      await user.click(await control());
+      expect(screen.getByRole("option", { name: choice }).getAttribute("aria-selected")).toBe(
+        "true",
+      );
+      await user.click(screen.getByRole("option", { name: "From the database" }));
+      await waitFor(() => expect(saved(api, source.id)?.edited).toEqual([]));
+      expect(patches(api)[1]).toMatchObject({ reset: ["mainTime"] });
+      await waitFor(() => expect(screen.queryByText("Edited")).toBeNull());
+    },
+  );
+
+  it("is not there for a table whose fields hold no times", async () => {
+    const { api, source, customers } = kept();
+    openApp(`/admin/data-model/${source.id}/${customers.id}`, api);
+    await screen.findByRole("textbox", { name: "Display name of the table public.customers" });
+    expect(screen.queryByRole("combobox", { name: /^Main time/ })).toBeNull();
+  });
+
+  it("shows what someone else saved before saving over it", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = kept();
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await control();
+    api.changeTableElsewhere(orders.id, { mainTime: null });
+
+    await user.click(await control());
+    await user.click(screen.getByRole("option", { name: "Shipped at" }));
+    const refused = await screen.findByText(/This table changed\./);
+    expect(refused.textContent).toContain("Saved now — No main time");
+    // What was chosen stays, and nothing is saved over the other change until it is asked for.
+    expect((await control()).textContent).toContain("Shipped at");
+    expect(saved(api, source.id)?.mainTime).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Save my change" }));
+    await waitFor(() => expect(saved(api, source.id)?.mainTime).toBe("shipped_at"));
+    expect(patches(api)[1]).toMatchObject({ expected: { mainTime: null, edited: ["mainTime"] } });
+    await waitFor(() => expect(screen.queryByText(/This table changed\./)).toBeNull());
+  });
+
+  it("saves one change of a table at a time, the next from what the first saved", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = kept();
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await control();
+    const held = api.wire.hold("PATCH", /tables\//);
+    await user.click(await control());
+    await user.click(screen.getByRole("option", { name: "Shipped at" }));
+    await user.click(screen.getByRole("switch", { name: "People see this table" }));
+    await waitFor(() => expect(patches(api)).toHaveLength(1));
+    held.end();
+    await waitFor(() => expect(patches(api)).toHaveLength(2));
+    expect(patches(api)[1]).toMatchObject({
+      visible: false,
+      expected: { mainTime: "shipped_at", edited: ["mainTime"], visible: true },
+    });
+    await waitFor(() => expect(saved(api, source.id)?.visible).toBe(false));
+    expect(saved(api, source.id)?.mainTime).toBe("shipped_at");
+    expect(screen.queryByText(/This table changed\./)).toBeNull();
+  });
+
+  it("keeps a choice that failed to save, and says why", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = kept();
+    api.wire.interrupt("PATCH", /tables\//, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await user.click(await control());
+    await user.click(screen.getByRole("option", { name: "Shipped at" }));
+    expect(await screen.findByText(/Novi's server is restarting/)).toBeTruthy();
+    expect((await control()).textContent).toContain("Shipped at");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(saved(api, source.id)?.mainTime).toBe("shipped_at"));
+  });
+});
+
 describe("undoing an edit", () => {
   const sample = field("status", {
     displayName: "Status",
@@ -539,6 +738,13 @@ describe("undoing an edit", () => {
       edited: ["displayName"],
     });
     expect(undoTableChange(orders, { reset: ["displayName"] })).toEqual({ displayName: "Sales" });
+  });
+
+  it("restores an administrator's choice of no main time, and what sync found otherwise", () => {
+    const none = table(sampleSourceId, "events", [], { mainTime: null, edited: ["mainTime"] });
+    expect(undoTableChange(none, { mainTime: "at" })).toEqual({ mainTime: null });
+    const synced = table(sampleSourceId, "events", [], { mainTime: "at" });
+    expect(undoTableChange(synced, { mainTime: null })).toEqual({ reset: ["mainTime"] });
   });
 });
 

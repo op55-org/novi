@@ -2,15 +2,18 @@ import "./choices.css";
 import {
   type AccessToken,
   type AgentScope,
+  authRoutes,
   datasourceRoutes,
   isNoviError,
+  type Me,
   SIGN_IN_AGAIN,
   type TokenPolicy,
 } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { LogIn } from "lucide-react";
 import { useState } from "react";
-import { apiQuery, useMe } from "../../api/index.ts";
+import { apiQuery, authStatusQuery, call, useMe } from "../../api/index.ts";
+import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   AdvancedOptions,
@@ -26,6 +29,8 @@ import {
   SkeletonText,
   serverFieldErrors,
 } from "../../ui/index.ts";
+import { CredentialsForm, type TypedCredentials } from "../auth/CredentialsForm.tsx";
+import { useRememberMe } from "../auth/session.ts";
 import { useStartProvider } from "../auth/startProvider.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 
@@ -255,7 +260,7 @@ export function LimitFields({
           checked={choices.oneCollection}
           onCheckedChange={(oneCollection) => onChange({ ...choices, oneCollection })}
         >
-          {t("Only one collection, and what it holds")}
+          {t("Only one collection, and those inside it")}
         </Checkbox>
       )}
       {choices.oneCollection ? (
@@ -336,21 +341,119 @@ function refusalOf(error: unknown): { wrongPassword: string | null; signInAgain:
   };
 }
 
-/** The proof's fields; `back` is the path of this site a new sign-in comes back to. */
+/** Signing in again through the provider the person came by, whatever way that one signs people in. */
+export interface SignInAgain {
+  /** The provider they can sign in through again, or null when none signs them in now. */
+  provider: Me["signIn"]["providers"][number] | null;
+  /** The provider whose name and password are asked for (`SignInAgainForm`); null while none is. */
+  asking: { name: string; prompt: string } | null;
+  /** Whether they are on the way: to the provider's page, or with what this one sent. */
+  busy: boolean;
+  error: unknown;
+  go: () => void;
+  send: (typed: TypedCredentials) => boolean;
+  /** Ends what is on its way, and asks for no name. */
+  end: () => void;
+}
+
+/**
+ * Signs the person in again, one attempt at a time: by the provider's own
+ * page, which the browser comes back from to `back`, a path of this site;
+ * by a name and password asked for here; or in place, where the provider
+ * says who this page's requests are from. The last two begin a new session
+ * under the page and then call `done`.
+ */
+export function useSignInAgain(back: string, done: () => void): SignInAgain {
+  const me = useMe();
+  const submit = useSubmit();
+  const start = useStartProvider(submit, back);
+  const rememberMe = useRememberMe();
+  const [asks, setAsks] = useState(false);
+  const status = useQuery({ ...authStatusQuery(), enabled: asks });
+  /** The one their session began through, while they can sign in through it again. */
+  const provider =
+    me.signIn.providers.find((each) => each.id === me.signIn.sessionProvider?.id) ??
+    me.signIn.providers[0] ??
+    null;
+  const signedIn = (person: Me) => {
+    setAsks(false);
+    rememberMe(person);
+    done();
+  };
+  return {
+    provider,
+    asking:
+      asks && provider
+        ? {
+            name: provider.name,
+            prompt:
+              status.data?.methods.find((each) => each.id === provider.id)?.prompt?.name ??
+              t("User name"),
+          }
+        : null,
+    busy: start.leaving !== null || submit.busy,
+    error: submit.error,
+    go: () => {
+      if (!provider) return;
+      const params = { id: provider.id };
+      if (provider.shape === "redirect") start.go(provider.id);
+      else if (provider.shape === "credentials") setAsks(true);
+      else {
+        void submit.run(
+          ({ signal }) =>
+            call(authRoutes.continueThrough, { params, body: { asked: true } }, { signal }),
+          { done: signedIn },
+        );
+      }
+    },
+    send: (typed) => {
+      if (submit.busy || !provider) return false;
+      const params = { id: provider.id };
+      void submit.run(
+        ({ signal }) => call(authRoutes.signInThrough, { params, body: typed }, { signal }),
+        { done: signedIn },
+      );
+      return true;
+    },
+    end: () => {
+      submit.end();
+      setAsks(false);
+    },
+  };
+}
+
+/** The name and password a provider checks, in place of the form that asked for them. */
+export function SignInAgainForm({ again }: { again: SignInAgain }) {
+  const label = again.asking?.prompt ?? t("User name");
+  return (
+    <CredentialsForm
+      name={{ label, missing: t("{label} is needed.", { label }) }}
+      busy={again.busy}
+      error={again.error}
+      onSend={again.send}
+      beside={
+        <Button variant="quiet" onClick={again.end}>
+          {t("Back")}
+        </Button>
+      }
+    />
+  );
+}
+
+/** The proof's fields, with the way to sign in again where that is the proof (`useSignInAgain`). */
 export function ProofFields({
   proof,
   error,
   tried,
-  back,
+  again,
 }: {
   proof: Proof;
   error: unknown;
   tried: boolean;
-  back: string;
+  again: SignInAgain;
 }) {
   const me = useMe();
-  const start = useStartProvider(back);
-  const provider = me.signIn.sessionProvider ?? me.signIn.providers[0] ?? null;
+  const { provider } = again;
   const { wrongPassword, signInAgain } = refusalOf(error);
   return (
     <>
@@ -374,16 +477,12 @@ export function ProofFields({
       {signInAgain !== null ? (
         <div className="agent-proof" role="alert">
           <p>{signInAgain}</p>
-          {provider ? (
-            <Button
-              icon={<LogIn />}
-              loading={start.going === provider.id}
-              onClick={() => start.go(provider.id)}
-            >
+          {provider?.shape ? (
+            <Button icon={<LogIn />} loading={again.busy} onClick={again.go}>
               {t("Continue with {name}", { name: provider.name })}
             </Button>
           ) : null}
-          <DialogError error={start.error} />
+          <DialogError error={again.error} />
         </div>
       ) : null}
     </>

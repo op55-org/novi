@@ -18,6 +18,7 @@ import {
   removeStage,
   replacePart,
   resolve,
+  sentence,
   setDisplayName,
   setFields,
   setLimit,
@@ -127,6 +128,20 @@ describe("edits", () => {
         reason: "There is no column named sum_total here.",
       },
     ]);
+  });
+
+  it("names a filter it dropped with its times on the report's clock, as the sentence did", () => {
+    const query = ordersQuery({
+      filters: [call(">", [col("created_at"), lit("2026-03-05T14:30:00.000Z", "datetime")])],
+    });
+    valid(query);
+    const timeZone = "America/New_York";
+    const said = sentence(query, metadata, { timeZone }).find((part) => part.kind === "filter");
+    expect(said?.text).toContain("March 5, 2026 at 09:30");
+    const dropped = (given: EditContext) =>
+      setSource(query, products, given).dropped[0]?.displayName;
+    expect(dropped({ metadata, timeZone })).toBe(said?.text);
+    expect(dropped(context)).toContain("March 5, 2026 at 14:30");
   });
 
   it("drops what depended on what was dropped, until the query settles", () => {

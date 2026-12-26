@@ -32,6 +32,7 @@ import {
 import { sqlite } from "@novi/sql";
 import { expect } from "vitest";
 import type { ToolRegistry } from "../../src/agents/registry.ts";
+import type { EngineDefinition } from "../../src/engines.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
 import {
   changePerson,
@@ -129,6 +130,7 @@ export async function buildSampleWorld(
   options: {
     runLimits?: Partial<RunLimits>;
     tools?: ToolRegistry;
+    engines?: EngineDefinition[];
     env?: Record<string, string>;
   } = {},
 ): Promise<SampleWorld> {
@@ -137,7 +139,7 @@ export async function buildSampleWorld(
   await createSampleDatabase(path, { now: CLOCK_START.getTime() });
   const sample = new DatabaseSync(path, { readOnly: true });
   const server = await createTestServer({
-    engines: [{ driver: sqliteDriver(), dialect: sqlite }],
+    engines: options.engines ?? [{ driver: sqliteDriver(), dialect: sqlite }],
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
     ...(options.env ? { env: options.env } : {}),
@@ -505,7 +507,7 @@ export async function runError<R extends RouteContract>(
 
 /** A request for a route as the client sends it, for reading a stream by hand. */
 export async function rawRequest<R extends RouteContract>(
-  server: TestServer,
+  server: Pick<TestServer, "app">,
   client: TestClient,
   route: R,
   input: RouteInput<R>,

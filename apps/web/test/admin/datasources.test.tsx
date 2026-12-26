@@ -95,6 +95,32 @@ describe("adding a data source from nothing", () => {
     expect(screen.getByText("2 tables")).toBeTruthy();
   }, 20_000);
 
+  it("says beside its name, once, which engine has not met the real thing yet, as each declares", async () => {
+    const user = userEvent.setup();
+    openApp("/admin/datasources/new", new FakeNovi());
+    const kinds = await screen.findByRole("list", { name: "Kinds of database" });
+    const marked = within(kinds)
+      .getAllByRole("link")
+      .filter((link) => within(link).queryByText("Experimental") !== null)
+      .map((link) => ENGINES.find((each) => link.textContent?.startsWith(each.displayName))?.id);
+    const declared = ENGINES.filter((each) => each.experimental).map((each) => each.id);
+    expect(declared.length).toBeGreaterThan(0);
+    expect(marked).toEqual(declared);
+    // Its name says nothing of it, nor does a form's of one that has.
+    expect(ENGINES.filter((each) => /experimental/i.test(each.displayName))).toEqual([]);
+
+    await user.click(within(kinds).getByRole("link", { name: /^MySQL/ }));
+    const title = await screen.findByRole("heading", { level: 1, name: /MySQL/ });
+    expect(within(title).getByText("Experimental")).toBeTruthy();
+    expect(screen.getAllByText("Experimental")).toHaveLength(1);
+  });
+
+  it("shows no status on the form of an engine that has met the real thing", async () => {
+    openApp("/admin/datasources/new?engine=postgres", new FakeNovi());
+    await screen.findByRole("heading", { level: 1, name: "New data source: PostgreSQL" });
+    expect(screen.queryByText("Experimental")).toBeNull();
+  });
+
   it("shows the trail back to Admin above an admin page", async () => {
     openApp("/admin/datasources", new FakeNovi());
     const trail = await screen.findByRole("navigation", { name: "Breadcrumbs" });
@@ -260,6 +286,38 @@ describe("one data source", () => {
       tls: "require",
       maxConnections: 5,
     });
+  });
+
+  it.each([
+    { held: null, shown: "Not set", chosen: "UTC", option: "UTC", saved: "UTC" },
+    { held: "UTC", shown: "UTC", chosen: "Not set", option: /^Not set/, saved: null },
+  ])("tells no time zone from UTC: $shown, and $chosen when it is chosen", async (zones) => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = savedSource(engine("postgres"), {
+      settings: {
+        host: "db.internal",
+        port: 5432,
+        database: "shop",
+        user: "reader",
+        tls: "require",
+      },
+      secrets: { password: { set: true }, caCertificate: { set: false } },
+      timeZone: zones.held,
+    });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    const zone = screen.getByRole("combobox", { name: "Database time zone" });
+    expect(zone.textContent).toBe(zones.shown);
+    await user.click(zone);
+    expect((await screen.findByRole("option", { name: /^Not set/ })).textContent).toBe(
+      "Not setTimes without a zone are read as UTC, and reports use the site's time zone.",
+    );
+    await user.click(screen.getByRole("option", { name: zones.option }));
+    expect(zone.textContent).toBe(zones.chosen);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.sources.get(source.id)?.timeZone).toBe(zones.saved));
   });
 
   it("offers a question about it first once its tables are read, and describing them second", async () => {

@@ -1,5 +1,5 @@
 import type { Json, TimePart, TimeUnit } from "@novi/core";
-import { timeUnitSchema } from "@novi/core";
+import { AUTOMATIC_UNIT, timeUnitSchema } from "@novi/core";
 import { z } from "zod";
 import { define, firstType, options, param, temporalResult } from "./define.ts";
 import type { CallInfo, FunctionDef } from "./registry.ts";
@@ -20,6 +20,10 @@ export const UNIT_WORDS: Record<TimeUnit, { one: string; many: string; adjective
   quarter: { one: "quarter", many: "quarters", adjective: "Quarter" },
   year: { one: "year", many: "years", adjective: "Year" },
 };
+
+/** What a grouping by time is called by its unit: "Month", or "Automatic" where the unit is left to Novi. */
+export const unitWord = (unit: Json | undefined): string =>
+  unit === AUTOMATIC_UNIT ? "Automatic" : (UNIT_WORDS[unit as TimeUnit]?.adjective ?? "Unit");
 
 export const PART_WORDS: Record<TimePart, string> = {
   "minute-of-hour": "Minute of hour",
@@ -94,7 +98,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     params: [param("time", "temporal")],
     options: options.unit,
     returns: temporalResult,
-    format: ([a], opts) => `${a}: ${UNIT_WORDS[opts.unit as TimeUnit]?.adjective ?? "Unit"}`,
+    format: ([a], opts) => `${a}: ${unitWord(opts.unit)}`,
   }),
   define({
     name: "time-part",
@@ -116,6 +120,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     params: [param("time", "temporal")],
     options: relativeOptionsSchema,
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     operator: { families: ["temporal"], label: "is in", values: "none" },
     format: ([a], opts) => `${a} is in ${relativeText(opts)}`,
@@ -128,6 +133,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
       "Whether a time is in a half-open range: from the first time (included) to the second (not included). Either end may be missing, leaving it open. A day stands for its first moment in the report time zone. False when the time is missing.",
     params: [param("time", "temporal"), param("from", "any"), param("to", "any")],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     check: temporalRange,
     operator: { families: ["temporal"], label: "is within", values: "two" },
@@ -186,7 +192,7 @@ export const BINNING_FUNCTIONS: FunctionDef[] = [
     category: "binning",
     displayName: "Bin",
     description:
-      "Puts numbers in bins of equal width and gives each bin's lower edge. Given a number of bins, the width comes from the field's range.",
+      "Puts numbers in bins of equal width and gives each bin's lower edge. Given a number of bins, the width is a readable one that makes about as many of the field's range.",
     params: [param("value", "number")],
     options: binOptionsSchema,
     returns: (call) => {
@@ -198,7 +204,10 @@ export const BINNING_FUNCTIONS: FunctionDef[] = [
       if (type === "integer" && whole) return "integer";
       return type === "decimal" ? "decimal" : "float";
     },
+    // The width is a round number, and the largest value may start a bin of its own.
     format: ([a], opts) =>
-      typeof opts.width === "number" ? `${a}: bins of ${opts.width}` : `${a}: ${opts.count} bins`,
+      typeof opts.width === "number"
+        ? `${a}: bins of ${opts.width}`
+        : `${a}: about ${opts.count} bins`,
   }),
 ];

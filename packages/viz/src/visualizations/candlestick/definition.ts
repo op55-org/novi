@@ -11,9 +11,14 @@ import { fit, misfit, priceColumns } from "../../suitability.ts";
 
 /** How well it fits a result. */
 function fits(columns: readonly VizColumn[], _stats: ResultStats): Suitability {
-  if (!columns.some(isTemporal))
-    return misfit("Needs a time grouping and an open, high, low, and close.");
   const prices = columns.filter((column) => isNumber(column) && !isDimension(column));
+  if (!columns.some(isTemporal)) {
+    return misfit(
+      prices.length < 4
+        ? "Needs a time grouping and an open, high, low, and close."
+        : "Needs a time grouping.",
+    );
+  }
   if (prices.length < 4) return misfit("Needs four numbers: an open, a high, a low, and a close.");
   return fit(priceColumns(columns) ? 0.85 : 0.1);
 }

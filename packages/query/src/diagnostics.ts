@@ -24,6 +24,8 @@ export const DIAGNOSTIC_CODES = [
   /** An argument of the wrong type, or arguments that cannot be compared. */
   "type-mismatch",
   "invalid-option",
+  /** A number of bins for a column whose range nothing at hand says, so their width cannot be. */
+  "unknown-range",
   "invalid-literal",
   /** An aggregate where only row values are allowed (filters, groupings, custom columns, joins). */
   "aggregate-not-allowed",
@@ -53,6 +55,11 @@ export const DIAGNOSTIC_CODES = [
    * reads, so the summaries it names count some of them more than once.
    */
   "join-repeats-rows",
+  /**
+   * A warning, at a grouping in a number of bins: the column's range is not
+   * known, so its values may fall in more bins than asked.
+   */
+  "bins-may-not-fit",
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 

@@ -5,6 +5,7 @@ import {
   cardOverridesSchema,
   cardWiringSchema,
   channelDocument,
+  type DownloadCut,
   EVERYONE_GROUP_ID,
   exprSchema,
   fieldDisplaySchema,
@@ -156,7 +157,7 @@ export const signInProviders = pgTable(
   "sign_in_providers",
   {
     id: uuid("id").primaryKey(),
-    /** The provider implementation in the registry (`oidc`). */
+    /** The provider implementation in the registry. */
     type: text("type").notNull(),
     name: text("name").notNull(),
     /** In the callback path: `/auth/<slug>/callback`. */
@@ -253,6 +254,12 @@ export const signInTransactions = pgTable(
     expiresAt: at("expires_at").notNull(),
     /** When its callback came: from then on it is used, and a second callback is refused. */
     consumedAt: at("consumed_at"),
+    /**
+     * The form a trial's provider posted, sealed by the secret box, until the
+     * administrator's page completes the trial, which deletes the row. Always
+     * null for a sign-in, and for a provider whose answer comes in the query.
+     */
+    answer: text("answer"),
   },
   (t) => [
     index("sign_in_transactions_expires_idx").on(t.expiresAt),
@@ -261,6 +268,27 @@ export const signInTransactions = pgTable(
       "sign_in_transactions_trial_check",
       sql`(${t.purpose} = 'trial') = (${t.userId} is not null)`,
     ),
+  ],
+);
+
+/**
+ * Answers of providers that are good for one use (a signed assertion), used
+ * up here so no server takes one again while it would still pass the checks.
+ */
+export const signInAnswers = pgTable(
+  "sign_in_answers",
+  {
+    providerId: uuid("provider_id")
+      .notNull()
+      .references(() => signInProviders.id, { onDelete: "cascade" }),
+    /** Hash of what the provider names the answer. */
+    answerHash: text("answer_hash").notNull(),
+    /** When the checks begin to refuse it anyway. The row goes an hour after. */
+    expiresAt: at("expires_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "sign_in_answers_pkey", columns: [t.providerId, t.answerHash] }),
+    index("sign_in_answers_expires_idx").on(t.expiresAt),
   ],
 );
 
@@ -496,6 +524,23 @@ export const workingCopySchema = z.strictObject({
    * ends its round too.
    */
   settings: z.string().max(128).optional(),
+  /**
+   * The server whose own disk the file is on (`servers.id`), where working
+   * copies are not written in the folder servers share
+   * (`NOVI_SYNC_WORK_DIR`): its next pass is that server's while it is up.
+   */
+  server: z.string().max(400).optional(),
+  /**
+   * When its last pass let it go, on the application database's clock: how
+   * long other servers leave the next pass to `server` counts from it.
+   */
+  leftAt: z.iso.datetime({ offset: true }).optional(),
+  /**
+   * When `server` was last known to be up, on the same clock: written as it
+   * lets the copy go and every few seconds after, while it is
+   * (`showWorkingCopies`). Its row in `servers` goes when it does.
+   */
+  seenAt: z.iso.datetime({ offset: true }).optional(),
   /** Requests its passes have sent so far. */
   requests: z.number().int().min(0),
 });
@@ -613,6 +658,12 @@ export const tables = pgTable(
       .default([]),
     /** The columns the engine keeps it sorted by, in order; what sync last found. */
     sortKey: document(keyColumnsSchema, "sort key")("sort_key").notNull().default([]),
+    /**
+     * The column whose time says when a row is from: what sync last found,
+     * or an administrator's choice (`mainTime` in `edited`), which may be
+     * none, or a column that has left the table since.
+     */
+    mainTime: text("main_time"),
     /** When its fields were last profiled; profiling takes the longest unprofiled first. */
     profiledAt: at("profiled_at"),
     /** The source's sync round that last read it (see `data_sources.sync_round`). */
@@ -1185,7 +1236,14 @@ export const queryExecutions = pgTable(
     durationMs: integer("duration_ms"),
     rowCount: integer("row_count"),
     cacheHit: boolean("cache_hit").notNull().default(false),
+    /** The code the run failed with; null for one that did not, a download that a limit cut included. */
     errorCode: text("error_code"),
+    /**
+     * For a download whose file ended before its answer's last row, the
+     * limit that ended it. Null for every other run, and for a download
+     * recorded before Novi kept this.
+     */
+    cut: text("cut").$type<DownloadCut>(),
     /**
      * For a window of a table's reading: the reading's id, the same for each
      * of its windows. Nothing reads by it yet, so it has no index: building
@@ -1698,6 +1756,8 @@ const uploadPlan = z.strictObject({
   version: z.literal(1),
   choices: fileChoicesSchema,
   reading: fileReadingSchema.optional(),
+  /** Destination order when the file's own positions differ. */
+  columnOrder: z.array(z.string().max(255)).min(1).max(2000).optional(),
   rowsRead: z.int().nonnegative().optional(),
   token: z.uuid().optional(),
   groups: z.array(z.string()).optional(),
@@ -1755,6 +1815,12 @@ export const subscriptions = pgTable(
     revision: integer("revision").notNull().default(1),
     spec: document(subscriptionSpec, "subscription")("spec").notNull(),
     zone: text("zone").notNull(),
+    /**
+     * Every time promised up to here was sent or recorded, and none up to
+     * here is sent again. It never moves back, whatever the calendar does.
+     */
+    settledAt: at("settled_at").notNull(),
+    /** The first time after `settledAt` by the row's schedule and zone. */
     nextAt: at("next_at").notNull(),
     paused: boolean("paused").notNull().default(false),
     failures: integer("failures").notNull().default(0),
@@ -1805,6 +1871,12 @@ export const deliveries = pgTable(
     id: uuid("id").primaryKey(),
     jobId: uuid("job_id").notNull(),
     subscriptionId: uuid("subscription_id").notNull(),
+    /**
+     * What the sender saw. Final beside `finishedAt`. Before that, `failed`
+     * says the copy was not taken and `unknown` that the answer never came,
+     * and either gives leave for one more handoff. An open receipt that says
+     * nothing may be of a copy the channel accepted.
+     */
     outcome: text("outcome").$type<"sent" | "failed" | "unknown">(),
     userId: uuid("user_id")
       .notNull()

@@ -133,7 +133,7 @@ async function refresh(
   }
   const wait = await takeRequest(services, settings, { tokenId: row.id, userId: row.userId });
   if (wait) return { retryAfterSeconds: wait.retryAfterSeconds };
-  if (!(await mayActThroughToken(services.db, row.userId))) throw notValid();
+  if (!(await mayActThroughToken(services, services.db, row.userId))) throw notValid();
   const rotated = await rotateAppToken(services, row, text);
   if (rotated === null) {
     // Changed since it was found: ended, which needs nothing more, or used by a request at the same time.

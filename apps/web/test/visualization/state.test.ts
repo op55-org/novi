@@ -58,6 +58,21 @@ describe("the state a visualization shows", () => {
     expect(alternative?.suitability(byMonth.columns, resultStats(byMonth)).fits).toBe(true);
   });
 
+  it("draws a saved funnel of 150 steps, though it would recommend another chart", () => {
+    const steps = fixtures.makeResult(
+      [
+        { name: "step", baseType: "string" },
+        { name: "count", baseType: "integer", kind: "aggregation", additive: true },
+      ],
+      Array.from({ length: 150 }, (_, row) => [`Step ${row}`, 1_000 - row]),
+    );
+    expect(state({ status: "done", result: steps }, "funnel")).toMatchObject({
+      kind: "draw",
+      type: "funnel",
+    });
+    expect(state({ status: "done", result: steps }, "auto")).toMatchObject({ type: "table" });
+  });
+
   it("says a visualization this version does not have is missing", () => {
     expect(state({ status: "done", result: byMonth }, "sparkline")).toMatchObject({
       kind: "misfit",

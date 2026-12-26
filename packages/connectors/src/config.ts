@@ -1,4 +1,5 @@
 import type { FormValue } from "@novi/core";
+import { certificatesProblem } from "./certificates.ts";
 import { invalidSetting } from "./errors.ts";
 
 /**
@@ -28,6 +29,36 @@ export function secretSetting(config: FormValue, key: string): string | undefine
   const value = config[key];
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value !== "string") throw invalidSetting(`The setting "${key}" must be text.`);
+  return value;
+}
+
+/**
+ * A key or token, which has no blanks of its own: refused with those that
+ * came along as it was copied. What a driver uses of a secret is what is
+ * saved of it, since that is what the server knows to take out of whatever
+ * a service says; so none is trimmed on its way to one. `what` names it.
+ */
+export function tokenSetting(config: FormValue, key: string, what: string): string | undefined {
+  const value = secretSetting(config, key);
+  if (value !== undefined && value !== value.trim()) {
+    throw invalidSetting(`Enter ${what} without the spaces or line breaks around it.`);
+  }
+  return value;
+}
+
+/**
+ * Certificates in PEM (a control's `certificates`), trimmed; undefined when
+ * absent or empty. Refuses anything else, as the server did before it stored
+ * them.
+ */
+export function certificatesSetting(
+  config: FormValue,
+  key: string,
+  label: string,
+): string | undefined {
+  const value = textSetting(config, key);
+  const problem = value === undefined ? null : certificatesProblem(value, label);
+  if (problem !== null) throw invalidSetting(problem);
   return value;
 }
 

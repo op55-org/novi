@@ -10,8 +10,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Copy, KeyRound } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiKey, apiQuery, call } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { apiKey, apiQuery, call, keptRead } from "../../api/index.ts";
+import { useSayFailed, useSubmit } from "../../app/saving.tsx";
+import { useUnread } from "../../app/shell/Page.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -35,8 +36,10 @@ import {
   choicesMade,
   firstChoices,
   ProofFields,
+  SignInAgainForm,
   sentChoices,
   useProof,
+  useSignInAgain,
 } from "./choices.tsx";
 
 /**
@@ -89,6 +92,9 @@ export function RevokeTokensChoice({
  */
 export function Tokens() {
   const list = useQuery(apiQuery(tokenRoutes.list));
+  // A token just made is shown once, in a dialog of this section: it stays through a failed read.
+  const kept = keptRead(list);
+  useUnread(kept.unread);
   const [making, setMaking] = useState(false);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   const queryClient = useQueryClient();
@@ -103,7 +109,7 @@ export function Tokens() {
     void navigate({ to: "/account", search: {}, replace: true });
   }, [search.token, list.data, enabled]);
 
-  if (list.isPending) {
+  if (kept.state === "pending") {
     return (
       <section className="account__group" aria-label={t("Tokens")}>
         <Loading label={t("Loading your tokens")}>
@@ -112,22 +118,22 @@ export function Tokens() {
       </section>
     );
   }
-  if (list.isError) {
+  if (kept.state === "lost") {
     return (
       <section className="account__group" aria-label={t("Tokens")}>
         <ErrorState
           size="compact"
           align="start"
           title={t("Novi could not load your tokens")}
-          error={list.error}
-          onRetry={() => void list.refetch()}
-          retrying={list.isRefetching}
+          error={kept.error}
+          onRetry={kept.retry}
+          retrying={kept.retrying}
           headingLevel={2}
         />
       </section>
     );
   }
-  const { policy, tokens } = list.data;
+  const { policy, tokens } = kept.data;
   if (!policy.enabled && tokens.length === 0) return null;
   const apps = tokens.filter((token) => token.app !== null);
   const personal = tokens.filter((token) => token.app === null);
@@ -231,7 +237,10 @@ export function abilitiesOf(scopes: readonly AgentScope[]): string[] {
   return abilities.length > 0 ? abilities : [t("Reads")];
 }
 
-/** What a token is limited to, by the names the person may still see. */
+/**
+ * What a token is limited to, by the names the person may still see. A
+ * limit to a collection reaches every collection inside it.
+ */
 export function limitsOf(token: AccessToken): string[] {
   const named = (limits: AccessToken["dataSources"]) =>
     (limits ?? []).map((limit) => limit.name ?? t("a data source you no longer see"));
@@ -244,7 +253,7 @@ export function limitsOf(token: AccessToken): string[] {
       : [t("Only {names}", { names: named(token.dataSources).join(", ") })]),
     ...(token.collections === null
       ? []
-      : [t("Only in {names}", { names: collections.join(", ") })]),
+      : [t("Only in {names}, and collections inside", { names: collections.join(", ") })]),
   ];
 }
 
@@ -339,8 +348,9 @@ function ServerAddress() {
  * what it is limited to and how long it lives. A token outlasts the
  * session it is made in, so the person shows it is them: their password,
  * when they may sign in with one; otherwise the server asks for a recent
- * sign-in, and the dialog offers to sign in again through their provider,
- * which brings them back to it. Once made, it is shown once, with Copy and
+ * sign-in, and the dialog offers to sign in again through their provider:
+ * one they are sent to brings them back to it, and any other leaves what
+ * is typed here as it is. Once made, it is shown once, with Copy and
  * the address agents connect to. While it is being made the dialog holds,
  * so the token is not lost to a closed dialog.
  */
@@ -357,8 +367,11 @@ function NewTokenDialog({
 }) {
   const toast = useToast();
   const copy = useCopy();
+  const sayFailed = useSayFailed();
   const make = useSubmit();
   const proof = useProof(make.error);
+  // Signed in again: the form is as they left it, to be sent once more.
+  const again = useSignInAgain(BACK_TO_NEW_TOKEN, make.end);
   const [name, setName] = useState("");
   const [choices, setChoices] = useState(() => firstChoices(policy));
   const [tried, setTried] = useState(false);
@@ -371,10 +384,12 @@ function NewTokenDialog({
     setChoices(firstChoices(policy));
     setTried(false);
     setMade(null);
+    again.end();
   }, [open]);
 
   const close = () => {
     make.end();
+    again.end();
     setMade(null);
     onOpenChange(false);
   };
@@ -387,6 +402,7 @@ function NewTokenDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (make.busy) return;
     setTried(true);
     if (name.trim() === "" || !choicesMade(choices) || proof.missing) return;
     const body = { name: name.trim(), ...sentChoices(choices), ...proof.sent };
@@ -395,16 +411,33 @@ function NewTokenDialog({
         setMade({ secret: answer.secret, name: answer.token.name });
         onMade();
       },
-      doneAfterLeaving: (answer) => {
-        onMade();
-        toast({
-          tone: "error",
-          title: t("“{name}” was made but not shown", { name: answer.token.name }),
-          description: t("Revoke it and make another."),
-        });
+      left: (end) => {
+        if ("result" in end) {
+          onMade();
+          toast({
+            tone: "error",
+            title: t("“{name}” was made but not shown", { name: end.result.token.name }),
+            description: t("Revoke it and make another."),
+          });
+        } else sayFailed(t("Novi could not make “{name}”", { name: body.name }), end.error);
       },
     });
+    // The field's until it is sent: refused, it is typed again.
+    proof.setPassword("");
+    setTried(false);
   };
+
+  if (again.asking !== null && made === null) {
+    return (
+      <Dialog
+        open={open}
+        onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+        title={t("Sign in with {name}", { name: again.asking.name })}
+      >
+        <SignInAgainForm again={again} />
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog
@@ -450,7 +483,7 @@ function NewTokenDialog({
             offered={AGENT_SCOPES.filter((scope) => policy.results === "rows" || !holdsRows(scope))}
             tried={tried}
           />
-          <ProofFields proof={proof} error={make.error} tried={tried} back={BACK_TO_NEW_TOKEN} />
+          <ProofFields proof={proof} error={make.error} tried={tried} again={again} />
           <DialogError
             error={make.error && !nameError && !server.scopes && !proof.refused ? make.error : null}
           />

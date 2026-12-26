@@ -27,6 +27,8 @@ const secrets = vi.hoisted(
     weekStart: false,
     runsKeptDays: false,
     auditKeptDays: false,
+    largeTableRows: false,
+    largeTablePeriod: false,
   }),
 );
 const agentSecrets = vi.hoisted(
@@ -106,6 +108,22 @@ describe("a change of the settings, in the audit trail", () => {
     const again = await change({ auditKeptDays: 30, siteName: "Acme reports" });
     expect(again.details).toEqual({ changed: [] });
     await change({ siteName: "Novi", weekStart: 1, auditKeptDays: 730, runsKeptDays: 90 });
+  });
+
+  it("records what counts as a large table, and the period one opens on, whole", async () => {
+    const period = { amount: 3, unit: "month" as const };
+    const event = await change({ largeTableRows: null, largeTablePeriod: period });
+    expect(event.details).toEqual({
+      changed: [
+        { setting: "largeTableRows", from: 10_000_000, to: null },
+        { setting: "largeTablePeriod", from: { amount: 30, unit: "day" }, to: period },
+      ],
+    });
+    expect(await admin.ok(settingsRoutes.administer, {})).toMatchObject({
+      largeTableRows: null,
+      largeTablePeriod: period,
+    });
+    await change({ largeTableRows: 10_000_000, largeTablePeriod: { amount: 30, unit: "day" } });
   });
 
   it("records a secret setting as changed, and neither its old nor its new value reaches the event or the log", async () => {

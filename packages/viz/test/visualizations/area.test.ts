@@ -114,7 +114,7 @@ describe("a stack of series that do not cover the same periods", () => {
     });
   }
 
-  it("reads a click on a series' place where it has no row as its groupings alone", async () => {
+  it("reads a click on a series' place where it has no row as its groupings, and a number of no group", async () => {
     const shown = result();
     const { drawing } = await draw("area", shown, { series: "team", stack: "stacked" });
     if (drawing.kind !== "chart") throw new Error("not a chart");
@@ -129,7 +129,8 @@ describe("a stack of series that do not cover the same periods", () => {
       result: shown,
       drawing,
     });
-    expect(values.map((value) => value.column)).toEqual(["month", "team"]);
+    expect(values.map((value) => value.column)).toEqual(["month", "team", "count"]);
+    expect(values.at(-1)).toEqual({ column: "count", of: [], whole: true });
   });
 });
 

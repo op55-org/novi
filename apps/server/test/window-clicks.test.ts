@@ -3,6 +3,7 @@ import {
   call,
   col,
   errorCodeSchema,
+  lit,
   type MetadataProvider,
   metadataFrom,
   NoviError,
@@ -246,6 +247,83 @@ describe("a click on a table that reads on, followed to the rows it selects", ()
       ids(sample("SELECT id FROM orders WHERE status = ?", String(group.key[0]))),
     );
     expect(got).toHaveLength(group.rows);
+    model.dispose();
+  });
+});
+
+describe("a total of a grouped table or a pivot that reads on, followed to the rows it counts", () => {
+  /** What the paid orders of each status and month came to, by a condition of the number's own. */
+  const large = call(">", [col("total"), lit(100)]);
+  const summary = (limit?: number): StructuredQuery => ({
+    ...world.table("orders"),
+    stages: [
+      {
+        breakouts: [
+          { name: "status", expr: col("status") },
+          { name: "month", expr: call("time-bucket", [col("created_at")], { unit: "month" }) },
+        ],
+        aggregations: [{ name: "large", expr: call("sum-if", [col("total"), large]) }],
+        ...(limit === undefined ? {} : { limit }),
+      },
+    ],
+  });
+
+  it("opens the orders the number counts, and none where a limit left some of its groups out", async () => {
+    const query = summary();
+    const { model, columns } = await tableOf(query, [{ field: "large", order: "ascending" }]);
+    model.setQuery({
+      sort: [{ field: "large", order: "ascending" }],
+      group: { by: ["status"], aggregate: [{ op: "sum", field: "large", as: "large" }] },
+    });
+    await until(() => model.rowCount > 1 && model.row(1).kind === "group");
+    const group = model.row(1);
+    if (group.kind !== "group") throw new Error("Not a group.");
+    const status = String(group.key[0]);
+    const click = (column: string) =>
+      named(remoteCellClick(model, { rowIndex: 1, column }, columns), columns);
+    const orders = (more: string) =>
+      ids(sample(`SELECT id FROM orders WHERE status = ? ${more}`, status));
+    expect(orders("AND total > 100").length).toBeLessThan(orders("").length);
+    expect(await follow(query, click("large"))).toEqual(orders("AND total > 100"));
+    // On its name, the group is clicked: all of its orders.
+    expect(await follow(query, click("status"))).toEqual(orders(""));
+    const shows = (values: ClickedValue[]) =>
+      drills(summary(3), values, metadata, { timeZone: "UTC" }).map((drill) => drill.kind);
+    expect(shows(click("large"))).not.toContain("underlying");
+    expect(shows(click("status"))).toContain("underlying");
+    model.dispose();
+  });
+
+  it("opens a total's orders under a limit where its groups name one group in full", async () => {
+    const status = { name: "status", expr: col("status") };
+    const query: StructuredQuery = {
+      ...world.table("orders"),
+      stages: [
+        {
+          breakouts: [status],
+          aggregations: [{ name: "large", expr: call("sum-if", [col("total"), large]) }],
+          orderBy: [{ by: { type: "output", name: "large" }, direction: "desc" }],
+          limit: 2,
+        },
+      ],
+    };
+    const { model, columns } = await tableOf(query, [{ field: "large", order: "descending" }]);
+    model.setQuery({
+      sort: [{ field: "large", order: "descending" }],
+      group: { by: ["status"], aggregate: [{ op: "sum", field: "large", as: "large" }] },
+    });
+    await until(() => model.rowCount === 2 && model.row(1).kind === "group");
+    for (const rowIndex of [0, 1]) {
+      const group = model.row(rowIndex);
+      if (group.kind !== "group") throw new Error("Not a group.");
+      const values = named(remoteCellClick(model, { rowIndex, column: "large" }, columns), columns);
+      expect(drills(query, values, metadata).map((drill) => drill.kind)).toContain("underlying");
+      const want = ids(
+        sample("SELECT id FROM orders WHERE status = ? AND total > 100", String(group.key[0])),
+      );
+      expect(want.length).toBeGreaterThan(0);
+      expect(await follow(query, values)).toEqual(want);
+    }
     model.dispose();
   });
 });

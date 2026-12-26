@@ -305,6 +305,16 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
         },
       ]);
       lists.push([
+        `${who} search tables e`,
+        client,
+        async (cursor, limit) => {
+          const part = await client.ok(searchRoutes.tables, {
+            query: { ...at(cursor, limit), q: "e" },
+          });
+          return { items: part.tables, nextCursor: part.nextCursor };
+        },
+      ]);
+      lists.push([
         `${who} questions to build on`,
         client,
         async (cursor, limit) => {

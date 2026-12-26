@@ -5,9 +5,11 @@ import {
   agentSettingChangeSchema,
   type InstanceSettings,
   type Json,
+  largeTablePeriodSchema,
   settingChangeSchema,
   withHiddenCharactersAs,
 } from "@novi/core";
+import { relativeText } from "@novi/query";
 import { locale, t } from "../../../i18n/index.ts";
 
 /**
@@ -59,6 +61,20 @@ const number = (event: ActivityEvent, key: string): number => {
   const value = event.details[key];
   return typeof value === "number" ? value : 0;
 };
+
+/**
+ * What became of a scheduled report, as it was recorded. A report that
+ * reached everyone may be recorded as "Sent", alone or before a note, with
+ * its counts beside it, which are said here in the word's place. Every other
+ * result says its own counts, or has none to say.
+ */
+function deliveryResult(event: ActivityEvent): string {
+  const { result, recipients: count, delivered: sent } = event.details;
+  if (typeof result !== "string") return t("No result recorded");
+  if (!/^Sent(?= |$)/.test(result)) return result;
+  if (typeof count !== "number" || typeof sent !== "number" || count === 0) return result;
+  return t("{sent} of {count} sent.", { sent, count }) + result.slice("Sent".length);
+}
 
 /**
  * What a person's answer to a session someone may have taken did to their
@@ -123,6 +139,17 @@ const SETTINGS: Record<keyof InstanceSettings, SettingWords> = {
             new Date(Date.UTC(1970, 0, 4 + day)),
           )
         : null,
+  },
+  largeTableRows: {
+    label: () => t("Rows of a large table"),
+    value: (rows) => (rows === null ? t("no table is large") : wholeNumber(rows)),
+  },
+  largeTablePeriod: {
+    label: () => t("A large table opens on"),
+    value: (value) => {
+      const period = largeTablePeriodSchema.safeParse(value).data;
+      return period ? relativeText({ direction: "last", ...period, includeCurrent: true }) : null;
+    },
   },
   runsKeptDays: { label: () => t("Runs kept"), value: keptFor },
   auditKeptDays: { label: () => t("Audit trail kept"), value: keptFor },
@@ -393,11 +420,10 @@ const KINDS: Record<AuditAction, Kind> = {
   "subscription.send": {
     label: () => t("Scheduled delivery"),
     sentence: (e) =>
-      t("{who} · {name} · {sent} of {count} delivered", {
+      t("{who} · {name} · {result}", {
         who: who(e),
         name: what(e, () => t("a removed item")),
-        sent: number(e, "delivered"),
-        count: number(e, "recipients"),
+        result: deliveryResult(e),
       }),
   },
   "public-link.settings": {

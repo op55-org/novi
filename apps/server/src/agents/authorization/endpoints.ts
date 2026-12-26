@@ -9,6 +9,7 @@ import {
 import type { Context, Hono } from "hono";
 import {
   BODY_CUT_SHORT,
+  BodyNotText,
   BodyTooLarge,
   bodyText,
   checkBodyLength,
@@ -149,6 +150,10 @@ export function mountAuthorization(app: Hono<AppEnv>, services: Services): void 
       if (error instanceof BodyTooLarge) {
         const words = `Send at most ${requestSize(FORM_LIMIT_BYTES)}.`;
         return c.json({ error: "invalid_request", error_description: words }, 413, NOT_KEPT);
+      }
+      if (error instanceof BodyNotText) {
+        const refused = { error: "invalid_request", error_description: error.message };
+        return c.json(refused, 400, NOT_KEPT);
       }
       throw error;
     }

@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
+import { refuse } from "../admin/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DASHBOARD_ID, dashboard, questionCard } from "./fixtures.ts";
 import { FakeDashboardApi, openDashboard, QUESTIONS, question, shownOf } from "./harness.tsx";
@@ -181,5 +182,66 @@ describe("a card whose question someone changed, read again in the background", 
     expect(
       api.saves[0]?.cards.find((each) => each.id === OTHER_CARD && each.kind === "question"),
     ).toMatchObject({ overrides: { title: "All orders" } });
+  });
+});
+
+describe("a reading in the background that fails", () => {
+  useBoxes(1200, 800);
+  const BEHIND = "Novi could not read this page again.";
+  const restarting = () => refuse(503, "unavailable", "Novi's server is restarting. Try again.");
+  const readAgain = (tab: ReturnType<typeof openDashboard>) =>
+    act(() =>
+      tab.queryClient.refetchQueries({
+        queryKey: apiKey(dashboardRoutes.get, { params: { id: DASHBOARD_ID } }),
+      }),
+    );
+
+  it("leaves the dashboard and what is being changed, which saves over the revision it began on", async () => {
+    const api = shop();
+    const tab = openDashboard(api);
+    const user = userEvent.setup();
+    const card = await cardNamed("Before revision");
+    await waitFor(() => expect(within(card).getByText("111")).toBeDefined());
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const name = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
+    await user.clear(name);
+    await user.type(name, "Shop, week");
+
+    // Someone else saves the dashboard, and the server restarts.
+    api.board = { ...api.board, description: "Changed by someone else", revision: 2 };
+    api.refuseDashboard = restarting();
+    await readAgain(tab);
+    await screen.findByText(BEHIND);
+    expect(within(await cardNamed("Before revision")).getByText("111")).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Name" })).toBe(name);
+    expect(document.activeElement).toBe(name);
+    await user.keyboard("ly");
+
+    api.refuseDashboard = null;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText(BEHIND)).toBeNull());
+    expect(name.value).toBe("Shop, weekly");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("dialog", { name: "Someone else saved this dashboard" });
+    expect(api.board).toMatchObject({ revision: 2, description: "Changed by someone else" });
+    expect(
+      api
+        .callsTo("PUT", new RegExp(`/dashboards/${DASHBOARD_ID}$`))
+        .map((sent) => sent.body?.revision),
+    ).toEqual([1]);
+  });
+
+  it.each([
+    ["not theirs to see", 403, "forbidden", "You don't have access to this dashboard"],
+    ["gone", 404, "not-found", "This dashboard is not available"],
+  ] as const)("takes the page when the dashboard is %s", async (_what, status, code, title) => {
+    const api = shop();
+    const tab = openDashboard(api);
+    await cardNamed("Before revision");
+    api.refuseDashboard = refuse(status, code, "Not for you.");
+    await readAgain(tab);
+    await screen.findByRole("heading", { name: title });
+    expect(document.querySelector(".dash-card")).toBeNull();
+    expect(screen.queryByText(BEHIND)).toBeNull();
   });
 });

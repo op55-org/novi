@@ -18,10 +18,13 @@ import {
   carriedAsDigits,
   compareDigits,
   digitsOf,
+  readsOtherwise,
+  sumAsDoubles,
   sumDigits,
   writeDigits,
 } from "./exact.ts";
 import { formatOf } from "./fields.ts";
+import { recordByName } from "./records.ts";
 import { type HercegTable, resultOf } from "./table.ts";
 
 /**
@@ -48,13 +51,14 @@ function cells(drawing: GridDrawing | PivotDrawing, table: HercegTable, row: num
 
 /**
  * Local Herceg sums use doubles and ignore value mappings. For a measure
- * carried as digits, give its cells one precomputed value each and use
- * the single-value writer. Other operations keep their own semantics.
+ * carried as digits, or one with a total that no double reads as, give its
+ * cells one precomputed value each and use the single-value writer. Other
+ * operations keep their own semantics.
  * The result and the set of rows in a bounded grid are fixed. A sort
  * changes neither group identity nor any of these totals.
  */
 export class GridSums {
-  readonly ops: Record<string, GroupAggregate> = {};
+  readonly ops = recordByName<GroupAggregate>();
   readonly fields: FieldRule[];
   readonly #values = new Map<string, Map<string, number>>();
   constructor(
@@ -67,14 +71,14 @@ export class GridSums {
     this.fields = [...drawing.fields];
     for (const name of names) {
       const column = result?.columns.find((column) => column.name === name);
-      if (!result || !column || !carriedAsDigits(column)) {
-        this.ops[name] = sum(name);
-        continue;
-      }
-      this.ops[name] = only(name);
-      const amount = amountsOf(result, name);
       const numbers = table.numbers(name);
+      const carried = column !== undefined && carriedAsDigits(column);
+      this.ops[name] = sum(name);
+      if (!result || !column || (!carried && sumAsDoubles(numbers))) continue;
+      const amount = amountsOf(result, name);
+      const format = formatOf(drawing.fields, name);
       const parts = new Map<string, string[]>();
+      const added = new Map<string, number>();
       const { length, indices } = view.read();
       for (let i = 0; i < length; i++) {
         const row = indices?.[i] ?? i;
@@ -88,13 +92,20 @@ export class GridSums {
             parts.set(key, list);
           }
           list.push(digits);
+          added.set(key, (added.get(key) ?? 0) + value);
         }
       }
       const totals = Array.from(parts, ([key, texts]) => [key, sumDigits(texts)] as const);
+      // Doubles do for a column of them whose every total, added as doubles,
+      // reads as it is. A sum with an infinite part has no digits.
+      const misread = ([key, text]: readonly [string, string]) =>
+        readsOtherwise(added.get(key) ?? NaN, text, format, drawing.locale);
+      if (!carried && (numbers.some((n) => Math.abs(n) === Infinity) || !totals.some(misread)))
+        continue;
+      this.ops[name] = only(name);
       const sorted = [...new Set(totals.map(([, value]) => value))].sort(compareDigits);
       const coords = new Map<string, number>();
       const used = new Set(numbers);
-      const format = formatOf(drawing.fields, name);
       const mappings: ValueMapping[] = [];
       let last = -Infinity;
       for (const text of sorted) {
@@ -109,7 +120,10 @@ export class GridSums {
           );
         coords.set(text, value);
         last = value;
-        if (digitsOf(value) !== text)
+        if (
+          (carried && digitsOf(value) !== text) ||
+          readsOtherwise(value, text, format, drawing.locale)
+        )
           mappings.push({ value, text: writeDigits(text, format, drawing.locale) });
       }
       const own = drawing.fields.findLast(

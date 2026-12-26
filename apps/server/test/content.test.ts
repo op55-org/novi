@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import {
   type CardInput,
   col,
@@ -781,14 +782,21 @@ describe("search and recent items", () => {
 
 describe("settings and audit", () => {
   it("lets administrators change instance settings", async () => {
-    const { downloadMaxRows, combineValues } = world.server.services.pipeline.limits;
-    const limits = { downloadRows: downloadMaxRows, combineValues };
+    const held = world.server.services.pipeline.limits;
+    const limits = {
+      downloadRows: held.downloadMaxRows,
+      downloadBytes: held.downloadMaxBytes,
+      downloadRowBytes: held.downloadMaxRowBytes,
+      downloadMs: held.downloadTimeoutMs,
+      combineValues: held.combineValues,
+    };
     expect(await world.viewer.ok(settingsRoutes.get, {})).toEqual({
       siteName: "Novi",
       reportTimeZone: "UTC",
       weekStart: 1,
       runsKeptDays: 90,
       auditKeptDays: 730,
+      largeTablePeriod: { amount: 30, unit: "day" },
       baseMap: null,
       revision: 0,
       limits,
@@ -813,20 +821,40 @@ describe("settings and audit", () => {
       weekStart: 0,
       runsKeptDays: 90,
       auditKeptDays: 730,
+      largeTableRows: 10_000_000,
+      largeTablePeriod: { amount: 30, unit: "day" },
       baseMap: null,
       revision: 1,
       limits,
     });
   });
 
+  it("says its release to administrators alone", async () => {
+    const { version } = JSON.parse(
+      await readFile(new URL("../package.json", import.meta.url), "utf8"),
+    ) as { version: string };
+    expect(await world.admin.ok(settingsRoutes.release, {})).toEqual({ release: version });
+    await world.viewer.fails(settingsRoutes.release, {}, "forbidden");
+    expect((await world.server.client().call(settingsRoutes.release, {})).status).toBe(401);
+  });
+
   it("says the limits the server holds downloads and combined questions to", async () => {
     const server = await createTestServer({
-      runLimits: { downloadMaxRows: 2500, combineValues: 4000 },
+      runLimits: {
+        downloadMaxRows: 2500,
+        downloadMaxBytes: 5_000_000,
+        downloadMaxRowBytes: 70_000,
+        downloadTimeoutMs: 90_000,
+        combineValues: 4000,
+      },
     });
     try {
       const admin = await server.setupAdmin();
       expect((await admin.ok(settingsRoutes.get, {})).limits).toEqual({
         downloadRows: 2500,
+        downloadBytes: 5_000_000,
+        downloadRowBytes: 70_000,
+        downloadMs: 90_000,
         combineValues: 4000,
       });
     } finally {
@@ -845,7 +873,7 @@ describe("settings and audit", () => {
       { body: { revision: read.revision, siteName: "Late BI" } },
       "conflict",
     );
-    const now = await world.admin.ok(settingsRoutes.get, {});
+    const now = await world.admin.ok(settingsRoutes.administer, {});
     expect(now).toMatchObject({
       siteName: read.siteName,
       reportTimeZone: "Europe/Podgorica",

@@ -1,6 +1,7 @@
 import {
   MAX_REDIRECT_ADDRESSES,
   redirectAddressProblem,
+  textProblems,
   withoutHiddenCharacters,
 } from "@novi/core";
 import { z } from "zod";
@@ -28,10 +29,15 @@ const claimSchema = z.looseObject({
 });
 export type AppClaim = z.infer<typeof claimSchema>;
 
-/** What an app says of itself, or null when it is no such document. */
+/**
+ * What an app says of itself, or null when it is no such document, or says
+ * what is kept of it in text Novi's database cannot hold.
+ */
 export function readClaim(json: unknown): AppClaim | null {
   const parsed = claimSchema.safeParse(json);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success) return null;
+  const { client_name, redirect_uris } = parsed.data;
+  return textProblems({ client_name, redirect_uris }).length > 0 ? null : parsed.data;
 }
 
 /** The longest name of an app that is kept and shown. */

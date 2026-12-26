@@ -44,7 +44,7 @@ describe("what is built on a question", () => {
     owned = (
       await addOwnedQuestion(admin, board.id, { name: "Own orders", query: world.table("orders") })
     ).id;
-    await make("On the board's own", world.ids.shared, on(owned));
+    await addOwnedQuestion(admin, board.id, { name: "On the board's own", query: on(owned) });
   });
   afterAll(() => world.server.stop());
 

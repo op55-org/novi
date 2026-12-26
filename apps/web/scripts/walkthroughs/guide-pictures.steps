@@ -1,0 +1,58 @@
+# The pictures of the guide (docs/guide/pictures), each cropped to what its
+# page speaks of. `pnpm docs:pictures` runs this on a new installation and
+# puts them there; run with every other walkthrough, it says when a screen
+# changed under them. A picture is named by its crop= step.
+#
+# Prepare the server with guide-pictures-prepare.mjs, then, signed in as an
+# administrator (see the header of screenshot.mjs):
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes guide --themes light --script scripts/walkthroughs/guide-pictures.steps
+
+# A question by month: whole, with its filter open, and beside the charts it may be.
+/question/new
+  expect=role=option[name="Orders"]
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Add a measure"]
+  click=role=option[name="Sum"]
+  click=role=option[name="Total"]
+  expect=css=.viz-tile
+  click=role=button[name="Add a grouping"]
+  click=role=option[name=/^Created at/]
+  click=role=option[name=/^Month/]
+  expect=css=.viz-chart
+  click=role=button[name="Add a filter"]
+  click=role=option[name="Status"]
+  expect=role=checkbox[name="Completed"]
+  click=text=Completed
+  click=role=button[name="Add filter"]
+  expect=role=button[name="Filter: Status is Completed"]
+  wait=800
+  crop=question::css=.question-page__header::css=.question-result__bar::css=.question-result__footer
+  click=role=button[name="Filter: Status is Completed"]
+  expect=role=checkbox[name="Completed"]
+  wait=300
+  crop=sentence::css=.question-sentence::role=dialog
+  press=Escape
+  click=role=button[name=/^Chart type:/]
+  expect=css=.question-result__panel--picker
+  wait=400
+  crop=charts::css=.question-result__bar::css=.question-result__stage::css=.question-result__panel--picker
+
+# A dashboard being edited, a date filter added: what it filters on each question.
+/dashboard/${GUIDE_DASHBOARD}
+  expect=role=region[name="Revenue by channel"] >> css=.viz-chart
+  click=role=button[name="Edit"]
+  click=role=button[name="Add a filter"]
+  click=role=menuitem[name="Date range"]
+  expect=css=.dash-drawer
+  expect-none=css=[data-card-id] .viz[aria-busy="true"]
+  wait=600
+  crop=filter::css=.dash__header::css=.dash-drawer
+
+# Who may do what with a data source, one table different for one group.
+/admin/permissions
+  expect=role=list[name="Groups on Sample data"]
+  wait=400
+  crop=permissions::role=heading[name="Permissions"]::role=button[name="Who can upload files"]::role=list[name="Groups on Sample data"]

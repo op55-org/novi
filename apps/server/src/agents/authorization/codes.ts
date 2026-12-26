@@ -96,7 +96,7 @@ export interface Trade {
  * be able to end the connection either.
  */
 export async function tradeCode(
-  services: Pick<Services, "db" | "clock">,
+  services: Pick<Services, "db" | "clock" | "signIn" | "config">,
   trade: Trade,
   request: RequestInfo,
 ): Promise<{ row: TokenRow; secrets: AppSecrets } | null> {
@@ -114,7 +114,7 @@ export async function tradeCode(
     const now = services.clock.now();
     // The person first, as every change of a person's tokens locks them; then the code.
     const room = await roomForToken(tx, found.userId, now);
-    const mayAct = await mayActThroughToken(tx, found.userId);
+    const mayAct = await mayActThroughToken(services, tx, found.userId);
     const [taken] = await tx
       .update(agentCodes)
       .set({ redeemedAt: DB_NOW })

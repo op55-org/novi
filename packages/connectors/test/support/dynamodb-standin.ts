@@ -1,7 +1,8 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { crc32 } from "node:zlib";
+import { signerOf } from "./aws-signature.ts";
 
 /**
  * A stand-in for Amazon DynamoDB and STS, answering in the shapes the
@@ -352,56 +353,16 @@ export class DynamoStandIn {
 
   /** Checks Signature Version 4; returns the error type that refuses it, or null. */
   #checkSignature(request: IncomingMessage, body: string, service: string): string | null {
-    const header = String(request.headers.authorization ?? "");
-    const found =
-      /^AWS4-HMAC-SHA256 Credential=([^/]+)\/(\d{8})\/([^/]+)\/([^/]+)\/aws4_request, ?SignedHeaders=([^,]+), ?Signature=([0-9a-f]{64})$/.exec(
-        header,
-      );
-    if (!found) return "MissingAuthenticationTokenException";
-    const [, keyId = "", date = "", region, signedService, signedHeaders = "", signature] = found;
-    const session = this.sessions.get(keyId);
-    const secret = this.keys.get(keyId) ?? session?.secret;
-    if (secret === undefined) return "UnrecognizedClientException";
-    if (session !== undefined && request.headers["x-amz-security-token"] !== session.token) {
-      return "UnrecognizedClientException";
-    }
-    if (region !== this.region || signedService !== service) return "InvalidSignatureException";
-    const amzDate = String(request.headers["x-amz-date"] ?? "");
-    const url = new URL(request.url ?? "/", "http://x");
-    const query = [...url.searchParams.entries()]
-      .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
-      .sort()
-      .join("&");
-    const names = signedHeaders.split(";");
-    const headers = names
-      .map((name) => {
-        const value = request.headers[name];
-        const text = Array.isArray(value) ? value.join(",") : String(value ?? "");
-        return `${name}:${text.trim().replace(/\s+/g, " ")}\n`;
-      })
-      .join("");
-    const payload =
-      String(request.headers["x-amz-content-sha256"] ?? "") ||
-      createHash("sha256").update(body, "utf8").digest("hex");
-    const canonical = [request.method, url.pathname, query, headers, signedHeaders, payload].join(
-      "\n",
-    );
-    const scope = `${date}/${region}/${signedService}/aws4_request`;
-    const toSign = [
-      "AWS4-HMAC-SHA256",
-      amzDate,
-      scope,
-      createHash("sha256").update(canonical, "utf8").digest("hex"),
-    ].join("\n");
-    const hmac = (key: Buffer | string, text: string) =>
-      createHmac("sha256", key).update(text, "utf8").digest();
-    const key = hmac(
-      hmac(hmac(hmac(`AWS4${secret}`, date), region ?? ""), signedService ?? ""),
-      "aws4_request",
-    );
-    const expected = createHmac("sha256", key).update(toSign, "utf8").digest("hex");
-    if (expected !== signature) return "InvalidSignatureException";
-    this.signers.add(keyId);
+    const checked = signerOf(request, body, {
+      region: this.region,
+      service,
+      keyOf: (keyId) => {
+        const secret = this.keys.get(keyId);
+        return secret === undefined ? this.sessions.get(keyId) : { secret };
+      },
+    });
+    if ("refused" in checked) return checked.refused;
+    this.signers.add(checked.signer);
     return null;
   }
 

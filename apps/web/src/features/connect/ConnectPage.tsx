@@ -22,8 +22,10 @@ import {
   LimitFields,
   ProofFields,
   ScopeFields,
+  SignInAgainForm,
   sentChoices,
   useProof,
+  useSignInAgain,
 } from "../account/choices.tsx";
 import { abilitiesOf, limitsOf } from "../account/Tokens.tsx";
 import { AuthFrame } from "../auth/AuthLayout.tsx";
@@ -203,6 +205,8 @@ function Question({
     connected === null ? firstChoices(policy) : choicesKept(policy, connected, asked.scopes),
   );
   const [tried, setTried] = useState(false);
+  // The question was put to the session before: signed in again, it is asked anew.
+  const again = useSignInAgain(back, onReload);
   /** The answer on its way, or given: its button works on until the browser has left. */
   const [given, setGiven] = useState<"allow" | "decline" | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -240,12 +244,25 @@ function Question({
     setTried(true);
     if (!choicesMade(choices) || proof.missing) return;
     send("allow");
+    // The field's until it is sent: refused, it is typed again.
+    proof.setPassword("");
+    setTried(false);
   };
 
   const outOfDate = isNoviError(answer.error) && answer.error.code === "conflict";
   const reading = t(
     "It can read the questions, dashboards, and collections you can see, and the names of data sources and their tables. What it reads leaves Novi.",
   );
+  if (again.asking !== null) {
+    return (
+      <>
+        <div className="auth__head">
+          <h1 className="auth__title">{t("Sign in with {name}", { name: again.asking.name })}</h1>
+        </div>
+        <SignInAgainForm again={again} />
+      </>
+    );
+  }
   return (
     <>
       <div className="auth__head">
@@ -313,7 +330,7 @@ function Question({
             <LimitFields choices={choices} onChange={setChoices} policy={policy} tried={tried} />
           </>
         )}
-        <ProofFields proof={proof} error={answer.error} tried={tried} back={back} />
+        <ProofFields proof={proof} error={answer.error} tried={tried} again={again} />
         <p className="connect__note">{lasting(choices.days, connected !== null)}</p>
         <DialogError error={stuck ? nowhere() : proof.refused ? null : answer.error} />
         <div className="connect__answers">

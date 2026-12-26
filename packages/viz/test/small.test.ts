@@ -41,6 +41,7 @@ const NAMED_IN_PLACE: Readonly<Record<string, string>> = {
   treemap: "Each group's name is written in its rectangle where it fits.",
   sunburst: "Each group's name is written in its ring where it fits.",
   sankey: "Each node's name stands beside it.",
+  tree: "Each group's name stands beside its point where it fits.",
 };
 
 /** Whether a legend's entry names a series: its name, or the start of it cut short with "…". */

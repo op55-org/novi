@@ -23,6 +23,16 @@ export class BodyTooLarge extends NoviError {
   }
 }
 
+/** What a request is told whose body is not UTF-8, which JSON is written in. */
+const NOT_UTF8 = "The request holds text that is not UTF-8. Send it as UTF-8.";
+
+/** A body whose bytes are not text. The agents' protocol calls it a parse error. */
+export class BodyNotText extends NoviError {
+  constructor() {
+    super("invalid-request", NOT_UTF8);
+  }
+}
+
 /** Header only. Even getting the Node adapter's Request.body can start pulling bytes. */
 export function declaredLength(request: Request): number | null {
   if (request.method === "GET" || request.method === "HEAD") return 0;
@@ -79,19 +89,28 @@ export async function checkUnusedBody(c: Context<AppEnv>, limit: number): Promis
 
 /**
  * Decode as bytes arrive so the request has no growing byte buffer beside
- * its text. A request cut short by HTTP_TIMING or a disconnect is refused
- * without logging a server fault.
+ * its text. Bytes that are not UTF-8 are refused (`BodyNotText`), not read
+ * as U+FFFD in their place. A request cut short by HTTP_TIMING or a
+ * disconnect is refused without logging a server fault.
  */
 export async function bodyText(c: Context<AppEnv>, limit: number): Promise<string | null> {
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const decode = (chunk?: Uint8Array) => {
+    try {
+      return decoder.decode(chunk, { stream: chunk !== undefined });
+    } catch {
+      throw new BodyNotText();
+    }
+  };
   let text = "";
   try {
     await readBody(c.req.raw, limit, (chunk) => {
-      text += decoder.decode(chunk, { stream: true });
+      text += decode(chunk);
     });
-    return text + decoder.decode();
+    return text + decode();
   } catch (error) {
-    if (!(error instanceof BodyTooLarge) && requestGone(c.env)) return null;
+    if (error instanceof BodyTooLarge || error instanceof BodyNotText) throw error;
+    if (requestGone(c.env)) return null;
     throw error;
   }
 }

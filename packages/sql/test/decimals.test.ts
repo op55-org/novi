@@ -100,6 +100,18 @@ function valuesOf(p: number, s: number): string[] {
   return values;
 }
 
+/** Whether an engine's widest decimal holds every result two types have. */
+function fits(
+  { most, places }: Decimals,
+  fn: "*" | "+" | "-",
+  [pa, sa]: [number, number],
+  [pb, sb]: [number, number],
+): boolean {
+  if (fn === "*") return pa + pb <= most && sa + sb <= places;
+  const scale = Math.max(sa, sb);
+  return Math.max(pa - sa, pb - sb) + 1 + scale <= most && scale <= places;
+}
+
 const ROWS = 4;
 
 forEachEngine(({ engines, descriptor, it: each }) => {
@@ -242,7 +254,7 @@ forEachEngine(({ engines, descriptor, it: each }) => {
             });
             const name = `d${a} ${fn} d${b} (${pa},${sa} ${fn} ${pb},${sb})`;
             if ("refused" in outcome) {
-              counts.refused += 1;
+              if (fits(decimalsOf(engine) as Decimals, fn, [pa, sa], [pb, sb])) counts.refused += 1;
               continue;
             }
             if ("failed" in outcome) {
@@ -286,7 +298,7 @@ forEachEngine(({ engines, descriptor, it: each }) => {
           engine: engine.id,
           wrong: [],
         });
-        // Most of them are computed: refusing is for what the engine cannot hold.
+        // Refusing is for what the engine cannot hold: most of what it can is computed.
         expect({ engine: engine.id, computed: counts.exact > counts.refused }).toEqual({
           engine: engine.id,
           computed: true,

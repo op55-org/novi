@@ -1,7 +1,7 @@
 import { DatabaseSync, type StatementColumnMetadata } from "node:sqlite";
 import { NoviError, SQL_LANGUAGE, SQLITE_FUNCTIONS } from "@novi/core/engine";
-import { ByteMeter } from "../../batch-bytes.ts";
-import { errorField, notReadOnly, queryFailed, unavailable } from "../../errors.ts";
+import { ByteMeter, isOversize } from "../../batch-bytes.ts";
+import { errorField, notReadOnly, queryFailed, strayValue, unavailable } from "../../errors.ts";
 import { serveDriver } from "../../host/serve.ts";
 import { BatchStream, COMPLETE, RunControl, stoppedError } from "../../run-control.ts";
 import type {
@@ -12,9 +12,10 @@ import type {
   RunColumn,
   SqlParam,
 } from "../../types.ts";
+import { columnCollations } from "../column-collations.ts";
 import { readSettings } from "./driver.ts";
 import { checkSqliteStatement, wholeText } from "./statement.ts";
-import { inferredType, sqliteColumnType } from "./types.ts";
+import { declaresKind, saysNothing, sqliteColumnType } from "./types.ts";
 
 const BATCH_SIZE = 2000;
 const BUSY_TIMEOUT_MS = 5000;
@@ -224,19 +225,25 @@ function open(path: string, context: ConnectContext): Connection {
     async *introspect({ after, signal } = {}) {
       try {
         const listed =
-          "SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'view', 'virtual') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
+          "SELECT t.name, t.type, s.sql, v.schema_version, t.wr FROM pragma_table_list AS t CROSS JOIN pragma_schema_version AS v LEFT JOIN sqlite_schema AS s ON s.name = t.name AND s.type = 'table' WHERE t.schema = 'main' AND t.type IN ('table', 'view', 'virtual') AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
         const tables = (
           after === undefined
-            ? all(`${listed} ORDER BY name`)
-            : all(`${listed} AND name > ? ORDER BY name`, after.name)
-        ).map((row) => ({ name: String(row[0]), kind: String(row[1]) }));
+            ? all(`${listed} ORDER BY t.name`)
+            : all(`${listed} AND t.name > ? ORDER BY t.name`, after.name)
+        ).map((row) => ({
+          name: String(row[0]),
+          kind: String(row[1]),
+          ddl: row[2],
+          revision: String(row[3]),
+          keyed: Number(row[4]) === 1,
+        }));
 
         const estimates = rowEstimates();
         let page: IntrospectedTable[] = [];
-        for (const { name, kind } of tables) {
+        for (const { name, kind, ddl, revision, keyed } of tables) {
           if (signal?.aborted) throw stoppedError("cancelled");
           const table = describeTable(name, kind, estimates);
-          if (table) page.push(introspected(table));
+          if (table) page.push(introspected(table, ddl, revision, keyed));
           if (page.length === PAGE_SIZE) {
             yield page;
             page = [];
@@ -261,11 +268,20 @@ function open(path: string, context: ConnectContext): Connection {
         Array.isArray(request.kinds) ? request.kinds : [],
       );
       const select = checkSqliteStatement(text, context.syntax(SQL_LANGUAGE));
+      const check = request.byHand === true ? checkNumbers : () => undefined;
 
       const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
       try {
         checkSchema.get();
         const revision = schemaVersion.get()?.[0];
+        if (
+          Array.isArray(request.groupingRevisions) &&
+          request.groupingRevisions.some((expected) => expected !== String(revision))
+        )
+          throw new NoviError(
+            "conflict",
+            "The SQLite schema changed. Sync the data source before matching grouped values.",
+          );
         const original = db.prepare(text);
         const metadata = original.columns();
         const statement =
@@ -301,6 +317,7 @@ function open(path: string, context: ConnectContext): Connection {
         // A scalar can throw before the stream owns the cursor. SQLite
         // keeps the read snapshot until the iterator has been reset.
         let first: DriverValue[][];
+        let columns: RunColumn[];
         try {
           first = read();
           // A reprepare between the two prepares or on the first step can
@@ -310,15 +327,17 @@ function open(path: string, context: ConnectContext): Connection {
               "conflict",
               "The SQLite file’s tables changed. Run the question again.",
             );
+          columns = resultColumns(metadata);
+          check(columns, first);
         } catch (error) {
           cursor.return?.();
           throw error;
         }
-        const columns = resultColumns(metadata, first);
         const batches = new BatchStream(
           {
             async read() {
               const rows = read();
+              check(columns, rows);
               return rows.length ? rows : COMPLETE;
             },
             async release() {
@@ -341,19 +360,44 @@ function open(path: string, context: ConnectContext): Connection {
   };
 }
 
-// Keep the callbacks that capture the first rows out of the cursor's closure.
-function resultColumns(metadata: StatementColumnMetadata[], first: DriverValue[][]): RunColumn[] {
-  return metadata.map((column, index) => ({
-    name: column.name,
-    databaseType: column.type ?? "",
-    baseType:
-      column.type === null
-        ? inferredType(first.map((row) => row[index] ?? null))
-        : sqliteColumnType(column.type).baseType,
-  }));
+// A compound SELECT can even return text under a declared integer
+// name. Check the same values before either collector or file writer sees them.
+function checkNumbers(columns: RunColumn[], rows: DriverValue[][]) {
+  // A byte cut can leave actual values in the other cells of the last
+  // row. None of that row is part of the answer.
+  const end = rows.length - (rows.at(-1)?.some(isOversize) ? 1 : 0);
+  for (const [index, column] of columns.entries()) {
+    const type = column.baseType;
+    if (type !== "integer" && type !== "float" && type !== "decimal") continue;
+    const expected = type === "decimal" ? "float" : type;
+    for (let i = 0; i < end; i++) {
+      const value = rows[i]?.[index] ?? null;
+      const found = SQLITE_FUNCTIONS.mismatch(value, expected);
+      if (found !== null)
+        throw strayValue({ column: index, label: column.name, declared: type, found });
+    }
+  }
 }
 
-function introspected(table: Table): IntrospectedTable {
+// The first batch can end anywhere. Only a declaration is a promise
+// that a later batch must keep, and a type name that says nothing of the
+// values is none.
+function resultColumns(metadata: StatementColumnMetadata[]): RunColumn[] {
+  return metadata.map(({ name, type }) =>
+    type !== null && declaresKind(type)
+      ? { name, databaseType: type, baseType: sqliteColumnType(type).baseType }
+      : { name, databaseType: "", baseType: "unknown", inferFromValues: true },
+  );
+}
+
+/** `keyed`: a table without row ids, which SQLite keeps in the order of its primary key. */
+function introspected(
+  table: Table,
+  ddl: unknown,
+  revision: string,
+  keyed: boolean,
+): IntrospectedTable {
+  const collations = columnCollations(ddl, { markStartsSpace: true, lastCollationWins: true });
   // SQLite lets a table's primary key hold missing values, several of them, unless each of
   // its columns is declared NOT NULL (as a table without row ids has them); one column
   // declared INTEGER is the row's id itself, which is never missing.
@@ -368,10 +412,18 @@ function introspected(table: Table): IntrospectedTable {
     rowEstimate: table.rowEstimate,
     columns: table.columns.map((column, position) => {
       const type = sqliteColumnType(column.declaredType);
+      const order = collations.get(column.name);
       return {
         name: column.name,
         databaseType: column.declaredType,
+        ...(type.baseType === "string" &&
+        (order === null || (order !== undefined && /^binary$/i.test(order)))
+          ? { exactGrouping: revision }
+          : {}),
         baseType: type.baseType,
+        ...(table.kind !== "virtual" && saysNothing(column.declaredType)
+          ? { typeAssumed: true as const }
+          : {}),
         temporalStorage: type.temporalStorage,
         nullable: !column.notNull && !(rowId && column.primaryKey > 0),
         primaryKey: column.primaryKey > 0 && enforced,
@@ -393,6 +445,10 @@ function introspected(table: Table): IntrospectedTable {
           ],
     ),
     partitionKey: [],
-    sortKey: [],
+    sortKey: keyed
+      ? key.toSorted((a, b) => a.primaryKey - b.primaryKey).map((column) => column.name)
+      : [],
+    // SQLite declares no column a time.
+    mainTime: null,
   };
 }

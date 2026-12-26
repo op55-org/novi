@@ -19,6 +19,7 @@ afterEach(() => {
 const NEWCOMER: Engine = {
   id: "newcomer",
   displayName: "Newcomer DB",
+  experimental: true,
   capabilities: {
     structured: true,
     native: true,
@@ -31,6 +32,7 @@ const NEWCOMER: Engine = {
     billsByRead: false,
     resumesListing: true,
   },
+  defaultStatementLimit: 4,
   languages: [{ id: "sql", displayName: "SQL" }],
   form: {
     sections: [

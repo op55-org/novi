@@ -8,7 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, describe, expect, it } from "vitest";
-import { databaseFailure, openPostgresDatabase } from "../src/db/database.ts";
+import { databaseFailure, openPostgresDatabase, RELEASE } from "../src/db/database.ts";
 import { openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { POSTGRES_URL } from "./support/cluster.ts";
@@ -33,8 +33,8 @@ afterAll(async () => {
   }
 });
 
-async function scratch(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "novi-start-"));
+async function scratch(within = tmpdir()): Promise<string> {
+  const dir = await mkdtemp(join(within, "novi-start-"));
   roots.push(dir);
   return dir;
 }
@@ -49,14 +49,21 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
+/** This process's environment without settings of Novi's: a server starts with those its test gives. */
+const OUTSIDE = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith("NOVI_")),
+);
+
 /** Runs the server's command with `env`; what it printed, and how it ended. */
 async function run(
   env: Record<string, string>,
   command = "serve",
+  cwd?: string,
 ): Promise<{ code: number | null; output: string }> {
   const child = spawn(process.execPath, [MAIN, command], {
-    env: { ...process.env, NOVI_LOG_LEVEL: "info", NOVI_HOST: "127.0.0.1", ...env },
+    env: { ...OUTSIDE, NOVI_LOG_LEVEL: "info", NOVI_HOST: "127.0.0.1", ...env },
     stdio: ["ignore", "pipe", "pipe"],
+    ...(cwd === undefined ? {} : { cwd }),
   });
   let output = "";
   child.stdout.on("data", (chunk: Buffer) => {
@@ -72,14 +79,20 @@ async function run(
   return { code, output };
 }
 
+/** What the server logged, a line at a time. */
+function logged(output: string): { level: string; msg: string; [field: string]: unknown }[] {
+  return (
+    output
+      .split("\n")
+      // Node's own warnings are not the server's log.
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line) as { level: string; msg: string })
+  );
+}
+
 /** The one line logged at `error` level, as written. */
 function failure(output: string): string {
-  const lines = output
-    .split("\n")
-    // Node's own warnings are not the server's log.
-    .filter((line) => line.startsWith("{"))
-    .map((line) => JSON.parse(line) as { level: string; msg: string });
-  const errors = lines.filter((line) => line.level === "error");
+  const errors = logged(output).filter((line) => line.level === "error");
   expect(errors).toHaveLength(1);
   return errors[0]?.msg ?? "";
 }
@@ -100,6 +113,21 @@ describe("starting on PostgreSQL", () => {
     expect(output).not.toContain("postgres://");
   }, 60_000);
 
+  it("does not take the rest of a password with a slash in it for the database's name", async () => {
+    const port = await freePort();
+    const { code, output } = await run({
+      // The user is read as the host and the password's beginning as the port.
+      NOVI_DATABASE_URL: `postgres://127.0.0.1:${port}/not-for-logs@db.internal/novi`,
+      NOVI_SECRET_KEY: KEY,
+      NOVI_PORT: String(await freePort()),
+    });
+    expect(code).toBe(1);
+    expect(failure(output)).toContain(
+      `connecting to the database at 127.0.0.1:${port}/(a name not shown here, as it may hold a secret) failed`,
+    );
+    expect(output).not.toContain("not-for-logs");
+  }, 60_000);
+
   it("is not ready while the database does not answer, and says so", async () => {
     const database = await openPostgresDatabase(
       `postgres://novi@127.0.0.1:${await freePort()}/novi_app`,
@@ -110,6 +138,7 @@ describe("starting on PostgreSQL", () => {
         ok: false,
         reason:
           "The database could not be read: nothing is listening at that address and port. Check that PostgreSQL is running and that the host and port are right.",
+        unreachable: true,
       });
     } finally {
       await database.close();
@@ -164,7 +193,8 @@ describe("what a database's refusal says", () => {
 
 describe("starting embedded", () => {
   it("says the data directory cannot be written, and where", async () => {
-    const root = await scratch();
+    // Short enough to be plainly no key: the system's own folder for these may be longer.
+    const root = await scratch("/tmp");
     await chmod(root, 0o500);
     const dir = join(root, "data");
     const { code, output } = await run({ NOVI_DATA_DIR: dir, NOVI_PORT: String(await freePort()) });
@@ -190,6 +220,185 @@ describe("starting embedded", () => {
     } finally {
       await new Promise<void>((resolve) => taken.close(() => resolve()));
     }
+  }, 60_000);
+
+  it.each(["reports@west", "region=west", "a-folder-as-long-as-a-key-might-be"])(
+    "starts again on relative folders called %s, and names their settings instead",
+    async (name) => {
+      const cwd = await scratch();
+      const taken: Server = createServer();
+      await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+      const address = taken.address();
+      if (address === null || typeof address === "string") throw new Error("No port.");
+      const env = {
+        NOVI_DATA_DIR: name,
+        NOVI_SYNC_DIR: `${name}-copies`,
+        NOVI_FILE_ROOTS: `${name}-files`,
+        // Taken, so the server ends once everything before listening has been done.
+        NOVI_PORT: String(address.port),
+      };
+      try {
+        const keys: string[] = [];
+        for (let start = 0; start < 2; start++) {
+          const { code, output } = await run(env, "serve", cwd);
+          expect(code).toBe(1);
+          expect(failure(output)).toContain("another process is listening on that port");
+          expect(output).toContain("PGlite in (the folder NOVI_DATA_DIR gives, not shown");
+          expect(output).not.toContain(name);
+          keys.push(await readFile(join(cwd, name, "secret.key"), "utf8"));
+        }
+        expect(keys[1]).toBe(keys[0]);
+        expect(await readdir(cwd)).toEqual(expect.arrayContaining([name, `${name}-copies`]));
+      } finally {
+        await new Promise<void>((resolve) => taken.close(() => resolve()));
+      }
+    },
+    120_000,
+  );
+
+  it("never says a key given as its data directory, where it can be written and where not", async () => {
+    // Made up: 32 bytes whose base64 begins with a slash, as one key in 64 does.
+    const key = `/${Buffer.alloc(32, "novi").toString("base64").slice(1)}`;
+    expect(Buffer.from(key, "base64")).toHaveLength(32);
+    const writable = await scratch();
+    const refused = await scratch();
+    await chmod(refused, 0o500);
+    const file = join(await scratch(), "file");
+    await writeFile(file, "");
+    // Past the longest name there may be: the file system's own words repeat the path.
+    const long = `${key}${"x".repeat(300)}`;
+    for (const dir of [key, `${writable}${key}`, `${refused}${key}`, `${file}${key}`, long]) {
+      const { code, output } = await run({
+        NOVI_DATA_DIR: dir,
+        NOVI_PORT: "1",
+        NOVI_HOST: "192.0.2.1",
+      });
+      expect(code).toBe(1);
+      expect(failure(output)).toContain("Novi could not start:");
+      expect(output).toContain("NOVI_DATA_DIR");
+      expect(output).not.toContain(key.slice(1, 12));
+    }
+    // Only where whoever runs the tests may write at the root.
+    await rm(key, { recursive: true, force: true });
+  }, 120_000);
+
+  it("does not repeat a host it cannot listen on that may be a secret put there", async () => {
+    const { code, output } = await run({
+      NOVI_DATA_DIR: join(await scratch(), "data"),
+      NOVI_HOST: `${"notforlogs".repeat(4)}.invalid`,
+      NOVI_PORT: "8080",
+    });
+    expect(code).toBe(1);
+    expect(failure(output)).toBe(
+      "Novi could not start: listening on the address NOVI_HOST gives (not shown here, as it may hold a secret) and port 8080 failed: the name could not be looked up. Set NOVI_HOST to one of this machine's addresses, or to 0.0.0.0 for all of them. Novi stopped before serving anything or running any background work.",
+    );
+    expect(output).not.toContain("notforlogs");
+  }, 60_000);
+
+  it("says which Novi it is, and names each setting it does not know but never its value", async () => {
+    const taken: Server = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const address = taken.address();
+    if (address === null || typeof address === "string") throw new Error("No port.");
+    try {
+      const { output } = await run({
+        NOVI_DATA_DIR: join(await scratch(), "data"),
+        // Taken, so the server ends once it has said what it has to say.
+        NOVI_PORT: String(address.port),
+        NOVI_QUERY_TIMEOUT: "not-for-logs",
+        NOVI_PUBLISH: "",
+      });
+      const [first, second] = logged(output);
+      expect(first).toMatchObject({
+        level: "info",
+        msg: `Novi ${RELEASE} is starting.`,
+        release: RELEASE,
+        mode: "embedded",
+      });
+      expect(second).toMatchObject({ level: "warn", settings: ["NOVI_QUERY_TIMEOUT"] });
+      expect(second?.msg).toBe(
+        `Novi ${RELEASE} does not know this setting, so it does nothing: NOVI_QUERY_TIMEOUT. Check the spelling against the settings in the guide to running Novi.`,
+      );
+      expect(output).not.toContain("not-for-logs");
+    } finally {
+      await new Promise<void>((resolve) => taken.close(() => resolve()));
+    }
+  }, 60_000);
+
+  it("says which Novi it is at every log level, and never a name that may hold a value", async () => {
+    const taken: Server = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const address = taken.address();
+    if (address === null || typeof address === "string") throw new Error("No port.");
+    const pasted = "NOVI_DATABASE_URL: postgres://novi:not-for-logs@db/novi";
+    try {
+      const { output } = await run({
+        NOVI_DATA_DIR: join(await scratch(), "data"),
+        NOVI_PORT: String(address.port),
+        [pasted]: "x",
+      });
+      expect(logged(output)[1]).toMatchObject({ level: "warn", settings: [] });
+      expect(output).toContain("this setting, so it does nothing: 1 whose name is not written");
+      expect(output).not.toContain("not-for-logs");
+
+      const quiet = await run({
+        NOVI_DATA_DIR: join(await scratch(), "data"),
+        NOVI_PORT: String(address.port),
+        NOVI_LOG_LEVEL: "error",
+        NOVI_PROT: "x",
+      });
+      expect(logged(quiet.output).map((line) => line.level)).toEqual(["info", "error"]);
+      expect(logged(quiet.output)[0]).toMatchObject({ release: RELEASE });
+      expect(quiet.output).not.toContain("NOVI_PROT");
+    } finally {
+      await new Promise<void>((resolve) => taken.close(() => resolve()));
+    }
+  }, 90_000);
+
+  it.each(["debug", "info", "warn", "error"])(
+    "says as much at %s when a setting is refused as when it starts",
+    async (level) => {
+      const { code, output } = await run({
+        NOVI_LOG_LEVEL: level,
+        NOVI_PORT: "none",
+        NOVI_ALLOWED_HOSTS: "postgres://novi:not-for-logs@db.internal/novi",
+        NOVI_SYNC_LOOPBACK_HTTP: "http://someone:not-for-logs@localhost:8080",
+        NOVI_BASE_MAP_LOOPBACK_HTTP: "http://someone:not-for-logs@localhost:8080",
+        NOVI_PROT: "x",
+        ["NOVI_DATABASE_URL: postgres://novi:not-for-logs@db/novi"]: "x",
+      });
+      expect(code).toBe(1);
+      const lines = logged(output);
+      expect(lines[0]).toMatchObject({ msg: `Novi ${RELEASE} is starting.`, release: RELEASE });
+      expect(lines.map((line) => line.level)).toEqual(
+        level === "error" ? ["info", "error"] : ["info", "warn", "error"],
+      );
+      expect(output.includes("NOVI_PROT, 1 more whose name")).toBe(level !== "error");
+      expect(lines.at(-1)?.msg).toContain('NOVI_PORT is "none"; it must be a port number');
+      expect(lines.at(-1)?.msg).toContain("NOVI_ALLOWED_HOSTS: a value not shown here");
+      expect(output).not.toContain("not-for-logs");
+      // In the log, and nowhere beside it.
+      expect(output).not.toMatch(/^Novi /m);
+    },
+    60_000,
+  );
+
+  it("takes a log level that is none for the usual one", async () => {
+    const { code, output } = await run({ NOVI_LOG_LEVEL: "loud", NOVI_PROT: "x" });
+    expect(code).toBe(1);
+    expect(logged(output).map((line) => line.level)).toEqual(["info", "warn", "error"]);
+    expect(output).toContain("NOVI_LOG_LEVEL is");
+  }, 60_000);
+
+  it("names a mistyped setting beside the one that seems to be missing", async () => {
+    const { code, output } = await run({
+      NOVI_DATABASE_URL: "postgres://novi@127.0.0.1:1/novi",
+      NOVI_SECRET_KY: KEY,
+    });
+    expect(code).toBe(1);
+    expect(output).toContain("NOVI_SECRET_KEY is required");
+    expect(output).toContain("does not know this setting, so it does nothing: NOVI_SECRET_KY.");
+    expect(output).not.toContain(KEY);
   }, 60_000);
 
   it("names the migration that failed, and leaves the database as it was", async () => {

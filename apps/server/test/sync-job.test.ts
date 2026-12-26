@@ -47,6 +47,7 @@ vi.mock("../src/datasources/sync.ts", async (importOriginal) => ({
 const kind: SyncedKind = {
   id: "ledger",
   displayName: "Ledger",
+  experimental: false,
   form: { sections: [{ controls: [{ key: "book", kind: "text", label: "Book" }] }] },
   limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
   scope: (config) => ({ book: config.book ?? null }),
@@ -92,7 +93,12 @@ describe("a synced source's sync job", () => {
     calls.tables = 0;
     await handler(
       { datasourceId: id },
-      { id: "job", attempt: 1, signal: new AbortController().signal },
+      {
+        id: "job",
+        attempt: 1,
+        signal: new AbortController().signal,
+        holds: async () => true,
+      },
     );
     expect(calls.tables).toBe(1);
     // Under the claim of the sync that published it.
@@ -103,7 +109,10 @@ describe("a synced source's sync job", () => {
     calls.tables = 0;
     const ended = new AbortController();
     ended.abort(new Error("Its lease ran out."));
-    await handler({ datasourceId: id }, { id: "job", attempt: 1, signal: ended.signal });
+    await handler(
+      { datasourceId: id },
+      { id: "job", attempt: 1, signal: ended.signal, holds: async () => true },
+    );
     expect(calls.tables).toBe(0);
   });
 });

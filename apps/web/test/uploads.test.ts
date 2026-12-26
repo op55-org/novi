@@ -39,6 +39,8 @@ const impact: UploadImpact = {
 };
 const fileBytes = UPLOAD_PART_BYTES + 1;
 const conflict = () => refuse(409, "conflict", "Check the table again.");
+const changedUses = (current: UploadImpact) =>
+  refuse(409, "conflict", "Check the table again.", { impact: impactSchema.parse(current) });
 const invalid = () => refuse(400, "invalid-request", "Check the file.");
 
 /** Reservations by id and a table, with independent upload and row permissions. */
@@ -126,12 +128,8 @@ class Files {
       if (method === "GET") return ok(uploadRoutes.manage.response.parse(this.table));
       if (method === "DELETE") {
         const remove = uploadRoutes.remove.body?.parse(body);
-        if (
-          !remove ||
-          remove.revision !== this.table.revision ||
-          !sameExpr(remove.impact, this.table.impact)
-        )
-          return conflict();
+        if (!remove || remove.revision !== this.table.revision) return conflict();
+        if (!sameExpr(remove.impact, this.table.impact)) return changedUses(this.table.impact);
         if (this.pendingChange())
           return refuse(
             429,
@@ -177,7 +175,7 @@ class Files {
       if (row.stage !== "reading" && row.stage !== "done") this.drafts.delete(row.id);
       return ok({ ok: true });
     }
-    if (method === "GET") return ok({ ...row });
+    if (method === "GET") return ok(uploadRoutes.status.response.parse(row));
     if (method === "PUT") {
       const index = Number(path.split("/").at(-1));
       if (!row.parts.includes(index)) {
@@ -242,13 +240,9 @@ class Files {
       });
     }
     if (path.endsWith("/confirm") && review && body?.token === review.token && !review.blocked) {
-      if (
-        review.canQuery !== this.shell.isAdmin ||
-        (row.target &&
-          (!sameExpr(review.impact, this.table.impact) ||
-            row.target.revision !== this.table.revision))
-      )
-        return conflict();
+      if (row.target && !sameExpr(review.impact, this.table.impact))
+        return changedUses(this.table.impact);
+      if (review.canQuery !== this.shell.isAdmin) return conflict();
       if (
         !row.target &&
         !this.removed &&
@@ -327,6 +321,13 @@ it.each(
       "second touch",
       "second cancel",
       "second release before click",
+      "pen before compatibility click",
+      "click with pointer id",
+      "click without pointer id",
+      "reopen with mouse held",
+      "reopen with touch held",
+      "release outside",
+      "cancel outside",
       "no click",
       "mouse",
       "keyboard",
@@ -349,11 +350,11 @@ it.each(
       await user.click(select);
     }
     const count = down ? 1 : 2;
-    const list = await screen.findByRole("listbox");
+    let list = await screen.findByRole("listbox");
     const viewport = list.querySelector<HTMLElement>(".ui-select__viewport");
     if (!viewport) throw Error("Missing list");
     const edge = down ? "Date and time with zone" : "Text";
-    const option = screen.getByRole("option", { name: edge });
+    let option = screen.getByRole("option", { name: edge });
     Object.defineProperties(viewport, {
       scrollHeight: { value: 396 },
       clientHeight: { value: 308 },
@@ -368,9 +369,12 @@ it.each(
     const arrow = list.querySelector(".ui-select__scroll");
     if (!arrow) throw Error("Missing arrow");
     const touch = {
-      pointerId: 3,
+      pointerId: gesture === "click without pointer id" ? 0 : 3,
       isPrimary: true,
-      pointerType: gesture === "mouse" ? "mouse" : "touch",
+      pointerType:
+        gesture === "mouse" || gesture === "reopen with mouse held" || gesture.endsWith("outside")
+          ? "mouse"
+          : "touch",
     };
     fireEvent.pointerDown(arrow, touch);
     await waitFor(() =>
@@ -378,6 +382,41 @@ it.each(
     );
     fireEvent.scroll(viewport);
     expect(arrow.isConnected).toBe(false);
+    if (gesture.startsWith("reopen") || gesture.endsWith("outside")) {
+      fireEvent.keyDown(list, { key: "Escape", code: "Escape" });
+      await waitFor(() => expect(list.isConnected).toBe(false));
+      if (gesture === "release outside") fireEvent.pointerUp(document.body, touch);
+      if (gesture === "cancel outside") fireEvent.pointerCancel(document.body, touch);
+      if (gesture.endsWith("outside")) {
+        // The next press can start on the trigger and drag to an option.
+        // No new pointerdown will reach the list to clear a stale hold.
+        // The simulated mouse event lacks page coordinates. A release near
+        // the trigger only opens the menu, while a drag can choose an item.
+        const drag = (type: string, pageY: number) =>
+          Object.assign(
+            new PointerEvent(type, {
+              ...touch,
+              button: 0,
+              clientY: pageY,
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+            }),
+            { pageX: 10, pageY },
+          );
+        fireEvent(select, drag("pointerdown", 20));
+        const choice = await screen.findByRole("option", { name: edge });
+        fireEvent(choice, drag("pointermove", 100));
+        fireEvent(choice, drag("pointerup", 100));
+        await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(count + 1));
+        expect(select.textContent).toBe(edge);
+        return;
+      }
+      fireEvent.keyDown(select, { key: "ArrowDown" });
+      list = await screen.findByRole("listbox");
+      option = screen.getByRole("option", { name: "Decimal" });
+      fireEvent.pointerMove(option, touch);
+    }
     if (gesture === "Shift" || gesture === "ArrowDown") fireEvent.keyDown(list, { key: gesture });
     const other = { pointerId: 5, pointerType: "touch", isPrimary: false };
     if (gesture.startsWith("second")) {
@@ -393,7 +432,17 @@ it.each(
     else {
       fireEvent.pointerUp(option, touch);
       if (gesture === "second release before click") fireEvent.pointerUp(list, other);
-      if (gesture !== "keyboard" && gesture !== "no click") fireEvent.click(option, { detail: 1 });
+      if (gesture === "pen before compatibility click") {
+        const pen = { pointerId: 22, pointerType: "pen", isPrimary: true };
+        fireEvent.pointerDown(list, pen);
+        fireEvent.pointerUp(list, pen);
+      }
+      if (gesture === "click with pointer id") {
+        // A layout change can put a different option under the same pointer.
+        const otherOption = screen.getByRole("option", { name: "Decimal" });
+        fireEvent(otherOption, new PointerEvent("click", { ...touch, detail: 1, bubbles: true }));
+      } else if (gesture !== "keyboard" && gesture !== "no click")
+        fireEvent.click(option, { detail: 1 });
     }
     expect.soft(select.textContent).toBe(down ? "Text" : "Whole number");
     expect.soft(api.wire.callsTo("POST", /preview$/)).toHaveLength(count);
@@ -404,7 +453,7 @@ it.each(
       const tap = { ...touch, pointerId: gesture === "cancel" ? 3 : 4 };
       fireEvent.pointerDown(next, tap);
       fireEvent.pointerUp(next, tap);
-      fireEvent.click(next, { detail: 1 });
+      if (tap.pointerType !== "mouse") fireEvent.click(next, { detail: 1 });
     }
     await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(count + 1));
     expect(select.textContent).toBe(edge);
@@ -457,6 +506,28 @@ it("keeps the draft revision across a fresh read and keeps the failed rename", a
   expect(await screen.findByText("Check the table again.")).toBeTruthy();
   expect((name as HTMLInputElement).value).toBe("Places near me");
   expect(api.table.name).toBe("Elsewhere");
+});
+
+it("keeps a name being typed when the table cannot be read again", async () => {
+  const api = new Files();
+  const user = userEvent.setup();
+  const app = openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Rename table"));
+  const name = await screen.findByRole("textbox", { name: "Table name" });
+  await user.type(name, " near");
+  const recover = api.wire.failWhile("GET", /\/uploaded-tables\/[^/]+$/, () =>
+    refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+  );
+  await act(() => app.queryClient.refetchQueries());
+  const line = await screen.findByText("Novi could not read this page again.");
+  expect(document.activeElement).toBe(name);
+  await user.keyboard(" me");
+  recover();
+  await user.click(within(line).getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(screen.queryByText("Novi could not read this page again.")).toBeNull(),
+  );
+  expect((name as HTMLInputElement).value).toBe("Places near me");
 });
 
 it("disowns a stale preview even if the server replies after the current reading", async () => {
@@ -687,6 +758,26 @@ it("retires a stale confirmation even when permissions changed without a revised
   await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(2));
   expect((await button("Create table")).hasAttribute("disabled")).toBe(false);
 });
+it("remembers a nested decision and returns the current fields on a conflict", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const none = { count: 0, references: [] };
+  const columns = { shown: [], private: [], gone: [], used: ["City"] };
+  api.table.impact = {
+    ...impact,
+    links: { count: 1, references: [], broken: none, filters: none, uncertain: none, columns },
+  };
+  openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Replace rows"));
+  await choose();
+  await screen.findByText(/Linked results use City\./);
+  columns.used.push("Fare");
+  await user.click(await button("Replace rows"));
+  await screen.findByText(/Linked results use City and Fare\./);
+  expect(api.status.stage).toBe("ready");
+  expect((await button("Replace rows")).hasAttribute("disabled")).toBe(true);
+  expect(api.wire.callsTo("POST", /confirm$/)).toHaveLength(1);
+});
 it("shows changed uses instead of confirming a stale replacement again", async () => {
   const api = new Files(),
     user = userEvent.setup();
@@ -864,8 +955,12 @@ it.each([true, false])(
     openApp(`/upload?table=${api.table.id}`, api);
     await userEvent.setup().click(await button("Replace rows"));
     await choose();
-    await screen.findByText(/administrators, Planning, and anyone with the public link/);
-    expect.soft(screen.queryByText(/Rows may be visible/)).toBeTruthy();
+    await screen.findByText(/Rows visible to administrators and Planning\./);
+    expect
+      .soft(
+        screen.queryByText(/Results from this file may be visible to anyone with the public link/),
+      )
+      .toBeTruthy();
     expect.soft(document.body.textContent?.match(/SQL may stop answering/g)).toHaveLength(1);
     expect.soft(document.body.textContent).toContain("approved SQL name");
     expect.soft(document.body.textContent).toContain("removed name");
@@ -910,6 +1005,35 @@ it.each([true, false])(
   },
 );
 
+it("distinguishes a count's missing input and linked results from visible rows", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const none = { count: 0, references: [] };
+  const one = { count: 1, references: [] };
+  api.table.impact = {
+    ...impact,
+    columns: ["city"],
+    links: {
+      ...one,
+      broken: one,
+      direct: one,
+      filters: none,
+      uncertain: none,
+      columns: { shown: [], private: [], gone: ["city"] },
+    },
+  };
+  openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Replace rows"));
+  await choose();
+  const notice = await screen.findByText(/Links will lose/);
+  expect(notice.textContent).toContain("Links will lose the input city.");
+  expect(notice.textContent).not.toContain("show fewer columns");
+  expect(document.body.textContent).toContain(
+    "Linked results visible to anyone with the public link.",
+  );
+  expect(document.body.textContent).not.toMatch(/Rows visible to [^.]*anyone with/);
+});
+
 it.each([true, false])(
   "names public access and limits references to link managers (admin %s)",
   async (manager) => {
@@ -931,12 +1055,14 @@ it.each([true, false])(
           direct: { count: 1, references: manager ? ["L0000001"] : [] },
           exposures: manager
             ? [
-                { reference: "L0000001", field: "qty", outputs: ["routes__qty"] },
+                { reference: "L0000001", field: "qty", outputs: ["qty", "routes__qty"] },
                 {
                   reference: "L0000001",
                   field: "onlycount",
                   outputs: ["records"],
                   calculated: true,
+                  calculation: "Count of onlycount",
+                  used: true,
                 },
               ]
             : [],
@@ -959,7 +1085,9 @@ it.each([true, false])(
     openApp("/upload?table=" + api.table.id, api);
     await user.click(await button("Replace rows"));
     await choose();
-    await screen.findByText(/administrators, Planning, and anyone with one of 2 public links/);
+    await screen.findByText(
+      /Results from this file may be visible to anyone with one of 2 public links/,
+    );
     expect
       .soft(screen.queryAllByText(/An administrator can identify the links/))
       .toHaveLength(manager ? 0 : 1);
@@ -985,8 +1113,11 @@ it.each([true, false])(
     await user.click(await button("Show all"));
     if (manager) {
       expect(screen.getByText("SQL 8")).toBeTruthy();
+      expect(document.body.textContent).toContain("L0000001 can show qty as qty.");
       expect(document.body.textContent).toContain("L0000001 can show qty as routes__qty");
-      expect(document.body.textContent).toContain("L0000001 uses onlycount to calculate records");
+      expect(document.body.textContent).toContain(
+        "L0000001 uses onlycount to calculate records · Count of onlycount.",
+      );
     } else {
       expect(document.body.textContent).not.toMatch(/routes__qty|records|L000000|SQL 1/);
       expect(notice.textContent).not.toContain("Some affected uses are hidden");
@@ -995,6 +1126,74 @@ it.each([true, false])(
     }
   },
 );
+
+it("lists every output a link calculates, told apart by its link and by what it calculates", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const none = { count: 0, references: [] };
+  const units = { field: "units", outputs: ["units"], calculated: true };
+  const sum = { ...units, calculation: "Sum of units" };
+  const count = { ...units, calculation: "Count of units", used: true };
+  api.table.impact = {
+    ...impact,
+    links: {
+      count: 3,
+      references: ["L0000003", "L0000004", "L0000005"],
+      broken: none,
+      filters: none,
+      uncertain: none,
+      exposures: [
+        { reference: "L0000003", ...sum },
+        { reference: "L0000004", ...count },
+        { reference: "L0000005", ...sum },
+        { reference: "L0000005", ...count },
+        { reference: "L0000005", field: "units", outputs: ["units", "routes__units"] },
+      ],
+      columns: { shown: ["units"], private: [], gone: [] },
+    },
+  };
+  openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Replace rows"));
+  await choose();
+  await screen.findByText(/Links can show values from units/);
+  await user.click(await button("Show all"));
+  const list = screen.getByRole("list", { name: "Linked outputs" });
+  expect(
+    within(list)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "L0000003 can show units as units · Sum of units.",
+    "L0000004 uses units to calculate units · Count of units.",
+    "L0000005 can show units as units · Sum of units.",
+    "L0000005 uses units to calculate units · Count of units.",
+    "L0000005 can show units as units.",
+    "L0000005 can show units as routes__units.",
+  ]);
+});
+
+it("offers the details of a link that only shows a column under its own name", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const none = { count: 0, references: [] };
+  const one = { count: 1, references: ["L0000001"] };
+  api.table.impact = {
+    ...impact,
+    links: {
+      ...one,
+      broken: none,
+      filters: none,
+      uncertain: none,
+      exposures: [{ reference: "L0000001", field: "units", outputs: ["units"] }],
+      columns: { shown: ["units"], private: [], gone: [] },
+    },
+  };
+  openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Replace rows"));
+  await choose();
+  await user.click(await button("Show all"));
+  expect(screen.getByText("L0000001 can show units as units.")).toBeTruthy();
+});
 
 it("accepts one pending change and its retry, then refuses a second confirmation", async () => {
   const api = new Files();

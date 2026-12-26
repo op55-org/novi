@@ -168,12 +168,16 @@ function listing(tables: readonly IntrospectedTable[]): void {
     primaryKey: false,
     declaredPrimaryKey: false,
   });
-  expect(customers).toMatchObject({ partitionKey: ["time"], sortKey: ["time"] });
+  expect(customers).toMatchObject({ partitionKey: ["time"], sortKey: ["time"], mainTime: "time" });
   const orders = byName.get("orders");
   const region = orders?.columns.find((column) => column.name === "region");
   // A tag: text, which its files are sorted by before time.
   expect(region).toMatchObject({ baseType: "string", databaseType: "Dictionary(Int32, Utf8)" });
-  expect(orders).toMatchObject({ partitionKey: ["time"], sortKey: ["region", "time"] });
+  expect(orders).toMatchObject({
+    partitionKey: ["time"],
+    sortKey: ["region", "time"],
+    mainTime: "time",
+  });
   expect(orders?.columns.find((column) => column.name === "total")?.baseType).toBe("float");
   // Rows still in the write buffer are not counted, and the server is never asked to count them.
   expect(orders?.rowEstimate === null || typeof orders?.rowEstimate === "number").toBe(true);

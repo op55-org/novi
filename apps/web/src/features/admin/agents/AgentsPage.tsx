@@ -9,11 +9,12 @@ import {
   isNoviError,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { apiKey, apiQuery, call, useListParts } from "../../../api/index.ts";
+import { apiKey, apiQuery, call, keptRead, useListParts } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
-import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
+import { useUnread } from "../../../app/shell/Page.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   AdvancedOptions,
@@ -48,28 +49,35 @@ import { RegisteredApps } from "./RegisteredApps.tsx";
  */
 export function AgentsPage() {
   const settings = useQuery(apiQuery(agentAdminRoutes.settings));
+  const kept = keptRead(settings);
   return (
-    <AdminScreen area="agents" title={t("Agents")} crumbs={[t("Agents")]} width="narrow">
+    <AdminScreen
+      area="agents"
+      title={t("Agents")}
+      crumbs={[t("Agents")]}
+      width="narrow"
+      unread={kept.unread}
+    >
       <PageHeader title={t("Agents")} />
-      {settings.isPending ? (
+      {kept.state === "pending" ? (
         <Loading label={t("Loading the settings")}>
           <SkeletonText lines={6} />
         </Loading>
-      ) : settings.data === undefined ? (
-        isForbidden(settings.error) ? (
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
           <NoAccess what={t("agents")} />
         ) : (
           <ErrorState
             title={t("Novi could not load the settings")}
-            error={settings.error}
-            onRetry={() => void settings.refetch()}
-            retrying={settings.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
           />
         )
       ) : (
         <>
-          <AgentsForm saved={settings.data} />
-          {settings.data.signingIn ? <RegisteredApps /> : null}
+          <AgentsForm saved={kept.data} />
+          {kept.data.signingIn ? <RegisteredApps /> : null}
           <EveryonesTokens />
         </>
       )}
@@ -108,6 +116,24 @@ function complete(held: HeldSettings): held is AgentSettings {
 }
 
 /**
+ * `held`, changed since `from`, moved onto `to`: what was changed here
+ * stays as changed, a budget's numbers and the limits on requests each by
+ * itself, and everything else is as `to` has it.
+ */
+function movedOnto(from: HeldSettings, held: HeldSettings, to: HeldSettings): HeldSettings {
+  return {
+    ...keepFieldChangesSince(from, held, to),
+    tokenBudget: keepFieldChangesSince(from.tokenBudget, held.tokenBudget, to.tokenBudget),
+    personBudget: keepFieldChangesSince(from.personBudget, held.personBudget, to.personBudget),
+    requestsPerMinute: keepFieldChangesSince(
+      from.requestsPerMinute,
+      held.requestsPerMinute,
+      to.requestsPerMinute,
+    ),
+  };
+}
+
+/**
  * The settings as a form. While it holds changes it keeps the read it was
  * started from, and saving names that read's revision: when someone else
  * changed them since, the server refuses, and the person chooses whose
@@ -116,9 +142,8 @@ function complete(held: HeldSettings): held is AgentSettings {
 function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const leaving = useLeaveSignal();
-  const once = useOneAtATime<"save">();
-  const saving = once.isPending("save");
+  const navigate = useNavigate();
+  const { run, saving, leave } = useFormSave();
   const [base, setBase] = useState(saved);
   const [draft, setDraft] = useState<HeldSettings>(saved.settings);
   const [tried, setTried] = useState(false);
@@ -135,37 +160,45 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
     queryClient.setQueryData(key, read);
     return queryClient.getQueryData(key) ?? read;
   };
-  const save = (from: AgentSettingsRead, sent: AgentSettings) =>
-    once.run("save", async () => {
-      setError(null);
-      const signal = leaving();
-      try {
-        const next = await call(
-          agentAdminRoutes.updateSettings,
-          { body: { revision: from.revision, settings: sent } },
-          { signal },
-        );
-        const now = cache(next);
-        setBase(now);
-        // What was sent is saved; what changed since it was sent stays a change.
-        setDraft((current) => keepFieldChangesSince<HeldSettings>(sent, current, now.settings));
-        void queryClient.invalidateQueries({ queryKey: apiKey(agentAdminRoutes.tokens) });
-        toast({ tone: "success", title: t("Saved") });
-      } catch (caught) {
-        if (isAbort(caught)) return;
-        if (isNoviError(caught) && caught.code === "conflict") {
-          const now = await call(agentAdminRoutes.settings, undefined, { signal }).catch(
-            () => null,
-          );
-          if (signal.aborted) return;
-          if (now) {
-            setTheirs(cache(now));
-            return;
+  const open = () => void navigate({ to: "/admin/agents" });
+  const save = (from: AgentSettingsRead, sent: AgentSettings) => {
+    setError(null);
+    return run(
+      () =>
+        call(agentAdminRoutes.updateSettings, {
+          body: { revision: from.revision, settings: sent },
+        }),
+      {
+        take: (next) => {
+          const now = cache(next);
+          setBase(now);
+          // What was sent is saved; what changed since it was sent stays a change.
+          setDraft((current) => keepFieldChangesSince<HeldSettings>(sent, current, now.settings));
+          void queryClient.invalidateQueries({ queryKey: apiKey(agentAdminRoutes.tokens) });
+        },
+        saved: () => toast({ tone: "success", title: t("Saved") }),
+        failed: async (caught, signal) => {
+          if (isNoviError(caught) && caught.code === "conflict") {
+            const now = await call(agentAdminRoutes.settings, undefined, { signal }).catch(
+              () => null,
+            );
+            if (signal.aborted) return;
+            if (now) {
+              setTheirs(cache(now));
+              return;
+            }
           }
-        }
-        setError(caught);
-      }
-    });
+          setError(caught);
+        },
+        left: {
+          saved: () => t("Saved the settings for agents"),
+          open,
+          failed: t("Novi could not save the settings for agents"),
+          back: open,
+        },
+      },
+    );
+  };
 
   const server =
     isNoviError(error) && error.code === "invalid-request"
@@ -360,21 +393,17 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
           setDraft(theirs.settings);
         }}
         onKeepMine={() => {
-          if (theirs) setBase(theirs);
+          if (!theirs) return;
+          setBase(theirs);
+          setDraft(movedOnto(base.settings, draft, theirs.settings));
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to the settings will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saving}
+        unsaved={dirty}
+        lost={t("Your changes to the settings will be lost.")}
+        onLeave={leave}
       />
     </form>
   );
@@ -383,7 +412,10 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
 /** Every token and connected app that is neither revoked nor expired, newest first, with whose it is. */
 function EveryonesTokens() {
   const readAgain = useReadListsAgain();
-  const list = useListParts(agentAdminRoutes.tokens, { query: {} }, (answer) => answer.tokens);
+  const list = useListParts(agentAdminRoutes.tokens, { query: {} }, (answer) => answer.tokens, {
+    keep: true,
+  });
+  useUnread(list.unread);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   return (
     <section className="agents-tokens" aria-labelledby="agents-tokens-title">

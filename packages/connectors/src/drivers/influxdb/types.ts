@@ -1,4 +1,5 @@
 import type { BaseType, TemporalStorage } from "@novi/core";
+import { isRawNumber } from "../../exact-json.ts";
 import type { DriverValue } from "../../types.ts";
 
 /**
@@ -82,47 +83,10 @@ export function isTag(type: string): boolean {
   return held !== undefined && influxdbBaseType(held) === "string";
 }
 
-/**
- * A number as JSON wrote it, kept as its text (`JSON.rawJSON`), so a
- * 64-bit whole number or a decimal is never rounded through a double. Rows
- * are parsed with `exactNumbers`, which leaves one of these for each number.
- */
-interface RawNumber {
-  readonly rawJSON: string;
-}
-
-const isRaw = (value: unknown): value is RawNumber =>
-  typeof value === "object" && value !== null && JSON_RAW.isRawJSON(value);
-
-/** `JSON.rawJSON` and `JSON.isRawJSON`, which Node has and TypeScript's library does not yet declare. */
-const JSON_RAW = JSON as unknown as {
-  rawJSON(text: string): RawNumber;
-  isRawJSON(value: unknown): boolean;
-};
-
-/**
- * A whole number's digits as a JSON number, written as they are where the
- * value is sent (`JSON.stringify` keeps raw JSON). Throws on anything but
- * an optional sign and digits.
- */
-export function rawNumber(digits: string): unknown {
-  if (!/^-?\d+$/.test(digits)) throw new TypeError("Only whole numbers are sent as their digits.");
-  return JSON_RAW.rawJSON(digits);
-}
-
-/** Parses a line of JSON with each number kept as the text it was written as. */
-export function exactNumbers(line: string): unknown {
-  return JSON.parse(line, (_key, value: unknown, context?: { source?: string }) =>
-    typeof value === "number" && context?.source !== undefined
-      ? JSON_RAW.rawJSON(context.source)
-      : value,
-  );
-}
-
 /** A value as plain JSON writes it, with numbers as their text. */
 const plain = (value: unknown): DriverValue => {
   if (value === null || value === undefined) return null;
-  if (isRaw(value)) return value.rawJSON;
+  if (isRawNumber(value)) return value.rawJSON;
   if (typeof value === "string" || typeof value === "boolean") return value;
   return JSON.stringify(value);
 };
@@ -141,9 +105,10 @@ export function valueReader(type: string): (value: unknown) => DriverValue {
   const family = familyOf(type);
   switch (BY_FAMILY[family]) {
     case "float":
-      if (family === "Float64") return (value) => (isRaw(value) ? Number(value.rawJSON) : null);
+      if (family === "Float64")
+        return (value) => (isRawNumber(value) ? Number(value.rawJSON) : null);
       // As the double that is exactly the narrower float, not the shortest text of it read as a double.
-      return (value) => (isRaw(value) ? Math.fround(Number(value.rawJSON)) : null);
+      return (value) => (isRawNumber(value) ? Math.fround(Number(value.rawJSON)) : null);
     case "datetime":
       // `Timestamp(ns)` and `Timestamp(Nanosecond, None)` have no zone;
       // `Timestamp(ns, "UTC")` is written with its offset.

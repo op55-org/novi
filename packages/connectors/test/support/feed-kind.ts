@@ -139,6 +139,7 @@ export function feedKind(feed: Feed, id = "feed"): SyncedKind {
   return {
     id,
     displayName: "Feed",
+    experimental: false,
     form: {
       sections: [
         {

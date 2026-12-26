@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   extraStatement,
   lex,
+  schemaPath,
   sqlName,
   sqlTableName,
   sqlTableUse,
@@ -85,6 +86,22 @@ describe("templateTags", () => {
       }),
     ).toEqual(["b"]);
     expect(names("select E'\\' {{a}}', {{b}}", { ...plain, escapeStrings: true })).toEqual(["b"]);
+    const escaping: NativeSyntax = {
+      ...plain,
+      strings: [
+        { quote: "'", backslash: true },
+        { quote: '"', backslash: true },
+      ],
+      identifiers: ["`"],
+    };
+    const raw: NativeSyntax = { ...escaping, rawStrings: true };
+    // A raw string ends at its first quote; the string after it escapes as any other does.
+    for (const text of ["select r'\\', {{a}} --'", 'select R"\\", {{a}} --"']) {
+      expect(names(text, raw)).toEqual(["a"]);
+      expect(names(text, escaping)).toEqual([]);
+    }
+    expect(names("select r'x''\\' {{a}}', {{b}}", raw)).toEqual(["b"]);
+    expect(names("select ptr'\\' {{a}}', {{b}}", raw)).toEqual(["b"]);
     expect(names("select $q$ {{a}} $q$, {{b}}", { ...plain, dollarQuotes: true })).toEqual(["b"]);
     expect(names('select "{{a}}", {{b}}', { ...plain, identifiers: ["`"] })).toEqual(["a", "b"]);
     expect(
@@ -131,6 +148,16 @@ describe("templateTags", () => {
         placeholders: { question: false, dollarNumber: true, named: [":", "@"] },
       }).diagnostics,
     ).toHaveLength(3);
+  });
+
+  it("reads `:` straight after a value as a path into it where the language does", () => {
+    const placeholders = { question: false, dollarNumber: false, named: [":" as const] };
+    const text = `select doc:owner, "doc":owner, f(doc):owner, docs[0]:owner, {{a}} from t`;
+    const paths: NativeSyntax = { ...plain, placeholders: { ...placeholders, paths: true } };
+    expect(templateTags(text, paths)).toMatchObject({ names: ["a"], diagnostics: [] });
+    expect(templateTags("select (:owner)", paths).diagnostics).toHaveLength(1);
+    // Elsewhere each `:owner` but the one after a bare name is a placeholder.
+    expect(templateTags(text, { ...plain, placeholders }).diagnostics).toHaveLength(3);
   });
 });
 
@@ -217,6 +244,14 @@ describe("sqlName", () => {
     expect(sqlName("Total", { ...plain, identifiers: ["["] })).toBe("[Total]");
   });
 
+  it("writes only a plain upper-case name bare where bare names fold to upper case", () => {
+    const upper = { ...plain, identifierCase: "upper" as const };
+    expect(sqlName("CREATED_AT", upper)).toBe("CREATED_AT");
+    expect(sqlName("created_at", upper)).toBe('"created_at"');
+    expect(sqlName("ORDER", upper)).toBe('"ORDER"');
+    expect(sqlTableName({ schema: "PUBLIC", name: "Orders" }, upper)).toBe('PUBLIC."Orders"');
+  });
+
   it("escapes the quote inside a name as the syntax does", () => {
     expect(sqlName('say "hi"', plain)).toBe('"say ""hi"""');
     expect(sqlName("a`b\\c", { ...plain, identifiers: ["`"], identifierBackslash: true })).toBe(
@@ -228,6 +263,13 @@ describe("sqlName", () => {
   it("names a table in its schema", () => {
     expect(sqlTableName({ schema: "Sales", name: "orders" }, plain)).toBe('"Sales".orders');
     expect(sqlTableName({ schema: null, name: "orders" }, plain)).toBe("orders");
+  });
+
+  it("names a schema by its catalog too, each apart, where schemas are kept in catalogs", () => {
+    const table = { schema: "Main.sales", name: "orders" };
+    expect(sqlTableName(table, { ...plain, catalogs: true })).toBe('"Main".sales.orders');
+    expect(sqlTableName(table, plain)).toBe('"Main.sales".orders');
+    expect(schemaPath("sales", { catalogs: true })).toEqual(["sales"]);
   });
 });
 
@@ -272,6 +314,29 @@ describe("templateFromStatement", () => {
     expect(
       templateFromStatement({ text: "select {p1:Int64} + {p1:Int64}", params: [5] }, braces).text,
     ).toBe("select {{value1}} + {{value1}}");
+    const numbered: NativeSyntax = {
+      ...plain,
+      placeholders: { question: false, dollarNumber: false, named: [":"], numbered: ":p" },
+    };
+    expect(
+      templateFromStatement({ text: "select :p2, :p1, :p2", params: ["a", "b"] }, numbered),
+    ).toMatchObject({
+      text: "select {{value1}}, {{value2}}, {{value1}}",
+      tags: [{ default: "b" }, { default: "a" }],
+    });
+  });
+
+  it("takes the digits of a `:name` for a number only in the form the engine declares", () => {
+    const named = { question: false, dollarNumber: false, named: [":" as const] };
+    const read = (text: string, numbered?: string) =>
+      templateFromStatement(
+        { text, params: ["a", "b"] },
+        { ...plain, placeholders: { ...named, ...(numbered === undefined ? {} : { numbered }) } },
+      ).tags.map((tag) => ("default" in tag ? tag.default : undefined));
+    // A variable, which stands for the next value.
+    expect(read("select :year2024, :p1")).toEqual(["a", "b"]);
+    expect(read("select :year2, :part1, :p2x", ":p")).toEqual(["a", "b"]);
+    expect(read("select :p2, :p1", ":p")).toEqual(["b", "a"]);
   });
 });
 
