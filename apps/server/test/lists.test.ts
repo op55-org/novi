@@ -627,7 +627,9 @@ describe("the tables a picker offers, and tables read by name", () => {
         refused.push(await admin.fails(route, { query: { q } }, "invalid-request"));
       }
       for (const { message } of refused) {
-        expect(message).toContain("Take it out and search again");
+        expect(message).toContain(
+          "the hidden character U+0000. Remove it, or type the text again.",
+        );
       }
     }
   }
