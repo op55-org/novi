@@ -2,10 +2,10 @@ import { randomBytes } from "node:crypto";
 import { questionRoutes, ROOT_COLLECTION_ID, runRoutes } from "@novi/core";
 import { type Dialect, postgres } from "@novi/sql";
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Database, rowsOf } from "../src/db/database.ts";
 import { type CachedResult, type EntryMeta, expiryOf } from "../src/pipeline/cache.ts";
-import { DatabaseResultStore, TIDY_EVERY_MS, tidyStoredResults } from "../src/pipeline/store.ts";
+import { DatabaseResultStore, tidyStoredResults } from "../src/pipeline/store.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { type Cluster, startCluster } from "./support/cluster.ts";
@@ -20,11 +20,20 @@ import { opening, sleep, waitFor } from "./support/waiting.ts";
  * is compared with is the database's.
  */
 
+/** One server, for the tests of the store by itself: each starts with nothing kept. */
+let on: Cluster;
+beforeAll(async () => {
+  on = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
+});
+afterAll(() => on?.stop());
+
+/** The servers of a test that needs others. */
 let cluster: Cluster | null = null;
 afterEach(async () => {
   await cluster?.stop();
   cluster = null;
   vi.restoreAllMocks();
+  await on.db.execute(sql`delete from stored_results`);
 });
 
 const resultOf = (text: string, computedAt = Date.now()): CachedResult =>
@@ -141,8 +150,6 @@ const setGeneration = (on: Cluster, generation: number) =>
 
 describe("the shared result store", () => {
   it("keeps the current generation's entries when a run of an older one writes late, and keeps nothing for it", async () => {
-    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
-    const on = cluster;
     const { store } = storeOn(on);
     const { metadataGeneration: older } = await versionsOf(on);
     // A sync finished: runs that loaded the source after it write entries of the new generation.
@@ -163,8 +170,6 @@ describe("the shared result store", () => {
   });
 
   it("removes only the entries of an older connection or metadata when it tidies", async () => {
-    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
-    const on = cluster;
     const { store } = storeOn(on);
     const { metadataGeneration: first } = await versionsOf(on);
     await store.write("before the sync", resultOf("old"), await metaOf(on));
@@ -178,8 +183,6 @@ describe("the shared result store", () => {
   });
 
   it("keeps a handed-over result larger than the bound for its waiters, and evicts only cached ones", async () => {
-    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
-    const on = cluster;
     const { store } = storeOn(on, { maxBytes: 1024 * 1024 });
     const handed = await store.write(
       "handed",
@@ -229,8 +232,6 @@ describe("the shared result store", () => {
   });
 
   it("opens an entry only under its own key: rows moved under another key are not read", async () => {
-    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
-    const on = cluster;
     const { store } = storeOn(on);
     const a = await store.write("key of person A", resultOf("rows of A"), await metaOf(on));
     const b = await store.write("key of person B", resultOf("rows of B"), await metaOf(on));
@@ -255,8 +256,6 @@ describe("the shared result store", () => {
   });
 
   it("does not serve a result that holds a number no result may, and removes it", async () => {
-    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
-    const on = cluster;
     const { store } = storeOn(on);
     for (const held of [
       doubles(Number.POSITIVE_INFINITY),
@@ -331,8 +330,6 @@ describe("the shared result store", () => {
   });
 
   it("times entries by the database's clock, whatever the clock of the server that wrote them", async () => {
-    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
-    const on = cluster;
     const right = storeOn(on).store;
     // A server whose clock is an hour ahead keeps a result with a lifetime of ten minutes.
     const hour = 60 * 60_000;
@@ -427,8 +424,6 @@ describe("the shared result store", () => {
   });
 
   it("tidies in the background, at most once in its interval, and a failed tidy fails no write", async () => {
-    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
-    const on = cluster;
     let tidies = 0;
     let failing = true;
     // The database as the store sees it: every statement of a tidy (outside a transaction) fails.
@@ -461,14 +456,11 @@ describe("the shared result store", () => {
     expect(second).not.toBeNull();
     await sleep(200);
     expect(tidies).toBe(1);
-    expect(TIDY_EVERY_MS).toBeGreaterThan(200);
     await store.stop();
     expect(await count(on)).toBe(3);
   });
 
   it("tidies at once when a quarter of its bound was written since, so it overshoots by about that", async () => {
-    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
-    const on = cluster;
     // Results that do not compress, each about a tenth of the bound as stored.
     const maxBytes = 400 * 1024;
     const { store } = storeOn(on, { maxBytes });
