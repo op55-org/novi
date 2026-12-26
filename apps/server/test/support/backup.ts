@@ -298,7 +298,13 @@ export class Installation {
   }
 
   #client(): TestClient {
-    const request = (path: string, init: RequestInit) => fetch(`${this.#origin}${path}`, init);
+    // Each request has a connection of its own: one kept open is closed by a server after five idle
+    // seconds, which on a busy machine can be just as this process, given no time till then, uses it.
+    const request = (path: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      headers.set("connection", "close");
+      return fetch(`${this.#origin}${path}`, { ...init, headers });
+    };
     return new TestClient({ app: { request } } as unknown as Pick<NoviApp, "app">, {
       origin: this.#origin,
     });
