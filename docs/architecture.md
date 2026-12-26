@@ -1903,7 +1903,7 @@ and the blank is in one group with the rows that hold nothing.
 | `is-null`, `not-null`, `coalesce`, a missing value in a list, `count`, `count-distinct`, `approx-distinct` | The value is read as missing where the test fails |
 | A choice between values (`case`) | Each result is read as missing where its own test fails, so what is chosen needs none |
 | A group by the column | Grouped as stored, which an index or a sort key serves, then each group tested once and the blank ones merged; for each row where an aggregate beside it does not merge (an average, a distinct count) |
-| The first groups by the column, alone or beside others, sorted by the groupings in any order, with a limit | Grouped as stored, sorted and limited to one group more, which an index serves without reading on, then each group tested once. The rows are read again only where a blank time was reached too soon |
+| The first groups by the column, alone or beside others, sorted by the groupings in any order, with a limit | Grouped as stored, sorted and limited, which an index serves without reading on, then each group tested once. The rows are read again only where a blank time is among the groups asked for |
 | A group by a bucket of it | For each row |
 | The same column in a step a filter on it already narrows | Not again |
 
@@ -1913,7 +1913,8 @@ values sort last, so a blank time only ever moves a group later: groups
 reached with no blank time among them are the first ones, each whole. So
 are all of them where the limit is not reached, those that are one once
 read merged, and as many as asked for that read in the one time that
-sorts first, where `-infinity` comes before them.
+sorts first, where `-infinity` comes before them: one group more is
+taken there.
 
 Elsewhere what was reached is left and the rows are read again, in two
 parts: the first groups of those whose every such time reads, which an
@@ -1926,7 +1927,8 @@ where no index leads with the column.
 | A table, its joins, or a saved question of them | Both readings, as above |
 | A SQL question | The first reading, its text written `NOT MATERIALIZED`, since PostgreSQL else keeps the rows of what is read twice. Where a blank time was reached too soon, every row is read: the text may take other rows each time (`LIMIT` without `ORDER BY`), and an answer is of one reading |
 | A step or question a limit has narrowed | Nothing: its rows are grouped once |
-| A step that groups with no limit of its own, which later steps filter, or group again by its groupings | A reading of the whole question with its times grouped as stored, as below |
+| A step that groups with no limit of its own, which later steps filter, or group again by its groupings, taking its times as they are | A reading of the whole question with its times grouped as stored, as below |
+| The same where a later step computes with a time, or computes anything beside or after a filter | Nothing: every row is read |
 | The same where a later step joins, or an aggregate has a part in the order or in a later grouping | Nothing: every row is read, since a blank group is whole only then |
 
 A question whose summary has no limit and whose last step has one is
@@ -1938,6 +1940,15 @@ they are the answer, and the second reading does not run; else the second
 is the answer, which may read every row. Where no index serves the first
 reading, it reads every row too, so a blank time among the first rows costs
 two readings of the table.
+
+A later step may use such a time only as a grouping, a sort key, a column
+it passes on, or what a filter compares with constants (`takesAsIs`). What
+is computed from a blank time is not what is computed from a missing one:
+`coalesce` puts it elsewhere in the order, and an infinite time has no year,
+which is an error in PostgreSQL. A row that only its mark took through a
+filter can fail any other computation too (a product past the widest whole
+number), so beside or after a filter a step computes nothing but counts,
+least and greatest values.
 
 A later join on something grouped reads the column it came from, such as
 the UUID behind its text. That column goes through both groupings beside
