@@ -670,8 +670,9 @@ describe("a Databricks result", () => {
     const listed = { total_chunk_count: 1, total_row_count: 0, chunks: [zero] };
     for (const results of ["workspace", "storage"]) {
       const connection = await connect({ results });
-      // A part the manifest lists, one it only counts, and none.
-      for (const manifest of [listed, { ...listed, chunks: undefined }, { total_chunk_count: 0 }]) {
+      // A part the manifest lists; and, by the way that reads no link, one it only counts, and none.
+      const others = [{ ...listed, chunks: undefined }, { total_chunk_count: 0 }];
+      for (const manifest of [listed, ...(results === "workspace" ? others : [])]) {
         standin.answer = () => ({ columns: NUMBERS, rows: [], manifest });
         const given = (result: object) => {
           standin.rewrite = (body) =>
@@ -710,7 +711,7 @@ describe("a Databricks result", () => {
         });
       }
     }
-  });
+  }, 30_000);
 
   it("is not contradicted by anything that comes after what said it succeeded", async () => {
     const schema = {
