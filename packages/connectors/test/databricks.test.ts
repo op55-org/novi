@@ -2032,6 +2032,33 @@ describe("what Databricks repeats of a credential", () => {
     const connection = await connect({ results: "workspace" });
     expect(await connection.test()).toEqual({ version: "Databricks SQL" });
     holdsNoSecret(await failure(rowsOf(connection)));
+    // Nor is a secret written as one is. The stand-in takes the token it knows alone: this answers any.
+    const cell = async (value: string) => {
+      const place = { chunk_index: 0, row_offset: 0, row_count: 1 };
+      const column = { name: "it", position: 0, type_name: "STRING", type_text: "STRING" };
+      const answer = {
+        status: { state: "SUCCEEDED" },
+        manifest: {
+          format: "JSON_ARRAY",
+          schema: { column_count: 1, columns: [column] },
+          total_chunk_count: 1,
+          total_row_count: 1,
+          chunks: [place],
+          truncated: false,
+        },
+        result: { ...place, data_array: [[value]] },
+      };
+      standin.interfere = ({ method }) => ({
+        status: 200,
+        body: {
+          statement_id: "01ef-1",
+          ...(method === "POST" ? { status: { state: "PENDING" } } : answer),
+        },
+      });
+      return (await connect({ token: "473182", results: "workspace" })).test();
+    };
+    expect(await cell("2026.45")).toEqual({ version: "Databricks SQL 2026.45" });
+    expect(await cell("473182")).toEqual({ version: "Databricks SQL" });
   });
 
   it("is hidden in the names an error says, which a sync's status keeps, however they are written", async () => {

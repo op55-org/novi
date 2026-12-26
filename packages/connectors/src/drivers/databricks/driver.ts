@@ -469,8 +469,9 @@ class DatabricksConnection implements Connection {
     if (disposition === "EXTERNAL_LINKS") {
       await this.#ask("SELECT 1 AS one", [], { ...left(), disposition });
     }
-    // Shown as it came, so only what is a version ("2026.45").
-    const version = /^\d{1,6}(?:\.\d{1,6}){0,3}$/.exec(about.rows[0]?.[0] ?? "")?.[0];
+    // Shown as it came, so only what is a version ("2026.45"), and no secret written as one is.
+    const said = this.#workspace.shown(about.rows[0]?.[0] ?? "");
+    const version = /^\d{1,6}(?:\.\d{1,6}){0,3}$/.exec(said)?.[0];
     return { version: version === undefined ? "Databricks SQL" : `Databricks SQL ${version}` };
   }
 
