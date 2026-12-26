@@ -25,6 +25,9 @@ import type { Logger } from "./logger.ts";
  *   Taking over an abandoned lock is taking the next number the same way,
  *   so two processes taking over at once cannot both succeed, and nothing
  *   is removed before it is replaced. The highest number is the lock.
+ * - **A number is used once.** The highest file is never removed, so what
+ *   a process held up at any step still does (writing, tidying, giving its
+ *   lock back) meets only files no one holds the directory by.
  * - **A holder is alive if, and only if, its lock is seen to change.** The
  *   holder rewrites its lock every `heartbeatMs`. A process that finds a
  *   lock watches it for `watchMs` (several heartbeats), measured on its
@@ -35,9 +38,9 @@ import type { Logger } from "./logger.ts";
  *   containers on one volume may both be process 1 on the same host name,
  *   and an id left by a crash may belong to another program now. Those are
  *   for the messages.
- * - **The one fast path is a clean release:** a holder that stops deletes
- *   its lock, and the next process takes the directory at once. After a
- *   crash, the next start waits `watchMs`.
+ * - **The one fast path is a clean release:** a holder that stops says so
+ *   in its lock (`released`), and the next process takes the next number at
+ *   once. After a crash, the next start waits `watchMs`.
  * - **The holder checks its lock is still its own** at each heartbeat, and
  *   before a statement whenever its last heartbeat is older than a
  *   heartbeat can be (`DataDirectory.held`), so a holder that was stopped
@@ -112,6 +115,8 @@ interface LockContent {
   startedAt: string;
   /** Counts heartbeats, so each one changes the file. */
   beat: number;
+  /** Its holder gave the directory up, and writes it no more. */
+  released?: boolean;
 }
 
 const isCode = (error: unknown, code: string): boolean =>
@@ -150,6 +155,7 @@ function parseLock(text: string): LockContent | null {
       holder: value.holder,
       startedAt: typeof value.startedAt === "string" ? value.startedAt : "",
       beat: typeof value.beat === "number" ? value.beat : 0,
+      released: value.released === true,
     };
   } catch {
     return null;
@@ -271,7 +277,6 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
     const [newest] = await lockFiles(dir);
     const next = join(dir, `novi.lock.${(newest?.generation ?? 0) + 1}`);
     if (newest === undefined) {
-      // No lock, or its holder gave it up cleanly.
       if (await place(next)) path = next;
       continue;
     }
@@ -279,6 +284,11 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
     if (lock === null) continue;
     const holder = lock.content;
     const now = performance.now();
+    if (holder?.released === true) {
+      // Nothing to watch: whoever wrote it writes it no more.
+      if (await place(next)) path = next;
+      continue;
+    }
     if (watched === null) {
       logger.warn(
         "The data directory is locked; watching the lock to see whether its holder is running.",
@@ -310,8 +320,7 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
       // the newer one, so at least one of the two sees the other.
       const since = await readLock(newest.path);
       if (since === null) {
-        // Given up cleanly meanwhile, after which the numbers begin again: another may hold the
-        // directory by a lower one. Look again, as if nothing had been found.
+        // Tidied away by one that has a newer lock than this one by now.
         await unlink(next).catch(() => {});
         continue;
       }
@@ -435,7 +444,14 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
       if (timer) clearTimeout(timer);
       await beating;
       const current = await readLock(own).catch(() => null);
-      if (current?.content?.holder === mine.holder) await unlink(own).catch(() => {});
+      if (current?.content?.holder !== mine.holder) return;
+      // Where it cannot be written, the next start watches the lock as after a crash.
+      await writeWhole(
+        own,
+        { ...mine, beat: mine.beat + 1, released: true },
+        "replace",
+        write,
+      ).catch(() => {});
     },
   };
 }

@@ -9479,7 +9479,9 @@ startup.
   gets) if it does not. The highest number has the directory: a server
   held up before it wrote its own gives it back where a higher one is
   there. The process id and host it names are for messages
-  only. A clean stop deletes the lock; the holder checks its lock is still
+  only. A clean stop says so in the lock, which the next start replaces
+  at once; the newest file is never removed, so no number is used twice.
+  The holder checks its lock is still
   its own at each heartbeat, and before any statement once its last
   heartbeat is older than one can be, so one stopped past the watch
   writes nothing more and exits.

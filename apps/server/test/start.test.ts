@@ -216,7 +216,9 @@ describe("starting embedded", () => {
       expect(failure(output)).toBe(
         `Novi could not start: listening on 127.0.0.1:${taken.port} failed: another process is listening on that port. Stop it, or set NOVI_PORT to a free port. Novi stopped before serving anything or running any background work.`,
       );
-      expect((await readdir(dir)).filter((name) => name.startsWith("novi.lock"))).toEqual([]);
+      expect(JSON.parse(await readFile(join(dir, "novi.lock.1"), "utf8"))).toMatchObject({
+        released: true,
+      });
     } finally {
       await taken.free();
     }

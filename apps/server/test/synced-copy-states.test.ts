@@ -23,7 +23,7 @@ import {
   MARKER,
   ownsSyncFolder,
 } from "../src/datasources/sync-folder.ts";
-import { tidyCopies } from "../src/datasources/synced.ts";
+import { startCopyOver, tidyCopies } from "../src/datasources/synced.ts";
 import { dataSources, jobs, syncedCopies } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { WouldRepeat } from "../src/jobs/queue.ts";
@@ -210,6 +210,19 @@ describe("starting a copy over", () => {
       expect((await detail(id)).copy?.lastRun?.outcome).toBe("published");
     },
   );
+
+  it("is made by the sync that waited and was asked to stop, should it be due by itself first", async () => {
+    const id = await addLedger();
+    service.refuse = new NoviError("datasource-unavailable", "The ledger did not answer.");
+    await runJobs();
+    service.refuse = null;
+    await admin.ok(datasourceRoutes.stopSync, { params: { id } });
+    // As a server that takes the job before the one asked has queued it anew.
+    await startCopyOver(server.services, id, syncKey(id));
+    server.clock.advance(60_000);
+    await runJobs();
+    expect((await detail(id)).copy?.lastRun?.outcome).toBe("published");
+  });
 
   it("is an administrator's to ask: anyone else is answered alike whether the source is there or not", async () => {
     const id = await addLedger();

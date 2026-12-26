@@ -4619,9 +4619,9 @@ in the data directory every second. A server starting on a directory that
 has one watches it for 4 seconds: a lock that changes is held, whatever
 process or host it names, and the server is refused; a lock that does not
 change was left by a server that crashed or lost power, and is taken
-over. So a restart after a crash waits about 4 seconds; after a clean stop
-there is no lock, and none. A server stopped longer than that (a paused
-machine) finds its lock taken when it resumes and exits before it writes
+over. So a restart after a crash waits about 4 seconds; a server that
+stops cleanly says so in its lock, and the next one starts at once. A
+server stopped longer than that (a paused machine) finds its lock taken when it resumes and exits before it writes
 anything more.
 
 ## On AWS

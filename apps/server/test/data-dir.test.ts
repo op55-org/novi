@@ -307,7 +307,6 @@ describe("the data directory's lock", () => {
     expect(content.pid).toBe(process.pid);
     await directory.held();
     await directory.release();
-    expect(await locks(dir)).toEqual([]);
   });
 
   it("is taken at once after a clean release", async () => {
@@ -460,20 +459,31 @@ describe("the data directory's lock", () => {
     },
   );
 
-  it("is not taken by a process held up while the lock it watched was given up, and the numbers began again", async () => {
+  it("uses no number twice, whoever gave the directory up and however often", async () => {
     const dir = await temp();
-    await abandonedLock(dir, "novi.lock.2", 999_999_999);
+    for (const number of [1, 2, 3]) {
+      const directory = await openDataDirectory(dir, KEY, memoryLogger(), LIVE);
+      expect(await locks(dir)).toEqual([`novi.lock.${number}`]);
+      await directory.release();
+      // Kept, so that the next is 4 for one held up since it saw this one, and for any other.
+      expect(await locks(dir)).toEqual([`novi.lock.${number}`]);
+    }
+  });
+
+  it("is not taken by a process held up while the lock it watched was given up and taken again", async () => {
+    const dir = await temp();
+    // A long time between heartbeats: to whoever watches for less, it is abandoned.
+    const slow = { heartbeatMs: 60_000, watchMs: 180_000, pollMs: 20 };
+    const first = await openDataDirectory(dir, KEY, memoryLogger(), slow);
     const { about, goOn, refused } = heldUp(dir);
     await about;
-    await rm(join(dir, "novi.lock.2"));
-    // It looks at its lock once the other has given its own back: a look between would end it.
-    const slow = { heartbeatMs: 60_000, watchMs: 180_000, pollMs: 20 };
-    const holder = await openDataDirectory(dir, KEY, memoryLogger(), slow);
+    await first.release();
+    const holder = await openDataDirectory(dir, KEY, memoryLogger(), CONTENDED);
     goOn();
     await refused;
-    expect(await locks(dir)).toEqual(["novi.lock.1"]);
+    expect(await locks(dir)).toEqual(["novi.lock.2"]);
+    await holder.held();
     await holder.release();
-    expect(await locks(dir)).toEqual([]);
   });
 
   it("leaves no temporary file behind when a heartbeat cannot be written whole", async () => {

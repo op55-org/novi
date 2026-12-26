@@ -1668,7 +1668,8 @@ export async function startCopyOver(
             ...(row.file === null ? [] : [{ file: row.file, at: retiredAt }]),
           ].slice(-1000),
         },
-        stopJobId: pending?.status === "running" ? pending.id : row.stopJobId,
+        // A stop asked of one that waits was of the copy let go: it makes the new one, due when it is.
+        stopJobId: pending?.status === "running" ? pending.id : null,
         waitUntil: null,
         updatedAt: now,
       })
