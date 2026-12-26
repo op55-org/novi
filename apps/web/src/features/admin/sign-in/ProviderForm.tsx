@@ -1,7 +1,9 @@
 import {
   type GroupSummary,
   isNoviError,
+  type NoviError,
   type ProviderCheck,
+  SETTINGS_UNUSABLE,
   type SignInProvider,
   type SignInProviderKind,
   signInProviderRoutes,
@@ -21,6 +23,7 @@ import {
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
+  ConfirmDialog,
   Field,
   Form,
   formValueToSubmit,
@@ -63,6 +66,9 @@ import { Rules } from "./Rules.tsx";
  * - Check asks the provider about itself with the settings as typed; a
  *   change to them drops what it found, and so does another revision taken
  *   into the form, with a check still on its way.
+ * - Settings no one could sign in with, over ones people can, are saved
+ *   only once the person was told so by the server and said to: what they
+ *   confirm is what was sent.
  * - Leaving with changes asks first, during a save too, and ends what was
  *   pending; how a save already sent ended is said where the person went
  *   (`useFormSave`).
@@ -123,6 +129,8 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     theirs: SignInProvider;
     changed: (string | ConflictChange)[];
   } | null>(null);
+  /** What was sent of settings no one could sign in with, and the server's words for why. */
+  const [unusable, setUnusable] = useState<{ sent: Held; name: string; why: string } | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const resultId = useId();
 
@@ -236,7 +244,11 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     if (saving || !ready()) return;
-    const snapshot = latest.current;
+    await save(latest.current);
+  };
+
+  /** Saves the form as it was in `snapshot`; `evenIfUnusable` once the person was told of it. */
+  const save = async (snapshot: Held, evenIfUnusable = false) => {
     const from = snapshot.base;
     const sent = from ? changesOf(spec, from, snapshot.draft) : null;
     if (sent && Object.keys(sent).length === 0) return;
@@ -249,7 +261,11 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         from && sent
           ? call(signInProviderRoutes.update, {
               params: { id: from.id },
-              body: { revision: from.revision, ...sent },
+              body: {
+                revision: from.revision,
+                ...sent,
+                ...(evenIfUnusable ? { evenIfUnusable } : {}),
+              },
             })
           : call(signInProviderRoutes.create, {
               body: {
@@ -276,6 +292,10 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         },
         saved: (provider) => onSaved(provider, unsaved.current),
         failed: async (error, signal) => {
+          if (from && isUnusable(error)) {
+            setUnusable({ sent: snapshot, name: from.name, why: error.message });
+            return;
+          }
           if (from && isNoviError(error) && error.code === "conflict") {
             // Someone else's save, or a name another provider has: read it again to tell which.
             const fresh = await call(
@@ -435,6 +455,23 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         }}
       />
 
+      <ConfirmDialog
+        open={unusable !== null}
+        onOpenChange={(open) => {
+          if (!open) setUnusable(null);
+        }}
+        title={t("Save {name} so that no one can sign in through it?", {
+          name: unusable?.name ?? "",
+        })}
+        description={unusable?.why}
+        confirmLabel={t("Save anyway")}
+        tone="danger"
+        onConfirm={() => {
+          // Its progress and how it ends are the form's, as of any save.
+          if (unusable) void save(unusable.sent, true);
+        }}
+      />
+
       <LeaveDialog
         blocker={blocker}
         sent={saving}
@@ -443,6 +480,18 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         onLeave={leave}
       />
     </>
+  );
+}
+
+/** Whether a save was refused because no one could sign in with its settings (`SETTINGS_UNUSABLE`). */
+function isUnusable(error: unknown): error is NoviError {
+  if (!isNoviError(error)) return false;
+  const { details } = error;
+  return (
+    typeof details === "object" &&
+    details !== null &&
+    "reason" in details &&
+    details.reason === SETTINGS_UNUSABLE
   );
 }
 

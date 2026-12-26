@@ -119,17 +119,23 @@ export function setBindingCookie(
 }
 
 /**
- * Why no one could come back to this server from a provider named
- * `provider` whose page posts the answer, in words that say what to do;
- * null when they can. What a kind that answers so says as its `cannotUse`:
- * over plain http the browser keeps the binding cookie from a form posted
- * by another site. This machine's own address is let through, where a
- * provider is the same site: that is how one is tried.
+ * Why no one could come back to this server from the provider's `page`,
+ * which posts the answer of a provider named `provider`, in words that say
+ * what to do; null when they can. What a kind that answers so says as its
+ * `cannotUse`: over plain http the browser keeps the binding cookie from a
+ * form posted by another site. One is tried on this machine all the same,
+ * from the same site as Novi: also over plain http, and at the same host
+ * as written, its port aside (`localhost` and `127.0.0.1` are two sites).
  */
-export function cannotPostBack(config: Config, provider: string): string | null {
+export function cannotPostBack(config: Config, provider: string, page: URL): string | null {
   const { origin, secure } = config.site;
-  if (secure || namesLoopback(new URL(origin).hostname)) return null;
-  return `People could not come back from a ${provider} provider to ${origin}: browsers let its page send them on to Novi only over https. Give Novi an https address, and set NOVI_SITE_URL to it.`;
+  if (secure) return null;
+  const novi = new URL(origin);
+  if (!namesLoopback(novi.hostname)) {
+    return `People could not come back from a ${provider} provider to ${origin}: browsers let its page send them on to Novi only over https. Give Novi an https address, and set NOVI_SITE_URL to it.`;
+  }
+  if (page.protocol === novi.protocol && page.hostname === novi.hostname) return null;
+  return `People could not come back from ${page.origin} to ${origin}: while Novi's address is not https, browsers let a ${provider} provider's page send them on only from http://${novi.hostname}. Give Novi an https address, and set NOVI_SITE_URL to it; or, for a provider on this machine, use its address at ${novi.hostname}.`;
 }
 
 export function clearBindingCookie(c: Context<AppEnv>, config: Config, state: string): void {

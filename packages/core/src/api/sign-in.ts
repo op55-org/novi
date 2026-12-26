@@ -381,6 +381,14 @@ export const signInProviderSchema = z.strictObject({
 });
 export type SignInProvider = z.infer<typeof signInProviderSchema>;
 
+/**
+ * Why a change was refused when people can sign in through the provider
+ * now and no one could with the settings given: `details.reason` of the
+ * `conflict` refusal. Its message says why; sent again with
+ * `evenIfUnusable`, the change is saved.
+ */
+export const SETTINGS_UNUSABLE = "unusable";
+
 /** What a check of a provider's settings found, in words for the administrator. */
 export const providerCheckSchema = z.discriminatedUnion("ok", [
   z.strictObject({ ok: z.literal(true) }),
@@ -602,10 +610,12 @@ export const signInProviderRoutes = {
       groupMappings: providerBodyShape.groupMappings.optional(),
       attributeMappings: providerBodyShape.attributeMappings.optional(),
       sessionHours: providerBodyShape.sessionHours.optional(),
+      /** Saves settings no one could sign in with, for an administrator who was told so (`SETTINGS_UNUSABLE`). */
+      evenIfUnusable: z.boolean().optional(),
     }),
     response: signInProviderSchema,
     summary:
-      "Changes what it is given of a sign-in provider, leaving the rest. Refused with `conflict` when someone changed it since `revision`, when it would change whose subjects its identities are while anyone has one, and when mapping nothing to Administrators would leave no administrator who can sign in.",
+      "Changes what it is given of a sign-in provider, leaving the rest. Refused with `conflict` when someone changed it since `revision`; when it would change whose subjects its identities are while anyone has one; when mapping nothing to Administrators, or settings no one could sign in with, would leave no administrator who can sign in; when such settings are for the only provider people can sign in through while single sign-on is required; and, unless `evenIfUnusable`, when people can sign in through it and could not with the settings given (`details.reason` is `unusable`).",
   }),
   impact: defineRoute({
     method: "GET",

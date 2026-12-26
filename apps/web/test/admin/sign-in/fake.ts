@@ -13,6 +13,7 @@ import {
   type ProviderImpact,
   type ProviderRefusal,
   type Registration,
+  SETTINGS_UNUSABLE,
   type SignInProviderKind,
   signInProviderKindSchema,
   signInProviderRoutes,
@@ -21,8 +22,8 @@ import {
 } from "@novi/core";
 import { type Answer, type Call, messageOf, ok, refuse, Wire } from "../../wire.ts";
 import served from "../sign-in-kinds.json" with { type: "json" };
-
 import { CERTIFICATE, NEXT_CERTIFICATE } from "./certificates.ts";
+
 /**
  * Novi's sign-in administration in memory, answering as the server does:
  * every body is checked against the route's contract; a change names the
@@ -38,8 +39,11 @@ import { CERTIFICATE, NEXT_CERTIFICATE } from "./certificates.ts";
  * again where the settings that say where it goes change, saving and
  * checking alike; the password of an account Novi has at a provider is one
  * the provider could check, unless the settings say it has no account; a
- * kind this server cannot use (`cannotUse`) is no way in, and is neither
- * turned on nor tried; a trial completes once, for the administrator who
+ * kind this server cannot use (`cannotUse`), or settings it cannot
+ * (`cannotUseWith`), make no way in, and are neither turned on nor tried;
+ * such settings over ones people can sign in with are refused where
+ * turning the provider off is, and otherwise until they are sent with the
+ * word that they are meant; a trial completes once, for the administrator who
  * began it, and one that sends the browser nowhere is answered where it is
  * asked, never for a password that is missing. Only administrators get
  * answers. The kinds, their forms, what each registers, and which settings
@@ -257,6 +261,8 @@ export class FakeSignInNovi {
     () => ({ status: "failed", failure: "refused", problem: null });
   /** Why this server cannot use a kind, by its type, in the server's words. */
   cannotUse = new Map<string, string>();
+  /** Why no one could sign in with a provider's settings here, in the server's words. */
+  cannotUseWith: (settings: FormValue) => string | null = () => null;
   /** Trials begun, by the state the provider sends back: whose, and whether completed. */
   trials = new Map<string, { providerId: string; by: string; done: boolean }>();
   readonly wire = new Wire((call) => this.answer(call));
@@ -419,11 +425,18 @@ export class FakeSignInNovi {
     };
   }
 
-  /** The providers people can sign in through: on, and of a kind this server can use. */
+  /** Why this server cannot use a provider of `type` with `settings`; null when it can. */
+  private whyUnusable({ type, settings }: Pick<Stored, "type" | "settings">): string | null {
+    return this.cannotUse.get(type) ?? this.cannotUseWith(settings);
+  }
+
+  private isWayIn(provider: StoredProvider): boolean {
+    return provider.enabled && this.whyUnusable(provider) === null;
+  }
+
+  /** The providers people can sign in through: on, and ones this server can use. */
   private waysIn(): StoredProvider[] {
-    return [...this.providers.values()].filter(
-      (provider) => provider.enabled && !this.cannotUse.has(provider.type),
-    );
+    return [...this.providers.values()].filter((provider) => this.isWayIn(provider));
   }
 
   private settingsAnswer() {
@@ -588,7 +601,7 @@ export class FakeSignInNovi {
       // One not saved yet has nothing stored.
       const refused = this.secretsRefused(from ?? { type, settings: {}, secrets: {} }, settings);
       if (refused) return ok({ ok: false, problem: messageOf(refused) });
-      const cannot = this.cannotUse.get(type);
+      const cannot = this.whyUnusable({ type, settings: tidied.settings });
       if (cannot) return ok({ ok: false, problem: cannot });
       return ok(this.check(settings));
     }
@@ -627,7 +640,7 @@ export class FakeSignInNovi {
         if (shape === "redirect") {
           return refuse(501, "unsupported", "This provider is tried by signing in at it.");
         }
-        const cannot = this.cannotUse.get(provider.type);
+        const cannot = this.whyUnusable(provider);
         if (cannot) return refuse(409, "conflict", cannot);
         if (shape === "credentials" && !canSendPassword(parsed.data.password ?? "")) {
           return refuse(400, "invalid-request", "Enter your password.");
@@ -641,7 +654,7 @@ export class FakeSignInNovi {
         const parsed = signInProviderRoutes.startTrial.body?.safeParse(body);
         if (!parsed?.success) return invalid(parsed?.error ?? missing());
         if (parsed.data.revision !== provider.revision) return this.changedSinceRead(provider);
-        const cannot = this.cannotUse.get(provider.type);
+        const cannot = this.whyUnusable(provider);
         if (cannot) return refuse(409, "conflict", cannot);
         const state = `t${this.trials.size + 1}`;
         this.trials.set(state, { providerId: provider.id, by: ADMIN_ID, done: false });
@@ -731,6 +744,19 @@ export class FakeSignInNovi {
       // After it, as a secret entered again would not let that change through.
       const refused = this.takeSettings(next, input.settings);
       if (refused) return refused;
+      const cannot = this.whyUnusable(next);
+      if (cannot && this.isWayIn(provider)) {
+        const ends = this.refused(provider, "turnOff");
+        if (ends) return ends;
+        if (input.evenIfUnusable !== true) {
+          return refuse(
+            409,
+            "conflict",
+            `No one could sign in through ${provider.name} with these settings. ${cannot}`,
+            { reason: SETTINGS_UNUSABLE },
+          );
+        }
+      }
     }
     if (input.sessionHours !== undefined) next.sessionHours = input.sessionHours;
     if (input.name !== undefined) next.name = input.name;
@@ -751,7 +777,7 @@ export class FakeSignInNovi {
       // Its sessions end with it.
       provider.impact = { ...provider.impact, signedOut: 0, endsYourSession: false };
     }
-    const cannot = parsed.data.enabled ? this.cannotUse.get(provider.type) : undefined;
+    const cannot = parsed.data.enabled ? this.whyUnusable(provider) : null;
     if (cannot) return refuse(409, "conflict", cannot);
     provider.enabled = parsed.data.enabled;
     return ok(this.detail(provider));

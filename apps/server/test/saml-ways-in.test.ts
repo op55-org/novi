@@ -1,13 +1,16 @@
 import {
+  ADMIN_GROUP_ID,
   authRoutes,
   DEFAULT_ADMISSION,
-  signInProviderRoutes,
   meRoutes,
   SETTINGS_UNUSABLE,
+  signInProviderRoutes,
   signInSettingsRoutes,
   userRoutes,
 } from "@novi/core";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { users } from "../src/db/schema.ts";
 import { Browser } from "./support/browser.ts";
 import { startTestProvider, type TestProvider } from "./support/oidc-provider.ts";
 import { type SamlWorld, samlPerson, samlWorld } from "./support/saml.ts";
@@ -21,6 +24,9 @@ import { CLIENT_ID, CLIENT_SECRET, person } from "./support/sso.ts";
  * in, not who would be shut out were single sign-on required, not the last
  * provider while it is, nor the administrators who can sign in. Beside it
  * stands an OpenID Connect provider, which still works.
+ *
+ * The same holds of one the operator no longer allows to be where it is,
+ * and of settings that would make one that works such a provider.
  */
 
 let saml: SamlWorld;
@@ -164,12 +170,6 @@ describe("a provider that is on where its answers cannot come back", () => {
     }
   });
 
-  it("can itself be turned off, which no one is told loses them anything", async () => {
-    const params = { id: saml.provider.id };
-    const impact = await through.ok(signInProviderRoutes.impact, { params });
-    expect(impact.refused).toEqual({ turnOff: null, delete: null });
-  });
-});
   it("is not offered to sign in again by, and stays what a session began through", async () => {
     const own = async (client: TestClient | Browser) => {
       const { providers, sessionProvider } = (await client.ok(meRoutes.get, {})).signIn;
@@ -187,3 +187,208 @@ describe("a provider that is on where its answers cannot come back", () => {
     expect(await own(client)).toEqual([["Other"], "Acme"]);
   });
 
+  it("can itself be turned off, which no one is told loses them anything", async () => {
+    const params = { id: saml.provider.id };
+    const impact = await through.ok(signInProviderRoutes.impact, { params });
+    expect(impact.refused).toEqual({ turnOff: null, delete: null });
+  });
+});
+
+/** Requires single sign-on, or stops requiring it, as `who`. */
+async function require(who: TestClient | Browser, required: boolean) {
+  const { revision } = await who.ok(signInSettingsRoutes.get, {});
+  return who.call(signInSettingsRoutes.update, { body: { revision, required } });
+}
+
+const methodsOf = async (server: TestServer) =>
+  (await server.client().ok(authRoutes.status, {})).methods.map((method) => method.name);
+
+describe("a provider on this machine over plain http, once the operator allows none", () => {
+  const PROXY = "10.0.0.7";
+
+  it("is no way in, whatever asks, and the one that works is kept", async () => {
+    const world = await samlWorld({
+      admission: { domains: ["example.com"], existingAccounts: true, vouches: true },
+    });
+    const later = await createTestServer({
+      database: world.server.database,
+      env: {
+        NOVI_SITE_URL: world.site,
+        NOVI_SIGN_IN_LOOPBACK_HTTP: "false",
+        NOVI_SIGN_IN_PROXIES: PROXY,
+      },
+    });
+    try {
+      const ada = samlPerson("ada", { email: "admin@example.com" });
+      expect((await world.signIn(ada)).signedIn).toBe(true);
+      const byPassword = later.client();
+      await byPassword.ok(authRoutes.signIn, {
+        body: { email: "admin@example.com", password: "correct horse" },
+      });
+
+      const saved = { id: world.provider.id };
+      const said = expect.stringMatching(/sign-on address is reached over https.*LOOPBACK_HTTP/);
+      expect(
+        await byPassword.ok(signInProviderRoutes.check, {
+          body: { type: "saml", settings: world.provider.settings },
+        }),
+      ).toEqual({ ok: false, problem: said });
+      expect(await methodsOf(later)).toEqual(["Email and password"]);
+      const start = { params: saved, body: {} };
+      expect((await later.client().call(authRoutes.startProvider, start)).status).toBe(404);
+      const settings = await byPassword.ok(signInSettingsRoutes.get, {});
+      expect([settings.cannotRequire, settings.stranded.total]).toEqual(["no-provider", 1]);
+      expect((await byPassword.me()).signIn.providers).toEqual([]);
+
+      // Beside one that works, and is then the only one.
+      const { id } = await byPassword.ok(signInProviderRoutes.create, {
+        body: {
+          type: "proxy",
+          slug: "proxy",
+          name: "Front door",
+          settings: { userHeader: "X-Acme-User" },
+          admission: {
+            ...DEFAULT_ADMISSION,
+            domains: ["example.com"],
+            existingAccounts: true,
+            vouches: true,
+          },
+        },
+      });
+      const params = { id };
+      await byPassword.ok(signInProviderRoutes.setEnabled, { params, body: { enabled: true } });
+      const carried = new Browser(later, {
+        ip: PROXY,
+        origin: world.site,
+        added: { "x-acme-user": "admin@example.com" },
+      });
+      await carried.ok(authRoutes.continueThrough, { params, body: { asked: true } });
+      expect((await require(carried, true)).status).toBe(200);
+      const impact = await carried.ok(signInProviderRoutes.impact, { params });
+      expect(impact.refused).toEqual({ turnOff: "required", delete: "required" });
+      const off = { params, body: { enabled: false } };
+      expect((await carried.call(signInProviderRoutes.setEnabled, off)).status).toBe(409);
+      expect((await carried.call(signInProviderRoutes.delete, { params })).status).toBe(409);
+      // The other, which signs no one in, may be turned off.
+      const other = { params: saved, body: { enabled: false } };
+      expect((await carried.call(signInProviderRoutes.setEnabled, other)).status).toBe(200);
+    } finally {
+      await later.close();
+      await world.stop();
+    }
+  });
+});
+
+describe("over plain http on this machine, settings that would take people to another site", () => {
+  const admission = { domains: ["example.com"], existingAccounts: true, vouches: true };
+  const ada = samlPerson("ada", { email: "admin@example.com" });
+
+  /** Novi and the provider both at 127.0.0.1, and the provider's settings at `localhost`. */
+  async function onThisMachine(port: number, more: Parameters<typeof samlWorld>[0] = {}) {
+    const world = await samlWorld({ site: `http://127.0.0.1:${port}`, admission, ...more });
+    const elsewhere = {
+      ...world.provider.settings,
+      signOnUrl: world.idp.signOnUrl.replace("127.0.0.1", "localhost"),
+    };
+    const params = { id: world.provider.id };
+    const read = () => world.admin.ok(signInProviderRoutes.get, { params });
+    const save = (who: TestClient | Browser, revision: number, changes: object = {}) =>
+      who.call(signInProviderRoutes.update, {
+        params,
+        body: { revision, settings: elsewhere, ...changes },
+      });
+    return { world, elsewhere, params, read, save };
+  }
+
+  it("are saved where others can sign in, once whoever saves them was told", async () => {
+    const { world, elsewhere, params, read, save } = await onThisMachine(3247);
+    try {
+      expect((await world.signIn(ada)).signedIn).toBe(true);
+      const why =
+        /could not come back from http:\/\/localhost:\d+.*only from http:\/\/127\.0\.0\.1/;
+      expect(
+        await world.admin.ok(signInProviderRoutes.check, {
+          body: { type: "saml", settings: elsewhere },
+        }),
+      ).toEqual({ ok: false, problem: expect.stringMatching(why) });
+
+      const { revision } = await read();
+      expect(await save(world.admin, revision)).toMatchObject({
+        status: 409,
+        body: {
+          error: {
+            code: "conflict",
+            message: expect.stringMatching(why),
+            details: { reason: SETTINGS_UNUSABLE },
+          },
+        },
+      });
+      expect(await read()).toMatchObject({ revision, settings: world.provider.settings });
+      expect((await world.signIn(ada)).signedIn).toBe(true);
+
+      expect((await save(world.admin, revision, { evenIfUnusable: true })).status).toBe(200);
+      expect(await methodsOf(world.server)).toEqual(["Email and password"]);
+      // It was no way in already: there is nothing more to say, nor to turn it on by.
+      expect((await save(world.admin, revision + 1, { name: "Acme 2" })).status).toBe(200);
+      const enable = (enabled: boolean) =>
+        world.admin.call(signInProviderRoutes.setEnabled, { params, body: { enabled } });
+      expect((await enable(false)).status).toBe(200);
+      expect((await enable(true)).status).toBe(409);
+    } finally {
+      await world.stop();
+    }
+  });
+
+  it("are never saved for the only way in while single sign-on is required", async () => {
+    const { world, read, save } = await onThisMachine(3247);
+    try {
+      const { browser } = await world.signIn(ada);
+      expect((await require(browser, true)).status).toBe(200);
+      const { revision } = await browser.ok(signInProviderRoutes.get, {
+        params: { id: world.provider.id },
+      });
+      expect(await save(browser, revision, { evenIfUnusable: true })).toMatchObject({
+        status: 409,
+        body: { error: { message: expect.stringMatching(/^Single sign-on is required and this/) } },
+      });
+      expect((await require(browser, false)).status).toBe(200);
+      expect((await read()).revision).toBe(revision);
+      expect((await world.signIn(ada)).signedIn).toBe(true);
+    } finally {
+      await world.stop();
+    }
+  });
+
+  it("are never saved where they would leave no administrator, with what else the change takes", async () => {
+    // Ada was put in Administrators by hand and comes in by the provider alone; Bo has a
+    // password, and is an administrator by the provider's word.
+    const { world, read, save } = await onThisMachine(3247, {
+      groupMappings: [{ claim: "groups", value: "leads", groupId: ADMIN_GROUP_ID }],
+    });
+    try {
+      await world.server.addUser(world.admin, { email: "bo@example.com", name: "Bo" });
+      const bo = samlPerson("bo", { email: "bo@example.com", groups: ["leads"] });
+      expect((await world.signIn(bo)).signedIn).toBe(true);
+      const { browser } = await world.signIn(ada);
+      const adaId = (await browser.ok(meRoutes.get, {})).user.id;
+      await world.server.services.db
+        .update(users)
+        .set({ passwordHash: null })
+        .where(eq(users.id, adaId));
+
+      const { revision } = await read();
+      const both = { evenIfUnusable: true, groupMappings: [] };
+      expect(await save(browser, revision, both)).toMatchObject({
+        status: 409,
+        body: {
+          error: { message: expect.stringMatching(/would leave Novi with no administrator/) },
+        },
+      });
+      expect((await read()).revision).toBe(revision);
+      // Bo is left by the settings alone.
+      expect((await save(browser, revision, { evenIfUnusable: true })).status).toBe(200);
+    } finally {
+      await world.stop();
+    }
+  });
+});

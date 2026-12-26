@@ -6781,7 +6781,11 @@ how it is reached) asks for the stored secret again, saving and checking
 alike, so no one can have it sent somewhere it was not entered for. A
 provider starts turned off; turning it on and off is apart from saving its
 settings, and refused with what to do where this server cannot use it
-(`cannotUse`).
+(`cannotUse`). Settings this server cannot use, saved over ones people sign
+in with, end a way in as turning it off does: they are refused where that
+is (the only provider while single sign-on is required, no administrator
+left), and elsewhere until the request says they are meant
+(`evenIfUnusable`), which the form asks once the server has said why.
 
 **A provider is a way in** while it is on and this server can use it.
 `identity/ways-in.ts` alone decides that, for every sign-in and for every
@@ -6792,10 +6796,12 @@ providers their account offers to sign in again with (what a session began
 through is told apart from those, and stays what it was). One that is
 on where the operator has since taken away what it depends on signs no one
 in, so no one is counted as coming in by it: a proxy's header with no
-proxy listed, or a kind whose answers a page posts (SAML) where Novi's
-address is plain http and not this machine's, since browsers then keep the
-cookie that binds the answer to the browser that asked (`cannotPostBack`
-in `identity/cookies.ts`).
+proxy listed; a SAML provider on this machine over plain http once
+`NOVI_SIGN_IN_LOOPBACK_HTTP` is off; or a kind whose answers a page posts
+(SAML) where Novi's address is plain http, since browsers then keep the
+cookie that binds the answer to the browser that asked, unless the page is
+at Novi's own host on this machine (`cannotPostBack` in
+`identity/cookies.ts`).
 
 An OpenID Connect sign-in is the authorization code flow with PKCE
 (`S256`), state, and nonce; the client is confidential
@@ -6814,10 +6820,11 @@ provider takes) or public.
    answers are posted by a page of the provider's it is `SameSite=None`,
    without which a browser does not send it with such a form; browsers
    take that only over HTTPS. So where Novi's own address is plain
-   `http`, and not this machine's, a provider of such a kind can be saved
-   but not turned on or tried, **Check** says why, and one already on is no
-   way in: starting it is answered as starting one that is off. The start
-   answers with the provider's address.
+   `http`, a provider of such a kind can be saved but not turned on or
+   tried, **Check** says why, and one already on is no way in: starting it
+   is answered as starting one that is off. One at Novi's own host on this
+   machine (both at `localhost`, or both at `127.0.0.1`) is the same site
+   and is let through. The start answers with the provider's address.
 2. **Callback.** `/auth/<slug>/callback`, a `GET` or a `POST` as the kind
    says, finds the transaction by its state, requires the cookie, and
    marks it used in the same statement, before the provider is contacted,

@@ -14,6 +14,7 @@ import {
   type ProviderCheck,
   type ProviderImpact,
   type ProviderRefusal,
+  SETTINGS_UNUSABLE,
   type SecretStates,
   type SignInProvider,
   type SignInProviderKind,
@@ -50,7 +51,7 @@ import {
   isProviderSession,
   noteSessionsEnded,
 } from "./sessions.ts";
-import { wayInIds } from "./ways-in.ts";
+import { isWayIn, wayInIds } from "./ways-in.ts";
 
 /**
  * Sign-in providers of every shape, for administrators: their rows, their
@@ -494,6 +495,7 @@ export async function updateProvider(
     groupMappings?: GroupMapping[] | undefined;
     attributeMappings?: AttributeMapping[] | undefined;
     sessionHours?: number | undefined;
+    evenIfUnusable?: boolean | undefined;
   },
 ): Promise<SignInProvider> {
   const read = await loadProvider(services.db, id);
@@ -511,7 +513,11 @@ export async function updateProvider(
             ? noneSaved(read.settings)
             : savedOf(services, implementation, read),
         );
+  const cannot =
+    form === null ? null : (implementation.cannotUse?.(services, form.settings) ?? null);
   return transaction(services.db, async (tx) => {
+    // It can end a way in, as turning a provider off does: held first, as there.
+    if (cannot !== null) await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
     const [current] = await tx
       .select()
       .from(signInProviders)
@@ -529,18 +535,34 @@ export async function updateProvider(
       await assertSubjectsKept(tx, implementation, current, form.settings);
       assertSecretsStay(implementation, current.settings, form);
     }
-    if (changes.groupMappings !== undefined) {
-      await checkGroupMappings(tx, changes.groupMappings);
-      // Nothing mapped to Administrators any more: what it gave there goes at each next sign-in.
-      const maps = (all: readonly GroupMapping[]) => all.some((m) => m.groupId === ADMIN_GROUP_ID);
-      if (maps(current.groupMappings.mappings) && !maps(changes.groupMappings)) {
-        await assertAdministratorRemains(
-          services,
-          tx,
-          { provider: { providerId: id, signIn: false, memberships: true } },
-          `Mapping nothing to Administrators from ${current.name}`,
-        );
-      }
+    if (changes.groupMappings !== undefined) await checkGroupMappings(tx, changes.groupMappings);
+    const maps = (all: readonly GroupMapping[]) => all.some((m) => m.groupId === ADMIN_GROUP_ID);
+    // Nothing mapped to Administrators any more: what it gave there goes at each next sign-in.
+    const unmaps =
+      changes.groupMappings !== undefined &&
+      maps(current.groupMappings.mappings) &&
+      !maps(changes.groupMappings);
+    const endsWayIn = cannot !== null && isWayIn(services, current);
+    if (endsWayIn) {
+      await assertNotLastRequired(services, tx, id, "given settings no one can sign in with");
+    }
+    if (endsWayIn || unmaps) {
+      // Counted together: either alone may leave an administrator whom the other takes away.
+      await assertAdministratorRemains(
+        services,
+        tx,
+        { provider: { providerId: id, signIn: endsWayIn, memberships: unmaps } },
+        endsWayIn
+          ? `Giving ${current.name} settings no one can sign in with`
+          : `Mapping nothing to Administrators from ${current.name}`,
+      );
+    }
+    if (endsWayIn && changes.evenIfUnusable !== true) {
+      throw new NoviError(
+        "conflict",
+        `No one could sign in through ${current.name} with these settings. ${cannot}`,
+        { details: { reason: SETTINGS_UNUSABLE } },
+      );
     }
     const now = services.clock.now();
     await tx
@@ -572,7 +594,11 @@ export async function updateProvider(
       action: "sign-in-provider.update",
       entityType: "sign-in-provider",
       entityId: id,
-      details: { changed: Object.keys(changes).filter((key) => key !== "revision") },
+      details: {
+        changed: Object.keys(changes).filter(
+          (key) => key !== "revision" && key !== "evenIfUnusable",
+        ),
+      },
     });
     return describe(services, tx, await loadProvider(tx, id));
   });

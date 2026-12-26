@@ -265,8 +265,17 @@ export function createSamlProvider(options: SamlOptions = {}): RedirectProvider 
     form: FORM,
     // A name ID is unique at its issuer; another attribute names people by other words.
     identifies: ["issuer", "subjectAttribute"],
-    // The provider's page posts its answer. Read where ways in are counted, it asks nothing else.
-    cannotUse: ({ config }) => cannotPostBack(config, "SAML"),
+    // Here alone it is decided whether a saved provider can sign people in: where they are sent is
+    // allowed by the operator's settings as they are now, and its page can send them back.
+    cannotUse: ({ config }, settings) => {
+      try {
+        const page = readAddress({ config }, "signOnUrl", "sign-on address", settings.signOnUrl);
+        return cannotPostBack(config, "SAML", new URL(page));
+      } catch (error) {
+        if (isNoviError(error)) return error.message;
+        throw error;
+      }
+    },
     // SAML has no word for it.
     verifiesAddresses: false,
     registration: (addresses) => [

@@ -8,10 +8,11 @@ import type { ProviderRow } from "./sign-in-providers.ts";
  * Which providers are a way in now, asked here by everything that signs
  * someone in and by every count of who can: the administrators there would
  * be left, the people single sign-on would lock out, the last provider
- * while it is required. A provider turned on is not enough: one this
- * server cannot use (its kind is not here, or the operator has not
- * provided what it depends on, `cannotUse`) signs no one in, so nobody may
- * be counted on to come in by it.
+ * while it is required, and the ways a person is offered to sign in again.
+ * A provider turned on is not enough: one this server cannot use (its kind
+ * is not here, the operator does not provide what it depends on, or its
+ * settings do not go with Novi's own address, `cannotUse`) signs no one
+ * in, so nobody may be counted on to come in by it.
  */
 
 /** What says whether this server can use a provider. */
