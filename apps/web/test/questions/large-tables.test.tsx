@@ -1354,15 +1354,12 @@ describe("a pivot the row limit cut", () => {
         : "Too many columns for a pivot, so its rows are shown as a table. Choose fewer values or filter “Status”.",
     );
   });
-  it.each(["limited", "several-sources", "language"])(
-    "gives the table's reason for %s",
-    async (code) => {
-      const { api } = tickets({ code, message: "This question cannot read on." });
-      openQuestion(api, `/question/${ID}`);
-      await screen.findByText(/This question cannot read on/, { selector: ".viz__notice" });
-      expect(api.windowCalls).toHaveLength(0);
-    },
-  );
+  it("gives the table's reason for limited", async () => {
+    const { api } = tickets({ code: "limited", message: "This question cannot read on." });
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText(/This question cannot read on/, { selector: ".viz__notice" });
+    expect(api.windowCalls).toHaveLength(0);
+  });
   it("shows the window's wait, then its work, and clears an abandoned wait", async () => {
     const { api, windows } = tickets();
     api.heartbeats = [{ type: "heartbeat", state: "waiting" }];

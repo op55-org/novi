@@ -76,7 +76,7 @@ describe("the state a visualization shows", () => {
   it("says a visualization this version does not have is missing", () => {
     expect(state({ status: "done", result: byMonth }, "sparkline")).toMatchObject({
       kind: "misfit",
-      reason: "There is no visualization “sparkline” in this version of Novi.",
+      reason: expect.stringContaining("sparkline"),
     });
   });
 

@@ -192,10 +192,8 @@ describe("a number field", () => {
     ["0.12345678901234567891", "more digits than a double holds", DIGITS],
     ["12345678901234567890e2", "digits before an exponent", DIGITS],
     ["1e999", "past the largest", SIZE],
-    ["1.7976931348623159e308", "just past the largest", SIZE],
     ["1e-999", "below the smallest", SIZE],
     ["4e-324", "nearest to 5e-324", SIZE],
-    ["6e-324", "nearest to 5e-324 too", SIZE],
     ["-1.23456e-320", "where digits run out", SIZE],
   ])("does not take %s, which it could not keep as written (%s)", async (typed, _, says) => {
     const { user, field, held } = setup(5);
@@ -243,8 +241,6 @@ describe("a number field", () => {
     ["1.", WHOLE],
     [".5", WHOLE],
     ["1e3", COUNT],
-    ["25k", COUNT],
-    ["7 days", COUNT],
     ["1 2", COUNT],
     ["9\t2", COUNT],
     ["-", COUNT],

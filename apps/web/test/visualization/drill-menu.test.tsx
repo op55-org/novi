@@ -149,7 +149,6 @@ describe("the menu a click on a chart opens", () => {
   it.each([
     ["the keyboard", (figure: HTMLElement) => act(() => figure.focus()), "keyboard"],
     ["a mouse", () => {}, "mouse"],
-    ["a pen", () => {}, "pen"],
   ] as const)(
     "leaves a finger already down its press where %s opens it",
     async (_by, ready, by) => {

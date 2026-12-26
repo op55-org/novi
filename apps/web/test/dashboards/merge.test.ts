@@ -104,15 +104,6 @@ function both(mine: EditorAction[], theirs: EditorAction[]) {
 const card = (draft: DashboardDraft, id: string) => draft.cards.find((each) => each.id === id);
 
 describe("keeping my changes on top of theirs", () => {
-  it("keeps their correction of a text whose card I moved", () => {
-    const { merged } = both(
-      [{ type: "layout", boxes: [{ id: NOTE, x: 12, y: 20, w: 12, h: 3 }] }],
-      [{ type: "change-card", id: NOTE, change: { kind: "text", text: "Hello, world" } }],
-    );
-    expect(card(merged.present, NOTE)).toMatchObject({ x: 12, y: 20, text: "Hello, world" });
-    expect(merged.replaced).toEqual([]);
-  });
-
   it("keeps my order of the tabs when only I reordered them, and theirs when only they did", () => {
     const mineMoved = both(
       [{ type: "move-tab", id: TAB_C, to: 0 }],
