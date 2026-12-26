@@ -144,11 +144,19 @@ async function waitingBackend(
   }
 }
 
-/** Waits until the server has no background work due or running, which would wait on the same rows. */
+/**
+ * Waits until the server has no background work waiting or running, which
+ * would wait on the same rows. What a lost connection cut off waits half a
+ * minute and more to be tried again, and a sync among it stands for one
+ * asked for now: it is made due at once.
+ */
 async function quiet(session: TestSession): Promise<void> {
   for (;;) {
+    await session.query(
+      "update jobs set run_at = now() where status = 'queued' and run_at > now()",
+    );
     const [row] = await session.query(
-      "select count(*)::int as n from jobs where status = 'running' or (status = 'queued' and run_at <= now())",
+      "select count(*)::int as n from jobs where status in ('queued', 'running')",
     );
     if (Number(row?.n) === 0) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -367,8 +375,11 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
   });
 
   it("goes on when a sync's page loses its connection", async () => {
-    // One the test before cut off waits to be tried again, and stands for a sync asked for now.
-    await session.query("update jobs set run_at = now() where status = 'queued'");
+    // Work whose end the test before kept from being written down is taken up again when its lease
+    // of two minutes runs out: now.
+    await session.query(
+      "update jobs set lease_expires_at = now() - interval '1 second' where status = 'running'",
+    );
     await quiet(session);
     await session.query("begin");
     await session.query("select 1 from data_sources where id = $1 for update", [sourceId]);
