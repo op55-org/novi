@@ -7167,7 +7167,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   otherwise brings nothing back: only one that succeeds does. A page's own list does
   the same (`keep` of `useListParts`), and several readings on one page
   are said as one (`allUnread`), those a section makes for itself with
-  them (`useUnread`).
+  them (`useUnread`), and those a question's page draws its fields and
+  sentence from (`useQuestionMetadata`).
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was

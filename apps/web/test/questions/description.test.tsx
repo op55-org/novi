@@ -1,4 +1,4 @@
-import { questionRoutes } from "@novi/core";
+import { datasourceRoutes, metadataRoutes, questionRoutes } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -234,6 +234,54 @@ describe("a question's description", () => {
     await screen.findByRole("dialog", { name: THEIRS_FIRST });
     expect(api.updates).toEqual([{ revision: 1, description: "Unfinished edit, now finished" }]);
   });
+
+  it.each([
+    ["the data sources", "GET", /\/api\/v1\/datasources$/, datasourceRoutes.list],
+    ["the fields of its table", "POST", /\/tables\/fields$/, null],
+  ] as const)(
+    "lives through a reading of %s that fails, which Retry asks for",
+    async (_what, method, path, route) => {
+      const api = shop("Orders placed.");
+      const tab = openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      const text = await field();
+      await screen.findByText("42");
+      await user.clear(text);
+      await user.keyboard("Unfinished edit");
+      const recover = api.wire.failWhile(method, path, () =>
+        refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+      );
+      const before = api.callsTo(method, path).length;
+      await act(() =>
+        tab.queryClient.refetchQueries(
+          route
+            ? { queryKey: apiKey(route) }
+            : { predicate: ({ queryKey }) => queryKey[1] === metadataRoutes.tableFields.path },
+        ),
+      );
+      expect(api.callsTo(method, path).length).toBeGreaterThan(before);
+      await screen.findByText("Novi could not read this page again.");
+      expect(shown()).toBe(text);
+      expect(document.activeElement).toBe(text);
+      await user.keyboard(", now finished");
+      expect(screen.queryByText("Novi could not load this question's data")).toBeNull();
+      expect(screen.getByText("42")).toBeDefined();
+
+      recover();
+      const failed = api.callsTo(method, path).length;
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() =>
+        expect(screen.queryByText("Novi could not read this page again.")).toBeNull(),
+      );
+      expect(api.callsTo(method, path).length).toBeGreaterThan(failed);
+      // Leaving the field for Retry saved it, from the revision typing began on.
+      await waitFor(() =>
+        expect(api.updates).toEqual([
+          { revision: 1, description: "Unfinished edit, now finished" },
+        ]),
+      );
+    },
+  );
 
   it("is read again by Retry on the line that says it could not be", async () => {
     const api = shop("Orders placed.");

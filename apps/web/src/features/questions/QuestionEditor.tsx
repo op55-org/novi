@@ -54,7 +54,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { apiKey, apiQuery, call, type ReadAgain, useMe } from "../../api/index.ts";
+import { allUnread, apiKey, apiQuery, call, type ReadAgain, useMe } from "../../api/index.ts";
 import { type KeptWork, useKeptWork, useShownKept, useUnkeptWork } from "../../app/keep.ts";
 import {
   type Conflict,
@@ -325,6 +325,7 @@ export function QuestionEditor({
     metadata,
     error: metadataError,
     retry: retryMetadata,
+    unread: metadataUnread,
   } = useQuestionMetadata(query);
   const sql = useSqlSources(native?.datasourceId ?? null);
   const ready = native ? sql.loaded : metadata !== undefined;
@@ -1154,10 +1155,12 @@ export function QuestionEditor({
 
   const crumbs = useCrumbs(question, collection.data, name);
 
+  // The page's fields stand on both readings, so its line and Retry are about both.
+  const behind = allUnread(unread, native ? sql.unread : metadataUnread);
   const loadError = native ? (sql.loaded ? null : sql.error) : metadataError;
   if (loadError && !ready) {
     return (
-      <Page title={name} crumbs={crumbs} width="full" unread={unread}>
+      <Page title={name} crumbs={crumbs} width="full" unread={behind}>
         <ErrorState
           title={t("Novi could not load this question's data")}
           error={loadError}
@@ -1246,7 +1249,7 @@ export function QuestionEditor({
     ) : null;
 
   return (
-    <Page title={name} crumbs={crumbs} width="full" unread={unread}>
+    <Page title={name} crumbs={crumbs} width="full" unread={behind}>
       <div className="question-page">
         {question === null && native ? (
           <header className="question-page__header">

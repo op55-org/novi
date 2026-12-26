@@ -9,6 +9,7 @@ import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { ENGINES } from "../admin/engines.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
+import { refuse } from "../wire.ts";
 import { DATASOURCE, datasource, ordersQuery, patternLanguage } from "./fixtures.tsx";
 import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
 import { change, holdSelectionChange, sqlEditor, type } from "./sql-editor.ts";
@@ -661,6 +662,25 @@ describe("a saved SQL question", () => {
       revision: 1,
       query: { text: `${byStatus().text} LIMIT 10 OFFSET 5` },
     });
+  });
+
+  it("stays when the data sources cannot be read again, and says so with Retry", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", byStatus()));
+    const tab = openQuestion(api, `/question/${ID}`);
+    const view = await sqlEditor();
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+    const recover = api.wire.failWhile("GET", /\/api\/v1\/datasources$/, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await act(() => tab.queryClient.refetchQueries({ queryKey: apiKey(datasourceRoutes.list) }));
+    await screen.findByText("Novi could not read this page again.");
+    expect(view.dom.isConnected).toBe(true);
+    recover();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Novi could not read this page again.")).toBeNull(),
+    );
   });
 
   it("changes nothing until something is changed: no step to undo, no address", async () => {
