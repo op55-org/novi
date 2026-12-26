@@ -1,5 +1,6 @@
 import { NoviError } from "@novi/core";
-import { type ChartConfig, type ChartMark, type ColumnInput, histogram, table } from "herceg";
+import { type ChartConfig, type ChartMark, type ColumnInput, histogram } from "herceg";
+import { layoutAmounts } from "../../charts/amounts.ts";
 import {
   axisTitle,
   baseOptions,
@@ -8,8 +9,14 @@ import {
   wholeTicks,
 } from "../../charts/common.ts";
 import { columnNamed, isBinned, isDimension, isNumber, type VizColumn } from "../../columns.ts";
-import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
-import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
+import type {
+  BuildInput,
+  ChartDrawing,
+  StoredSettings,
+  VisualizationImplementation,
+} from "../../contracts.ts";
+import { valueWriter } from "../../fields.ts";
+import { IssueList, keptRows, type Needed, rowsMeeting, tableOf } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -167,7 +174,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         [x.name]: centers,
         [value?.name ?? "__rows"]: heights,
       };
-      data = table(columns, { origin: input.table });
+      data = tableOf(columns, input.table);
       mark = histogram(data, {
         id: "histogram",
         x: x.name,
@@ -188,6 +195,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         fillOpacity: 0.9,
       });
     }
+    const near = value ? approximateSums(input, issues, kept, x, value) : undefined;
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
@@ -199,7 +207,11 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         ...(xFormat ? { format: xFormat } : {}),
       },
       // Counts of rows, or sums of a measure in each bin.
-      y: { ...axisTitle(settings.yTitle, context), ...wholeTicks([value ?? "rows"]) },
+      y: {
+        ...axisTitle(settings.yTitle, context),
+        ...(near ? { tooltipFormat: near } : {}),
+        ...wholeTicks([value ?? "rows"]),
+      },
     };
     return {
       kind: "chart",
@@ -213,3 +225,39 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     };
   },
 };
+
+/**
+ * Says the sums of bins that Herceg, which adds doubles and writes what it
+ * gets, reads as others: of the bins the query made and of all of them, or
+ * of all alone where Herceg chooses the bins. The format that says so where
+ * it writes one.
+ */
+function approximateSums(
+  input: BuildInput<HistogramSettings>,
+  issues: IssueList,
+  kept: Uint8Array,
+  x: VizColumn,
+  value: VizColumn,
+) {
+  const { table, fields, context } = input;
+  const rows = keptRows(table, kept, [x.name, value.name]);
+  const edges = rows.numbers(x.name);
+  const write = valueWriter(fields, x, context);
+  const bins = {
+    key: (row: number) => edges[row] ?? Number.NaN,
+    name: (row: number) => {
+      const edge = edges[row] ?? Number.NaN;
+      return `${write.text(edge)} – ${write.text(edge + (x.binning?.width ?? 0))}:`;
+    },
+  };
+  const [rule] = layoutAmounts(
+    input,
+    issues,
+    rows,
+    value,
+    fields,
+    x.binning === undefined ? [] : [bins],
+    rows.numbers(value.name),
+  );
+  return rule?.format;
+}

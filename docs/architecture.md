@@ -1632,7 +1632,7 @@ every edit on generated queries broken in each of these ways.
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
 | `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a target, it checks the actions `drills` offers for the clicked values with the current metadata. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
-| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. Given the clicked answer's columns (`answer`), a click on an automatic grouping or a number of bins stands for the bucket or the bin that answer drew, and its filter names that unit or width. A zoom into a bucket of an automatic grouping leaves the unit to Novi again, and is offered where the bucket alone takes a finer one. A click on a custom column that is a field filters the field. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to every grouping the click names, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. Given the clicked answer's columns (`answer`), a click on an automatic grouping or a number of bins stands for the bucket or the bin that answer drew, and its filter names that unit or width. A zoom into a bucket of an automatic grouping leaves the unit to Novi again, and is offered where the bucket alone takes a finer one. A click on a custom column that is a field filters the field. A click on a number opens the rows that number counts, and no others: its groups', under the condition of its own ("sum where"), read from the question however many stages later the number stands. Its groups are those the click's values name; or, for a number of several groups or of part of what those values name, those it lists (`ClickedValue.of`), named one by one, up to 100 of them, periods that follow each other as one; or every group holding those values (`whole`), where the question shows every group it makes (no limit, no later filter or join). Where a click does not say which rows its number counts, no drill is offered for them. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to the groups clicked, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone; several such buckets, brushed or drawn as one day, from the first to the last), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), any value of rows a limit chose, or a part whose chart leaves out other rows holding the same values (a slice draws no amount below zero): the click then lists the numbers of its own rows (`of`), and the drill keeps to those numbers too. It is offered only where none of the rows left out holds one of them and the database returned every row; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
 
 When an edit would add a table the person cannot build on, the editor
 refuses it before suggesting or checking keys. This includes a lookup
@@ -1841,7 +1841,9 @@ such tables for both directions.
 ## Time
 
 - Every run has one **report time zone**: the query's, else the data
-  source's, else the instance's (UTC by default), and one **week start**.
+  source's, else the instance's (UTC by default), and one **week start**:
+  the query's, else the instance's (Monday by default). A result says both
+  (`ResultSet.timeZone`, `weekStart`).
 - Truncation ("by month") and relative periods ("previous 30 days") are
   computed on that zone's calendar. The server turns relative periods into
   half-open ranges of instants before compiling, truncating "now" to the
@@ -4939,11 +4941,13 @@ digits, the reading ends once and the next has them from the start.
 
 The page keeps the pivot's sort with its axes and measures as it keeps
 a table's view. A heading sorts the groups in the database. A row label
-or a cell in a total column stands for the key down. A shared cell stands
-for both keys. A cell of one record stands for its measure with its
-groupings in a summary. An absent cell or totals row offers no drill.
-What a cell shows is read from its column (`column.pivot`: the key across
-and the measure), never from the column's id.
+stands for the key down. A cell in a total column is a number of every
+record of that key, and a shared cell of every record of both keys: a
+click opens the rows the number counts (Clicks, under [Visualizations](#visualizations)). A cell of one
+record stands for its measure with its groupings in a summary. An absent
+cell or totals row offers no drill. What a cell shows is read from its
+column (`column.pivot`: the key across and the measure), never from the
+column's id.
 The grid can copy a loaded cell. Novi offers no separate pivot export.
 Downloading still gives the question's rows in the question's order.
 
@@ -5386,12 +5390,13 @@ drawn from the answer: the query library's drills of its value (in a
 summary, with its row's groupings), from the row as its window gave it (a
 number carried as digits as its digits), and only where the question
 offers a drill for it (`canDrill`). A group's row offers the drill its
-groupings' values give. A click is read while it is heard
+groupings' values give, and one of its totals the rows that total counts.
+A click is read while it is heard
 (`remoteCellClick` of `packages/viz`), so a window or an answer that
 arrives before its menu opens changes nothing of what the menu is about.
 `apps/server/test/window-clicks.test.ts` follows clicks on a row read far
-on, on a summary's row, and on a group's row through the drill and the
-server to the rows they select.
+on, on a summary's row, and on a group's row and its totals through the
+drill and the server to the rows they select.
 
 **Load**
 
@@ -5745,7 +5750,7 @@ says how.
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
 | `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
-| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal). |
+| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal) and the amounts Herceg's own sentences are only near (`said`). |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
@@ -5868,6 +5873,12 @@ says how.
   side by side, along names, times, and numbers alike. Bars and areas start at zero,
   which a logarithmic axis does not have: an axis with either on it stays
   linear, and the settings say so.
+- **Horizontal bars** of 13 pixels or more are each named beside the plot.
+  A name longer than three tenths of the drawing's width is shortened.
+  Closer than 21 pixels, Herceg names every bar only on an axis that does
+  not shorten: where most names are too long, every other bar is named,
+  shortened, and where fewer are, every bar is, those few past the
+  drawing's edge (`namedByField` in `charts/room.ts`).
 - **Measures of sizes far apart can have separate axes.** A combo or line
   chart ranks unsplit measures by their largest absolute value. A jump of
   tenfold or more between neighbours starts a group. With two groups the
@@ -5986,8 +5997,7 @@ says how.
   tick. Every tick stands at a bucket's start, going no finer than the
   unit (`ticks: { finest }`, a person's format too), weeks too: the
   chart's weeks start on the weekday its first bucket starts on, in
-  the result's zone (Herceg's `weekStart`, `weekStartOf`), since the
-  result does not say the day the data source or the run sets.
+  the result's zone (Herceg's `weekStart`, `weekStartOf`).
   `test/time-axis.test.ts` holds weeks from three days, at two widths,
   across a clock change, and quarters.
 - **A value written on a mark reads as its tooltip writes it.** Values
@@ -6063,17 +6073,33 @@ says how.
   visualization. For a bounded
   table or pivot, each group, cell and total of a measure carried as
   digits has its own sum and display mapping (`grid-sums.ts`).
+  A sum of doubles is held the same way where it needs it: one whose
+  nearest double reads as another number (2^53 − 1 and 2, or 0.1 and 0.2
+  in a format of many decimals) is written from its digits
+  (`charts/amounts.ts`, `grid-sums.ts`).
+  Two numbers on one axis, a before and an after, are placed together, so
+  equal ones stand at one place and a larger one further on. An arrow
+  whose number changed is drawn past its end where its head would not be
+  seen (`seenEnds`), so every change shows its direction at any size; its
+  tooltip reads the numbers, and only one that stayed is a dot.
   A waterfall carries exact balances. Category order, stacked extents and
   the choice of slices to gather use the amounts. A normalized stack
   shows the raw value and flags its native share as approximate when
   the value travels as digits. A slice, single-level
   tree, stage, spoke or heatmap cell can carry its exact sum as a field
-  of one row, with the positions of the rows it stands for. A layout's
-  native labels and description read doubles, as do tooltips for trees
-  of several levels and flows, whose nodes can span several rows.
-  A notice names the approximation and gives up to six amounts from
-  the original values. A default native amount bears “≈” where the
-  layout rounds. The reading tests reckon sums from the input rows in
+  of one row, with the positions of the rows it stands for.
+  Every amount a chart says is written by one function (`amountWriter`):
+  titles, labels, the description, the keyboard's words, notices and
+  pictures say one sum one way. Where Herceg writes an amount itself it
+  has only the double: a layout's native labels and description, tooltips
+  for trees of several levels and flows, whose nodes can span several
+  rows, a histogram's bins, a waterfall's opening and closing and the ends
+  of arrows in its description, and the place the keyboard says an arrow
+  starts at. There the amount bears “≈” in the default format, and the
+  original values stand beside it, up to six, those that read otherwise
+  first, the whole among them where the chart says one: in a notice, or in
+  the description alone (`ChartDrawing.said`) where nothing drawn is
+  approximate. The reading tests reckon sums from the input rows in
   whole units of their finest decimal place (`test/numbers.ts`).
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
@@ -6081,8 +6107,12 @@ says how.
   them into actions. A mark's click names every grouping that makes its
   row its own, including groupings absent from the drawing. A filtered
   table remembers each row's original position. An item combining rows
-  names their shared groupings, so a spoke that keeps one month selects
-  that month and a spoke summing months selects the group. The server's
+  names their shared groupings and, with its number, the groups that
+  number counts (`of`), up to 2,000 of them, and whether they are every
+  one the result holds of those shared (`whole`): a day of hours a limit
+  chose is of those hours, an arrow between two years of those two. A
+  number whose rows a drawing does not say names no group, and opens
+  nothing. The server's
   suite follows each item through `clickedValues`, the
   library's drills, the compiler, and SQLite, to the rows it selects, and
   holds them to the rows the item stands for (`chart-clicks.test.ts`),
@@ -6123,14 +6153,19 @@ worse than no chart.
 
 | Case | Rule |
 | --- | --- |
-| A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value (and on a tie with a named group when it does). A real "(empty)" stays a group of its own, and so does any text, whatever it holds: a chart's table holds a text as its key (`chartKey`), which no key of Novi's own (the empty group's, a pie's "Other", a flow's empty end) can be, and writes and clicks it as the text. No value, the empty group's key's own characters, a text beginning with them, "(empty)", and "null" are five groups of one chart, each drawn, named, colored, and clicked as itself. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. |
+| A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value (and on a tie with a named group when it does). A real "(empty)" stays a group of its own, and so does any text, whatever it holds: a chart's table holds a text as its key (`chartKey`), which no key of Novi's own (the empty group's, a pie's "Other", a flow's empty end) can be, and writes and clicks it as the text. No value, the empty group's key's own characters, a text beginning with them, "(empty)", and "null" are five groups of one chart, each drawn, named, colored, and clicked as itself. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. A network alone draws no empty group: a link to nothing is no link, and one "(empty)" node would tie together things that have nothing in common. |
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
-| A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
-| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
+| A number that cannot be drawn: infinite; too large for a double, or for an axis to reach; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
+| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell, a calendar's day, a map's country); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values". A local pivot also counts them ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
+| A row of one of the two values an arrow goes between, with no row of the other for its name | Not drawn, and counted ("2 rows have no other Year to compare with and are not shown"). |
+| A country the map does not know | Not drawn, and counted ("2 rows have a Country that is not on the map and are not shown"). |
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
+| A row from a start to an end with no end | Drawn as still open: on to the axis' end, with an arrowhead, and counted ("3 rows have no Closed at and are drawn as still open"). |
+| A row that ends before it starts | Not drawn, and counted ("1 row ends before it starts and is not shown"). |
+| Rows a drawing has no room for at its size (a calendar's earliest weeks or months, a timeline's lines past those that fit, the names of a before and after past those that can be written, the dots of small countries crowded out by others) | Not drawn, and counted ("26 earlier days are not shown, for want of room", "34 rows are not shown, for want of room"). Another size of the same drawing counts its own: a picture, an expanded card. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -6140,14 +6175,18 @@ How each visualization draws a missing measure:
 | Line, area, combo's lines | A gap; along time, "Missing periods" says what periods with no row are |
 | Bar, row, combo's bars | No bar; its band stays |
 | Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so. Bars and areas stack signed, values above zero up from it and below zero down |
-| Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
+| Pie, funnel, treemap, sunburst, tree | No part, left out of the total (a donut's middle), counted; negative amounts too |
 | Sankey | No flow, counted |
+| Network | No link, counted. A row that names one thing and nothing at the other end draws the thing alone, and is said |
 | Scatter, map | No point (a missing size too), counted |
-| Heatmap | An empty cell |
+| Heatmap, calendar | An empty cell |
+| Map of countries | The country in the color of those with no row; its tooltip says "–" |
 | Radar | No vertex: the outline breaks |
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
-| Box plot | Not in its box's spread, counted |
+| Box plot, violin | Not in its group's spread, counted |
+| Density | A row with neither number, or without the measure cells add up, is in no cell, counted; an amount below zero too |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
+| Timeline | It draws no measure; a row with no start is counted, one with no end is still open |
 | Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing balance needs no amount: it draws the total so far |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
@@ -6187,10 +6226,10 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | --- | --- |
 | Tables | Table (Herceg grid), pivot table (one grouping down by one across, with totals when every measure adds up) |
 | Numbers | Number, trend, gauge, progress |
-| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall |
+| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall, calendar, timeline, before and after |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
-| Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
-| Flow and other | Sankey, radar, candlestick, map of points |
+| Distribution and relation | Scatter and bubble, histogram, box plot, heatmap, violin, density |
+| Flow and other | Sankey, network, tree, radar, candlestick, map of points, map of countries |
 
 **A waterfall** carries a running total along the steps of one grouping
 in the result's order (a time or a number named as its column writes
@@ -6210,12 +6249,197 @@ them: its amount and the total
 after it ("+480 · total 480"), a balance or a total the total alone. A
 click on a step stands for its row.
 
-**A heatmap's colors** run evenly from its lowest value to its highest,
-or, where a person chooses "Color scale: Logarithmic", by the values'
-logarithms (Herceg's `colorType: "log"`), for counts or amounts spanning
-several orders. It is never chosen automatically, and it is refused and
-said where any value is zero or below. A map of points is colored by a
-grouping only, so it has no ramp to make logarithmic.
+**A calendar** draws a number for each day as a cell of its color
+(Herceg's calendar heatmap):
+
+| Part | Is |
+| --- | --- |
+| The day | A date, a time grouped by the day, the hour, or the minute, or a single time: each row stands on its day in the result's zone, and the tooltip names the day. A month or a week is no day and is not offered. Rows of one day are summed where the measure adds up; otherwise the last is shown and the others counted. |
+| Layout | A column for each week, its days downwards, with a line between months; or a row for each month with a column for each date. A year or less is laid out in weeks, more in months, unless a person chooses. |
+| Weeks | Start on the day the result says its run cut weeks from (`weekStart`): the query's own, else the installation's. A result kept from before runs said so has weeks from Monday. |
+| Room | A week's column is at least 3 pixels wide, a month's row 5 high, and at most 4,096 places are drawn. The weeks or months past that are the earliest ones, left out and counted as days. |
+| A click | Stands for the whole day, from midnight to midnight in the report's zone, whether the result holds dates, days, or hours, so it sets a dashboard's date range. |
+
+It is offered for a number and such a time, best for two weeks of days
+or more, and is never chosen of itself: a line draws the same days as a
+trend.
+
+**A timeline** draws a bar from a start to an end for each row, in the
+lane of its group: projects of a team, incidents of a service, shifts of
+a person. It draws the bars itself (Herceg's `custom`) and hands Herceg
+the times the result holds, so the text alternative says those, never how
+far a bar is drawn to be seen or to point on.
+
+| Part | Is |
+| --- | --- |
+| Starts, ends | Two times of the result. Unless chosen, the two whose names say so ("Opened at", "Closed at"), else the earlier and the later by their values. An end that is a date or a period holds until that is over: a bar that ends on the 9th covers the 9th. |
+| Lanes | A grouping other than a time, its groups in the result's order. A lane takes as many lines as its overlapping bars need (each bar on the first line free when it starts), with a line between lanes where one takes several. Its name is written beside it where it is clear of the last one written, shortened past three tenths of the drawing's width. |
+| Color by, names on bars | Further groupings, both optional. A name is written on a bar it fits, in the ink that reads on its color; the tooltip names every bar, with its times as the result holds them. |
+| Room | A line is at least 7 pixels high, a bar 3 wide, so a moment is seen. Every lane has one line before any has a second; the bars past the lines that fit are left out and counted. |
+| A click | Stands for its row, by its groupings and its times; for the first and last time of a group, by the group and its start. |
+
+It is offered where a result has two times and a grouping, best where
+their names say start and end, and is never chosen of itself: two times
+of a row need not be the ends of anything.
+
+**Before and after** draws an arrow from one number to another for each
+name (Herceg's `segment`): last year to this, plan to actual. Bars side by
+side show the two numbers; an arrow shows which way each went, and how
+far.
+
+| Part | Is |
+| --- | --- |
+| Names | A grouping, a line for each value, in the result's order or by the change, the largest rise or fall first. A name longer than three tenths of the drawing's width is shortened. |
+| Before, after: two numbers | In a result of one grouping. Unless chosen, the two whose names say so ("Last year", "This year"; "Plan", "Actual"), else the first two of one kind, else the first two: of those that some row holds both of, where any do. |
+| Before, after: one number | In a result of two groupings, one of just two values ("revenue by category and year"): the number at each. The earlier time or the lesser value is before, unless the values' words say otherwise; a person may swap them. With one value the chart says which is left, with more than two that it needs two. The axis' title and the swap a person sets belong to the columns compared and are stored with them, so a filter that takes a side away never turns them to another comparison. |
+| Left out | A row with no number, or with no value of the two, and a name's row with no other to compare with: each counted. |
+| Colors | A rise and a fall take the colors of a waterfall's, which a person may set. A number that stayed is a gray dot, and no other is: a change too small to see is drawn as long as its arrowhead. An arrow points the way its color says, so there is no legend. |
+| The change | Is worked out from the digits of both numbers, orders the names, and is written in the tooltip as the number after is, a rise with a plus sign. |
+| The axis | Runs over the numbers, its ends rounded to ticks. It need not start at zero: an arrow's length is a difference, not an amount. Its title names both ends, in the arrows' direction ("Revenue: 2025 to 2026"), on a phone too, in words an emailed picture's fonts can write. |
+| Room | A line is at least 13 pixels high, so every arrow is named. The names past those that fit are left out and counted, the last of the order chosen. |
+| A click | Stands for its name and the number after; of an arrow between two rows, for both, by their name. |
+
+It is offered where a result has a grouping with a row for each value and
+two numbers that some row holds both of (`ResultStats.together`), or a
+number and a second grouping of two values that some name has a number at
+both of (`ResultStats.pairs`); best where the numbers' names say before
+and after, or the two values are periods.
+It is never chosen of itself: two numbers of a row need not measure the
+same thing, and two values need not be a before and an after.
+
+**A violin** shows the shape of a number's values for each value of a
+grouping, from rows: wide where many rows lie, over a smooth estimate of
+their density (Herceg's, by R's `nrd0` rule). It ends at the group's
+least and greatest value, so it never shows amounts no row has. It is
+offered wherever a box plot is, ranked under it, and lower still where no
+grouping gives its values twenty rows each on average; it is never chosen
+of itself. Settings: the median and quartiles drawn inside, and whether
+each is as wide as the others or by its number of rows. The 20 groups
+with the most rows are drawn, at every size, in the result's order, and a
+notice counts the rows of the others. Its quartiles and median, and a box
+plot's, are worked out from the rows' digits, and written half way
+between two whole numbers as that ("4.5"). A click stands for the group.
+
+**A density** shows how many rows lie where two numbers meet, or what a
+measure of them adds up to, as cells colored by their amount.
+
+| It is given | It draws |
+| --- | --- |
+| Two numbers the question grouped into bins, and a measure that adds up | The question's own bins. Drawn automatically where they are the only groupings: the database has counted the rows, so this is the way to draw a table of any size. Bins that reach over more than 200 across or 120 up are too small to see: the table is drawn automatically, and a density chosen by hand gathers them several to a cell. |
+| Rows with two numbers | Cells cut here, 1, 2, or 5 times a power of ten wide, on multiples of their width: from 8 across to 40, by twice the cube root of the rows, or about as many as a person asks, and three fifths as many up. Whole numbers get no cell narrower than one. Offered above a scatter for more than 2,000 rows, where points hide one another, and never drawn automatically. |
+
+- An axis takes a number of each row or one in bins: never a key, which
+  names rows, nor a number a summary has for each of its groups.
+- Which cell a row is in, what a cell adds up to, and what a click on it
+  says are worked out from the numbers' digits; doubles place the cells
+  and nothing else. A number too large to place is left out and counted.
+- The cells are the same at every size drawn, so a card, a page, and a
+  picture agree, and a click's filter holds exactly the cell's rows: both
+  its ranges, the last closed where the greatest value lies on its end,
+  and the range of the measure where rows without an amount lie between
+  the same edges. A cell of a summary's rows says their groups, whether
+  other groupings lie in one bin or several bins in one cell, so it opens
+  what its number counts; of several bins with no measure, nothing.
+- "Hexagons" are drawn of rows alone (Herceg's `hexbin`), each handed its
+  exact amount. No condition on two numbers says which rows one holds, so
+  a click on one names nothing, and the panel says so.
+- Where the result was cut short, the panel says to count rows by bins of
+  both numbers in the question.
+- "Contours" are of the cells' amounts, each spread by a normal curve a
+  cell wide and folded back at the first and last cells, at round levels.
+  The cells stay under them in the faintest color, so a row too far from
+  the others for a contour is still seen, and it is the cells the pointer
+  reads and clicks. One bar keys the levels.
+- Colors run from nothing to the largest amount, or by logarithms from the
+  least, as a heatmap's do. The key stands above the cells, or beside them
+  in a low card; the smallest cards have none, and the tooltip says each
+  amount.
+
+**A network** draws the names of two groupings as things and each pair in
+a row as a link between them (Herceg's `graph`), as wide as a measure
+adds up to, or as the pair has rows. A name in both groupings is one
+thing.
+
+- With arrows, a link each way between two things is two, bowed apart.
+  Without, it is one, of the rows both ways.
+- A link from a thing to itself is not drawn, and is counted; the thing is
+  drawn. A row that names one thing alone draws it with no link.
+- The 100 widest links are drawn, or as many of the widest as join 80
+  things, at every size; things with no link take what room is left.
+  Notices count the rows of the others. For a larger network, filter the
+  question, or group its things into fewer.
+- A click on a link stands for its rows. A thing's size is what its links
+  drawn add up to, whichever end it is at, and a click on it opens those
+  rows and no others: it says their groups. Where links count rows, no
+  number of the result's says any, so a click names the end the thing is at
+  in all of them, or both ends where they are one link's; and where neither
+  is exactly them (links from it and to it, or one of its own that is not
+  drawn), nothing.
+- Herceg names at most fifty things, the largest where they are sized, and
+  fewer in larger networks (forty of eighty), and leaves out a name that
+  would cover a thing or another name. The tooltip names every one.
+- Things stand by their links, around a circle, or in layers from start to
+  end. It zooms where it is drawn at 360 by 220 pixels or more: a mouse
+  drags it, a finger drawn over it scrolls the page, and the buttons in its
+  corner move and zoom it.
+- It is offered under a Sankey, which reads better where nothing flows
+  back, and never drawn automatically.
+
+**A tree** draws two to four groupings of names as branches, outermost at
+the left: a point for each group of each level, as large as a measure of
+its rows adds up to or as it has rows, joined to the group around it, and
+one point of all ("Total") where the outermost level has several. Novi
+lays it out (`tree/branches.ts`), a row for each innermost group and
+every other amid its own, and draws it with Herceg's points, segments, and
+text, since Herceg's networks add up a group's links both ways and name
+fifty things at most.
+
+- Groups are in the result's order or the largest first, and take the
+  colors of the outermost grouping, as a treemap's do.
+- It draws the largest groups, of whichever level, that take 40 rows, at
+  every size: outermost ones first for half the rows, since one left out is
+  found in no other group. The groups around the others still add up all
+  their rows, and a notice says how many rows are drawn there alone.
+- Names stand beside their points in room kept at both sides, cut short
+  where it is too narrow, and left out where two would meet or under four
+  letters would be left; the tooltip writes each whole, with the names that
+  lead to it. In a small card the outermost groups' names come first, and
+  the point of all has none.
+- Its description, for someone who cannot see it, says the ten largest
+  outermost groups with their amounts, before Herceg's words on points and
+  segments.
+- A click on a group stands for the values that lead to it and for the
+  rows its amount adds up; on the point of all, for every one of those.
+- It is offered under a treemap for groupings one inside the other, and
+  never drawn automatically.
+
+**The colors of a heatmap, a calendar, and a map of countries** run
+evenly from the lowest value to the highest, or, where a person chooses
+"Color scale: Logarithmic", by the values' logarithms (Herceg's `colorType: "log"`),
+for counts or amounts spanning several orders. That is never chosen
+automatically, and it is refused and said where any value is zero or
+below. A map of points is colored by a grouping only, so it has no ramp
+to make logarithmic. On a card or a phone too narrow for the key in one
+line, its two ends are written under the ramp, and the measure's name
+over it where the drawing is high enough (`rampKey`). A card too narrow
+for both ends, or too low to leave 30 pixels under the key, has none, and
+says so ("Color shows Revenue. There is no room for its key.").
+
+**A map of countries** colors each country by a number (Herceg's
+`geoshape` over the outlines the map of points stands on):
+
+| Part | Is |
+| --- | --- |
+| Country | A grouping of texts, by default a column of countries: one whose semantic type is `country`, or, with none, whose name says so. Each text names a country by its ISO 3166-1 code of two or three letters or an English name, whatever its case, accents, or order of words ("KOR", "Korea, Rep.", "South Korea"): `maps/countries.ts`, one line a country, written for Novi from ISO 3166-1 and the names statistics offices use. A text that names several ("Korea") names none. Seven codes of places without residents, or nearly, are not known: AQ, BV, GS, HM, IO, PN, UM. |
+| Borders | Those in fact, as Natural Earth draws them at 1:110m (public domain): who holds a place, not who claims it. Northern Cyprus and Somaliland have outlines of their own there. |
+| Rows of one country | However each writes it, summed where the number adds up; otherwise the last is shown and the others counted. A click on a country its rows write two ways gives both, so it opens the rows of either. |
+| View | The continent or part of one the countries' main land lies in, on a conic equal-area projection; the world, on Equal Earth, where they lie farther apart. Areas are true in both. |
+| Small countries | One with no outline (Singapore, Malta), or whose outline would take less than 3 pixels at the drawing's size, is a dot where it stands, over its neighbors. A dot that would hide another, or an outline hardly larger than itself, stands beside it, a dot's width off at most; one with no such place is counted. |
+
+It is offered where a result has such a column and a number, and is never
+chosen of itself: bars compare the same numbers more exactly. It draws
+no parts of a country (states, provinces): their outlines are not in the
+package.
 
 **Street maps under points.** The page supplies its
 [configured service](#content-security-policy) through `VizContext`.

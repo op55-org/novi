@@ -1161,6 +1161,7 @@
   {
     "id": "trino",
     "displayName": "Trino",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1321,11 +1322,13 @@
         "identical": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "athena",
     "displayName": "Amazon Athena",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1451,6 +1454,7 @@
         "identical": true
       }
     ],
+    "defaultStatementLimit": 10,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {

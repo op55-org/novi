@@ -1,5 +1,6 @@
 import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
+import { inkOver } from "../src/colors.ts";
 import * as fixtures from "../src/fixtures.ts";
 import { type ChartDrawing, SERIES_PALETTE, type StoredSettings } from "../src/index.ts";
 import { readDrawing } from "./drawn.ts";
@@ -182,5 +183,34 @@ describe("colors as drawn", () => {
       expect([size, [...(drawn.get("Kitchen") ?? [])]]).toEqual([size, ["#7a3fb2"]]);
       expect([size, drawn.get("Outdoor")?.has("#7a3fb2")]).toEqual([size, false]);
     }
+  });
+});
+
+describe("the ink of a name written over a color", () => {
+  /** WCAG's contrast of two hex colors. */
+  const contrast = (one: string, other: string) => {
+    const luminance = (color: string) =>
+      [0.2126, 0.7152, 0.0722].reduce((sum, weight, at) => {
+        const share = Number.parseInt(color.slice(1 + at * 2, 3 + at * 2), 16) / 255;
+        return sum + weight * (share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    const [dark = 0, light = 0] = [luminance(one), luminance(other)].sort((a, b) => a - b);
+    return (light + 0.05) / (dark + 0.05);
+  };
+
+  it("reads at 3:1 or better on every palette color, in light and in dark", () => {
+    for (const mode of ["light", "dark"] as const) {
+      for (const color of SERIES_PALETTE[mode]) {
+        const ink = inkOver(() => color, mode);
+        expect(ink, color).toMatch(/^#(?:ffffff|000000)$/);
+        expect(contrast(color, ink), color).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it("follows the page's mode where the two modes' colors take two inks, and reads short hex colors", () => {
+    const colors = { light: "#000", dark: "#fff" };
+    expect(inkOver((mode) => colors[mode], "auto")).toBe("light-dark(#ffffff, #000000)");
+    expect(inkOver(() => "#123", "auto")).toBe("#ffffff");
   });
 });

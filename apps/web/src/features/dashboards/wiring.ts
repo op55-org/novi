@@ -396,8 +396,9 @@ export function clickFilters(
         });
         continue;
       }
-      const value = entry.value;
-      if (value === null) continue;
+      // A number of several groups is no value of its column.
+      if (!("value" in entry) || entry.value === null) continue;
+      const { value } = entry;
       // A number clicked keeps the digits the result holds: text for one a double would change.
       const number = parameter.type === "number" ? numberValue(value) : undefined;
       const fits =

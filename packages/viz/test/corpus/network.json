@@ -1,0 +1,2134 @@
+{
+  "visualization": "network",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "network", "settings": {} },
+      "account": {
+        "type": "network",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "network": {
+              "click": "(a function)",
+              "dimensions": ["from_shop", "to_shop"],
+              "measures": ["sum_items"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "from_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Budva",
+                      "Budva",
+                      "Budva",
+                      "Kotor",
+                      "Kotor",
+                      "Kotor",
+                      "Nikšić",
+                      "Nikšić",
+                      "Bar",
+                      "Bar",
+                      "Tivat"
+                    ]
+                  },
+                  "sum_items": {
+                    "kind": "number",
+                    "values": [
+                      940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                    ]
+                  },
+                  "to_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Budva",
+                      "Kotor",
+                      "Nikšić",
+                      "Bar",
+                      "Podgorica",
+                      "Kotor",
+                      "Cetinje",
+                      "Herceg Novi",
+                      "Budva",
+                      "Tivat",
+                      "Podgorica",
+                      "Plužine",
+                      "Ulcinj",
+                      "Budva",
+                      "Herceg Novi"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "From shop", "match": "from_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "from_shop" },
+              { "label": "To shop", "match": "to_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "to_shop" },
+              { "label": "Items moved", "match": "sum_items" },
+              { "expectMissing": true, "match": "sum_items" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "directed": true,
+                  "id": "network",
+                  "labels": true,
+                  "layout": "force",
+                  "node": "node",
+                  "size": "size",
+                  "source": "from_shop",
+                  "target": "to_shop",
+                  "type": "graph",
+                  "value": "sum_items"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "from_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Budva",
+                        "Budva",
+                        "Budva",
+                        "Kotor",
+                        "Kotor",
+                        "Kotor",
+                        "Nikšić",
+                        "Nikšić",
+                        "Bar",
+                        "Bar",
+                        "Tivat"
+                      ]
+                    },
+                    "sum_items": {
+                      "kind": "number",
+                      "values": [
+                        940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                      ]
+                    },
+                    "to_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Podgorica",
+                        "Kotor",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Budva",
+                        "Tivat",
+                        "Podgorica",
+                        "Plužine",
+                        "Ulcinj",
+                        "Budva",
+                        "Herceg Novi"
+                      ]
+                    }
+                  }
+                },
+                "nodes": {
+                  "rows": 10,
+                  "fields": {
+                    "node": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Tivat",
+                        "Plužine",
+                        "Ulcinj"
+                      ]
+                    },
+                    "size": {
+                      "kind": "number",
+                      "values": [3320, 1770, 1550, 1120, 830, 120, 410, 350, 90, 240]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "layout \"links\"",
+      "stored": { "type": "network", "settings": { "layout": "links" } },
+      "account": {
+        "type": "network",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "network": {
+              "click": "(a function)",
+              "dimensions": ["from_shop", "to_shop"],
+              "measures": ["sum_items"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "from_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Budva",
+                      "Budva",
+                      "Budva",
+                      "Kotor",
+                      "Kotor",
+                      "Kotor",
+                      "Nikšić",
+                      "Nikšić",
+                      "Bar",
+                      "Bar",
+                      "Tivat"
+                    ]
+                  },
+                  "sum_items": {
+                    "kind": "number",
+                    "values": [
+                      940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                    ]
+                  },
+                  "to_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Budva",
+                      "Kotor",
+                      "Nikšić",
+                      "Bar",
+                      "Podgorica",
+                      "Kotor",
+                      "Cetinje",
+                      "Herceg Novi",
+                      "Budva",
+                      "Tivat",
+                      "Podgorica",
+                      "Plužine",
+                      "Ulcinj",
+                      "Budva",
+                      "Herceg Novi"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "From shop", "match": "from_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "from_shop" },
+              { "label": "To shop", "match": "to_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "to_shop" },
+              { "label": "Items moved", "match": "sum_items" },
+              { "expectMissing": true, "match": "sum_items" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "directed": true,
+                  "id": "network",
+                  "labels": true,
+                  "layout": "force",
+                  "node": "node",
+                  "size": "size",
+                  "source": "from_shop",
+                  "target": "to_shop",
+                  "type": "graph",
+                  "value": "sum_items"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "from_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Budva",
+                        "Budva",
+                        "Budva",
+                        "Kotor",
+                        "Kotor",
+                        "Kotor",
+                        "Nikšić",
+                        "Nikšić",
+                        "Bar",
+                        "Bar",
+                        "Tivat"
+                      ]
+                    },
+                    "sum_items": {
+                      "kind": "number",
+                      "values": [
+                        940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                      ]
+                    },
+                    "to_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Podgorica",
+                        "Kotor",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Budva",
+                        "Tivat",
+                        "Podgorica",
+                        "Plužine",
+                        "Ulcinj",
+                        "Budva",
+                        "Herceg Novi"
+                      ]
+                    }
+                  }
+                },
+                "nodes": {
+                  "rows": 10,
+                  "fields": {
+                    "node": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Tivat",
+                        "Plužine",
+                        "Ulcinj"
+                      ]
+                    },
+                    "size": {
+                      "kind": "number",
+                      "values": [3320, 1770, 1550, 1120, 830, 120, 410, 350, 90, 240]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "layout \"circle\"",
+      "stored": { "type": "network", "settings": { "layout": "circle" } },
+      "account": {
+        "type": "network",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "network": {
+              "click": "(a function)",
+              "dimensions": ["from_shop", "to_shop"],
+              "measures": ["sum_items"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "from_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Budva",
+                      "Budva",
+                      "Budva",
+                      "Kotor",
+                      "Kotor",
+                      "Kotor",
+                      "Nikšić",
+                      "Nikšić",
+                      "Bar",
+                      "Bar",
+                      "Tivat"
+                    ]
+                  },
+                  "sum_items": {
+                    "kind": "number",
+                    "values": [
+                      940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                    ]
+                  },
+                  "to_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Budva",
+                      "Kotor",
+                      "Nikšić",
+                      "Bar",
+                      "Podgorica",
+                      "Kotor",
+                      "Cetinje",
+                      "Herceg Novi",
+                      "Budva",
+                      "Tivat",
+                      "Podgorica",
+                      "Plužine",
+                      "Ulcinj",
+                      "Budva",
+                      "Herceg Novi"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "From shop", "match": "from_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "from_shop" },
+              { "label": "To shop", "match": "to_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "to_shop" },
+              { "label": "Items moved", "match": "sum_items" },
+              { "expectMissing": true, "match": "sum_items" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "directed": true,
+                  "id": "network",
+                  "labels": true,
+                  "layout": "circular",
+                  "node": "node",
+                  "size": "size",
+                  "source": "from_shop",
+                  "target": "to_shop",
+                  "type": "graph",
+                  "value": "sum_items"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "from_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Budva",
+                        "Budva",
+                        "Budva",
+                        "Kotor",
+                        "Kotor",
+                        "Kotor",
+                        "Nikšić",
+                        "Nikšić",
+                        "Bar",
+                        "Bar",
+                        "Tivat"
+                      ]
+                    },
+                    "sum_items": {
+                      "kind": "number",
+                      "values": [
+                        940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                      ]
+                    },
+                    "to_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Podgorica",
+                        "Kotor",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Budva",
+                        "Tivat",
+                        "Podgorica",
+                        "Plužine",
+                        "Ulcinj",
+                        "Budva",
+                        "Herceg Novi"
+                      ]
+                    }
+                  }
+                },
+                "nodes": {
+                  "rows": 10,
+                  "fields": {
+                    "node": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Tivat",
+                        "Plužine",
+                        "Ulcinj"
+                      ]
+                    },
+                    "size": {
+                      "kind": "number",
+                      "values": [3320, 1770, 1550, 1120, 830, 120, 410, 350, 90, 240]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "layout \"layers\"",
+      "stored": { "type": "network", "settings": { "layout": "layers" } },
+      "account": {
+        "type": "network",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "network": {
+              "click": "(a function)",
+              "dimensions": ["from_shop", "to_shop"],
+              "measures": ["sum_items"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "from_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Budva",
+                      "Budva",
+                      "Budva",
+                      "Kotor",
+                      "Kotor",
+                      "Kotor",
+                      "Nikšić",
+                      "Nikšić",
+                      "Bar",
+                      "Bar",
+                      "Tivat"
+                    ]
+                  },
+                  "sum_items": {
+                    "kind": "number",
+                    "values": [
+                      940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                    ]
+                  },
+                  "to_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Budva",
+                      "Kotor",
+                      "Nikšić",
+                      "Bar",
+                      "Podgorica",
+                      "Kotor",
+                      "Cetinje",
+                      "Herceg Novi",
+                      "Budva",
+                      "Tivat",
+                      "Podgorica",
+                      "Plužine",
+                      "Ulcinj",
+                      "Budva",
+                      "Herceg Novi"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "From shop", "match": "from_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "from_shop" },
+              { "label": "To shop", "match": "to_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "to_shop" },
+              { "label": "Items moved", "match": "sum_items" },
+              { "expectMissing": true, "match": "sum_items" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "directed": true,
+                  "id": "network",
+                  "labels": true,
+                  "layout": "layered",
+                  "node": "node",
+                  "size": "size",
+                  "source": "from_shop",
+                  "target": "to_shop",
+                  "type": "graph",
+                  "value": "sum_items"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "from_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Budva",
+                        "Budva",
+                        "Budva",
+                        "Kotor",
+                        "Kotor",
+                        "Kotor",
+                        "Nikšić",
+                        "Nikšić",
+                        "Bar",
+                        "Bar",
+                        "Tivat"
+                      ]
+                    },
+                    "sum_items": {
+                      "kind": "number",
+                      "values": [
+                        940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                      ]
+                    },
+                    "to_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Podgorica",
+                        "Kotor",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Budva",
+                        "Tivat",
+                        "Podgorica",
+                        "Plužine",
+                        "Ulcinj",
+                        "Budva",
+                        "Herceg Novi"
+                      ]
+                    }
+                  }
+                },
+                "nodes": {
+                  "rows": 10,
+                  "fields": {
+                    "node": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Tivat",
+                        "Plužine",
+                        "Ulcinj"
+                      ]
+                    },
+                    "size": {
+                      "kind": "number",
+                      "values": [3320, 1770, 1550, 1120, 830, 120, 410, 350, 90, 240]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels true",
+      "stored": { "type": "network", "settings": { "labels": true } },
+      "account": {
+        "type": "network",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "network": {
+              "click": "(a function)",
+              "dimensions": ["from_shop", "to_shop"],
+              "measures": ["sum_items"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "from_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Budva",
+                      "Budva",
+                      "Budva",
+                      "Kotor",
+                      "Kotor",
+                      "Kotor",
+                      "Nikšić",
+                      "Nikšić",
+                      "Bar",
+                      "Bar",
+                      "Tivat"
+                    ]
+                  },
+                  "sum_items": {
+                    "kind": "number",
+                    "values": [
+                      940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                    ]
+                  },
+                  "to_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Budva",
+                      "Kotor",
+                      "Nikšić",
+                      "Bar",
+                      "Podgorica",
+                      "Kotor",
+                      "Cetinje",
+                      "Herceg Novi",
+                      "Budva",
+                      "Tivat",
+                      "Podgorica",
+                      "Plužine",
+                      "Ulcinj",
+                      "Budva",
+                      "Herceg Novi"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "From shop", "match": "from_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "from_shop" },
+              { "label": "To shop", "match": "to_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "to_shop" },
+              { "label": "Items moved", "match": "sum_items" },
+              { "expectMissing": true, "match": "sum_items" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "directed": true,
+                  "id": "network",
+                  "labels": true,
+                  "layout": "force",
+                  "node": "node",
+                  "size": "size",
+                  "source": "from_shop",
+                  "target": "to_shop",
+                  "type": "graph",
+                  "value": "sum_items"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "from_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Budva",
+                        "Budva",
+                        "Budva",
+                        "Kotor",
+                        "Kotor",
+                        "Kotor",
+                        "Nikšić",
+                        "Nikšić",
+                        "Bar",
+                        "Bar",
+                        "Tivat"
+                      ]
+                    },
+                    "sum_items": {
+                      "kind": "number",
+                      "values": [
+                        940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                      ]
+                    },
+                    "to_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Podgorica",
+                        "Kotor",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Budva",
+                        "Tivat",
+                        "Podgorica",
+                        "Plužine",
+                        "Ulcinj",
+                        "Budva",
+                        "Herceg Novi"
+                      ]
+                    }
+                  }
+                },
+                "nodes": {
+                  "rows": 10,
+                  "fields": {
+                    "node": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Tivat",
+                        "Plužine",
+                        "Ulcinj"
+                      ]
+                    },
+                    "size": {
+                      "kind": "number",
+                      "values": [3320, 1770, 1550, 1120, 830, 120, 410, 350, 90, 240]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels false",
+      "stored": { "type": "network", "settings": { "labels": false } },
+      "account": {
+        "type": "network",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "network": {
+              "click": "(a function)",
+              "dimensions": ["from_shop", "to_shop"],
+              "measures": ["sum_items"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "from_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Budva",
+                      "Budva",
+                      "Budva",
+                      "Kotor",
+                      "Kotor",
+                      "Kotor",
+                      "Nikšić",
+                      "Nikšić",
+                      "Bar",
+                      "Bar",
+                      "Tivat"
+                    ]
+                  },
+                  "sum_items": {
+                    "kind": "number",
+                    "values": [
+                      940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                    ]
+                  },
+                  "to_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Budva",
+                      "Kotor",
+                      "Nikšić",
+                      "Bar",
+                      "Podgorica",
+                      "Kotor",
+                      "Cetinje",
+                      "Herceg Novi",
+                      "Budva",
+                      "Tivat",
+                      "Podgorica",
+                      "Plužine",
+                      "Ulcinj",
+                      "Budva",
+                      "Herceg Novi"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "From shop", "match": "from_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "from_shop" },
+              { "label": "To shop", "match": "to_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "to_shop" },
+              { "label": "Items moved", "match": "sum_items" },
+              { "expectMissing": true, "match": "sum_items" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "directed": true,
+                  "id": "network",
+                  "labels": false,
+                  "layout": "force",
+                  "node": "node",
+                  "size": "size",
+                  "source": "from_shop",
+                  "target": "to_shop",
+                  "type": "graph",
+                  "value": "sum_items"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "from_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Budva",
+                        "Budva",
+                        "Budva",
+                        "Kotor",
+                        "Kotor",
+                        "Kotor",
+                        "Nikšić",
+                        "Nikšić",
+                        "Bar",
+                        "Bar",
+                        "Tivat"
+                      ]
+                    },
+                    "sum_items": {
+                      "kind": "number",
+                      "values": [
+                        940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                      ]
+                    },
+                    "to_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Podgorica",
+                        "Kotor",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Budva",
+                        "Tivat",
+                        "Podgorica",
+                        "Plužine",
+                        "Ulcinj",
+                        "Budva",
+                        "Herceg Novi"
+                      ]
+                    }
+                  }
+                },
+                "nodes": {
+                  "rows": 10,
+                  "fields": {
+                    "node": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Tivat",
+                        "Plužine",
+                        "Ulcinj"
+                      ]
+                    },
+                    "size": {
+                      "kind": "number",
+                      "values": [3320, 1770, 1550, 1120, 830, 120, 410, 350, 90, 240]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "arrows true",
+      "stored": { "type": "network", "settings": { "arrows": true } },
+      "account": {
+        "type": "network",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "network": {
+              "click": "(a function)",
+              "dimensions": ["from_shop", "to_shop"],
+              "measures": ["sum_items"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "from_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Budva",
+                      "Budva",
+                      "Budva",
+                      "Kotor",
+                      "Kotor",
+                      "Kotor",
+                      "Nikšić",
+                      "Nikšić",
+                      "Bar",
+                      "Bar",
+                      "Tivat"
+                    ]
+                  },
+                  "sum_items": {
+                    "kind": "number",
+                    "values": [
+                      940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                    ]
+                  },
+                  "to_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Budva",
+                      "Kotor",
+                      "Nikšić",
+                      "Bar",
+                      "Podgorica",
+                      "Kotor",
+                      "Cetinje",
+                      "Herceg Novi",
+                      "Budva",
+                      "Tivat",
+                      "Podgorica",
+                      "Plužine",
+                      "Ulcinj",
+                      "Budva",
+                      "Herceg Novi"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "From shop", "match": "from_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "from_shop" },
+              { "label": "To shop", "match": "to_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "to_shop" },
+              { "label": "Items moved", "match": "sum_items" },
+              { "expectMissing": true, "match": "sum_items" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "directed": true,
+                  "id": "network",
+                  "labels": true,
+                  "layout": "force",
+                  "node": "node",
+                  "size": "size",
+                  "source": "from_shop",
+                  "target": "to_shop",
+                  "type": "graph",
+                  "value": "sum_items"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "from_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Budva",
+                        "Budva",
+                        "Budva",
+                        "Kotor",
+                        "Kotor",
+                        "Kotor",
+                        "Nikšić",
+                        "Nikšić",
+                        "Bar",
+                        "Bar",
+                        "Tivat"
+                      ]
+                    },
+                    "sum_items": {
+                      "kind": "number",
+                      "values": [
+                        940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                      ]
+                    },
+                    "to_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Podgorica",
+                        "Kotor",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Budva",
+                        "Tivat",
+                        "Podgorica",
+                        "Plužine",
+                        "Ulcinj",
+                        "Budva",
+                        "Herceg Novi"
+                      ]
+                    }
+                  }
+                },
+                "nodes": {
+                  "rows": 10,
+                  "fields": {
+                    "node": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Tivat",
+                        "Plužine",
+                        "Ulcinj"
+                      ]
+                    },
+                    "size": {
+                      "kind": "number",
+                      "values": [3320, 1770, 1550, 1120, 830, 120, 410, 350, 90, 240]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "arrows false",
+      "stored": { "type": "network", "settings": { "arrows": false } },
+      "account": {
+        "type": "network",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "network": {
+              "click": "(a function)",
+              "dimensions": ["from_shop", "to_shop"],
+              "measures": ["sum_items"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "from_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Budva",
+                      "Budva",
+                      "Budva",
+                      "Kotor",
+                      "Kotor",
+                      "Kotor",
+                      "Nikšić",
+                      "Nikšić",
+                      "Bar",
+                      "Bar",
+                      "Tivat"
+                    ]
+                  },
+                  "sum_items": {
+                    "kind": "number",
+                    "values": [
+                      940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                    ]
+                  },
+                  "to_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Budva",
+                      "Kotor",
+                      "Nikšić",
+                      "Bar",
+                      "Podgorica",
+                      "Kotor",
+                      "Cetinje",
+                      "Herceg Novi",
+                      "Budva",
+                      "Tivat",
+                      "Podgorica",
+                      "Plužine",
+                      "Ulcinj",
+                      "Budva",
+                      "Herceg Novi"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "From shop", "match": "from_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "from_shop" },
+              { "label": "To shop", "match": "to_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "to_shop" },
+              { "label": "Items moved", "match": "sum_items" },
+              { "expectMissing": true, "match": "sum_items" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "directed": false,
+                  "id": "network",
+                  "labels": true,
+                  "layout": "force",
+                  "node": "node",
+                  "size": "size",
+                  "source": "from_shop",
+                  "target": "to_shop",
+                  "type": "graph",
+                  "value": "sum_items"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "from_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Budva",
+                        "Budva",
+                        "Budva",
+                        "Kotor",
+                        "Kotor",
+                        "Kotor",
+                        "Nikšić",
+                        "Nikšić",
+                        "Bar",
+                        "Bar",
+                        "Tivat"
+                      ]
+                    },
+                    "sum_items": {
+                      "kind": "number",
+                      "values": [
+                        940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                      ]
+                    },
+                    "to_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Podgorica",
+                        "Kotor",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Budva",
+                        "Tivat",
+                        "Podgorica",
+                        "Plužine",
+                        "Ulcinj",
+                        "Budva",
+                        "Herceg Novi"
+                      ]
+                    }
+                  }
+                },
+                "nodes": {
+                  "rows": 10,
+                  "fields": {
+                    "node": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Tivat",
+                        "Plužine",
+                        "Ulcinj"
+                      ]
+                    },
+                    "size": {
+                      "kind": "number",
+                      "values": [3320, 1770, 1550, 1120, 830, 120, 410, 350, 90, 240]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sized true",
+      "stored": { "type": "network", "settings": { "sized": true } },
+      "account": {
+        "type": "network",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "network": {
+              "click": "(a function)",
+              "dimensions": ["from_shop", "to_shop"],
+              "measures": ["sum_items"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "from_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Budva",
+                      "Budva",
+                      "Budva",
+                      "Kotor",
+                      "Kotor",
+                      "Kotor",
+                      "Nikšić",
+                      "Nikšić",
+                      "Bar",
+                      "Bar",
+                      "Tivat"
+                    ]
+                  },
+                  "sum_items": {
+                    "kind": "number",
+                    "values": [
+                      940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                    ]
+                  },
+                  "to_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Budva",
+                      "Kotor",
+                      "Nikšić",
+                      "Bar",
+                      "Podgorica",
+                      "Kotor",
+                      "Cetinje",
+                      "Herceg Novi",
+                      "Budva",
+                      "Tivat",
+                      "Podgorica",
+                      "Plužine",
+                      "Ulcinj",
+                      "Budva",
+                      "Herceg Novi"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "From shop", "match": "from_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "from_shop" },
+              { "label": "To shop", "match": "to_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "to_shop" },
+              { "label": "Items moved", "match": "sum_items" },
+              { "expectMissing": true, "match": "sum_items" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "directed": true,
+                  "id": "network",
+                  "labels": true,
+                  "layout": "force",
+                  "node": "node",
+                  "size": "size",
+                  "source": "from_shop",
+                  "target": "to_shop",
+                  "type": "graph",
+                  "value": "sum_items"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "from_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Budva",
+                        "Budva",
+                        "Budva",
+                        "Kotor",
+                        "Kotor",
+                        "Kotor",
+                        "Nikšić",
+                        "Nikšić",
+                        "Bar",
+                        "Bar",
+                        "Tivat"
+                      ]
+                    },
+                    "sum_items": {
+                      "kind": "number",
+                      "values": [
+                        940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                      ]
+                    },
+                    "to_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Podgorica",
+                        "Kotor",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Budva",
+                        "Tivat",
+                        "Podgorica",
+                        "Plužine",
+                        "Ulcinj",
+                        "Budva",
+                        "Herceg Novi"
+                      ]
+                    }
+                  }
+                },
+                "nodes": {
+                  "rows": 10,
+                  "fields": {
+                    "node": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Tivat",
+                        "Plužine",
+                        "Ulcinj"
+                      ]
+                    },
+                    "size": {
+                      "kind": "number",
+                      "values": [3320, 1770, 1550, 1120, 830, 120, 410, 350, 90, 240]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sized false",
+      "stored": { "type": "network", "settings": { "sized": false } },
+      "account": {
+        "type": "network",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "network": {
+              "click": "(a function)",
+              "dimensions": ["from_shop", "to_shop"],
+              "measures": ["sum_items"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "from_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Podgorica",
+                      "Budva",
+                      "Budva",
+                      "Budva",
+                      "Kotor",
+                      "Kotor",
+                      "Kotor",
+                      "Nikšić",
+                      "Nikšić",
+                      "Bar",
+                      "Bar",
+                      "Tivat"
+                    ]
+                  },
+                  "sum_items": {
+                    "kind": "number",
+                    "values": [
+                      940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                    ]
+                  },
+                  "to_shop": {
+                    "kind": "category",
+                    "values": [
+                      "Budva",
+                      "Kotor",
+                      "Nikšić",
+                      "Bar",
+                      "Podgorica",
+                      "Kotor",
+                      "Cetinje",
+                      "Herceg Novi",
+                      "Budva",
+                      "Tivat",
+                      "Podgorica",
+                      "Plužine",
+                      "Ulcinj",
+                      "Budva",
+                      "Herceg Novi"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "From shop", "match": "from_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "from_shop" },
+              { "label": "To shop", "match": "to_shop" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "to_shop" },
+              { "label": "Items moved", "match": "sum_items" },
+              { "expectMissing": true, "match": "sum_items" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "directed": true,
+                  "id": "network",
+                  "labels": true,
+                  "layout": "force",
+                  "node": "node",
+                  "source": "from_shop",
+                  "target": "to_shop",
+                  "type": "graph",
+                  "value": "sum_items"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "from_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Podgorica",
+                        "Budva",
+                        "Budva",
+                        "Budva",
+                        "Kotor",
+                        "Kotor",
+                        "Kotor",
+                        "Nikšić",
+                        "Nikšić",
+                        "Bar",
+                        "Bar",
+                        "Tivat"
+                      ]
+                    },
+                    "sum_items": {
+                      "kind": "number",
+                      "values": [
+                        940, 610, 720, 480, 260, 190, 120, 330, 150, 270, 310, 90, 240, 110, 80
+                      ]
+                    },
+                    "to_shop": {
+                      "kind": "category",
+                      "values": [
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Podgorica",
+                        "Kotor",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Budva",
+                        "Tivat",
+                        "Podgorica",
+                        "Plužine",
+                        "Ulcinj",
+                        "Budva",
+                        "Herceg Novi"
+                      ]
+                    }
+                  }
+                },
+                "nodes": {
+                  "rows": 10,
+                  "fields": {
+                    "node": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Nikšić",
+                        "Bar",
+                        "Cetinje",
+                        "Herceg Novi",
+                        "Tivat",
+                        "Plužine",
+                        "Ulcinj"
+                      ]
+                    },
+                    "size": {
+                      "kind": "number",
+                      "values": [3320, 1770, 1550, 1120, 830, 120, 410, 350, 90, 240]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

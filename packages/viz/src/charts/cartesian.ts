@@ -7,18 +7,15 @@ import {
 } from "@novi/core";
 import {
   area,
-  axis,
   bar,
   type ChartConfig,
   type ChartMark,
   type ColumnInput,
   category,
-  derive,
   encodedCategory,
   type Format,
   line,
   type NamedYAxisOptions,
-  table,
   text,
   time,
 } from "herceg";
@@ -44,7 +41,7 @@ import type {
 } from "../contracts.ts";
 import { amountsOf, carriedAsDigits, compareDigits, ratio, sumDigits } from "../exact.ts";
 import { fieldRules, labelOf } from "../fields.ts";
-import { IssueList, keptRows, type Needed, rowsMeeting } from "../issues.ts";
+import { IssueList, keptRows, type Needed, rowsMeeting, rowsOf, tableOf } from "../issues.ts";
 import { measureNames, numberedName } from "../names.ts";
 import { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "../pairs.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
@@ -100,6 +97,7 @@ import {
   withSeriesTitles,
 } from "./common.ts";
 import { type GoalAxis, goalOf, reaching } from "./goal.ts";
+import { NAME_HEIGHT, namedByField, plotRoom } from "./room.ts";
 
 /**
  * Charts along x and y axes that share their settings and most of their
@@ -652,7 +650,7 @@ function filledTable(
   const places: (number | string)[] = [];
   const seriesValues: (string | null)[] = [];
   const values: number[][] = measures.map(() => []);
-  const filled: number[] = [];
+  const own: (number | undefined)[] = [];
   const each = series === null ? [null] : order;
   for (const at of positions) {
     for (const value of each) {
@@ -661,7 +659,7 @@ function filledTable(
         places.push(at);
         seriesValues.push(value);
         for (const list of values) list.push(0);
-        filled.push(1);
+        own.push(undefined);
         continue;
       }
       for (const row of rows) {
@@ -670,7 +668,7 @@ function filledTable(
         measures.forEach((measure, index) => {
           values[index]?.push(source.numbers(measure)[row] ?? Number.NaN);
         });
-        filled.push(0);
+        own.push(row);
       }
     }
   }
@@ -687,7 +685,10 @@ function filledTable(
   measures.forEach((measure, index) => {
     columns[measure] = new Float64Array(values[index] ?? []);
   });
-  return { table: table(columns, { origin: source }), filled: Uint8Array.from(filled) };
+  return {
+    table: tableOf(columns, source, own),
+    filled: Uint8Array.from(own, (row) => (row === undefined ? 1 : 0)),
+  };
 }
 
 /**
@@ -1053,7 +1054,10 @@ export function buildCartesian(
   // along times and numbers they are handed in the axis' order, so a line
   // never runs back over the points it passed.
   if (filled === undefined && !categoryX && !ascending(data, x.name)) {
-    data = derive(data).sort(x.name).table();
+    const at = data.numbers(x.name);
+    const rows = Array.from(at, (_, row) => row).sort((a, b) => (at[a] ?? 0) - (at[b] ?? 0));
+    // Each still the result's row it is, for the click on it.
+    data = rowsOf(data, rows, data.fields());
   }
   // Rows sharing a place along the axis (and a series) would be drawn over
   // each other, unless they stack: then they add up, as they may.
@@ -1411,8 +1415,12 @@ export function buildCartesian(
     ...axisTitle(kind === "row" ? settings.yTitle : settings.xTitle, context),
     ...timeAxisFormat(input.fields, x),
   };
-  if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
-    groupAxis.domain = sortedCategories(result, data, x.name, measures[0], settings.sort);
+  const sorted =
+    categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]
+      ? sortedCategories(result, data, x.name, measures[0], settings.sort)
+      : undefined;
+  if (sorted) {
+    groupAxis.domain = sorted;
   } else if (labelBands) {
     groupAxis.domain = bands;
   }
@@ -1446,10 +1454,20 @@ export function buildCartesian(
     legend: colorOnly && legend !== false ? { ...legend, include: [{ scale: "color" }] } : legend,
   };
   // Horizontal bars name every bar while there is room for the names.
-  if (kind === "row" && categoryX) {
-    if (bands.length > 0 && (context.height - 80) / bands.length >= 13) {
-      options.guides = [axis({ scale: "y", labels: { overlap: "show" } })];
-    }
+  if (
+    kind === "row" &&
+    categoryX &&
+    settings.showYAxis &&
+    bands.length > 0 &&
+    (context.height - 80) / bands.length >= NAME_HEIGHT
+  ) {
+    const nameOf = valueNames(fields, x.name);
+    const { title } = valueAxis;
+    const plot = plotRoom(context, [], {
+      ...(typeof title === "string" && title !== "" ? { title } : {}),
+      legend: { option: legend, names: seriesInfo.map((one) => one.label) },
+    });
+    Object.assign(options, namedByField((sorted ?? bands).map(nameOf), context, plot.height));
   }
   if (kind === "row") {
     options.x = valueAxis;

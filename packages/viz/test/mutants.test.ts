@@ -2,15 +2,22 @@ import type { ResultSet } from "@novi/core";
 import {
   bar,
   type ColumnInput,
+  type CustomDataOptions,
+  custom,
   encodedCategory,
+  geometry,
+  geoshape,
   heatmap,
   line,
   point,
   radar,
   renderToSVG,
   rule,
+  type SchemaOf,
+  segment,
   table,
   text,
+  time,
   treemap,
   waterfall,
 } from "herceg";
@@ -24,11 +31,13 @@ import {
   chartTable,
   type Drawing,
   drawWith,
+  type HercegTable,
   resultStats,
   type SettingsPanel,
   type StoredSettings,
   type VisualizationImplementation,
 } from "../src/index.ts";
+import { revenueByYear } from "../src/visualizations/change/example.ts";
 import { type Spec, specOf } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { readDrawing, SYMBOLS } from "./drawn.ts";
@@ -122,7 +131,7 @@ describe("charts made to be wrong", () => {
       "it writes 15 on its marks, which is no value of its rows",
       "it writes 9 on its marks, which is no value of its rows",
       "3 tooltips say what no row is (“A / Count: 4.5”)",
-      "3 clicks on bar stand for other rows than they are drawn from (team A, count 4.5: its rows are none of the result's)",
+      "3 clicks on bar stand for other rows than they are drawn from (team A, count 3: its rows are none of the result's)",
       expect.stringContaining("have no bar of their length"),
     ]);
   });
@@ -234,10 +243,11 @@ describe("charts made to be wrong", () => {
         ),
       ),
     );
-    // Read every way: by the line's order, by what it hands Herceg, and by its clicks.
+    // Read every way: by what it hands Herceg, by its clicks, by its points, and by the line's order.
     expect(faultsOf(mutant, "line", result, {})).toEqual([
       expect.stringContaining("line hands Herceg 3 rows the result does not hold"),
       expect.stringContaining("3 clicks on line stand for other rows than they are drawn from"),
+      expect.stringContaining("3 values have no point on the line"),
       "the line's values follow another order than the rows' along the axis",
     ]);
   });
@@ -375,7 +385,7 @@ describe("the reviewer's charts made to be wrong", () => {
       expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
       "3 tooltips say what no row is (“A / Count: 100”)",
       "its text alternative writes no value of its bars as its column does (100.4)",
-      "3 clicks on bar stand for other rows than they are drawn from (team A, count 100: its rows are none of the result's)",
+      "3 clicks on bar stand for other rows than they are drawn from (team A, count 100.4: its rows are none of the result's)",
     ]);
   });
 
@@ -437,6 +447,10 @@ describe("the reviewer's charts made to be wrong", () => {
   const unread: [string, () => ResultSet][] = [
     ["heatmap", fixtures.ordersByWeekdayAndHour],
     ["boxplot", () => fixtures.rawOrders(200)],
+    ["violin", () => fixtures.rawOrders(200)],
+    ["density", fixtures.ordersByTotalAndDiscountBins],
+    ["network", fixtures.itemsBetweenShops],
+    ["tree", fixtures.revenueByProduct],
     ["sankey", fixtures.ordersByChannelAndCategory],
     ["radar", fixtures.revenueByCategoryAndYear],
     ["map", fixtures.customersByCity],
@@ -1702,6 +1716,7 @@ describe("value axes of whole numbers made to tick between them", () => {
     { id: "waterfall", result: steps, settings: {}, axis: "y" },
     { id: "histogram", result: quantities, settings: { x: "quantity" }, axis: "y" },
     { id: "boxplot", result: pairs, settings: { x: "team", y: "items" }, axis: "y" },
+    { id: "violin", result: pairs, settings: { x: "team", y: "items" }, axis: "y" },
     { id: "scatter", result: pairs, settings: { x: "orders", y: "items" }, axis: "x" },
     { id: "candlestick", result: prices, settings: {}, axis: "y" },
   ];
@@ -1751,5 +1766,403 @@ describe("two value axes made to be named wrong", () => {
     expect(faultsOf(mutant, "combo", result, settings)).toContainEqual(
       expect.stringMatching(/^its left axis holds .+ alone and is not named by it$/),
     );
+  });
+});
+
+describe("a calendar laid out in other days than its result's", () => {
+  const chartOptions = (own: Partial<ChartDrawing["options"]>) =>
+    changed("calendar", (input, build) => {
+      const drawing = chart(build(input));
+      return { ...drawing, options: { ...drawing.options, ...own } };
+    });
+
+  it("passes as it is, and fails where its weeks start on another day", async () => {
+    const { ordersByDay } = await import("../src/visualizations/calendar/example.ts");
+    const result = ordersByDay();
+    expect(faultsOf(await registry.load("calendar"), "calendar", result, {})).toEqual([]);
+    const faults = faultsOf(await chartOptions({ weekStart: "sun" }), "calendar", result, {});
+    expect(faults).toContain("its axis writes “Sun” over the cells of Mon");
+    expect(faults).toContainEqual(expect.stringMatching(/cells stand where no row's places are/));
+  });
+
+  it("fails where its days are another zone's", async () => {
+    const { ordersByDay } = await import("../src/visualizations/calendar/example.ts");
+    const mutant = await chartOptions({ timeZone: "America/New_York" });
+    expect(faultsOf(mutant, "calendar", ordersByDay(), {})).toContainEqual(
+      expect.stringMatching(/tooltips say what no row is/),
+    );
+  });
+});
+
+describe("a timeline whose bars are not its rows' spans", () => {
+  const result = () => base("tasks from a start to an end");
+  const settings = {
+    start: "started_at",
+    end: "ended_at",
+    lane: "team",
+    color: "state",
+    label: "task",
+  };
+
+  type BarOptions = CustomDataOptions<SchemaOf<Record<string, ColumnInput>>>;
+
+  /** The bars' columns and options, and where each is drawn from and to, in pixels, and in what color. */
+  interface Bars {
+    columns: Record<string, ColumnInput>;
+    options: BarOptions;
+    rows: HercegTable;
+    from: (at: number) => number;
+    to: (at: number) => number;
+    color: (own: string) => string;
+    headed: boolean;
+  }
+
+  /** Where a bar ends as a timeline draws it: long enough to be seen, and a pixel short of the next on its line. */
+  const seen = (left: number, right: number, starts: readonly number[]) => {
+    const next = Math.min(...starts.filter((start) => start > left && start >= right));
+    const long = Math.max(right, left + 3);
+    return next - 1 > left ? Math.min(long, next - 1) : long;
+  };
+
+  /** A timeline whose bars are drawn again, each from its start to its end but for what is changed. */
+  const barsChanged = (change: (bars: Bars) => Partial<Bars>) =>
+    changed("timeline", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.bars;
+      const at = drawing.options.marks.findIndex((mark) => specOf(mark)?.id === "bars");
+      const spec = specOf(drawing.options.marks[at]);
+      if (spec === undefined || info === undefined) throw new Error("no bars");
+      const columns: Record<string, ColumnInput> = {};
+      for (const name of info.table.fields()) {
+        if (info.table.kind(name) === "category") {
+          const { codes, dictionary } = info.table.categories(name);
+          columns[name] = encodedCategory(Int32Array.from(codes), [...dictionary]);
+        } else columns[name] = time(Float64Array.from(info.table.numbers(name)));
+      }
+      const as: Bars = {
+        columns,
+        options: optionsOf<BarOptions>(spec),
+        rows: info.table,
+        from: (x) => x,
+        to: (x) => x,
+        color: (own) => own,
+        headed: false,
+      };
+      const bars = { ...as, ...change(as) };
+      const own = table(bars.columns);
+      const [starts, ends] = [own.numbers("started_at"), own.numbers("ended_at")];
+      const mark = custom(own, {
+        ...bars.options,
+        draw({ series, x, y, item, rect, path }) {
+          const onLine = new Map<number, number[]>();
+          for (const one of series)
+            for (let place = 0; place < one.length; place++) {
+              const row = one.rowAt(place);
+              const line = y(one.y[row] ?? 0);
+              onLine.set(line, [...(onLine.get(line) ?? []), x(starts[row] ?? 0)]);
+            }
+          for (const one of series) {
+            const fill = bars.color(one.color);
+            for (let place = 0; place < one.length; place++) {
+              const row = one.rowAt(place);
+              const middle = y(one.y[row] ?? 0);
+              const start = x(starts[row] ?? 0);
+              const end = seen(start, x(ends[row] ?? 0), onLine.get(middle) ?? []);
+              const [left, right] = [bars.from(start), bars.to(end)];
+              item(one, row, () => {
+                rect(left, middle - 8, right - left, 16, { fill });
+                if (!bars.headed) return;
+                path(`M${right} ${middle - 8}l8 8l-8 8Z`, { fill });
+              });
+            }
+          }
+        },
+      } as BarOptions);
+      return {
+        ...drawing,
+        options: {
+          ...drawing.options,
+          marks: drawing.options.marks.map((one, index) => (index === at ? mark : one)),
+        },
+        marks: { bars: { ...info, table: own } },
+      };
+    });
+
+  it("passes as it is, and drawn again as it is", async () => {
+    expect(faultsOf(await registry.load("timeline"), "timeline", result(), settings)).toEqual([]);
+    expect(faultsOf(await barsChanged(() => ({})), "timeline", result(), settings)).toEqual([]);
+  });
+
+  it("fails where every bar stands on one line: they cover each other", async () => {
+    const mutant = await barsChanged(({ columns, options, rows }) => {
+      const line = String(options.y);
+      const { codes, dictionary } = rows.categories(line);
+      const first = encodedCategory(
+        Int32Array.from(codes, () => codes[0] ?? 0),
+        [...dictionary],
+      );
+      return { columns: { ...columns, [line]: first } };
+    });
+    expect(faultsOf(mutant, "timeline", result(), settings)).toEqual([
+      expect.stringMatching(/bars are drawn over another on their line/),
+    ]);
+  });
+
+  it("fails where its bars go on past their end, or start before their start", async () => {
+    for (const change of [{ to: (x: number) => x + 4 }, { from: (x: number) => x - 4 }]) {
+      const mutant = await barsChanged(() => change);
+      expect(faultsOf(mutant, "timeline", result(), settings)).toContainEqual(
+        expect.stringMatching(/rows have no bar from their start to their end/),
+      );
+    }
+  });
+
+  it("fails where a bar that ended is drawn with a head, as one still open", async () => {
+    const mutant = await barsChanged(() => ({ headed: true, to: (x) => x - 8 }));
+    expect(faultsOf(mutant, "timeline", result(), settings)).toContainEqual(
+      expect.stringMatching(/rows have no bar from their start to their end/),
+    );
+  });
+
+  it("fails where its fields say its bars start at their end", async () => {
+    const mutant = await barsChanged(({ options }) => ({
+      options: { ...options, x: ["ended_at", (options.x as readonly string[])[1] ?? ""] } as never,
+    }));
+    expect(faultsOf(mutant, "timeline", result(), settings)).toContainEqual(
+      "Starts chose “Started at”, which nothing drawn reads",
+    );
+  });
+
+  it("fails where its bars are drawn in another color than their series'", async () => {
+    const mutant = await barsChanged(() => ({ color: () => "#123456" }));
+    expect(faultsOf(mutant, "timeline", result(), settings)).toEqual([
+      expect.stringMatching(/rows' bars are drawn in another color than their series'/),
+    ]);
+  });
+
+  it("fails where a bar starts an hour late: Herceg is handed other times", async () => {
+    const mutant = await barsChanged(({ columns, rows }) => {
+      const late = Float64Array.from(rows.numbers("started_at"), (at) => at + 3_600_000);
+      return { columns: { ...columns, started_at: time(late) } };
+    });
+    expect(faultsOf(mutant, "timeline", result(), settings)).toContainEqual(
+      expect.stringContaining("bars hands Herceg 6 rows the result does not hold"),
+    );
+  });
+});
+
+describe("a map whose regions are not their countries'", () => {
+  const result = () => base("count by country code, over the world");
+
+  /** A map of countries whose regions are made again, of their table and their options. */
+  const regionsChanged = (
+    change: (
+      rows: HercegTable,
+      options: Parameters<typeof geoshape>[1],
+    ) => ReturnType<typeof geoshape>,
+  ) =>
+    changed("countries", (input, build) => {
+      const drawing = chart(build(input));
+      const [ground, regions] = drawing.options.marks;
+      const spec = specOf(regions);
+      const info = drawing.marks.regions;
+      if (ground === undefined || spec === undefined || info === undefined) {
+        throw new Error("no regions");
+      }
+      const mark = change(info.table, optionsOf<Parameters<typeof geoshape>[1]>(spec));
+      const { table: own } = mark as unknown as { table: HercegTable };
+      return {
+        ...drawing,
+        options: { ...drawing.options, marks: [ground, mark] },
+        marks: { regions: { ...info, table: own } },
+      };
+    });
+
+  it("passes as it is", async () => {
+    expect(faultsOf(await registry.load("countries"), "countries", result(), {})).toEqual([]);
+  });
+
+  it("fails where each country's shape is the next one's: it stands where another does", async () => {
+    const mutant = await regionsChanged((rows, options) => {
+      const shape = String(options?.geometry);
+      const { codes, set } = rows.geometries(shape);
+      const next = Int32Array.from(codes, (_, row) => codes[(row + 1) % codes.length] ?? -1);
+      const { codes: names, dictionary } = rows.categories("country");
+      const columns: Record<string, ColumnInput> = {
+        country: encodedCategory(Int32Array.from(names), [...dictionary]),
+        count: Float64Array.from(rows.numbers("count")),
+        [shape]: geometry(set, next),
+      };
+      return geoshape(table(columns), options);
+    });
+    expect(faultsOf(mutant, "countries", result(), {})).toContainEqual(
+      expect.stringMatching(/regions stand where another country does/),
+    );
+  });
+
+  it("fails where its color scale runs past its values: a region is not its value's color", async () => {
+    const mutant = await regionsChanged((rows, options) =>
+      geoshape(rows, { ...options, colorDomain: [0, 80] }),
+    );
+    expect(faultsOf(mutant, "countries", result(), {})).toContainEqual(
+      expect.stringMatching(/regions are not drawn in the color their value takes on the scale/),
+    );
+  });
+});
+
+describe("arrows that do not go from the number before to the number after", () => {
+  /** Arrows made again, of their table's columns and their options. */
+  const arrowsChanged = (
+    change: (
+      columns: Record<string, ColumnInput>,
+      options: Parameters<typeof segment>[1],
+    ) => ReturnType<typeof segment>,
+  ) =>
+    changed("change", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.arrows;
+      if (spec === undefined || info === undefined) throw new Error("no arrows");
+      const columns: Record<string, ColumnInput> = {};
+      for (const name of info.table.fields()) {
+        if (info.table.kind(name) === "category") {
+          const { codes, dictionary } = info.table.categories(name);
+          columns[name] = encodedCategory(Int32Array.from(codes), [...dictionary]);
+        } else columns[name] = Float64Array.from(info.table.numbers(name));
+      }
+      const mark = change(columns, optionsOf<Parameters<typeof segment>[1]>(spec));
+      const { table: own } = mark as unknown as { table: HercegTable };
+      return {
+        ...drawing,
+        options: { ...drawing.options, marks: [mark] },
+        marks: { arrows: { ...info, table: own } },
+      };
+    });
+
+  it("passes as it is, in each order", async () => {
+    const own = await registry.load("change");
+    for (const sort of ["data", "descending", "ascending"]) {
+      expect(faultsOf(own, "change", revenueByYear(), { sort }), sort).toEqual([]);
+    }
+  });
+
+  it("fails where they go from the number after to the one before: their tooltips say otherwise", async () => {
+    const mutant = await arrowsChanged((columns, options) =>
+      segment(table(columns), { ...options, x: ["this_year", "last_year"] }),
+    );
+    expect(faultsOf(mutant, "change", revenueByYear(), {})).toEqual([
+      "7 arrows are not drawn between the numbers they name",
+      "7 arrows are too short to show the way they point",
+    ]);
+  });
+
+  it("fails where a change too small to see is drawn between its own ends", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "team", baseType: "string" },
+        ...["before", "after"].map((name) => ({
+          name,
+          baseType: "integer" as const,
+          kind: "aggregation" as const,
+        })),
+      ],
+      [
+        ["A", 4000, 4001],
+        ["B", 0, 9000],
+      ],
+    );
+    expect(faultsOf(await registry.load("change"), "change", result, {})).toEqual([]);
+    const mutant = await arrowsChanged((columns, options) =>
+      segment(table(columns), { ...options, x: ["before", "after"] }),
+    );
+    expect(faultsOf(mutant, "change", result, {})).toEqual([
+      "1 arrows are too short to show the way they point",
+    ]);
+  });
+
+  it("fails where an arrow is drawn further than its head takes to be seen", async () => {
+    const mutant = await arrowsChanged((columns, options) => {
+      const [, to = ""] = options.x as unknown as string[];
+      const past = Float64Array.from(columns[to] as Float64Array, (value) => value * 1.4);
+      const lengthened: Record<string, ColumnInput> = { ...columns, past };
+      return segment(table(lengthened), { ...options, x: ["last_year", "past"] });
+    });
+    expect(faultsOf(mutant, "change", revenueByYear(), {})).toContainEqual(
+      expect.stringMatching(/^\d+ arrows are not drawn between the numbers they name$/),
+    );
+  });
+
+  it("fails where they have no heads: nothing says which way they go", async () => {
+    const mutant = await arrowsChanged((columns, options) =>
+      segment(table(columns), { ...options, caps: { from: "dot" } }),
+    );
+    expect(faultsOf(mutant, "change", revenueByYear(), {})).toEqual([
+      "7 rows have no arrowhead where they end",
+    ]);
+  });
+
+  it("fails where rises and falls are one series: their color says nothing", async () => {
+    const mutant = await arrowsChanged((columns, options) => {
+      const direction = String((options as { series?: unknown }).series);
+      const one = encodedCategory(new Int32Array(8), ["rise"]);
+      return segment(table({ ...columns, [direction]: one }), options);
+    });
+    expect(faultsOf(mutant, "change", revenueByYear(), {})).toEqual([
+      "arrows that point one way are not one series, apart from the others",
+    ]);
+  });
+
+  it("fails where an arrow between two rows is another name's: it is not between its rows", async () => {
+    const mutant = await changed("change", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.arrows;
+      if (info?.members === undefined) throw new Error("no pairs");
+      const [first = [], ...others] = info.members;
+      return { ...drawing, marks: { arrows: { ...info, members: [...others, first] } } };
+    });
+    const result = base("count by team and region");
+    expect(faultsOf(await registry.load("change"), "change", result, {})).toEqual([]);
+    expect(faultsOf(mutant, "change", result, {})).toContainEqual(
+      expect.stringMatching(/not drawn between two rows of one number/),
+    );
+  });
+
+  it("fails where a swap turns the names of the two ends and not the arrows", async () => {
+    const mutant = await changed("change", (input, build) => {
+      const drawing = chart(build(input));
+      const fields = (drawing.options.fields ?? []) as FieldRule[];
+      const [from, to] = (specOf(drawing.options.marks[0])?.x ?? []) as string[];
+      return {
+        ...drawing,
+        options: {
+          ...drawing.options,
+          fields: fields.map((rule) =>
+            rule.match === from
+              ? { ...rule, match: to ?? "" }
+              : rule.match === to
+                ? { ...rule, match: from ?? "" }
+                : rule,
+          ),
+        },
+      };
+    });
+    expect(faultsOf(mutant, "change", base("count by team and region"), {})).toEqual([
+      expect.stringMatching(/^3 tooltips say what no row is/),
+    ]);
+  });
+
+  it("fails where the names run in another order than the results do", async () => {
+    const mutant = await changed("change", (input, build) => {
+      const drawing = chart(build(input));
+      const { y } = drawing.options;
+      const domain = y !== undefined && "domain" in y && Array.isArray(y.domain) ? y.domain : [];
+      return {
+        ...drawing,
+        options: { ...drawing.options, y: { domain: domain.map(String).reverse() } },
+      };
+    });
+    expect(faultsOf(mutant, "change", revenueByYear(), {})).toEqual([
+      expect.stringMatching(/^its axis runs Beauty, Sports, .*; the results run Electronics, /),
+    ]);
   });
 });

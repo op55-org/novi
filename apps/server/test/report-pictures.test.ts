@@ -7,7 +7,7 @@ import {
   drawsAsPicture,
   drawVisualization,
 } from "@novi/viz";
-import { revenueByMonth } from "@novi/viz/fixtures";
+import { makeResult, revenueByMonth } from "@novi/viz/fixtures";
 import { Resvg } from "@resvg/resvg-js";
 import { afterAll, expect, it, vi } from "vitest";
 import { emailMessage } from "../src/channels/email-message.ts";
@@ -36,6 +36,23 @@ it("the rasterizer refuses a file reference itself", () => {
 });
 
 const registry = createVisualizationRegistry(builtinVisualizations());
+
+/** One number by category and by a year of just two, as the builder gives this year and last. */
+const revenueOfTwoYears = (): ResultSet =>
+  makeResult(
+    [
+      { name: "category", displayName: "Category", baseType: "string" },
+      { name: "year", displayName: "Year", baseType: "string" },
+      { name: "revenue", displayName: "Revenue", baseType: "decimal", kind: "aggregation" },
+    ],
+    [
+      ["Books", "2025", 38_400],
+      ["Books", "2026", 35_100],
+      ["Toys", "2025", 22_700],
+      ["Toys", "2026", 31_900],
+    ],
+  );
+
 it.each(registry.list())(
   "writes the app's static picture or displayed rows for $id",
   async (definition) => {
@@ -95,6 +112,26 @@ it.each(registry.list())(
     if (drawing.kind === "tile") expect(picture.description.length).toBeGreaterThan(0);
   },
 );
+
+it.each([
+  { id: "calendar", what: "weeks across" },
+  { id: "calendar", what: "a row a month", settings: { layout: "months" } },
+  { id: "timeline", what: "lanes" },
+  { id: "change", what: "two numbers" },
+  { id: "change", what: "two years of one number", result: revenueOfTwoYears },
+  { id: "countries", what: "a continent" },
+])("draws a $id of $what in an email, and says what it is of", async (one) => {
+  const example = await registry.get(one.id)?.example?.();
+  if (!example) throw new Error();
+  const result = one.result?.() ?? example.result;
+  const choice = { type: one.id, settings: one.settings ?? {} };
+  const part = await answerPart("Shop", result, choice);
+  expect(part.answer.kind).toBe("picture");
+  expect(part.file?.content.readUInt32BE(16)).toBeGreaterThanOrEqual(1120);
+  expect(part.html).not.toContain("<table");
+  expect(part.text).toContain(`${result.rowCount} rows. Open in Novi to see the chart.`);
+  expect(part.text).toContain("Data as of");
+});
 
 it("reuses an identical authorized picture within one sending only and draws for a phone", async () => {
   const example = await registry

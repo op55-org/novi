@@ -208,12 +208,7 @@ export function fieldRulesWithIssues(
  * rules end with (a later rule's mappings replace earlier ones whole).
  */
 function emptyRule(rules: readonly FieldRule[], name: string, fallback: string): FieldRule {
-  let mappings: readonly ValueMapping[] = [];
-  for (const rule of rules) {
-    if (rule.match !== name) continue;
-    if (rule.mappings === false) mappings = [];
-    else if (rule.mappings !== undefined) mappings = rule.mappings;
-  }
+  const mappings = mappingsOf(rules, name);
   const text = missingText(rules, name) ?? fallback;
   return {
     match: name,
@@ -226,6 +221,15 @@ function emptyRule(rules: readonly FieldRule[], name: string, fallback: string):
       ),
     ],
   };
+}
+
+/** The value mappings the rules end with for a column: a later rule's replace earlier ones whole. */
+export function mappingsOf(rules: readonly FieldRule[], name: string): readonly ValueMapping[] {
+  let mappings: readonly ValueMapping[] = [];
+  for (const rule of rules) {
+    if (rule.match === name && rule.mappings !== undefined) mappings = rule.mappings || [];
+  }
+  return mappings;
 }
 
 /** The missing text the rules end with for a column, where they give one. */

@@ -106,6 +106,9 @@ function wordsOf(
       if (control === undefined) return { source: UNNAMED, values: {} };
       return instead(control, setting, issue.shown, context);
   }
+  if (control === undefined && issue.message.includes("{setting}")) {
+    return { source: UNNAMED, values: {} };
+  }
   return {
     source: issue.message,
     values: {
@@ -212,7 +215,10 @@ function entryName(context: IssueContext, name: string): string {
 }
 
 /** The name people see for a column: the name it was saved under, else its display name. */
-function nameOf(context: Pick<IssueContext, "stored" | "columns">, column: string): string {
+function nameOf(
+  context: Pick<IssueContext, "stored" | "columns" | "panel">,
+  column: string,
+): string {
   return (
     savedName(context, column) ??
     columnNamed(context.columns, column)?.displayName ??

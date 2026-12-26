@@ -23,6 +23,7 @@ export interface NoticeCase {
 }
 
 const MONTH = { name: "month", displayName: "Month", baseType: "datetime", unit: "month" } as const;
+const DAY = { name: "day", displayName: "Day", baseType: "datetime", unit: "day" } as const;
 const TEAM = { name: "team", displayName: "Team", baseType: "string" } as const;
 const REGION = { name: "region", displayName: "Region", baseType: "string" } as const;
 const COUNT = {
@@ -74,6 +75,20 @@ const signed = () =>
       [FEB, "A", 30],
       [FEB, "B", -40],
     ],
+  );
+/** Jobs of teams, each from a start to an end, at days of January 2026. */
+const jobs = (rows: readonly (readonly [string, number, number | null])[]) =>
+  fixtures.makeResult(
+    [
+      TEAM,
+      { name: "started_at", displayName: "Started at", baseType: "datetime", kind: "raw" },
+      { name: "ended_at", displayName: "Ended at", baseType: "datetime", kind: "raw" },
+    ],
+    rows.map(([team, from, to]) => [
+      team,
+      Date.UTC(2026, 0, from),
+      to === null ? null : Date.UTC(2026, 0, to),
+    ]),
   );
 /** Averages by team and region, A and East on two rows. */
 const averages = () => fixtures.averageByTeamAndRegion();
@@ -127,6 +142,21 @@ export const NOTICES: readonly NoticeCase[] = [
         ],
       ),
     settings: { x: "point_x", y: "point_y", size: "count", legend: "right" },
+  },
+  {
+    source: "Color shows {column}. There is no room for its key.",
+    where: "beside",
+    type: "heatmap",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        [
+          ["A", "East", 3],
+          ["B", "West", 10],
+        ],
+      ),
+    settings: {},
+    context: { ...withResources, width: 125, height: 62 },
   },
   {
     source: "Shares of {column} in the chart are approximate.",
@@ -262,6 +292,21 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
+    source: "{count} rows have a {column} too large to draw and are not shown.",
+    where: "beside",
+    type: "pie",
+    // A number of four hundred digits, which no double is near.
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, { ...COUNT, encoding: "string" }],
+        [
+          ["A", "3"],
+          ["B", "9".repeat(400)],
+        ],
+      ),
+    settings: {},
+  },
+  {
     source: "{count} rows have a negative {column} and are not shown.",
     where: "beside",
     type: "pie",
@@ -347,6 +392,90 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { sparkline: false },
   },
   {
+    source: "{count} earlier days are not shown, for want of room.",
+    where: "beside",
+    type: "calendar",
+    // Five years in a column a week, in a drawing 640 pixels wide.
+    result: () =>
+      fixtures.makeResult(
+        [DAY, COUNT],
+        fixtures.periods({ year: 2021, month: 1 }, 1826, "day").map((day, at) => [day, at + 1]),
+      ),
+    settings: { layout: "weeks" },
+  },
+  {
+    source: "{count} rows have a {column} that is not on the map and are not shown.",
+    where: "beside",
+    type: "countries",
+    result: () =>
+      fixtures.makeResult(
+        [
+          {
+            name: "country",
+            displayName: "Country",
+            baseType: "string",
+            semanticType: "country",
+          },
+          COUNT,
+        ],
+        [
+          ["France", 3],
+          ["Atlantis", 10],
+        ],
+      ),
+    settings: {},
+  },
+  {
+    source: "{count} rows have no other {column} to compare with and are not shown.",
+    where: "beside",
+    type: "change",
+    // B has no count before.
+    result: () =>
+      fixtures.makeResult(
+        [
+          { name: "team", displayName: "Team", baseType: "string" },
+          { name: "version", displayName: "Version", baseType: "string" },
+          COUNT,
+        ],
+        [
+          ["A", "Plan", 3],
+          ["A", "Actual", 5],
+          ["B", "Actual", 4],
+        ],
+      ),
+    settings: {},
+  },
+  {
+    source: "{count} rows end before they start and are not shown.",
+    where: "beside",
+    type: "timeline",
+    result: () =>
+      jobs([
+        ["A", 2, 9],
+        ["B", 8, 3],
+      ]),
+    settings: {},
+  },
+  {
+    source: "{count} rows have no {column} and are drawn as still open.",
+    where: "beside",
+    type: "timeline",
+    result: () =>
+      jobs([
+        ["A", 2, 9],
+        ["B", 4, null],
+      ]),
+    settings: {},
+  },
+  {
+    source: "{count} rows are not shown, for want of room.",
+    where: "beside",
+    type: "timeline",
+    // Eighty jobs of one team at one time, in a drawing 360 pixels high.
+    result: () => jobs(Array.from({ length: 80 }, () => ["A", 2, 9] as const)),
+    settings: {},
+  },
+  {
     source: "{count} rows go past the ends set for the axis and are cut off.",
     where: "beside",
     type: "bar",
@@ -373,6 +502,28 @@ export const NOTICES: readonly NoticeCase[] = [
     type: "pie",
     result: byTeam,
     settings: { maxSlices: 2 },
+  },
+  {
+    source:
+      "{count} rows are not shown: their {column} is not among the {limit} with the most rows.",
+    where: "beside",
+    type: "violin",
+    // Forty-one teams, one more than there is room for, the last of one row.
+    result: () =>
+      fixtures.makeResult(
+        [
+          { ...TEAM, kind: "raw" },
+          {
+            name: "amount",
+            displayName: "Amount",
+            baseType: "float",
+            kind: "raw",
+            role: "measure",
+          },
+        ],
+        Array.from({ length: 81 }, (_, index) => [`Team ${(index % 41) + 1}`, index]),
+      ),
+    settings: {},
   },
   {
     source:
@@ -521,6 +672,97 @@ export const NOTICES: readonly NoticeCase[] = [
         ],
       ),
     settings: { colorScale: "log" },
+  },
+  {
+    source: "{count} rows are not shown: their links are not among the {limit} widest.",
+    where: "beside",
+    type: "network",
+    // Every pair of 24 places: 552 links, more than are drawn.
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        Array.from({ length: 24 * 24 }, (_, at) => [
+          `P${Math.floor(at / 24)}`,
+          `P${at % 24}`,
+          at + 1,
+        ]).filter(([from, to]) => from !== to),
+      ),
+    settings: {},
+  },
+  {
+    source: "{count} rows link something to itself and are not shown.",
+    where: "beside",
+    type: "network",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        [
+          ["A", "B", 3],
+          ["B", "B", 2],
+        ],
+      ),
+    settings: {},
+  },
+  {
+    source: "{count} rows have no {column}: what they name is drawn with no link.",
+    where: "beside",
+    type: "network",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        [
+          ["A", "B", 3],
+          ["C", null, 2],
+        ],
+      ),
+    settings: {},
+  },
+  {
+    source: "{count} rows are of smaller groups, drawn as part of the group around them.",
+    where: "beside",
+    type: "tree",
+    // Seventy regions in two teams, more than there is room for.
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        Array.from({ length: 70 }, (_, at) => [`Team ${at % 2}`, `Region ${at}`, at + 1]),
+      ),
+    settings: {},
+  },
+  {
+    source: "{setting}: at least {least} are needed; those that fit are drawn.",
+    where: "beside",
+    type: "tree",
+    result: fixtures.revenueByProduct,
+    settings: { path: ["product__title"] },
+  },
+  {
+    source: "{setting}: {column} is chosen twice and used once.",
+    where: "beside",
+    type: "treemap",
+    result: fixtures.revenueByProduct,
+    settings: { path: ["product__title", "product__title"] },
+  },
+  {
+    source: "{setting}: {column} is left out; no more than {limit} can be used.",
+    where: "beside",
+    type: "funnel",
+    result: fixtures.revenueByProduct,
+    settings: { path: ["product__title", "product__category"] },
+  },
+  {
+    source: "Hexagons need rows; the question's bins are drawn as squares.",
+    where: "beside",
+    type: "density",
+    result: fixtures.ordersByTotalAndDiscountBins,
+    settings: { shape: "hexagons" },
+  },
+  {
+    source: "The question groups both numbers into bins; those are the cells drawn.",
+    where: "beside",
+    type: "density",
+    result: fixtures.ordersByTotalAndDiscountBins,
+    settings: { cells: 20 },
   },
   {
     source: "A logarithmic axis needs values above zero; the x axis is linear.",

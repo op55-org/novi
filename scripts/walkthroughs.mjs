@@ -335,10 +335,16 @@ const WALKTHROUGHS = [
   },
   { name: "changed-person", script: "changed-person.mjs" },
   { name: "public-links", script: "public-links.mjs" },
+  { name: "distribution-relations", script: "distribution-relations.mjs" },
   {
     name: "subscriptions",
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
+  },
+  {
+    name: "time-and-place-charts",
+    script: "time-and-place-charts.mjs",
+    prepare: { script: "time-and-place-charts-prepare.mjs", dataDir: true },
   },
   {
     name: "guide-pictures",

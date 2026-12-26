@@ -1,4 +1,4 @@
-import { pivotColumns, type ViewWindowAnswer } from "@novi/core";
+import { type ClickedValue, pivotColumns, type ViewWindowAnswer } from "@novi/core";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import type { GridPivotSort } from "herceg/grid/remote";
 import { describe, expect, it, vi } from "vitest";
@@ -131,6 +131,20 @@ async function models(
   };
 }
 
+/**
+ * A click's values as a pivot read in windows names them: a number of
+ * several rows is of every one holding its keys, and its groups, which no
+ * window brings, are said only where the keys name one in full.
+ */
+const unlisted = (values: readonly ClickedValue[]): ClickedValue[] => {
+  const full = values.filter((value) => !("of" in value)).length === 2;
+  return values.map((value) =>
+    "of" in value && value.of !== undefined && !full
+      ? { column: value.column, of: [], ...(value.whole ? { whole: true } : {}) }
+      : value,
+  );
+};
+
 describe("the same pivot of the whole answer in the page and in windows", () => {
   for (const measures of [
     [amount],
@@ -147,8 +161,8 @@ describe("the same pivot of the whole answer in the page and in windows", () => 
           expect(pair.remote).toEqual(pair.local);
           for (let r = 0; r < pair.local.rows.length; r++)
             for (let i = 0; i < pair.local.titles.length; i++) {
-              const [here, there] = pair.clicks(r, i);
-              expect(there, `row ${r} column ${i}`).toEqual(here);
+              const [here = [], there] = pair.clicks(r, i);
+              expect(there, `row ${r} column ${i}`).toEqual(unlisted(here));
             }
           expect(pair.server.asked.map((a) => a.window.part)).toEqual([
             "across",
@@ -178,8 +192,8 @@ describe("the same pivot of the whole answer in the page and in windows", () => 
     try {
       expect(pair.remote).toEqual(pair.local);
       for (const row of [0, 1, 2]) {
-        const [here, there] = pair.clicks(row, row + 1);
-        expect(there).toEqual(here);
+        const [here = [], there] = pair.clicks(row, row + 1);
+        expect(there).toEqual(unlisted(here));
       }
     } finally {
       pair.close();
@@ -535,8 +549,8 @@ describe("what a remote pivot can show", () => {
       expect(pair.remote.totals).toEqual(pair.local.totals);
       for (const row of [0, 1])
         for (const column of [0, 1, 2]) {
-          const [here, there] = pair.clicks(row, column);
-          expect(here).toEqual(there);
+          const [here = [], there] = pair.clicks(row, column);
+          expect(there).toEqual(unlisted(here));
         }
       expect(pair.clicks(1, 1)[1]?.map((v) => ("value" in v ? v.value : null))).toEqual([
         big,

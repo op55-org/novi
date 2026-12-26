@@ -1,11 +1,10 @@
-import { columnHint, type Json, type ResultColumn, viewGroups } from "@novi/core";
+import { columnHint, type Json, type ResultColumn } from "@novi/core";
 import {
-  accepts,
+  acceptsColumn,
+  type ColorControl,
   type ColumnControl,
   type ColumnFilter,
-  family,
   holdersOf,
-  isAdditive,
   type MemberControl,
   measureNames,
   membersOf,
@@ -51,15 +50,20 @@ function translated(text: string | undefined): string | undefined {
   return text === undefined ? undefined : t(text);
 }
 
-/** A row's common props: its name, help, changed mark, and reset. */
+/**
+ * A row's common props: its name, help (what the drawing says of the
+ * setting for this answer, else the control's own), changed mark, and reset.
+ */
 function rowProps(
   control: { label: string; help?: string | undefined },
   path: SettingPath,
   context: PanelContext,
 ) {
+  const [key] = path;
+  const own = path.length === 1 && typeof key === "string" ? context.settingHelp?.[key] : undefined;
   return {
     label: t(control.label),
-    help: control.help ? t(control.help) : undefined,
+    help: translated(own ?? control.help),
     changed: isChanged(context.stored, path),
     onReset: () => context.reset(path),
   };
@@ -137,7 +141,7 @@ export function ToggleSetting({ control, path, current, context }: ControlProps<
         <Switch
           checked={checked}
           onCheckedChange={(next) => context.set(path, next)}
-          description={translated(context.settingHelp?.[control.key]) ?? row.help}
+          description={row.help}
         >
           {row.changed ? <span className="viz-setting__mark" aria-hidden /> : null}
           {row.label}
@@ -218,15 +222,7 @@ export function fittingColumns(
   columns: readonly ResultColumn[],
   filter: ColumnFilter,
 ): ResultColumn[] {
-  return columns.filter((column) =>
-    accepts(filter, {
-      role: column.role,
-      family: family(column),
-      semanticType: column.semanticType,
-      additive: isAdditive(column),
-      groups: viewGroups(column),
-    }),
-  );
+  return columns.filter((column) => acceptsColumn(filter, column, columns));
 }
 
 /**
@@ -494,12 +490,13 @@ export function ColorSetting({
   path,
   current,
   context,
-}: ControlProps<{ kind: "color"; label: string; help?: string | undefined }>) {
+}: ControlProps<Pick<ColorControl, "kind" | "label" | "help" | "automatic">>) {
   const name = useId();
   const stored = storedAt(context.stored, path);
   const slot = slotOf(stored);
   const names = paletteNames();
-  const automatic = typeof current === "string" ? current : paletteColor(0, "auto");
+  const automatic =
+    control.automatic ?? (typeof current === "string" ? current : paletteColor(0, "auto"));
   const row = rowProps(control, path, context);
   return (
     <SettingRow {...row} labelAs="group">

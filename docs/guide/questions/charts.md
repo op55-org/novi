@@ -17,18 +17,24 @@ the two.
 | Where a number stands now against the period before | **Trend**, of a number by month or another unit of time |
 | A number against a target | **Progress**, or **Gauge** when ranges matter |
 | Change over time | **Line**. **Area** when the parts add up to a whole |
+| A number for every day | **Calendar** |
+| When each thing starts and ends | **Timeline** |
 | Amounts side by side | **Bar**. **Row** when names are long or many |
 | Two measures of different size over time | **Combo**: bars and a line, each with its own axis |
+| How far each amount moved between two numbers | **Before and after** |
 | How steps lead from one total to another | **Waterfall** |
 | Parts of a whole | **Pie** for a few parts, **Treemap** for many, **Sunburst** for parts within parts |
+| How groups divide into smaller ones | **Tree** |
 | How many are left after each step | **Funnel** |
 | Two numbers against each other | **Scatter** |
-| How values spread | **Histogram**, or **Box plot** to compare groups |
+| Where many rows of two numbers gather | **Density** |
+| How values spread | **Histogram**. **Box plot** or **Violin** to compare groups |
 | Two groupings at once | **Heatmap** for the pattern, **Pivot table** for the numbers |
 | What goes where | **Sankey** |
+| What is linked to what | **Network** |
 | One thing judged on several scales | **Radar** |
 | Prices over time | **Candlestick** |
-| Places | **Map of points** |
+| Places | **Map of points**, or **Map of countries** |
 | The rows themselves | **Table** |
 
 [Chart types](../reference/charts.md) lists the least each one draws, and

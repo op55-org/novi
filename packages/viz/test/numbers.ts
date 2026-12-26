@@ -65,14 +65,18 @@ function placedColumn(result: ResultSet, name: string): Placed | undefined {
     const value = valueAt(data, row);
     digits.push(typeof value === "string" ? value : undefined);
   }
-  if (
-    column === undefined ||
-    typeFamily(column.baseType) !== "number" ||
-    !digits.some((text) => text !== undefined)
-  ) {
-    columns.set(name, null);
-    return undefined;
-  }
+  const placed =
+    column !== undefined &&
+    typeFamily(column.baseType) === "number" &&
+    digits.some((text) => text !== undefined)
+      ? place(digits)
+      : null;
+  columns.set(name, placed);
+  return placed ?? undefined;
+}
+
+/** Numbers written as digits, each at its double by the rule. */
+function place(digits: readonly (string | undefined)[]): Placed {
   // The finest place any value uses, so every value is a whole number of its units.
   const scale = Math.max(
     0,
@@ -94,15 +98,44 @@ function placedColumn(result: ResultSet, name: string): Placed | undefined {
     at.set(one, value);
     byValue.set(value, written(one, scale));
   }
-  const placed: Placed = {
+  return {
     values: Float64Array.from(exact, (one) =>
       one === undefined ? Number.NaN : (at.get(one) ?? Number.NaN),
     ),
     digits: exact.map((one) => (one === undefined ? undefined : written(one, scale))),
     byValue,
   };
-  columns.set(name, placed);
-  return placed;
+}
+
+/**
+ * The columns a mark draws along one axis (a segment's two ends), placed as
+ * one: a number of either stands at one double, in the order of them all.
+ * Undefined where no column of them is carried as digits.
+ */
+function placedTogether(
+  result: ResultSet,
+  names: readonly string[],
+): Map<string, Placed> | undefined {
+  if (!names.some((name) => placedColumn(result, name) !== undefined)) return undefined;
+  const texts = names.flatMap((name) =>
+    Array.from({ length: result.rowCount }, (_, row) => textAt(result, name, row)),
+  );
+  const { values, digits, byValue } = place(texts);
+  return new Map(
+    names.map((name, index) => {
+      const [from, to] = [index * result.rowCount, (index + 1) * result.rowCount];
+      return [name, { values: values.slice(from, to), digits: digits.slice(from, to), byValue }];
+    }),
+  );
+}
+
+/** A number of the result as decimal text, however it is carried; undefined for none. */
+function textAt(result: ResultSet, name: string, row: number): string | undefined {
+  const data = result.data[result.columns.findIndex((column) => column.name === name)];
+  const value = data === undefined ? null : valueAt(data, row);
+  if (typeof value === "string") return value;
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Number.isInteger(value) ? BigInt(value).toString() : String(value);
 }
 
 /** A count of units of 10^-`scale` written as a decimal number, without needless zeros. */
@@ -119,9 +152,14 @@ function written(units: bigint, scale: number): string {
  * digits a column of the doubles the rule places them at. What the suite
  * models of a drawing's geometry, its rows, and its clicks is read from it;
  * what it reads of a drawing's words, from the result as it is (`digitsOf`).
+ * `together` names the columns a mark draws along one axis.
  */
-export function placedResult(result: ResultSet): ResultSet {
-  const changed = result.columns.map((column) => placedColumn(result, column.name));
+export function placedResult(
+  result: ResultSet,
+  together: readonly (readonly string[])[] = [],
+): ResultSet {
+  const joined = new Map(together.flatMap((names) => [...(placedTogether(result, names) ?? [])]));
+  const changed = result.columns.map(({ name }) => joined.get(name) ?? placedColumn(result, name));
   if (changed.every((one) => one === undefined)) return result;
   const placed: ResultSet = {
     ...result,
@@ -136,11 +174,18 @@ export function placedResult(result: ResultSet): ResultSet {
     }),
   };
   origins.set(placed, result);
+  joinedColumns.set(placed, joined);
   return placed;
 }
 
 /** The result each placed result was made of. */
 const origins = new WeakMap<ResultSet, ResultSet>();
+
+/** The columns of a placed result that were placed with another. */
+const joinedColumns = new WeakMap<ResultSet, ReadonlyMap<string, Placed>>();
+
+const placementOf = (result: ResultSet, name: string): Placed | undefined =>
+  joinedColumns.get(result)?.get(name) ?? placedColumn(origins.get(result) ?? result, name);
 
 /**
  * The digits a value of a column stands for, where the result carries the
@@ -148,12 +193,57 @@ const origins = new WeakMap<ResultSet, ResultSet>();
  * a value at; undefined for any other column or value.
  */
 export function digitsOf(result: ResultSet, name: string, value: number): string | undefined {
-  return placedColumn(origins.get(result) ?? result, name)?.byValue.get(value);
+  return placementOf(result, name)?.byValue.get(value);
 }
 
 /** The digits a row of a column carried as digits holds, as the suite writes them; undefined for none. */
 export function rowDigits(result: ResultSet, name: string, row: number): string | undefined {
-  return placedColumn(origins.get(result) ?? result, name)?.digits[row];
+  return placementOf(result, name)?.digits[row];
+}
+
+/**
+ * How far one number of a result is from another, worked out by their
+ * digits and given as digits; undefined where either is none.
+ */
+export function apart(
+  result: ResultSet,
+  from: readonly [name: string, row: number],
+  to: readonly [name: string, row: number],
+): string | undefined {
+  const own = sourceResult(result);
+  const [start, end] = [from, to].map(([name, row]) => textAt(own, name, row));
+  if (start === undefined || end === undefined) return undefined;
+  const scale = Math.max(start.split(".")[1]?.length ?? 0, end.split(".")[1]?.length ?? 0);
+  const [a, b] = [units(start, scale), units(end, scale)];
+  // A number written with an exponent is as near as doubles take it.
+  if (a === undefined || b === undefined) return String(Number(end) - Number(start));
+  return written(b - a, scale);
+}
+
+/**
+ * Compares two numbers, given as digits or as doubles, by their values:
+ * below, at, or above zero as `a` is below, at, or above `b`. A double is
+ * the shortest decimal that names it, as it travels.
+ */
+export function compareNumbers(a: string | number, b: string | number): number {
+  const [x, y] = [a, b].map((value) => {
+    const text = String(value);
+    if (!/e/i.test(text)) return text;
+    // An exponent moves the point: written out by its digits.
+    const [mantissa = "", power = "0"] = text.split(/e/i);
+    const [whole = "", fraction = ""] = mantissa.replace("-", "").split(".");
+    const digits = whole + fraction;
+    const point = whole.length + Number(power);
+    const out =
+      point <= 0
+        ? `0.${"0".repeat(-point)}${digits}`
+        : `${digits.padEnd(point, "0").slice(0, point)}.${digits.slice(point)}`;
+    return mantissa.startsWith("-") ? `-${out}` : out;
+  });
+  const scale = Math.max(x?.split(".")[1]?.length ?? 0, y?.split(".")[1]?.length ?? 0);
+  const [own, other] = [units(x ?? "", scale), units(y ?? "", scale)];
+  if (own === undefined || other === undefined) return Number.NaN;
+  return own < other ? -1 : own > other ? 1 : 0;
 }
 
 /** The unplaced result, for the actual grid model and for exact expectations. */
@@ -189,6 +279,29 @@ export function rowSum(
 ): string | undefined {
   const values = rows.flatMap((row) => rowDigits(result, field, row) ?? []);
   return sumTexts(values);
+}
+
+/**
+ * What a measure adds up to over some rows, whichever way the result
+ * carries it: digits, or doubles by the shortest decimals that name them
+ * (0.1 and 0.2 are 0.3). Rows with no number add nothing; numbers written
+ * with an exponent are added as doubles.
+ */
+export function amountIn(
+  result: ResultSet,
+  field: string,
+  rows: readonly number[],
+): string | number {
+  const data = result.data[result.columns.findIndex((column) => column.name === field)];
+  const texts = rows.flatMap((row) => {
+    const value = data === undefined ? null : valueAt(data, row);
+    const digits = rowDigits(result, field, row);
+    if (digits !== undefined) return [digits];
+    return typeof value === "number" && Number.isFinite(value) ? [String(value)] : [];
+  });
+  return texts.some((text) => text.includes("e"))
+    ? texts.reduce((sum, text) => sum + Number(text), 0)
+    : (sumTexts(texts) ?? 0);
 }
 
 /** Add decimal text at a common precision using the suite's integer parser. */

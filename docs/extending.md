@@ -209,9 +209,9 @@ const panel: SettingsPanel = {
 | Control `kind` | Stores |
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
-| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `minValues` (a grouping of at least that many values), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
+| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), `additive` (numbers that add up), and `exceptSummed` (never a number a summary has for each of its groups), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `coarsest` (times grouped by that unit or a finer one, and single times), `minValues` (a grouping of at least that many values), `values` (one of exactly that many), `groupings` (only over results of that many groupings), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split, or a row for each of another grouping's two values, `"pair"`), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
 | `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. `resolve` reads it with `reader.member` (below). |
-| `color` | A hex color, or nothing for the palette's. |
+| `color` | A hex color, or nothing for the automatic one, which is the palette's first unless `automatic` says another. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
 | `per-series`, `per-column` | Settings by series key or column name, each with its own controls. |
@@ -229,7 +229,9 @@ goal's label once there is a goal), `advanced` (under "More options"),
 and `help`: a few words,
 only where the format cannot be guessed or a wrong value does harm ("A
 share of the whole: 0.02 is 2%."). Name the control well instead of
-explaining it ([How much to say](design.md#how-much-to-say)). Shared
+explaining it ([How much to say](design.md#how-much-to-say)). Where the
+help depends on the answer, the control says `helpFromDrawing`, and the
+drawing gives the words by the setting's key (`settingHelp`). Shared
 sections: `titleSection()`, `axesSection()`, `seriesSection()`,
 `columnsSection()`, `legendControl()`.
 
@@ -250,7 +252,10 @@ result no longer has, with an issue. Where the setting chose what a part
 shows (`gone`), the visualization is not drawn, since drawing another
 column would draw something it was not saved as: the page says which and
 offers to choose again. Where it was one of a list that keeps the rest
-(`columnList` with a minimum of 0), it is `dropped`. `readCommon` reads the
+(`columnList` with a minimum of 0), it is `dropped`. What else of a stored
+list is not taken, a column chosen twice or those past its most, is said
+beside the drawing, as is a list too short for the chart, in whose place
+it draws the columns that fit. `readCommon` reads the
 title, description, and per-column settings every visualization has.
 
 **A choice among the columns another picker holds** is a `member`
@@ -385,9 +390,30 @@ values) is not reported, and a chart's target shows no pointer.
 
 | Kind | How a click is read |
 | --- | --- |
-| `chart` | `marks` names each mark's `dimensions` and `measures` by its `id`; Herceg's click gives the item, and Novi reads its groupings and measure. A mark that reshaped the data gives its own `click(target)`. A time `brush` column lets a brush report a range. |
+| `chart` | `marks` names each mark's `dimensions` and `measures` by its `id`; Herceg's click gives the item, and Novi reads its groupings and measure, and from its `table` which rows of the result its number is of ([below](#the-rows-a-number-counts)). A mark that draws a time by a coarser unit than its column's (a day, of orders by the hour), or by the unit of plain dates, says so in `drawnBy`, and its items stand for that whole period. A mark that reshaped the data gives its own `click(target)`. A time `brush` column lets a brush report a range. |
 | `grid`, `pivot`, `tile` | Built in: a cell, or the cell a tile shows. |
 | `element` | The renderer calls `input.onClick({ values, at, cause })`. Values of columns the result does not have are dropped. |
+
+#### The rows a number counts
+
+A click on a number opens the rows it counts, or nothing. So a mark says
+which rows of the result each row of its table is drawn from:
+
+| The mark's table | Say it by |
+| --- | --- |
+| The result's (`input.table`), or some of its rows (`keptRows`, `rowsOf`) | Nothing: the table knows |
+| Rows in an order or of columns of your own, each one row of the result | `tableOf(columns, source, rows)`, with the source's row of each, undefined for one you filled in |
+| Rows that each combine several: a sum, a day of hours, a pie's "Other", the two rows an arrow goes between | `members` of the mark, the result's rows of each. `summedRows` gives them with its table |
+| Neither | A click on a number of several rows opens none |
+
+The click then names the groups themselves (`ClickedValue.of`), and the
+query library keeps the drill to them, under the measure's own condition.
+In a question of rows, which has no groups, it lists its rows' numbers where
+the mark leaves out other rows of the same name.
+
+A mark that hands Herceg a second table of its own (a network's things,
+beside its links) reads a click on that one as on a mark of its own:
+`clickedValues` over that table and its `members`.
 
 A mark's own `click(target)` and an element's clicks are read by no shared
 rule, so they need cases of their own: click each kind of mark the
@@ -471,8 +497,11 @@ what hold what it draws, and what each click stands for.
   picker `owns` it. Choosing another column in the picker removes it;
   writing it while the picker chooses automatically stores the column
   chosen; and `resolveSettings` reads it only while the picker draws the
-  column it stored. Settings saved with nothing stored for the picker
-  belong to the column it chooses.
+  column it stored. A setting several pickers own, such as the title of
+  what a comparison goes from and to, belongs to every one of them that
+  holds a column: writing it stores them all, and choosing another in any
+  removes it. Settings saved with nothing stored for the picker belong to
+  the column it chooses.
 - Settings are stored with the version of their shape: an
   implementation's `settingsVersion`, 1 where it says nothing, left out
   of what is stored for 1. Changing what a stored key means raises it,
@@ -502,6 +531,7 @@ Whose each setting keyed by a value or a name is:
 | Setting | Keyed by | Belongs to |
 | --- | --- | --- |
 | An axis' title, a number's label | | The column its picker chose (`owns`) |
+| A before and after's axis title, and whether its sides are swapped | | The columns it compares, and the grouping it compares by (`owns`) |
 | `seriesSettings` of a line, area, bar, or row split by a grouping | The grouping's values | "Split by" (`owns`) |
 | `seriesSettings` of a scatter or a map | Values of "Color by" | "Color by" (`owns`) |
 | `seriesSettings` of a radar | Values of "A shape for each" | "A shape for each" (`owns`) |
@@ -608,7 +638,12 @@ over each variation; one still left fails, naming it.
 - reads the columns its settings choose (`test/roles.ts`): which column
   each picker holds is worked out by the suite from the result and the
   stored settings, by the panel's own filters; a mark that reads a column
-  no setting chose fails, as does a choice nothing reads;
+  no setting chose fails, as does a choice nothing reads. Where a chart
+  places its marks by fields of its own (a timeline's bars, on the lines
+  of their lanes), the columns those fields are labelled as count as
+  read, and so do those its tooltip names the mark by; of an arrow
+  between two rows, the number and the groupings those rows tell
+  (`test/compared.ts`);
 - draws what the numbers are (`test/read.ts`): each mark is read back
   from the SVG Herceg draws (`test/drawn.ts`) and compared, row by row,
   with the result's own values. Each value not counted as left out has
@@ -632,8 +667,8 @@ over each variation; one still left fails, naming it.
   falling, as set), legend entries, a pie's and a funnel's labels, a
   tile's number, and every tooltip Herceg writes as a title (up to the
   5,000 it writes in one SVG): those of bars, lines, points, areas,
-  heatmap cells, sectors, funnel stages, and waterfall steps word for
-  word, each held to the result through the column's display, and any
+  heatmap cells, a calendar's days, segments, a map's countries, sectors,
+  funnel stages, and waterfall steps word for word, each held to the result through the column's display, and any
   other chart's for the numbers they write, each one its rows say (a
   value, a group's total, a share, a scale's ends that hold what is
   drawn, or what Herceg reckons of rows within their extent); its text alternative writes a bar's, a line's, an
@@ -643,19 +678,22 @@ over each variation; one still left fails, naming it.
 - ticks a value axis whose measures are whole at whole numbers, each
   where it stands (`test/whole.ts`);
 - draws the items Herceg lists of it, and stands for their rows when
-  clicked (`test/clicks.ts`): Herceg's list of what a static render drew
-  (`renderToSVG(options, { report: "items" })`: each item's key, series,
-  rows, and box) is held to the suite's own working-out of each mark's
-  items (each listed item's rows are an expected item's, inside the
-  plot; an expected item not listed fails unless rows were cut off; a
-  bin Herceg made holds the rows its interval does, the last closed),
+  clicked (`test/clicks.ts`): Herceg's list of what a static render
+  drew (`renderToSVG(options, { report: "items" })`: each item's key,
+  series, rows, and box) is held to the suite's own working-out of each
+  mark's items (each listed item's rows are an expected item's, inside
+  the plot; an expected item not listed fails unless rows were cut off;
+  a bin Herceg made holds the rows its interval does, the last closed),
   and each is clicked with Herceg's key, series, and rows, and read as
-  the page reads it: the values a click names select, among the rows the
-  mark draws, exactly the item's rows, and name a measure only of its one
-  row; a Sankey node names nothing. Only a mark Herceg names unlisted is
-  clicked through items of the suite's own making;
-  `test/items.test.ts` records which marks those are, and why. A
-  table's cells, a pivot's, and a tile are clicked too;
+  the page reads it: the values a click names select, among the rows
+  the mark draws, exactly the item's rows, and name a measure only of
+  its one row; a Sankey node and a hexagon name nothing, and an item
+  whose rows no grouping it draws tells from others (a network's thing, a
+  density's cell of several of a summary's rows) says the groups of its
+  number. Only a mark Herceg names unlisted is clicked through items
+  of the suite's own making; `test/items.test.ts` records which marks
+  those are, and why. A table's cells, a pivot's, and a tile are
+  clicked too;
 - says what a set end cuts off, counted by the suite's own arithmetic,
   and is read the same with its value axis hidden;
 - says each of its notices in its export and in its picture
@@ -683,19 +721,26 @@ For all that, a definition declares:
 | `variations` covering every number and band list of the panel, and a choice of a column that draws series where the suite's first choice cannot (a map colored by its one grouping) | Draw each result with the settings that change it |
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 
-The suite reads Herceg's bars, histograms, lines, areas, points, pies,
-funnels, treemaps, sunbursts, gauges, candles, waterfalls, and heatmaps
-of up to 4,096 cells, and tiles, tables, and pivots. What it knows of a
-kind of Herceg mark is registered once, in `MARK_KINDS`
-(`test/read.ts`): read, or why not (a box plot's quartiles need
-Herceg's method; a Sankey's flows, a radar's spokes, and a map's
-projection are not measured). A chart drawing a kind of mark not
-registered fails, whichever chart it is; a chart adds nothing to the
-list. Marks not read still have their rows accounted for and their
-values held by what they hand Herceg. A visualization that draws itself
-is named, with why, in the `unread` list the suite is given; one named
-there that draws Herceg marks fails, as does one not named that draws
-itself.
+The suite reads Herceg's bars, histograms, lines, areas, points (and
+points that each stand for a group of rows), pies, funnels, treemaps,
+sunbursts, gauges, candles, waterfalls, level spans from one time or number
+to another (Herceg's segments, bars or arrows by their dots and heads, and
+bars a chart draws itself as a `custom` mark of two fields along x on a line
+of y, read by the end its tooltip names, `test/spans.ts`), a map's
+countries, heatmaps (in bands, or between edges) and calendars of up to
+4,096 cells, and tiles, tables, and pivots. What it knows of a kind of
+Herceg mark is registered once, in `MARK_KINDS` (`test/read.ts`): read, or
+why not (a box plot's quartiles need Herceg's method; a violin's outline is
+an estimate its own test holds to one worked out apart; a hexagon is held to
+the rows nearest its center, not to its shape; a network's things and links
+are held by the items Herceg lists, not by where they stand; a Sankey's
+flows, a radar's spokes, and where a map's points stand are not measured). A
+chart drawing a kind of mark not registered fails, whichever chart it is; a
+chart adds nothing to the list. Marks not read still have their rows
+accounted for and their values held by what they hand Herceg. A
+visualization that draws itself is named, with why, in the `unread` list the
+suite is given; one named there that draws Herceg marks fails, as does one
+not named that draws itself.
 
 **Known faults.** A fault the suite finds that is not mended yet is
 listed in `test/known.ts` (and `KNOWN_SMALL` in `test/sizes.ts`) with
@@ -714,20 +759,21 @@ it nor refuses it where Herceg lists it.
 scales its values, draws nothing, drops a row, covers a bar with
 another, covers a month's bar with another, draws its rows in another
 order, clips its bars unsaid, or draws a mark it does not declare; one
-whose axis names A's bar B, B's C, and C's A; one whose legend swaps two
-series' names; one that hands Herceg 100 for 100.4; one that doubles its
-values and says a row is cut off, or only with its value axis hidden; a
-heatmap, a box plot, a Sankey, a radar, and a map that double theirs;
-bars of Cost under Revenue; a heatmap colored by another column, or
-handing Herceg another table than it declares, or with a color scale
-past its values; value labels and tooltips of 999; an axis that names A,
-B, C as X, Y, Z; a line that runs A, C, B; a line whose issues blame
-the wrong column for the row Herceg leaves out; points drawn as diamonds
-and in every symbol; a table whose order and bars whose Show values
-change nothing; clicks that stand for nothing, or all for one team;
-pairs over each other, or in one stack; a heatmap that averages a cell
-and a radar that shows a spoke's last row of a sum; a pivot that adds up
-a measure that does not; and a line that drops its legend on a phone.
+whose axis names A's bar B, B's C, and C's A; one whose legend swaps
+two series' names; one that hands Herceg 100 for 100.4; one that
+doubles its values and says a row is cut off, or only with its value
+axis hidden; a heatmap, a box plot, a violin, a density, a network, a
+tree, a Sankey, a radar, and a map that double theirs; bars of Cost
+under Revenue; a heatmap colored by another column, or handing Herceg
+another table than it declares, or with a color scale past its values;
+value labels and tooltips of 999; an axis that names A, B, C as X, Y,
+Z; a line that runs A, C, B; a line whose issues blame the wrong column
+for the row Herceg leaves out; points drawn as diamonds and in every
+symbol; a table whose order and bars whose Show values change nothing;
+clicks that stand for nothing, or all for one team; pairs over each
+other, or in one stack; a heatmap that averages a cell and a radar that
+shows a spoke's last row of a sum; a pivot that adds up a measure that
+does not; and a line that drops its legend on a phone.
 
 A visualization registered from outside the package runs the suite in one
 line, as `test/extending.test.ts` does:

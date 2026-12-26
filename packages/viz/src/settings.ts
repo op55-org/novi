@@ -202,7 +202,7 @@ export class SettingsReader {
     const others = this.columns.filter(isMeasure).map(({ name }) => name);
     const apart = measureNames([...new Set([...names, ...others, column])], (name) =>
       columnNamed(this.columns, name) === undefined
-        ? (savedName(this, name) ?? columnHint(name) ?? "Missing column")
+        ? (savedName({ stored: this.stored }, name) ?? columnHint(name) ?? "Missing column")
         : title(name),
     );
     return { column: apart.get(column) ?? column, instead: apart.get(instead) ?? instead };
@@ -229,6 +229,15 @@ export class SettingsReader {
       reason: "unfit",
       message: "{column} can no longer be used there.",
     });
+  }
+
+  /** What of a stored list was not taken as it is, in words of its own. */
+  private untaken(
+    key: string,
+    message: string,
+    about: Pick<SettingIssue, "column" | "values">,
+  ): void {
+    this.issues.push({ key, reason: "unmet", message, ...about });
   }
 
   /**
@@ -268,7 +277,9 @@ export class SettingsReader {
    * Several columns: those stored that the result has and `accept` takes,
    * in the stored order; `fallback()` when none are left (or fewer than `min`).
    * A list that may be empty (`min` 0) keeps the rest of its columns when
-   * one is gone; any other names what a part of the drawing shows.
+   * one is gone; any other names what a part of the drawing shows. What of
+   * the list is not taken is said: a column stored twice, those past
+   * `max`, and a list of too few, in whose place others are drawn.
    */
   columnList(
     key: string,
@@ -290,6 +301,8 @@ export class SettingsReader {
     if (value === undefined || value === null) return automatic();
     if (!Array.isArray(value)) return this.wrong(key, automatic());
     const kept: string[] = [];
+    const twice = new Set<string>();
+    const said = this.issues.length;
     let unnamed = false;
     for (const entry of value) {
       if (typeof entry !== "string") {
@@ -302,6 +315,20 @@ export class SettingsReader {
       else if (heldBy !== undefined) this.shared(key, entry, heldBy);
       else if (!accept(column)) this.unfit(key, entry);
       else if (!kept.includes(entry)) kept.push(entry);
+      else twice.add(entry);
+    }
+    const unsaid = this.issues.length === said && !unnamed;
+    for (const column of twice) {
+      this.untaken(key, "{setting}: {column} is chosen twice and used once.", { column });
+    }
+    for (const column of kept.slice(max)) {
+      const message = "{setting}: {column} is left out; no more than {limit} can be used.";
+      this.untaken(key, message, { column, values: { limit: max } });
+    }
+    // Where a column is gone or does not fit, that is why there are too few.
+    if (value.length > 0 && kept.length < min && unsaid) {
+      const message = "{setting}: at least {least} are needed; those that fit are drawn.";
+      this.untaken(key, message, { values: { least: min } });
     }
     const chosen = kept.length < min ? automatic() : this.holding(key, kept.slice(0, max));
     // An entry that names no column is left out, and said with what is shown.

@@ -1,4 +1,10 @@
-import { type ColumnData, type ResultSet, valueAt } from "@novi/core";
+import {
+  type ColumnData,
+  type ResultColumn,
+  type ResultSet,
+  typeFamily,
+  valueAt,
+} from "@novi/core";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
 import { ownValue, recordByName } from "./records.ts";
 
@@ -45,6 +51,20 @@ export interface ResultStats {
    * it out: it is then taken to hold, as it does for a grouped query.
    */
   uniqueGroups?: boolean | undefined;
+  /**
+   * In a result of two groupings, by the name of each that holds just two
+   * values: the numbers some value of the other grouping has at both of
+   * them (a team's sales in either year), by name. A grouping with none is
+   * left out: it has nothing to compare. Statistics made without rows leave
+   * it all out: there may be some.
+   */
+  pairs?: Readonly<Record<string, readonly string[]>> | undefined;
+  /**
+   * In a result of one grouping, by the name of each number: the others that
+   * some row with a place holds beside it (a team's sales this year beside
+   * last year's). Statistics made without rows leave it all out.
+   */
+  together?: Readonly<Record<string, readonly string[]>> | undefined;
   /** By column name. */
   columns: Readonly<Record<string, ColumnStats>>;
 }
@@ -66,8 +86,85 @@ export function resultStats(result: ResultSet): ResultStats {
     rowCount: result.rowCount,
     truncated: result.truncated,
     uniqueGroups: uniqueGroups(result),
+    pairs: pairs(result, columns),
+    together: together(result),
     columns,
   };
+}
+
+/** A result's columns with their data. */
+const heldBy = (result: ResultSet) =>
+  result.columns.flatMap((column, index) => {
+    const data = result.data[index];
+    return data === undefined ? [] : [{ column, data }];
+  });
+
+const isNumberHeld = (column: ResultColumn): boolean =>
+  column.role === "measure" && typeFamily(column.baseType) === "number";
+
+/** Whether a value stands nowhere: a missing one, or a number that is none or endless. */
+const none = (value: unknown): boolean =>
+  value === null || (typeof value === "number" && !Number.isFinite(value));
+
+/** Rows with no name share the empty name's place; those with no time or number have none. */
+const hasEmptyPlace = (column: ResultColumn): boolean =>
+  !["number", "temporal"].includes(typeFamily(column.baseType));
+
+/** The numbers some row holds beside each (`ResultStats.together`). */
+function together(result: ResultSet): Record<string, string[]> {
+  const found = recordByName<string[]>();
+  const held = heldBy(result);
+  const [name, second] = held.filter(({ column }) => column.role === "dimension");
+  if (name === undefined || second !== undefined) return found;
+  const placed = hasEmptyPlace(name.column);
+  const numbers = held.filter(({ column }) => isNumberHeld(column));
+  if (numbers.length < 2) return found;
+  // Which rows hold each number, read once however many pairs of them there are.
+  const rows = numbers.map(({ data }) =>
+    Uint8Array.from({ length: result.rowCount }, (_, row) =>
+      none(valueAt(data, row)) || (!placed && none(valueAt(name.data, row))) ? 0 : 1,
+    ),
+  );
+  for (const [index, { column }] of numbers.entries()) {
+    const own = rows[index];
+    found[column.name] = numbers.flatMap((other, at) =>
+      at !== index && own?.some((held, row) => held === 1 && rows[at]?.[row] === 1)
+        ? [other.column.name]
+        : [],
+    );
+  }
+  return found;
+}
+
+/** The numbers each grouping of two values has a pair of (`ResultStats.pairs`). */
+function pairs(
+  result: ResultSet,
+  stats: Readonly<Record<string, ColumnStats>>,
+): Record<string, string[]> {
+  const found = recordByName<string[]>();
+  const held = heldBy(result);
+  const groupings = held.filter(({ column }) => column.role === "dimension");
+  if (groupings.length !== 2) return found;
+  for (const split of groupings) {
+    const own = ownValue(stats, split.column.name);
+    if (own === undefined || own.distinctCapped || own.distinct !== 2) continue;
+    const [other] = groupings.filter((grouping) => grouping !== split);
+    if (other === undefined) continue;
+    const placed = hasEmptyPlace(other.column);
+    const numbers = held.filter(({ column, data }) => {
+      if (!isNumberHeld(column)) return false;
+      const sides = new Map<unknown, unknown>();
+      for (let row = 0; row < result.rowCount; row++) {
+        const [side, name] = [valueAt(split.data, row), valueAt(other.data, row)];
+        if (none(side) || none(valueAt(data, row)) || (none(name) && !placed)) continue;
+        if (!sides.has(name)) sides.set(name, side);
+        else if (sides.get(name) !== side) return true;
+      }
+      return false;
+    });
+    if (numbers.length > 0) found[split.column.name] = numbers.map(({ column }) => column.name);
+  }
+  return found;
 }
 
 /** Whether no two rows share the values of every grouping. */
