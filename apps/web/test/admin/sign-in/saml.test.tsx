@@ -2,13 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { openApp } from "../harness.tsx";
-import {
-  CERTIFICATE,
-  FakeSignInNovi,
-  NEXT_CERTIFICATE,
-  SAML_METADATA,
-  type StoredProvider,
-} from "./fake.ts";
+import { CERTIFICATE, NEXT_CERTIFICATE } from "./certificates.ts";
+import { FakeSignInNovi, SAML_METADATA, type StoredProvider } from "./fake.ts";
 
 /**
  * A SAML provider in the sign-in screens, which know nothing of SAML: its

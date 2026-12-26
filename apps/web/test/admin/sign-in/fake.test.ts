@@ -1,6 +1,7 @@
 import { type FormValue, type ProviderCheck, signInProviderRoutes } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { CERTIFICATE, FakeSignInNovi, NEXT_CERTIFICATE, SAML_METADATA } from "./fake.ts";
+import { CERTIFICATE, NEXT_CERTIFICATE } from "./certificates.ts";
+import { FakeSignInNovi, SAML_METADATA } from "./fake.ts";
 
 /**
  * The fake refuses of a certificates field what the server refuses
@@ -28,6 +29,11 @@ const refused: [name: string, certificates: string][] = [
     pemOf(btoa(atob(joined(CERTIFICATE, NEXT_CERTIFICATE)).slice(0, -5))),
   ],
   ["one with a sign among it", pemOf(base64Of(CERTIFICATE).replace(/^.{4}/, "$&*"))],
+  ["a whole sequence of bytes that is no certificate", pemOf("MAA=")],
+  [
+    "one with a sign of it changed",
+    pemOf(base64Of(CERTIFICATE).replace(/.(?=.{300}$)/, (sign) => (sign === "A" ? "B" : "A"))),
+  ],
   ["one without its end", pemOf(btoa(atob(base64Of(CERTIFICATE)).slice(0, -1)))],
   [
     "a private key beside one",

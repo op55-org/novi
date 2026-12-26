@@ -22,6 +22,7 @@ import {
 import { type Answer, type Call, messageOf, ok, refuse, Wire } from "../../wire.ts";
 import served from "../sign-in-kinds.json" with { type: "json" };
 
+import { CERTIFICATE, NEXT_CERTIFICATE } from "./certificates.ts";
 /**
  * Novi's sign-in administration in memory, answering as the server does:
  * every body is checked against the route's contract; a change names the
@@ -80,29 +81,18 @@ const textIn = (value: FormValue[string] | undefined): string =>
 const pemOf = (base64: string) =>
   `-----BEGIN CERTIFICATE-----\n${(base64.match(/.{1,64}/g) ?? []).join("\n")}\n-----END CERTIFICATE-----`;
 
-/** Stand-ins for certificates: each a DER sequence, as one is, of a few words. */
-export const CERTIFICATE = pemOf("MBFNSUlDIG9mIHRoZSB0ZXN0cw==");
-export const NEXT_CERTIFICATE = pemOf("MBVNSUlDIG9mIHRoZSBuZXh0IHllYXI=");
-
 const BLOCK = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
 
-/** Whether `base64` is exactly one DER sequence: its tag, how many bytes follow, and just those. */
-function isOneSequence(base64: string): boolean {
-  let bytes: string;
-  try {
-    bytes = atob(base64);
-  } catch {
-    return false;
-  }
-  return (
-    btoa(bytes) === base64 && bytes.startsWith("0") && bytes.charCodeAt(1) === bytes.length - 2
-  );
-}
+const base64In = (pem: string) => pem.replace(BLOCK, "$1").replace(/\s+/g, "");
+
+/** The certificates there are, by their base64. Telling whether another is one is the server's to do. */
+const KNOWN_CERTIFICATES = new Set([CERTIFICATE, NEXT_CERTIFICATE].map(base64In));
 
 /**
  * A certificates field, read whole or refused as the server refuses it: PEM
  * blocks and nothing beside them, or one certificate's bare base64, each
- * holding one and no more. Kept as PEM, each once.
+ * one of the tests' own (`certificates.ts`) and no other. Kept as PEM, each
+ * once.
  */
 function tidyCertificates(text: string): string | Refused {
   const refused = (message: string): Refused => ({ field: "certificates", message });
@@ -112,7 +102,8 @@ function tidyCertificates(text: string): string | Refused {
     return refused("This holds more than whole certificates: one may be cut short.");
   }
   const found = (blocks.length > 0 ? blocks : [text]).map((one) => one.replace(/\s+/g, ""));
-  if (!found.every(isOneSequence)) return refused("This is not a certificate Novi can read.");
+  if (!found.every((one) => KNOWN_CERTIFICATES.has(one)))
+    return refused("This is not a certificate Novi can read.");
   return [...new Set(found)].map(pemOf).join("\n");
 }
 
