@@ -36,7 +36,7 @@ describe("data permissions", () => {
 
   it("does not claim SQL where an exception or a row policy takes it away, and keeps the choice", async () => {
     const user = userEvent.setup();
-    const { api, support, source, orders, customers } = warehouse();
+    const { api, support, source, orders } = warehouse();
     const held = api.dataGrants.get(source.id);
     if (!held) throw new Error("No grants");
     // Support may write SQL on the source, but sees only saved questions of orders.
@@ -113,7 +113,6 @@ describe("data permissions", () => {
       ),
     ).toBeTruthy();
     expect(level.textContent).toBe("can build questions");
-    expect(customers).toBeTruthy();
   });
 
   it("offers a row policy only the conditions the data source can compute", async () => {
@@ -279,7 +278,7 @@ describe("data permissions", () => {
 
   it("shows a grant that gives what the wider one gives, marked, and removes it when asked", async () => {
     const user = userEvent.setup();
-    const { api, support, source, orders } = warehouse();
+    const { api, source, orders } = warehouse();
     const held = api.dataGrants.get(source.id);
     if (!held) throw new Error("No grants");
     // Everyone's own grant on orders gives what its grant on the source gives.
@@ -335,7 +334,6 @@ describe("data permissions", () => {
         (grant) => grant.scope.kind === "table" && grant.scope.tableId === orders,
       ),
     ).toBe(false);
-    expect(support).toBeTruthy();
   });
 
   it("changes levels on the source, a table, and SQL, lists them, and saves them together", async () => {
@@ -625,7 +623,7 @@ describe("data permissions", () => {
 
   it("says a policy does nothing at all when Everyone sees every row", async () => {
     const user = userEvent.setup();
-    const { api, support, source, customers } = warehouse();
+    const { api, support, source } = warehouse();
     const held = api.dataGrants.get(source.id);
     if (!held) throw new Error("No grants");
     held.grants = held.grants.map((grant) =>
@@ -655,12 +653,11 @@ describe("data permissions", () => {
         "Changes nothing for Support: Everyone can see saved questions on Warehouse, and everyone in Support is in Everyone.",
       ),
     ).toBeTruthy();
-    expect(customers).toBeTruthy();
   });
 
   it("says a row policy limits nothing where Everyone builds on the whole source, and goes to that grant", async () => {
     const user = userEvent.setup();
-    const { api, source, customers } = warehouse();
+    const { api, source } = warehouse();
     const held = api.dataGrants.get(source.id);
     if (!held) throw new Error("No grants");
     // Everyone can build questions on Warehouse; Support has no grants of its own yet.
@@ -712,7 +709,6 @@ describe("data permissions", () => {
         screen.getByRole("combobox", { name: "What Everyone may do on Warehouse" }),
       ),
     );
-    expect(customers).toBeTruthy();
   });
 
   it("keeps changes on top of a save someone else got ahead of", async () => {

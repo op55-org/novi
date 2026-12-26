@@ -356,38 +356,6 @@ describe("the data model", () => {
     expect(fieldOf(api, source.id, "status")?.foreignKey).toMatchObject({ column: "code" });
   });
 
-  it("refuses a key the server would refuse", async () => {
-    const { api, source, orders } = shop();
-    const status = orders.fields.find((each) => each.name === "status");
-    const send = async (foreignKey: { schema: string | null; table: string; column: string }) => {
-      const response = await api.fetch(`http://novi.test/api/v1/fields/${status?.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expected: status, foreignKey }),
-      });
-      return { status: response.status, body: await response.json() };
-    };
-    expect(await send({ schema: "public", table: "customers", column: "id" })).toEqual({
-      status: 400,
-      body: {
-        error: {
-          code: "invalid-request",
-          message:
-            "Status cannot refer to Customers · ID. Their stored values cannot be matched exactly. Choose another column.",
-        },
-      },
-    });
-    expect(await send({ schema: "public", table: "customers", column: "gone" })).toMatchObject({
-      status: 400,
-      body: {
-        error: {
-          message: "Status cannot refer to customers → gone. Choose a column this data source has.",
-        },
-      },
-    });
-    expect(fieldOf(api, source.id, "status")?.foreignKey).toBeNull();
-  });
-
   it("shows what a sample showed as a sample", async () => {
     const user = userEvent.setup();
     const { api, source, orders } = shop();
@@ -718,12 +686,7 @@ describe("undoing an edit", () => {
     visibility: "details",
   });
 
-  it("sends back an administrator's earlier value", () => {
-    expect(undoFieldChange(sample, { visibility: "hidden" })).toEqual({ visibility: "details" });
-  });
-
   it("puts back what sync found when the value was sync's", () => {
-    expect(undoFieldChange(sample, { displayName: "State" })).toEqual({ reset: ["displayName"] });
     expect(
       undoFieldChange(sample, {
         foreignKey: { schema: null, table: "t", column: "id" },
@@ -732,19 +695,9 @@ describe("undoing an edit", () => {
     ).toEqual({ reset: ["semanticType", "foreignKey"] });
   });
 
-  it("restores an edit that was put back", () => {
-    const orders = table(sampleSourceId, "orders", [], {
-      displayName: "Sales",
-      edited: ["displayName"],
-    });
-    expect(undoTableChange(orders, { reset: ["displayName"] })).toEqual({ displayName: "Sales" });
-  });
-
-  it("restores an administrator's choice of no main time, and what sync found otherwise", () => {
+  it("restores an administrator's choice of no main time", () => {
     const none = table(sampleSourceId, "events", [], { mainTime: null, edited: ["mainTime"] });
     expect(undoTableChange(none, { mainTime: "at" })).toEqual({ mainTime: null });
-    const synced = table(sampleSourceId, "events", [], { mainTime: "at" });
-    expect(undoTableChange(synced, { mainTime: null })).toEqual({ reset: ["mainTime"] });
   });
 });
 

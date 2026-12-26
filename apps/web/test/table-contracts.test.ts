@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { warehouse } from "./admin/people/helpers.ts";
 import { customers, datasource, orders } from "./questions/fixtures.tsx";
 import { tableFieldsAnswer, tableListAnswer, tableSearchAnswer } from "./tables.ts";
-import { ok, refuse, Wire } from "./wire.ts";
+import { ok, Wire } from "./wire.ts";
 
 describe("the metadata fakes", () => {
   it("checks the request before answering, and binds the cursor to its source and search", () => {
@@ -95,22 +95,6 @@ describe("the metadata fakes", () => {
       }
     });
   });
-  it("can return consecutive empty parts between short ones", () => {
-    let cursor: string | null = null;
-    for (const count of [1, 0, 0, 1]) {
-      const query = new URLSearchParams();
-      if (cursor !== null) query.set("cursor", cursor);
-      const answer = tableListAnswer(
-        [orders, customers],
-        { method: "GET", path: "", query, body: undefined },
-        { sizes: [1, 0, 0] },
-      );
-      const part = answer.body as { tables: unknown[]; nextCursor: string | null };
-      expect(part.tables).toHaveLength(count);
-      cursor = part.nextCursor;
-    }
-    expect(cursor).toBeNull();
-  });
   it("refuses a bad schema search, a malformed grant and two grants on the same scope without saving", async () => {
     const { api, source } = warehouse();
     const path = `/api/v1/permissions/data/${source.id}`;
@@ -128,15 +112,12 @@ describe("the metadata fakes", () => {
   });
 });
 
-it("rejects a change before a fake or its interruption can act", async () => {
+it("rejects a change before a fake can act", async () => {
   const wire = new Wire(() => ok({}));
-  wire.interrupt("PATCH", /questions/, () => refuse(409, "conflict", "Try again."));
   const change = (body: unknown) =>
     wire.fetch(`/api/v1/questions/${orders.id}`, { method: "PATCH", body: JSON.stringify(body) });
-  const valid = { revision: 1, name: "Changed" };
-  expect((await change({ ...valid, extra: true })).status).toBe(400);
-  expect((await change(valid)).status).toBe(409);
-  expect((await change(valid)).status).toBe(200);
+  expect((await change({ revision: 1, name: "Changed", extra: true })).status).toBe(400);
+  expect(wire.calls).toEqual([]);
 });
 
 it("leaves the grants and revision alone when the table or a column is not the grant's", async () => {

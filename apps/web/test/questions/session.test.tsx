@@ -160,8 +160,9 @@ describe("a session that ends without the person's asking", () => {
       .queryClient()
       .invalidateQueries({ queryKey: apiKey(questionRoutes.get, { params: { id: ID } }) });
     await waitFor(() => expect(path(tab)).toBe("/auth/sign-in"));
+    // Nobody waits for the answer any more: its request was stopped.
+    await waitFor(() => expect(saves.count()).toBe(0));
     saves.end();
-    await act(() => new Promise((done) => setTimeout(done, 50)));
     expect(screen.queryByText("Saved")).toBeNull();
     expect(path(tab)).toBe("/auth/sign-in");
 
