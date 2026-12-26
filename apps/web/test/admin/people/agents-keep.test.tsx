@@ -37,7 +37,7 @@ function agentsNovi() {
       }
       change(body.settings as AgentSettings);
     }
-    return ok({ ...held });
+    return ok({ ...held, signingIn: false });
   });
   const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const { pathname } = new URL(String(input), "http://novi.test");

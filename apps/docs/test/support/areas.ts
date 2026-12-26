@@ -34,7 +34,7 @@ export const AREAS: Readonly<Record<string, readonly string[]>> = {
   "guide/dashboards/filters.md": ["dashboards", "query"],
   "guide/dashboards/read.md": ["dashboards", "visualization"],
   "guide/dashboards/subscriptions.md": ["subscriptions", "questions", "dashboards"],
-  "guide/questions/build-a-question.md": ["questions", "query"],
+  "guide/questions/build-a-question.md": ["questions", "query", "filters"],
   "guide/questions/chart-settings.md": [...READING, "dashboards"],
   "guide/questions/charts.md": READING,
   "guide/questions/download.md": [...READING, "query"],

@@ -171,32 +171,31 @@ describe("the settings for agents", () => {
     expect(save().disabled).toBe(false);
   });
 
-  it("asks before leaving with changes, and says nothing once the person left", async () => {
+  it("asks before leaving with changes, and says elsewhere that they were saved", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();
     const saves = api.hold("PUT", SETTINGS);
     await open(api);
     await user.click(connect());
-    await user.click(save());
-    await waitFor(() => expect(saves.count()).toBe(1));
     const [people] = screen.getAllByRole("link", { name: "People" });
     if (!people) throw new Error("No link to People");
     await user.click(people);
-    const leave = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
-    expect(within(leave).getByText("Your changes to the settings will be lost.")).toBeTruthy();
-    await user.click(within(leave).getByRole("button", { name: "Cancel" }));
+    const unsaved = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    expect(within(unsaved).getByText("Your changes to the settings will be lost.")).toBeTruthy();
+    await user.click(within(unsaved).getByRole("button", { name: "Cancel" }));
     expect((connect() as HTMLInputElement).checked).toBe(true);
+    await user.click(save());
+    await waitFor(() => expect(saves.count()).toBe(1));
     await user.click(people);
     await user.click(
-      within(await screen.findByRole("alertdialog", { name: "Leave without saving?" })).getByRole(
+      within(await screen.findByRole("alertdialog", { name: "Leave while saving?" })).getByRole(
         "button",
         { name: "Leave" },
       ),
     );
     expect(await screen.findByRole("heading", { name: "People", level: 1 })).toBeTruthy();
     act(() => saves.end());
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByText("Saved")).toBeNull();
+    expect(await screen.findByText("Saved the settings for agents")).toBeTruthy();
   });
 
   it("says who can help to someone who may not change them", async () => {

@@ -60,7 +60,7 @@ describe("leaving a form with something not saved", () => {
     expect(within(asked).getByText(each.lost)).toBeTruthy();
     await user.click(within(asked).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(router.state.location.pathname).toBe(path);
+    expect(router.state.location.href).toBe(path);
     expect(field.value).toMatch(/ typed$/);
 
     await user.click(people());

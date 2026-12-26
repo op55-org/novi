@@ -978,7 +978,7 @@ export class FakePeopleNovi {
       this.changeSettings(changes as Partial<InstanceSettings>);
       return ok(this.administered());
     }
-    if (route === "GET /api/v1/agents/settings") return ok(this.agents);
+    if (route === "GET /api/v1/agents/settings") return ok({ ...this.agents, signingIn: false });
     if (route === "GET /api/v1/agents/tokens") return ok({ tokens: [], nextCursor: null });
     if (route === "PUT /api/v1/agents/settings") {
       if (body.revision !== this.agents.revision) {
@@ -988,7 +988,7 @@ export class FakePeopleNovi {
         revision: this.agents.revision + 1,
         settings: body.settings as AgentSettings,
       };
-      return ok(this.agents);
+      return ok({ ...this.agents, signingIn: false });
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
   }
