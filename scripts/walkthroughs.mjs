@@ -593,13 +593,27 @@ async function walkTheme(theme, walkthroughs, options) {
     let chain = first;
     for (let turn = 0; chain !== undefined; turn++) {
       const place = turn === 0 ? `${at}` : `${at}-${turn}`;
-      outcomes.push(...(await installation({ theme, out, at, place, chain, waiting }, options)));
+      try {
+        outcomes.push(...(await installation({ theme, out, at, place, chain, waiting }, options)));
+      } catch (error) {
+        // An installation that cannot be made ends the run: the others end what they walk.
+        waiting.length = 0;
+        throw error;
+      }
       chain = waiting.shift();
     }
     return outcomes;
   };
   // Each lane starts with a chain of its own: the first has the one that sets up.
-  return (await Promise.all(waiting.splice(0, lanes).map(lane))).flat();
+  return allOf(waiting.splice(0, lanes).map(lane));
+}
+
+/** What each of `walks` returned, in one list, or the first error: once every one has ended and cleaned up. */
+async function allOf(walks) {
+  const ended = await Promise.allSettled(walks);
+  const failed = ended.find((each) => each.status === "rejected");
+  if (failed) throw failed.reason;
+  return ended.flatMap((each) => each.value);
 }
 
 /**
@@ -615,18 +629,18 @@ async function installation({ theme, out, at, place, chain, waiting }, options) 
   const asked = Number(process.env.NOVI_WALKTHROUGH_PORT) || 0;
   const before = options.together ? options.themes.indexOf(theme) * options.lanes : 0;
   const port = asked ? asked + before + at : 0;
-  const server = await startServer(dataDir, serverLog, port ? { NOVI_PORT: String(port) } : {});
-  if (server.token === null) {
-    await server.stop();
-    throw new Error(`The server logged no setup link. Its log is ${serverLog}.`);
-  }
   const session = {
     NOVI_WALKTHROUGH_THEME: theme,
     NOVI_SCREENSHOT_EMAIL: ADMIN.email,
     NOVI_SCREENSHOT_PASSWORD: ADMIN.password,
   };
   const outcomes = [];
+  let server;
   try {
+    server = await startServer(dataDir, serverLog, port ? { NOVI_PORT: String(port) } : {});
+    if (server.token === null) {
+      throw new Error(`The server logged no setup link. Its log is ${serverLog}.`);
+    }
     // Where no walkthrough does it through the page.
     if (!chain.some((each) => each.setsUp)) {
       await setUp(server.base, server.token);
@@ -763,7 +777,7 @@ async function installation({ theme, out, at, place, chain, waiting }, options) 
       }
     }
   } finally {
-    await server.stop();
+    await server?.stop();
     if (!options.keep) rmSync(dataDir, { recursive: true, force: true });
   }
   return outcomes;
@@ -786,7 +800,7 @@ async function main() {
   }
   const outcomes = [];
   const walk = (theme) => walkTheme(theme, walkthroughs, options);
-  if (options.together) outcomes.push(...(await Promise.all(options.themes.map(walk))).flat());
+  if (options.together) outcomes.push(...(await allOf(options.themes.map(walk))));
   else for (const theme of options.themes) outcomes.push(...(await walk(theme)));
   const failed = outcomes.filter((each) => !each.ok);
   const skipped = outcomes.filter((each) => each.skipped !== undefined);
