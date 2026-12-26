@@ -64,7 +64,7 @@ const PAGES: Page[] = [
   {
     page: "settings",
     start: people("/admin/settings"),
-    read: /^\/api\/v1\/settings$/,
+    read: /^\/api\/v1\/settings\/all$/,
     noAccess: { name: "You don't have access to settings", level: 2 },
     failed: { name: "Novi could not load the settings", level: 2 },
   },

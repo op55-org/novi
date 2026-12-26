@@ -62,10 +62,10 @@ describe("a new data source's encryption", () => {
   it.each([
     ["clickhouse", "verify, require, disable"],
     ["influxdb", "verify, require, disable"],
-    ["mariadb", "disable, require, verify"],
-    ["mysql", "disable, require, verify"],
-    ["postgres", "disable, require, verify"],
-    ["redshift", "disable, require, verify"],
+    ["mariadb", "verify, require, disable"],
+    ["mysql", "verify, require, disable"],
+    ["postgres", "verify, require, disable"],
+    ["redshift", "verify, require, disable"],
   ])("is refused on %s when it is none of those it offers, which it names", async (id, choices) => {
     const driver = networked.find((each) => each.id === id);
     const settings = {

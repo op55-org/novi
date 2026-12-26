@@ -136,8 +136,8 @@ describe("a table's property", () => {
     await user.click(seen);
     expect(await screen.findByText("Hiding does not restrict access.")).toBeTruthy();
     expect(api.callsTo("PATCH", /^\/api\/v1\/tables\//).map((call) => call.body)).toEqual([
-      { visible: true },
-      { visible: false },
+      { expected: expect.objectContaining({ visible: false }), visible: true },
+      { expected: expect.objectContaining({ visible: true }), visible: false },
     ]);
   });
 });
