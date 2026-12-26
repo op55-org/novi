@@ -145,6 +145,16 @@ export class Statement {
   report(path: string, code: DiagnosticCode, message: string): void {
     this.diagnostics.push({ path, code, message, severity: "error" });
   }
+
+  /** How far the statement is written, for `rewind` where a part tried is left out. */
+  written(): { aliases: number; diagnostics: number } {
+    return { aliases: this.aliases, diagnostics: this.diagnostics.length };
+  }
+
+  rewind(to: { aliases: number; diagnostics: number }): void {
+    this.aliases = to.aliases;
+    this.diagnostics.length = to.diagnostics;
+  }
 }
 
 /** How a statement reads the columns and outputs an expression refers to. */

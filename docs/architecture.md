@@ -1742,12 +1742,24 @@ where no index leads with the column.
 | A table, its joins, or a saved question of them | Both readings, as above |
 | A SQL question | The first reading, its text written `NOT MATERIALIZED`, since PostgreSQL else keeps the rows of what is read twice. Where a blank time was reached too soon, every row is read: the text may take other rows each time (`LIMIT` without `ORDER BY`), and an answer is of one reading |
 | A step or question a limit has narrowed | Nothing: its rows are grouped once |
-| A step that groups with no limit of its own, such as one a later step filters by its count | Nothing: every row is read, since a blank group is whole only then |
+| A step that groups with no limit of its own, which later steps filter, or group again by its groupings | A reading of the whole question with its times grouped as stored, as below |
+| The same where a later step joins, or an aggregate has a part in the order or in a later grouping | Nothing: every row is read, since a blank group is whole only then |
+
+A question whose summary has no limit and whose last step has one is
+written twice in one statement (`QueryCompiler.eitherWay`): with its times
+grouped as stored in every step, and as elsewhere. In the first, each group
+of a blank time is marked, a later filter lets a marked row through, and a
+later grouping keeps the mark. Where no marked row is among the first ones,
+they are the answer, and the second reading does not run; else the second
+is the answer, which may read every row. Where no index serves the first
+reading, it reads every row too, so a blank time among the first rows costs
+two readings of the table.
 
 A later join on something grouped reads the column it came from, such as
 the UUID behind its text. That column goes through both groupings beside
-it, and a time's own only where the time reads, so it never splits the
-blank group.
+it, and a time's or a number's own only where the value reads (not where a
+time shows blank or a double is not finite), so it never splits the group of
+missing values.
 
 The test goes with the value: a later step, a question built on this one,
 a column of one's own, and a bucket keep it. A SQL question's column is
@@ -4713,7 +4725,10 @@ to 2.1 s after a place). So:
 - A time or a date in a place is held as the engine wrote it, to its own
   precision, not as shown (to the millisecond), a date before the year 1
   included: each dialect's files write it as text and read it back
-  (`TimeDialect.exactTime`). A number is bound as the engine holds it: an
+  (`TimeDialect.exactTime`). One that is there and shows blank (an
+  infinity, a year past the calendar) keeps the place the order gives it:
+  only where the engine holds none is it missing there (`PLACE_MISSING`),
+  or it would be read again after every place. A number is bound as the engine holds it: an
   exact decimal as its digits, and a decimal column the engine holds as
   doubles (SQLite's `DECIMAL`, `Dialect.doubleDecimals`) as the double the
   answer carried, so a value a window showed always binds as a place and

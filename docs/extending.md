@@ -1468,7 +1468,7 @@ on every engine, or its default is never wrong, only slower:
 | `bindList` | Each choice bound as its own value | Never wrong: more parameters |
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
-| `keyAbsent` | The first groups by a time read every row | Never wrong: slower on a large table. Where given, it must be true exactly where the time reads as missing and false elsewhere: `postgres.test.ts` shows how to hold it to every limit. An engine that keeps the rows of a common table expression read twice needs `nativeColumns.again` beside it |
+| `keyAbsent` | The first groups by a time, and the first rows of a step after such a summary, read every row | Never wrong: slower on a large table. Where given, it must be true exactly where the time reads as missing and false elsewhere: `postgres.test.ts` shows how to hold it to every limit. An engine that keeps the rows of a common table expression read twice needs `nativeColumns.again` beside it |
 | A driver's `readingRevision` | 1 | Never wrong until a release changes what a value reads as, which must raise it |
 
 ### Stored column comparisons
