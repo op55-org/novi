@@ -22,7 +22,8 @@ import type { TestClient } from "./support/server.ts";
  * A backup of one server restores. The installation is a server of its own
  * process, backed up and restored by the guide's own commands
  * (`support/backup.ts`), and the restored server is asked what was asked of
- * the first. Each test goes on from the one before it.
+ * the first. Each test goes on from the one before it, so none is run
+ * without those before.
  */
 
 beforeAll(startSurroundings);
