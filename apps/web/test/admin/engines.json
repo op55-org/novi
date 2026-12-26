@@ -1159,8 +1159,147 @@
     ]
   },
   {
+    "id": "snowflake",
+    "displayName": "Snowflake",
+    "experimental": true,
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "account",
+              "kind": "text",
+              "label": "Account identifier",
+              "placeholder": "myorg-myaccount",
+              "required": true
+            },
+            {
+              "key": "user",
+              "kind": "text",
+              "label": "User",
+              "placeholder": "NOVI",
+              "required": true
+            },
+            {
+              "key": "privateKey",
+              "kind": "secret",
+              "multiline": true,
+              "label": "Private key (PEM)",
+              "required": true
+            },
+            {
+              "key": "passphrase",
+              "kind": "secret",
+              "label": "Private key passphrase, if it has one"
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "warehouse",
+              "kind": "listed",
+              "label": "Warehouse",
+              "list": "warehouses",
+              "requires": ["account", "user", "privateKey"],
+              "multiple": false,
+              "required": true
+            },
+            {
+              "key": "database",
+              "kind": "listed",
+              "label": "Database",
+              "list": "databases",
+              "requires": ["account", "user", "privateKey"],
+              "multiple": false,
+              "required": true
+            },
+            { "key": "role", "kind": "text", "label": "Role", "placeholder": "NOVI_READER" }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "host",
+              "kind": "text",
+              "label": "Host, for a private connection",
+              "placeholder": "myorg-myaccount.privatelink.snowflakecomputing.com",
+              "advanced": true
+            },
+            {
+              "key": "caCertificate",
+              "kind": "secret",
+              "multiline": true,
+              "label": "CA certificate (PEM)",
+              "advanced": true
+            },
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Connections at most",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 8,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "schemaChoices": {
+      "list": "schemas",
+      "requires": ["account", "user", "privateKey", "database"]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": true,
+      "foreignKeys": true,
+      "cancellation": "confirmed",
+      "readOnly": "none",
+      "binds": true,
+      "limits": { "time": true, "rows": true, "bytes": false, "read": false },
+      "billsByRead": false,
+      "resumesListing": true
+    },
+    "keyTypes": [
+      {
+        "baseType": "integer",
+        "keepsKeyOnTransfer": true,
+        "pattern": "NUMBER\\(\\d+,\\s*0\\)",
+        "group": "whole"
+      },
+      {
+        "baseType": "decimal",
+        "pattern": "NUMBER\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      {
+        "baseType": "string",
+        "keepsKeyOnTransfer": true,
+        "pattern": "VARCHAR(?:\\(\\d+\\))?",
+        "group": "text",
+        "text": true
+      },
+      { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
+      { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" },
+      { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
+      { "baseType": "datetime", "pattern": "TIMESTAMP_NTZ(?:\\(\\d\\))?", "group": "local" },
+      {
+        "baseType": "datetime",
+        "pattern": "TIMESTAMP_(?:LTZ|TZ)(?:\\(\\d\\))?",
+        "group": "instant"
+      }
+    ],
+    "defaultStatementLimit": 8,
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
+  },
+  {
     "id": "trino",
     "displayName": "Trino",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1321,11 +1460,13 @@
         "identical": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "athena",
     "displayName": "Amazon Athena",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1451,6 +1592,7 @@
         "identical": true
       }
     ],
+    "defaultStatementLimit": 10,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {

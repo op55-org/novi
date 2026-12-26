@@ -387,8 +387,11 @@ export const nativeSyntaxSchema = z.strictObject({
     .array(z.enum(['"', "`", "["]))
     .min(1)
     .max(3),
-  /** Catalog names are exact unless bare names fold to lower case or all names ignore ASCII case. */
-  identifierCase: z.enum(["exact", "lower", "insensitive"]).optional(),
+  /**
+   * Catalog names are exact unless bare names fold to lower case or to upper case, or all names
+   * ignore ASCII case.
+   */
+  identifierCase: z.enum(["exact", "lower", "upper", "insensitive"]).optional(),
   /**
    * A schema's name is its catalog's and its own joined by a dot
    * (`main.sales`), which neither may hold, and each is a name of its own in

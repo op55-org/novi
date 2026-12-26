@@ -46,6 +46,11 @@ CREATE TABLE orders (
   created_at timestamp
 );
 CREATE VIEW big_orders AS SELECT * FROM orders WHERE total > 100;
+CREATE TABLE branches (region integer NOT NULL, number integer NOT NULL, PRIMARY KEY (region, number));
+CREATE TABLE visits (
+  id integer PRIMARY KEY, region integer, branch integer,
+  FOREIGN KEY (region, branch) REFERENCES branches (region, number)
+);
 CREATE TABLE types_demo (
   id integer PRIMARY KEY, small_int integer, big_int bigint, ratio double precision,
   amount numeric(12, 2), wide numeric(38, 6), flag boolean, day date, local_ts timestamp,

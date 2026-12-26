@@ -493,15 +493,17 @@ export function extraStatement(tokens: readonly TemplateToken[]): number | undef
 const RESERVED = new Set(
   (
     "all alter analyse analyze and any array as asc asymmetric authorization between both by " +
-    "case cast check collate column constraint create cross current current_catalog " +
+    "case cast check collate column connect constraint create cross current current_catalog " +
     "current_date current_role current_schema current_time current_timestamp current_user " +
     "database default deferrable delete desc distinct div do drop else end except exists " +
-    "false fetch for foreign from full grant group groups having ilike in index inner insert " +
+    "false fetch following for foreign from full grant group groups having ilike in increment " +
+    "index inner insert " +
     "intersect interval into is isnull join key keys lateral leading left like limit " +
-    "localtime localtimestamp mod natural not notnull null offset on only or order outer " +
-    "over overlaps partition placing primary range rank references returning right row rows " +
-    "schema select session_user similar some symmetric system table tablesample then to " +
-    "trailing true union unique update user using values variadic verbose when where window with"
+    "localtime localtimestamp minus mod natural not notnull null of offset on only or order " +
+    "outer over overlaps partition placing primary qualify range rank references regexp " +
+    "returning revoke right rlike row rows sample schema select session_user set similar some " +
+    "start symmetric system table tablesample then to trailing trigger true try_cast union " +
+    "unique update user using values variadic verbose when whenever where window with"
   ).split(" "),
 );
 
@@ -510,11 +512,12 @@ const RESERVED = new Set(
  * it is a plain lower-case name that no engine reserves, else in the
  * syntax's first identifier quote, its quotes escaped. A bare name of
  * lower-case letters is read as itself by engines that fold unquoted names
- * to lower case and by those that keep or ignore case; an engine that
- * folded them to upper case would need to say so in its syntax.
+ * to lower case and by those that keep or ignore case; one that folds them
+ * to upper case (`identifierCase`) reads itself only in upper case.
  */
 export function sqlName(name: string, syntax: NativeSyntax): string {
-  if (/^[a-z_][a-z0-9_]*$/.test(name) && !RESERVED.has(name)) return name;
+  const plain = syntax.identifierCase === "upper" ? /^[A-Z_][A-Z0-9_]*$/ : /^[a-z_][a-z0-9_]*$/;
+  if (plain.test(name) && !RESERVED.has(name.toLowerCase())) return name;
   const quote = syntax.identifiers[0] ?? '"';
   if (quote === "[") return `[${name.replaceAll("]", "]]")}]`;
   const escaped = syntax.identifierBackslash
