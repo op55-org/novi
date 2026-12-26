@@ -1,6 +1,7 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SYNC_POLL_MS } from "../../src/features/admin/datasources/data.ts";
 import { ENGINES } from "./engines.ts";
 import { FakeNovi, openApp, savedSource } from "./harness.tsx";
 
@@ -62,87 +63,6 @@ describe("a data source Novi copies", () => {
     // 10:00 UTC is 15:30 in Kolkata, whatever zone the browser is in.
     expect(await within(facts).findByText(/^Data as of .*3:30\sPM$/)).toBeTruthy();
   });
-
-  it("offers to stop a sync under way, once, and says plainly that it stopped", async () => {
-    const user = userEvent.setup();
-    const api = new FakeNovi();
-    const source = copied(api, {
-      sync: {
-        status: "running",
-        startedAt: NOW,
-        lastSyncedAt: NOW,
-        lastError: null,
-        progress: { tables: 3, schemas: 0, through: null, stoppedBy: "time-limit", rows: 1200 },
-      },
-    });
-    api.syncSteps = ["running", "running", "running"];
-    openApp(`/admin/datasources/${source.id}`, api);
-
-    const stop = await screen.findByRole("button", { name: "Stop sync" });
-    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
-    expect(screen.getByText("1,200 rows read so far")).toBeTruthy();
-    await user.click(stop);
-    const stopping = await screen.findByRole("button", { name: /Stopping/ });
-    await user.click(stopping);
-    expect(api.callsTo("POST", /\/sync\/stop$/)).toHaveLength(1);
-
-    // The server's next answer: stopped, as asked; not an error.
-    expect(await screen.findByText("Sync stopped")).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(document.querySelector(".ui-notice[data-tone='danger']")).toBeNull();
-    expect(await screen.findByRole("button", { name: "Sync now" })).toBeTruthy();
-  });
-
-  it("says that a sync waits for a server to begin it, and follows it until it ends", async () => {
-    const api = new FakeNovi();
-    const stopped = {
-      status: "incomplete" as const,
-      startedAt: NOW,
-      lastSyncedAt: NOW,
-      lastError: "Stopped. Questions read the copy before until it finishes.",
-      progress: { tables: 3, schemas: 0, through: null, stoppedBy: "requested" as const, rows: 40 },
-      job: "queued" as const,
-    };
-    const source = copied(api, { sync: stopped });
-    // It waits for longer than one answer: another server has the copy half made. Then a server
-    // takes the job, a moment before it says so on the source.
-    api.syncSteps = [stopped, stopped, { ...stopped, job: "running" }, "running", "ok"];
-    openApp(`/admin/datasources/${source.id}`, api);
-    expect(await screen.findByText("Waiting to sync")).toBeTruthy();
-    expect(screen.queryByText("Sync stopped")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Stop sync" })).toBeTruthy();
-    expect(await screen.findByText("Syncing", {}, { timeout: 12_000 })).toBeTruthy();
-    expect(screen.queryByText("Sync stopped")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
-    expect(await screen.findByText(/^Synced/, {}, { timeout: 12_000 })).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Sync now" })).toBeTruthy();
-  }, 30_000);
-
-  it("keeps the reason of a failed sync on screen while its next attempt waits", async () => {
-    const api = new FakeNovi();
-    const failed = {
-      status: "failed" as const,
-      startedAt: NOW,
-      lastSyncedAt: NOW,
-      lastError: "The service refused the token.",
-      progress: null,
-      job: "queued" as const,
-    };
-    // The attempt before has failed, and its job has yet to say that another follows.
-    const source = copied(api, { sync: { ...failed, job: "running" } });
-    api.syncSteps = [failed, failed, "ok"];
-    openApp(`/admin/datasources/${source.id}`, api);
-    expect(await screen.findByText("Sync failed")).toBeTruthy();
-    expect(
-      await screen.findByText(
-        /The service refused the token\..*Another sync is waiting/,
-        {},
-        { timeout: 8000 },
-      ),
-    ).toBeTruthy();
-    expect(await screen.findByText(/^Synced/, {}, { timeout: 12_000 })).toBeTruthy();
-  }, 30_000);
 
   it("is not offered a time zone, nor a sync more often than its service allows", async () => {
     const user = userEvent.setup();
@@ -258,5 +178,97 @@ describe("a data source Novi copies", () => {
     });
     openApp(`/admin/datasources/${source.id}`, api);
     expect(await screen.findByText(note)).toBeTruthy();
+  });
+});
+
+describe("a sync of a data source Novi copies", () => {
+  // The page reads the source again every few seconds: time moves on by itself, and at a word.
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  /** Lets time pass, less than between two reads of a source, until the page says something. */
+  async function readUntil(said: string | RegExp) {
+    for (let steps = 0; steps < 30 && screen.queryByText(said) === null; steps++) {
+      await act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS / 2));
+    }
+    expect(screen.getByText(said)).toBeTruthy();
+  }
+
+  it("offers to stop a sync under way, once, and says plainly that it stopped", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const api = new FakeNovi();
+    const source = copied(api, {
+      sync: {
+        status: "running",
+        startedAt: NOW,
+        lastSyncedAt: NOW,
+        lastError: null,
+        progress: { tables: 3, schemas: 0, through: null, stoppedBy: "time-limit", rows: 1200 },
+      },
+    });
+    api.syncSteps = ["running", "running", "running"];
+    openApp(`/admin/datasources/${source.id}`, api);
+
+    const stop = await screen.findByRole("button", { name: "Stop sync" });
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    expect(screen.getByText("1,200 rows read so far")).toBeTruthy();
+    await user.click(stop);
+    const stopping = await screen.findByRole("button", { name: /Stopping/ });
+    await user.click(stopping);
+    expect(api.callsTo("POST", /\/sync\/stop$/)).toHaveLength(1);
+
+    // The server's next answer: stopped, as asked; not an error.
+    expect(await screen.findByText("Sync stopped")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelector(".ui-notice[data-tone='danger']")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Sync now" })).toBeTruthy();
+  });
+
+  it("says that a sync waits for a server to begin it, and follows it until it ends", async () => {
+    const api = new FakeNovi();
+    const stopped = {
+      status: "incomplete" as const,
+      startedAt: NOW,
+      lastSyncedAt: NOW,
+      lastError: "Stopped. Questions read the copy before until it finishes.",
+      progress: { tables: 3, schemas: 0, through: null, stoppedBy: "requested" as const, rows: 40 },
+      job: "queued" as const,
+    };
+    const source = copied(api, { sync: stopped });
+    // It waits for longer than one answer: another server has the copy half made. Then a server
+    // takes the job, a moment before it says so on the source.
+    api.syncSteps = [stopped, stopped, { ...stopped, job: "running" }, "running", "ok"];
+    openApp(`/admin/datasources/${source.id}`, api);
+    expect(await screen.findByText("Waiting to sync")).toBeTruthy();
+    expect(screen.queryByText("Sync stopped")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop sync" })).toBeTruthy();
+    await readUntil("Syncing");
+    expect(screen.queryByText("Sync stopped")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    await readUntil(/^Synced/);
+    expect(await screen.findByRole("button", { name: "Sync now" })).toBeTruthy();
+  });
+
+  it("keeps the reason of a failed sync on screen while its next attempt waits", async () => {
+    const api = new FakeNovi();
+    const failed = {
+      status: "failed" as const,
+      startedAt: NOW,
+      lastSyncedAt: NOW,
+      lastError: "The service refused the token.",
+      progress: null,
+      job: "queued" as const,
+    };
+    // The attempt before has failed, and its job has yet to say that another follows.
+    const source = copied(api, { sync: { ...failed, job: "running" } });
+    api.syncSteps = [failed, failed, "ok"];
+    openApp(`/admin/datasources/${source.id}`, api);
+    expect(await screen.findByText("Sync failed")).toBeTruthy();
+    await readUntil(/The service refused the token\..*Another sync is waiting/);
+    await readUntil(/^Synced/);
   });
 });
