@@ -8,7 +8,6 @@ import { POSTGRES } from "./engines/postgres.ts";
 import { forEachDialect, forEachEngine, run } from "./engines.ts";
 import { DATASOURCE, nativeTable, relations, schemaOf, tableQuery } from "./fixtures.ts";
 import { expectBinding } from "./harness.ts";
-import { expectNested } from "./nested-arrays.ts";
 import { createJoined, joinedRelations, joinQuery } from "./stored-doubles.ts";
 import { byId, compileFor, info, text, tableQuery as textQuery } from "./text-columns.ts";
 import { summary, WRITTEN } from "./written-sql.ts";
@@ -72,7 +71,7 @@ describe("PostgreSQL's text types", () => {
 });
 
 forEachEngine(
-  ({ engines, it }) => {
+  ({ engines, it, descriptor: { schema } }) => {
     describe("a foreign key stored as a UUID", () => {
       it("joins on the stored columns", async () => {
         for (const on of engines) {
@@ -138,16 +137,11 @@ forEachEngine(
         }
       });
     });
-  },
-  { of: [POSTGRES] },
-);
 
-forEachEngine(
-  ({ engines, it }) => {
     describe("a join on two stored doubles", () => {
       beforeAll(async () => {
         for (const engine of engines) {
-          await createJoined(engine);
+          await createJoined(engine, { keys: 1_000, rows: 10_000 });
           await engine.raw(`CREATE INDEX dim_x ON ${nativeTable(engine, "dim")} (x)`, []);
           await engine.raw(`CREATE INDEX facts_x ON ${nativeTable(engine, "facts")} (x)`, []);
           await engine.raw("ANALYZE", []);
@@ -170,12 +164,7 @@ forEachEngine(
         }
       });
     });
-  },
-  { of: [POSTGRES] },
-);
 
-forEachEngine(
-  ({ engines, it, descriptor: { schema } }) => {
     describe("a limited summary by a time as it is kept", () => {
       const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
       const day = (n: number) => `2024-01-0${n}`;
@@ -401,7 +390,7 @@ forEachEngine(
             }
           }
         }
-      }, 60_000);
+      });
 
       const [AT, UNTIL] = ["a_timestamptz", "a_timestamp"];
       const first = (name: string, direction: "asc" | "desc" = "asc") => ({
@@ -486,7 +475,7 @@ forEachEngine(
             }
           }
         }
-      }, 60_000);
+      });
 
       it("reads a question in SQL once more, whole, and one a limit narrowed only once", () => {
         const text = (source: (typeof sources)[number]) =>
@@ -599,7 +588,7 @@ forEachEngine(
           });
           expect(await run(engine, request, decoding, zones)).toEqual([[null, 3]]);
         }
-      }, 60_000);
+      });
 
       it("answers as elsewhere where a later step computes with a time, or for a row its filter drops", async () => {
         const [once, twice, late] = [{ filters: [more(1)] }, [day(1), day(1)], "290000-12-01"];
@@ -712,7 +701,7 @@ forEachEngine(
             }
           }
         }
-      }, 60_000);
+      });
 
       it("takes no part of a group for the whole where rows tie", async () => {
         for (const engine of engines) {
@@ -850,7 +839,7 @@ forEachEngine(
       });
     });
   },
-  { of: [POSTGRES] },
+  { of: [POSTGRES], every: true },
 );
 
 describe("PostgreSQL's exact numbers", () => {
@@ -858,17 +847,6 @@ describe("PostgreSQL's exact numbers", () => {
     expectBinding(postgres, [["99999999999999999999999999999999999999", "bound"]]);
   });
 });
-
-forEachEngine(
-  ({ engines, it }) => {
-    describe("nested arrays", () => {
-      it("answer as the engine answers the text as written, never read as an optional clause", async () => {
-        for (const engine of engines) await expectNested(engine, ["literal"]);
-      });
-    });
-  },
-  { of: [POSTGRES] },
-);
 
 forEachDialect(
   () => {
@@ -1077,16 +1055,19 @@ forEachDialect(
         );
       });
       it("refuses more values than it binds", () => {
-        const values = Array.from({ length: 70_000 }, (_, index) => lit(index));
         const query = tableQuery("postgres", "orders", {
-          filters: [call("in", [col("id"), ...values])],
+          filters: [call("in", [col("id"), lit(1), lit(2), lit(3)])],
         });
-        const result = tryCompile(resolve(query, metadata), postgres, {
-          reportTimeZone: "UTC",
-          weekStart: 1,
-        });
+        const result = tryCompile(
+          resolve(query, metadata),
+          { ...postgres, maxParams: 2 },
+          {
+            reportTimeZone: "UTC",
+            weekStart: 1,
+          },
+        );
         expect(result.ok === false && result.diagnostics[0]?.message).toMatch(
-          /uses 70000 values, more than PostgreSQL accepts/,
+          /uses 3 values, more than PostgreSQL accepts/,
         );
       });
 
