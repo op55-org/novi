@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { drawFinger } from "../finger.mjs";
 import { COUNTRIES, DAYS, SHOPS, WORK } from "./time-and-place-charts-prepare.mjs";
 
 const option = (name) => process.argv[process.argv.indexOf(name) + 1];
@@ -490,17 +491,11 @@ async function tapTwice(page, chart, where) {
  */
 async function swipe(page, figure, names, where) {
   const { at } = await markOf(page, figure, names);
-  const session = await page.context().newCDPSession(page);
   let moved = 0;
-  for (const yDistance of [-120, 120]) {
-    const { x, y } = await placeOf(figure, at);
+  for (const dy of [-120, 120]) {
+    const place = await placeOf(figure, at);
     const before = (await figure.boundingBox())?.y ?? 0;
-    await session.send("Input.synthesizeScrollGesture", {
-      x,
-      y,
-      yDistance,
-      gestureSourceType: "touch",
-    });
+    await drawFinger(page, place, dy);
     await page.waitForTimeout(AFTER_TOUCH);
     moved = Math.max(moved, Math.abs(((await figure.boundingBox())?.y ?? before) - before));
     if ((await page.getByRole("menu", { name: "Explore this value" }).count()) > 0) {
@@ -508,7 +503,6 @@ async function swipe(page, figure, names, where) {
     }
     if (moved > 60) break;
   }
-  await session.detach();
   return moved;
 }
 

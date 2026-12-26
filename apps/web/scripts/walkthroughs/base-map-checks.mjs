@@ -2,6 +2,7 @@
 // addition to the pictures and controls in base-map.steps.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { drawFinger } from "../finger.mjs";
 
 const theme = process.env.NOVI_WALKTHROUGH_THEME;
 const site = new URL(process.argv[process.argv.indexOf("--base") + 1]);
@@ -432,13 +433,7 @@ async function swipe(page, { canvas, scrolled }, [x, y]) {
   const box = await canvas.boundingBox();
   const start = { x: box.x + x, y: box.y + y };
   assert(await hits(canvas, start), "The finger does not begin on the map");
-  const session = await page.context().newCDPSession(page);
-  await session.send("Input.synthesizeScrollGesture", {
-    ...start,
-    yDistance: -150,
-    gestureSourceType: "touch",
-  });
-  await session.detach();
+  await drawFinger(page, start, -150);
   return (await scrolled()) - at;
 }
 

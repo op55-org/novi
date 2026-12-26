@@ -25,7 +25,8 @@ mkdirSync(out, { recursive: true });
 const DESKTOP = { viewport: { width: 1280, height: 800 } };
 const WAIT_MS = 15_000;
 
-const browser = await chromium.launch({ channel: "chrome" });
+// Words in shades of grey on every system: Linux edges them with color, which would count as dots.
+const browser = await chromium.launch({ channel: "chrome", args: ["--disable-lcd-text"] });
 /** What went wrong on any page: it must stay empty. */
 const wrong = [];
 

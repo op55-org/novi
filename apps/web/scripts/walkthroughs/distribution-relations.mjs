@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT_COLLECTION_ID } from "@novi/core";
 import { chromium } from "playwright-core";
+import { drawFinger } from "../finger.mjs";
 
 const option = (name) => process.argv[process.argv.indexOf(name) + 1];
 const base = option("--base");
@@ -371,15 +372,7 @@ async function readCards(page, where) {
 /** Swipes a finger down over an element, by `by` pixels. */
 async function swipe(page, element, by = 160) {
   const box = await element.boundingBox();
-  const session = await page.context().newCDPSession(page);
-  await session.send("Input.synthesizeScrollGesture", {
-    x: box.x + box.width / 2,
-    y: box.y + box.height / 2,
-    yDistance: by,
-    gestureSourceType: "touch",
-    speed: 600,
-  });
-  await session.detach();
+  await drawFinger(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, by);
   await page.waitForTimeout(300);
 }
 
