@@ -84,7 +84,7 @@ describe("what is built on a question", () => {
     }
   });
 
-  it("is no longer on a question's read, nor on a dashboard's card", async () => {
+  it("is on no question's read, a dashboard's own included", async () => {
     const read = await world.viewer.ok(questionRoutes.get, { params: { id: base } });
     expect(read).not.toHaveProperty("dependents");
     const board = await world.analyst.ok(questionRoutes.get, { params: { id: owned } });
