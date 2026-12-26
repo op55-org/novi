@@ -843,6 +843,16 @@ and undo it before metering or decoding a row. SQLite declares this in
 its driver's `wholeText` projection. Its dialect keeps checked text
 inside the database until then. Never let shared code guess by engine id.
 
+What is sent must be what is run, too. A run's values and its SQL may
+hold U+0000
+([Text the database can hold](architecture.md#text-the-database-can-hold)),
+and a library that takes C strings, or a protocol that ends them with a
+zero byte, reads a statement only up to it: a filter written after it is
+gone, and the answer is another query's. Call `checkWholeText` on the
+statement's text there. Bind a value whole, or let the engine refuse it as
+`query-failed`; neither is ever `datasource-unavailable`. The conformance
+suite sends both.
+
 An engine that speaks another's protocol builds on that driver's shared
 module instead of copying it: Redshift's driver is a `WireEngine` (its
 preamble, reset, types, errors, how it stops a statement, and how large a
@@ -858,7 +868,7 @@ outside the repository needs no import by source path:
 | A run and its stops | `RunControl`, `untilStopped`, `runLabel`, `stoppedError`, `CONFIRMED`, `unconfirmed`, `waitedOut` |
 | Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `rowBytes`, `droppedRow`, `binaryText`, `Lines`, `JsonRows`, `UnreadableAnswer`, `TOO_LONG`, `NO_ROOM` |
 | Room | `RunRoom`, `unboundedRoom` |
-| Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
+| Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `checkWholeText` (no U+0000, where the library or the protocol would end the text there), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
 | Addresses a service gives | `prepareOutbound`, `openOutbound` (an answer read as it arrives), `sendOutbound` (one held whole), `STORAGE_CALLER`, `OutboundError`, `trustedBeside` (an authority trusted beside those Node and its operator already trust) |
@@ -1768,6 +1778,7 @@ with ClickHouse's answer and what Novi does about it.
 | Do aliases leak into other clauses? | Yes, and a duplicate alias is refused | Pinned with `prefer_column_name_to_alias = 0`; compiled aliases (`c0`, `c1`) never meet a column, which is always qualified |
 | How are parameters written? | `{p1:Type}`, with `Nullable(T)` for a missing value | `kinds` gives each its type |
 | How are names quoted and escaped? | Backticks, with backslash escapes | `quoteIdentifier` escapes both, and refuses NUL |
+| What does U+0000 do in a value, and in a statement? | A value holds it; in a statement it is text inside a string or a comment, and a syntax error elsewhere | Both are sent as they are |
 | Which comments and placeholders does native text have? | `#`, nested `/* */`, `{name:Type}` | Declared in `syntax` |
 | Can an error arrive after rows? | Yes, inside a successful response: the format's `exception` object, or a block framed by the tag in the response's `X-ClickHouse-Exception-Tag` header (25.11 and later) | The driver reads it from that framing, never from a row's text, and fails the result |
 | How is a statement stopped? | `KILL QUERY … SYNC` by query id answers once the statement ended, one row each; `NOTHING_TO_KILL` (785) when none runs | Sent on every stop, on one connection of its own; the query id is the run's id and a part of the statement's own, since a run may send its statement again while the first is being stopped |
@@ -2442,7 +2453,9 @@ What every kind must hold to:
 - **The subject is stable and the provider's own**: the same person
   always has the same one, and no one else is ever given it. It is an id,
   not a user name or an address, wherever the provider has one (a header
-  often has not). Whatever settings it depends on are in `identifies`.
+  often has not). Whatever settings it depends on are in `identifies`. One
+  that Novi's database cannot hold is refused as a malformed answer,
+  whatever the kind.
 - **An address is what the provider says, and whether it is verified is
   what it says too**: `email` held to `core`'s `emailSchema` (null when it
   refuses it), `emailVerified` true or false only when the provider says
@@ -2594,7 +2607,7 @@ createApp({ ...deps, tools });
 | `scope` | The scope a token needs to be offered it. |
 | `discloses` | `rows` when its answers hold rows or anything made from them (profiles, values, a database's text): it is offered only where results may hold rows. |
 | `effects` | Whether it changes nothing, and whether calling it twice does what once does; sent to clients as annotations. |
-| `input`, `output` | zod schemas. The input is parsed before the handler runs; the answer is checked against the output before it is sent, and one that does not match is a refusal and a log line. |
+| `input`, `output` | zod schemas. The input is parsed before the handler runs, and text in it that Novi's database cannot hold is refused before that ([the rule](architecture.md#text-the-database-can-hold)); a tool that saves nothing of its input marks the schema `textUse("unsaved", …)`; the answer is checked against the output before it is sent, and one that does not match is a refusal and a log line. |
 | `handler(context, input)` | The work. |
 
 `context` holds the services, the subject (the person with the

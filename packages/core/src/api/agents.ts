@@ -5,6 +5,7 @@ import { parameterSchema, querySchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import {
   entityNameSchema,
+  givenPasswordSchema,
   idParamsSchema,
   instantSchema,
   okSchema,
@@ -94,7 +95,7 @@ export const tokenRoutes = {
        * with one. Anyone else must have signed in within the last ten
        * minutes (`RECENT_SIGN_IN_MS`).
        */
-      password: z.string().min(1).max(256).optional(),
+      password: givenPasswordSchema.optional(),
     }),
     response: z.strictObject({
       token: accessTokenSchema,

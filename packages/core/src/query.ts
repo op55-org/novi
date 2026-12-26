@@ -12,6 +12,7 @@ import {
   nameSchema,
 } from "./expr.ts";
 import { idSchema } from "./ids.ts";
+import { textUse } from "./storable.ts";
 import { sortDirectionSchema, timeUnitSchema, timeZoneSchema, weekStartSchema } from "./types.ts";
 
 /** The version of the query documents this release writes. Other versions are refused. */
@@ -240,14 +241,17 @@ export const dateRangeSchema = z.discriminatedUnion("type", [
 export type DateRange = z.infer<typeof dateRangeSchema>;
 
 /** A parameter's value. An array is several values of a `text` or `number` parameter. */
-export const parameterValueSchema = z.union([
-  z.string().max(10_000),
-  z.number(),
-  z.boolean(),
-  z.null(),
-  z.array(z.union([z.string().max(10_000), z.number()])).max(1000),
-  dateRangeSchema,
-]);
+export const parameterValueSchema = textUse(
+  "source",
+  z.union([
+    z.string().max(10_000),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(z.union([z.string().max(10_000), z.number()])).max(1000),
+    dateRangeSchema,
+  ]),
+);
 export type ParameterValue = z.infer<typeof parameterValueSchema>;
 
 /** Values by parameter id (dashboards) or by tag name (a native question run alone). */
@@ -337,7 +341,7 @@ export const nativeQuerySchema = z.strictObject({
    * refuses a query that has it, as one saved by a newer version.
    */
   language: languageIdSchema.default(SQL_LANGUAGE),
-  text: z.string().max(200_000),
+  text: textUse("source", z.string().max(200_000)),
   tags: z.array(templateTagSchema).max(100),
 });
 export type NativeQuery = z.infer<typeof nativeQuerySchema>;
@@ -489,7 +493,7 @@ export const parameterSchema = z.strictObject({
         options: z
           .array(
             z.strictObject({
-              value: z.union([z.string(), z.number()]),
+              value: textUse("source", z.union([z.string(), z.number()])),
               label: z.string().optional(),
             }),
           )

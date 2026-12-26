@@ -18,6 +18,7 @@ import { createSchemaWatch } from "./db/schema-watch.ts";
 import type { Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
 import { createAddressList, createAddressResolver, peerAddress } from "./http/client-address.ts";
+import { loggedPath } from "./http/logged-path.ts";
 import { type AppEnv, createRouter } from "./http/router.ts";
 import { crossSiteCheck, securityHeaders } from "./http/security.ts";
 import { mountWebApp } from "./http/web.ts";
@@ -217,7 +218,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     services.logger[level]("request", {
       requestId,
       method: c.req.method,
-      path: c.req.path,
+      path: loggedPath(c.req),
       status: c.res.status,
       durationMs: Math.round(performance.now() - started),
       userId: auth?.subject.userId,
@@ -277,11 +278,11 @@ export function createApp(deps: AppDependencies): NoviApp {
       if (momentary !== null) {
         services.logger.warn(
           "A request could not finish: the application database was busy, or a connection to it was lost.",
-          { requestId, path: c.req.path, error },
+          { requestId, path: loggedPath(c.req), error },
         );
         failure = momentary;
       } else {
-        services.logger.error("A request failed.", { requestId, path: c.req.path, error });
+        services.logger.error("A request failed.", { requestId, path: loggedPath(c.req), error });
         failure = new NoviError(
           "internal",
           `Something went wrong on the server. The error was logged${requestId ? ` with request id ${requestId}` : ""}.`,

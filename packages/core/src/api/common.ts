@@ -2,6 +2,7 @@ import { z } from "zod";
 import { idSchema } from "../ids.ts";
 import { linkDestination } from "../link-destination.ts";
 import { heldAsName } from "../names.ts";
+import { textUse } from "../storable.ts";
 
 /**
  * Pieces every area of the API shares. Each area's contracts are in a file
@@ -114,6 +115,12 @@ export const newPasswordSchema = z
   .string()
   .min(8, "A password needs at least 8 characters.")
   .max(256, "A password can be at most 256 characters.");
+
+/**
+ * A password Novi asks for to check it, never to keep it. One that no
+ * password can be is wrong like any other, and is told so in those words.
+ */
+export const givenPasswordSchema = textUse("password", z.string().min(1).max(256));
 
 /** A one-time token from a link (setup, invitation, password reset). */
 export const linkTokenSchema = z

@@ -13,6 +13,7 @@ import {
 } from "./api/index.ts";
 import { idSchema } from "./ids.ts";
 import { parameterValuesSchema, querySchema } from "./query.ts";
+import { textUse } from "./storable.ts";
 import { baseTypeSchema, jsonSchema, semanticTypeSchema, timeUnitSchema } from "./types.ts";
 
 /**
@@ -525,7 +526,7 @@ export const describeTableOutput = z.strictObject({
 // check_query, run_query
 // ---------------------------------------------------------------------------
 
-export const checkQueryInput = z.strictObject({ query: querySchema });
+export const checkQueryInput = textUse("unsaved", z.strictObject({ query: querySchema }));
 
 export const checkQueryOutput = z.strictObject({
   ok: z.boolean().describe("Whether the query would run."),
@@ -539,25 +540,28 @@ export const checkQueryOutput = z.strictObject({
   note: toolNoteSchema,
 });
 
-export const runQueryInput = z
-  .strictObject({
-    query: querySchema.optional().describe("A query document to run."),
-    questionId: idSchema.optional().describe("Or a saved question to run as it is saved."),
-    parameters: parameterValuesSchema
-      .optional()
-      .describe("Values of the variables of a query written by hand, by name."),
-    limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(2_000)
-      .optional()
-      .describe("At most this many rows; the installation's own limit applies too."),
-  })
-  .refine((input) => (input.query === undefined) !== (input.questionId === undefined), {
-    message: "Give a query or a questionId, not both.",
-    path: ["query"],
-  });
+export const runQueryInput = textUse(
+  "unsaved",
+  z
+    .strictObject({
+      query: querySchema.optional().describe("A query document to run."),
+      questionId: idSchema.optional().describe("Or a saved question to run as it is saved."),
+      parameters: parameterValuesSchema
+        .optional()
+        .describe("Values of the variables of a query written by hand, by name."),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(2_000)
+        .optional()
+        .describe("At most this many rows; the installation's own limit applies too."),
+    })
+    .refine((input) => (input.query === undefined) !== (input.questionId === undefined), {
+      message: "Give a query or a questionId, not both.",
+      path: ["query"],
+    }),
+);
 
 /** A cell of a row: numbers too large for a double, and times, come as text. */
 const cellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);

@@ -5,6 +5,7 @@ import {
   isNoviError,
   NoviError,
   newId,
+  quotable,
   type SyncProgress,
   type TableEdit,
 } from "@novi/core";
@@ -18,6 +19,7 @@ import type { Services } from "../services.ts";
 import { finishPublishedFiles } from "../uploads/copy.ts";
 import { wordsOf } from "./connections.ts";
 import { uploadedFields } from "./field.ts";
+import { type HeldTable, ListingWalk, leftAnyOut, leftOutWords } from "./listing.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
@@ -50,6 +52,10 @@ import { humanize, inferSemanticType } from "./naming.ts";
  *   gone stays so. The round goes on and ends as any other, naming such
  *   tables in the source's outcome. A round that could read none of the
  *   tables it found has failed: that is the source's fault, not its tables'.
+ * - **A name Novi's database cannot hold is left out and told**
+ *   (`listing.ts`): what holds it was not read in full, so nothing in it is
+ *   marked gone, and the round ends `unfinished` with how much was left
+ *   out, since it did not record everything the source has.
  * - **A round reads one database, once.** It belongs to the connection and
  *   the schemas it began with, and it is over when it finishes, when either
  *   of those changes, or when the source is deleted; each of these raises
@@ -126,10 +132,6 @@ const edited = <T extends string>(list: readonly string[], property: T) => list.
 const tableKey = (schema: string | null, name: string) => JSON.stringify([schema, name]);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** A driver's words as PostgreSQL can keep them: well-formed, without the one character it has no place for. */
-const storable = (text: string): string =>
-  Buffer.from(text.replaceAll("\0", ""), "utf8").toString("utf8");
-
 /** The start of `text` in one line. */
 function startOf(text: string): string {
   const characters = [...text.replace(/\s+/g, " ").trim()];
@@ -156,7 +158,7 @@ async function applyPage(
   now: Date,
   datasourceId: string,
   round: number,
-  page: readonly IntrospectedTable[],
+  page: readonly HeldTable[],
   uploaded: boolean,
   said: (text: string) => string,
 ): Promise<PageResult> {
@@ -165,7 +167,7 @@ async function applyPage(
     description: table.description,
     mainTime: table.mainTime,
   });
-  const names = [...new Set(page.map((table) => table.name))];
+  const names = [...new Set(page.map(({ table }) => table.name))];
   const existing = await tx
     .select()
     .from(tables)
@@ -174,21 +176,22 @@ async function applyPage(
   let changed = false;
   let marked = 0;
   const unread: PageResult["unread"] = [];
-  const toRead: { tableId: string; table: IntrospectedTable }[] = [];
+  const toRead: ({ tableId: string } & HeldTable)[] = [];
   const found: (typeof tables.$inferInsert)[] = [];
   /** Tables the listing gives as they are held: all of these are marked read together. */
   const asBefore: string[] = [];
 
-  for (const table of page) {
+  for (const held of page) {
+    const { table } = held;
     const prior = byKey.get(tableKey(table.schema, table.name));
     const seen = prior?.seenRound === round;
     // Read in this round. One that could not be is taken if this pass's listing can read it.
     if (seen && prior.found.unread === undefined) continue;
     if (table.unread !== undefined) {
-      const reason = storable(said(table.unread));
+      const reason = quotable(said(table.unread));
       unread.push({
-        schema: table.schema === null ? null : startOf(storable(said(table.schema))),
-        name: startOf(storable(said(table.name))),
+        schema: table.schema === null ? null : startOf(quotable(said(table.schema))),
+        name: startOf(quotable(said(table.name))),
         reason: startOf(reason),
       });
       if (prior !== undefined && !seen) {
@@ -201,7 +204,7 @@ async function applyPage(
       continue;
     }
     const tableId = prior?.id ?? newId(now.getTime());
-    toRead.push({ tableId, table });
+    toRead.push({ tableId, ...held });
     if (prior) {
       if (!prior.active || prior.kind !== table.kind) changed = true;
       const next: Partial<TableRow> = {
@@ -280,9 +283,9 @@ async function applyPage(
   const inserts: (typeof fields.$inferInsert)[] = [];
   const kept: string[] = [];
   const updates: (() => Promise<unknown>)[] = [];
-  for (const { tableId, table } of toRead) {
+  for (const { tableId, ...held } of toRead) {
     const rows = byTable.get(tableId) ?? [];
-    if (applyColumns(tx, now, tableId, table, rows, uploaded, inserts, kept, updates)) {
+    if (applyColumns(tx, now, tableId, held, rows, uploaded, inserts, kept, updates)) {
       changed = true;
     }
   }
@@ -349,13 +352,16 @@ function unreadMessage({ tables: count, named }: Unread, none = false): string {
 /**
  * Compares a table's columns with its fields: collects the new ones to
  * insert, the ids of those still there, and an update for each that
- * changed. Says whether any field appeared or changed shape.
+ * changed. In a table that was not read in full, a field the listing does
+ * not name may be a column that was left out: it stays as it was, but in no
+ * key, since the listing says which columns make those. Says whether any
+ * field appeared or changed shape.
  */
 function applyColumns(
   tx: Executor,
   now: Date,
   tableId: string,
-  table: IntrospectedTable,
+  { table, whole, untold }: HeldTable,
   existing: readonly FieldRow[],
   uploaded: boolean,
   inserts: (typeof fields.$inferInsert)[],
@@ -400,8 +406,10 @@ function applyColumns(
     }
     kept.push(prior.id);
     const own = prior.edited;
+    // Words that could not be held say nothing: those kept before stand while the kind is the same.
+    const told = !untold.has(column.name) || prior.baseType !== column.baseType;
     const next: Partial<FieldRow> = {
-      databaseType: column.databaseType,
+      databaseType: told ? column.databaseType : prior.databaseType,
       baseType: column.baseType,
       nullable: column.nullable,
       primaryKey: column.primaryKey,
@@ -446,6 +454,20 @@ function applyColumns(
         .update(fields)
         .set({ ...next, updatedAt: now })
         .where(eq(fields.id, prior.id)),
+    );
+  }
+  if (whole) return changed;
+  const listed = new Set(kept);
+  for (const field of existing) {
+    if (!field.active || listed.has(field.id)) continue;
+    kept.push(field.id);
+    if (!field.primaryKey && !field.declaredPrimaryKey) continue;
+    changed = true;
+    pending.push(() =>
+      tx
+        .update(fields)
+        .set({ primaryKey: false, declaredPrimaryKey: false, updatedAt: now })
+        .where(eq(fields.id, field.id)),
     );
   }
   return changed;
@@ -530,6 +552,30 @@ async function retireUnread(
   return gone.length > 0;
 }
 
+/**
+ * Counts the tables of a schema the round has not read as read in it: the
+ * listing moved past the schema but left out a table of it, so none of them
+ * is known to be gone, and each stays as it was.
+ */
+async function keepUnread(
+  tx: Executor,
+  datasourceId: string,
+  round: number,
+  schema: string | null,
+): Promise<void> {
+  await tx
+    .update(tables)
+    .set({ seenRound: round })
+    .where(
+      and(
+        eq(tables.datasourceId, datasourceId),
+        eq(tables.active, true),
+        notReadIn(round),
+        sql`${tables.schema} is not distinct from ${schema}`,
+      ),
+    );
+}
+
 /** What an administrator reads about a sync that stopped before it read every table. */
 function stoppedMessage(stoppedBy: SyncProgress["stoppedBy"], error: unknown): string {
   switch (stoppedBy) {
@@ -545,7 +591,9 @@ function stoppedMessage(stoppedBy: SyncProgress["stoppedBy"], error: unknown): s
 
 /** A pass's failure in an administrator's words: the driver's own, or Novi's when it gave none. */
 const failureWords = (error: unknown): string =>
-  isNoviError(error) ? error.message : "The sync stopped unexpectedly; the server log has details.";
+  isNoviError(error)
+    ? quotable(error.message)
+    : "The sync stopped unexpectedly; the server log has details.";
 
 /** What an administrator reads about a round that ended before it read every table. */
 function unfinishedMessage(why: "no-progress" | "too-old", error: unknown): string {
@@ -571,7 +619,8 @@ function unfinishedMessage(why: "no-progress" | "too-old", error: unknown): stri
  * progress (its listing neither ended nor gave a table the round had not
  * read), or when it began more than `SYNC_ROUND_MS` ago: the next sync
  * reads every table from the start, so a round that ends `ok` has read
- * every table once since it began.
+ * every table once since it began. A round whose listing ended but left out
+ * names that cannot be held ends unfinished too, saying what it left out.
  */
 export async function syncDatasource(
   services: Services,
@@ -631,14 +680,15 @@ export async function syncDatasource(
   let unread = resumes ? before?.unread : undefined;
   /** The last table listed: a listing that resumes begins after it. */
   let through = before?.through ?? null;
-  /** The schemas this pass's listing has moved past: read in full in this round. */
-  const passed = new Set<string | null>();
   /** Schemas read in full before this pass: earlier passes' when this one goes on after them. */
   const passedBefore = resumes ? (before?.schemas ?? 0) : 0;
-  /** The schema the listing is in: a listing that resumes begins in the one it stopped in. */
+  /** Where a listing that resumes begins; any other lists from the start, and counts from it. */
   const resumesAt = resumes && before?.through ? before.through : null;
-  let current: { schema: string | null } | null =
-    resumesAt === null ? null : { schema: resumesAt.schema };
+  const walk = new ListingWalk(
+    resumesAt === null ? null : { schema: resumesAt.schema, leftOut: before?.leftOut },
+  );
+  /** The schemas moved past and what was left out, as of the last page recorded (as `through` is). */
+  let past = { schemas: passedBefore, leftOut: walk.leftOut };
   let stoppedBy: SyncProgress["stoppedBy"] | null = null;
   let failure: unknown = null;
   /** Set when a write found the round over: nothing more is recorded. */
@@ -651,10 +701,11 @@ export async function syncDatasource(
   };
   const progressNow = (why: SyncProgress["stoppedBy"]): SyncProgress => ({
     tables: read,
-    schemas: passedBefore + passed.size,
+    schemas: past.schemas,
     through,
     stoppedBy: why,
     ...(unread === undefined ? {} : { unread }),
+    ...(leftAnyOut(past.leftOut) ? { leftOut: past.leftOut } : {}),
   });
 
   let pool: Awaited<ReturnType<Services["connections"]["lease"]>> | null = null;
@@ -674,23 +725,10 @@ export async function syncDatasource(
         stoppedBy = "time-limit";
         break;
       }
-      // A driver that does not filter by schema is filtered here.
-      const page =
-        chosen === null
-          ? batch
-          : batch.filter((table) => table.schema !== null && chosen.includes(table.schema));
-      const finished: (string | null)[] = [];
-      for (const table of page) {
-        if (current !== null && current.schema !== table.schema && !passed.has(current.schema)) {
-          finished.push(current.schema);
-          passed.add(current.schema);
-        }
-        current = { schema: table.schema };
-      }
-      const last = batch.at(-1);
-      const listed = last ? { schema: last.schema, name: last.name } : through;
+      const page = walk.page(batch, chosen);
+      const listed = page.last ?? through;
+      const after = { schemas: passedBefore + walk.passed.size, leftOut: walk.leftOut };
       const now = services.clock.now();
-      const progress = { ...progressNow(before?.stoppedBy ?? "time-limit"), through: listed };
       const applied = await transaction(services.db, async (tx) => {
         if (!(await holds(tx)) || !(await holdRound(tx, datasourceId, round))) return null;
         const result = await applyPage(
@@ -698,25 +736,28 @@ export async function syncDatasource(
           now,
           datasourceId,
           round,
-          page,
+          page.tables,
           services.syncedKinds.get(source.engine)?.managedFiles === true,
           said,
         );
         let changed = result.changed;
-        for (const schema of finished) {
-          if (await retireUnread(tx, now, datasourceId, round, schema)) changed = true;
+        for (const { schema, whole } of page.passed) {
+          if (!whole) await keepUnread(tx, datasourceId, round, schema);
+          else if (await retireUnread(tx, now, datasourceId, round, schema)) changed = true;
         }
         const all = withUnread(unread, result.unread);
         // Kept as it goes, so a pass that ends without a word still leaves its round to continue.
+        const { schemas, leftOut } = after;
+        const progress: SyncProgress = {
+          tables: read + result.read,
+          schemas,
+          through: listed,
+          stoppedBy: before?.stoppedBy ?? "time-limit",
+          ...(leftAnyOut(leftOut) ? { leftOut } : {}),
+        };
         await tx
           .update(dataSources)
-          .set({
-            syncProgress: {
-              ...progress,
-              tables: progress.tables + result.read,
-              ...(all === undefined ? {} : { unread: all }),
-            },
-          })
+          .set({ syncProgress: { ...progress, ...(all === undefined ? {} : { unread: all }) } })
           .where(eq(dataSources.id, datasourceId));
         if (changed) {
           await advanceMetadataGeneration(services, tx, datasourceId);
@@ -733,6 +774,7 @@ export async function syncDatasource(
       const advanced = applied.read + (resumes ? applied.unread.length : applied.marked);
       gained += advanced;
       through = listed;
+      past = after;
       if (signal?.aborted) {
         stoppedBy = "stopped";
         break;
@@ -757,18 +799,35 @@ export async function syncDatasource(
   }
   const now = services.clock.now();
   if (stoppedBy === null) {
-    // The listing ended: every table of the chosen schemas was read, or could not be.
+    // The listing ended: every table of the chosen schemas was read, or could not be, but for
+    // what it left out.
+    const passed = walk.end();
+    const { leftOut } = walk;
+    const partly = leftAnyOut(leftOut);
+    const told = [
+      ...(partly ? [leftOutWords(leftOut)] : []),
+      ...(unread === undefined ? [] : [unreadMessage(unread)]),
+    ];
+    const outcome: Partial<typeof dataSources.$inferInsert> = {
+      ...(partly ? { syncStatus: "unfinished" } : { syncStatus: "ok", lastSyncedAt: now }),
+      lastSyncError: told.length === 0 ? null : told.join(" "),
+    };
     const finished = await transaction(services.db, async (tx) => {
       if (!(await holds(tx)) || !(await holdRound(tx, datasourceId, round))) return false;
-      if (await retireUnread(tx, now, datasourceId, round)) {
-        await advanceMetadataGeneration(services, tx, datasourceId);
+      let changed = false;
+      for (const { schema, whole } of passed) {
+        if (!whole) await keepUnread(tx, datasourceId, round, schema);
+        else if (await retireUnread(tx, now, datasourceId, round, schema)) changed = true;
       }
+      // What is in no schema it listed is gone, unless one of those it could not name holds it.
+      if (leftOut.schemas === 0 && (await retireUnread(tx, now, datasourceId, round))) {
+        changed = true;
+      }
+      if (changed) await advanceMetadataGeneration(services, tx, datasourceId);
       await tx
         .update(dataSources)
         .set({
-          syncStatus: "ok",
-          lastSyncedAt: now,
-          lastSyncError: unread === undefined ? null : unreadMessage(unread),
+          ...outcome,
           syncProgress: null,
           // The round is over: a pass of it still running elsewhere records nothing more.
           syncRound: round + 1,
@@ -778,12 +837,19 @@ export async function syncDatasource(
       return true;
     });
     if (!finished) return roundEnded();
-    services.logger.info("Synced a data source.", {
+    // How many alone: why a table could not be read holds the engine's words.
+    const facts = {
       datasourceId,
       tables: read,
-      // How many alone: why holds the engine's words.
       ...(unread === undefined ? {} : { unread: unread.tables }),
-    });
+    };
+    if (partly) {
+      const { schemas, tables: without, columns } = leftOut;
+      services.logger.warn(
+        "A sync left out names that hold characters Novi's database cannot hold.",
+        { ...facts, leftOut: { schemas, tables: without, columns } },
+      );
+    } else services.logger.info("Synced a data source.", facts);
     await queueProfile(services, services.db, datasourceId);
     return;
   }

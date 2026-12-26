@@ -1,4 +1,4 @@
-import { NoviError, type SignInFailure, type TrialAnswer } from "@novi/core";
+import { isStorable, NoviError, type SignInFailure, type TrialAnswer } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { isUniqueViolation } from "../db/errors.ts";
 import { signInProviders } from "../db/schema.ts";
@@ -8,7 +8,7 @@ import type { RequestInfo, Services } from "../services.ts";
 import type { SignedIn } from "./accounts.ts";
 import { applyPlan, describePlan, planSignIn } from "./admission.ts";
 import { confirmDeliveryAddress } from "./delivery.ts";
-import type { ExternalIdentity } from "./providers.ts";
+import { type ExternalIdentity, SignInError } from "./providers.ts";
 import { createSession } from "./sessions.ts";
 import { type ProviderRow, rulesOf } from "./sign-in-providers.ts";
 import { isWayIn } from "./ways-in.ts";
@@ -18,6 +18,18 @@ import { isWayIn } from "./ways-in.ts";
  * the rules of who gets in, the account, the session, and what the person
  * is told when there is none.
  */
+
+/**
+ * Who a provider said someone is, whatever its shape and kind: every
+ * identity goes through here before anything is done with it. One whose
+ * subject Novi's database cannot hold is not one to look up or keep, and is
+ * refused as any other answer that is malformed. A name or a claim that
+ * cannot be held is passed over where it would be saved (`admission.ts`).
+ */
+export function believable(identity: ExternalIdentity): ExternalIdentity {
+  if (!isStorable(identity.subject)) throw new SignInError("invalid-response", "malformed");
+  return identity;
+}
 
 /** A sign-in its provider's rules refused, and whether the refusal turned on an account found by address. */
 export interface Refused {

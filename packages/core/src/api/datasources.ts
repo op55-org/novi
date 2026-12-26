@@ -117,10 +117,11 @@ export type Engine = z.infer<typeof engineSchema>;
 /**
  * Where a source's sync stands: waiting, running, finished (`ok`), stopped
  * before reading every table (`incomplete`: it continues on the next pass,
- * and what it has not read yet is kept as it was), ended before reading
- * every table (`unfinished`: a pass made no progress, or it went on too
- * long; what it read is kept, and the next sync reads every table from the
- * start), or `failed` (it could read nothing).
+ * and what it has not read yet is kept as it was), ended without reading
+ * everything (`unfinished`: a pass made no progress, it went on too long,
+ * or tables or columns have names Novi's database cannot hold; what it read
+ * is kept, and the next sync reads every table from the start), or `failed`
+ * (it could read nothing).
  */
 export const SYNC_STATUSES = [
   "pending",
@@ -160,6 +161,19 @@ export const syncProgressSchema = z.strictObject({
       named: z.array(
         z.strictObject({ schema: z.string().nullable(), name: z.string(), reason: z.string() }),
       ),
+    })
+    .optional(),
+  /**
+   * What the round has left out for names Novi's database cannot hold;
+   * absent when it left out nothing. The round then ends `unfinished`.
+   */
+  leftOut: z
+    .strictObject({
+      schemas: z.number().int().min(0),
+      tables: z.number().int().min(0),
+      columns: z.number().int().min(0),
+      /** Whether a table of the schema of `through` was. */
+      inSchema: z.boolean(),
     })
     .optional(),
 });

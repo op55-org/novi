@@ -1,5 +1,6 @@
 import {
   isNoviError,
+  isStorable,
   newId,
   type SignInFailure,
   safeReturnPath,
@@ -35,6 +36,7 @@ import {
 import { callbackUrl, configOf, findProvider, type ProviderRow } from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
 import {
+  believable,
   changedSinceRead,
   describeTrial,
   notOffered,
@@ -248,10 +250,10 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
   // Nothing is counted until this browser's cookie matches a live attempt: before that, a
   // callback costs a lookup, and one a page elsewhere sends counts nowhere it could fill.
-  const [provider] = await services.db
-    .select()
-    .from(signInProviders)
-    .where(eq(signInProviders.slug, slug));
+  // No provider has a name the database cannot hold; anyone may ask for one.
+  const [provider] = isStorable(slug)
+    ? await services.db.select().from(signInProviders).where(eq(signInProviders.slug, slug))
+    : [];
   if (!provider) return fail("unavailable", null, failedAt("unavailable", null, null));
   providerId = provider.id;
   const state = query.get("state");
@@ -310,12 +312,13 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
   let signedIn: SignedIn | Refused;
   try {
-    const identity = await implementation.complete(services, configOf(services, provider), {
+    const said = await implementation.complete(services, configOf(services, provider), {
       callbackUrl: new URL(`${callbackUrl(services, provider.slug)}${url.search}`),
       state,
       nonce: consumed.nonce,
       verifier: services.secrets.open(consumed.verifier, sealedVerifier(consumed.id)),
     });
+    const identity = believable(said);
     signedIn = await signInThrough(
       services,
       provider.id,
@@ -423,12 +426,13 @@ export async function completeTrial(
   });
   let identity: ExternalIdentity;
   try {
-    identity = await implementation.complete(services, configOf(services, row), {
+    const said = await implementation.complete(services, configOf(services, row), {
       callbackUrl: new URL(`${callbackUrl(services, row.slug)}?${params}`),
       state,
       nonce: attempt.nonce,
       verifier: services.secrets.open(attempt.verifier, sealedVerifier(attempt.id)),
     });
+    identity = believable(said);
   } catch (error) {
     if (error instanceof SignInError) {
       services.logger.info("A trial of a sign-in provider did not sign anyone in.", {

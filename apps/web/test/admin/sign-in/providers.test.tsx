@@ -200,8 +200,6 @@ describe("a kind that sends the browser nowhere", () => {
     it.each([
       ["blanks", " \t "],
       ["a zero-width space", "\u200b"],
-      ["a NUL", "s3cret\0"],
-      ["half a character", "\ud83d"],
       ["none, in place of the stored one", null],
     ])(
       "refuses one that no directory could check, as the server does: %s",
@@ -217,6 +215,37 @@ describe("a kind that sends the browser nowhere", () => {
         expect(stored()).toEqual({ bindPassword: true });
       },
     );
+
+    it.each([
+      ["a NUL", "s3cret\0"],
+      ["half a character", "\ud83d"],
+    ])("refuses one that cannot be saved as it reads the request: %s", async (_name, given) => {
+      const { stored, ...answers } = await ask({ bindPassword: given });
+      const unread = {
+        status: 400,
+        body: {
+          error: {
+            code: "invalid-request",
+            details: {
+              issues: [
+                {
+                  path: "body.settings.bindPassword",
+                  message: expect.stringMatching(/cannot be saved/),
+                },
+              ],
+            },
+          },
+        },
+      };
+      expect(answers).toMatchObject({
+        checkedNew: unread,
+        checkedSaved: unread,
+        added: unread,
+        changed: unread,
+        providers: [["Acme", 1]],
+      });
+      expect(stored()).toEqual({ bindPassword: true });
+    });
 
     it("keeps the stored one when it is left out, which a new provider has none of", async () => {
       const { stored, ...answers } = await ask({});

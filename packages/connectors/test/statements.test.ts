@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { checkSqliteStatement } from "../src/drivers/sqlite/statement.ts";
 import { createConnectContext } from "../src/index.ts";
 import { lex } from "../src/sql-lexer.ts";
-import { checkStatement } from "../src/statement-gate.ts";
+import { checkStatement, checkWholeText } from "../src/statement-gate.ts";
 import { syntaxOf } from "./support/languages.ts";
 import registered from "./support/registered.json" with { type: "json" };
 
@@ -240,5 +240,26 @@ describe("a connect context's syntax", () => {
       expect.objectContaining({ code: "unsupported" }),
     );
     expect(() => createConnectContext().syntax("sql")).toThrow(/was not told how this engine/);
+  });
+});
+
+describe("checkWholeText", () => {
+  it("refuses text its engine would read only up to U+0000, without repeating it", () => {
+    let refused: unknown = null;
+    try {
+      checkWholeText("SELECT secret FROM t \0 WHERE id = 1");
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringContaining("U+0000"),
+    });
+    expect(String(refused)).not.toContain("secret");
+  });
+
+  it("lets every other character through", () => {
+    for (const text of ["", "SELECT '\u0001\t\r\n 😀 \ufffd' -- \u001f"])
+      expect(code(() => checkWholeText(text))).toBeNull();
   });
 });

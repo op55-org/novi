@@ -26,7 +26,7 @@ import {
   untilStopped,
   waitedOut,
 } from "../../run-control.ts";
-import { checkStatement } from "../../statement-gate.ts";
+import { checkStatement, checkWholeText } from "../../statement-gate.ts";
 import type {
   ConnectContext,
   DriverValue,
@@ -518,6 +518,7 @@ export class WirePool {
     }
     const text = request.text;
     const params = request.params as SqlParam[];
+    checkWholeText(text);
     checkStatement(text, { syntax: this.#context.syntax(SQL_LANGUAGE), reads: engine.reads });
     const label = runLabel(options.runId);
     const control = new RunControl(options);

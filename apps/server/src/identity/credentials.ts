@@ -1,5 +1,11 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { canSendPassword, NoviError, type TrialAnswer, UNSEEN_CHARACTERS } from "@novi/core";
+import {
+  canSendPassword,
+  isStorable,
+  NoviError,
+  type TrialAnswer,
+  UNSEEN_CHARACTERS,
+} from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { identities } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
@@ -21,6 +27,7 @@ import {
 } from "./rate-limit.ts";
 import { configOf, findProvider, type ProviderRow } from "./sign-in-providers.ts";
 import {
+  believable,
   describeTrial,
   notOffered,
   notReached,
@@ -130,8 +137,8 @@ async function check(
     },
   };
   try {
-    const identity = await kind.authenticate(services, configOf(services, row), typed, guess);
-    return { identity, giveBack };
+    const said = await kind.authenticate(services, configOf(services, row), typed, guess);
+    return { identity: believable(said), giveBack };
   } catch (error) {
     if (error instanceof SignInError && error.failure === "refused") {
       const took = performance.now() - started;
@@ -152,6 +159,8 @@ async function personAt(
   providerId: string,
   subject: string,
 ): Promise<string | null> {
+  // Asked before the provider's answer was judged: no account has an id that cannot be kept.
+  if (!isStorable(subject)) return null;
   const [found] = await services.db
     .select({ userId: identities.userId })
     .from(identities)

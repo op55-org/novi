@@ -4,6 +4,7 @@ import { heldAsName } from "../names.ts";
 import { parameterSchema, parameterValuesSchema } from "../query.ts";
 import { runEventSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
+import { textUse } from "../storable.ts";
 import { idParamsSchema, instantSchema } from "./common.ts";
 import { cardInputSchema, dashboardSnapshotSchema, tabSchema } from "./dashboards.ts";
 import { historyEntrySchema, historyTargetSchema } from "./history.ts";
@@ -145,7 +146,8 @@ export const publicReviewInputsSchema = z.array(
     parameters: z.array(parameterSchema),
   }),
 );
-const reviewValues = z.record(idSchema, parameterValuesSchema).optional();
+/** Values the SQL is read with to review it: bound at its data source, and kept nowhere. */
+const reviewValues = textUse("unsaved", z.record(idSchema, parameterValuesSchema)).optional();
 const confirmation = z.strictObject({
   reviewValues,
   target: historyTargetSchema,
@@ -323,7 +325,7 @@ export const visitorRoutes = {
     path: "/api/v1/public/run",
     access: "public",
     stream: "ndjson",
-    body: visit.extend({ cardId: idSchema }),
+    body: textUse("unsaved", visit.extend({ cardId: idSchema })),
     response: runEventSchema,
   }),
   values: defineRoute({
@@ -331,11 +333,14 @@ export const visitorRoutes = {
     method: "POST",
     path: "/api/v1/public/values",
     access: "public",
-    body: visit.extend({
-      limit: z.int().min(1).max(1000).optional(),
-      filterId: z.string().min(1).max(64),
-      search: z.string().max(256).optional(),
-    }),
+    body: textUse(
+      "unsaved",
+      visit.extend({
+        limit: z.int().min(1).max(1000).optional(),
+        filterId: z.string().min(1).max(64),
+        search: textUse("source", z.string().max(256)).optional(),
+      }),
+    ),
     response: filterValuesSchema,
   }),
 };

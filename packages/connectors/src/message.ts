@@ -1,4 +1,5 @@
 import { channel } from "node:diagnostics_channel";
+import { quotable } from "@novi/core/engine";
 
 /** UTF-8 bytes kept of one engine message, including any notice of a cut. */
 export const MESSAGE_BYTES = 16 * 1024;
@@ -95,6 +96,7 @@ function head(text: string, bytes: number): string {
 /**
  * The only text from an engine that may enter an error. Cut before
  * scanning, then allow for replacements that grew and for the length.
+ * It can be kept as well as shown (`quotable`).
  * `bytes` counts the full message where the reader already dropped a tail.
  */
 export function engineText(
@@ -103,7 +105,7 @@ export function engineText(
   bytes = Buffer.byteLength(text),
 ): string {
   const cut = bytes > MESSAGE_BYTES;
-  const shown = redact(cut ? head(text, MESSAGE_BYTES) : text, secrets, cut);
+  const shown = quotable(redact(cut ? head(text, MESSAGE_BYTES) : text, secrets, cut));
   if (!cut && Buffer.byteLength(shown) <= MESSAGE_BYTES) return shown;
   const suffix = `… (message cut, ${bytes} bytes in full)`;
   return head(shown, MESSAGE_BYTES - Buffer.byteLength(suffix)) + suffix;

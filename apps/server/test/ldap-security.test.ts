@@ -1,4 +1,4 @@
-import { authRoutes, type FormValue, meRoutes, signInProviderRoutes } from "@novi/core";
+import { authRoutes, type FormValue, isStorable, meRoutes, signInProviderRoutes } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
@@ -111,8 +111,29 @@ describe("a name typed", () => {
   it.each([
     ["a NUL", "ada\0"],
     ["a NUL and more", "ada\0)(uid=*"],
-    ["a line's end", "a\nda"],
     ["half a character", "ada\ud800"],
+  ])("with %s is refused as the request is read, and nothing is asked", async (_name, name) => {
+    const { id } = world.provider;
+    const body = { name, password: "ada's password" };
+    const typed = await world.admin.fails(
+      authRoutes.signInThrough,
+      { params: { id }, body },
+      "invalid-request",
+    );
+    const tried = await world.admin.fails(
+      signInProviderRoutes.tryHere,
+      { params: { id }, body: { revision: world.provider.revision, ...body } },
+      "invalid-request",
+    );
+    for (const { details } of [typed, tried])
+      expect(details?.issues).toEqual([
+        { path: "body.name", message: expect.stringMatching(/cannot be saved/) },
+      ]);
+    expect(world.directory.connections).toBe(0);
+  });
+
+  it.each([
+    ["a line's end", "a\nda"],
     ["what stands for text not in UTF-8", "ada�"],
   ])("with %s is no one's, and never sent", async (_name, name) => {
     expect(await world.signIn(name, "ada's password")).toMatchObject({ status: 401 });
@@ -198,10 +219,19 @@ describe("a password a directory could take for none", () => {
         "invalid-request",
       );
       expect(JSON.stringify(saved.details)).toContain("bindPassword");
-      const checked = await world.admin.ok(signInProviderRoutes.check, {
-        body: { type: "ldap", settings, saved: { id, revision } },
-      });
-      expect(checked.ok).toBe(false);
+      const check = { body: { type: "ldap", settings, saved: { id, revision } } };
+      if (isStorable(bindPassword ?? "")) {
+        expect((await world.admin.ok(signInProviderRoutes.check, check)).ok).toBe(false);
+      } else {
+        const refused = await world.admin.fails(
+          signInProviderRoutes.check,
+          check,
+          "invalid-request",
+        );
+        expect(refused.details?.issues).toEqual([
+          { path: "body.settings.bindPassword", message: expect.any(String) },
+        ]);
+      }
       // One that is stored already is not tried either.
       const ldap = createLdapProvider();
       expect(

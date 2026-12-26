@@ -276,6 +276,66 @@ The application database holds:
   person may see, but that they may not see themselves, is in its path
   without its name: the web app shows it as a restricted collection.
 
+### Text the database can hold
+
+PostgreSQL's `text` and `jsonb` hold every character but one, and only
+whole characters:
+
+| Text sent | Unchecked, it would be |
+| --- | --- |
+| U+0000 (NUL) | Refused by `text` and by `jsonb`, as a failure of the server |
+| Half of a surrogate pair (an emoji cut in two) | Saved as U+FFFD, which is other text, in `text`; refused by `jsonb` |
+| Anything else: blanks, line breaks, control characters, marks of direction, unassigned characters | Kept as it was sent |
+
+Text is saved as it was sent or refused, never made to fit. One function
+in `core` (`storable.ts`, `textProblems`) says which, and it is called
+where text is read, before any statement, so no contract says anything of
+it and a new route, field, or tool has it:
+
+| Text comes in | Read by |
+| --- | --- |
+| A route's path, query, and body | The router (`http/router.ts`), before the contract's schemas |
+| An agent's tool | The registry (`agents/registry.ts`), before the tool's schema |
+| An agent's name for itself | The agents' endpoint (`agents/mcp.ts`) refuses the message, before anything is done for it |
+| Who a sign-in provider says someone is: at a callback, from a directory, in a proxy's header | One function for every kind (`believable` in `identity/through.ts`). A subject that cannot be saved is a malformed answer; a claim that cannot is no attribute, and a name that cannot is none |
+| A data source's listing | [Sync](#sync) leaves out a table or column whose name cannot be saved, and tells the administrator |
+| A data source's values | A field's [profile](#sync) lists no values when one cannot be saved |
+| A synced source's service | Its names never reach Novi's database: the copy names its tables and columns itself, and the record of how far a sync is says the copy's names. Where a sync goes on from is checked when the service gives it |
+| An engine's or a service's error | Quoted with U+FFFD in place of what cannot be saved (`quotable`), so the failure can be told and kept, on the source and in its job |
+
+- A refusal is `invalid-request`, with the text's place in
+  `details.issues` ("body.description") and what to do. It never repeats
+  the text, and the text is not logged: a request's path that holds some
+  is left out of the log.
+- Every refusal of a request lists at most 20 places (`listedIssues` in
+  `core`), each path and message cut at 1,000 characters and saying so, so
+  an answer does not grow with what was sent.
+- A request whose bytes are not UTF-8 is refused as such: a body by its one
+  reader (`http/body.ts`), an address before its path or query is decoded
+  (`addressProblem` in `core`), by the parameter that holds them. Read
+  leniently, they would become U+FFFD, or stay as escapes, before anything
+  could tell.
+- The web app's fake server asks the same two functions, so a test of the
+  app meets what the server answers.
+- Only what comes in is judged. What is stored is never held to it on its
+  way out.
+
+**Text that is not saved** is marked in its contract (`textUse`):
+
+| Mark | On | Means |
+| --- | --- | --- |
+| `unsaved` | The bodies of runs, downloads, and lists of values; `check_query` and `run_query` | Nothing of the request is saved |
+| `source` | Values a data source compares its own with, and a query in its language | In an `unsaved` request it may hold U+0000 and is sent as it is: many engines hold U+0000 in text, and only the engine can say what matches. In a question or a dashboard it is saved, and refused as any text is |
+| `password` | A password checked against its hash | It matches no hash, and is told what a wrong password is told: hashing alone would take it for another password (scrypt gives `p` and `p` followed by U+0000 one hash). A password being chosen is held to the rule |
+
+Half a character is refused in a run too: no engine can be sent one, and
+most drivers would send U+FFFD in its place, a value nobody asked for. So
+are the names in a query, which Novi looks up in its own database. An engine that takes no U+0000 refuses
+the value, and that is a refusal of the query, not a source that cannot
+be reached. Where an engine's library or protocol would end a statement's
+text at U+0000 and run what comes before it, the driver refuses the
+statement (`checkWholeText`).
+
 ### History
 
 - A history belongs to a question or dashboard. Its list reads at most ten
@@ -2428,8 +2488,9 @@ After a source is added, and on a schedule, Novi:
      read it.
    - A round ends **unfinished** when a pass makes no progress (its
      listing neither ended nor gave a table the round had not read, as
-     when it fails at the same place each time), or when it began more
-     than 24 hours ago. What it read stands; the next sync reads every
+     when it fails at the same place each time), when it began more
+     than 24 hours ago, or when it left out names Novi's database cannot
+     hold (below). What it read stands; the next sync reads every
      table from the start, so a round that ends `ok` has read every table
      once since it began, but those it says it could not. The administrator
      sees "Sync did not finish" and why.
@@ -2459,6 +2520,23 @@ After a source is added, and on a schedule, Novi:
      `incomplete`, saying what it has read and why it stopped; what it has
      not read stays as it was. One that could not read anything is
      `failed`.
+   - A table or column whose name
+     [Novi's database cannot hold](#text-the-database-can-hold) is left
+     out: a name is how it is found again, and it is never kept under
+     another. The sync then ends **unfinished**, and the administrator
+     reads how many schemas, tables, and columns were left out and why. A
+     sync that leaves names out goes on to its end and is not tried again
+     before its time.
+     - What a name was left out of was not read in full, so nothing in it
+       is marked inactive: a table's fields, a schema's tables, or, for a
+       schema's own name, the tables of schemas the listing did not name.
+     - Keys name only columns that are there. A sort or partition key ends
+       before the first column left out. A primary key with one left out is
+       none, since part of a key does not tell one row from another. A
+       foreign key goes with either of its ends.
+     - A comment, or the words a type is described in, is left out alone:
+       the column stays, of the kind the driver read, and what was kept of
+       it before stands.
    - An administrator may limit a source to chosen schemas (`schemas`, for
      engines whose tables live in schemas), by name in the connection
      form's Advanced options. Where a source's tables are counted, a
@@ -7804,6 +7882,7 @@ logged by its kind alone.
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; uploaded table and column names use the copy store’s quoted identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
+| Text the application database cannot hold | Refused as invalid where requests are read, by its place and never by its words ([Text the database can hold](#text-the-database-can-hold)). |
 | Large request bodies | The router checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader in `http/body.ts` counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB (4,194,304 bytes). Each [upload part](#uploaded-files) must declare its reserved size. Only a part still to be stored must also deliver it. When an answer goes out before the request ends, the [HTTP listener](running.md#behind-a-proxy) discards the remaining input within byte, time and connection limits. |
 | Requests that never finish arriving | Node checks every second. A request still waiting for headers after 15 seconds or for its body after 30 gets `408` and closes. An interrupted read is a refusal and fills no error log. These limits cover arrival only. A run streams as long as it runs. Limit open connections per address [at the proxy](running.md#behind-a-proxy). |
 | Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |

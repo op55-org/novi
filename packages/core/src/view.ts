@@ -2,6 +2,7 @@ import { z } from "zod";
 import { identifierSchema, nameSchema } from "./expr.ts";
 import { viewPlaceSchema, viewWindowEndSchema } from "./reading.ts";
 import { type QueryColumn, resultSetSchema } from "./result.ts";
+import { textUse } from "./storable.ts";
 import { type BaseType, sortDirectionSchema } from "./types.ts";
 
 /**
@@ -145,12 +146,10 @@ export type ViewGroups = z.infer<typeof viewGroupsSchema>;
  * and times (epoch milliseconds) as numbers, whole numbers past 2^53 and
  * exact decimals as their digits, text, booleans, and null for missing.
  */
-export const viewGroupValueSchema = z.union([
-  z.string().max(1_000_000),
-  z.number(),
-  z.boolean(),
-  z.null(),
-]);
+export const viewGroupValueSchema = textUse(
+  "source",
+  z.union([z.string().max(1_000_000), z.number(), z.boolean(), z.null()]),
+);
 export type ViewGroupValue = z.infer<typeof viewGroupValueSchema>;
 
 /** How many values a pivot keeps across, each with up to `VIEW_PIVOT_MEASURES` measures. */

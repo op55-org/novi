@@ -9,6 +9,7 @@ import {
 } from "../query.ts";
 import { runEventSchema, SEALED_COLUMNS_LENGTH } from "../result.ts";
 import { defineRoute } from "../route.ts";
+import { textUse } from "../storable.ts";
 import { tableViewSchema, viewSortSchema, viewWindowSchema } from "../view.ts";
 import { idParamsSchema } from "./common.ts";
 import { cardWiringSchema } from "./dashboards.ts";
@@ -68,7 +69,7 @@ export type FilterValues = z.infer<typeof filterValuesSchema>;
 
 /** What a filter widget asks for: values containing `search` (ignoring case), at most `limit`. */
 const valuesRequestShape = {
-  search: z.string().trim().max(1000).optional(),
+  search: textUse("source", z.string().trim().max(1000)).optional(),
   limit: z.coerce.number().int().min(1).max(1000).optional(),
 };
 
@@ -197,6 +198,12 @@ const downloadOrderShape = {
   columns: z.string().min(1).max(SEALED_COLUMNS_LENGTH).optional(),
 };
 
+/**
+ * What a run asks: nothing of it is saved, so what its values and its SQL
+ * may hold is for the data source to say (`textUse` in `storable.ts`).
+ */
+const unsaved = <S extends z.ZodType>(request: S): S => textUse("unsaved", request);
+
 const dashboardRunShape = {
   /** The question cards to run, such as those in view: the draft's, when it carries one. */
   cardIds: z.array(idSchema).min(1).max(500),
@@ -211,12 +218,14 @@ export const runRoutes = {
     method: "POST",
     path: "/api/v1/questions/:id/run",
     params: idParamsSchema,
-    body: z.strictObject({
-      /** Values for a native question's tags, by tag name. A structured question takes none. */
-      parameters: parameterValuesSchema.optional(),
-      /** Skip the cache and replace its entry (Refresh). Access is decided as always. */
-      fresh: z.boolean().optional(),
-    }),
+    body: unsaved(
+      z.strictObject({
+        /** Values for a native question's tags, by tag name. A structured question takes none. */
+        parameters: parameterValuesSchema.optional(),
+        /** Skip the cache and replace its entry (Refresh). Access is decided as always. */
+        fresh: z.boolean().optional(),
+      }),
+    ),
     response: runEventSchema,
     stream: "ndjson",
     summary:
@@ -226,16 +235,18 @@ export const runRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/run",
     params: idParamsSchema,
-    body: z.strictObject({
-      ...dashboardRunShape,
-      /**
-       * The editor's draft: its filters, and its cards as it holds them,
-       * run in place of the saved ones. Needs what saving the dashboard
-       * needs; a wire that is not the stored card's own fails its card,
-       * in the words the save would refuse it with.
-       */
-      draft: dashboardDraftRunSchema.optional(),
-    }),
+    body: unsaved(
+      z.strictObject({
+        ...dashboardRunShape,
+        /**
+         * The editor's draft: its filters, and its cards as it holds them,
+         * run in place of the saved ones. Needs what saving the dashboard
+         * needs; a wire that is not the stored card's own fails its card,
+         * in the words the save would refuse it with.
+         */
+        draft: dashboardDraftRunSchema.optional(),
+      }),
+    ),
     response: runEventSchema,
     stream: "ndjson",
     summary:
@@ -245,7 +256,7 @@ export const runRoutes = {
     method: "POST",
     path: "/api/v1/collections/:id/dashboard-run",
     params: idParamsSchema,
-    body: z.strictObject({ ...dashboardRunShape, draft: dashboardDraftRunSchema }),
+    body: unsaved(z.strictObject({ ...dashboardRunShape, draft: dashboardDraftRunSchema })),
     response: runEventSchema,
     stream: "ndjson",
     summary:
@@ -254,20 +265,22 @@ export const runRoutes = {
   adHoc: defineRoute({
     method: "POST",
     path: "/api/v1/queries/run",
-    body: z.strictObject({
-      query: querySchema,
-      /**
-       * The saved question this query is a draft of. The answer to SQL then
-       * names its columns as the question will once it is saved with this
-       * query, so a chart keeps the columns chosen from the draft. One that
-       * is gone or not the person's to see changes nothing.
-       */
-      draftOf: idSchema.optional(),
-      /** Values for a native query's tags, by tag name. A structured query takes none. */
-      parameters: parameterValuesSchema.optional(),
-      /** Skip the cache and replace its entry. Access is decided as always. */
-      fresh: z.boolean().optional(),
-    }),
+    body: unsaved(
+      z.strictObject({
+        query: querySchema,
+        /**
+         * The saved question this query is a draft of. The answer to SQL then
+         * names its columns as the question will once it is saved with this
+         * query, so a chart keeps the columns chosen from the draft. One that
+         * is gone or not the person's to see changes nothing.
+         */
+        draftOf: idSchema.optional(),
+        /** Values for a native query's tags, by tag name. A structured query takes none. */
+        parameters: parameterValuesSchema.optional(),
+        /** Skip the cache and replace its entry. Access is decided as always. */
+        fresh: z.boolean().optional(),
+      }),
+    ),
     response: runEventSchema,
     stream: "ndjson",
     summary:
@@ -277,13 +290,15 @@ export const runRoutes = {
     method: "POST",
     path: "/api/v1/questions/:id/window",
     params: idParamsSchema,
-    body: z.strictObject({
-      /** The revision of the question the table shows; another is refused with `conflict`. */
-      revision: z.number().int().min(1),
-      /** Values for a native question's tags, by tag name. */
-      parameters: parameterValuesSchema.optional(),
-      ...windowShape,
-    }),
+    body: unsaved(
+      z.strictObject({
+        /** The revision of the question the table shows; another is refused with `conflict`. */
+        revision: z.number().int().min(1),
+        /** Values for a native question's tags, by tag name. */
+        parameters: parameterValuesSchema.optional(),
+        ...windowShape,
+      }),
+    ),
     response: runEventSchema,
     stream: "ndjson",
     summary:
@@ -293,15 +308,17 @@ export const runRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/cards/:cardId/window",
     params: z.strictObject({ id: idSchema, cardId: idSchema }),
-    body: z.strictObject({
-      /** The revision of the dashboard the page shows. */
-      revision: z.number().int().min(1),
-      /** The revision of the card's question the page shows. */
-      questionRevision: z.number().int().min(1),
-      /** The filters' values, by parameter id. */
-      parameters: parameterValuesSchema.optional(),
-      ...windowShape,
-    }),
+    body: unsaved(
+      z.strictObject({
+        /** The revision of the dashboard the page shows. */
+        revision: z.number().int().min(1),
+        /** The revision of the card's question the page shows. */
+        questionRevision: z.number().int().min(1),
+        /** The filters' values, by parameter id. */
+        parameters: parameterValuesSchema.optional(),
+        ...windowShape,
+      }),
+    ),
     response: runEventSchema,
     stream: "ndjson",
     summary:
@@ -310,12 +327,14 @@ export const runRoutes = {
   queryWindow: defineRoute({
     method: "POST",
     path: "/api/v1/queries/window",
-    body: z.strictObject({
-      query: querySchema,
-      /** Values for a native query's tags, by tag name. */
-      parameters: parameterValuesSchema.optional(),
-      ...windowShape,
-    }),
+    body: unsaved(
+      z.strictObject({
+        query: querySchema,
+        /** Values for a native query's tags, by tag name. */
+        parameters: parameterValuesSchema.optional(),
+        ...windowShape,
+      }),
+    ),
     response: runEventSchema,
     stream: "ndjson",
     summary:
@@ -325,14 +344,16 @@ export const runRoutes = {
     method: "POST",
     path: "/api/v1/questions/:id/download",
     params: idParamsSchema,
-    body: z.strictObject({
-      format: downloadFormatSchema,
-      /** The revision of the question the download is for: the one the page shows. */
-      revision: z.number().int().min(1),
-      /** Values for a native question's tags, by tag name. */
-      parameters: parameterValuesSchema.optional(),
-      ...downloadOrderShape,
-    }),
+    body: unsaved(
+      z.strictObject({
+        format: downloadFormatSchema,
+        /** The revision of the question the download is for: the one the page shows. */
+        revision: z.number().int().min(1),
+        /** Values for a native question's tags, by tag name. */
+        parameters: parameterValuesSchema.optional(),
+        ...downloadOrderShape,
+      }),
+    ),
     /** The file's text. */
     response: z.string(),
     stream: "file",
@@ -343,16 +364,18 @@ export const runRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/cards/:cardId/download",
     params: z.strictObject({ id: idSchema, cardId: idSchema }),
-    body: z.strictObject({
-      format: downloadFormatSchema,
-      /** The revision of the dashboard the download is for: the one the page shows. */
-      revision: z.number().int().min(1),
-      /** The revision of the card's question the page shows. */
-      questionRevision: z.number().int().min(1),
-      /** The filters' values, by parameter id. */
-      parameters: parameterValuesSchema.optional(),
-      ...downloadOrderShape,
-    }),
+    body: unsaved(
+      z.strictObject({
+        format: downloadFormatSchema,
+        /** The revision of the dashboard the download is for: the one the page shows. */
+        revision: z.number().int().min(1),
+        /** The revision of the card's question the page shows. */
+        questionRevision: z.number().int().min(1),
+        /** The filters' values, by parameter id. */
+        parameters: parameterValuesSchema.optional(),
+        ...downloadOrderShape,
+      }),
+    ),
     response: z.string(),
     stream: "file",
     summary:
@@ -361,13 +384,15 @@ export const runRoutes = {
   downloadAdHoc: defineRoute({
     method: "POST",
     path: "/api/v1/queries/download",
-    body: z.strictObject({
-      query: querySchema,
-      format: downloadFormatSchema,
-      /** Values for a native query's tags, by tag name. */
-      parameters: parameterValuesSchema.optional(),
-      ...downloadOrderShape,
-    }),
+    body: unsaved(
+      z.strictObject({
+        query: querySchema,
+        format: downloadFormatSchema,
+        /** Values for a native query's tags, by tag name. */
+        parameters: parameterValuesSchema.optional(),
+        ...downloadOrderShape,
+      }),
+    ),
     response: z.string(),
     stream: "file",
     summary:
@@ -384,7 +409,7 @@ export const runRoutes = {
   sql: defineRoute({
     method: "POST",
     path: "/api/v1/queries/sql",
-    body: z.strictObject({ query: structuredQuerySchema }),
+    body: unsaved(z.strictObject({ query: structuredQuerySchema })),
     response: sqlStatementSchema,
     summary:
       "The statement a structured query compiles to, for “View the SQL” and “Convert to SQL”. Needs `native` on its data source; over several data sources, on each, and each input's statement is given too.",
@@ -393,7 +418,7 @@ export const runRoutes = {
     method: "GET",
     path: "/api/v1/fields/:id/values",
     params: idParamsSchema,
-    query: z.strictObject(valuesRequestShape),
+    query: unsaved(z.strictObject(valuesRequestShape)),
     response: filterValuesSchema,
     summary:
       "Distinct values of a field, for filter widgets while building. Needs `query` on its table; the person's row policies apply.",
@@ -402,11 +427,13 @@ export const runRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/parameters/:parameterId/values",
     params: z.strictObject({ id: idSchema, parameterId: z.string().min(1).max(64) }),
-    body: z.strictObject({
-      ...valuesRequestShape,
-      /** The other filters' current values, by parameter id: each card's values are those they leave. */
-      parameters: parameterValuesSchema.optional(),
-    }),
+    body: unsaved(
+      z.strictObject({
+        ...valuesRequestShape,
+        /** The other filters' current values, by parameter id: each card's values are those they leave. */
+        parameters: parameterValuesSchema.optional(),
+      }),
+    ),
     response: filterValuesSchema,
     summary:
       "The values a dashboard filter offers, from the columns it is wired to on cards the person may see, within the other filters' values; their row policies apply.",

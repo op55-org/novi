@@ -1190,6 +1190,40 @@ export function describeConformance(
       expect(at(quoted.columns[0]?.data, 0)).toBe("O'Brien; DROP TABLE customers");
     });
 
+    // Where a library or a protocol ends text at U+0000, what is sent is not what is run.
+    it("takes a value that holds U+0000 whole, or refuses the query for it", async (context) => {
+      if (!engine.driver.capabilities.binds) {
+        await notObserved(context, "a value that holds U+0000", {
+          lacking: "the driver binds no values (capabilities.binds)",
+        });
+        return;
+      }
+      const text = `SELECT id FROM customers WHERE name = ${engine.param(1, "text")}`;
+      const matched = (name: string) =>
+        run(connection, text, [name], ["text"])
+          .then(rowsOf)
+          .then(
+            (result) => result.rowCount,
+            (error: { code?: string }) => error.code,
+          );
+      expect(await matched("Ann Okafor")).toBe(1);
+      expect([0, "query-failed", "invalid-query"]).toContain(await matched("Ann Okafor\0x"));
+      expect(await matched("Ann Okafor")).toBe(1);
+    });
+
+    it("runs no statement that holds U+0000 up to it alone, and says it is the query", async () => {
+      const [one, cut] = ["SELECT id FROM customers WHERE id = 1", "SELECT id FROM customers \0"];
+      const answer = (text: string) =>
+        run(connection, text)
+          .then(rowsOf)
+          .then(
+            (result) => result.rowCount,
+            (error: { code?: string }) => error.code,
+          );
+      expect([1, "query-failed", "invalid-query"]).toContain(await answer(`${cut} WHERE id = 1`));
+      expect(await answer(one)).toBe(1);
+    });
+
     it("lists only the schemas it is asked for", async (context) => {
       if (!engine.driver.capabilities.schemas) {
         context.skip("The driver lists no schemas (capabilities.schemas)");

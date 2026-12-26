@@ -4,6 +4,7 @@ import { defineRoute } from "../route.ts";
 import {
   emailSchema,
   entityNameSchema,
+  givenPasswordSchema,
   idParamsSchema,
   instantSchema,
   linkTokenSchema,
@@ -187,7 +188,7 @@ export const authRoutes = {
     access: "public",
     body: z.strictObject({
       email: z.string().trim().min(1).max(254),
-      password: z.string().min(1).max(256),
+      password: givenPasswordSchema,
     }),
     response: meSchema,
     summary:
@@ -299,7 +300,7 @@ export const meRoutes = {
     path: "/api/v1/me/password",
     access: "user",
     body: z.strictObject({
-      currentPassword: z.string().min(1).max(256),
+      currentPassword: givenPasswordSchema,
       newPassword: newPasswordSchema,
       /** Whether their tokens for agents are revoked too; they are unless this is false. */
       revokeTokens: z.boolean().default(true),
