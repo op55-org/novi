@@ -75,23 +75,24 @@ export async function open(on: Cluster, server: number, person: Person, query: Q
 }
 
 /**
- * Moves the clock of every server to half a minute before the results they
- * keep expire, inside the time a read starts a refresh in
- * (`refreshWindowMs`: the last minute of a lifetime of ten minutes or
- * more), so no test races to ask within a second of it. The database's own
- * clock stays. `vi.restoreAllMocks()` puts the clocks back.
+ * Moves the clock of every server to `leftMs` before the results they keep
+ * expire, inside the time a read starts a refresh in (`refreshWindowMs`:
+ * the last minute of a lifetime of ten minutes or more), and holds it
+ * there, so no test races to ask before they do. The database's own clock
+ * stays. `vi.restoreAllMocks()` puts the clocks back.
  */
-export async function nearExpiry(on: Cluster): Promise<void> {
+export async function nearExpiry(on: Cluster, leftMs = 30_000): Promise<void> {
   const [row] = rowsOf(
     await on.db.execute(
       sql`select (extract(epoch from (min(expires_at) - now())) * 1000)::float8 as left_ms
           from stored_results where kind = 'cache'`,
     ),
   );
-  const ahead = Number(row?.left_ms) - 30_000;
-  if (!(ahead > 0)) throw new Error(`Nothing kept for longer than half a minute: ${ahead}.`);
+  const ahead = Number(row?.left_ms) - leftMs;
+  if (!(ahead > 0)) throw new Error(`Nothing kept for longer than ${leftMs} ms: ${ahead}.`);
+  const then = Date.now() + ahead;
   for (const { novi } of on.servers) {
-    vi.spyOn(novi.services.clock, "now").mockImplementation(() => new Date(Date.now() + ahead));
+    vi.spyOn(novi.services.clock, "now").mockImplementation(() => new Date(then));
   }
 }
 

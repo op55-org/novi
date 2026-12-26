@@ -137,6 +137,23 @@ describe("a failed step", () => {
     expect(on.covered).toHaveLength(2);
   });
 
+  it("hides a token and a link the app made and shows to be copied, in what it says, writes, and pictures", async () => {
+    document.body.innerHTML = `<input aria-label="Token" readonly value="novi_made_once"><input aria-label="Invitation link" readonly value="http://localhost/invitation#t0k3n"><input aria-label="Name" value="Nightly report">`;
+    const on = page();
+    const { said, tree } = await failed(on, {
+      error: new Error(
+        'Expected "Copied", with "novi_made_once" and http://localhost/invitation#t0k3n.',
+      ),
+      step: "At step 5 of 9 of /account (desktop, light): expect=text=Copied",
+      variables: {},
+    });
+    expect(said).toContain('Expected "Copied", with "(hidden)" and (hidden).');
+    expect(tree).toBe(
+      '- textbox "Token": (hidden)\n- textbox "Invitation link": "(hidden)"\n- textbox "Name": Nightly report\n',
+    );
+    expect(on.covered).toHaveLength(2);
+  });
+
   it("hides what was being typed, and keeps no tree, where the page can say nothing more", async () => {
     const gone = () => Promise.reject(new Error("Target page has been closed\nat page.ts"));
     const closed: FailedPage<Found> = {

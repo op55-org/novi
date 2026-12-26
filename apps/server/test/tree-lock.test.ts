@@ -7,6 +7,7 @@ import {
   ROOT_COLLECTION_ID,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DATABASE_LIMITS } from "../src/db/limits.ts";
 import { COLLECTION_TREE_LOCK, TREE_CHANGES_AT_ONCE } from "../src/db/transactions.ts";
 import { databaseLimit } from "./support/limits.ts";
 import {
@@ -19,7 +20,11 @@ import {
   watch,
 } from "./support/postgres.ts";
 import { makeGroup, revisionOf, type TestClient } from "./support/server.ts";
+import { counting } from "./support/waiting.ts";
 import { buildWorld, type World } from "./support/world.ts";
+
+/** What a server ships with, before a test here gives it another. */
+const SHIPPED_WAIT_MS: number = DATABASE_LIMITS.treeLockWaitMs;
 
 /**
  * The collection tree's lock, on real sessions: the content grants are
@@ -277,10 +282,17 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
   });
 
   it("answers changes held up by the tree's lock past their wait with try again", async () => {
-    const restore = databaseLimit("treeLockWaitMs", 200);
+    // As shipped, all ten are answered within some fifteen seconds.
+    expect(SHIPPED_WAIT_MS).toBeLessThanOrEqual(4_000);
+    const waitMs = 200;
+    const restore = databaseLimit("treeLockWaitMs", waitMs);
     try {
       // Each waits a bounded time, for its turn and then for the lock, which is not let go here.
+      const tickMs = 50;
+      const rounds = counting(tickMs);
       const answers = await (await heldUp()).promise;
+      // A wait this limit does not bound is at least the one shipped.
+      expect(rounds()).toBeLessThan(SHIPPED_WAIT_MS / tickMs);
       for (const answer of answers) expect(answer).toMatchObject(tryAgain);
     } finally {
       restore();

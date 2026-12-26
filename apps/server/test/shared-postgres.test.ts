@@ -473,6 +473,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       const heldFrom = Date.now();
       const pool = await holdPool(on, 0);
       const heldAt = beats.length;
+      const beatsIn = (ms: number) => Math.ceil(ms / timing.heartbeatMs);
       // It cannot serve: not ready, within the bound readiness waits (asked as a load balancer
       // asks, without a session).
       const ready = await new TestClient(on.servers[0]?.novi as NoviApp).call(
@@ -483,6 +484,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       expect(ready.body).toMatchObject({
         error: { message: expect.stringContaining("did not answer this server within 2 seconds") },
       });
+      expect(beats.length - heldAt).toBeLessThanOrEqual(beatsIn(2 * 2_000));
       // Within about a lease it gives up its places: server 1's run gets the place.
       const c = run(on, 1, "analyst", on.native("select 'c' as n"));
       await waitFor(() => on.source.received.some((s) => s.text.includes("'c'")));
@@ -513,9 +515,9 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
         error: { code: "unavailable", message: expect.stringContaining("Try again") },
       });
       // Once it has waited as long as opening a connection may take, and not much longer.
-      expect(beats.length - askedAt).toBeLessThanOrEqual(
-        (2 * DATABASE_LIMITS.connectMs) / timing.heartbeatMs,
-      );
+      expect(beats.length - askedAt).toBeLessThanOrEqual(beatsIn(2 * DATABASE_LIMITS.connectMs));
+      // Nor did all of it together take longer than those waits do.
+      expect(beats.length - heldAt).toBeLessThanOrEqual(beatsIn(20_000));
       await pool.release();
       const answersAt = beats.length;
       // Its pool answers again: it rejoins, is ready, and its run ends.

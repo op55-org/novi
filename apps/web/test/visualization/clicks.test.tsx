@@ -300,8 +300,8 @@ describe("which clicks are taken", () => {
   /** Moves the pointer across the chart, a frame drawn at each place, until `seen`; whether it was. */
   async function pointerAcross(container: HTMLElement, seen: () => boolean): Promise<boolean> {
     const figure = figureOf(container);
-    for (let x = 20; x < 640; x += 40) {
-      for (let y = 380; y > 20; y -= 40) {
+    for (let x = 20; x < 640; x += 20) {
+      for (let y = 380; y > 20; y -= 20) {
         fireEvent.pointerMove(figure, { clientX: x, clientY: y, pointerType: "mouse" });
         await new Promise((resolve) => requestAnimationFrame(resolve));
         if (seen()) return true;

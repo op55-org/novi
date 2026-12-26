@@ -4,12 +4,14 @@ import { writeFileSync } from "node:fs";
 const KEEP_TIMEOUT = 10_000;
 
 /**
- * The fields whose value is a secret: a password's, though shown by its own
- * button, and a secret of several lines, which the app writes in a box a
- * browser is told not to remember.
+ * The fields whose value may be a secret: a password's, though shown by its
+ * own button; a secret of several lines, which the app writes in a box a
+ * browser is told not to remember; and what the app made and shows only to
+ * be copied, in a field nobody types in: a token, the link of an
+ * invitation, a new password's, a public one's.
  */
 export const SECRET_FIELDS =
-  'input[type="password"], input[autocomplete$="password"], textarea[autocomplete="off"]';
+  'input[type="password"], input[autocomplete$="password"], textarea[autocomplete="off"], input[readonly], textarea[readonly]';
 
 /** What is asked of the elements a selector finds, as Playwright's `Locator` has it. */
 export interface FoundElements {
