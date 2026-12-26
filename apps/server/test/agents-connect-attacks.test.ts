@@ -316,8 +316,9 @@ describe("a code someone else has", () => {
 describe("a weaker proof", () => {
   it("is refused before the person is asked, and cannot be asked for later", async () => {
     const clientId = await registerApp(server);
-    // No challenge, or a plain one, is in `agents-connect.test.ts`, with the error each is told.
+    // One of the two left out, or a plain one, is in `agents-connect.test.ts`, with the error each is told.
     const weak: Record<string, string | undefined>[] = [
+      { code_challenge: undefined, code_challenge_method: undefined },
       { code_challenge_method: "s256" },
       { code_challenge: "a".repeat(42) },
       { code_challenge: `${"a".repeat(42)}=` },
