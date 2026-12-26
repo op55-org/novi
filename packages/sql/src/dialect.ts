@@ -186,6 +186,8 @@ export interface KindsTable {
   schema: string | null;
   name: string;
   kind: string;
+  /** All its columns; `primaryKey` where they are its key, which no two rows share and none lacks. */
+  columns: readonly { name: string; primaryKey: boolean }[];
   /** The columns the engine keeps it sorted by, in order; empty where it has none. */
   sortKey: readonly string[];
 }

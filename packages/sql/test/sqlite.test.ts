@@ -66,20 +66,29 @@ forEachEngine(
   { of: [SQLITE] },
 );
 
-describe("what SQLite's columns hold", () => {
-  const read = (
-    db: DatabaseSync,
-    name: string,
-    columns: string[],
-    { rows = 10_000, kind = "table", sortKey = [] as string[] } = {},
-  ) => {
-    const statement = sqlite.readKinds?.({ schema: null, name, kind, sortKey }, columns, rows);
-    if (!statement) throw Error("SQLite reads kinds");
-    const { text, params } = render(statement, sqlite);
-    expect(params).toEqual([]);
-    return Object.values(db.prepare(text).get() ?? {});
+/** The kinds SQLite tells of a table's columns from its first `rows` rows. */
+const readKinds = (
+  db: DatabaseSync,
+  name: string,
+  columns: string[],
+  { rows = 10_000, kind = "table", sortKey = [] as string[], key = [] as string[] } = {},
+) => {
+  const all = db.prepare(`SELECT name FROM pragma_table_xinfo('${name}')`).all();
+  const table = {
+    ...{ schema: null, name, kind, sortKey },
+    columns: all.map((row) => ({
+      name: String(row.name),
+      primaryKey: key.includes(String(row.name)),
+    })),
   };
+  const statement = sqlite.readKinds?.(table, columns, rows);
+  if (!statement) throw Error("SQLite reads kinds");
+  const { text, params } = render(statement, sqlite);
+  expect(params).toEqual([]);
+  return Object.values(db.prepare(text).get() ?? {});
+};
 
+describe("what SQLite's columns hold", () => {
   plainIt("is told by every value, a text by the whole of it", () => {
     const db = new DatabaseSync(":memory:");
     db.exec(`CREATE TABLE things (words STRING, "a ""price""" EURO, raw UUID, both UUID, none STRING,
@@ -87,7 +96,7 @@ describe("what SQLite's columns hold", () => {
       INSERT INTO things VALUES ('Lamp', 1.5, x'01', x'01', NULL, '', NULL, NULL),
         (7, '', NULL, 7, NULL, '   ', printf('%104s', 'Lamp'), char(0) || 'Lamp')`);
     const columns = ["words", 'a "price"', "raw", "both", "none", "blank", "late", "zero"];
-    expect(read(db, "things", columns)).toEqual([
+    expect(readKinds(db, "things", columns)).toEqual([
       "text",
       "number",
       "binary",
@@ -98,7 +107,7 @@ describe("what SQLite's columns hold", () => {
       "text",
     ]);
     db.exec("DELETE FROM things");
-    expect(read(db, "things", ["words"])).toEqual([null]);
+    expect(readKinds(db, "things", ["words"])).toEqual([null]);
   });
 
   plainIt("is told by the same first rows whatever indexes there are", () => {
@@ -108,14 +117,35 @@ describe("what SQLite's columns hold", () => {
       INSERT INTO kept VALUES (1, 1), (2, 2), (3, 'x');
       CREATE VIEW both AS SELECT name FROM things WHERE name < 2 UNION ALL SELECT 'x'`);
     const kinds = () => [
-      ...[2, 3].map((rows) => read(db, "things", ["name"], { rows })[0]),
-      ...[2, 3].map((rows) => read(db, "kept", ["name"], { rows, sortKey: ["id"] })[0]),
+      ...[2, 3].map((rows) => readKinds(db, "things", ["name"], { rows })[0]),
+      ...[2, 3].map((rows) => readKinds(db, "kept", ["name"], { rows, sortKey: ["id"] })[0]),
     ];
     expect(kinds()).toEqual(["number", "text", "number", "text"]);
     db.exec("CREATE INDEX t ON things (name DESC); CREATE INDEX k ON kept (name DESC); ANALYZE");
     expect(kinds()).toEqual(["number", "text", "number", "text"]);
     // A view is told by what it shows, every part of it.
-    expect(read(db, "both", ["name"], { kind: "view" })).toEqual(["text"]);
+    expect(readKinds(db, "both", ["name"], { kind: "view" })).toEqual(["text"]);
+  });
+});
+
+describe("what a table's first rows are", () => {
+  // Every row holds the same under these names, so an order by them is the index's.
+  plainIt.each([
+    ["one name of its rows' identifier", "ROWID INTEGER", "ROWID", []],
+    ["two of them", "rowid INTEGER, _RowId_ INTEGER", "rowid, _rowid_", []],
+    ["all, with a key", "id TEXT PRIMARY KEY NOT NULL, rowid, _rowid_, oid", "rowid", ["id"]],
+    ["all, and has no key", "rowid INTEGER, _rowid_ INTEGER, oid INTEGER", "rowid", []],
+  ])("no index changes, where its columns take %s", (_, declared, indexed, key) => {
+    const db = new DatabaseSync(":memory:");
+    const names = declared.split(", ").map((column) => column.split(" ")[0]);
+    const values = (row: number) => names.map((name) => (name === "id" ? `'${row}'` : "0"));
+    db.exec(`CREATE TABLE things (${declared}, v STRING);
+      INSERT INTO things VALUES (${values(1)}, 1), (${values(2)}, 2), (${values(3)}, 'Lamp')`);
+    const kinds = () => [2, 3].map((rows) => readKinds(db, "things", ["v"], { rows, key })[0]);
+    expect(kinds()).toEqual(["number", "text"]);
+    db.exec(`CREATE INDEX covering ON things (${indexed}, v DESC); CREATE INDEX v ON things (v DESC);
+      ANALYZE`);
+    expect(kinds()).toEqual(["number", "text"]);
   });
 });
 

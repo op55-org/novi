@@ -6,6 +6,7 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
+  KindsTable,
   StoredFacts,
   StoredRead,
   StoredText,
@@ -252,6 +253,28 @@ function storedNumber(column: Sql, stored: StoredFacts): StoredRead | undefined 
   };
 }
 
+/** The names a row's own identifier goes by, each only where no column of the table takes it. */
+const ROW_IDS = ["rowid", "_rowid_", "oid"];
+
+/**
+ * What follows a table in `FROM` for its rows to come in an order no index
+ * changes, whichever holds all the columns read: the order the table is
+ * kept in, or its key's where every name of the row's identifier is a
+ * column's. A view has no order but its own.
+ */
+function ownOrder(table: KindsTable): Sql {
+  if (table.kind === "view") return sql``;
+  const taken = new Set(table.columns.map((column) => asciiName(column.name)));
+  const rowId = ROW_IDS.find((name) => !taken.has(name));
+  const key = table.columns.flatMap((column) => (column.primaryKey ? [column.name] : []));
+  const by = table.sortKey.length
+    ? table.sortKey.map(ident)
+    : rowId !== undefined
+      ? [raw(rowId)]
+      : key.map(ident);
+  return by.length ? sql` ORDER BY ${join(by, ", ")}` : sql` NOT INDEXED`;
+}
+
 export const sqlite: Dialect = {
   id: "sqlite",
   displayName: "SQLite",
@@ -409,13 +432,7 @@ export const sqlite: Dialect = {
       const column = ident(name);
       return sql`CASE MAX(CASE TYPEOF(${column}) WHEN 'null' THEN 0 WHEN 'blob' THEN 1 WHEN 'text' THEN CASE WHEN TRIM(${column}) = '' THEN 0 ELSE 3 END ELSE 2 END) WHEN 3 THEN 'text' WHEN 2 THEN 'number' WHEN 1 THEN 'binary' END`;
     });
-    // A table is read in the order it is kept in, whichever index holds all its columns. A
-    // view has no order but its own.
-    const order =
-      table.kind === "view"
-        ? sql``
-        : sql` ORDER BY ${table.sortKey.length ? join(table.sortKey.map(ident), ", ") : raw("rowid")}`;
-    return sql`SELECT ${join(kinds, ", ")} FROM (SELECT ${join(columns.map(ident), ", ")} FROM ${ident(table.name)}${order} LIMIT ${raw(String(rows))})`;
+    return sql`SELECT ${join(kinds, ", ")} FROM (SELECT ${join(columns.map(ident), ", ")} FROM ${ident(table.name)}${ownOrder(table)} LIMIT ${raw(String(rows))})`;
   },
   storedRead: storedNumber,
   finite: (value) => sql`NULLIF(NULLIF(${value}, 9e999), -9e999)`,
