@@ -1301,7 +1301,7 @@ export function buildCartesian(
         : [];
   const written = settings.labels && valued.length > 0 && !isSmall(context);
   // Bars write theirs at any size.
-  const barred = settings.labels && valued.length < yNames.length;
+  const writtenOnBars = settings.labels && valued.length < yNames.length;
   if (written) {
     const fields = [...dimensions, ...yNames];
     const groups: { rows: HercegTable; at: string | { data: number }; id: string }[] = [];
@@ -1362,7 +1362,7 @@ export function buildCartesian(
   const goal = goalOf(
     input,
     settings,
-    { ...goalAxis, values: written || barred },
+    { ...goalAxis, values: written || writtenOnBars },
     measureNames(yNames, measureName),
     issues,
     {

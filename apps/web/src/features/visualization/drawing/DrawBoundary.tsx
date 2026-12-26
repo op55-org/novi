@@ -56,9 +56,7 @@ export class DrawBoundary extends Component<BoundaryProps, BoundaryState> {
     if (failure === null) return children(this.report);
     return frame(
       <Failure
-        title={
-          title ?? (part ? t("Could not draw") : t("Novi could not draw this visualization"))
-        }
+        title={title ?? (part ? t("Could not draw") : t("Novi could not draw this visualization"))}
         advice={t("Try refreshing the page.")}
         error={failure.error}
         ownMessage

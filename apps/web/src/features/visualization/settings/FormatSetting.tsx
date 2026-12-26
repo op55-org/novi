@@ -162,9 +162,7 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
               />
             )}
           </FormatField>
-          {kind === "number" ? (
-            <Thresholds display={display} update={update} hold={hold} />
-          ) : null}
+          {kind === "number" ? <Thresholds display={display} update={update} hold={hold} /> : null}
         </div>
       )}
     </SettingRow>

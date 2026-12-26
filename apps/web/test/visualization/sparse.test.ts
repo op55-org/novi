@@ -26,7 +26,8 @@ describe("one value put back as it was", () => {
   });
 
   it("takes out what was not there, with the objects made for it and no other", () => {
-    expect(putBackAt({ a: { b: { x: 1 } } }, {}, ["a", "b", "x"])).toBeUndefined();
+    expect(putBackAt({ a: { b: { x: 1 } } }, {}, ["a", "b", "x"])).toEqual({});
+    expect(putBackAt({ b: { x: 1 } }, undefined, ["b", "x"])).toBeUndefined();
     expect(putBackAt({ a: { b: { x: 1 } } }, { a: { b: {} } }, ["a", "b", "x"])).toEqual({
       a: { b: {} },
     });
