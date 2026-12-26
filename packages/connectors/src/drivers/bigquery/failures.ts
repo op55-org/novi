@@ -93,6 +93,15 @@ export class ServiceError extends Error {
   }
 }
 
+/** Text with the characters a token is made of written plainly, where JSON wrote them by their number. */
+const plainly = (text: string): string =>
+  text
+    .replace(/\\u([0-9a-f]{4})/gi, (written, code: string) => {
+      const char = String.fromCharCode(Number.parseInt(code, 16));
+      return /[\w.~+/=-]/.test(char) ? char : written;
+    })
+    .replaceAll("\\/", "/");
+
 /**
  * A refusal's body: `{"error": {"message", "errors": [{"reason"}]}}`, which
  * is BigQuery's `own`. Of one cut short, the message as far as it goes; of
@@ -116,7 +125,7 @@ export function readRefusal(text: string): { reason: string; message: string; ow
   } catch {
     // Cut within a character written by its number.
   }
-  return { reason, message: text, own };
+  return { reason, message: plainly(text), own };
 }
 
 /** Whether BigQuery was asked for too much at once, or was not ready, so that the same request may go better later. */

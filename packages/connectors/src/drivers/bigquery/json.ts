@@ -18,6 +18,22 @@ export class SaidBack extends UnreadableAnswer {
   }
 }
 
+/** Refuses (`SaidBack`) an answer that holds `token` in any of its names or texts, as they read once decoded. */
+export function refuseEcho(answer: unknown, token: string): void {
+  // Not by calling itself: an answer may be nested as deep as it is long.
+  const waiting: unknown[] = [answer];
+  while (waiting.length > 0) {
+    const value = waiting.pop();
+    if (typeof value === "string") {
+      if (value.includes(token)) throw new SaidBack();
+    } else if (Array.isArray(value)) {
+      for (const item of value) waiting.push(item);
+    } else if (typeof value === "object" && value !== null) {
+      for (const [name, member] of Object.entries(value)) waiting.push(name, member);
+    }
+  }
+}
+
 const isAbsent = (value: unknown): value is null | undefined =>
   value === undefined || value === null;
 

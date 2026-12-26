@@ -233,6 +233,8 @@ export class BigqueryStandIn {
   rowsPerPage = 1000;
   /** The most names it puts in a page of a listing. */
   namesPerPage = 2;
+  /** How an answer is written as text: JSON leaves more than one way. */
+  writes: (body: JsonObject) => string = (body) => JSON.stringify(body);
   /** Whether an answer's rows come before what describes them. */
   rowsFirst = false;
   /** How long a cancelled job takes to end, in milliseconds. */
@@ -358,7 +360,7 @@ export class BigqueryStandIn {
       }
       const part = close ?? stall;
       if (part !== undefined) {
-        const whole = JSON.stringify(this.#answer(seen).body);
+        const whole = this.writes(this.#answer(seen).body);
         response.writeHead(200, {
           "content-type": "application/json",
           "content-length": whole.length,
@@ -370,7 +372,7 @@ export class BigqueryStandIn {
       }
       if (rewrite !== undefined) {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(rewrite(JSON.stringify(this.#answer(seen).body)));
+        response.end(rewrite(this.writes(this.#answer(seen).body)));
         return;
       }
       if (status !== undefined || body !== undefined) {
@@ -382,7 +384,7 @@ export class BigqueryStandIn {
     const { status, body } = this.#answer(seen);
     // Google ends its answers with a line's end.
     response.writeHead(status, { "content-type": "application/json; charset=UTF-8" });
-    response.end(`${JSON.stringify(body)}\n`);
+    response.end(`${this.writes(body)}\n`);
   }
 
   #answer(seen: Seen): { status: number; body: JsonObject } {

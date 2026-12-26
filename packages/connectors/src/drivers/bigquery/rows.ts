@@ -2,7 +2,7 @@ import type { Readable } from "node:stream";
 import { READ_SLACK } from "../../batch-bytes.ts";
 import { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import type { RunRoom } from "../../room.ts";
-import { SaidBack, UnreadableAnswer } from "./json.ts";
+import { refuseEcho, UnreadableAnswer } from "./json.ts";
 import { whileItComes } from "./silence.ts";
 
 /**
@@ -64,7 +64,11 @@ export class PageReader {
   /** What may come between rows: a row or the list's end first, a comma or its end after one, and a row after that. */
   #due: "first" | "comma" | "row" = "first";
 
-  /** `token` is what the request for the page carried: a page that holds it is refused (`SaidBack`). */
+  /**
+   * `token` is what the request for the page carried: a page that holds it
+   * beside its rows is refused (`SaidBack`). A row's values are data, and
+   * are given as they are.
+   */
   constructor(stream: Readable, room?: RunRoom, token?: string) {
     this.#stream = stream;
     this.#room = room ?? null;
@@ -98,14 +102,15 @@ export class PageReader {
    * once `row` gave null, and what came before the rows until then.
    */
   envelope(): unknown {
-    const text = this.#clean(
-      `${this.#decoder.decode(Buffer.concat(this.#around))}${this.#mode === "rows" ? "]}" : ""}`,
-    );
+    const text = `${this.#decoder.decode(Buffer.concat(this.#around))}${this.#mode === "rows" ? "]}" : ""}`;
+    let around: unknown;
     try {
-      return JSON.parse(text);
+      around = JSON.parse(text);
     } catch {
       throw new UnreadableAnswer("The answer is not JSON.");
     }
+    if (this.#token !== null) refuseEcho(around, this.#token);
+    return around;
   }
 
   /**
@@ -307,13 +312,7 @@ export class PageReader {
   #take(last: Buffer): string {
     const bytes = this.#pieces.length === 0 ? last : Buffer.concat([...this.#pieces, last]);
     this.#drop();
-    return this.#clean(this.#decoder.decode(bytes));
-  }
-
-  /** `text`, unless it says the request's token back. */
-  #clean(text: string): string {
-    if (this.#token !== null && text.includes(this.#token)) throw new SaidBack();
-    return text;
+    return this.#decoder.decode(bytes);
   }
 
   #stop<T extends typeof TOO_LONG | typeof NO_ROOM>(why: T): T {

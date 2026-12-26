@@ -2376,8 +2376,10 @@ describe("what BigQuery refuses", () => {
   it("lets no part of any answer say a token back, to a person or a log", async () => {
     const id: WireField[] = [{ name: "id", type: "INTEGER", description: "A number" }];
     /** A service of its own, and a connection to it, with what the acts below ask for. */
-    const fresh = async () => {
+    const fresh = async (escaped = false) => {
       const one = await new BigqueryStandIn().start();
+      // A token with one of its characters written by its number is the token again once it is read.
+      if (escaped) one.writes = (body) => JSON.stringify(body).replaceAll("ya29", "ya\\u00329");
       one.projects["novi-test"] = { sales: { tables: { orders: { schema: id } } } };
       one.answers("SELECT 1 AS one", numbers(1));
       one.answers("SELECT n", numbers(1200));
@@ -2438,9 +2440,9 @@ describe("what BigQuery refuses", () => {
       let request = 0;
       one.alters((body, seen) => {
         if (seen.host === SIGN_IN) return;
-        // A row's text a few times over says no more than once.
+        // A row's values are data.
         for (const path of textsIn(body)) {
-          if (path[0] !== "rows" || path[1] === "0") places.push({ act, request, path });
+          if (path[0] !== "rows") places.push({ act, request, path });
         }
         request += 1;
       });
@@ -2449,9 +2451,9 @@ describe("what BigQuery refuses", () => {
     }
     expect(new Set(places.map(({ act }) => act))).toEqual(new Set(Object.keys(acts)));
     expect(places.length).toBeGreaterThan(40);
-    const leaks: Place[] = [];
-    const attempt = async (place: Place) => {
-      const { one, connection, end } = await fresh();
+    const leaks: (Place & { escaped: boolean })[] = [];
+    const attempt = async (place: Place, escaped: boolean) => {
+      const { one, connection, end } = await fresh(escaped);
       let request = 0;
       let token = "";
       one.alters((body, seen) => {
@@ -2468,18 +2470,57 @@ describe("what BigQuery refuses", () => {
       });
       const outcome = await acts[place.act]?.(connection).catch(everythingOf);
       await end();
-      if (token === "" || JSON.stringify(outcome).includes(token)) leaks.push(place);
+      if (token === "" || JSON.stringify(outcome).includes(token)) {
+        leaks.push({ ...place, escaped });
+      }
     };
     // Many at once: a stop that is not confirmed waits for its job's own limit.
-    const waiting = [...places];
+    const waiting = places.flatMap((place) => [
+      { place, escaped: false },
+      { place, escaped: true },
+    ]);
     const worker = async () => {
-      for (let place = waiting.shift(); place !== undefined; place = waiting.shift()) {
-        await attempt(place);
+      for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+        await attempt(next.place, next.escaped);
       }
     };
     await Promise.all(Array.from({ length: 12 }, worker));
     expect(leaks).toEqual([]);
   }, 120_000);
+
+  it("reads a token said back in a refusal that is not BigQuery's, however it is written", async () => {
+    const connection = await connect();
+    for (const written of [
+      (token: string) => `<p>${token}</p>`,
+      (token: string) => `{"detail":"${token.replace("29", "\\u00329")}"}`,
+      (token: string) => `{"error":{"message":"${token.replace("29", "\\u00329")}"}}`,
+    ]) {
+      let token = "";
+      const what: Instead = { status: 400 };
+      service.next((seen) => {
+        if (!isStart(seen)) return false;
+        token = carriedBy(seen);
+        what.body = written(token);
+        return true;
+      }, what);
+      const error = await failure(read(connection, "SELECT 1 AS one"));
+      expect(token).toMatch(/^ya29\./);
+      expect(JSON.stringify(error.details)).toContain("[hidden]");
+      expect(everythingOf(error)).not.toContain(token.slice(6));
+    }
+  });
+
+  it("gives a value that is a token as any other value", async () => {
+    const connection = await connect();
+    service.answers("SELECT text", { schema: [{ name: "t", type: "STRING" }], rows: [["-"]] });
+    let token = "";
+    service.alters((body, seen) => {
+      if (!isPage(seen)) return;
+      token = carriedBy(seen);
+      body.rows = [{ f: [{ v: token }] }];
+    });
+    expect((await read(connection, "SELECT text")).rows).toEqual([[token]]);
+  });
 
   it("keeps the head of a long refusal, and says how long it was", async () => {
     const connection = await connect();
