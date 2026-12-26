@@ -259,9 +259,12 @@ describe("Make a copy", () => {
     const { api, user } = shop();
     await choose(user, "Make a copy");
     api.savesGate.close();
-    await user.click((await dialogOf()).getByRole("button", { name: "Make a copy" }));
+    const copying = await dialogOf();
+    await user.click(copying.getByRole("button", { name: "Make a copy" }));
     await waitFor(() => expect(sent(api, "copy")).toHaveLength(1));
+    // What it sent is held in view: only Cancel closes it.
     await user.keyboard("{Escape}");
+    await user.click(copying.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await choose(user, "Move to trash");
     const confirm = within(
@@ -284,9 +287,12 @@ describe("Make a copy", () => {
     const { api, user } = shop();
     await choose(user, "Make a copy");
     api.savesGate.close();
-    await user.click((await dialogOf()).getByRole("button", { name: "Make a copy" }));
+    const copying = await dialogOf();
+    await user.click(copying.getByRole("button", { name: "Make a copy" }));
     await waitFor(() => expect(sent(api, "copy")).toHaveLength(1));
+    // What it sent is held in view: only Cancel closes it.
     await user.keyboard("{Escape}");
+    await user.click(copying.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await choose(user, "Make a copy");
     const again = await dialogOf();

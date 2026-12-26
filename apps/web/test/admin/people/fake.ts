@@ -840,7 +840,14 @@ export class FakePeopleNovi {
         path: [],
         archived: false,
         revision: 1,
-        actions: { rename: false, edit: true, move: false, trash: false, restore: false },
+        actions: {
+          rename: false,
+          edit: true,
+          move: false,
+          trash: false,
+          restore: false,
+          delete: false,
+        },
         audience: { kind: "personal" },
       });
     }
