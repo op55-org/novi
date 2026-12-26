@@ -232,6 +232,11 @@ These hold on every screen; each was a real defect found in review.
   walkthrough added there is added to the list in
   `scripts/walkthroughs.mjs`; one of an engine or a synced source, to that
   source's file in `sources/` beside it.
+- GitHub runs the checks, every package's tests, and the walkthroughs at
+  each push (`.github/workflows/tests.yaml`), on Linux and x86-64: the
+  tests in parts side by side, with the runner's PostgreSQL 16 and the
+  ClickHouse, MariaDB, and InfluxDB of `.github/engines.sh`. It does not
+  run `pnpm several-servers`.
 - A walkthrough is for what only the served app in a real browser shows: the
   content security policy, layout and focus as a browser gives them, a real
   engine or provider, a whole path across pages. What a package's tests
