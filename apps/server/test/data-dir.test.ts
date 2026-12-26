@@ -358,6 +358,31 @@ describe("the data directory's lock", () => {
     await directory.release();
   });
 
+  it("holds for a process that was busy past the watch while a heartbeat was on its way", async () => {
+    const dir = await temp();
+    const freshMs = CONTENDED.watchMs - CONTENDED.heartbeatMs;
+    let busy = false;
+    let held: Promise<void> | undefined;
+    const directory = await openDataDirectory(dir, KEY, memoryLogger(), {
+      ...CONTENDED,
+      writeFile: async (path, data, options) => {
+        if (busy) {
+          busy = false;
+          // The processor is taken for longer than a heartbeat holds for, as opening an embedded
+          // database takes it on a slow machine; then something is written.
+          const end = performance.now() + freshMs;
+          while (performance.now() <= end);
+          held = directory.held();
+        }
+        await writeFile(path, data, options);
+      },
+    });
+    busy = true;
+    await vi.waitFor(() => expect(held).toBeDefined(), 60_000);
+    await held;
+    await directory.release();
+  });
+
   it("leaves no temporary file behind when a heartbeat cannot be written whole", async () => {
     const dir = await temp();
     let full = false;

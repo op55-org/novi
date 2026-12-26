@@ -375,6 +375,10 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
     async held() {
       if (lostReason === null && !released && fresh()) return;
       if (lostReason === null && !released) await beat();
+      // The heartbeat waited for may have begun before this process was held up (opening an
+      // embedded database takes seconds of the processor on a slow machine), and says nothing of
+      // now: one begun since does.
+      if (lostReason === null && !released && !fresh()) await beat();
       if (lostReason !== null) {
         throw new DataDirectoryError(
           `Another process has taken over the data directory ${dir} (${lostReason}); this process writes nothing more to it.`,
