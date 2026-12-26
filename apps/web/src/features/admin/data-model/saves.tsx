@@ -106,8 +106,13 @@ export interface SaveNotices {
   undone: (what: string) => void;
 }
 
+/** No changes, always the same array, so nothing is drawn again for it. */
+const NONE: readonly PendingSave[] = [];
+
 export class ModelSaves {
-  #saves: readonly PendingSave[] = [];
+  #saves: readonly PendingSave[] = NONE;
+  /** The same changes, by what they are of. */
+  #byThing: ReadonlyMap<string, readonly PendingSave[]> = new Map();
   #order = 0;
   readonly #listeners = new Set<() => void>();
   readonly #queryClient: QueryClient;
@@ -163,6 +168,11 @@ export class ModelSaves {
   /** The latest change of a property not saved yet. */
   of(thing: string, property: string): PendingSave | undefined {
     return this.#saves.findLast((save) => save.thing === thing && save.property === property);
+  }
+
+  /** Every change of one thing not saved yet; the same array until a save changes, or while there are none. */
+  ofThing(thing: string): readonly PendingSave[] {
+    return this.#byThing.get(thing) ?? NONE;
   }
 
   /** Saves a change to a table's `property`. */
@@ -224,6 +234,13 @@ export class ModelSaves {
 
   #set(next: readonly PendingSave[]): void {
     this.#saves = next;
+    const byThing = new Map<string, PendingSave[]>();
+    for (const save of next) {
+      const own = byThing.get(save.thing);
+      if (own) own.push(save);
+      else byThing.set(save.thing, [save]);
+    }
+    this.#byThing = byThing;
     for (const listener of [...this.#listeners]) listener();
   }
 
@@ -420,6 +437,12 @@ export function useModelSaves(): ModelSaves {
 export function usePendingSave(thing: string, property: string): PendingSave | undefined {
   const saves = useModelSaves();
   return useSyncExternalStore(saves.subscribe, () => saves.of(thing, property));
+}
+
+/** Every change of one table or field not saved yet, kept current. */
+export function usePendingSavesOf(thing: string): readonly PendingSave[] {
+  const saves = useModelSaves();
+  return useSyncExternalStore(saves.subscribe, () => saves.ofThing(thing));
 }
 
 /** Every change of the source not saved yet, kept current. */

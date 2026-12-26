@@ -28,7 +28,9 @@ import { mkdirSync, rmSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { freePort, SERVER, setUp, startServer } from "../servers.mjs";
+import { freePort, SERVER, setUp, startServer, stopWhenEnding } from "../servers.mjs";
+
+stopWhenEnding();
 
 const option = (name) => process.argv[process.argv.indexOf(name) + 1];
 const out = option("--out");

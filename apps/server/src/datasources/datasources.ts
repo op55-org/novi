@@ -319,6 +319,7 @@ export async function listDatasources(
       rows.map((row) => row.id),
     ),
   };
+  await checker.loadDataGrants(rows.map((row) => row.id));
   const out: DatasourceSummary[] = [];
   for (const row of rows) {
     if (!(await checker.hasAnyDataAccess(row.id))) continue;

@@ -5,6 +5,7 @@ import {
   PLACE_BYTES_COMPARE,
   PLACE_BYTES_TEXT,
   PLACE_COMPARE,
+  PLACE_MISSING,
   PLACE_TEXT,
   type PlaceOperator,
   VIEW_MILLISECOND,
@@ -61,6 +62,13 @@ const placeCompare: FunctionWriter = (context) => {
     sql: sql`(${value.sql} ${raw(operator)} ${exact.read(text.value, value)})`,
     type: "boolean",
   };
+};
+
+/** `PLACE_MISSING`: whether the engine holds no time where the order sorts one. */
+const placeMissing: FunctionWriter = (context) => {
+  const value = sortedTime(context);
+  if (value === undefined) return context.unsupported(UNSUPPORTED);
+  return { sql: sql`(${value.sql} IS NULL)`, type: "boolean", definite: true };
 };
 
 const NO_BYTES =
@@ -142,6 +150,7 @@ export function placeWriter(fn: FunctionDef): FunctionWriter | undefined {
     };
   if (fn.name === PLACE_TEXT) return placeText;
   if (fn.name === PLACE_COMPARE) return placeCompare;
+  if (fn.name === PLACE_MISSING) return placeMissing;
   if (fn.name === PLACE_BYTES) return placeBytes;
   if (fn.name === PLACE_BYTES_TEXT) return placeBytesText;
   if (fn.name === PLACE_BYTES_COMPARE) return placeBytesCompare;

@@ -21,16 +21,10 @@ import type {
 import { exactRules } from "./exact.ts";
 import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
 import { IssueList } from "./issues.ts";
-import {
-  GONE,
-  noticesOf,
-  noticeTexts,
-  SHARED,
-  savedName,
-  UNFIT,
-  writeSettingIssues,
-} from "./notices.ts";
+import { savedName } from "./names.ts";
+import { GONE, noticesOf, noticeTexts, SHARED, UNFIT, writeSettingIssues } from "./notices.ts";
 import { columnPickers, type SettingsPanel } from "./panel.ts";
+import { ownValue } from "./records.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats, statsOf } from "./stats.ts";
 import { chartTable, keyRules } from "./table.ts";
@@ -135,7 +129,7 @@ export function drawWith(
   const eras = new Set<string>();
   for (const column of result.columns) {
     if (column.encoding !== "epoch-ms" || column.unit) continue;
-    const first = stats.columns[column.name]?.min;
+    const first = ownValue(stats.columns, column.name)?.min;
     if (typeof first === "number" && first < 0 && zonedParts(first, result.timeZone).year < 1)
       eras.add(column.name);
   }
@@ -168,7 +162,13 @@ export function drawWith(
       : drawing;
   const drawing = withLosses(built);
   const held = built.kind === "pivot" && built.held ? withLosses(built.held) : undefined;
-  const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
+  const found = drawing.kind === "chart" ? (drawing.settingIssues ?? []) : [];
+  const { panel } = implementation;
+  const issues = [
+    ...resolved.issues,
+    ...writeSettingIssues(found, { panel, columns: result.columns, stored: settings, say }),
+  ];
+  const changed = issues.filter((issue) => issue.reason !== "dropped");
   const notices = noticesOf(held ?? drawing, changed, result, say);
   const reading = "reading" in drawing ? drawing.reading : undefined;
   const readingNotices =
@@ -209,7 +209,7 @@ export function drawWith(
   return {
     type,
     settings: resolved.settings,
-    issues: resolved.issues,
+    issues,
     changed,
     notices,
     ...(readingNotices ? { readingNotices } : {}),

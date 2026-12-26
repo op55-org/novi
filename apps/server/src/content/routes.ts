@@ -42,6 +42,7 @@ import {
   getQuestion,
   moveQuestion,
   questionDependents,
+  readQuestions,
   setQuestionTrashed,
   updateQuestion,
 } from "./questions.ts";
@@ -56,7 +57,7 @@ import {
 /** Collections, questions, dashboards, search, recent items, the trash, and instance settings. */
 export function registerContentRoutes(router: Router, services: Services): void {
   router.route(collectionRoutes.tree, async ({ subject }) =>
-    collectionTops(services, accessFor(services, subject), subject),
+    collectionTops(services, accessFor(services, subject)),
   );
   router.route(collectionRoutes.children, async ({ subject, params, query }) => {
     const part = await collectionChildren(services, accessFor(services, subject), params.id, query);
@@ -109,6 +110,11 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(questionRoutes.get, async ({ subject, params }) =>
     getQuestion(services, accessFor(services, subject), subject, params.id),
   );
+  router.route(questionRoutes.read, async ({ subject, body }) => ({
+    questions: (await readQuestions(services, accessFor(services, subject), body.ids)).map(
+      (read) => ("error" in read ? { id: read.id, ...read.error.toBody() } : read),
+    ),
+  }));
   router.route(questionRoutes.dependents, async ({ subject, params }) =>
     questionDependents(services, accessFor(services, subject), params.id),
   );

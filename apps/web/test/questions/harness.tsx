@@ -877,15 +877,18 @@ export class FakeQuestionApi {
       return ok({ count: this.dependents.get(found.id) ?? 0 });
     }
     const get = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
-    if (get?.[1]) {
-      const found = this.questions.get(get[1]);
-      if (found?.query.type === "structured") {
-        const denied = this.refusal(runOf(null, { questionId: found.id }));
-        if (denied?.status === 403) return denied;
-      }
-      return found
-        ? ok(found)
-        : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
+    if (get?.[1]) return this.readQuestion(get[1]);
+    if (route === "POST /api/v1/questions/read") {
+      const parsed = questionRoutes.read.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+      return ok({
+        questions: parsed.data.ids.map((id) => {
+          const answer = this.readQuestion(id);
+          return answer.status === 200
+            ? { question: answer.body }
+            : { id, ...(answer.body as Record<string, unknown>) };
+        }),
+      });
     }
     const update = /^PATCH \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (update?.[1]) {
@@ -1109,6 +1112,18 @@ export class FakeQuestionApi {
       );
     }
     return null;
+  }
+
+  /** One question, read alone or with others. */
+  private readQuestion(id: string): Answer {
+    const found = this.questions.get(id);
+    if (found?.query.type === "structured") {
+      const denied = this.refusal(runOf(null, { questionId: found.id }));
+      if (denied?.status === 403) return denied;
+    }
+    return found
+      ? ok(found)
+      : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
   }
 
   /** A new question, where the body puts it, at revision 1. */

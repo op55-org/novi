@@ -63,7 +63,9 @@ exploration are outside its scope. One installation serves one organization.
 | Sign-in | Sessions in the application database; OpenID Connect through `openid-client`, directories (LDAP) through `ldapts` | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
-npm (`pnpm vendor:herceg` rebuilds them from a checkout).
+npm (`pnpm vendor:herceg` rebuilds them from a checkout, and refuses to
+where a package compiles against declarations other than those packed with
+it).
 
 ## Repository layout
 
@@ -1740,12 +1742,24 @@ where no index leads with the column.
 | A table, its joins, or a saved question of them | Both readings, as above |
 | A SQL question | The first reading, its text written `NOT MATERIALIZED`, since PostgreSQL else keeps the rows of what is read twice. Where a blank time was reached too soon, every row is read: the text may take other rows each time (`LIMIT` without `ORDER BY`), and an answer is of one reading |
 | A step or question a limit has narrowed | Nothing: its rows are grouped once |
-| A step that groups with no limit of its own, such as one a later step filters by its count | Nothing: every row is read, since a blank group is whole only then |
+| A step that groups with no limit of its own, which later steps filter, or group again by its groupings | A reading of the whole question with its times grouped as stored, as below |
+| The same where a later step joins, or an aggregate has a part in the order or in a later grouping | Nothing: every row is read, since a blank group is whole only then |
+
+A question whose summary has no limit and whose last step has one is
+written twice in one statement (`QueryCompiler.eitherWay`): with its times
+grouped as stored in every step, and as elsewhere. In the first, each group
+of a blank time is marked, a later filter lets a marked row through, and a
+later grouping keeps the mark. Where no marked row is among the first ones,
+they are the answer, and the second reading does not run; else the second
+is the answer, which may read every row. Where no index serves the first
+reading, it reads every row too, so a blank time among the first rows costs
+two readings of the table.
 
 A later join on something grouped reads the column it came from, such as
 the UUID behind its text. That column goes through both groupings beside
-it, and a time's own only where the time reads, so it never splits the
-blank group.
+it, and a time's or a number's own only where the value reads (not where a
+time shows blank or a double is not finite), so it never splits the group of
+missing values.
 
 The test goes with the value: a later step, a question built on this one,
 a column of one's own, and a bucket keep it. A SQL question's column is
@@ -4645,7 +4659,10 @@ to 2.1 s after a place). So:
 - A time or a date in a place is held as the engine wrote it, to its own
   precision, not as shown (to the millisecond), a date before the year 1
   included: each dialect's files write it as text and read it back
-  (`TimeDialect.exactTime`). A number is bound as the engine holds it: an
+  (`TimeDialect.exactTime`). One that is there and shows blank (an
+  infinity, a year past the calendar) keeps the place the order gives it:
+  only where the engine holds none is it missing there (`PLACE_MISSING`),
+  or it would be read again after every place. A number is bound as the engine holds it: an
   exact decimal as its digits, and a decimal column the engine holds as
   doubles (SQLite's `DECIMAL`, `Dialect.doubleDecimals`) as the double the
   answer carried, so a value a window showed always binds as a place and
@@ -5298,7 +5315,7 @@ says how.
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
 | `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
-| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation. |
+| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal). |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
@@ -5423,21 +5440,45 @@ says how.
   the left (`withAxes`). Measures split by a grouping share one axis.
 - **A measure's own axis** (`seriesSettings[measure].axis` set to `own`)
   stands outside the shared right axis. Each stands alone, in measure
-  order. `valueAxes` groups the marks and their labels. A goal is one
-  measure's (`goalFor`; the first where none is stored) and reads on
-  that measure's axis, whichever it is, written as that axis writes its
-  values. A stored measure the chart no longer draws stays stored and is
-  said (`unfit`), and the goal is the first measure's until the person
-  chooses. Where measures always share one axis (bars, areas, a chart
-  split by a grouping) there is no measure to choose and the goal is
-  that axis'. Each linear scale runs through zero on a chart with
-  several axes. Only the left can be logarithmic or have set ends
-  (`yMin`, `yMax`), and only its values count towards rows cut off.
+  order. `valueAxes` groups the marks and their labels. An axis is named
+  by its measure, and measures of one name are numbered in the chart's
+  order ("Sales", "Sales (2)", `measureNames`), as they are wherever a
+  goal's measure is chosen or named. Each linear scale runs through zero
+  on a chart with several axes. Only the left can be logarithmic or have
+  set ends (`yMin`, `yMax`), and only its values count towards rows cut
+  off.
   An axis holding one measure takes its title and format. With named axes
   it takes its color too. Small cards leave off titles. Each axis too
   wide to fit is named in the notices. The measure stays in the plot,
   tooltips, keyboard readings and exports. `test/axes.test.ts` checks
   the choices and reads the scales and marks from the drawing.
+- **A goal is one measure's** (`goalFor`; the first where none is
+  stored) and reads on that measure's axis, whichever it is. Where
+  measures always share one axis (bars, areas, a chart split by a
+  grouping) there is no measure to choose, and the goal is that axis'.
+  One set for a measure the chart does not draw stays stored: it is
+  drawn for the first, a notice names both (one the chart draws by the
+  name the chart gives it), and it is drawn for its own again once the
+  chart draws that. Every chart with a goal draws it with
+  `goalOf` (`charts/goal.ts`), which decides the rest and gives all that
+  is said of it with the line, so nothing speaks of one that is not drawn:
+  - *Whether it is drawn.* The axis must be able to show it: a
+    logarithmic one has no zero or below, the ends a person set hold
+    still, and a stack to 100% shows shares of its places. An end left
+    open grows to hold the goal. One the axis cannot show is not drawn or
+    described as drawn, and one notice says so with its value: "Goal
+    (1,500,000) is outside what the chart shows."
+  - *What is said of it*, once, in the drawing's `lines`: its name, whose
+    it is where the chart draws several measures, and its value in that
+    measure's format, a share on a stack to 100% ("Goal for Conversion:
+    15.0%"). The line's label says it all where there is room, and the
+    goal's name alone where there is not. Where values are written on the
+    marks it leaves out the value ("Goal for Conversion"), and there is no
+    label where only Novi's own line, which keeps off no other text, can
+    say the goal: on a stack to 100%, beside another format, or without
+    room for the measure. The chart's description, the keyboard's reading
+    of a place (`i`), a picture's description, and a report's text say it
+    whole, once.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts
@@ -5556,7 +5597,8 @@ says how.
   or the whole ("0.03%", "99.996%"), then as a bound ("<0.001%",
   ">99.999%"); a hair past the goal reads 100%. A stack to 100% leaves
   its bars' shares, labels and tooltips alike, to Herceg, which writes
-  them by that rule. The suite's reading of a
+  them by that rule, and a goal on one is written by it too, one past
+  the whole always as past it (">100%"). The suite's reading of a
   written number allows a format's rounding, never to zero or across it
   (`says`), and reads a bound as the share it bounds (`shareBound`).
 - **A number is a number however it travels** (`exact.ts`). What a column
@@ -6768,13 +6810,15 @@ and by the admin screens to explain):
   narrowed there. An installation set up before keeps the grants it has:
   no migration widens anyone's access.
 - **Who can open a collection** is part of every collection the API
-  returns (`audience`): its owner alone for a personal collection,
+  returns (`audience`): its owner for a personal collection,
   everyone when Everyone may see it, or the groups that may (the first
   three by name, and how many more), each decided by `core`'s
-  `groupsThatCanSee`: every group's grants are read once for a request and
-  indexed by collection (`ContentGrantIndex`), and each collection's path
-  is walked once, reading only the grants on it. Screens say it wherever a
-  collection is offered or shown.
+  `groupsThatCanSee`: where the collections are and every group's grants
+  on their paths are read in one statement each time it is said, so it
+  names who could open them at one moment, and reads no other grant.
+  Administrators can open every collection, so `audience` leaves them
+  out; screens say it wherever a collection is offered or shown, and name
+  administrators where nobody but them and an owner can open it.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
 
@@ -6822,6 +6866,26 @@ groups themselves, and API responses carry what the person may do
 rename, edit, move, trash, restore; `canEditQuery`, `canQuery`), decided by
 the same function the routes refuse with (`access/actions.ts`), so the web
 app offers exactly those and never recomputes them.
+
+### Access that stands still
+
+A request reads each grant and each collection's place once and decides
+everything on them, and grants change while it does. Nothing is let out
+on access read before the thing itself, or something made after a grant
+was taken away would show to those who lost it.
+
+| Read | Keeps to it by |
+| --- | --- |
+| Questions, one or several (`readQuestions`); recent items; the data sources | Their order: the things first, where each is after it, then the grants |
+| Every list, the collection tree, and a dashboard with its cards | One last statement (`AccessChecker.stands`): whether the person, their groups, those groups' grants, and the places of the collections walked are what the answer was decided on |
+| Who can open a collection | One statement that reads its path and the grants on it |
+| A change | Its own transaction, under the locks that hold access still |
+
+When the last statement finds a difference, the read is made once more on
+access as it is then; if that moves too, it is refused (`unavailable`,
+"Try again in a moment.") and the web app asks again
+(`access/steady.ts`). A run is decided when it starts, on what is
+committed then.
 
 ### Lists
 
@@ -7134,9 +7198,9 @@ checker decides as for the person, then narrows:
   results may hold: it is how the organization is arranged, not content
   or data, and no tool acts on it.
 - A limit to data sources hides every other source; a limit to
-  collections hides every other collection and what it holds. The
-  person's own collection is not implied: a token limited to Finance does
-  not write to it.
+  collections hides every collection but those and the ones inside them,
+  with what it holds. The person's own collection is not implied: a token
+  limited to Finance does not write to it.
 - Where an agent may write is part of the narrowing, so every change
   decides it as it decides a person's level: inside the change's own
   transaction, under the collection tree's lock. A folder of the person's
@@ -7518,7 +7582,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Directive | Allows | Why |
 | --- | --- | --- |
-| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The script that runs before the first paint (the theme, and asking who is signed in) is a file. |
 | `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
 | `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
 | `img-src 'self' blob:` | Images from the site, `blob:` addresses the page's own scripts made, and on a signed-in person's pages with a base map, its tile origins alone | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
@@ -7576,7 +7640,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Area | Route | Purpose |
 | --- | --- | --- |
-| Home | `/` | Recent items; onboarding when empty. Pinning is planned. |
+| Home | `/` | Recent items: what the person opened at its own page, so not the questions a dashboard's cards or another question read; onboarding when empty. Pinning is planned. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Trash | `/trash` | What was put in the trash, to restore. |
@@ -7632,6 +7696,23 @@ Every response carries one (`apps/server/src/http/security.ts`).
   at every end. What this leaves: the text of an unsaved question stays in
   that tab's session storage while nobody is signed in, until the tab
   closes or someone else signs in there. Nothing shows it.
+- A page opens on one answer: the sign-in state, which names the person to
+  their own session. The page's first script (`public/first.js`) asks for
+  it while the app's code is on its way, and the app takes that answer. It
+  listens to the browser's other tabs before it asks, and the app goes on
+  listening on the same channel (`app/tabs.ts`): a sign-out or a sign-in
+  told before the app is here throws the answer away, and the app asks for
+  itself, so no page opens as whoever was signed in before.
+- The code of most pages is loaded when the page is first opened. The
+  routes of a dashboard and a question start reading it at the same moment
+  (`app/readAhead.ts`), under the entry the page reads, so the two trips
+  to the server are one wait. A link that is only pointed at loads the
+  code and reads nothing, since opening is recorded; a page left before
+  its code came stops the read. A question is asked for by itself each
+  time it is opened, since dashboards and other questions read questions
+  beside their own: what the app holds of it, or is still reading, is
+  dropped, and its page shows the answer to its own request alone, which
+  decides that the person may see it and records it as opened.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was
@@ -7678,7 +7759,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   | --- | --- |
   | New question, a join | Each source's tables a question may be built on, a part at a time with the server's search (`table-list`, `buildable`); recent tables are checked against their entries. |
   | A question | The tables `tablesToRead` names, in rounds until it names none (two for most questions, at most five). An edit that adds a table is applied once those it would need are read: until then its choice shows it is working, and leaving ends it. |
-  | A dashboard | The tables of every card's question, in rounds shared by all of them; no card's drawing waits for them, only a card's click menu. |
+  | A dashboard | Every card's question, in one request once the first answers are in (`POST /api/v1/questions/read`, at most 100, each decided and answered as reading it alone is), the saved questions those are built on the same way, then the tables they read, in rounds shared by all of them; no card's drawing waits for them, only a card's click menu. |
   | The data model | A source's tables a part at a time (100) with a search; the open table by its id. A foreign key's target is a table searched for, then one of its keys. |
   | Data permissions | The tables and schemas the grants name, with the grants; the schemas and tables to add an exception on, a part at a time with a search, once the picker opens; a policy's table when its grant shows. |
   | Browse data | Each source's tables a question may be built on (`table-list`, `buildable`). |
@@ -7734,13 +7815,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   discards them.
 - **Share**, on a saved question's page and in a dashboard's header,
   says who can open it from the `audience` the server sends with it, and
-  copies its link. It never changes a grant: where only its owner can open
-  it, it moves it to a collection the person may add to and others can
-  open, through the routes Move uses; a dashboard's questions its new
-  readers could not open (each card's question carries its own
-  `audience`) move first, the dashboard last, so its readers never meet a
-  card left behind. The tree's answer says whether the person may add to
-  any shared collection (`canAddShared`), so Share can say whom to ask.
+  copies its link. It never changes a grant: where only its owner and
+  administrators can open it, it moves it to a collection the person may
+  add to and others can open, through the routes Move uses; a dashboard's
+  questions its new readers could not open (each card's question carries
+  its own `audience`) move first, the dashboard last, so its readers never
+  meet a card left behind. The tree's answer says whether the person may
+  add to any shared collection (`canAddShared`), so Share can say whom to
+  ask.
   **Add to dashboard** on a saved question opens a dashboard the person
   may edit, or a new one, in its editor with the question on a new card.
 - The browse, question, and dashboard pages, with the query library and
@@ -7872,6 +7954,18 @@ Every response carries one (`apps/server/src/http/security.ts`).
   Pages give it a run, the stored type, and sparse settings; everything
   else comes from the registry the app provides at its root. Herceg and
   each visualization's code load when a result is first drawn.
+  Whatever fails (the run, choosing what draws it, loading the code,
+  making the drawing, painting it) is shown by one component, `Failure`:
+  what a definition throws as it is asked whether it fits, and what a
+  drawing throws or reports, is held by the boundary around each
+  (`DrawBoundary`), so the cards beside it stand. It says
+  what an error holds only under a root that says whoever is looking is
+  signed in (`SignedInProvider`, beside the registry): the app's does, and
+  a published page's, or one that says nothing, reads what failed and what
+  to do. The same holds where a visualization does not fit or was saved
+  with a column that is gone: why is a definition's words, or a column's
+  name, and is said to whoever is signed in. Nor is an error written to a visitor's console, where React puts
+  what a boundary caught (`publicRoot`).
 - Results are kept out of React state: Herceg tables are cached by run id,
   a dashboard's cards each read their own run from the page's runner, and
   cards are memoized so layout changes do not redraw charts. While a card
@@ -8016,7 +8110,8 @@ startup.
   (`settingNames`). Settings an admin may
   change at run time are in the application database. `NOVI_SITE_URL` is
   the one source of the public origin: for cookies, redirects, and the
-  cross-site check.
+  cross-site check. [Environment variables](guide/reference/settings.md)
+  lists every one, from the code.
 
 | Variable | Default | Holds |
 | --- | --- | --- |

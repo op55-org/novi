@@ -2,6 +2,7 @@ import type { FieldDisplay as StoredDisplay, TimeUnit } from "@novi/core";
 import type { DisplayedKind, FieldDisplay, FieldRule, ValueMapping } from "herceg/fields";
 import { displayOf } from "herceg/fields";
 import { family, isDimension, type VizColumn } from "./columns.ts";
+import { ownValue } from "./records.ts";
 import { chartKey, EMPTY, FALSE_LABEL, TRUE_LABEL } from "./table.ts";
 
 /**
@@ -181,7 +182,7 @@ export function fieldRulesWithIssues(
         rules.push({ match: column.name, ...(column.display as FieldDisplay) });
       else issues.push({ column: column.name, source: "metadata", message: problem });
     }
-    const own = columnSettings?.[column.name];
+    const own = ownValue(columnSettings, column.name);
     if (own?.display !== undefined) {
       const problem = check(own.display, column.name, kind);
       if (problem === undefined)

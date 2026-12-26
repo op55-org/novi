@@ -13,6 +13,7 @@ import { channelConfigs, dataSources, signInProviders } from "../src/db/schema.t
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { unreadableSecrets } from "../src/services/stored-secrets.ts";
 import { createTestServer, TEST_KEY, type TestClient, type TestServer } from "./support/server.ts";
+import { confirmed } from "./support/subscribing.ts";
 
 /**
  * What a server says as it starts of stored secrets its key cannot read:
@@ -203,22 +204,20 @@ describe("stored secrets the server has no key for", () => {
       });
       const item = { kind: "dashboard" as const, id };
       const save = async () =>
-        ada.call(subscriptionRoutes.save, {
-          body: {
-            edit: null,
-            spec: {
-              version: 1,
-              item,
-              channel: "smtp",
-              people: [(await ada.me()).user.id],
-              groups: [],
-              parameters: {},
-              tabId: null,
-              csv: false,
-              schedule: { frequency: "daily", hour: 8, minute: 0 },
-            },
-          },
-        });
+        ada.call(
+          subscriptionRoutes.save,
+          await confirmed(ada, null, {
+            version: 1,
+            item,
+            channel: "smtp",
+            people: [(await ada.me()).user.id],
+            groups: [],
+            parameters: {},
+            tabId: null,
+            csv: false,
+            schedule: { frequency: "daily", hour: 8, minute: 0 },
+          }),
+        );
       /** What everyone is told of the channel. */
       const told = async () => {
         const [channel] = await ada.ok(subscriptionRoutes.channels, {});

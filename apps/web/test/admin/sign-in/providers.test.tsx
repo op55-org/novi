@@ -657,7 +657,7 @@ describe("a provider's page", () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();
     const held = api.wire.hold("POST", /^\/api\/v1\/sign-in-providers$/);
-    const app = openApp("/admin/sign-in/new", api);
+    const app = openApp("/admin/sign-in/new?type=oidc", api);
     const name = (await screen.findByRole("textbox", { name: /^Name/ })) as HTMLInputElement;
     await user.type(name, "Okta");
     await user.type(screen.getByRole("textbox", { name: /^Issuer/ }), "https://id.example.com");

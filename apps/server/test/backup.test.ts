@@ -31,6 +31,7 @@ import { type FreshDatabase, freshDatabase, hasPostgres, testSession } from "./s
 import { runEvents, runResult } from "./support/sample-world.ts";
 import { TestClient } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
+import { confirmed } from "./support/subscribing.ts";
 import { listedTables } from "./support/tables.ts";
 
 /**
@@ -650,28 +651,26 @@ async function fill(on: Installation): Promise<Filled> {
       value: { host: "127.0.0.1", port: relay.port, security: "plain", from: "novi@example.com" },
     },
   });
-  await admin.ok(subscriptionRoutes.save, {
-    body: {
-      edit: null,
-      spec: {
-        version: 1,
-        item: { kind: "dashboard", id: dashboard.id },
-        channel: "smtp",
-        people: [(await admin.me()).user.id],
-        groups: [],
-        parameters: {},
-        tabId: null,
-        csv: false,
-        // Days away, so that the only one due is the one the test makes due.
-        schedule: {
-          frequency: "weekly",
-          hour: 12,
-          minute: 0,
-          days: [(new Date().getUTCDay() + 3) % 7],
-        },
+  await admin.ok(
+    subscriptionRoutes.save,
+    await confirmed(admin, null, {
+      version: 1,
+      item: { kind: "dashboard", id: dashboard.id },
+      channel: "smtp",
+      people: [(await admin.me()).user.id],
+      groups: [],
+      parameters: {},
+      tabId: null,
+      csv: false,
+      // Days away, so that the only one due is the one the test makes due.
+      schedule: {
+        frequency: "weekly",
+        hour: 12,
+        minute: 0,
+        days: [(new Date().getUTCDay() + 3) % 7],
       },
-    },
-  });
+    }),
+  );
   return { dashboard: dashboard.id, questions, sources };
 }
 

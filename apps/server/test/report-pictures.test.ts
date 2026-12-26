@@ -7,6 +7,7 @@ import {
   drawsAsPicture,
   drawVisualization,
 } from "@novi/viz";
+import { revenueByMonth } from "@novi/viz/fixtures";
 import { Resvg } from "@resvg/resvg-js";
 import { afterAll, expect, it, vi } from "vitest";
 import { emailMessage } from "../src/channels/email-message.ts";
@@ -140,6 +141,25 @@ const barLabelled = async (label: string): Promise<ResultSet> => {
     ],
   };
 };
+
+it("says a chart's goal in a report's words by its measure and in its measure's format", async () => {
+  const settings = { y: ["sum_total", "count"], goalLabel: "Target" };
+  const drawn = await answerPart("Sales", revenueByMonth(), {
+    type: "line",
+    settings: { ...settings, goal: 500, goalFor: "count" },
+  });
+  expect(drawn.file).toBeDefined();
+  expect(drawn.text).toContain("Target for Count: 500.");
+  const outside = await answerPart("Sales", revenueByMonth(), {
+    type: "line",
+    settings: { ...settings, goal: 2_000_000, yMax: 1_000_000 },
+  });
+  expect(outside.text).toContain(
+    "Target for Sum of Total (2,000,000.00) is outside what the chart shows.",
+  );
+  // Of a line that is not drawn, nothing else is said.
+  expect(outside.text.split("Target")).toHaveLength(2);
+});
 
 it("keeps XML controls and apparent markup in a category out of the drawing", async () => {
   const markup = '</text><image href="/tmp/report.png"/> online = 1';

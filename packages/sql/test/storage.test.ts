@@ -88,11 +88,16 @@ forEachDialect((descriptor) => {
           baseType: spec.type,
           databaseType: descriptor.types[spec.kind],
         })?.present;
-        // Only ignore the two declared presence tests. Bind at the same
-        // position to compare their shapes independently of earlier bounds.
+        // Only ignore the two declared presence tests, each bound at the same
+        // position whatever comes before it. A presence test can itself be a
+        // bound of the column, so each value is written beside its position:
+        // a filter's own bound is no presence test.
         const shape: Dialect = {
           ...dialect,
-          bind: (_, ...args) => dialect.bind(1, ...args),
+          bind(_, value, ...rest) {
+            const bound = dialect.bind(1, value, ...rest);
+            return { ...bound, text: `${bound.text} /* ${String(value)} */` };
+          },
         };
         const field = column(spec.name, spec.type, spec.storage, descriptor.types[spec.kind]);
         const visible = storedPresence(

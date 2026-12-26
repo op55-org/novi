@@ -18,6 +18,7 @@ import type { VizColumn } from "./columns.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
 import { ExactGroups, ExactPivot, ExactTotals, GridSums } from "./grid-sums.ts";
+import { recordByName } from "./records.ts";
 import type { HercegTable } from "./table.ts";
 import { STATIC_FONT } from "./theme.ts";
 
@@ -224,7 +225,7 @@ export function pivotModelOptions(
   table: HercegTable,
 ): PivotGridModelOptions {
   const view = rowView(table);
-  const aggregates: Record<string, { title: string; width?: number }> = {};
+  const aggregates = recordByName<{ title: string; width?: number }>();
   const apart = new Set((drawing.apart ?? []).map((entry) => entry.column));
   const sums = new GridSums(
     drawing,
@@ -338,7 +339,7 @@ export function gridGroupClick(
   const row = model.row(at.rowIndex);
   if (row.kind !== "group") return undefined;
   const by = model.groups?.by ?? [];
-  const values: Record<string, string | number | null> = {};
+  const values = recordByName<string | number | null>();
   for (const [level, value] of row.key.entries()) {
     const name = by[level];
     if (name === undefined) continue;
