@@ -324,7 +324,9 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
         await unlink(next).catch(() => {});
         continue;
       }
-      if (since.text !== lock.text || since.mtimeMs !== lock.mtimeMs) {
+      // One that gave it up since the last look holds nothing, and this one goes on.
+      const wentOn = since.text !== lock.text || since.mtimeMs !== lock.mtimeMs;
+      if (wentOn && since.content?.released !== true) {
         await unlink(next).catch(() => {});
         throw busy(newest.path, since.content, since.mtimeMs);
       }

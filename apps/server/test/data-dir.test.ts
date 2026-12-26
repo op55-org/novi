@@ -486,6 +486,19 @@ describe("the data directory's lock", () => {
     await holder.release();
   });
 
+  it("is taken by a process that placed its own as the holder it had watched gave it up", async () => {
+    const dir = await temp();
+    const slow = { heartbeatMs: 60_000, watchMs: 180_000, pollMs: 20 };
+    const first = await openDataDirectory(dir, KEY, memoryLogger(), slow);
+    const second = await openDataDirectory(dir, KEY, memoryLogger(), {
+      ...CONTENDED,
+      beforePlace: () => first.release(),
+    });
+    expect(await locks(dir)).toEqual(["novi.lock.2"]);
+    await second.held();
+    await second.release();
+  });
+
   it("leaves no temporary file behind when a heartbeat cannot be written whole", async () => {
     const dir = await temp();
     let full = false;
