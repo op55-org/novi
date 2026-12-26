@@ -10,10 +10,13 @@
 //   node scripts/walkthroughs.mjs [options]
 //
 //   --no-build        use apps/web/dist as it is
-//   --themes <list>   light, dark (default: light); each theme gets an
-//                     installation of its own, since setting up works once
-//   --together        walk the themes at the same time, not one after the
-//                     other
+//   --themes <list>   light, dark: walks in each what is worth walking in it.
+//                     Without it, a walkthrough is walked in light, and in
+//                     dark too only where what it checks differs there. Each
+//                     theme gets an installation of its own, since setting
+//                     up works once
+//   --together        walk the themes named at the same time, not one after
+//                     the other
 //   --lanes <n>       installations a theme's walkthroughs are divided over,
 //                     each with a server and a browser of its own, walked at
 //                     the same time (default: 4); what needs another
@@ -63,8 +66,8 @@ const SOURCES = join(WEB, "scripts/walkthroughs/sources");
  * one that creates the administrator through the setup page (it signs in
  * by itself and takes no session); `themes` names the themes one is worth
  * walking in, where what it checks is not the same in both, or matters in
- * one alone: any other needs only one of those asked for. A walkthrough of one engine or one kind
- * of synced source is listed in a file of its own (`withSources`).
+ * one alone (`walkedIn`). A walkthrough of one engine or one kind of synced
+ * source is listed in a file of its own (`withSources`).
  */
 const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
@@ -341,10 +344,13 @@ async function withSources(shared) {
 
 const ALL = await withSources(WALKTHROUGHS);
 
+const THEMES = ["light", "dark"];
+
 function parseArgs(argv) {
   const options = {
     build: true,
-    themes: ["light"],
+    /** The themes asked for; null for what each walkthrough is worth. */
+    themes: null,
     only: null,
     together: false,
     lanes: 4,
@@ -359,7 +365,7 @@ function parseArgs(argv) {
     else {
       const value = argv[++i];
       if (value === undefined) throw new Error(`Unknown or incomplete option ${arg}.`);
-      if (arg === "--themes") options.themes = list(value, ["light", "dark"], "theme");
+      if (arg === "--themes") options.themes = list(value, THEMES, "theme");
       else if (arg === "--only") {
         options.only = list(
           value,
@@ -394,10 +400,18 @@ function list(value, known, what) {
   return names;
 }
 
-/** The walkthroughs to run: those asked for and what they need, in their order. */
-function chosen(only) {
-  if (only === null) return ALL;
-  const names = new Set(only);
+/**
+ * The walkthroughs to run in a theme, in their order: those asked for that
+ * are worth walking in it, and what they need. Where no theme was asked for,
+ * one that names none is walked in light alone.
+ */
+function walkedIn(theme, { only, themes }) {
+  const worth = ALL.filter(
+    (each) =>
+      (only === null || only.includes(each.name)) &&
+      (each.themes ?? (themes === null ? ["light"] : THEMES)).includes(theme),
+  );
+  const names = new Set(worth.map((each) => each.name));
   for (const each of ALL) {
     if (names.has(each.name)) for (const needed of each.needs ?? []) names.add(needed);
   }
@@ -554,7 +568,7 @@ async function installation({ theme, out, at, place, chain, waiting }, options) 
   const serverLog = join(out, `server-${place}.log`);
   // Installations walked at once take the port asked for, and those after it.
   const asked = Number(process.env.NOVI_WALKTHROUGH_PORT) || 0;
-  const before = options.together ? options.themes.indexOf(theme) * options.lanes : 0;
+  const before = options.together ? THEMES.indexOf(theme) * options.lanes : 0;
   const port = asked ? asked + before + at : 0;
   const session = {
     NOVI_WALKTHROUGH_THEME: theme,
@@ -720,15 +734,20 @@ function commit() {
 async function main() {
   console.log(commit());
   const options = parseArgs(process.argv.slice(2));
-  const walkthroughs = chosen(options.only);
   if (options.build) {
     console.log("Building the web app.");
     await buildWebApp(options.out);
   }
   const outcomes = [];
-  const walk = (theme) => walkTheme(theme, walkthroughs, options);
-  if (options.together) outcomes.push(...(await allOf(options.themes.map(walk))));
-  else for (const theme of options.themes) outcomes.push(...(await walk(theme)));
+  // Where no theme was asked for, the few walked in dark too are walked beside the rest.
+  if (options.themes === null) options.together = true;
+  const walks = (options.themes ?? THEMES)
+    .map((theme) => ({ theme, walkthroughs: walkedIn(theme, options) }))
+    .filter(({ walkthroughs }) => walkthroughs.length > 0);
+  if (walks.length === 0) throw new Error("None of these is walked in that theme.");
+  const walk = ({ theme, walkthroughs }) => walkTheme(theme, walkthroughs, options);
+  if (options.together) outcomes.push(...(await allOf(walks.map(walk))));
+  else for (const each of walks) outcomes.push(...(await walk(each)));
   const failed = outcomes.filter((each) => !each.ok);
   const skipped = outcomes.filter((each) => each.skipped !== undefined);
   if (failed.length === 0) {
