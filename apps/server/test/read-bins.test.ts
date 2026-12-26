@@ -45,7 +45,7 @@ beforeAll(async () => {
   const { services } = world.server;
   await queueSync(services, services.db, world.ids.source);
   await services.jobs.runDue();
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 const count = { name: "count", expr: call("count", []) };

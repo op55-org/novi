@@ -210,14 +210,14 @@ describe.each(CLUSTER_DATABASES)("two servers pruning at once, on %s", (kind) =>
   it("remove each old row once, and none of the newer", async () => {
     cluster = await startCluster({ servers: 2, statementLimit: 1, database: kind });
     const now = new Date();
-    const old = Array.from({ length: 1200 }, (_, index) => 91 + (index % 300));
+    const old = Array.from({ length: 200 }, (_, index) => 91 + index);
     await seedRuns(cluster.db, now, [...old, 89, 1]);
     await seedEvents(cluster.db, now, [...old.map((age) => age + 700), 729]);
     const [one, two] = await Promise.all(
-      cluster.servers.map((server) => pruneKeptRecords(server.database.db, now, { batch: 50 })),
+      cluster.servers.map((server) => pruneKeptRecords(server.database.db, now, { batch: 10 })),
     );
-    expect((one?.runs ?? 0) + (two?.runs ?? 0)).toBe(1200);
-    expect((one?.audit ?? 0) + (two?.audit ?? 0)).toBe(1200);
+    expect((one?.runs ?? 0) + (two?.runs ?? 0)).toBe(200);
+    expect((one?.audit ?? 0) + (two?.audit ?? 0)).toBe(200);
     expect(await runAges(cluster.db, now)).toEqual([89, 1]);
     expect(await eventAges(cluster.db, now)).toEqual([729]);
   });

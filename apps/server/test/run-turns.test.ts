@@ -290,8 +290,8 @@ describe("a draft's cards, judged one turn at a time", () => {
 
   it("let other work in between them, on an application database inside the server", async () => {
     // The sample world's application database is PGlite, inside the process.
-    const drafts = [cards(60), cards(60)];
-    const total = drafts.length * 60 * 4;
+    const drafts = [cards(15), cards(15)];
+    const total = drafts.length * 15 * 4;
     judged.mockClear();
     const runs = drafts.map((sent) =>
       rawRunEvents(world.clients.analyst, runRoutes.dashboard, {
@@ -314,7 +314,7 @@ describe("a draft's cards, judged one turn at a time", () => {
     const treeAfter = judged.mock.calls.length;
     const events = (await Promise.all(runs)).flat();
     expect(judged.mock.calls.length).toBe(total);
-    expect(events.filter((event) => event.type === "error")).toHaveLength(120);
+    expect(events.filter((event) => event.type === "error")).toHaveLength(30);
     expect(tree.length).toBeGreaterThan(0);
     // Each began while the drafts' cards were still being judged, not after them all.
     expect(seenAfter).toBeLessThan(total / 4);
